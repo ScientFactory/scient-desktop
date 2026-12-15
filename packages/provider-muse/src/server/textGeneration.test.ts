@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import type { NotificationHandler } from "@muse-code/sdk";
-import { ProviderInstanceId, type ServerProviderModel } from "@t3tools/contracts";
+import { ProjectId, ProviderInstanceId, type ServerProviderModel } from "@t3tools/contracts";
 import { MuseSettings } from "../settings.ts";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
@@ -110,6 +110,31 @@ const finish =
   };
 
 it.layer(NodeServices.layer)("Muse text generation", (it) => {
+  // SCIENT-FORK:START — podcast writing uses the isolated Muse fixture.
+  it.effect("writes a podcast as multiline text in the isolated Muse session", () =>
+    Effect.gen(function* () {
+      const prompt = "Write the next section as spoken dialogue.";
+      const reply = "Host 1: Let's look at the data.\n\nHost 2: Here are the results.";
+      const test = fixture(finish(reply));
+      const writer = yield* test.make;
+      expect(
+        yield* writer.generatePodcastText({
+          ...titleInput,
+          projectId: ProjectId.make("podcast"),
+          prompt,
+        }),
+      ).toEqual({ reply });
+      expect(test.host.connection.command).toHaveBeenCalledWith(
+        "turn/start",
+        expect.objectContaining({
+          input: [{ type: "text", text: prompt + "\n\nDo not use tools or ask questions." }],
+        }),
+        { commandId: "turn-1" },
+      );
+    }),
+  );
+  // SCIENT-FORK:END
+
   it.effect("validates the final item once and closes an isolated restrictive host", () =>
     Effect.gen(function* () {
       const test = fixture(finish('{"title":"Fix login form"}'));

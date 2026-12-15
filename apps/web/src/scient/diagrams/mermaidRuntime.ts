@@ -1,6 +1,6 @@
+import type { MarkedText } from "@t3tools/client-runtime/errors";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { msg, mSource } from "gt-react";
 import { LRUCache } from "~/lib/lruCache";
 import { dependencies } from "../../../package.json";
 import { renderMermaidSvg } from "../../components/chat/MermaidDiagram";
@@ -123,15 +123,26 @@ function estimateDiagramSize(source: string, rendered: CachedMermaidDiagram): nu
   );
 }
 
+const MERMAID_RENDER_FAILED = msg("Mermaid could not render this diagram.");
+
 /** Keep the parser's source excerpt/caret for repair, without exposing a stack trace. */
 export class MermaidRenderError extends Schema.TaggedError<MermaidRenderError>()(
   "MermaidRenderError",
   { cause: Schema.Defect() },
 ) {
-  private get detail(): string {
+  private get causeDetail(): string | null {
     return this.cause instanceof Error && this.cause.message.trim()
       ? this.cause.message.trim()
-      : m(msg("Mermaid could not render this diagram."));
+      : null;
+  }
+
+  /** The fallback in the reader's language where it is shown; `details` stays English for repair. */
+  get i18nMessage(): MarkedText | undefined {
+    return this.causeDetail === null ? [MERMAID_RENDER_FAILED] : undefined;
+  }
+
+  private get detail(): string {
+    return this.causeDetail ?? mSource(MERMAID_RENDER_FAILED);
   }
 
   override get message(): string {

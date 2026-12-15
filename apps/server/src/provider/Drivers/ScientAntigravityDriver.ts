@@ -17,12 +17,13 @@ import {
 } from "../../scient/providerLifecycle/AntigravityAcpLifecycleActions.ts";
 import type { AntigravityAuth } from "../AntigravityAuth.ts";
 import type { AntigravityInstallation } from "../AntigravityInstallation.ts";
-import { ANTIGRAVITY_ACP_TARGETS } from "@scientfactory/provider-runtime";
+import { antigravityCliTarget } from "../antigravityCliRelease.ts";
 import { deriveProviderInstanceConfigMap } from "../ProviderInstanceRegistryHydration.ts";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 
 export function usesLegacyAntigravityBackend(input: {
   readonly binaryPath: string;
+  readonly legacyIntelInstance?: boolean;
   readonly platform: NodeJS.Platform;
   readonly arch: string;
 }): boolean {
@@ -32,8 +33,8 @@ export function usesLegacyAntigravityBackend(input: {
     const basename = normalized.slice(normalized.lastIndexOf("/") + 1).toLowerCase();
     return basename === "agy" || basename === "agy.exe" || basename === "antigravity";
   }
-  return !ANTIGRAVITY_ACP_TARGETS.some(
-    (target) => target.platform === input.platform && target.arch === input.arch,
+  return (
+    input.legacyIntelInstance === true || antigravityCliTarget(input.platform, input.arch) === null
   );
 }
 

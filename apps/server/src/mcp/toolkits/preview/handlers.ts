@@ -3,6 +3,7 @@ import {
   authorizePreviewProfile,
   authorizePreviewTab,
   filterPreviewProfiles,
+  profileUnavailable,
   withPreviewAccounts,
   recordProfileUse,
 } from "../../../scient/accounts/agent/previewProfileAccess.ts";
@@ -11,6 +12,11 @@ import { PreviewAccountCheckTimeoutError } from "../../../scient/accounts/agent/
 import { previewProfileFallback } from "../../../scient/accounts/agent/previewProfileFallback.ts";
 import { AccountsService } from "../../../scient/accounts/AccountsService.ts";
 import * as Clock from "effect/Clock";
+import {
+  isChromeProfileId,
+  newChromeLifetime,
+  targetsChrome,
+} from "../../../scient/browser/ChromeTabs.ts";
 // SCIENT-FORK:END
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -90,6 +96,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   input: unknown,
   timeoutMs?: number,
   tabId?: PreviewTabId,
+  chromeLifetime?: AbortController,
 ): Effect.fn.Return<
   { result: A; toolIcon?: ToolActivityIcon },
   | import("@t3tools/contracts").PreviewAutomationError
@@ -104,10 +111,18 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
     Effect.map(scientInvocationForMcp),
   );
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+  // SCIENT-FORK:START — Require the Accounts service even for shared Chrome profiles.
+  if (
+    targetsChrome({ operation, input, scope, ...(tabId === undefined ? {} : { tabId }) }) &&
+    (yield* Effect.serviceOption(AccountsService))._tag === "None"
+  )
+    return yield* profileUnavailable();
+  // SCIENT-FORK:END
   let targetTabId = tabId;
   // SCIENT-FORK:START — Scient Accounts: recheck existing-tab profile access before every action.
   const request = (budgetMs = timeoutMs) =>
     broker.invoke<A>({
+      ...(chromeLifetime ? { chromeLifetime } : {}),
       onTargetTab: (resolvedTabId) => {
         targetTabId = resolvedTabId;
       },
@@ -180,9 +195,10 @@ const invokeTargeted = <A extends object>(
     readonly [key: string]: unknown;
   },
   timeoutMs?: number,
+  chromeLifetime?: AbortController,
 ) => {
   const { tabId, ...operationInput } = input;
-  return invoke<A>(operation, operationInput, timeoutMs, tabId).pipe(
+  return invoke<A>(operation, operationInput, timeoutMs, tabId, chromeLifetime).pipe(
     Effect.map(({ result, toolIcon }) => ({
       ...result,
       ...(toolIcon ? { toolIcon } : {}),
@@ -281,14 +297,38 @@ const handlers = {
   ),
   // Models often pass a dev server as both `url` and `target`; the target knows the environment.
   preview_open: McpToolAccess.actsAsCaller(({ target, url, ...rest }) => {
+    // SCIENT-FORK:START — A Chrome profile creates a fresh tab. A tabId only borrows or shows one.
+    const createChrome = isChromeProfileId(rest.profileId);
+    if (createChrome && (rest.tabId !== undefined || target !== undefined || !url))
+      return Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "For a new Chrome tab pass a URL and the profileId from preview_status(browser=chrome), without tabId or target.",
+        }),
+      );
+    if (
+      rest.tabId?.startsWith("chrome:") &&
+      (url !== undefined || target !== undefined || rest.profileId !== undefined)
+    )
+      return Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Borrow a Chrome tab with tabId alone. Use preview_navigate separately.",
+        }),
+      );
+    // SCIENT-FORK:END
     const input: PreviewAutomationOpenInput =
       target === undefined && url !== undefined ? { ...rest, url } : rest;
     const openThenTarget = Effect.fn("PreviewToolkit.openThenTarget")(function* (
-      openInput: PreviewAutomationOpenInput,
+      openInput: PreviewAutomationOpenInput & { chromeListing?: string },
+      chromeLifetime?: AbortController,
     ) {
       const opened = yield* invokeTargeted<PreviewAutomationStatus>(
         "open",
         normalizePreviewOpenInput(openInput),
+        undefined,
+        chromeLifetime,
       );
       if (target === undefined || opened.tabId === null) return opened;
       return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
@@ -298,12 +338,26 @@ const handlers = {
     });
     return withPreviewAccounts(openThenTarget(input), (scope) =>
       Effect.gen(function* () {
-        const status = yield* invokeTargeted<PreviewAutomationStatus>(
+        const status = yield* invokeTargeted<PreviewAutomationStatus & { chromeListing?: string }>(
           "status",
-          input.tabId === undefined ? {} : { tabId: input.tabId },
+          createChrome
+            ? { browser: "chrome", profileId: input.profileId }
+            : input.tabId === undefined
+              ? {}
+              : { tabId: input.tabId },
         );
+        // No matching by display name, current tab or default for an explicit Chrome id.
+        if (createChrome && (!status.chromeListing || status.profiles?.[0]?.id !== input.profileId))
+          return yield* profileUnavailable();
         const profile = yield* authorizePreviewProfile(scope, status, input);
+        if (
+          createChrome &&
+          (profile.profileId !== input.profileId ||
+            !(yield* filterPreviewProfiles(scope, status)).profiles?.length)
+        )
+          return yield* profileUnavailable();
         const accounts = yield* AccountsService;
+        const chromeLifetime = newChromeLifetime(input);
         // Counted as open while it opens: a Remove decided meanwhile waits for it, or refuses.
         const opened = yield* accounts.admitProfileTab(
           profile.profileId,
@@ -311,9 +365,20 @@ const handlers = {
           recordProfileUse(
             scope,
             profile.profileId,
-            openThenTarget({ ...input, profileId: profile.profileId }),
+            openThenTarget(
+              {
+                ...input,
+                profileId: profile.profileId,
+                ...(createChrome
+                  ? { chromeListing: status.chromeListing!, reuseExistingTab: false }
+                  : {}),
+              },
+              chromeLifetime,
+            ),
           ),
+          chromeLifetime ? { scope, lifetime: chromeLifetime } : undefined,
         );
+        if (opened.tabId?.startsWith("chrome:")) return yield* filterPreviewProfiles(scope, opened);
         const checked = yield* previewProfileFallback(scope, opened, {
           operation: "open",
           requestedUrl: input.url,
@@ -336,6 +401,7 @@ const handlers = {
         input,
         input.timeoutMs,
       );
+      if (status.tabId?.startsWith("chrome:")) return status;
       return yield* withPreviewAccounts(Effect.succeed(status), (scope) =>
         previewProfileFallback(scope, status, {
           operation: "navigate",

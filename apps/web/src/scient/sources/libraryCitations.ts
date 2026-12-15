@@ -7,7 +7,7 @@ import {
   type RankedSearchResult,
 } from "@t3tools/shared/searchRanking";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /** One Library source a document can cite by its key. */
 export interface LibraryCitationCandidate {
@@ -113,6 +113,7 @@ export const LIBRARY_BIBLIOGRAPHY_HINT = msg`Add ${{ command: "\\bibliography{re
 export function libraryLatexCitationChoices(
   candidates: ReadonlyArray<LibraryCitationCandidate>,
   bibliographyKeys: ReadonlySet<string>,
+  m: MessageResolver,
 ): ReadonlyArray<{
   readonly key: string;
   readonly title: string;

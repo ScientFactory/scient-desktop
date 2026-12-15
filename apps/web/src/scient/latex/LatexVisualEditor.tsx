@@ -189,6 +189,7 @@ import {
   DockCommandRadioItem,
   DockCommandCheckboxItem,
 } from "../writing/dockChrome";
+import { useFormattingRowVisible } from "../writing/formattingRowPreference";
 import {
   MenuSub,
   MenuSubTrigger,
@@ -6755,6 +6756,7 @@ function LatexVisualEditorReady(
     return () => window.removeEventListener("scient-latex-recovery-error", failed);
   }, [props.draftKey]);
   const [insertOpen, setInsertOpen] = useState(false);
+  const [writingRowVisible, setWritingRowVisible] = useFormattingRowVisible();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<LatexDocumentSettingsSection | null>(null);
   const [titleHelp, setTitleHelp] = useState<string | null>(null);
@@ -10331,27 +10333,32 @@ function LatexVisualEditorReady(
       <DockDivider />
     </>
   );
+  const insertMenuProps = {
+    actions: insertActions,
+    disabled: readOnly,
+    unavailableReason: mathActive
+      ? gt`Finish editing math to insert a document element. Math tools remain in Math.`
+      : undefined,
+    onInsertTable: insertTable,
+    onReturnFocus: () =>
+      activeMath.get()
+        ? activeMath.get()?.focus()
+        : editor?.commands.focus(undefined, { scrollIntoView: false }),
+  };
   const writingInsertTools = (
     <div ref={linkAnchor} className="scient-latex-toolbar-group">
-      <LatexDocumentInsertMenu
-        open={insertOpen && !readOnly}
-        onOpenChange={setInsertOpen}
-        actions={insertActions}
-        disabled={readOnly}
-        unavailableReason={
-          mathActive
-            ? gt`Finish editing math to insert a document element. Math tools remain in Math.`
-            : undefined
-        }
-        onInsertTable={insertTable}
-        onReturnFocus={() =>
-          activeMath.get()
-            ? activeMath.get()?.focus()
-            : editor?.commands.focus(undefined, { scrollIntoView: false })
-        }
-      />
+      <LatexDocumentInsertMenu {...insertMenuProps} />
       <DockDivider />
     </div>
+  );
+  // "/" opens Insert here, whether the row is hidden or Insert is in More.
+  const writingRowAnchors = (
+    <LatexDocumentInsertMenu
+      {...insertMenuProps}
+      anchorOnly
+      open={insertOpen && !readOnly}
+      onOpenChange={setInsertOpen}
+    />
   );
   const writingMathItems = (
     <LatexMathMenuItems
@@ -10706,8 +10713,9 @@ function LatexVisualEditorReady(
                               fixed
                               compactLabels
                               commandScope="latex"
-                              expanded
-                              onExpandedChange={() => {}}
+                              expanded={writingRowVisible}
+                              onExpandedChange={setWritingRowVisible}
+                              anchors={writingRowAnchors}
                               groups={[
                                 {
                                   id: "history",

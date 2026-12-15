@@ -28,7 +28,7 @@ import { createPositionMemory } from "~/components/files/previewPosition";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { Menu, MenuPopup, MenuTrigger } from "~/components/ui/menu";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { Spinner } from "~/components/ui/spinner";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -300,7 +300,9 @@ export function DataGrid(props: DataGridProps) {
         (cause: unknown) => {
           requested.loading.delete(page);
           setTable((current) =>
-            current.view === requested.view ? { ...current, error: errorMessage(cause) } : current,
+            current.view === requested.view
+              ? { ...current, error: errorMessage(cause, messages) }
+              : current,
           );
         },
       );
@@ -531,7 +533,7 @@ export function DataGrid(props: DataGridProps) {
     if (mod && event.key.toLowerCase() === "c") {
       event.preventDefault();
       void copySelection().catch((cause: unknown) =>
-        setTable((current) => ({ ...current, error: errorMessage(cause) })),
+        setTable((current) => ({ ...current, error: errorMessage(cause, messages) })),
       );
       return;
     }
@@ -1020,8 +1022,8 @@ function ColumnHeader(props: {
   );
 }
 
-const errorMessage = (cause: unknown) =>
-  cause instanceof Error ? cause.message : m(msg("The table could not be read."));
+const errorMessage = (cause: unknown, resolve: MessageResolver) =>
+  cause instanceof Error ? cause.message : resolve(msg("The table could not be read."));
 
 function tableCounts(shape: TableShape, resolve: MessageResolver): string {
   const total = shape.rowCount.toLocaleString();

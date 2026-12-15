@@ -5,8 +5,16 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { renderAgentsTemplate, renderProjectTemplate } from "./templates.ts";
+import {
+  inboxGuidance,
+  isStartingPoint,
+  renderAgentsTemplate,
+  renderProjectTemplate,
+  starterFolders,
+  type StartingPoint,
+} from "./templates.ts";
 
+export const SCIENT_INBOX_MARKER = ".scient-inbox";
 export const SCIENT_PROJECT_FILE = "PROJECT.md";
 export const SCIENT_AGENTS_FILE = "AGENTS.md";
 export const SCIENT_IDENTITY_FILE = ".scient/project.json";
@@ -45,6 +53,8 @@ export interface ScientProjectInitializationResult extends ScientProjectInspecti
 export interface ScientProjectIdentity {
   readonly projectId: string;
   readonly formatVersion: 1;
+  /** A lookup hint only. The marker travels with a renamed folder. */
+  readonly inboxFolder?: string;
   readonly createdAt: string;
 }
 
@@ -60,6 +70,7 @@ interface ProjectInitializationTransaction {
   readonly createdAt: string;
   readonly title: string;
   readonly identity: ScientProjectIdentity;
+  readonly startingPoint?: StartingPoint;
   readonly files: ReadonlyArray<TransactionFileEntry>;
 }
 
@@ -132,6 +143,32 @@ function parseIdentity(content: string): ScientProjectIdentity | null {
   }
 }
 
+function inboxName(title: string) {
+  const safe = Array.from(title)
+    .filter((c) => c.charCodeAt(0) >= 32 && !/[<>:"/\\|?*]/u.test(c))
+    .slice(0, 48)
+    .join("")
+    .trim()
+    .replace(/[. ]+$/u, "");
+  return `Inbox - ${safe || "Project"}`;
+}
+
+export { inboxGuidance };
+
+export async function availableInbox(root: string, title: string) {
+  const base = inboxName(title);
+  let name = base;
+  for (let index = 2; (await snapshotPath(NodePath.join(root, name))).kind !== "missing"; index++) {
+    if (index > 10000) throw new Error("No available Inbox name. Choose an existing folder.");
+    name = `${base} (${index})`;
+  }
+  return name;
+}
+
+function setupFolders(starter?: StartingPoint, inbox?: string) {
+  return [...starterFolders(starter), ...(inbox ? [inbox] : [])];
+}
+
 function parseTransaction(content: string): ProjectInitializationTransaction | null {
   try {
     const value: unknown = JSON.parse(content);
@@ -146,16 +183,31 @@ function parseTransaction(content: string): ProjectInitializationTransaction | n
       typeof candidate.title !== "string" ||
       candidate.title.trim().length === 0 ||
       !parseIdentity(stableJson(candidate.identity)) ||
+      (candidate.startingPoint !== undefined && !isStartingPoint(candidate.startingPoint)) ||
       !Array.isArray(candidate.files)
     ) {
       return null;
+    }
+    const inbox = (candidate.identity as ScientProjectIdentity).inboxFolder;
+    const allowed = new Set([SCIENT_PROJECT_FILE, SCIENT_AGENTS_FILE]);
+    if (inbox !== undefined) {
+      const base = inboxName(candidate.title);
+      if (
+        typeof inbox !== "string" ||
+        !inbox.startsWith(base) ||
+        !/^(?: \([0-9]+\))?$/u.test(inbox.slice(base.length))
+      )
+        return null;
+      allowed.add(`${inbox}/${SCIENT_AGENTS_FILE}`);
+      allowed.add(`${inbox}/${SCIENT_INBOX_MARKER}`);
     }
     const paths = new Set<string>();
     for (const entry of candidate.files) {
       if (typeof entry !== "object" || entry === null) return null;
       const file = entry as Record<string, unknown>;
       if (
-        (file.path !== SCIENT_PROJECT_FILE && file.path !== SCIENT_AGENTS_FILE) ||
+        typeof file.path !== "string" ||
+        !allowed.has(file.path) ||
         typeof file.content !== "string" ||
         typeof file.sha256 !== "string" ||
         file.sha256 !== sha256(file.content) ||
@@ -198,7 +250,10 @@ async function validateRoot(root: string, createIfMissing: boolean): Promise<str
   return await NodeFSP.realpath(normalized);
 }
 
-async function inspectResolvedRoot(root: string): Promise<ScientProjectInspection> {
+async function inspectResolvedRoot(
+  root: string,
+  requestedStarter?: StartingPoint,
+): Promise<ScientProjectInspection> {
   const [projectFile, agentsFile, metadataDirectory] = await Promise.all([
     snapshotPath(NodePath.join(root, SCIENT_PROJECT_FILE)),
     snapshotPath(NodePath.join(root, SCIENT_AGENTS_FILE)),
@@ -285,7 +340,18 @@ async function inspectResolvedRoot(root: string): Promise<ScientProjectInspectio
     });
   }
 
-  if (transaction) {
+  // Only a new setup can choose a starter. Older pending records have no starter.
+  if (transaction || !identity) {
+    const starter = transaction ? transaction.startingPoint : requestedStarter;
+    for (const folder of setupFolders(starter, transaction?.identity.inboxFolder)) {
+      const { kind } = await snapshotPath(NodePath.join(root, folder));
+      if (kind !== "missing" && kind !== "directory") {
+        issues.push({ path: folder, message: "A file or link is in the way of a starter folder." });
+      }
+    }
+  }
+
+  if (transaction && issues.length === 0) {
     for (const file of transaction.files) {
       const currentPath = NodePath.join(root, file.path);
       const currentSnapshot = await snapshotPath(currentPath);
@@ -365,8 +431,9 @@ async function writeMissingFile(
 async function initializeResolvedRoot(
   root: string,
   requestedTitle?: string,
+  startingPoint?: StartingPoint,
 ): Promise<ScientProjectInitializationResult> {
-  const initialInspection = await inspectResolvedRoot(root);
+  const initialInspection = await inspectResolvedRoot(root, startingPoint);
   if (initialInspection.state === "conflicting") {
     return { ...initialInspection, created: [], preserved: initialInspection.existingFiles };
   }
@@ -403,13 +470,23 @@ async function initializeResolvedRoot(
   const now = new Date().toISOString();
   const identity: ScientProjectIdentity = existingTransaction?.identity ?? {
     projectId: NodeCrypto.randomUUID(),
+    inboxFolder: await availableInbox(root, title),
     formatVersion: PROJECT_SCHEMA_VERSION,
     createdAt: now,
   };
   const candidateFiles = [
-    { path: SCIENT_PROJECT_FILE, content: renderProjectTemplate(title) },
-    { path: SCIENT_AGENTS_FILE, content: renderAgentsTemplate() },
+    { path: SCIENT_PROJECT_FILE, content: renderProjectTemplate(title, startingPoint) },
+    { path: SCIENT_AGENTS_FILE, content: renderAgentsTemplate(startingPoint) },
   ];
+  if (identity.inboxFolder) {
+    candidateFiles.push(
+      { path: `${identity.inboxFolder}/${SCIENT_AGENTS_FILE}`, content: inboxGuidance },
+      {
+        path: `${identity.inboxFolder}/${SCIENT_INBOX_MARKER}`,
+        content: `${identity.projectId}\n`,
+      },
+    );
+  }
   const files: ReadonlyArray<TransactionFileEntry> =
     existingTransaction?.files ??
     candidateFiles
@@ -421,6 +498,7 @@ async function initializeResolvedRoot(
     createdAt: now,
     title,
     identity,
+    ...(startingPoint && startingPoint !== "blank" ? { startingPoint } : {}),
     files,
   };
   const transactionContents = stableJson(transaction);
@@ -429,6 +507,18 @@ async function initializeResolvedRoot(
       encoding: "utf8",
       flag: "wx",
     });
+  }
+
+  // A resumed setup must use the original choice, even when Finish setup has no starter.
+  for (const folder of setupFolders(transaction.startingPoint, transaction.identity.inboxFolder)) {
+    const path = NodePath.join(root, folder);
+    try {
+      await NodeFSP.mkdir(path);
+    } catch (error) {
+      if (!isNodeError(error, "EEXIST") || (await snapshotPath(path)).kind !== "directory") {
+        throw error;
+      }
+    }
   }
 
   const created: string[] = [];
@@ -471,6 +561,7 @@ async function initializeResolvedRoot(
 export function initializeScientProject(input: {
   readonly root: string;
   readonly title?: string;
+  readonly startingPoint?: StartingPoint;
 }): Promise<ScientProjectInitializationResult> {
   const requested = requestedRoot(input.root);
   const running = initializationByRequest.get(requested);
@@ -480,7 +571,7 @@ export function initializeScientProject(input: {
       // Two paths for one folder, such as through a link, share it too.
       const sameFolder = initializationByRoot.get(root);
       if (sameFolder) return sameFolder;
-      const setup = initializeResolvedRoot(root, input.title).finally(() => {
+      const setup = initializeResolvedRoot(root, input.title, input.startingPoint).finally(() => {
         initializationByRoot.delete(root);
       });
       initializationByRoot.set(root, setup);

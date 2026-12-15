@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import { readImportableServers } from "./LocalConnectorImport.ts";
+import { folderServers, readImportableServers } from "./LocalConnectorImport.ts";
 
 const CODEX_CONFIG = `
 [mcp_servers.helper]
@@ -73,6 +73,52 @@ describe("readImportableServers", () => {
         expect(servers.find((server) => server.name === "tools")).toMatchObject({
           command: NodePath.join(home, "work", "bin/tools"),
           cwd: NodePath.join(home, "work"),
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "reads an Antigravity plugin folder's mcp_config.json, after .mcp.json and without variables it cannot expand",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-plugin-")),
+        );
+        yield* Effect.addFinalizer(() =>
+          Effect.promise(() => NodeFSP.rm(folder, { recursive: true, force: true })),
+        );
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(
+            NodePath.join(folder, ".mcp.json"),
+            JSON.stringify({ mcpServers: { shared: { command: "/opt/tools/first" } } }),
+          );
+          await NodeFSP.writeFile(
+            NodePath.join(folder, "mcp_config.json"),
+            JSON.stringify({
+              mcpServers: {
+                shared: { command: "/opt/tools/second" },
+                capture: {
+                  command: "./bin/capture",
+                  env: { CAPTURE_TOKEN: "sk-live-123" },
+                  disabledTools: ["delete"],
+                },
+                rooted: { command: "node", args: ["${extensionPath}/server.js"] },
+                remote: { serverUrl: "https://tracker.example/mcp" },
+                off: { command: "/opt/tools/off", disabled: true },
+              },
+            }),
+          );
+        });
+
+        const servers = yield* folderServers(folder);
+        expect(servers.map(({ name, command }) => [name, command])).toEqual([
+          ["shared", "/opt/tools/first"],
+          ["capture", NodePath.join(folder, "bin/capture")],
+        ]);
+        expect(servers[1]).toMatchObject({
+          source: { type: "file", path: folder },
+          cwd: folder,
+          env: { CAPTURE_TOKEN: "sk-live-123" },
         });
       }).pipe(Effect.scoped),
   );

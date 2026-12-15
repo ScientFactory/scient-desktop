@@ -42,7 +42,7 @@ import {
   ProviderEventLoggers,
   NoOpProviderEventLoggers,
 } from "@t3tools/provider-core/server/ProviderEventLoggers";
-import * as ScientTestProviderHost from "./testkit/ScientTestProviderHost.ts";
+import * as ScientTestProviderHost from "../../testkit/ScientTestProviderHost.ts";
 import {
   buildOpenCodeRuntimeGuidance,
   mapOpenCodeTurnStartError,
@@ -61,11 +61,11 @@ import {
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { ProjectStoreV2 } from "./ProjectStore.ts";
 import { layerFromAdapters as makeLayer } from "./ProviderAdapterRegistry.ts";
-import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry,
   makeReplayServerConfig,
-} from "./testkit/ProviderReplayHarness.ts";
+} from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
 const Prompt = Schema.Struct({
@@ -191,7 +191,7 @@ it.live(
             { id: "variant", value: "high" },
           ],
         };
-        const policy = ProviderAdapterV2RuntimePolicy.make({
+        const policy = ProviderAdapterRuntimePolicy.make({
           runtimeMode: "approval-required",
           interactionMode: "default",
           cwd,

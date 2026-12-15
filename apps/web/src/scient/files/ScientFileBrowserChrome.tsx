@@ -3,6 +3,7 @@ import {
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
   FolderXIcon,
+  InboxIcon,
   MoreHorizontal,
   RefreshCwIcon,
   SearchIcon,
@@ -59,6 +60,7 @@ export function useScientDirectoryView(environmentId: EnvironmentId, cwd: string
 }
 
 export function WorkspaceFilesMenu(props: {
+  onAddInbox?: (() => void) | undefined;
   view: ProjectDirectoryView;
   onViewChange: (view: ProjectDirectoryView) => void;
   /** Reloads the listed files; the tree does not watch the disk. */
@@ -108,7 +110,13 @@ export function WorkspaceFilesMenu(props: {
             {props.folders.allExpanded ? gt`Collapse all folders` : gt`Expand all folders`}
           </MenuItem>
         ) : null}
-        {props.refresh || props.folders ? <MenuSeparator /> : null}
+        {props.onAddInbox && (
+          <MenuItem onClick={props.onAddInbox}>
+            <InboxIcon />
+            <T>Add Inbox</T>
+          </MenuItem>
+        )}
+        {props.refresh || props.folders || props.onAddInbox ? <MenuSeparator /> : null}
         <MenuGroup>
           <MenuGroupLabel>
             <T>File visibility</T>

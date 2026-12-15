@@ -12,13 +12,18 @@ import {
   readAloudHighlightRoot,
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
-import { MessageId, type TurnItemId } from "@t3tools/contracts";
+import { MessageId, type ScopedThreadRef, type TurnItemId } from "@t3tools/contracts";
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT } from "gt-react";
 import { use } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { ReplyIcon } from "lucide-react";
+import { PodcastIcon, ReplyIcon } from "lucide-react";
+import {
+  applyPodcastPrompt,
+  readPodcastPromptReply,
+  usePodcastPromptAvailable,
+} from "~/scient/podcast/threadPodcastDraft";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -39,10 +44,11 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 function createAgentDirectoriesReader(
   threadRef: Parameters<typeof readThreadTurnItems>[0] | null,
   projectedItem: Extract<TimelineRow, { kind: "message" }>["projectedItem"],
+  cwd: string | undefined,
 ) {
   return () =>
-    threadRef && projectedItem
-      ? agentWorkingDirectories(readThreadTurnItems(threadRef), projectedItem)
+    threadRef && projectedItem && cwd
+      ? agentWorkingDirectories(readThreadTurnItems(threadRef), projectedItem, cwd)
       : [];
 }
 
@@ -100,7 +106,11 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                 renderInsights
                 previewMarkdownFences
                 cwd={ctx.markdownCwd}
-                agentDirectories={createAgentDirectoriesReader(ctx.threadRef, row.projectedItem)}
+                agentDirectories={createAgentDirectoriesReader(
+                  ctx.threadRef,
+                  row.projectedItem,
+                  ctx.markdownCwd,
+                )}
                 threadRef={ctx.threadRef ?? undefined}
                 isStreaming={Boolean(row.message.streaming)}
                 streamingId={row.message.id}
@@ -113,6 +123,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                 onUseArtifactTemplate={ctx.onUseArtifactTemplate}
                 onRunShellCommand={ctx.onRunShellCommand}
                 onImageExpand={ctx.onImageExpand}
+                mediaSizes={row.message.mediaSizes}
               />
               <ScientChatImageGallery
                 className={messageText.length > 0 ? "mt-3" : undefined}
@@ -237,6 +248,9 @@ function AssistantMessageMeta({
   alwaysVisible?: boolean;
 }) {
   const ctx = use(TimelineRowCtx);
+  const { threadRef, workspaceRoot } = ctx;
+  const podcastPrompt = readPodcastPromptReply(message.text);
+
   return (
     <div
       className={cn(
@@ -263,6 +277,9 @@ function AssistantMessageMeta({
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
+      {!message.streaming && podcastPrompt && threadRef && workspaceRoot && (
+        <UsePodcastPromptButton threadRef={threadRef} prompt={podcastPrompt} />
+      )}
       {/* SCIENT-FORK:START — Talk to Scient sends a finished answer to a chosen WhatsApp chat. */}
       {!message.streaming && ctx.threadRef && message.text.trim() ? (
         <WhatsAppSendButton threadRef={ctx.threadRef} messageId={message.id} />
@@ -275,6 +292,35 @@ function AssistantMessageMeta({
         <MessageTimestamp at={message.updatedAt} timestampFormat={ctx.timestampFormat} />
       )}
     </div>
+  );
+}
+
+function UsePodcastPromptButton({
+  threadRef,
+  prompt,
+}: {
+  threadRef: ScopedThreadRef;
+  prompt: string;
+}) {
+  const gt = useGT();
+  const available = usePodcastPromptAvailable(threadRef);
+  if (!available) return null;
+  const label = gt`Use as podcast prompt`;
+  return (
+    <SharedTooltipTrigger
+      label={label}
+      render={
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          aria-label={label}
+          onClick={() => applyPodcastPrompt(threadRef, prompt)}
+        />
+      }
+    >
+      <PodcastIcon className="size-3" />
+    </SharedTooltipTrigger>
   );
 }
 

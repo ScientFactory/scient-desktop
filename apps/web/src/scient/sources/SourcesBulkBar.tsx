@@ -1,5 +1,4 @@
 import { msg, type Msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { m as resolveMessage } from "~/i18n/messages";
 import {
   SCIENT_SOURCES_BULK_SOURCE_LIMIT,
   scientSourceTagCounts,
@@ -35,6 +34,7 @@ import {
   MenuTrigger,
 } from "../../components/ui/menu";
 import { toastManager } from "../../components/ui/toast";
+import type { MessageResolver } from "~/i18n/messages";
 import { useComposerHandleContext } from "../../composerHandleContext";
 import { ScientTooltip } from "../presentation/ScientTooltip";
 import { restoreScientSource } from "./client";
@@ -71,7 +71,9 @@ export function announceSourcesMovedToTrash(input: {
   /** On a personal Library: how many of the moved sources other projects also have. */
   readonly alsoElsewhere?: number;
   readonly onRestored: () => Promise<unknown>;
+  readonly m: MessageResolver;
 }) {
+  const resolveMessage = input.m;
   if (input.failed) {
     toastManager.add({
       type: "error",
@@ -99,7 +101,7 @@ export function announceSourcesMovedToTrash(input: {
       msg`${plural({ count: input.sourceIds.length }, { "=1": "Moved 1 source to Trash", other: part`Moved ${{ count: input.sourceIds.length }} sources to Trash` })}`,
     ),
     ...(input.alsoElsewhere
-      ? { description: someAlsoInOtherProjectsLabel(input.alsoElsewhere) }
+      ? { description: someAlsoInOtherProjectsLabel(input.alsoElsewhere, resolveMessage) }
       : {}),
     actionProps: {
       children: resolveMessage(msg({ context: "verb, button that undoes a change" })`Undo`),
@@ -116,7 +118,9 @@ async function restoreAll(input: {
   readonly environmentId: EnvironmentId;
   readonly root: string;
   readonly sourceIds: ReadonlyArray<string>;
+  readonly m: MessageResolver;
 }) {
+  const resolveMessage = input.m;
   const settled = await settleInBatches(input.sourceIds, (sourceId) =>
     restoreScientSource(input.environmentId, { root: input.root, sourceId }),
   );
@@ -127,8 +131,8 @@ async function restoreAll(input: {
     const first = failed[0]!;
     const reason =
       first.status === "rejected"
-        ? sourcesErrorMessage(first.reason)
-        : (restoreProblem(first.value) ?? null);
+        ? sourcesErrorMessage(first.reason, resolveMessage)
+        : (restoreProblem(first.value, resolveMessage) ?? null);
     toastManager.add({
       type: "error",
       title: resolveMessage(
@@ -238,7 +242,7 @@ export function SourcesBulkBar(props: {
   const m = useMessages();
   const gt = useGT();
   const { organize, library } = props;
-  const addToProject = library?.listed === "library" ? library.onAddToProject : undefined;
+  const addToProject = library?.onAddToProject;
   const removeFromProject = library?.listed === "project" ? library.onRemoveFromProject : undefined;
   const { progress } = organize;
   const [removing, setRemoving] = useState(false);
@@ -264,6 +268,7 @@ export function SourcesBulkBar(props: {
     });
   };
   const notInProject = selected.filter((record) => record.pinned === false);
+  const addable = notInProject.filter((record) => !record.fromSnapshot);
   // A change in parts reports in this bar, where Stop is, and in its toast: the naming dialog
   // closes as it starts. A smaller change keeps the dialog open until it is answered.
   const named = async (change: Promise<unknown>) => {
@@ -310,13 +315,13 @@ export function SourcesBulkBar(props: {
           {count > 0 || !progress ? gt`${{ count: count.toLocaleString() }} selected` : null}
         </span>
         <div className="flex flex-wrap items-center gap-1 @max-[30rem]/bulk:-order-1 @max-[30rem]/bulk:basis-full">
-          {addToProject && notInProject.length > 0 ? (
+          {addToProject && addable.length > 0 ? (
             <Button
               type="button"
               size="xs"
               variant="ghost"
               disabled={busy}
-              onClick={() => runOnSelection(() => addToProject(notInProject))}
+              onClick={() => runOnSelection(() => addToProject(addable))}
             >
               <FolderPlus />
               {m(LIBRARY_LABELS.addToProject)}
@@ -446,7 +451,7 @@ export function SourcesBulkBar(props: {
               </MenuPopup>
             </Menu>
           ) : null}
-          {removeFromProject ? (
+          {removeFromProject && !notInProject.length ? (
             <ScientTooltip content={m(LIBRARY_LABELS.removeFromProject)}>
               <Button
                 type="button"

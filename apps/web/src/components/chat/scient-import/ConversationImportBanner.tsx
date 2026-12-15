@@ -4,13 +4,13 @@ import type {
   OrchestrationV2AppThread,
 } from "@t3tools/contracts";
 import { importTimesShiftedNotice } from "@scientfactory/conversation";
-import { msg, T, useMessages, Var, plural, part } from "gt-react";
+import { mSource, msg, T, useMessages, Var, plural, part } from "gt-react";
 import { ImportIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { ComposerBanner } from "../ComposerBanner";
 import type { ComposerBannerStackItem } from "../ComposerBannerStack";
-import { m, type MessageResolver } from "../../../i18n/messages";
+import type { MessageResolver } from "../../../i18n/messages";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 
 /** One item of the "Not included: …" list. */
@@ -64,7 +64,7 @@ export function conversationImportNotice(
   conversationImport: OrchestrationConversationImport,
   sessionStarted = false,
   takenOver = false,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   readonly title: string;
   readonly description: string;
@@ -174,7 +174,7 @@ export function conversationImportBannerItem(
     | undefined,
   onDismiss: () => void,
   continuedFrom: ReactNode = null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem | null {
   const conversationImport = thread?.conversationImport ?? null;
   if (thread == null || conversationImport === null || thread.activeProviderThreadId !== null)

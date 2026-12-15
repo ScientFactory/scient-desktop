@@ -26,6 +26,12 @@ const files = vi.hoisted(() => ({
   localApi: undefined as unknown,
 }));
 
+vi.mock("~/scient/files/changeEntriesCommand", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const granted = Atom.make(true);
+  return { changeEntriesCommand: { permissionAtom: () => granted } };
+});
+
 vi.mock("~/state/use-atom-command", () => ({
   useAtomCommand: () => files.listDirectory,
 }));
@@ -181,6 +187,112 @@ describe("Files panel refresh", () => {
     window.dispatchEvent(new Event("blur"));
     window.dispatchEvent(new Event("focus"));
     await expect.poll(screen.visiblePaths).toContain("from-elsewhere.tex");
+  });
+
+  it("offers candidates, marks a nested folder, then removes only its designation", async () => {
+    setup();
+    files.localApi = { contextMenu: { show: showContextMenuFallback } };
+    using _menu = {
+      [Symbol.dispose]: () => {
+        dismissContextMenu();
+        files.localApi = undefined;
+      },
+    };
+    files.directories = {
+      "": [entry("life", "directory")],
+      life: [entry("life/_inbox", "directory")],
+    };
+    let path: string | null = null;
+    const actions: string[] = [];
+    files.listDirectory.mockImplementation(async ({ input }) => {
+      const change = input.change;
+      if (change) {
+        actions.push(change.action);
+        if (change.action === "assign") path = change.folder;
+        if (change.action === "remove") path = null;
+        return AsyncResult.success({
+          entries: [],
+          inbox: { path, count: 2, suggestions: ["life/_inbox"] },
+        });
+      }
+      return AsyncResult.success({
+        entries: files.directories[input.relativeDirectory] ?? [],
+        complete: true,
+        ...(input.relativeDirectory === "" ? { inbox: { path, count: 2 } } : {}),
+      });
+    });
+    await using screen = await renderPanel();
+    await expect.poll(screen.visiblePaths).toContain("life/");
+    const tree = () => screen.container.querySelector("file-tree-container")!.shadowRoot!;
+    const row = (folder: string) =>
+      tree().querySelector<HTMLElement>(`[data-item-path="${folder}/"]`)!;
+    await userEvent.click(page.getByRole("button", { name: "Files menu" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Add Inbox" }));
+    const useFolder = page.getByRole("button", { name: "Use life/_inbox" });
+    await expect.element(useFolder).toBeVisible();
+    expect(actions).toEqual(["inspect"]);
+    await userEvent.click(useFolder);
+    await expect.poll(() => path).toBe("life/_inbox");
+    await userEvent.click(row("life"));
+    await expect.poll(screen.visiblePaths).toContain("life/_inbox/");
+    const badge = () =>
+      row("life/_inbox")?.querySelector('[data-item-section="decoration"]')?.textContent;
+    await expect.poll(badge).toBe("_inbox2");
+    const menu = () =>
+      row("life/_inbox").dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          button: 2,
+          clientX: 85,
+          clientY: 80,
+        }),
+      );
+    menu();
+    await userEvent.click(page.getByRole("menuitem", { name: "Remove Inbox designation" }));
+    await expect.poll(() => actions.at(-1)).toBe("remove");
+    await expect.poll(badge).not.toBe("_inbox2");
+    menu();
+    await userEvent.click(page.getByRole("menuitem", { name: "Use as Inbox" }));
+    await expect.poll(badge).toBe("_inbox2");
+    expect(actions).toEqual(["inspect", "assign", "remove", "assign"]);
+  });
+
+  it("keeps the real Inbox path and updates the badge without expanding the folder", async () => {
+    setup();
+    const inbox = entry("Inbox - Spring", "directory");
+    files.directories[""] = [{ ...inbox, inboxCount: 3 }];
+    await using screen = await renderPanel();
+    await expect.poll(screen.visiblePaths).toEqual(["Inbox - Spring/"]);
+    const decorationRow = () =>
+      screen.container
+        .querySelector("file-tree-container")!
+        .shadowRoot!.querySelector(
+          '[data-item-path="Inbox - Spring/"] [data-item-section="decoration"]',
+        );
+    const decoration = () => decorationRow()?.textContent;
+    const labelLeft = () =>
+      decorationRow()!.querySelector("span > span")!.getBoundingClientRect().left;
+    await expect.poll(decoration).toBe("Inbox3");
+    const initialLeft = labelLeft();
+    files.directories[""] = [{ ...inbox, inboxCount: 0 }];
+    await act(() => refreshProjectFiles(props.environmentId, props.cwd));
+    await expect.poll(decoration).toBe("Inbox");
+    expect(labelLeft()).toBeCloseTo(initialLeft, 0);
+    // A current server also reports the designated folder in the root listing.
+    files.listDirectory.mockResolvedValue(
+      AsyncResult.success({
+        entries: [{ ...inbox, inboxCount: 2 }],
+        complete: true,
+        inbox: { path: inbox.relativePath, count: 2 },
+      }),
+    );
+    await act(() => refreshProjectFiles(props.environmentId, props.cwd));
+    await expect.poll(decoration).toBe("Inbox2");
+    expect(
+      files.listDirectory.mock.calls.every(([request]) => request.input.relativeDirectory === ""),
+    ).toBe(true);
   });
 
   it.each(["a folder listing", "coming back to the window"] as const)(

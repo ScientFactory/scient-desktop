@@ -6,15 +6,14 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { msg } from "gt-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { msg, useMessages } from "gt-react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import type { OpenPreviewMutation } from "~/browser/openFileInPreview";
 import { isPreviewAvailableFor } from "~/browser/previewRuntime";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { useDiscoveredPortsState } from "~/portDiscoveryState";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 
 import {
   captureProjectScriptPreviewWaitBaseline,
@@ -49,6 +48,8 @@ export function useProjectScriptAutoPreview<E>(input: {
   readonly openPreview: OpenPreviewMutation<E>;
   readonly canFocusPreview?: () => boolean;
 }): (script: ProjectScript, launchThreadRef: ScopedThreadRef) => Promise<void> {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const [pending, setPending] = useState<PendingProjectScriptPreview | null>(null);
   const pendingRef = useRef<PendingProjectScriptPreview | null>(null);
   const nextRequestIdRef = useRef(0);
@@ -169,8 +170,10 @@ export function useProjectScriptAutoPreview<E>(input: {
       if (!clearPending(pending.id)) return;
       toastManager.add({
         type: "info",
-        title: m(msg("Preview is still starting")),
-        description: m(msg("It will appear under Local previews when the server is ready.")),
+        title: readMessages()(msg("Preview is still starting")),
+        description: readMessages()(
+          msg("It will appear under Local previews when the server is ready."),
+        ),
       });
     }, PROJECT_SCRIPT_PREVIEW_START_TIMEOUT_MS);
     return () => window.clearTimeout(timeout);

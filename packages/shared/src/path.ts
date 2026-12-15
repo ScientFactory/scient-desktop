@@ -41,7 +41,7 @@ function isRootPath(value: string): boolean {
 }
 
 function trimTrailingPathSeparators(value: string): string {
-  if (value.length === 0 || isRootPath(value)) {
+  if (value.length === 0 || isRootPath(value) || /^[a-zA-Z]:$/.test(value)) {
     return value;
   }
   const trimmed = value.startsWith("/")
@@ -87,7 +87,7 @@ export function normalizeFileMetadataPath(value: string): string {
 }
 
 // Windows refuses these as file names, with or without an extension.
-const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
+const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])$/;
 
 // Latin letters NFKD leaves whole (ł, ø, ß) or splits with a spacing mark (Ŀ, ŉ).
 const LATIN_FOLDS: Record<string, string> = {
@@ -131,11 +131,26 @@ export function foldLatinDiacritics(text: string): string {
 
 /** Lowercases and folds accented Latin letters, leaving marks on other scripts intact. */
 export function foldSearchText(text: string): string {
+  if (!/[^\x00-\x7f]/.test(text)) return text.toLowerCase();
   return text
     .toLowerCase()
     .normalize("NFC")
     .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
 }
+
+// SCIENT-FORK:START — preserve the spelling of visible folder names.
+export function isScientProjectName(value: string): boolean {
+  const name = value.trim();
+  return (
+    name.length > 0 &&
+    name.length <= 200 &&
+    !/[<>:"/\\|?*\u0000-\u001f]/u.test(name) &&
+    !name.endsWith(".") &&
+    !WINDOWS_RESERVED_NAME.test((name.split(".")[0] ?? "").trim().toLowerCase()) &&
+    new TextEncoder().encode(name).length <= 255
+  );
+}
+// SCIENT-FORK:END
 
 export function newProjectFolderName(name: string): string {
   const slug = foldLatinDiacritics(name)

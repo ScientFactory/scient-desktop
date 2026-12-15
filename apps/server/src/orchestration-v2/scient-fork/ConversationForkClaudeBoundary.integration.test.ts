@@ -21,16 +21,16 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as Claude from "../Adapters/ClaudeAdapterV2.ts";
+import * as Claude from "../Adapters/ClaudeAdapter.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { EventSinkV2 } from "../EventSink.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import * as Registry from "../ProviderAdapterRegistry.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import { CLAUDE_MODEL_SELECTION } from "../testkit/fixtures/shared.ts";
+import { CLAUDE_MODEL_SELECTION } from "../../../testkit/fixtures/shared.ts";
 import { freezeConversationForkNativeSource } from "./ConversationForkNativeSource.ts";
-import { forkConversation } from "../testkit/ConversationForkCommand.ts";
+import { forkConversation } from "../../../testkit/ConversationForkCommand.ts";
 
 const sourceId = ThreadId.make("claude-root-boundary-source");
 const targetId = ThreadId.make("claude-root-boundary-target");
@@ -104,7 +104,7 @@ it.live.each([
       const path = yield* Path.Path;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const processSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const adapter = Claude.makeClaudeAdapterV2({
+      const adapter = Claude.makeClaudeAdapter({
         random,
         instanceId: Claude.CLAUDE_DEFAULT_INSTANCE_ID,
         settings,

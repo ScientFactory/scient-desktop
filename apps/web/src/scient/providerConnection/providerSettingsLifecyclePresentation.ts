@@ -15,7 +15,7 @@ import {
   isProviderRuntimePresentedAsInstalled,
   needsManagedRuntimeRecovery,
 } from "./providerConnectionPresentation";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { hasExternalProviderUpdate } from "./providerLifecycleActions";
 import { useProviderSignInStartingHere } from "./providerSignInStarting";
@@ -119,9 +119,9 @@ export function useProviderSettingsLifecyclePresentation(
 export function providerSettingsLifecyclePresentation(
   provider: ServerProvider | undefined,
   displayName: string,
-  options: { readonly startingHere?: boolean; readonly resolve?: MessageResolver } = {},
+  options: { readonly startingHere?: boolean; readonly resolve: MessageResolver },
 ): ProviderSettingsLifecyclePresentation {
-  const r = options.resolve ?? m;
+  const r = options.resolve;
   if (!provider) {
     return {
       kind: "checking",

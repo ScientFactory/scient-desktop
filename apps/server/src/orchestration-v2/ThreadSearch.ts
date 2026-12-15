@@ -366,6 +366,35 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
 }
 
+// Settled predicates repeat the active shell index expressions so SQLite filters on the index
+// before it reads and parses payload_json.
+export const olderSettledTitleCandidatesQuery = (
+  sql: SqlClient.SqlClient,
+  { before, projectIds }: { readonly before: string; readonly projectIds: string | null },
+) => sql`
+  SELECT
+    threads.thread_id AS id,
+    json_extract(threads.payload_json, '$.title') AS title,
+    json_extract(threads.payload_json, '$.branch') AS branch,
+    json_extract(threads.payload_json, '$.pullRequests') AS "pullRequests",
+    json_extract(threads.payload_json, '$.linkedPullRequest') AS "linkedPullRequest",
+    json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
+    json_extract(threads.payload_json, '$.issues') AS issues,
+    json_extract(threads.payload_json, '$.opens') AS opens,
+    json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
+    json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
+    json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt",
+    projects.title AS "projectTitle"
+  FROM orchestration_v2_projection_threads AS threads
+  INNER JOIN projection_projects AS projects
+    ON projects.project_id = threads.project_id
+  WHERE (CASE WHEN json_valid(threads.payload_json) THEN json_extract(threads.payload_json, '$.settledOverride') END) = 'settled'
+    AND (CASE WHEN json_valid(threads.payload_json) THEN json_extract(threads.payload_json, '$.settledAt') END) < ${before}
+    AND ${searchableThreadCondition(sql, "threads")}
+    AND projects.deleted_at IS NULL
+    ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
+`;
+
 // Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
 // Both paths narrow Latin tokens with Latin-1 and Extended-A/B/Additional accent variants.
 // Without FTS5 trigrams, or for two-character CJK words, scan the same eligible messages;
@@ -388,8 +417,7 @@ export const messageHitsQuery = (
         ON projects.project_id = threads.project_id
       WHERE ${searchableThreadCondition(sql, "threads")}
         AND projects.deleted_at IS NULL
-        AND (${projectIds} IS NULL
-          OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
+        ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
         AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
     )
     ${
@@ -527,7 +555,7 @@ const forkHistoryHitsQuery = (
         COALESCE(frozen.message_json, message.payload_json) AS payload_json,
         COALESCE(json_extract(frozen.message_json, '$.createdAt'), message.created_at)
           AS created_at
-      FROM scient_fork_history AS history
+      FROM scient_read_fork_history AS history
       LEFT JOIN scient_fork_frozen_items AS frozen
         ON frozen.thread_id = history.thread_id AND frozen.position = history.position
       LEFT JOIN orchestration_v2_projection_messages AS message
@@ -708,7 +736,7 @@ export const make = Effect.gen(function* () {
         ON projects.project_id = threads.project_id
       WHERE ${searchableThreadCondition(sql, "threads")}
         AND projects.deleted_at IS NULL
-        AND (${projectId} IS NULL OR threads.project_id = ${projectId})
+        ${projectId === null ? sql`` : sql`AND threads.project_id = ${projectId}`}
     `,
   });
 
@@ -718,30 +746,7 @@ export const make = Effect.gen(function* () {
       projectIds: Schema.NullOr(TokenList),
     }),
     Result: OlderSettledTitleRow,
-    execute: ({ before, projectIds }) => sql`
-      SELECT
-        threads.thread_id AS id,
-        json_extract(threads.payload_json, '$.title') AS title,
-        json_extract(threads.payload_json, '$.branch') AS branch,
-        json_extract(threads.payload_json, '$.pullRequests') AS "pullRequests",
-        json_extract(threads.payload_json, '$.linkedPullRequest') AS "linkedPullRequest",
-        json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
-        json_extract(threads.payload_json, '$.issues') AS issues,
-        json_extract(threads.payload_json, '$.opens') AS opens,
-        json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
-        json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
-        json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt",
-        projects.title AS "projectTitle"
-      FROM orchestration_v2_projection_threads AS threads
-      INNER JOIN projection_projects AS projects
-        ON projects.project_id = threads.project_id
-      WHERE ${searchableThreadCondition(sql, "threads")}
-        AND projects.deleted_at IS NULL
-        AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
-        AND json_extract(threads.payload_json, '$.settledAt') < ${before}
-        AND (${projectIds} IS NULL
-          OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
-    `,
+    execute: (request) => olderSettledTitleCandidatesQuery(sql, request),
   });
 
   const olderSettledIds = SqlSchema.findAll({
@@ -755,9 +760,9 @@ export const make = Effect.gen(function* () {
       SELECT threads.thread_id AS id
       FROM orchestration_v2_projection_threads AS threads
       WHERE threads.thread_id IN (SELECT value FROM json_each(${threadIds}))
+        AND (CASE WHEN json_valid(threads.payload_json) THEN json_extract(threads.payload_json, '$.settledOverride') END) = 'settled'
+        AND (CASE WHEN json_valid(threads.payload_json) THEN json_extract(threads.payload_json, '$.settledAt') END) < ${before}
         AND ${searchableThreadCondition(sql, "threads")}
-        AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
-        AND json_extract(threads.payload_json, '$.settledAt') < ${before}
         AND (${projectIds} IS NULL
           OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
     `,

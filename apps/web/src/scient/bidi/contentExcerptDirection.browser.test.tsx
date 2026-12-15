@@ -23,8 +23,7 @@ it("shows a French message's preview left to right in a Hebrew interface", async
       <TimelineMinimap
         hasPersistentGutter
         hitStrip={{ left: 0, width: 24 }}
-        currentIndex={0}
-        atEnd={false}
+        ref={null}
         items={[
           {
             id: "a",

@@ -6,11 +6,11 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { resolveBrowserDefaults } from "~/browser/browserDefaults";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 import { accountsState } from "./accountsState";
@@ -31,7 +31,9 @@ function browserProfileMenu(input: {
   readonly defaultProfileId: string;
   readonly projectProfileId: string | undefined;
   readonly threadProfileId: string | undefined;
+  readonly m: MessageResolver;
 }): ContextMenuItem<BrowserProfileMenuId> {
+  const { m } = input;
   const named = (id: string | undefined) => input.profiles.find((profile) => profile.id === id);
   const project = named(input.projectProfileId);
   const inherited = project ?? named(input.defaultProfileId);
@@ -74,6 +76,7 @@ export async function readBrowserProfileMenu(
     defaultProfileId: defaults.profileId,
     projectProfileId: projectId === null ? undefined : choices?.projects[projectId],
     threadProfileId: choices?.threads[threadRef.threadId]?.profileId,
+    m: await getMessages(),
   });
 }
 
@@ -88,7 +91,9 @@ export async function handleBrowserProfileMenuAction(action: string, threadRef: 
     threadRef.environmentId,
     { threadId: threadRef.threadId, profileId: chosen },
   );
-  if (result._tag !== "Success")
+  if (result._tag !== "Success") {
+    const m = await getMessages();
     toastManager.add({ type: "error", title: m(msg("Could not change the browser profile")) });
+  }
   return true;
 }

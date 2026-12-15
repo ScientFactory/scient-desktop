@@ -213,12 +213,17 @@ export class ElectronUpdater extends Context.Service<
     readonly setAllowDowngrade: (value: boolean) => Effect.Effect<void>;
     readonly setFullChangelog: (value: boolean) => Effect.Effect<void>;
     readonly setDisableDifferentialDownload: (value: boolean) => Effect.Effect<void>;
-    readonly checkForUpdates: Effect.Effect<void, ElectronUpdaterCheckForUpdatesError>;
+    readonly checkForUpdates: (
+      manualInstall: boolean,
+    ) => Effect.Effect<void, ElectronUpdaterCheckForUpdatesError>;
     readonly downloadUpdate: Effect.Effect<void, ElectronUpdaterDownloadUpdateError>;
     readonly prepareUpdate: (
       expectedVersion: string,
     ) => Effect.Effect<void, ElectronUpdaterPrepareUpdateError>;
+    // SCIENT-FORK: only record a Quit handoff after the matching native event.
+    readonly readyNativeVersion: Effect.Effect<string | null>;
     readonly authorizedNativeVersion: Effect.Effect<string | null>;
+    readonly prepareInstall: Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
     readonly quitAndInstall: (options: {
       readonly expectedVersion: string;
       readonly isSilent: boolean;
@@ -284,10 +289,22 @@ export const make = ElectronUpdater.of({
       });
     },
   ),
-  checkForUpdates: Effect.suspend(() => {
+  checkForUpdates: Effect.fn("ElectronUpdater.checkForUpdates")(function (manualInstall) {
     const channel = autoUpdater.channel;
     return Effect.tryPromise({
-      try: () => autoUpdater.checkForUpdates(),
+      try: () => {
+        if (!manualInstall || !(autoUpdater instanceof AppImageUpdater))
+          return autoUpdater.checkForUpdates();
+        // AppImageUpdater skips even metadata without APPIMAGE. The activation check is
+        // synchronous. Packaged apps still read resources/app-update.yml.
+        const previous = autoUpdater.forceDevUpdateConfig;
+        try {
+          autoUpdater.forceDevUpdateConfig = true;
+          return autoUpdater.checkForUpdates();
+        } finally {
+          autoUpdater.forceDevUpdateConfig = previous;
+        }
+      },
       catch: (cause) => new ElectronUpdaterCheckForUpdatesError({ channel, cause }),
     }).pipe(Effect.asVoid);
   }),
@@ -314,9 +331,35 @@ export const make = ElectronUpdater.of({
         }),
     });
   }),
+  // SCIENT-FORK:START — readiness requires the matching native receipt.
+  readyNativeVersion: Effect.sync(() =>
+    autoUpdater instanceof MacUpdater ? getMacPreparation().readyVersion : null,
+  ),
+  // SCIENT-FORK:END
   authorizedNativeVersion: Effect.sync(() =>
     autoUpdater instanceof MacUpdater ? getMacPreparation().authorizedVersion : null,
   ),
+  // SCIENT-FORK:START — macOS staging is the consented MacUpdatePreparation, which DesktopUpdates
+  // awaits before the final save. Reuse it; a second native check would fetch the archive again.
+  prepareInstall: Effect.suspend(() => {
+    if (!(autoUpdater instanceof MacUpdater)) return Effect.void;
+    const channel = autoUpdater.channel;
+    const version = getMacPreparation().authorizedVersion;
+    return Effect.tryPromise({
+      try: () =>
+        version === null
+          ? Promise.reject(new Error("The downloaded macOS update has no native preparation."))
+          : getMacPreparation().prepare(version),
+      catch: (cause) =>
+        new ElectronUpdaterQuitAndInstallError({
+          channel,
+          isSilent: true,
+          isForceRunAfter: true,
+          cause,
+        }),
+    });
+  }),
+  // SCIENT-FORK:END
   quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({
     expectedVersion,
     isSilent,
@@ -341,7 +384,8 @@ export const make = ElectronUpdater.of({
       return Effect.try({
         try: () => {
           if (autoUpdater instanceof MacUpdater) {
-            getMacPreparation().quitAndInstall(expectedVersion);
+            // SCIENT-FORK: only restart when requested.
+            getMacPreparation().quitAndInstall(expectedVersion, isForceRunAfter);
             return;
           }
           // electron-updater reports a failed installer launch as an "error" event and returns

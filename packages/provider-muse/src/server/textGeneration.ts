@@ -8,7 +8,6 @@ import {
 import type { MuseSettings } from "../settings.ts";
 import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
-import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -24,8 +23,10 @@ import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalo
 import { isMuseUsageLimitFailure } from "./usageLimits.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import {
+  decodeJsonReply,
   generatedThreadTitle,
   investigationUnsupported,
+  podcastTextRequest,
   timeoutResponse,
   TranscriptionPostProcessingOutput,
 } from "@t3tools/provider-core/server/textGenerationOperations";
@@ -85,7 +86,6 @@ const decodeApproval = Schema.decodeUnknownSync(ApprovalRequested);
 const decodeUserInput = Schema.decodeUnknownSync(UserInputRequested);
 const isMuseSdkError = Schema.is(MuseSdkError);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 type Operation = keyof ProviderTextGeneration;
 class MuseTurnFailure extends Schema.TaggedError<MuseTurnFailure>()("MuseTurnFailure", {
@@ -255,6 +255,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
   const runMuseJson = Effect.fn("runMuseJson")(function* <S extends Schema.Top>(input: {
     operation: Operation;
     prompt: string;
+    plainTextReply?: true;
     outputSchema: S;
     modelSelection: ModelSelection;
   }): Effect.fn.Return<S["Type"], TextGenerationError, S["DecodingServices"]> {
@@ -275,11 +276,18 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
       getModelSelectionStringOptionValue(input.modelSelection, "reasoningEffort") ??
         DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
     );
-    const jsonSchema = yield* encodeJson(toJsonSchemaObject(input.outputSchema)).pipe(
-      Effect.mapError(
-        (cause) => new TextGenerationError({ operation, detail: "Invalid output schema.", cause }),
-      ),
-    );
+    const jsonSchema = input.plainTextReply
+      ? undefined
+      : yield* encodeJson(toJsonSchemaObject(input.outputSchema)).pipe(
+          Effect.mapError(
+            (cause) =>
+              new TextGenerationError({ operation, detail: "Invalid output schema.", cause }),
+          ),
+        );
+    const prompt =
+      jsonSchema === undefined
+        ? `${input.prompt}\n\nDo not use tools or ask questions.`
+        : `${input.prompt}\n\nReturn only a JSON object matching this schema, with no markdown fences. Do not use tools or ask questions.\n${jsonSchema}`;
     const response = yield* Effect.gen(function* () {
       // Metadata requests already include their context and do not need checkout configuration.
       const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-muse-text-" });
@@ -299,15 +307,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         { interruptible: true },
       );
       return yield* Effect.tryPromise({
-        try: (signal) =>
-          generateMuseText(
-            host,
-            cwd,
-            `${input.prompt}\n\nReturn only a JSON object matching this schema, with no markdown fences. Do not use tools or ask questions.\n${jsonSchema}`,
-            modelId,
-            reasoningEffort,
-            signal,
-          ),
+        try: (signal) => generateMuseText(host, cwd, prompt, modelId, reasoningEffort, signal),
         catch: (cause) => new MuseSdkError({ operation: "generate text", cause }),
       });
     }).pipe(
@@ -329,18 +329,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         }),
       ),
     );
-    const decodeOutput = Schema.decodeEffect(input.outputSchema);
-    return yield* decodeJson(extractJsonObject(response)).pipe(
-      Effect.flatMap(decodeOutput),
-      Effect.mapError(
-        (cause) =>
-          new TextGenerationError({
-            operation,
-            detail: "Muse returned invalid structured output.",
-            cause,
-          }),
-      ),
-    );
+    return yield* decodeJsonReply(input, "Muse", response);
   });
 
   const generateCommitMessage: ProviderTextGeneration["generateCommitMessage"] = Effect.fn(
@@ -403,6 +392,10 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
+    generatePodcastText: Effect.fn("MuseTextGeneration.generatePodcastText")(
+      (input: Parameters<NonNullable<ProviderTextGeneration["generatePodcastText"]>>[0]) =>
+        runMuseJson(podcastTextRequest(input)),
+    ),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

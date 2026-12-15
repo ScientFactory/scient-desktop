@@ -80,6 +80,8 @@ import { speechStreamRouteLayer } from "./speech/stream.ts";
 import * as TranscriptionCompletion from "./transcription/TranscriptionCompletion.ts";
 import * as TranscriptionJobs from "./transcription/TranscriptionJobs.ts";
 import * as TranscriptionCloudEngines from "./transcription/CloudEngines.ts";
+import * as PodcastJobs from "./scient/podcast/PodcastJobs.ts";
+import * as PodcastMedia from "./scient/podcast/PodcastMedia.ts";
 import * as TranscriptionHttp from "./transcription/http.ts";
 import * as ChatGptTranscription from "./transcription/chatgpt.ts";
 import * as SpeechSynthesisStreams from "./speech/synthesisStreams.ts";
@@ -114,6 +116,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as OpenCodeRuntime from "@t3tools/provider-opencode/server/OpenCodeRuntime";
 import * as OpenCodeServerLedger from "@t3tools/provider-opencode/server/OpenCodeServerLedger";
 import * as ProviderHostLive from "./provider/ProviderHostLive.ts";
+import * as ProviderAutoUpdate from "./provider/ProviderAutoUpdate.ts";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
@@ -277,6 +280,7 @@ import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as DesktopAppUpdate from "./desktopUpdate/DesktopAppUpdate.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
+import * as HistoryReads from "./diagnostics/HistoryReads.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
@@ -301,6 +305,7 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
 import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
+import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
 import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
@@ -815,7 +820,11 @@ const layerIdleCompactionWorker = Layer.effectDiscard(
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
 const layerBackgroundCompactionWorker = Layer.effectDiscard(
-  BackgroundCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
+  Effect.gen(function* () {
+    const orchestrator = yield* OrchestratorV2;
+    const service = yield* BackgroundCompactionService.make;
+    yield* service.start(orchestrator.streamDomainEvents);
+  }),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
 const layerThreadPullRequestWorker = Layer.effectDiscard(
@@ -994,7 +1003,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(layerVcs),
   // SCIENT-FORK: WhatsApp beside devices, for the same RPC routes and MCP tools.
   Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice, layerWhatsApp)),
-  Layer.provideMerge(layerPersistence),
+  Layer.provideMerge(HistoryReads.layer.pipe(Layer.provideMerge(layerPersistence))),
   Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
   Layer.provideMerge(ProviderRegistry.layer),
   // hydration adds default instances to `providerInstances` on boot.
@@ -1225,6 +1234,8 @@ export const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
   ),
+  // Shares the WebSocket's ProviderMaintenanceRunner, so its updates queue behind manual ones.
+  ProviderAutoUpdate.layer,
 ).pipe(
   // SCIENT-FORK:START — provider lifecycle managers
   Layer.provide(ScientProviderLifecycleLive),
@@ -1269,6 +1280,7 @@ export const layerMakeRoutes = Layer.mergeAll(
     WhatsAppTalk.layer.pipe(
       Layer.provideMerge(
         Layer.mergeAll(
+          PodcastJobs.layer.pipe(Layer.provide(PodcastMedia.layer)),
           TranscriptionJobs.layer.pipe(Layer.provide(ChatGptTranscription.layer)),
           SpeechSynthesisStreams.layer.pipe(
             Layer.provideMerge(
@@ -1669,7 +1681,6 @@ const layerMakeServer = Layer.unwrap(
       layerHttpListening,
       layerDesktopReadySignal,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
-      layerTailscaleServe,
       layerCloudDesiredLinkReconcile,
       HeapSnapshot.layer,
     );
@@ -1683,6 +1694,8 @@ const layerMakeServer = Layer.unwrap(
       ),
       // SCIENT-FORK:END
       Layer.provideMerge(layerRuntimeServices),
+      // Serve and session recovery can shut down together while the HTTP listener still owns its port.
+      Layer.merge(layerTailscaleServe),
       // One gateway for the sessions that route through it and the /mcp/up route that serves them.
       Layer.provideMerge(
         McpGateway.layer.pipe(

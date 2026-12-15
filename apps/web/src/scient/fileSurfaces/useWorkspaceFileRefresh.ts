@@ -1,5 +1,5 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useLayoutEffect } from "react";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
@@ -20,7 +20,6 @@ import {
   getProjectFileQueryAtom,
   useProjectFileQuery,
 } from "~/components/files/projectFilesQueryState";
-import { m } from "~/i18n/messages";
 import { projectEnvironment } from "~/state/projects";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 
@@ -113,6 +112,7 @@ export function useWorkspaceFileRefresh(input: {
   readonly workspaceMutationId: string | null;
   readonly watchChanges?: boolean;
 }) {
+  const m = useMessages();
   const file = useProjectFileQuery(
     input.environmentId,
     input.cwd,

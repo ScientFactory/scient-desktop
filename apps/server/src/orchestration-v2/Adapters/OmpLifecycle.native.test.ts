@@ -20,7 +20,7 @@ import { OmpRpcProtocolError } from "effect-omp-rpc/errors";
 import { ompTarget } from "../../provider/omp/OmpTarget.ts";
 import { nativeOmpSession } from "../../provider/testUtils/nativeOmpSession.ts";
 import { scriptedOmpRpc } from "../../provider/testUtils/scriptedOmpRpc.ts";
-import type { ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 
 const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -93,8 +93,8 @@ const fixture = Effect.fnUntraced(function* () {
 const observe = Effect.fnUntraced(function* (
   session: Effect.Success<ReturnType<typeof nativeOmpSession>>,
 ) {
-  const events: ProviderAdapterV2Event[] = [];
-  const queue = yield* Queue.unbounded<ProviderAdapterV2Event>();
+  const events: ProviderAdapterEvent[] = [];
+  const queue = yield* Queue.unbounded<ProviderAdapterEvent>();
   const ended = yield* Deferred.make<void>();
   yield* session.events.pipe(
     Stream.runForEach((event) =>
@@ -103,7 +103,7 @@ const observe = Effect.fnUntraced(function* (
     Effect.ensuring(Deferred.succeed(ended, undefined)),
     Effect.forkScoped,
   );
-  const take = (predicate: (event: ProviderAdapterV2Event) => boolean) =>
+  const take = (predicate: (event: ProviderAdapterEvent) => boolean) =>
     Effect.gen(function* () {
       while (true) {
         const event = yield* Queue.take(queue);

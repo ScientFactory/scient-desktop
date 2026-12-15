@@ -8,7 +8,7 @@ import {
 import * as Schema from "effect/Schema";
 import type { DocumentPersistenceCurrentReview } from "@scientfactory/scient-document";
 import { History } from "lucide-react";
-import { msg, T, useGT, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -21,7 +21,6 @@ import { normalizeRenamePath } from "~/components/files/FileRenameButton";
 import { refreshProjectEntriesQuery } from "~/components/files/projectFilesQueryState";
 import { normalizeMarkdownReadSnapshot } from "~/scient/markdownEditor/persistence/markdownReadSnapshot";
 import { documentCurrentMissingReview } from "~/scient/markdownEditor/persistence/documentFailureReason";
-import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 import { OverleafKeptCopies } from "~/scient/overleaf/OverleafKeptCopies";
 
@@ -451,6 +450,7 @@ export function ScientFileVersionHistory(props: {
   readonly onReviewCurrent?: (currentRevision: string | null) => Promise<boolean>;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const list = useAtomCommand(projectEnvironment.listFileVersions, { reportFailure: false });
   const discard = useAtomCommand(projectEnvironment.discardFileVersion, { reportFailure: false });
   const read = useAtomCommand(projectEnvironment.readFileOrdered, { reportFailure: false });

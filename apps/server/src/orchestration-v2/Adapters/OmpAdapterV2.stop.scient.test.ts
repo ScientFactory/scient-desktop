@@ -14,7 +14,7 @@ import {
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import type { ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -141,8 +141,8 @@ const harness = Effect.fnUntraced(function* (
     lastVisitedAt: null,
     deletedAt: null,
   };
-  const events = yield* Queue.unbounded<ProviderAdapterV2Event>();
-  const recorded: ProviderAdapterV2Event[] = [];
+  const events = yield* Queue.unbounded<ProviderAdapterEvent>();
+  const recorded: ProviderAdapterEvent[] = [];
   const collect = () =>
     runtime.events.pipe(
       Stream.runForEach((event) => {
@@ -152,9 +152,7 @@ const harness = Effect.fnUntraced(function* (
       Effect.forkScoped,
     );
   yield* collect();
-  const until = Effect.fnUntraced(function* (
-    predicate: (event: ProviderAdapterV2Event) => boolean,
-  ) {
+  const until = Effect.fnUntraced(function* (predicate: (event: ProviderAdapterEvent) => boolean) {
     while (true) {
       const event = yield* Queue.take(events);
       if (predicate(event)) return event;

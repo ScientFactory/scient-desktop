@@ -226,8 +226,11 @@ describe("ProviderSettingsLifecycleAction", () => {
     expect(oneClickSignInMethod(withMethods("codex", ["codex_browser", "codex_device_code"]))).toBe(
       "codex_browser",
     );
+    expect(
+      oneClickSignInMethod(withMethods("claudeAgent", ["claude_console", "claude_subscription"])),
+    ).toBe("claude_subscription");
     for (const value of [
-      withMethods("claudeAgent", ["claude_subscription", "claude_console"]),
+      withMethods("claudeAgent", ["claude_console"]),
       withMethods("antigravity", ["antigravity_credentials"]),
       withMethods("grok", ["grok_account", "grok_device_code"]),
       withMethods("droid", ["droid_device_pairing"]),

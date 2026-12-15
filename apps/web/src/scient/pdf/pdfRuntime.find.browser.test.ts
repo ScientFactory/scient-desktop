@@ -1,0 +1,118 @@
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { FindState } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import { createPdfRuntime } from "./pdfRuntime";
+
+import "pdfjs-dist/legacy/web/pdf_viewer.css";
+
+/**
+ * A one-page PDF showing `text` in Helvetica. Byte 0x80 draws Turkish İ (U+0130), which
+ * WinAnsiEncoding lacks; other bytes are WinAnsi.
+ */
+function pdfShowing(text: string): Uint8Array {
+  const content = `BT /F1 14 Tf 72 700 Td (${text}) Tj ET`;
+  const objects = [
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [128 /Idotaccent] >> >>",
+    "<< /Type /Page /Parent 1 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 2 0 R >> >> >>",
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    "<< /Type /Catalog /Pages 1 0 R >>",
+  ];
+  let out = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objects.forEach((body, index) => {
+    offsets.push(out.length);
+    out += `${index + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  out += offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("");
+  out += `trailer\n<< /Size ${objects.length + 1} /Root ${objects.length} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Uint8Array.from(out, (char) => char.charCodeAt(0));
+}
+
+async function openPdf(text: string) {
+  const task = getDocument({ data: pdfShowing(text) });
+  const document = await task.promise;
+  const container = window.document.createElement("div");
+  container.style.cssText = "position:absolute;top:0;left:0;width:320px;height:600px;overflow:auto";
+  const viewerElement = window.document.createElement("div");
+  viewerElement.className = "pdfViewer";
+  container.append(viewerElement);
+  window.document.body.append(container);
+  const runtime = createPdfRuntime({ container, viewerElement, document, sourceUrl: "test:find" });
+  runtime.eventBus.on("pagesinit", () => {
+    runtime.viewer.currentScaleValue = "page-width";
+  });
+  // Once a page is drawn the viewer hands the find controller the document again, which drops
+  // a find sent before then; its pages promise settles after that.
+  await runtime.viewer.pagesPromise;
+  const found = { state: -1, total: 0 };
+  runtime.eventBus.on(
+    "updatefindcontrolstate",
+    ({ state, matchesCount }: { state: number; matchesCount: { total: number } }) =>
+      Object.assign(found, { state, total: matchesCount.total }),
+  );
+  // The state can arrive before the page's matches are counted.
+  runtime.eventBus.on(
+    "updatefindmatchescount",
+    ({ matchesCount }: { matchesCount: { total: number } }) => {
+      found.total = matchesCount.total;
+    },
+  );
+  /** Runs the reader's find and resolves with the highlighted text of every match. */
+  const find = async (query: string) => {
+    Object.assign(found, { state: -1, total: 0 });
+    runtime.eventBus.dispatch("find", {
+      source: runtime,
+      type: "",
+      query,
+      phraseSearch: true,
+      caseSensitive: false,
+      entireWord: false,
+      highlightAll: true,
+      findPrevious: false,
+      matchDiacritics: true,
+    });
+    await vi.waitFor(() => expect([FindState.FOUND, FindState.NOT_FOUND]).toContain(found.state));
+    if (found.state === FindState.NOT_FOUND) return [];
+    return await vi.waitFor(() => {
+      const highlights = Array.from(
+        container.querySelectorAll(".textLayer .highlight"),
+        (element) => element.textContent,
+      );
+      expect(highlights).toHaveLength(found.total);
+      return highlights;
+    });
+  };
+  return {
+    find,
+    [Symbol.asyncDispose]: async () => {
+      await runtime.destroy();
+      container.remove();
+      await task.destroy();
+    },
+  };
+}
+
+describe("finding text in a PDF", () => {
+  it("finds a Turkish dotted capital I typed as a plain i", async () => {
+    await using pdf = await openPdf("Merkez: \x80STANBUL \x80zmir IZMIR");
+
+    expect(await pdf.find("istanbul")).toEqual(["İSTANBUL"]);
+    // Highlights stay on the right letters after each İ's dot.
+    expect(await pdf.find("stanbul")).toEqual(["STANBUL"]);
+    expect(await pdf.find("zmir")).toEqual(["zmir", "ZMIR"]);
+    expect(await pdf.find("merkez: i")).toEqual(["Merkez: İ"]);
+    // A typed İ finds İ, and I as a typed i does.
+    expect(await pdf.find("İzmir")).toEqual(["İzmir", "IZMIR"]);
+  });
+
+  it("still tells letters apart by their accents", async () => {
+    await using pdf = await openPdf("r\xe9sum\xe9 and resume");
+
+    expect(await pdf.find("resume")).toEqual(["resume"]);
+    expect(await pdf.find("r\u00e9sum\u00e9")).toEqual(["résumé"]);
+  });
+});

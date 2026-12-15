@@ -725,7 +725,9 @@ features the way T3's `FeatureUsage` records T3's:
   `outcome` (`ok` or `error`) and `durationMs` through one router middleware keyed on the path.
 - **Agents:** Scient's working tools (`SCIENT_ACTION_TOOLS`: compute, notebooks, LaTeX, PDF,
   export, Overleaf, papers, sources, accounts, projects, skills) record `mcp.tool.invoked` on
-  success too. Read, list and status tools stay failure-only, as in T3.
+  success too. Read, list and status tools stay failure-only, as in T3, except
+  explicit WhatsApp reads, which count successful calls to measure adoption. Background
+  WhatsApp sync and successful status polls are excluded.
 - **Compute language:** `compute-run` operations from interactive Compute carry `language`.
 
 - **Messages people send:** `client.turn.requested` carries the message's length (`messageChars`,
@@ -1223,8 +1225,10 @@ them), and Node reads extended attributes only through a subprocess or a native 
 
 ## Background running
 
-"Keep Scient running in the background" is on by default on macOS and off by default on Windows
-and Linux, where collaborators turn it on to test it. Two Essential events, fully closed like the
+"Keep Scient running in the background" is on by default on macOS and Windows, and on Linux when
+a status notifier host (the tray area) is registered on the session bus at launch
+([`DesktopBackgroundDefault.ts`](../../apps/desktop/src/scient/backgroundRunning/DesktopBackgroundDefault.ts));
+with none, Linux starts with it off. Two Essential events, fully closed like the
 update events, say whether it works there. [`DesktopBackgroundFacts.ts`](../../apps/desktop/src/scient/backgroundRunning/DesktopBackgroundFacts.ts)
 records them into the update-facts journal above, so they follow the same gate (nothing is
 journaled while analytics is off for that launch, and what an earlier launch kept is deleted) and
@@ -1239,7 +1243,8 @@ after windowless time since the previous summary:
 - `reason`: `launch`, `daily` or `quit`.
 - `enabled`: the switch's effective value. A change takes effect at the next start, so after a
   `setting-changed` the behaviour follows the previous value until Scient starts again.
-- `setBy`: `default` (no choice stored, so the platform's default applies) or `person`.
+- `setBy`: `default` (no choice stored, so this computer's default applies) or `person`. On
+  Linux, `enabled` with `setBy: default` is the tray-area check at launch.
 - `daily` and `quit` only: `windowlessCount`, the windowless periods begun since the previous
   summary, and `windowlessTimeBucket`, the time with no window since then, including a period
   still under way. Consecutive `daily` and `quit` summaries cover disjoint intervals, so their
@@ -1266,7 +1271,8 @@ after windowless time since the previous summary:
   `cancelled`. A cancelled Quit is an attempt, not an exit: the period goes on.
 - `tray-failed`: `reason` is `no-icon` (no icon file for the platform) or `error` (Electron
   refused). A Linux desktop with no status notifier host shows no tray and reports no error, which
-  this cannot see.
+  this cannot see; there the default is off, so only a person who turned the switch on runs
+  windowless without a tray.
 - `splash-fallback`: with the switch off, a Quit cancelled with no window open showed the
   connecting splash because the primary backend was not ready.
 - `backend-restarted`: the primary backend became ready again while windowless; by design no
@@ -1285,14 +1291,14 @@ outboxes, so the same desktop counts as one installation per delivery mode. Coun
 reporting backend installation; a change between native and WSL-only delivery breaks that
 installation's history (its setting changes and periods continue under another identity).
 
-| Question                                                                | Where the answer is                                                                                                                                                                                                                                                                     |
-| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| How many installs on each platform have it on, by default or by choice? | Per installation, its latest summary folded with any later `setting-changed` (a summary can lag a change until the next launch or day): `platform`, `enabled`, `setBy`                                                                                                                  |
-| How often does Scient run with no window, and for how long?             | `daily` and `quit` summaries: summed `windowlessCount`, and `windowlessTimeBucket` as a distribution or a range of totals. Do not add the events' `windowlessBucket`, which would count periods twice                                                                                   |
-| How do people come back?                                                | `via` on `window-returned`                                                                                                                                                                                                                                                              |
-| How do they quit while windowless?                                      | `via` and `quitPrompt` on `quit`; actual exits exclude `cancelled`                                                                                                                                                                                                                      |
-| Does it fail?                                                           | `window-not-shown` (attempts), `tray-failed`, `splash-fallback`, `backend-restarted`                                                                                                                                                                                                    |
-| Do people turn it off again, and after how long?                        | `setting-changed` with `enabled: false`. Time to turn-off only from that installation's observed `setting-changed` to `enabled: true`; without one (default-on macOS, or an upgrade with a stored choice) the earlier exposure is unknown, at best a lower bound from its first summary |
+| Question                                                                | Where the answer is                                                                                                                                                                                                                                                                                                        |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| How many installs on each platform have it on, by default or by choice? | Per installation, its latest summary folded with any later `setting-changed` (a summary can lag a change until the next launch or day): `platform`, `enabled`, `setBy`                                                                                                                                                     |
+| How often does Scient run with no window, and for how long?             | `daily` and `quit` summaries: summed `windowlessCount`, and `windowlessTimeBucket` as a distribution or a range of totals. Do not add the events' `windowlessBucket`, which would count periods twice                                                                                                                      |
+| How do people come back?                                                | `via` on `window-returned`                                                                                                                                                                                                                                                                                                 |
+| How do they quit while windowless?                                      | `via` and `quitPrompt` on `quit`; actual exits exclude `cancelled`                                                                                                                                                                                                                                                         |
+| Does it fail?                                                           | `window-not-shown` (attempts), `tray-failed`, `splash-fallback`, `backend-restarted`                                                                                                                                                                                                                                       |
+| Do people turn it off again, and after how long?                        | `setting-changed` with `enabled: false`. Time to turn-off only from that installation's observed `setting-changed` to `enabled: true`; without one (default-on macOS, Windows or Linux with a tray area, or an upgrade with a stored choice) the earlier exposure is unknown, at best a lower bound from its first summary |
 
 The conformance corpus has ordinary and hostile cases for both events. The gateway accepts them
 unchanged (revision 10); its copy of the corpus is regenerated with the command above.
@@ -1355,3 +1361,20 @@ remain separate delivery-buffer limits. Account, profile, device and network
 observations stay outside PostHog. Deletion covers these observations as well as
 the event ledger. Permanent daily totals contain no account/installation IDs;
 shared-IP/time download candidates never change canonical identity automatically.
+
+### WhatsApp
+
+With product analytics enabled, opening WhatsApp settings records a
+`feature.viewed` event for `whatsapp.setup`. The server records `feature.used`
+with the prefix `whatsapp.` for link_started, linked, link_failed, connection_failed
+(once per connection outage, reset after reconnecting; phone removal and account
+restrictions are excluded), enabled (verified messaging setup), request (a new job
+accepted from a chat, including owner follow-ups), reply, reply_unconfirmed
+(delivery uncertain) and reply_failed (definite send failure or answer retrieval
+exhausted). Chat activity uses direct or group only. Reply duration runs from
+local observation to send confirmation. It includes offline waits. It does not
+measure when someone read a message. Progress updates and scheduled jobs are excluded.
+Successful agent sends and explicit reads now count alongside failures in
+`mcp.tool.invoked`. Successful status polls remain excluded. Counts from older
+clients cannot measure successful usage. No phone number, conversation identifier,
+group name, content or attachment is collected by these events.

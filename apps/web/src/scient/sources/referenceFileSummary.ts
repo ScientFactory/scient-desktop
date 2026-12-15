@@ -4,7 +4,7 @@ import type {
 } from "@t3tools/contracts";
 import { msg, part, plural } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 type Report = ScientSourcesFileImportResult["report"];
 type Item = ScientSourceImportOperation["items"][number];
@@ -101,7 +101,7 @@ export function referenceFileNotes(
     readonly items: ReadonlyArray<Item>;
     readonly sourceTitle?: ((sourceId: string) => string | null) | undefined;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReferenceFileNotes {
   const { report, items } = input;
   const notes: string[] = [];

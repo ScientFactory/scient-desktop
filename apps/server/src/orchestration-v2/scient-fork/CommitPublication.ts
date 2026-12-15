@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type * as SqlClient from "effect/sql/SqlClient";
 
-class CommitPublicationTransactionError extends Schema.TaggedError<CommitPublicationTransactionError>()(
+export class CommitPublicationTransactionError extends Schema.TaggedError<CommitPublicationTransactionError>()(
   "CommitPublicationTransactionError",
   { message: Schema.String },
 ) {}
@@ -13,8 +13,9 @@ export const isCommitPublicationTransactionError = Schema.is(CommitPublicationTr
 /** Keep the application cursor's commit and publication order identical. */
 export const makeCommitPublication = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   const publication = yield* Semaphore.make(1);
-  return Effect.fnUntraced(function* <A, E, R>(
-    transaction: Effect.Effect<A, E, R>,
+  /** Runs `commit`, which owns its SQL transaction, then `publish`, in publication order. */
+  const publishInOrder = Effect.fnUntraced(function* <A, E, R>(
+    commit: (restore: typeof Effect.interruptible) => Effect.Effect<A, E, R>,
     publish: (value: A) => Effect.Effect<void>,
   ) {
     // Every publishing write acquires the permit before the SQL connection.
@@ -28,8 +29,13 @@ export const makeCommitPublication = Effect.fnUntraced(function* (sql: SqlClient
       Effect.uninterruptibleMask((restore) =>
         // The body can be interrupted and rolled back. SQL commit and the
         // publication tail stay masked so cancellation cannot strand a commit.
-        sql.withTransaction(restore(transaction)).pipe(Effect.tap(publish)),
+        commit(restore).pipe(Effect.tap(publish)),
       ),
     );
   });
+  const commitAndPublish = <A, E, R>(
+    transaction: Effect.Effect<A, E, R>,
+    publish: (value: A) => Effect.Effect<void>,
+  ) => publishInOrder((restore) => sql.withTransaction(restore(transaction)), publish);
+  return { commitAndPublish, publishInOrder };
 });

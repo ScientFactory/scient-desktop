@@ -1,5 +1,5 @@
-import { msg } from "gt-react";
-import { m } from "../i18n/messages";
+import { getMessages, msg, mSource } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 // SCIENT-FORK:START — Account approvals and sign-in hand-offs use thread notifications.
 import {
   type AccountNotice,
@@ -138,6 +138,10 @@ export function startThreadNotifications(
     `scient-account:${environmentId}:${waitId}`;
   const accountToasts = new Map<string, ToastId>();
   const accountSystem = new Map<string, Notification>();
+  // The latest notice request per tag, so one superseded or withdrawn while its resolver loads
+  // is not shown.
+  const accountNoticeRequests = new Map<string, number>();
+  let accountNoticeSequence = 0;
   const withdrawAccountNotice = (tag: string) => {
     const toastId = accountToasts.get(tag);
     if (toastId !== undefined) toastManager.close(toastId);
@@ -219,6 +223,7 @@ export function startThreadNotifications(
     state: Pick<NotificationState, "thread" | "status">,
     // SCIENT-FORK:END
     kind: ThreadNotificationKind,
+    m: MessageResolver,
     // SCIENT-FORK:START — Account attention keeps shared notification settings and navigation.
     accountNotice?: AccountNotice,
     // SCIENT-FORK:END
@@ -364,7 +369,11 @@ export function startThreadNotifications(
   };
 
   // SCIENT-FORK:START — a wait with no chat (Scient's own upkeep) is shown with Accounts.
-  const presentAccountsNotice = (environmentId: EnvironmentId, notice: AccountNotice) => {
+  const presentAccountsNotice = (
+    environmentId: EnvironmentId,
+    notice: AccountNotice,
+    m: MessageResolver,
+  ) => {
     const tag = accountTag(environmentId, notice.waitId);
     withdrawAccountNotice(tag);
     const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
@@ -476,6 +485,7 @@ export function startThreadNotifications(
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
       const needsAttention =
         status === "input" ||
+        status === "action" ||
         status === "request" ||
         status === "approval" ||
         status === "failed" ||
@@ -515,7 +525,9 @@ export function startThreadNotifications(
       entry.gate.observe(state.thread.id, prior, state, {
         archived: state.thread.archivedAt !== null,
         quiet:
-          state.raw.latestRunStopRequested === true || !inProjectScope(environmentId, state.thread),
+          state.raw.latestRunStopRequested === true ||
+          state.raw.latestRunQuiet === true ||
+          !inProjectScope(environmentId, state.thread),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
       });
     }
@@ -528,7 +540,14 @@ export function startThreadNotifications(
       unsubscribe: () => {},
       gate: createThreadNotificationGate<ThreadId>((threadId, kind) => {
         const state = entry.previous.get(threadId);
-        if (state) present(environmentId, state, kind);
+        if (!state) return;
+        void getMessages().then((m) => {
+          if (watched.get(environmentId) !== entry) return;
+          const current = entry.previous.get(threadId);
+          if (current && visitedAtMs(current.thread) <= visitedAtMs(state.thread)) {
+            present(environmentId, state, kind, m);
+          }
+        });
       }),
     };
     let threads: ReadonlyArray<OrchestrationV2ThreadShell> | null = null;
@@ -564,24 +583,38 @@ export function startThreadNotifications(
       registry,
       environmentId,
       (notice) => {
-        const state = notice.threadId ? entry.previous.get(notice.threadId) : undefined;
-        const shell = registry.get(environmentShell.stateValueAtom(environmentId));
-        const raw =
-          state === undefined && Option.isSome(shell.snapshot)
-            ? shell.snapshot.value.threads.find((thread) => thread.id === notice.threadId)
-            : undefined;
-        if (state) present(environmentId, state, "input", notice);
-        else if (raw)
-          present(
-            environmentId,
-            { thread: presentThreadShell(environmentId, raw, null), status: "input" },
-            "input",
-            notice,
-          );
-        // Scient's own upkeep has no chat: its notice opens Accounts.
-        else presentAccountsNotice(environmentId, notice);
+        // The resolver arrives a tick later; a withdrawal or newer notice in between wins.
+        const tag = accountTag(environmentId, notice.waitId);
+        const request = (accountNoticeSequence += 1);
+        accountNoticeRequests.set(tag, request);
+        void getMessages().then((m) => {
+          if (watched.get(environmentId) !== entry || accountNoticeRequests.get(tag) !== request)
+            return;
+          accountNoticeRequests.delete(tag);
+          const state = notice.threadId ? entry.previous.get(notice.threadId) : undefined;
+          const shell = registry.get(environmentShell.stateValueAtom(environmentId));
+          const raw =
+            state === undefined && Option.isSome(shell.snapshot)
+              ? shell.snapshot.value.threads.find((thread) => thread.id === notice.threadId)
+              : undefined;
+          if (state) present(environmentId, state, "input", m, notice);
+          else if (raw)
+            present(
+              environmentId,
+              { thread: presentThreadShell(environmentId, raw, null), status: "input" },
+              "input",
+              m,
+              notice,
+            );
+          // Scient's own upkeep has no chat: its notice opens Accounts.
+          else presentAccountsNotice(environmentId, notice, m);
+        });
       },
-      (waitId) => withdrawAccountNotice(accountTag(environmentId, waitId)),
+      (waitId) => {
+        const tag = accountTag(environmentId, waitId);
+        accountNoticeRequests.delete(tag);
+        withdrawAccountNotice(tag);
+      },
     );
     // SCIENT-FORK:END
     entry.unsubscribe = () => {
@@ -663,13 +696,16 @@ export function startThreadNotifications(
 
   const syncProjectScope = () => {
     const settings = selectProjectGroupingSettings(getClientSettings());
-    const groups = buildSidebarProjectSnapshots({
-      projects: registry.get(environmentProjects.projectsAtom),
-      settings,
-      groupScratchProjects: true,
-      primaryEnvironmentId: registry.get(primaryEnvironmentIdAtom),
-      resolveEnvironmentLabel: () => null,
-    });
+    const groups = buildSidebarProjectSnapshots(
+      {
+        projects: registry.get(environmentProjects.projectsAtom),
+        settings,
+        groupScratchProjects: true,
+        primaryEnvironmentId: registry.get(primaryEnvironmentIdAtom),
+        resolveEnvironmentLabel: () => null,
+      },
+      mSource,
+    );
     const scope = resolveSidebarProjectScope({
       groups,
       keys: useUiStateStore.getState().sidebarProjectScopeKeys,

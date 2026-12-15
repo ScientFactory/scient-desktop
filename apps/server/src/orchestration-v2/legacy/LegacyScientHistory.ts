@@ -307,7 +307,7 @@ export const importLegacyHistory = Effect.fn("LegacyScientHistory.import")(funct
   );
   const positionedItems = yield* sql<{ payload_json: string; ordinal: number }>`
     SELECT items.payload_json, positions.ordinal
-    FROM orchestration_v2_projection_turn_items AS items
+    FROM scient_read_turn_items AS items
     JOIN orchestration_v2_turn_item_positions AS positions
       ON positions.thread_id = items.thread_id AND positions.turn_item_id = items.turn_item_id
     WHERE items.thread_id = ${threadId}
@@ -445,7 +445,7 @@ export const importLegacyHistory = Effect.fn("LegacyScientHistory.import")(funct
         const prior = alreadyImported
           ? yield* sql<{
               payload_json: string;
-            }>`SELECT payload_json FROM orchestration_v2_projection_turn_items
+            }>`SELECT payload_json FROM scient_read_turn_items
               WHERE thread_id = ${threadId} AND turn_item_id = ${row.item_id}`
           : [];
         const previous = prior[0] ? yield* decodeTurnItemRow(prior[0].payload_json) : undefined;

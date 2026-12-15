@@ -1,5 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
+import { ScientProjectImportAction } from "../../scient/onboarding/ScientProjectImportAction";
 import { T, useGT } from "gt-react";
 import { FolderOpenIcon, FolderPlusIcon, LayersIcon } from "lucide-react";
 
@@ -16,6 +16,7 @@ import {
   projectScopeMenuGroups,
   selectEnvironmentAxis,
 } from "./settingsScopeAxis";
+import { textDirection } from "~/textDirection";
 
 export function ProjectsSettings() {
   const gt = useGT();
@@ -97,15 +98,13 @@ function ImportProjectsSection() {
     <SettingsSection title={title} hideTitle>
       <SettingsRow
         title={title}
-        description={environment.label}
+        description={<span dir={textDirection(environment.label)}>{environment.label}</span>}
         control={
-          <Button
-            size="sm"
-            variant="outline"
-            render={<Link to="/welcome" hash={`projects:${environment.environmentId}`} />}
-          >
-            <T context="verb, opens a page">Open</T>
-          </Button>
+          <ScientProjectImportAction
+            key={environment.environmentId}
+            settings
+            machine={environment}
+          />
         }
       />
     </SettingsSection>

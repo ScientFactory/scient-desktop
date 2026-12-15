@@ -10,7 +10,7 @@ export function BackgroundRunningSetting() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const bridge = window.desktopBridge;
-  // The main process applies the platform's default; the renderer never assumes one.
+  // The main process applies this computer's default; the renderer never assumes one.
   const [enabled, setEnabled] = useState(() => bridge?.getKeepRunningInBackground?.() === true);
   const [pending, setPending] = useState(false);
   const setKeepRunningInBackground = bridge?.setKeepRunningInBackground;

@@ -18,6 +18,7 @@ import {
   type AnalysisRunSnapshot,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
@@ -360,7 +361,7 @@ describe("Compute batch lifecycle", () => {
 
     let cancel!: ReturnType<typeof useCancelComputeBatchRun>;
     function CloseOwner() {
-      const command = useCancelComputeBatchRun();
+      const command = useCancelComputeBatchRun(mSource);
       useEffect(() => {
         cancel = command;
       }, [command]);

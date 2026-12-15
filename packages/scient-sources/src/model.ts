@@ -1090,6 +1090,7 @@ export type ScientSourceUses = typeof ScientSourceUses.Type;
 
 /** What each citation key of one document names, read with that document's bibliographies. */
 export const ScientSourceCitationKeys = Schema.Struct({
+  warning: Schema.optionalKey(NonEmptyString),
   keys: Schema.Array(
     Schema.Struct({
       /** As requested. */

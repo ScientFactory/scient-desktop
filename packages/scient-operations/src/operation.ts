@@ -7,6 +7,9 @@ export type OperationCapability =
   | "documents:build"
   | "compute"
   | "transcription"
+  | "podcasts:read"
+  | "podcasts:write"
+  | "podcasts:narrate"
   | "skills:read"
   /** Save and read the user's own (personal) skills. */
   | "skills:write"

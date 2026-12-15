@@ -19,7 +19,7 @@ import * as Stream from "effect/Stream";
 
 import type { ResolvedModelConnection } from "../../customModels.ts";
 import { nativeOmpSession } from "../testUtils/nativeOmpSession.ts";
-import type { ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as OmpExecutableGate from "./OmpExecutableGate.ts";
 import { makeOmpCustomModelsClientFactory } from "./OmpCustomModels.ts";
@@ -233,7 +233,7 @@ describe.runIf(binary)("real Oh My Pi image attachments", () => {
             homePath,
             makeProcess: factory,
           });
-          const terminals = yield* Queue.unbounded<ProviderAdapterV2Event>();
+          const terminals = yield* Queue.unbounded<ProviderAdapterEvent>();
           yield* session.events.pipe(
             Stream.runForEach((event) =>
               event.type === "turn.terminal" ? Queue.offer(terminals, event) : Effect.void,

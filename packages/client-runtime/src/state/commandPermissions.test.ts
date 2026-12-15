@@ -100,6 +100,7 @@ describe("command permissions", () => {
   );
 
   it.effect.each([
+    { method: WS_METHODS.serverOptimizeHistory, scope: AuthEnvironmentMaintainScope },
     { method: WS_METHODS.serverReclaimDatabaseSpace, scope: AuthEnvironmentMaintainScope },
     { method: WS_METHODS.providerMcpSignInStart, scope: AuthProvidersManageScope },
   ])("requires the destination $scope grant for $method", ({ method, scope }) =>

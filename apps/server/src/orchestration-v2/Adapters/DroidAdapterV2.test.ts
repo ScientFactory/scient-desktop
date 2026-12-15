@@ -243,10 +243,10 @@ const harness = Effect.fnUntraced(function* (
     lastVisitedAt: null,
     deletedAt: null,
   };
-  const recorded: ProviderAdapter.ProviderAdapterV2Event[] = [];
-  const queue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+  const recorded: ProviderAdapter.ProviderAdapterEvent[] = [];
+  const queue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
   // Every recorded event, for waits that subscribe before reading `recorded`.
-  const recordedEvents = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+  const recordedEvents = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterEvent>();
   yield* runtime.events.pipe(
     Stream.runForEach((event) =>
       Effect.sync(() => recorded.push(event)).pipe(
@@ -258,7 +258,7 @@ const harness = Effect.fnUntraced(function* (
   );
   const send = (
     ordinal: number,
-    mode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"],
+    mode: ProviderAdapter.ProviderAdapterRuntimePolicy["runtimeMode"],
     interactionMode: "default" | "plan" = "default",
     text = "Say hello",
     model = modelSelection.model,
@@ -570,7 +570,7 @@ it.layer(testLayer, { excludeTestServices: true })("DroidAdapterV2", (it) => {
 
 const untilRecorded = (
   h: Effect.Success<ReturnType<typeof harness>>,
-  predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean,
+  predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {

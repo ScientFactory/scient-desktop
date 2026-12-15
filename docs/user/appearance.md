@@ -82,7 +82,7 @@ the theme, applies after Scient's own styles on web and desktop, and is included
 
 Custom CSS cannot load files. `@import`, `image-set()`, and `url()` are ignored, except `url()`
 with a `data:` address or an `#id`. This keeps an imported theme from sending what is on your screen
-to another site. For a full-size image, use a [background image](#background-image).
+to another site.
 
 Class names in the app change between releases. For rules that keep working, target `data-slot`
 and other `data-` attributes, such as `[data-chat-header]` or `[data-slot="button"]`.
@@ -98,6 +98,10 @@ for example "make Scient's chat header taller" or "give Scient a solarized theme
 an [environment theme](./environment-theme.md) with colors and CSS, and web and desktop clients of
 that server switch to it. It can also switch them to light, dark, or system mode. The thread must
 run in Full access. Ask the agent to set a built-in theme to undo it.
+
+The agent can also arrange the thread rows in the sidebar and the mobile thread list, for example
+"put the branch on the top line and hide the project name". Each device applies that layout once.
+Your own later edits in **Settings → Appearance** (on mobile, **Settings → Thread rows**) win.
 
 For themes published by your connected machine and server defaults, see
 [Environment themes](./environment-theme.md).

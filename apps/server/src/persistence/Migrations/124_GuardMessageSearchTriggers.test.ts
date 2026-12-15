@@ -59,6 +59,18 @@ it.effect("refreshes installed search triggers on a profile already at migration
       [140, "ScheduledTaskGateScript"],
       [141, "DropUnusedNodeAndTurnItemIndexes"],
       [142, "ScheduledTaskOrigin"],
+      [143, "EffectClaimIndex"],
+      [144, "ActiveShellIndexDelegatedFrom"],
+      [145, "TurnItemFoldPlanningIndexes"],
+      [146, "LimitRecoveryWakeIndex"],
+      [147, "PendingHandoffIndex"],
+      [148, "ThreadWorktreeLookupIndex"],
+      [149, "IssueThreadIndex"],
+      [150, "ScheduledTaskSendMode"],
+      [151, "SubagentResultTransferIndex"],
+      [152, "EffectOutboxPruneIndex"],
+      [153, "WorkflowStepThreadIndex"],
+      [154, "PackedHistory"],
     ]);
     yield* insertMessage("new", "unreadable");
     assert.deepEqual(

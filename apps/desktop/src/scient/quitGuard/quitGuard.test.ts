@@ -24,6 +24,7 @@ import * as DesktopLocalEnvironmentAuth from "../../backend/DesktopLocalEnvironm
 import {
   confirmQuitStopsRunningWork,
   installRunningWorkReader,
+  makeRestartCheck,
   readRunningWork,
   setRunningWork,
 } from "./quitGuard.ts";
@@ -44,30 +45,55 @@ const instance = (id: string, ready: boolean) =>
     currentConfig: Effect.succeedSome({ httpBaseUrl: new URL("http://127.0.0.1:3773/") }),
   }) as unknown as DesktopBackendManager.DesktopBackendInstance;
 
-const read = (input: {
+const backend = (input: {
   readonly instances: ReadonlyArray<DesktopBackendManager.DesktopBackendInstance>;
   readonly http: Layer.Layer<HttpClient.HttpClient>;
   readonly tokens?: string[];
 }) => {
   const tokens = input.tokens ?? ["token"];
   let issued = 0;
-  return readRunningWork.pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Layer.mock(DesktopBackendPool.DesktopBackendPool, {
-          list: Effect.succeed(input.instances),
-        }),
-        Layer.mock(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, {
-          getBearerToken: Effect.sync(() => tokens[Math.min(issued, tokens.length - 1)]!),
-          forgetBearerToken: Effect.sync(() => void (issued += 1)),
-        }),
-        input.http,
-      ),
-    ),
+  return Layer.mergeAll(
+    Layer.mock(DesktopBackendPool.DesktopBackendPool, {
+      list: Effect.succeed(input.instances),
+    }),
+    Layer.mock(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, {
+      getBearerToken: Effect.sync(() => tokens[Math.min(issued, tokens.length - 1)]!),
+      forgetBearerToken: Effect.sync(() => void (issued += 1)),
+    }),
+    input.http,
   );
 };
+const read = (input: Parameters<typeof backend>[0]) =>
+  readRunningWork.pipe(Effect.provide(backend(input)));
+const safe = (input: Parameters<typeof backend>[0]) =>
+  makeRestartCheck.pipe(Effect.flatten, Effect.provide(backend(input)));
 
 const primary = (ready: boolean) => instance(DesktopBackendManager.PRIMARY_INSTANCE_ID, ready);
+
+it.effect("automatic restart requires fresh positive confirmation from the only live backend", () =>
+  Effect.gen(function* () {
+    const http = server((request) =>
+      Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ safe: true }))),
+    );
+    assert.isTrue(yield* safe({ instances: [primary(true)], http }));
+    assert.isFalse(yield* safe({ instances: [primary(false)], http }));
+    assert.isFalse(yield* safe({ instances: [primary(true), instance("wsl:Ubuntu", true)], http }));
+    assert.isFalse(
+      yield* safe({
+        instances: [primary(true)],
+        http: server((request) => Effect.succeed(status(request, 401))),
+      }),
+    );
+    assert.isFalse(
+      yield* safe({
+        instances: [primary(true)],
+        http: server((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ count: 0 }))),
+        ),
+      }),
+    );
+  }),
+);
 
 describe("readRunningWork", () => {
   it.effect("reads the count from this computer's server when the person quits", () =>

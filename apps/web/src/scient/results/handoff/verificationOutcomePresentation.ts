@@ -1,7 +1,7 @@
 import { resultHandoffOutcome } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 const labels = {
   "Outputs matched · original inputs unconfirmed": msg(
@@ -27,7 +27,7 @@ const labels = {
 
 export function verificationOutcomeSummary(
   report: Parameters<typeof resultHandoffOutcome>[0],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ) {
   const { label, completed } = resultHandoffOutcome(report);
   return { label: resolve(labels[label]), completed };

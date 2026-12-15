@@ -29,7 +29,9 @@ const DesktopSettingsPatch = Schema.Struct({
   serverExposureMode: Schema.optionalKey(Schema.Literals(["local-only", "network-accessible"])),
   tailscaleServeEnabled: Schema.optionalKey(Schema.Boolean),
   tailscaleServePort: Schema.optionalKey(Schema.Number),
-  updateChannel: Schema.optionalKey(Schema.Literals(["latest", "nightly"])),
+  // SCIENT-FORK:START scient-desktop-settings - Scient's prerelease track is Beta.
+  updateChannel: Schema.optionalKey(Schema.Literals(["latest", "beta", "nightly"])),
+  // SCIENT-FORK:END scient-desktop-settings
   updateChannelConfiguredByUser: Schema.optionalKey(Schema.Boolean),
   wslBackendEnabled: Schema.optionalKey(Schema.Boolean),
   wslMode: Schema.optionalKey(Schema.Literals(["local", "wsl"])),
@@ -274,6 +276,7 @@ describe("DesktopSettings", () => {
           // SCIENT-FORK:START scient-desktop-settings
           voiceSelectedModelId: null,
           keepRunningInBackground: null,
+          automaticUpdates: true,
           // SCIENT-FORK:END scient-desktop-settings
         } satisfies DesktopAppSettings.DesktopSettings);
       }),
@@ -312,12 +315,34 @@ describe("DesktopSettings", () => {
           // SCIENT-FORK:START scient-desktop-settings
           voiceSelectedModelId: null,
           keepRunningInBackground: null,
+          automaticUpdates: true,
           // SCIENT-FORK:END scient-desktop-settings
         } satisfies DesktopAppSettings.DesktopSettings);
       }),
       { appVersion: "0.0.17-nightly.20260415.1" },
     ),
   );
+
+  // SCIENT-FORK:START scient-desktop-settings - Scient retires Nightly; Beta is its other track.
+  it.effect("saves a chosen Beta track on a beta build so a stable build keeps it", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* settings.setUpdateChannel("latest");
+        yield* settings.setUpdateChannel("beta");
+
+        const persisted = yield* decodeDesktopSettingsPatch(
+          yield* fileSystem.readFileString(environment.desktopSettingsPath),
+        );
+        assert.equal(persisted.updateChannel, "beta");
+        assert.isTrue(persisted.updateChannelConfiguredByUser);
+      }),
+      { appVersion: "0.1.16-beta.20261211.6081" },
+    ),
+  );
+  // SCIENT-FORK:END scient-desktop-settings
 
   it.effect("persists wsl backend toggle and normalizes invalid distro names", () =>
     withSettings(

@@ -20,8 +20,8 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import { customModelProviderId } from "../../customModels.ts";
 import { droidCustomModelId } from "../../provider/droid/DroidCustomModels.ts";
 import type {
-  ProviderAdapterV2Event,
-  ProviderAdapterV2SessionRuntime,
+  ProviderAdapterEvent,
+  ProviderAdapterSessionRuntime,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import { decodeRunRow } from "./projectionRowJson.ts";
 
@@ -60,7 +60,7 @@ export interface NativeModelCapacityOwner {
 /** The launch owner a Codex root run captures, when its native thread is known. */
 export const nativeModelCapacityOwnerFor = (input: {
   readonly session: Pick<
-    ProviderAdapterV2SessionRuntime,
+    ProviderAdapterSessionRuntime,
     "driver" | "modelContextWindowLaunchFingerprint"
   >;
   readonly providerThread: OrchestrationV2ProviderThread;
@@ -88,7 +88,7 @@ export const nativeModelCapacityOwnerFor = (input: {
 export const nativeModelCapacityWrite = (input: {
   readonly owner: NativeModelCapacityOwner | undefined;
   readonly rootTerminalAlreadySeen: boolean;
-  readonly event: ProviderAdapterV2Event;
+  readonly event: ProviderAdapterEvent;
   readonly runId: RunId;
   readonly attemptId: RunAttemptId;
   readonly rootNodeId: NodeId;

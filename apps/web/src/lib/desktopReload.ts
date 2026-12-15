@@ -1,8 +1,7 @@
-import { msg } from "gt-react";
+import { getMessages, msg, useMessages } from "gt-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import {
   usePendingSurfaceDeparture,
   type PendingSurfaceDepartureOptions,
@@ -19,13 +18,15 @@ export function requestDesktopReload(ignoreCache: boolean): void {
       return;
     }
     void nativeReload(ignoreCache)
-      .then((accepted) => {
+      .then(async (accepted) => {
         if (!accepted) {
+          const m = await getMessages();
           toastManager.add({ type: "warning", title: m(msg("Could not reload the app window")) });
         }
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         console.error("Could not reload the app window.", error);
+        const m = await getMessages();
         toastManager.add({ type: "error", title: m(msg("Could not reload the app window")) });
       });
   };
@@ -40,11 +41,13 @@ export function startDesktopReloadHandling(): void {
     }
   });
   window.desktopBridge?.onReloadBlocked?.(() => {
-    toastManager.add({
-      type: "warning",
-      title: m(msg("Reload paused")),
-      description: m(msg("A file has pending changes. Save or resolve them, then try again.")),
-    });
+    void getMessages().then((m) =>
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Reload paused")),
+        description: m(msg("A file has pending changes. Save or resolve them, then try again.")),
+      }),
+    );
   });
 }
 
@@ -54,6 +57,7 @@ export function useDesktopReloadGuard(
   options: PendingSurfaceDepartureOptions,
   describeAttention: (id: string) => string | undefined,
 ): void {
+  const m = useMessages();
   const currentRef = useRef({ pendingSurfaceIds, options });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps currentRef in step with the latest pending surfaces and options for the reload handler
   useLayoutEffect(() => {

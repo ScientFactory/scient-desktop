@@ -1,7 +1,13 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
+import {
+  liveVoiceCallInstance,
+  liveVoiceUnavailableReason as unavailableReason,
+} from "./liveVoiceAvailability.ts";
 
-import { liveVoiceCallInstance, liveVoiceUnavailableReason } from "./liveVoiceAvailability.ts";
+const liveVoiceUnavailableReason = (input: Parameters<typeof unavailableReason>[0]) =>
+  unavailableReason(input, mSource);
 
 const scientAgent = (version: string, signedIn = true): ServerProvider => ({
   instanceId: ProviderInstanceId.make("scient"),

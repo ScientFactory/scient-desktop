@@ -25,6 +25,7 @@ async function openSignInTestWindow(
   browser: ChromiumBrowser,
   signal: AbortSignal,
   onTestFinished: (cleanup: () => Promise<void>) => void,
+  intent: "read" | "cancel",
 ) {
   const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "chrome-sign-in-"));
   const signed = Promise.withResolvers<void>();
@@ -58,10 +59,21 @@ async function openSignInTestWindow(
         requested.join(", ") || "none"
       }\n${describeBrowserWindows()}\n`,
     );
+  // Once the Windows read-back case misses its first request budget, it cannot pass.
+  // Capture the original window now instead of holding the runner until the test timeout.
+  const missedStartup = () => {
+    if (firstPageOnTime !== undefined) return;
+    aborted();
+    signed.reject(new Error(`${browser.name} did not request the page within 45 s`));
+  };
+  if (intent === "read" && platform === "win32") {
+    startupDeadline.addEventListener("abort", missedStartup, { once: true });
+  }
   signal.addEventListener("abort", aborted, { once: true });
   let closing: Promise<void> | undefined;
   const close = () => {
     closing ??= (async () => {
+      startupDeadline.removeEventListener("abort", missedStartup);
       signal.removeEventListener("abort", aborted);
       // Cancel is accepted until the result stands, so a timed-out case ends its own sign-in.
       endSignInWindow(false, platform);
@@ -147,7 +159,7 @@ describe.runIf(env.SCIENT_CHROME_WINDOW_TEST === "1" && canQuitWindow(platform))
     it.for(oneOfEach)(
       "brings $name's sign-in back, read by $name itself",
       async (browser, { signal, onTestFinished }) => {
-        await using window = await openSignInTestWindow(browser, signal, onTestFinished);
+        await using window = await openSignInTestWindow(browser, signal, onTestFinished, "read");
         // The Windows startup budget covers only the first page request, before cookie read-back.
         if (platform === "win32") {
           expect(
@@ -221,7 +233,7 @@ describe.runIf(env.SCIENT_CHROME_WINDOW_TEST === "1" && canQuitWindow(platform))
     it.for(oneOfEach)(
       "reads nothing when $name's window is cancelled",
       async (browser, { signal, onTestFinished }) => {
-        await using window = await openSignInTestWindow(browser, signal, onTestFinished);
+        await using window = await openSignInTestWindow(browser, signal, onTestFinished, "cancel");
         const { folder, read } = window;
         expect(await endSignInWindow(false, platform)).toBe(true);
         expect(await read).toEqual({ outcome: "cancelled" });

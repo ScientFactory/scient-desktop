@@ -177,12 +177,16 @@ export function makeScientAgentConnectionActions(input: {
     ProviderConnectionActionFailure,
     Scope.Scope
   >;
+  readonly openWithReturn?: (
+    url: string,
+  ) => Effect.Effect<ScientAgentSignInClient, ProviderConnectionActionFailure, Scope.Scope>;
   readonly firstPromptTimeout?: Duration.Input;
   readonly promptSettle?: Duration.Input;
 }): ProviderConnectionActions {
   const start = Effect.fn("ScientAgentConnectionActions.start")(function* (
     method: ProviderConnectionMethod,
     account?: string,
+    desktopReturn?: string,
   ): Effect.fn.Return<ProviderConnectionAttempt, ProviderConnectionActionFailure, Scope.Scope> {
     if (method !== SCIENT_AGENT_ACCOUNT_METHOD || account === undefined) {
       return yield* connectionError(
@@ -199,7 +203,9 @@ export function makeScientAgentConnectionActions(input: {
       );
     }
     const scope = yield* Scope.Scope;
-    const client = yield* input.open;
+    const client = yield* desktopReturn && input.openWithReturn
+      ? input.openWithReturn(desktopReturn)
+      : input.open;
     const prompts = yield* Queue.unbounded<Prompt>();
     const openQuestion = yield* Ref.make<string | undefined>(undefined);
     // What the user pasted is a credential the process did not start with,

@@ -1,4 +1,5 @@
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 import { assert, it } from "@effect/vitest";
@@ -53,8 +54,14 @@ import {
   ThreadCommandExecutor,
   layer as threadCommandExecutorLayer,
 } from "./ThreadCommandExecutor.ts";
+import * as ThreadViewers from "./ThreadViewers.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+
+const executionLayer = RunExecutionService.layer.pipe(
+  Layer.provide(ThreadViewers.layer),
+  Layer.provide(NodeServices.layer),
+);
 
 const mockEventSink = (implementation: Partial<EventSink.EventSinkV2["Service"]>) =>
   Layer.mock(EventSink.EventSinkV2)({
@@ -97,7 +104,7 @@ it.effect.each([
     const finalized = yield* Deferred.make<ReadonlyArray<OrchestrationV2DomainEvent>>();
     const childFrames: Array<string> = [];
     const reservedThreads: Array<ThreadId> = [];
-    const layerTest = RunExecutionService.layer.pipe(
+    const layerTest = executionLayer.pipe(
       Layer.provide(McpAppModelContext.layerEmpty),
       Layer.provide(PreviewAgentActivity.layer),
       Layer.provide(
@@ -143,8 +150,8 @@ it.effect.each([
           id,
           lineage: { parentThreadId, relationshipToParent: "subagent", rootThreadId: threadId },
         },
-      }) as ProviderAdapter.ProviderAdapterV2Event;
-    const events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event> = [
+      }) as ProviderAdapter.ProviderAdapterEvent;
+    const events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent> = [
       subagentThread(childThreadId, threadId),
       subagentThread(grandchildThreadId, childThreadId),
       {
@@ -158,7 +165,7 @@ it.effect.each([
           childThreadId: grandchildThreadId,
           status: "running",
         },
-      } as ProviderAdapter.ProviderAdapterV2Event,
+      } as ProviderAdapter.ProviderAdapterEvent,
       {
         type: "node.updated",
         driver,
@@ -169,7 +176,7 @@ it.effect.each([
           kind: "root_turn",
           status: "running",
         },
-      } as ProviderAdapter.ProviderAdapterV2Event,
+      } as ProviderAdapter.ProviderAdapterEvent,
       childAssistantSnapshot({
         ...backgroundScenarioIds(key),
         childThreadId: grandchildThreadId,
@@ -195,7 +202,7 @@ it.effect.each([
         session: {
           events: Stream.fromIterable(events),
           startTurn: () => Effect.void,
-        } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
         run: { id: runId, threadId, ordinal: 1, providerInstanceId } as OrchestrationV2Run,
         rootNode: { id: NodeId.make(`node:${key}`) } as OrchestrationV2ExecutionNode,
         checkpointScope: {
@@ -357,7 +364,7 @@ function committedRootReceipt(
       updatedAt: DateTime.formatIso(now),
     },
   };
-  const frame: ProviderAdapter.ProviderAdapterV2Event = {
+  const frame: ProviderAdapter.ProviderAdapterEvent = {
     type: "provider_turn.updated",
     driver,
     threadId: ids.threadId,
@@ -462,20 +469,17 @@ function captureRootRunTermination(input: {
   readonly hasWorkspaceMoved?: () => Effect.Effect<boolean, never>;
   readonly loadRunInterruptReason?: () => Effect.Effect<string | undefined, never>;
   readonly loadDroppedInlineHandoffs?: RunExecutionService.RunExecutionServiceV2StartRootRunInput["loadDroppedInlineHandoffs"];
-  readonly hasPendingBackgroundWorkForThread?: ProviderAdapter.ProviderAdapterV2SessionRuntime["hasPendingBackgroundWorkForThread"];
+  readonly hasPendingBackgroundWorkForThread?: ProviderAdapter.ProviderAdapterSessionRuntime["hasPendingBackgroundWorkForThread"];
   readonly seedOpenSubagent?: boolean;
   readonly events?: (
     ids: BackgroundScenarioIds,
-  ) => Stream.Stream<
-    ProviderAdapter.ProviderAdapterV2Event,
-    ProviderAdapter.ProviderAdapterV2Error
-  >;
-  readonly startTurn?: ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"];
+  ) => Stream.Stream<ProviderAdapter.ProviderAdapterEvent, ProviderAdapter.ProviderAdapterError>;
+  readonly startTurn?: ProviderAdapter.ProviderAdapterSessionRuntime["startTurn"];
   readonly droidTerminalHeld?: (
     ids: BackgroundScenarioIds,
     locks: ThreadCommandExecutor["Service"],
-  ) => NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["droidSteerTerminalHeld"]>;
-  readonly interruptTurn?: ProviderAdapter.ProviderAdapterV2SessionRuntime["interruptTurn"];
+  ) => NonNullable<ProviderAdapter.ProviderAdapterSessionRuntime["droidSteerTerminalHeld"]>;
+  readonly interruptTurn?: ProviderAdapter.ProviderAdapterSessionRuntime["interruptTurn"];
   readonly messageText?: string;
   readonly initialProviderTurnId?: ProviderTurnId | null;
   readonly rejectTerminalWrite?: boolean;
@@ -489,7 +493,7 @@ function captureRootRunTermination(input: {
   readonly attemptProviderTurnAbsent?: boolean;
   readonly awaitSubscriptionClose?: boolean;
   readonly observeLifecycle?: (phase: string) => void;
-  readonly snapshotSubscription?: ProviderAdapter.ProviderAdapterV2SessionRuntime["subscribeTextSnapshotEvents"];
+  readonly snapshotSubscription?: ProviderAdapter.ProviderAdapterSessionRuntime["subscribeTextSnapshotEvents"];
   readonly onStartFailure?: (cause: Cause.Cause<unknown>) => void;
   readonly ingestNormalizedForEvent?: ProviderEventIngestor.ProviderEventIngestorV2Shape["ingestNormalized"];
   readonly beforeTerminalWrite?: (
@@ -517,7 +521,7 @@ function captureRootRunTermination(input: {
       nodes: new Map<string, OrchestrationV2ExecutionNode>(),
       turnItems: new Map<string, OrchestrationV2TurnItem>(),
     };
-    const store = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+    const store = (event: ProviderAdapter.ProviderAdapterEvent) =>
       Effect.sync(() => {
         if (event.type === "subagent.updated")
           stored.subagents.set(event.subagent.id, event.subagent);
@@ -567,7 +571,7 @@ function captureRootRunTermination(input: {
       }
       return [];
     });
-    const testLayer = RunExecutionService.layer.pipe(
+    const testLayer = executionLayer.pipe(
       Layer.provide(threadCommandExecutorLayer),
       Layer.provide(
         Layer.mock(McpAppModelContext.McpAppModelContext)({
@@ -718,7 +722,7 @@ function captureRootRunTermination(input: {
                           ]
                         : []),
                       rootTerminalEvent(ids, "interrupted"),
-                    ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>),
+                    ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>),
                   close: Effect.sync(() => {
                     input.observeLifecycle?.("closed");
                   }).pipe(
@@ -730,7 +734,7 @@ function captureRootRunTermination(input: {
             hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread,
             startTurn: input.startTurn ?? (() => Effect.void),
             interruptTurn: input.interruptTurn ?? (() => Effect.void),
-          } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
+          } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
           run: {
             id: ids.runId,
             threadId: ids.threadId,
@@ -999,7 +1003,7 @@ function makeRunOwnedSubagentNodeFixture(input: {
 function rootTerminalEvent(
   ids: BackgroundScenarioIds,
   status: "completed" | "interrupted" | "cancelled" | "failed",
-): ProviderAdapter.ProviderAdapterV2Event {
+): ProviderAdapter.ProviderAdapterEvent {
   const common = {
     type: "turn.terminal" as const,
     driver,
@@ -1025,9 +1029,7 @@ function rootTerminalEvent(
 
 const heldChildText = "partial response";
 
-function childAssistantSnapshot(
-  ids: BackgroundScenarioIds,
-): ProviderAdapter.ProviderAdapterV2Event {
+function childAssistantSnapshot(ids: BackgroundScenarioIds): ProviderAdapter.ProviderAdapterEvent {
   return {
     type: "turn_item.updated",
     driver,
@@ -1035,5 +1037,5 @@ function childAssistantSnapshot(
       ...makeLinkedChildTurnItemFixture({ ids, driver, type: "assistant_message" }),
       text: heldChildText,
     },
-  } as ProviderAdapter.ProviderAdapterV2Event;
+  } as ProviderAdapter.ProviderAdapterEvent;
 }

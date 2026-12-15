@@ -21,7 +21,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 import * as ServerConfig from "../config.ts";
-import * as ScientTestProviderHost from "./testkit/ScientTestProviderHost.ts";
+import * as ScientTestProviderHost from "../../testkit/ScientTestProviderHost.ts";
 import { makeDroidAcpRuntime } from "../provider/acp/DroidAcpSupport.ts";
 import { scriptedDroid } from "../provider/testUtils/scriptedDroid.ts";
 import { makeDroidAdapterV2 } from "./Adapters/DroidAdapterV2.ts";
@@ -30,7 +30,7 @@ import { layer as idAllocatorLayer } from "@t3tools/provider-core/server/IdAlloc
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { layerFromAdapters as makeLayer } from "./ProviderAdapterRegistry.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
 const decodeSettings = Schema.decodeEffect(DroidSettings);

@@ -10,12 +10,12 @@ import {
 } from "@t3tools/contracts";
 
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
-import { msg, T, useGT, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
 import { SecretInput } from "../../components/settings/SecretInput";
 import { Button } from "../../components/ui/button";
-import { m } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import {
   Dialog,
   DialogDescription,
@@ -106,6 +106,7 @@ export function initialAnswers(
 export function setupInput(
   fields: ReadonlyArray<LocalBundleField>,
   answers: Readonly<Record<string, SetupAnswer>>,
+  resolve: MessageResolver,
 ): { readonly settings: LocalBundleSettingsInput; readonly keys: LocalKeysInput } | string {
   const settings: Record<string, string | number | boolean | ReadonlyArray<string>> = {};
   const keys: Record<string, LocalKeysInput[string]> = {};
@@ -122,7 +123,7 @@ export function setupInput(
     if (typeof value === "boolean") settings[field.key] = value;
     else if (field.type === "number") {
       const number = Number(value);
-      if (!Number.isFinite(number)) return m(msg`${{ name: field.title }} must be a number.`);
+      if (!Number.isFinite(number)) return resolve(msg`${{ name: field.title }} must be a number.`);
       settings[field.key] = number;
     } else if (field.multiple) {
       settings[field.key] = value
@@ -262,6 +263,7 @@ export function LocalSetupDialog({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const update = useAtomCommand(updateConnector, { reportFailure: false });
   const accounts = useKeyAccounts(environmentId);
   const fields = connector.local.setup.map((item) => item.field);
@@ -286,7 +288,7 @@ export function LocalSetupDialog({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const save = async () => {
-    const input = setupInput(fields, answers);
+    const input = setupInput(fields, answers, messages);
     if (typeof input === "string") return setError(input);
     setSaving(true);
     const result = await update({
@@ -303,7 +305,7 @@ export function LocalSetupDialog({
     });
     setSaving(false);
     if (result._tag === "Success") onClose();
-    else setError(commandFailureMessage(result));
+    else setError(commandFailureMessage(result, messages));
   };
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>

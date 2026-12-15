@@ -17,10 +17,9 @@ import {
 } from "@t3tools/contracts";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Cause from "effect/Cause";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
-import { m } from "../../i18n/messages.ts";
 import { useEnvironmentProviders } from "../../state/environments.ts";
 import { useAtomCommand } from "../../state/use-atom-command.ts";
 import { scientAgentChatGptSignedIn } from "../liveVoice/liveVoiceAvailability.ts";
@@ -69,12 +68,12 @@ export function chatGptDictationUnavailableMessage(
     : SIGN_IN_TO_DICTATE_MESSAGE;
 }
 
-function failureMessage(cause: Cause.Cause<unknown>): string {
+async function failureMessage(cause: Cause.Cause<unknown>): Promise<string> {
   for (const reason of cause.reasons) {
     if (reason._tag === "Fail" && reason.error instanceof Error && reason.error.message)
       return reason.error.message;
   }
-  return m(msg("Dictation isn't responding. Try again."));
+  return (await getMessages())(msg("Dictation isn't responding. Try again."));
 }
 
 export function makeDictationTranscriber<E>(
@@ -108,7 +107,7 @@ export function makeDictationTranscriber<E>(
         },
       };
       const result = signal ? await run(target, { signal }) : await run(target);
-      if (result._tag === "Failure") throw new Error(failureMessage(result.cause));
+      if (result._tag === "Failure") throw new Error(await failureMessage(result.cause));
       return { text: result.value.text };
     },
   };

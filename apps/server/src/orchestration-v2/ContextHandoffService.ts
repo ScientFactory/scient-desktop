@@ -21,7 +21,10 @@ import * as Schema from "effect/Schema";
 
 // SCIENT-FORK:START — inert Scient history extends generic provider history.
 import { historicalMessage } from "./ScientHistoricalContext.ts";
+import { scientAgentCopy } from "../provider/ScientAgentCopy.ts";
 // SCIENT-FORK:END
+import * as HistoryReads from "../diagnostics/HistoryReads.ts";
+
 import {
   handoffByteCap,
   handoffCoverage,
@@ -36,6 +39,7 @@ import {
   type ContextHandoffItem,
 } from "./scient-fork/ContextHistoryCandidates.ts";
 // SCIENT-FORK:END
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { contextBoundaryOrdinal, turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
@@ -533,24 +537,66 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
   return [header, ...selected].join("\n\n");
 }
 
+// SCIENT-FORK:START — Scient's deferred history reads present Reply sources too.
+export function withReplySources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  // SCIENT-FORK:END
+  if (
+    item.type !== "user_message" ||
+    !item.context?.records.some((record) => record.kind === "response")
+  )
+    return item;
+
+  const referenced = new Set(
+    collectComposerContextReferences(item.text)
+      .filter((ref) => ref.kind === "response")
+      .map((ref) => ref.contextId),
+  );
+  let text = item.text;
+  for (const record of item.context.records) {
+    if (record.kind !== "response" || !("citation" in record) || !referenced.has(record.contextId))
+      continue;
+    const { threadId, environmentId } = record.citation;
+    const source = JSON.stringify({ threadId, environmentId, itemId: record.itemId })
+      .replaceAll("&", "\\u0026")
+      .replaceAll("<", "\\u003c")
+      .replaceAll(">", "\\u003e");
+    // SCIENT-FORK:START — agents read the reply with Scient's tool name.
+    text += `\n[Reply ${record.contextId}: ${scientAgentCopy("t3_thread_read")}(${source})]`;
+    // SCIENT-FORK:END
+  }
+  return text === item.text ? item : { ...item, text };
+}
+
 const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffService.layer")(
   function* () {
+    const observe = yield* HistoryReads.HistoryReads;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const historyBudget = handoffByteCap((yield* genericContextHandoffPolicy).tokenCap);
     const forceBytePolicy = (yield* ContextHandoffPolicyOverride) === "byte";
     // SCIENT-FORK:START — defer Scient selection by immutable source membership.
-    const selectForcedHistory = (items: ReadonlyArray<ContextHandoffItem>, coverage: string) =>
+    const selectForcedHistory = (
+      items: ReadonlyArray<ContextHandoffItem>,
+      coverage: string,
+      replySources = false,
+    ) =>
       !forceBytePolicy
         ? { messages: [], omittedItems: 0, omittedItemIds: [], context: coverage }
         : selectHistory({
             messages: items.flatMap((item) => {
               const message =
-                "sourceOnly" in item ? null : historicalMessage(limitCommandOutput(item));
+                "sourceOnly" in item
+                  ? null
+                  : historicalMessage(
+                      limitCommandOutput(replySources ? withReplySources(item) : item),
+                    );
               return message === null ? [] : [message];
             }),
             coverage,
             budget: historyBudget,
           });
+    // A deferred candidate's body is not read here, so history-read diagnostics count it skipped.
+    const observedRows = (items: ReadonlyArray<ContextHandoffItem>) =>
+      items.map((item) => ("sourceOnly" in item ? { skipped: true as const } : item));
     // SCIENT-FORK:END
 
     const prepareLegacyImport = Effect.fn("orchestrationV2.contextHandoff.prepareLegacyImport")(
@@ -585,6 +631,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           yield* requireHistoryBodies(input.items, { ...input, fromProviderThreadIds: [] });
         // SCIENT-FORK: defer Scient selection by immutable source membership.
         const selected = selectForcedHistory(input.items, coverage);
+        observe?.("handoff", observedRows(input.items), selected.messages); // SCIENT-FORK
         return {
           id: handoffId,
           transferId: null,
@@ -665,7 +712,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             threadId: input.targetThreadId,
           });
         // SCIENT-FORK: defer Scient selection by immutable source membership.
-        const selected = selectForcedHistory(input.deltaItems, coverage);
+        const selected = selectForcedHistory(input.deltaItems, coverage, true);
+        observe?.("handoff", observedRows(input.deltaItems), selected.messages); // SCIENT-FORK
         return {
           id: handoffId,
           transferId: input.transferId,
@@ -757,7 +805,9 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           : selectHistory({
               messages: input.items.flatMap((item) => {
                 const message =
-                  "sourceOnly" in item ? null : historicalMessage(limitCommandOutput(item));
+                  "sourceOnly" in item
+                    ? null
+                    : historicalMessage(limitCommandOutput(withReplySources(item)));
                 return message === null
                   ? []
                   : [
@@ -771,6 +821,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               budget: historyBudget,
             });
       // SCIENT-FORK:END
+      observe?.("handoff", observedRows(input.items), selected.messages); // SCIENT-FORK
       return {
         id: handoffId,
         transferId: input.transferId,

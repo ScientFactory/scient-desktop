@@ -1114,6 +1114,52 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings 
     ),
   );
 
+  it.effect(
+    "routes Intel Antigravity from native history even with missing or broken settings",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const sql = yield* SqlClient.SqlClient;
+        const legacy = (id: string) =>
+          service.hasLegacyAntigravityHistory(ProviderInstanceId.make(id));
+        const v1 = (id: string | null, cursor: string) => sql`
+        INSERT INTO provider_session_runtime
+          (thread_id, provider_name, provider_instance_id, adapter_key, status, last_seen_at, resume_cursor_json)
+        VALUES (${id ?? "default"}, 'antigravity', ${id}, 'antigravity', 'ready', '2026-08-01', ${cursor})
+      `;
+        const v2 = (id: string, metadata: unknown, bound = true) => sql`
+        INSERT INTO orchestration_v2_projection_provider_threads
+          (provider_thread_id, driver, provider, provider_instance_id, status, updated_at, payload_json)
+        VALUES (${id}, 'antigravity', ${id}, ${id}, 'idle', '2026-12-01', ${JSON.stringify({
+          nativeThreadRef: bound
+            ? { driver: "antigravity", nativeId: "native", strength: "strong" }
+            : null,
+          nativeMetadata: metadata,
+        })})
+      `;
+        yield* v1(null, '{"schemaVersion":2,"conversationId":"old"}');
+        yield* v1("paired", '{"schemaVersion":1,"sessionId":"acp"}');
+        yield* v1("damaged", "{");
+        yield* v1("upgraded", '{"schemaVersion":2,"conversationId":"earlier"}');
+        yield* v2("work", {});
+        yield* v2("upgraded", { itemIdentityVersion: 2 });
+        yield* v2("unbound", {}, false);
+        yield* recordProviderUsage("antigravity", "projection-only");
+        for (const state of ["missing", "broken", "repaired"]) {
+          if (state !== "missing")
+            yield* fs.writeFileString(config.settingsPath, state === "broken" ? "{" : "{}");
+          assert.isTrue(yield* legacy("antigravity"));
+          assert.isTrue(yield* legacy("work"));
+          for (const id of ["new", "paired", "damaged", "upgraded", "unbound", "projection-only"])
+            assert.isFalse(yield* legacy(id), id);
+          if (state === "missing") yield* v2("new", { itemIdentityVersion: 2 });
+          if (state === "broken") assert.equal(yield* fs.readFileString(config.settingsPath), "{");
+        }
+      }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
   it.effect("restores provider history from persisted runtime sessions", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;

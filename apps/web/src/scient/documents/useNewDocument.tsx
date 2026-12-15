@@ -15,7 +15,6 @@ import {
 import { setProjectFileQueryData } from "~/components/files/projectFilesQueryState";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import type {
   MarkdownPersistenceLease,
   MarkdownPersistenceMoveTransaction,
@@ -171,6 +170,7 @@ export function useNewDocument(input: {
   );
   const renameFile = useAtomCommand(projectEnvironment.renameFile, { reportFailure: false });
   const documentFiles = useNewDocumentFiles();
+  const m = useMessages();
   const saving = useTemplateSaving({ environmentId, cwd, relativePath, lease });
   const templateChoices = useTemplateChoices();
   const [defaultTemplate, setStoredDefault] = useNewDocumentTemplatePreference();

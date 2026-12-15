@@ -95,13 +95,10 @@ limits requires code review and native qualification, not a feed edit.
 Extraction errors report the entry at rejection, the running entry/byte counts,
 and their limits; the counts are observed so far, not a scan of the entire archive.
 
-Antigravity ACP contract 2 requires registry version 1.3.0 or newer. Contract 1
-remains readable historical publication data, including the published 1.1.1 entry;
-it cannot become a new-install candidate. Validation owns its process group,
-confirms termination, then removes its disposable profile. Failed termination
-fails qualification and retains the profile. Default backend routing follows the
-approved five-target catalog list; Intel macOS uses the legacy backend until native
-ACP qualification approves that target. Explicit custom paths keep their routing.
+Antigravity has one active channel, `antigravity`. Google publishes the CLI with ACP built in.
+The historical `antigravityAcp` entry stays read-only for older clients. Discovery and promotion
+preserve it unchanged. Contract 1 remains readable as history. Contract 2 describes the final
+paired releases. Explicit custom paths keep their routing.
 
 ### Cursor builds on the same date
 
@@ -124,8 +121,8 @@ pinned identity. Older apps safely lack this new same-date update capability.
 
 `managed-provider-runtime-updates.yml` runs every two hours and may also be
 started manually. It invokes `managed-provider-runtime-update-provider.yml`
-once for each of Codex, Claude, legacy Antigravity, official Antigravity ACP, Cursor, Droid,
-Grok, Pi, Oh My Pi, and Scient Agent. The release-family runs are intentionally independent:
+once for each of Codex, Claude, Antigravity, Cursor, Droid,
+Grok, Pi, Oh My Pi, Scient Agent, and Muse. The release-family runs are intentionally independent:
 
 1. Read the latest generated catalog, or the bundled catalog before the branch
    exists.
@@ -175,19 +172,12 @@ Grok, Pi, Oh My Pi, and Scient Agent. The release-family runs are intentionally 
    Pi and Droid live suites run from the server workspace with its test configuration,
    not the repository's multi-project entrypoint. Their filtered dependency installation
    need not link unrelated desktop, mobile, or web workspaces.
-   Official Antigravity ACP uses T3's paired-executable installer instead of the generic
-   runtime engine. Its five runners cover Apple-silicon macOS, Linux x64/ARM64, and Windows
-   x64/ARM64. Intel macOS has a native artifact but is not yet approved for Scient-managed
-   ACP installation. Its qualification initializes the
-   actual agent without authentication, then checks repair, activation recovery from a new
-   service instance, and removal. Linux musl policy variants have archive/policy tests;
-   the hosted Linux jobs exercise glibc, not native musl, and must not be reported
-   as native musl qualification. Its server dependencies are installed through the
-   already-provisioned Vite+ package-manager entrypoint with dependency build scripts
-   disabled. This qualification drives the downloaded executables over stdio; it does not
-   require repository native addons such as `node-pty`. Native addon
-   builds remain the responsibility of the normal app CI and packaging checks; the
-   provider executables still undergo the full installer and protocol checks above.
+   Antigravity runs both the generic CLI lifecycle checks and the app's ACP installer on
+   x64 and ARM64 macOS, Windows and Linux. The Linux jobs also run both checks inside
+   a pinned Alpine container on each architecture to cover musl. The ACP check uses the
+   candidate directly, initializes the agent without signing in, checks the selected
+   executable, repairs it, verifies activation in a fresh service and removes it.
+   A missing CLI artifact fails qualification even when the app has a bundled fallback.
 5. Queue every publication (`queue: max`) under one shared writer lock, re-read
    the latest catalog, validate only the selected family on the immutable
    discovery commit, and merge only the provider that passed.
@@ -376,9 +366,11 @@ node scripts/promote-managed-runtime-catalog.ts \
   --output /tmp/managed-runtime-promoted.json
 ```
 
-For official ACP, discover with `--provider antigravityAcp`, then qualify with:
+For Antigravity, discover with `--provider antigravity` and run both checks on the same candidate.
 
 ```sh
+node scripts/qualify-managed-runtime-catalog.ts --provider antigravity --repair \
+  --catalog /tmp/managed-runtime-candidate.json
 node apps/server/scripts/qualify-antigravity-acp-catalog.ts \
   --catalog /tmp/managed-runtime-candidate.json
 ```

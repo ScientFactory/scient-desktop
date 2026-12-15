@@ -65,7 +65,12 @@ it("keeps layout arrows, chevrons and diagonal arrows pointing along the line", 
     if (relative.endsWith(".tsx")) {
       for (const [icon, turn, mirror] of rotatedIcons) {
         for (const match of source.matchAll(icon)) {
-          if (match[0].includes(turn) && !match[0].includes(mirror)) {
+          // A disclosure mirrors only while collapsed. Both directions point down when expanded.
+          const mirrorsCollapsed =
+            turn === "-rotate-90" &&
+            match[0].includes("rtl:group-aria-[expanded=false]/limits:rotate-90") &&
+            match[0].includes("group-aria-expanded/limits:rotate-0");
+          if (match[0].includes(turn) && !match[0].includes(mirror) && !mirrorsCollapsed) {
             unmarked.push(`${relative}:${lineOf(match.index)} missing ${mirror}`);
           }
         }

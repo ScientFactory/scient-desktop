@@ -1,4 +1,4 @@
-import { msg, T, useGT, plural, part, select } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part, select } from "gt-react";
 import type {
   PdfSourceActions,
   PdfSourceDescriptor,
@@ -30,7 +30,7 @@ import {
 } from "react";
 
 import { isScopedSelectAllEvent } from "~/components/files/fileSurfaceChrome";
-import { m as resolveMessage } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { DropdownMenuItem, DropdownMenuSeparator } from "~/components/ui/menu";
 import { Button } from "~/components/ui/button";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -377,6 +377,7 @@ function LoadedScientPdfReader(props: {
   readonly revealOwner: object;
 }) {
   const gt = useGT();
+  const resolveMessage = useMessages();
   const editSession = pdfEditSession(props.editSessionKey);
   const edit = useSyncExternalStore(editSession.subscribe, editSession.getSnapshot);
   const isEditedDocument = props.copyView === "edited" || edit.url !== null;
@@ -475,7 +476,7 @@ function LoadedScientPdfReader(props: {
       title: resolveMessage(msg("Edited PDF saved separately")),
       description: resolveMessage(msg("Use Save copy to export the edited document.")),
     });
-  }, [edit.copiedPath]);
+  }, [edit.copiedPath, resolveMessage]);
   const ensureEdits = async () => {
     const runtime = reader.runtimeRef.current;
     if (!canEditPages || staleEditingCache || !runtime || !reader.presentationCurrent) return false;
@@ -671,6 +672,7 @@ function LoadedScientPdfReader(props: {
       editedBytes: edit.url && edit.bytes ? edit.bytes : null,
       fileName: props.source.fileName,
       runtime: reader.runtimeRef.current,
+      resolveMessage,
     })();
 
   const onReaderKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -1131,6 +1133,7 @@ function createReaderSaveCopy({
   editedBytes,
   fileName,
   runtime,
+  resolveMessage,
 }: {
   presentedSource: ReturnType<typeof usePresentedPdfSourceBundle>;
   props: { readonly actions: PdfSourceActions };
@@ -1139,6 +1142,7 @@ function createReaderSaveCopy({
   editedBytes: Uint8Array | null;
   fileName: string;
   runtime: ScientPdfRuntime | null;
+  resolveMessage: MessageResolver;
 }) {
   return async () => {
     if (saveCopyPendingRef.current || (presentedSource === null && editedBytes === null)) return;
@@ -1150,14 +1154,15 @@ function createReaderSaveCopy({
       if (runtime && runtime.document.annotationStorage.size > 0) {
         announcePdfSaveCopyResult(
           await saveEditedPdfCopy(await runtime.document.saveDocument(), fileName),
+          resolveMessage,
         );
       } else if (editedBytes) {
-        announcePdfSaveCopyResult(await saveEditedPdfCopy(editedBytes, fileName));
+        announcePdfSaveCopyResult(await saveEditedPdfCopy(editedBytes, fileName), resolveMessage);
       } else if (bundle) {
         const result = await observePdfCopy(EnvironmentId.make(bundle.source.authority), () =>
           props.actions.saveCopy(bundle.source, bundle.resolved),
         );
-        const presentation = announcePdfSaveCopyResult(result);
+        const presentation = announcePdfSaveCopyResult(result, resolveMessage);
         if (presentation.refreshSource) bundle.resolved.refresh();
       }
     } catch {

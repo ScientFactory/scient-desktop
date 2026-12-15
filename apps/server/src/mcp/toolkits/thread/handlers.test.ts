@@ -41,6 +41,7 @@ const task = (targetProjectId: ProjectId): ScheduledTask => ({
   schedule: { type: "interval", everyMs: 60000 },
   projectId: targetProjectId,
   threadId: null,
+  sendMode: "queue",
   workspaceStrategy: { type: "root" },
   modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
   runtimeMode: "full-access",

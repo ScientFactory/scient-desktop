@@ -16,6 +16,9 @@ import { makeBridge, TalkState } from "./talkBridge.ts";
 import { makeTalkHome } from "./talkHome.ts";
 import { makeTalkUpdates } from "./talkUpdates.ts";
 import { makeFollowUp, makeOutbox } from "./talkDelivery.ts";
+import * as Clock from "effect/Clock";
+import { makeMaintenance } from "./talkMaintenance.ts";
+import { makeTalkMemory } from "./talkMemory.ts";
 import { makeTalkThreads } from "./talkThreads.ts";
 
 export class WhatsAppTalk extends Context.Service<
@@ -24,6 +27,7 @@ export class WhatsAppTalk extends Context.Service<
     readonly command: (
       input: WhatsAppTalkCommand,
     ) => Effect.Effect<WhatsAppTalkStatus, WhatsAppError>;
+    readonly canRestart: Effect.Effect<boolean>;
     readonly disable: Effect.Effect<void, WhatsAppError>;
   }
 >()("t3/scient/whatsapp/WhatsAppTalk") {}
@@ -41,6 +45,7 @@ const make = Effect.gen(function* () {
     return WhatsAppTalk.of({
       command: Effect.fn("WhatsAppTalk.command")(() => unavailable),
       disable: Effect.void,
+      canRestart: Effect.succeed(true),
     });
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -63,6 +68,8 @@ const make = Effect.gen(function* () {
   const bridge = yield* makeBridge({
     transport,
     home: yield* makeTalkHome,
+    memory: yield* makeTalkMemory,
+    maintenance: yield* makeMaintenance,
     ...(yield* makeTalkUpdates),
     outbox: yield* makeOutbox,
     followUp: yield* makeFollowUp,
@@ -77,12 +84,21 @@ const make = Effect.gen(function* () {
         ),
       ),
   });
+  const scope = yield* Effect.scope;
+  const tick = Effect.gen(function* () {
+    yield* bridge.tick;
+    if (bridge.reviewDue(yield* Clock.currentTimeMillis)) {
+      yield* bridge.review.pipe(Effect.forkIn(scope));
+    }
+    yield* Effect.sleep("3 seconds");
+  });
   yield* startup.awaitCommandReady.pipe(
-    Effect.andThen(bridge.tick.pipe(Effect.andThen(Effect.sleep("3 seconds")), Effect.forever)),
+    Effect.andThen(tick.pipe(Effect.forever)),
     Effect.forkScoped,
   );
   return WhatsAppTalk.of({
     command: bridge.command,
+    canRestart: bridge.canRestart,
     disable: bridge.disable.pipe(
       Effect.mapError(
         () => new WhatsAppError({ message: "Couldn’t turn off messaging. Try again." }),

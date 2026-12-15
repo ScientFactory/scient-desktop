@@ -50,7 +50,7 @@ import {
 } from "./providerConnectionPresentation";
 import { ProviderSignInStatusBody } from "./ProviderSignInReport";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 type PendingAction =
   | "install"
@@ -79,7 +79,7 @@ const GROK_ACTION_FAILURES = {
 
 function runtimeStage(
   operation: ProviderRuntimeOperation | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   switch (operation?.status) {
     case "preparing":
@@ -175,7 +175,7 @@ export function GrokInlineSetup(props: {
     runProviderSetupAction(
       { setPending: setPendingAction, setError: setLocalError },
       action,
-      m(GROK_ACTION_FAILURES[action]),
+      messages(GROK_ACTION_FAILURES[action]),
       operation,
     );
 
@@ -418,7 +418,7 @@ export function GrokInlineSetup(props: {
   }
 
   if ((accountConnected || apiKeyReady) && updateOffer) {
-    const issue = providerUpdateIssue(props.provider, updateOffer, localError);
+    const issue = providerUpdateIssue(props.provider, updateOffer, localError, messages);
     return (
       <AssistedSetupFrame>
         <AssistedSetupUpdateStatus

@@ -14,7 +14,6 @@ import { hasCloudAccount, useCloudAccount } from "./useCloudAccount";
 import { useCloudList } from "./useCloudList";
 import { useCloudStatus } from "./useCloudStatus";
 import { CLOUD_COPY_NEEDED, useContinueHere } from "./useContinueHere";
-import { m } from "~/i18n/messages";
 
 /**
  * Cloud facts about the open conversation: the banner when another of the person's computers
@@ -135,7 +134,9 @@ function TakeBackButton({
                   row.continuedFrom?.env === environmentId && row.continuedFrom.thread === threadId,
               );
               if (continuation !== undefined) return continuation;
-              setProblem(m(msg("The other computer hasn't synced it yet. Try again in a minute.")));
+              setProblem(
+                messages(msg("The other computer hasn't synced it yet. Try again in a minute.")),
+              );
               return null;
             },
             environmentId,

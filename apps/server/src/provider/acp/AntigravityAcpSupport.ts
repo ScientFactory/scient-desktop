@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse } from "effect/http";
@@ -63,6 +64,8 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   readonly runtimeVersion?: string | null;
   /** Conversational sessions only; helpers and probes leave the system prompt untouched. */
   readonly sessionSystemPromptAppend?: string;
+  /** Client MCP servers whose tools the model sees directly instead of via `call_mcp_tool`. */
+  readonly eagerMcpServers?: ReadonlyArray<string>;
   readonly authMethod?: AntigravityAuthMethod;
   /** Servers the profile's own config already loads; agy keeps a session copy as `<name>_<hash>`. */
   readonly profileMcpNames?: ReadonlyArray<string>;
@@ -106,6 +109,16 @@ export function isQualifiedAntigravityRelease(version: string | null | undefined
 const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
 // `agy acp` 1.5.0 steers a running turn with the next prompt; the 1.4 harness queues it.
 const PROMPT_STEERING_RELEASE = [1, 5, 0] as const;
+// `agy` 1.5.26 lazy-loads client MCP servers via `call_mcp_tool` unless `_meta` names them eager.
+const EAGER_MCP_SERVERS_RELEASE = [1, 5, 26] as const;
+// `agy` 1.5.30 expands a leading `~` in the user's skills.json; older runtimes keep it relative.
+const SKILLS_CONFIG_HOME_RELEASE = [1, 5, 30] as const;
+
+/** False for an unknown version, so an unverified runtime keeps the older resolution. */
+export const antigravityExpandsSkillsConfigHome = (version: string | null | undefined) => {
+  const parsed = parseAntigravityVersion(version);
+  return parsed !== undefined && compareVersions(parsed, SKILLS_CONFIG_HOME_RELEASE) >= 0;
+};
 
 export const antigravitySteersWithPrompt = (
   initializeResult: EffectAcpSchema.InitializeResponse,
@@ -133,16 +146,25 @@ export const antigravityAppendsSystemPrompt = (
 export function antigravitySessionMeta(
   initializeResult: EffectAcpSchema.InitializeResponse,
   systemPromptAppend?: string,
+  eagerMcpServers: ReadonlyArray<string> = [],
 ): EffectAcpSchema.NewSessionRequest["_meta"] | undefined {
+  const version = parseAntigravityVersion(initializeResult.agentInfo?.version);
   const antigravity = {
+    // SCIENT-FORK:START — Scient's managed 1.4.x runtimes rewrite run-workflow unless it is off.
     ...(antigravityWritesRunWorkflowSkill(initializeResult.agentInfo?.version)
       ? { disabledTools: ["run_workflow"] }
       : {}),
+    // SCIENT-FORK:END
     ...(systemPromptAppend !== undefined && antigravityAppendsSystemPrompt(initializeResult)
       ? { systemPrompt: { append: systemPromptAppend } }
       : {}),
+    ...(eagerMcpServers.length > 0 &&
+    version !== undefined &&
+    compareVersions(version, EAGER_MCP_SERVERS_RELEASE) >= 0
+      ? { eagerMcpServers: [...eagerMcpServers] }
+      : {}),
   };
-  return Object.keys(antigravity).length === 0 ? undefined : { antigravity };
+  return Object.keys(antigravity).length > 0 ? { antigravity } : undefined;
 }
 
 /** Older releases offer non-Gemini models only to allowlisted clients such as Zed. */
@@ -189,7 +211,11 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       acceptsUnadvertisedHttpMcp: true,
       clientInfo: antigravityClientInfo(input.runtimeVersion),
       sessionMeta: (initializeResult) =>
-        antigravitySessionMeta(initializeResult, input.sessionSystemPromptAppend),
+        antigravitySessionMeta(
+          initializeResult,
+          input.sessionSystemPromptAppend,
+          input.eagerMcpServers,
+        ),
       clientCapabilities: {
         ...input.clientCapabilities,
         // Advertising writes swaps the agent's diff edits for whole-file client_edit_file.
@@ -739,9 +765,10 @@ export const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileM
     const names = yield* readEnabledMcpNames(path.join(configDirectory, "mcp_config.json"));
 
     const pluginsDirectory = path.join(configDirectory, "plugins");
-    const plugins = yield* fs
-      .readDirectory(pluginsDirectory)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    const plugins = yield* fs.readDirectoryEntries(pluginsDirectory).pipe(
+      Effect.map(directoryCandidateNames),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
     if (plugins.length === 0) return names;
     const preferences = yield* fs
       .readFileString(path.join(configDirectory, "config.json"))

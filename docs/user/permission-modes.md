@@ -134,3 +134,9 @@ Mobile offers the same four modes with the same labels and descriptions.
 Antigravity's native `/plan` command requests a plan. It does not change the permission mode.
 Scient's separate Plan mode control is not available for Antigravity. See
 [Antigravity](./providers-antigravity.md) for setup and thread limits.
+
+## Remembering Scient tool approvals
+
+When Codex asks to run a built-in Scient tool, such as starting a delegate, choose **Always allow in this project** to remember your approval for that tool and Codex instance. New threads in the same project use the saved approval.
+
+Open **Settings → Providers → Scient tools** to revoke an approval. On mobile, open **Settings → Threads → Scient tools**. **Reset all** clears the approvals shown by your current filters.

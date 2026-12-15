@@ -1,17 +1,26 @@
+import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { type DesktopBridge, type DesktopUpdateState } from "@t3tools/contracts";
-import { DownloadIcon, LoaderCircleIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import * as Schema from "effect/Schema";
+import {
+  ArrowUpCircleIcon,
+  DownloadIcon,
+  LoaderCircleIcon,
+  RotateCwIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
+import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isElectron } from "../../env";
-import { m } from "../../i18n/messages";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useScientDownloadProgress } from "../../hooks/useScientDownloadProgress";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
+import { ensureLocalApi } from "../../localApi";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -25,11 +34,12 @@ import {
   getDesktopUpdateDownloadedVersion,
   getScientDesktopUpdateLabel,
   getDesktopUpdateIdleTooltip,
+  getDesktopUpdateReleaseHistoryUrl,
   isBackgroundDesktopUpdate,
   isDesktopUpdateButtonDisabled,
+  manualUpdateGuidance,
   resolveDesktopUpdateButtonAction,
   shouldShowArm64IntelBuildWarning,
-  shouldToastDesktopUpdateActionResult,
 } from "../desktopUpdate.logic";
 // SCIENT-FORK:START — a finished download offers Restart in place, with one install owner.
 import {
@@ -38,9 +48,16 @@ import {
   showScientUpdateReadyNotice,
 } from "../../scient/desktopUpdate/updateReadyNotice";
 // SCIENT-FORK:END
-import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
+import { providerUpdateCheckFailedAtom, useCheckProviderUpdates } from "../ProviderUpdatesAction";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
-import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Button } from "../ui/button";
+import {
+  Popover,
+  PopoverCreateHandle,
+  PopoverPopup,
+  PopoverTitle,
+  PopoverTrigger,
+} from "../ui/popover";
 import { SidebarMenuItem } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
@@ -193,22 +210,85 @@ export async function downloadLocalUpdate(
     readonly onDownloaded?: (state: DesktopUpdateState) => void;
     readonly reportError?: ReportLocalUpdateError;
   } = {},
-): Promise<boolean> {
+): Promise<string | null> {
   try {
     const result = await bridge.downloadUpdate();
     if (result.completed) onDownloaded?.(result.state);
-    const actionError = shouldToastDesktopUpdateActionResult(result)
-      ? getDesktopUpdateActionError(result)
-      : null;
-    if (actionError) reportError(m(msg("Could not download update")), actionError);
-    return result.completed;
+    const actionError = getDesktopUpdateActionError(result);
+    if (actionError)
+      reportError((await getMessages())(msg("Could not download update")), actionError);
+    return result.completed ? getDesktopUpdateDownloadedVersion(result.state) : null;
   } catch (error) {
+    const m = await getMessages();
     reportError(
       m(msg("Could not start update download")),
       thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
     );
-    return false;
+    return null;
   }
+}
+
+function ManualUpdateNotice({
+  // SCIENT-FORK:START — the header needs dismissal state to restore the full brand.
+  inHeader,
+  dismiss,
+  version,
+  channel,
+}: {
+  inHeader: boolean;
+  dismiss: (version: string) => void;
+  // SCIENT-FORK:END
+  version: string;
+  channel: DesktopUpdateState["channel"];
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const title = gt`Update ${{ version }} available`;
+  // SCIENT-FORK:START — the header is not a list and opens downwards.
+  const Container = inHeader ? "div" : SidebarMenuItem;
+  return (
+    <Container
+      data-sidebar-update=""
+      className={
+        inHeader ? "relative z-10 shrink-0 [-webkit-app-region:no-drag]" : "ms-auto shrink-0"
+      }
+    >
+      {/* SCIENT-FORK:END */}
+      <Popover>
+        <PopoverTrigger
+          render={
+            <Button
+              variant="warning-outline"
+              size="icon-sm-pill"
+              aria-label={gt`Manual update required`}
+            />
+          }
+        >
+          <ArrowUpCircleIcon />
+        </PopoverTrigger>
+        <PopoverPopup side={inHeader ? "bottom" : "top"} align="end" width="md">
+          <PopoverTitle>{title}</PopoverTitle>
+          <p className="mt-2 text-sm text-muted-foreground">{messages(manualUpdateGuidance)}</p>
+          <div className="mt-3 flex justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={() => dismiss(version)}>
+              <T>Dismiss</T>
+            </Button>
+            <Button
+              size="sm"
+              onClick={() =>
+                void ensureLocalApi().shell.openExternal(
+                  // SCIENT-FORK: Scient's builds are on its own release pages.
+                  getDesktopUpdateReleaseHistoryUrl(channel),
+                )
+              }
+            >
+              <T>Open downloads</T>
+            </Button>
+          </div>
+        </PopoverPopup>
+      </Popover>
+    </Container>
+  );
 }
 
 // SCIENT-FORK:START — with the icon rail, the header shows this app's update in the brand's place.
@@ -290,7 +370,7 @@ function SidebarUpdateControl({
     reducedMotion: prefersReducedMotion,
   });
 
-  const updateStatus = state?.status;
+  const updateStatus = state?.enabled ? state.status : undefined;
   const [isCheckAnimationLatched, setIsCheckAnimationLatched] = useState(
     () => !prefersReducedMotion && updateStatus === "checking",
   );
@@ -325,6 +405,7 @@ function SidebarUpdateControl({
   // SCIENT-FORK:END
   const everything = useUpdateEverything(localUpdateVersion);
   const checkProviderUpdates = useCheckProviderUpdates();
+  const providerCheckFailed = useAtomValue(providerUpdateCheckFailedAtom);
   // SCIENT-FORK:START — the icon rail's slot for the other-updates circle.
   const railOtherUpdatesSlot = useRailOtherUpdatesSlot();
   // SCIENT-FORK:END
@@ -366,7 +447,7 @@ function SidebarUpdateControl({
     // its latch.
     isAnimationLatched: !inHeader && isCheckAnimationLatched,
     // SCIENT-FORK:END
-    isChecking: state?.status === "checking" || isCheckingProviders,
+    isChecking: updateStatus === "checking" || isCheckingProviders,
     prefersReducedMotion,
   });
   const { iconStatus, showUpdateDetails, showUpdateIconState } = resolveSidebarUpdatePresentation({
@@ -459,6 +540,7 @@ function SidebarUpdateControl({
         state,
         anchor: document.getElementById(releaseNotesTriggerId),
         install: (version) => installLocal(bridge, version),
+        m: messages,
         persistent: true,
         onClose: () => {
           restartCardOpenRef.current = false;
@@ -500,6 +582,7 @@ function SidebarUpdateControl({
             state: downloadedState,
             anchor: document.getElementById(releaseNotesTriggerId),
             install: (version) => installFromFooter(bridge, undefined, version),
+            m: messages,
           });
           // SCIENT-FORK:END
         },
@@ -540,7 +623,7 @@ function SidebarUpdateControl({
           stackedThreadToast({
             type: "error",
             title: gt`Could not check for updates`,
-            description: thrownErrorMessage(error, m) ?? gt`Update check failed.`,
+            description: thrownErrorMessage(error, messages) ?? gt`Update check failed.`,
           }),
         );
       });
@@ -564,8 +647,8 @@ function SidebarUpdateControl({
         // SCIENT-FORK:START — bulk and explicit Restart share the existing installer.
         ...(bridge && action !== "none"
           ? {
-              installLocal: (reportError) =>
-                installFromFooter(bridge, reportError, localUpdateVersion),
+              installLocal: (reportError, version) =>
+                installFromFooter(bridge, reportError, version),
             }
           : {}),
         admitServer,
@@ -579,7 +662,7 @@ function SidebarUpdateControl({
         stackedThreadToast({
           type: "error",
           title: gt`Could not update everything`,
-          description: thrownErrorMessage(error, m) ?? gt`An unexpected error occurred.`,
+          description: thrownErrorMessage(error, messages) ?? gt`An unexpected error occurred.`,
         }),
       );
     }
@@ -589,7 +672,7 @@ function SidebarUpdateControl({
   const handleCheckAnimationIteration = () => {
     setIsCheckAnimationLatched(
       shouldContinueDesktopUpdateCheckAnimation({
-        isChecking: state?.status === "checking" || isCheckingProviders,
+        isChecking: updateStatus === "checking" || isCheckingProviders,
         prefersReducedMotion,
       }),
     );
@@ -606,6 +689,18 @@ function SidebarUpdateControl({
       : null;
   const updateOthers = (admitServer: (target: ServerUpdateTarget) => boolean) =>
     everything.run({ admitServer });
+  const [dismissed, dismiss] = useLocalStorage("t3code:dismissed-manual-update", "", Schema.String);
+  const manualVersion =
+    state?.status === "manual" && !updatesDenial ? state.availableVersion : null;
+  const manualNotice =
+    manualVersion && dismissed !== manualVersion && state && !isUpdateRunActive(run) ? (
+      <ManualUpdateNotice
+        dismiss={dismiss}
+        version={manualVersion}
+        channel={state.channel}
+        inHeader={inHeader}
+      />
+    ) : null;
   // In the header (icon rail), this app's update stays up top and the circle for other updates
   // sits in the rail. Every header layout renders the portal first, so the circle and its card
   // stay mounted when this app's update appears or goes.
@@ -629,18 +724,23 @@ function SidebarUpdateControl({
     return (
       <>
         {railOtherUpdates}
-        {idleContent}
+        {manualNotice ? activeLeading : idleContent}
+        {manualNotice}
       </>
     );
   }
-  // A build that cannot update itself shows no idle check button; other updates keep their circle.
-  const canShowIdleDesktopUpdate =
+  // The idle button only retries a failed check; other updates keep their circle.
+  const canRetryUpdateCheck =
     isElectron &&
-    state !== null &&
+    state?.enabled === true &&
+    (state.status === "error" ||
+      providerCheckFailed ||
+      // SCIENT-FORK: an idle control still says when an update is downloading behind it.
+      backgroundUpdate) &&
     getDesktopUpdateDisabledReason(state, updatesDenial, messages) === null;
   if (
     !isElectron ||
-    (!canShowIdleDesktopUpdate &&
+    (!canRetryUpdateCheck &&
       !showUpdateDetails &&
       !showCheckIcon &&
       !isPreparing &&
@@ -648,12 +748,15 @@ function SidebarUpdateControl({
       askingPass === null)
   ) {
     return (
-      <SidebarOtherUpdates
-        placement="footer"
-        servers={everything.otherServers}
-        current={everything.machines}
-        updateAll={updateOthers}
-      />
+      <>
+        {manualNotice}
+        <SidebarOtherUpdates
+          placement="footer"
+          servers={everything.otherServers}
+          current={everything.machines}
+          updateAll={updateOthers}
+        />
+      </>
     );
   }
   // SCIENT-FORK:END
@@ -920,16 +1023,21 @@ function SidebarUpdateControl({
           {controls}
         </div>
       </div>
+      {manualNotice}
     </>
   ) : (
     // SCIENT-FORK:END
-    <SidebarMenuItem
-      // SCIENT-FORK:START — the circle for other machines and providers sits beside the pill.
-      className="ms-auto flex shrink-0 items-center"
-      // SCIENT-FORK:END
-      data-update-active={showUpdateDetails || undefined}
-    >
-      {controls}
-    </SidebarMenuItem>
+    <>
+      {manualNotice}
+      <SidebarMenuItem
+        data-sidebar-update=""
+        // SCIENT-FORK:START — the circle for other machines and providers sits beside the pill.
+        className="ms-auto flex shrink-0 items-center [[data-sidebar-update]+&]:ms-0"
+        // SCIENT-FORK:END
+        data-update-active={showUpdateDetails || undefined}
+      >
+        {controls}
+      </SidebarMenuItem>
+    </>
   );
 }

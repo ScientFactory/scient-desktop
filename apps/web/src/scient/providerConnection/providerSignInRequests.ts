@@ -6,6 +6,7 @@
 import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
+import { onboardingForRequest } from "./onboardingSignIn";
 import { randomUUID } from "../../lib/utils";
 
 export interface ProviderSignInKey {
@@ -16,6 +17,8 @@ export interface ProviderSignInKey {
 interface HeldRequest {
   readonly id: string;
   readonly createdAt: number;
+  // Only this renderer sees the choice. Null requests Chrome's usual profile.
+  readonly chromeProfile?: string | null;
 }
 
 /**
@@ -75,8 +78,50 @@ function isHeldRequest(value: unknown): value is HeldRequest {
   );
 }
 
+// Opening the browser consumes its claim. Keep observing just this desktop return until
+// verification, even when the user has already dismissed the account dialog.
+const desktopReturns = new Map<
+  string,
+  {
+    key: ProviderSignInKey;
+    url: string;
+    timer: ReturnType<typeof setTimeout>;
+  }
+>();
+
+function clearReturn(requestId: string) {
+  const pending = desktopReturns.get(requestId);
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  desktopReturns.delete(requestId);
+  refreshHeldKeys();
+  notifyProviderSignIn();
+}
+
+export function watchDesktopReturn(key: ProviderSignInKey, requestId: string, url: string) {
+  clearReturn(requestId);
+  desktopReturns.set(requestId, {
+    key,
+    url,
+    timer: setTimeout(() => clearReturn(requestId), 10 * 60_000),
+  });
+  refreshHeldKeys();
+  notifyProviderSignIn();
+}
+
+export function finishDesktopReturn(key: ProviderSignInKey, requestId: string, connected: boolean) {
+  const pending = desktopReturns.get(requestId);
+  if (!pending || signInKeyOf(pending.key) !== signInKeyOf(key)) return;
+  clearReturn(requestId);
+  if (connected && !onboardingForRequest(requestId)?.hasOtherLogin?.(key.instanceId))
+    void window.desktopBridge?.revealWindow?.().catch(() => {});
+  void window.desktopBridge?.completeProviderReturn?.(pending.url, connected).catch(() => {});
+}
+
 function refreshHeldKeys() {
-  heldKeysSnapshot = [...held.keys()].map((id) => {
+  const keys = new Set(held.keys());
+  for (const pending of desktopReturns.values()) keys.add(signInKeyOf(pending.key));
+  heldKeysSnapshot = [...keys].map((id) => {
     const [environmentId, instanceId] = id.split("\u0000");
     return {
       environmentId: environmentId as EnvironmentId,
@@ -133,12 +178,22 @@ export function dropExpiredSignInRequests(): void {
 }
 
 /** Records a fresh request id for the instance and returns it. */
-export function holdNewSignInRequest(key: ProviderSignInKey): string {
+export function holdNewSignInRequest(
+  key: ProviderSignInKey,
+  chromeProfile?: string | null,
+): string {
   const id = signInKeyOf(key);
   const requestId = randomUUID();
-  setHeld(id, [...(held.get(id) ?? []), { id: requestId, createdAt: now() }]);
+  setHeld(id, [
+    ...(held.get(id) ?? []),
+    { id: requestId, createdAt: now(), ...(chromeProfile === undefined ? {} : { chromeProfile }) },
+  ]);
   notifyProviderSignIn();
   return requestId;
+}
+
+export function requestedChromeProfile(key: ProviderSignInKey, requestId: string) {
+  return held.get(signInKeyOf(key))?.find((request) => request.id === requestId)?.chromeProfile;
 }
 
 export function holdsSignInRequest(key: ProviderSignInKey, requestId: string | undefined): boolean {
@@ -149,7 +204,9 @@ export function holdsSignInRequest(key: ProviderSignInKey, requestId: string | u
 }
 
 export function holdsAnySignInRequest(key: ProviderSignInKey): boolean {
-  return held.has(signInKeyOf(key));
+  return heldKeysSnapshot.some(
+    (item) => item.environmentId === key.environmentId && item.instanceId === key.instanceId,
+  );
 }
 
 export function releaseSignInRequest(key: ProviderSignInKey, requestId: string): void {
@@ -165,7 +222,7 @@ export function releaseSignInRequest(key: ProviderSignInKey, requestId: string):
 
 const readHeldKeys = () => heldKeysSnapshot;
 
-/** The provider instances for which this window holds a sign-in request id. */
+/** Keys to observe for claims or final verification. A return alone never blocks a new sign-in. */
 export function usePendingProviderSignInKeys(): ReadonlyArray<ProviderSignInKey> {
   return useSyncExternalStore(subscribeToProviderSignIn, readHeldKeys, readHeldKeys);
 }
@@ -177,6 +234,7 @@ export function resetSignInRequestsForTests(options: {
   readonly now?: () => number;
   readonly reload?: boolean;
 }): void {
+  for (const id of desktopReturns.keys()) clearReturn(id);
   now = options.now ?? Date.now;
   if (options.reload) {
     hydrate();

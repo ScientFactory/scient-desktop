@@ -5,7 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import { msg, select, part, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { dayLabel } from "./dayLabel";
 
 export const JOIN_DIFFERENCES_LABELS = {
@@ -26,7 +26,7 @@ export const JOIN_DIFFERENCES_LABELS = {
 /** The other Library, as a short name for column heads and sentences. */
 export function otherLibraryName(
   listed: ScientSourcesJoinDifferences,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   if (listed.from === "replaced") return resolve(msg("The Library a restore replaced"));
   return listed.backupCreatedAt
@@ -37,7 +37,7 @@ export function otherLibraryName(
 /** What the list is, and that looking at it changes nothing. */
 export function differencesIntro(
   listed: ScientSourcesJoinDifferences,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const kind =
     listed.from === "replaced" ? "replaced" : listed.backupCreatedAt ? "dated" : "backup";
@@ -49,7 +49,7 @@ export function differencesIntro(
 /** Said while the folder that was read cannot be read. */
 export function differencesAway(
   listed: ScientSourcesJoinDifferences,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return resolve(
     msg`The other Library's folder cannot be read now (${{ folder: listed.folder }}). This is what was recorded when the sources were added.`,
@@ -62,7 +62,7 @@ const titleOf = (title: string | null | undefined, resolve: MessageResolver) =>
 /** How the two papers stand to each other, in plain words. */
 export function relationLabel(
   row: ScientSourcesJoinDifferenceRow,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   switch (row.relation) {
     case "same-id":
@@ -93,10 +93,7 @@ export function relationLabel(
 }
 
 /** The paper's name on its row: this Library's title, or the other's when none here is named. */
-export function rowTitle(
-  row: ScientSourcesJoinDifferenceRow,
-  resolve: MessageResolver = m,
-): string {
+export function rowTitle(row: ScientSourcesJoinDifferenceRow, resolve: MessageResolver): string {
   return titleOf(row.here?.title ?? row.other?.title ?? row.otherTitle, resolve);
 }
 
@@ -112,7 +109,7 @@ const PART_WORDS: Record<ScientSourcesJoinDifferenceRow["parts"][number], string
 /** What was recorded as differing, for a row whose other version cannot be read now. */
 export function recordedParts(
   row: ScientSourcesJoinDifferenceRow,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return row.parts.length > 0
     ? resolve(
@@ -124,7 +121,7 @@ export function recordedParts(
 /** What an action did not do, as a sentence; null when it was done. */
 export function takeProblem(
   outcome: ScientSourcesOrganizeResult["outcome"],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   switch (outcome) {
     case "taken":

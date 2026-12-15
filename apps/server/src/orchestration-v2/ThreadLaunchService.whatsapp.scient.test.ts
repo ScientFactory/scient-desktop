@@ -28,14 +28,14 @@ import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMoc
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -71,10 +71,10 @@ const otherProject = {
 const adapter = {
   instanceId: modelSelection.instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("provider execution is disabled in launch tests"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 
 /** A launch stack with mocked Git and project services over in-memory SQLite. */
 function makeHarness(options: { readonly providers?: ReadonlyArray<ServerProvider> } = {}) {
@@ -205,7 +205,30 @@ it.effect(
           auth: { status: "authenticated" },
           checkedAt: project.createdAt,
           models: [
-            { slug: modelSelection.model, name: "Codex", isCustom: false, capabilities: null },
+            {
+              slug: modelSelection.model,
+              name: "Codex",
+              isCustom: false,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "reasoningEffort",
+                    label: "Reasoning",
+                    type: "select",
+                    options: [
+                      { id: "medium", label: "Medium" },
+                      { id: "high", label: "High" },
+                    ],
+                  },
+                  {
+                    id: "serviceTier",
+                    label: "Speed",
+                    type: "select",
+                    options: [{ id: "priority", label: "Fast" }],
+                  },
+                ],
+              },
+            },
           ],
           slashCommands: [],
           skills: [],
@@ -256,6 +279,7 @@ it.effect(
       assert.equal((yield* restricted.list([threadId]))[0]?.permissions, "Ask for approval");
       yield* Effect.flip(router.assistant({ ...choice, agentId: "missing" }, "wa-unavailable"));
       const assistant = yield* router.assistant(choice, "wa-assistant");
+      assert.isUndefined(assistant.modelSelection.options);
       assert.equal(assistant.runtimeMode, "full-access");
       assert.equal((yield* router.list([assistant.id]))[0]?.permissions, "Full access");
       const followUp = yield* router.create(destination(assistant), "wa-follow-up", "Follow up");
@@ -318,6 +342,11 @@ it.effect(
         "WhatsApp test message",
       );
       assert.equal((yield* router.followUpContext(target, notice, true)).request, undefined);
+      assert.equal((yield* router.delegationStatus(target, [run, lastRun])).size, 0);
+      const excerpts = yield* router.memoryRequests(target, [run, lastRun, notice]);
+      assert.equal(excerpts.get(lastRun), "Another reply");
+      assert.equal(excerpts.get(run), "WhatsApp test message");
+      assert.isUndefined(excerpts.get(notice));
       const { makeTalkUpdates } = yield* Effect.promise(
         () => import("../scient/whatsapp/talkUpdates.ts"),
       );
@@ -334,6 +363,26 @@ it.effect(
       assert.equal(created.title, "Next question");
       assert.equal(created.runtimeMode, target.permissions);
       assert.notEqual(created.id, target.threadId);
+      assert.isTrue((yield* router.setup).agents[0]?.fast);
+      const balanced = yield* router.assistant(
+        { ...choice, projectId: null },
+        "wa-balanced",
+        Effect.succeed(projectId),
+      );
+      assert.deepStrictEqual(balanced.modelSelection.options, [
+        { id: "reasoningEffort", value: "medium" },
+      ]);
+      const fast = yield* router.assistant(
+        { ...choice, projectId: null, speed: "fast" },
+        "wa-fast",
+        Effect.succeed(projectId),
+      );
+      assert.deepStrictEqual(fast.modelSelection.options, [
+        { id: "reasoningEffort", value: "medium" },
+        { id: "serviceTier", value: "priority" },
+      ]);
+      const peer = yield* router.create(destination(fast), "wa-peer", "Family");
+      assert.deepStrictEqual(peer.modelSelection, fast.modelSelection);
     }).pipe(Effect.provide(harness.layer));
   },
 );

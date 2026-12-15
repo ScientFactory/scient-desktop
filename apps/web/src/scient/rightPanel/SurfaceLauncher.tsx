@@ -1,12 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type {
+  BrowserProfile,
+  EnvironmentId,
+  KeybindingCommand,
+  ResolvedKeybindingsConfig,
+} from "@t3tools/contracts";
 import {
   ChevronDown,
   FileDiff,
   FileText,
   Globe,
+  HatGlasses,
   Ellipsis,
-  Library,
+  LayoutGrid,
   Plus,
   Sigma,
   Smartphone,
@@ -15,7 +21,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
-import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 
 import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
@@ -33,10 +39,14 @@ import {
 } from "~/scient/documents/NewDocumentMenuItems";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
+import { ProfilePicture } from "../accounts/ProfilePicture";
+import { useAccounts } from "../accounts/useAccounts";
+import { CollectionMenuItems } from "../sidebar/CollectionMenuItems";
 import { ScientFilesIcon } from "./ScientRightPanelSurfaceIcon";
 
 /** What the side panel can open, and whether each is possible in this thread. */
 export interface ScientSurfaceLauncherProps {
+  readonly environmentId: EnvironmentId | null;
   /** Called after a choice opens something; the New tab closes itself here. */
   readonly onPicked?: () => void;
   readonly onAddFiles: () => void;
@@ -47,6 +57,8 @@ export interface ScientSurfaceLauncherProps {
   readonly onAddBrowserInProfile: (profileId: string) => void;
   readonly onAddDocuments?: ((format: NewDocumentChoice) => void) | undefined;
   readonly onAddSources: () => void;
+  readonly onAddPodcast?: (() => void) | undefined;
+  readonly onAddRecordings?: (() => void) | undefined;
   readonly onAddCompute: () => void;
   readonly onAddTerminal: () => void;
   readonly onAddDiff: () => void;
@@ -80,11 +92,60 @@ interface LauncherEntry {
   readonly choice?: ReactNode;
 }
 
+/** Read the active environment's pictures only while the menu is mounted. */
+function BrowserChoices({
+  profiles,
+  environmentId,
+  onChoose,
+}: {
+  readonly profiles: readonly BrowserProfile[];
+  readonly environmentId: EnvironmentId | null;
+  readonly onChoose: (id: string) => void;
+}) {
+  const { data } = useAccounts(environmentId);
+  const records = new Map(data?.profiles.map((record) => [record.profileId, record]));
+  return profiles.map((profile) => {
+    const record = records.get(profile.id);
+    return (
+      <MenuItem key={profile.id} onClick={() => onChoose(profile.id)} className="max-w-56">
+        <span
+          className="grid size-5 shrink-0 place-items-center overflow-hidden rounded-full"
+          aria-hidden
+        >
+          {profile.kind === "incognito" ? (
+            <HatGlasses className="size-4 text-muted-foreground" />
+          ) : (
+            <ProfilePicture
+              size="sm"
+              id={profile.id}
+              name={profile.name}
+              picture={record?.picture}
+              color={record?.color}
+              browser={record?.source?.browser}
+            />
+          )}
+        </span>
+        <span className="min-w-0 truncate" dir="auto">
+          {profile.name}
+        </span>
+      </MenuItem>
+    );
+  });
+}
+
 const DOCUMENT_FORMAT_STORAGE_KEY = "scient.launcher.documentFormat";
 
 function readDocumentFormat(): NewDocumentFormat {
   return localStorage.getItem(DOCUMENT_FORMAT_STORAGE_KEY) === "latex" ? "latex" : "markdown";
 }
+
+const choiceTriggerProps = { openOnHover: true, delay: 80, closeDelay: 150 } as const;
+const choicePopupProps = {
+  align: "end",
+  side: "bottom",
+  sideOffset: 6,
+  className: "min-w-40",
+} as const;
 
 /** A small button inside a card: names what a click opens, and lists the others. */
 function CardChoice(props: {
@@ -95,9 +156,7 @@ function CardChoice(props: {
   return (
     <Menu>
       <MenuTrigger
-        openOnHover
-        delay={80}
-        closeDelay={150}
+        {...choiceTriggerProps}
         render={
           <button
             type="button"
@@ -109,9 +168,7 @@ function CardChoice(props: {
         <span className="max-w-28 truncate">{props.label}</span>
         <ChevronDown aria-hidden className="size-3 opacity-70" />
       </MenuTrigger>
-      <MenuPopup align="end" side="bottom" sideOffset={6} className="min-w-40">
-        {props.children}
-      </MenuPopup>
+      <MenuPopup {...choicePopupProps}>{props.children}</MenuPopup>
     </Menu>
   );
 }
@@ -156,6 +213,8 @@ function targetsTypingContext(target: Element) {
 export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
   const gt = useGT();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const collectionsTriggerId = useId();
+  const collectionsAnchor = useRef<HTMLSpanElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const pick =
     <Args extends unknown[]>(open: (...args: Args) => void) =>
@@ -185,7 +244,7 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
             id: "side-chat",
             label: gt`Side chat`,
             icon: MessagesSquareIcon,
-            // Upstream's S is Sources here.
+            // S opens Collections here.
             shortcut: "A",
             available: props.sideChatAvailable !== false,
             unavailableHint: props.sideChatDisabledReason ?? gt`Available in a server thread.`,
@@ -217,14 +276,11 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
             label={defaultProfile?.name ?? gt({ context: "the default browser profile" })`Default`}
             ariaLabel={gt`Open browser in a profile`}
           >
-            {browserDefaults.profiles.map((profile) => (
-              <MenuItem
-                key={profile.id}
-                onClick={() => pick(props.onAddBrowserInProfile)(profile.id)}
-              >
-                <span className="min-w-0 truncate">{profile.name}</span>
-              </MenuItem>
-            ))}
+            <BrowserChoices
+              profiles={browserDefaults.profiles}
+              environmentId={props.environmentId}
+              onChoose={pick(props.onAddBrowserInProfile)}
+            />
           </CardChoice>
         ) : undefined,
     },
@@ -246,13 +302,13 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
       ),
     },
     {
-      id: "sources",
-      label: gt({ context: "side panel tool: reference library" })`Library`,
-      icon: Library,
+      id: "collections",
+      label: gt`Collections`,
+      icon: LayoutGrid,
       shortcut: "S",
-      available: props.sourcesAvailable,
+      available: props.sourcesAvailable || Boolean(props.onAddPodcast || props.onAddRecordings),
       unavailableHint: gt`Available inside a project.`,
-      onClick: pick(props.onAddSources),
+      onClick: () => document.getElementById(collectionsTriggerId)?.click(),
     },
     {
       id: "compute",
@@ -334,6 +390,14 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
     const globalShortcut = entry.command
       ? shortcutLabelForCommand(keybindings, entry.command)
       : null;
+    const cardButton = (
+      <button
+        type="button"
+        aria-label={entry.label}
+        className="absolute inset-0 cursor-pointer rounded-lg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        onClick={entry.id === "collections" ? undefined : entry.onClick}
+      />
+    );
     // The card's own button lies under its content, so the small controls on
     // it stay separate buttons rather than buttons inside a button.
     return (
@@ -345,12 +409,20 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
         )}
       >
         {entry.available ? (
-          <button
-            type="button"
-            aria-label={entry.label}
-            onClick={entry.onClick}
-            className="absolute inset-0 cursor-pointer rounded-lg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-          />
+          entry.id === "collections" ? (
+            <Menu>
+              <MenuTrigger {...choiceTriggerProps} id={collectionsTriggerId} render={cardButton} />
+              <MenuPopup {...choicePopupProps} anchor={collectionsAnchor}>
+                <CollectionMenuItems
+                  onLibrary={props.sourcesAvailable ? pick(props.onAddSources) : undefined}
+                  onPodcasts={props.onAddPodcast ? pick(props.onAddPodcast) : undefined}
+                  onSessions={props.onAddRecordings ? pick(props.onAddRecordings) : undefined}
+                />
+              </MenuPopup>
+            </Menu>
+          ) : (
+            cardButton
+          )
         ) : (
           <Tooltip>
             <TooltipTrigger
@@ -371,7 +443,17 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
           <entry.icon className="size-4" />
         </span>
         <span className="pointer-events-none min-w-0 flex-1 truncate">{entry.label}</span>
-        <div className="relative flex shrink-0 items-center gap-2">
+        <div
+          className={cn(
+            "relative flex shrink-0 items-center gap-2",
+            entry.id === "collections" && "pointer-events-none",
+          )}
+        >
+          {entry.id === "collections" && (
+            <span ref={collectionsAnchor} className="inline-flex h-6 items-center">
+              <ChevronDown aria-hidden className="size-4 text-muted-foreground" />
+            </span>
+          )}
           {entry.available ? entry.choice : null}
           {entry.available && globalShortcut ? (
             <Tooltip>

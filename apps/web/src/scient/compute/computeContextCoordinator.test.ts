@@ -6,7 +6,7 @@ import {
   EnvironmentId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { mFallback } from "gt-react";
+import { mSource } from "gt-react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -21,7 +21,7 @@ import {
 } from "./computeContextStore";
 
 // The coordinator's own messages, in their source language.
-const resolve = mFallback;
+const resolve = mSource;
 
 const environmentId = EnvironmentId.make("environment-1");
 const contextId = "context-close" as Parameters<typeof ensureComputeContext>[0]["contextId"];

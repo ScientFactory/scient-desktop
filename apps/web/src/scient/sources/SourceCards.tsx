@@ -91,7 +91,10 @@ function CardLabel(props: { readonly label: SourceCardLabel | null }) {
   );
 }
 
-function SourceCard(props: { readonly record: SourceRecord; readonly row: SourceRowContext }) {
+export function SourceCard(props: {
+  readonly record: SourceRecord;
+  readonly row: SourceRowContext;
+}) {
   const { record, row } = props;
   const gt = useGT();
   const m = useMessages();
@@ -102,6 +105,15 @@ function SourceCard(props: { readonly record: SourceRecord; readonly row: Source
     <div
       data-source-card
       className={`group relative flex aspect-[1/1.3] flex-col overflow-hidden rounded-md border bg-card px-3 pt-3 pb-2 shadow-[0_6px_14px_-10px_rgb(0_0_0/0.3)] transition-shadow hover:shadow-[0_10px_22px_-12px_rgb(0_0_0/0.4)] ${selected ? "border-ring ring-2 ring-ring/30" : "border-border"}`}
+      draggable={!!row.drag}
+      onDragStart={(event) => {
+        if (row.drag) {
+          event.dataTransfer.setData("application/x-scient-source", record.sourceId);
+          event.dataTransfer.effectAllowed = "copy";
+          row.drag(record.sourceId);
+        }
+      }}
+      onDragEnd={row.stopDrag}
       onContextMenu={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -143,6 +155,7 @@ function SourceCard(props: { readonly record: SourceRecord; readonly row: Source
                 <span className="line-clamp-3 min-w-0 flex-1 text-xs text-muted-foreground">
                   {authorsLine(record, m)}
                   {record.issuedYear ? ` · ${record.issuedYear}` : ""}
+                  {row.membership?.(record.sourceId)}
                   {sourceTrustLabel(record, m)}
                   {record.fromSnapshot ? sourcePinLabel(record, row.listed, m) : null}
                 </span>

@@ -6,8 +6,6 @@ import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
 import { wordsHast, type WordsHastOptions } from "../../markdown/wordsHast";
 import { rehypeSpeechOffsets } from "../../speech/rehypeSpeechOffsets";
-// SCIENT-FORK: Scient renders a finished reply block by block (ChatMarkdown).
-import { shiftReadAloudOffsets } from "../../scient/markdown/scientReadAloudOffsets";
 
 export type MarkdownUrlTransform = (url: string, key: string, node: Element) => string;
 
@@ -22,6 +20,7 @@ interface MarkdownRendererOptions {
 // An element and the hast it keeps hold about 20 bytes per source character, so ~10 MB.
 const MAX_CACHED_CHARS = 500_000;
 interface Rendered {
+  readonly key: string;
   readonly tree: Root;
   element?: ReactElement;
 }
@@ -71,13 +70,9 @@ export function createMarkdownRenderer({
     }
   };
 
-  // SCIENT-FORK:START — `offset` is where the block starts in its message: read aloud's ranges
-  // are message offsets, so a block's parse is cached per offset.
-  const cacheKey = (text: string, offset: number) =>
-    offset === 0 ? keyPrefix + text : `${keyPrefix}${offset}\u0000${text}`;
   const parse = (text: string, offset = 0): Rendered => {
-    const key = cacheKey(text, offset);
-    // SCIENT-FORK:END
+    // Read Aloud addresses the entire reply, even when this tree covers just one block.
+    const key = keyPrefix + offset + "\u0000" + text;
     const cached = rendered.get(key);
     if (cached !== undefined) {
       // Refresh its place in the eviction order.
@@ -86,11 +81,9 @@ export function createMarkdownRenderer({
       return cached;
     }
     const tree = wordsHast(text, markdown);
-    addSpeechOffsets(tree);
-    // SCIENT-FORK: see `cacheKey`.
-    if (offset !== 0) shiftReadAloudOffsets(tree, offset);
+    addSpeechOffsets(tree, offset);
     prepare(tree);
-    return { tree };
+    return { key, tree };
   };
 
   return {
@@ -106,11 +99,8 @@ export function createMarkdownRenderer({
         passKeys: true,
         passNode: true,
       })),
-    // SCIENT-FORK:START — see `cacheKey`.
-    remember(text: string, entry: Rendered, offset = 0) {
-      const key = cacheKey(text, offset);
-      // SCIENT-FORK:END
-      if (!rendered.has(key)) remember(key, entry);
+    remember(entry: Rendered) {
+      if (!rendered.has(entry.key)) remember(entry.key, entry);
     },
   };
 }

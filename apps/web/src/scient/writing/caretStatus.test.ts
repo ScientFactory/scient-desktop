@@ -1,6 +1,7 @@
 import { Schema } from "prosemirror-model";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { CellSelection, tableNodes } from "prosemirror-tables";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { countSelectedWords, tableCaretPosition } from "./caretStatus";
@@ -28,7 +29,10 @@ doc.descendants((node, pos) => {
 describe("what the footer says about the caret", () => {
   it("names the row and column of the cell the caret is in", () => {
     const at = (pos: number) =>
-      tableCaretPosition(EditorState.create({ doc, selection: TextSelection.create(doc, pos) }));
+      tableCaretPosition(
+        EditorState.create({ doc, selection: TextSelection.create(doc, pos) }),
+        mSource,
+      );
     expect(at(2)).toBeNull();
     expect(at(cells[0]! + 2)).toBe("Table · row 1, column 1");
     expect(at(cells[1]! + 2)).toBe("Table · row 1, column 2");

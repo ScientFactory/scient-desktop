@@ -1,7 +1,7 @@
 import type { ScientSourcesRecentChange } from "@t3tools/contracts";
 import { msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { mergeStateLabel } from "./libraryDuplicateLabels";
 import { byLine, dayLabel } from "./dayLabel";
@@ -53,7 +53,7 @@ const INTAKE_WORDS: Record<
  */
 export function recentChangeBy(
   change: ScientSourcesRecentChange,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
   now = new Date(),
 ): string {
   const when = byLine(change.by, change.at, resolve, now);
@@ -111,7 +111,7 @@ function bulkEditSentence(
 /** One sentence for the change. */
 export function recentChangeSentence(
   change: ScientSourcesRecentChange,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   switch (change.kind) {
     case "bulk-edit":
@@ -185,7 +185,7 @@ const undoneLeft = (left: number, resolve: MessageResolver) =>
 /** What stands instead of an action, when the change has none to offer now. */
 export function recentChangeState(
   change: ScientSourcesRecentChange,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   switch (change.kind) {
     case "bulk-edit":
@@ -214,7 +214,7 @@ export function recentChangeState(
 /** Under a restore's line while the Library it replaced is kept: where that is. */
 export function recentChangeDetail(
   change: ScientSourcesRecentChange,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   return change.kind === "restore" && change.kept
     ? resolve(

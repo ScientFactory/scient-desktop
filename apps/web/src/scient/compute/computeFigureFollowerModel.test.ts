@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 import {
   ComputeExecutionId,
@@ -17,9 +18,12 @@ import {
   computeFigureRevision,
   latestComputeFigureSession,
   latestSuccessfulFigureExecution,
-  reconcileComputeFigureTarget,
+  reconcileComputeFigureTarget as reconcileWith,
 } from "./computeFigureFollowerModel";
 import { computeFigureSurfaceId, type ComputeFigureReference } from "./computeFigureReference";
+
+const reconcileComputeFigureTarget = (input: Parameters<typeof reconcileWith>[0]) =>
+  reconcileWith(input, mSource);
 
 const projectId = ComputeProjectId.make("project-1");
 const sessionId = ComputeSessionId.make("session-1");

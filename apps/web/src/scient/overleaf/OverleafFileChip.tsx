@@ -27,7 +27,7 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { OverleafMark } from "~/scient/files/ExternalFolderMarks";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
@@ -55,7 +55,7 @@ export function lastSyncLabel(
     readonly completedSyncCount: number;
     readonly updatedAt: string;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   if (input.lastSyncAt !== null) {
     return resolve(

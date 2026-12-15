@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstanceConfigMap,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import {
   defaultProviderContinuationIdentity,
@@ -67,6 +68,61 @@ describe("ProviderInstanceRegistryLive — enabled resolution", () => {
         } satisfies ProviderInstance;
       }),
   });
+
+  it.effect("advertises podcast writing only for an instance with the actual operation", () =>
+    Effect.gen(function* () {
+      const supported = ProviderInstanceId.make("with_podcast_writer");
+      const unsupported = ProviderInstanceId.make("without_podcast_writer");
+      const base = makeRecordingDriver([]);
+      const driver: AnyProviderDriver = {
+        ...base,
+        create: (input) =>
+          base.create(input).pipe(
+            Effect.map((instance) => {
+              const snapshot: ServerProvider = {
+                instanceId: input.instanceId,
+                driver: instance.driverKind,
+                enabled: true,
+                installed: true,
+                status: "ready",
+                auth: { status: "authenticated" },
+                version: null,
+                checkedAt: "2026-01-01T00:00:00Z",
+                models: [],
+                slashCommands: [],
+                skills: [],
+                ...(input.instanceId === unsupported
+                  ? { supportsPodcastTextGeneration: true }
+                  : {}),
+              };
+              return {
+                ...instance,
+                snapshot: { ...instance.snapshot, getSnapshot: Effect.succeed(snapshot) },
+                textGeneration: {
+                  ...instance.textGeneration,
+                  ...(input.instanceId === supported
+                    ? { generatePodcastText: () => Effect.succeed({ reply: "A script." }) }
+                    : {}),
+                },
+              };
+            }),
+          ),
+      };
+      const { registry } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: {
+          [supported]: { driver: antigravityDriverKind, config: {} },
+          [unsupported]: { driver: antigravityDriverKind, config: {} },
+        },
+      });
+      const read = (instanceId: ProviderInstanceId) =>
+        registry
+          .getInstance(instanceId)
+          .pipe(Effect.flatMap((instance) => instance!.snapshot.getSnapshot));
+      expect((yield* read(supported)).supportsPodcastTextGeneration).toBe(true);
+      expect((yield* read(unsupported)).supportsPodcastTextGeneration).toBeUndefined();
+    }).pipe(Effect.provide(layerUnusedSecretResolver)),
+  );
 
   it.effect("withholds unresolved credentials before creation and preserves config errors", () =>
     Effect.gen(function* () {

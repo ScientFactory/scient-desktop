@@ -22,7 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -33,7 +33,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -54,20 +54,20 @@ it.effect("task_cancel stops a task that delegated its own task", () =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace("task-cancel-local-descendant");
     const turns: Array<{
-      readonly turn: ProviderAdapter.ProviderAdapterV2TurnInput;
-      readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
+      readonly turn: ProviderAdapter.ProviderAdapterTurnInput;
+      readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>;
     }> = [];
-    const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+    const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
       instanceId,
       driver,
-      getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: (input) =>
         Effect.gen(function* () {
           const now = yield* DateTime.now;
-          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           const providerTurn = (
-            turn: ProviderAdapter.ProviderAdapterV2TurnInput,
+            turn: ProviderAdapter.ProviderAdapterTurnInput,
             status: "running" | "interrupted",
           ) => ({
             id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
@@ -91,7 +91,7 @@ it.effect("task_cancel stops a task that delegated its own task", () =>
               status: "ready",
               cwd,
               model: modelSelection.model,
-              capabilities: ClaudeProviderCapabilitiesV2,
+              capabilities: ClaudeProviderCapabilities,
               createdAt: now,
               updatedAt: now,
               lastError: null,

@@ -51,7 +51,13 @@ describe("local chat links", () => {
 
   it("resolves links from an external document without assigning them to its thread workspace", () => {
     expect(
-      resolveMarkdownFileLinkMeta("figure.svg", "/tmp/report-pack", "/tmp/report-pack", null),
+      resolveMarkdownFileLinkMeta(
+        "figure.svg",
+        "/tmp/report-pack",
+        "/tmp/report-pack",
+        undefined,
+        null,
+      ),
     ).toMatchObject({
       filePath: "/tmp/report-pack/figure.svg",
       workspaceRelativePath: null,
@@ -62,6 +68,7 @@ describe("local chat links", () => {
         "./data/results.csv",
         "/tmp/report-pack",
         "/tmp/report-pack",
+        undefined,
         null,
       ),
     ).toMatchObject({
@@ -110,7 +117,7 @@ describe("links that climb out of the workspace", () => {
 
   it("resolve against a rendered file's own directory", () => {
     expect(
-      resolveMarkdownFileLinkMeta("../../notes.md", "/repo", "/repo/docs", "/repo"),
+      resolveMarkdownFileLinkMeta("../../notes.md", "/repo", "/repo/docs", undefined, "/repo"),
     ).toMatchObject({ filePath: "/notes.md", workspaceRelativePath: null });
   });
 });

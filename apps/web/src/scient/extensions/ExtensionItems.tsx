@@ -17,7 +17,7 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { actOnProviderPlugin } from "./extensionsState";
 import { Button } from "../../components/ui/button";
@@ -316,10 +316,13 @@ export function ConnectorItem({
   const messages = useMessages();
   const actions = useConnectorActions(connector);
   const target: ExtensionTarget = { kind: "connector", connectorId: connector.connectorId };
+  const service = entry ? entryName(entry) : connector.displayName;
+  const name = connector.accountLabel ? `${service} · ${connector.accountLabel}` : service;
   return (
     <ExtensionRow
       target={target}
-      name={entry ? entryName(entry) : connector.displayName}
+      name={name}
+      iconName={service}
       audience={connectorAudience(connector)}
       iconUrl={entry?.iconUrl ?? connector.iconUrl}
       tagline={
@@ -332,7 +335,7 @@ export function ConnectorItem({
         actions.busy === "sign-in" ? gt`Opening sign-in…` : connectorStatusText(connector, messages)
       }
       trailing={
-        <ItemMenu name={entry ? entryName(entry) : connector.displayName} target={target}>
+        <ItemMenu name={name} target={target}>
           <ConnectorMenuItems connector={connector} actions={actions} />
         </ItemMenu>
       }
@@ -572,7 +575,7 @@ export function ProviderPluginItem({
 
 export function mcpServerSummary(
   server: ServerProviderMcpServer,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | undefined {
   return server.toolCount === undefined
     ? undefined

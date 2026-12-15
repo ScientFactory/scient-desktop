@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import "../../index.css";
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 import { createRef, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
@@ -101,6 +102,7 @@ describe("select Markdown -> Ask in chat -> real composer", () => {
 
     onUserSourceChange = vi.fn();
     _fixture.controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source: "A selected paragraph.\n",
       revision: "fixture",
       mode: "write",
@@ -202,6 +204,7 @@ describe("select Markdown -> Ask in chat -> real composer", () => {
     await _setupFixture0(_fixture);
 
     _fixture.controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source: "```text\nzero one two\n```\n",
       revision: "code-fixture",
       mode: "write",

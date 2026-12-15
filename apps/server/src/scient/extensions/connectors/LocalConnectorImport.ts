@@ -1,9 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Reads other apps' MCP settings files on this computer.
 /**
- * Local MCP servers other apps already run on this computer (Claude Desktop, Claude Code, Codex,
- * Cursor) and servers listed in a folder's `.mcp.json`. Only stdio servers are offered, and
- * relative paths are read against the settings file's folder, as those apps read them. Variable
- * values stay on the server: clients see names, and Add reads the file again.
+ * Stdio MCP servers other apps already run here, and those in a chosen folder's `.mcp.json` or
+ * Antigravity plugin `mcp_config.json`. Relative paths are read against the settings file's
+ * folder. Variable values stay on the server: clients see names, and Add reads the file again.
  */
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -257,14 +256,32 @@ export const readImportableServers = Effect.fn("LocalConnectorImport.read")(func
   return found.flat();
 });
 
-/** The servers in a folder's `.mcp.json`, run in that folder. */
-export const folderServers = (folder: string) =>
-  jsonServers(
-    NodePath.join(folder, ".mcp.json"),
-    { type: "file", path: folder },
-    NodePath.basename(folder),
-    folder,
-  );
+/** A `${…}` Scient cannot expand where a program or its arguments are named. */
+const VARIABLE = /\$\{[^}]*\}/;
+
+/**
+ * The servers in a folder's `.mcp.json`, then an Antigravity plugin's `mcp_config.json`, run in
+ * that folder. `.mcp.json` wins a name both files use, so Add finds the same server again. A
+ * plugin server that names its program through a variable is left out: Scient does not know
+ * what Antigravity puts there.
+ */
+export const folderServers = Effect.fn("LocalConnectorImport.folder")(function* (folder: string) {
+  const source = { type: "file", path: folder } as const;
+  const label = NodePath.basename(folder);
+  const [mcp, antigravity] = yield* Effect.all([
+    jsonServers(NodePath.join(folder, ".mcp.json"), source, label, folder),
+    jsonServers(NodePath.join(folder, "mcp_config.json"), source, label, folder),
+  ]);
+  const names = new Set(mcp.map((server) => server.name));
+  return [
+    ...mcp,
+    ...antigravity.filter(
+      (server) =>
+        !names.has(server.name) &&
+        ![server.command, ...server.args, server.cwd ?? ""].some((part) => VARIABLE.test(part)),
+    ),
+  ];
+});
 
 export const sameSource = (a: LocalImportSource, b: LocalImportSource) =>
   a.type === "app"

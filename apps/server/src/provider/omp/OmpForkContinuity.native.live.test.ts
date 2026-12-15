@@ -35,7 +35,7 @@ import { nativeOmpOrchestration } from "../testUtils/nativeOmpOrchestration.ts";
 import * as OmpExecutableGate from "./OmpExecutableGate.ts";
 import { makeOmpCustomModelsClientFactory } from "./OmpCustomModels.ts";
 import { ompLiveInstance, ompQualifyBinary, ompQualifyTarget } from "./OmpLive.testFixtures.ts";
-import { forkConversation } from "../../orchestration-v2/testkit/ConversationForkCommand.ts";
+import { forkConversation } from "../../../testkit/ConversationForkCommand.ts";
 
 const dependencies = Layer.mergeAll(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),

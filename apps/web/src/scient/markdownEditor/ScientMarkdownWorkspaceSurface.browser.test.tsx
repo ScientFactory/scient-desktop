@@ -9,6 +9,8 @@ import {
 } from "../../../test/render";
 
 import { StrictMode, useEffect, useRef, useState } from "react";
+import { userEvent } from "vitest/browser";
+import { closeHistory, undo } from "prosemirror-history";
 
 import { AllSelection, NodeSelection, TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -33,6 +35,15 @@ import {
 import { ScientMarkdownEditorView } from "./prosemirror/view";
 import { surfaceOwnsShortcut } from "../keyboard/ownership";
 import { useActivePendingSurfaceDeparture } from "../fileSurfaces/usePendingSurfaceDeparture";
+import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
+import {
+  readBrowserClientSettings,
+  writeBrowserClientSettings,
+} from "../../clientPersistenceStorage";
+import {
+  __resetClientSettingsPersistenceForTests,
+  ensureClientSettingsHydrated,
+} from "../../hooks/useSettings";
 
 type TestSurfaceProps = Omit<ScientMarkdownWorkspaceSurfaceProps, "persistence"> & {
   readonly source: string;
@@ -166,6 +177,50 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     const coordinator = changed.mock
       .instances[0] as DocumentPersistenceCoordinator<MarkdownReconciliation>;
     return { root, controller, coordinator };
+  }
+
+  const linkInputs = () =>
+    document.body.querySelectorAll<HTMLInputElement>('input[aria-label="Link destination"]');
+  const linkPopupButton = (label: string) =>
+    Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>("[data-slot='popover-popup'] button"),
+    ).find((button) => button.textContent === label)!;
+  /** Cmd/Ctrl+K at an empty selection inside the first paragraph, then the destination field. */
+  async function openCaretLink(controller: ScientMarkdownEditorView) {
+    const view = controller.view!;
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 3)));
+    view.focus();
+    await act(() => {
+      view.dom.dispatchEvent(
+        new KeyboardEvent(
+          "keydown",
+          nativeShortcut({
+            key: "k",
+            code: "KeyK",
+            bubbles: true,
+            cancelable: true,
+            ctrlKey: true,
+          }),
+        ),
+      );
+    });
+    return await vi.waitFor(() => {
+      expect(linkInputs()).toHaveLength(1);
+      return linkInputs()[0]!;
+    });
+  }
+
+  /** The formatting row's saved choice: a client setting, the desktop app's settings file. */
+  const savedRowChoice = () => readBrowserClientSettings()?.formattingRowVisible ?? null;
+  /** Starts from no saved client settings, as a fresh install does, and leaves none behind. */
+  async function freshClientSettings(_fixture: _Fixture) {
+    const clear = () => {
+      __resetClientSettingsPersistenceForTests();
+      localStorage.removeItem(SCIENT_DESKTOP_IDENTITY.clientSettingsStorageKey);
+    };
+    clear();
+    _fixture.cleanup.defer(clear);
+    await ensureClientSettingsHydrated();
   }
 
   it("keeps refused input visible and restores it from its file owner after a rich surface remount", async () => {
@@ -893,6 +948,237 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     expect(onSaveConfirmed).toHaveBeenLastCalledWith("Newer edit", "r2");
   });
 
+  it("opens the formatting row only when asked, and keeps that choice for every document", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    await freshClientSettings(_fixture);
+
+    // The fixture types into the document before returning.
+    const { controller } = await mountPersistenceFixture(_fixture, {
+      source: "# Results\n",
+      revision: "r0",
+      ariaLabel: "Results",
+      persist: async () => ({ revision: "r1" }),
+    });
+    const rows = () =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>("[role='toolbar'][aria-label='Document actions']"),
+      );
+    const shown = (row: HTMLElement) => row.querySelector("[data-dock-group]") !== null;
+    const toggle = (row: HTMLElement, label: string) =>
+      row.querySelector<HTMLButtonElement>(`[aria-label='${label}']`)!;
+    const [first] = rows();
+    expect(shown(first!)).toBe(false);
+
+    // A caret link opened from the keyboard and cancelled leaves the row as it was.
+    await openCaretLink(controller);
+    await act(() => linkPopupButton("Cancel").click());
+    await vi.waitFor(() => expect(linkInputs()).toHaveLength(0));
+    expect(shown(first!)).toBe(false);
+    expect(toggle(first!, "Show formatting tools")).not.toBeNull();
+
+    await act(() => toggle(first!, "Show formatting tools").click());
+    expect(shown(first!)).toBe(true);
+    // Saved with the client settings, which the desktop app writes to disk at once, so a quit
+    // right after the click keeps it.
+    await vi.waitFor(() => expect(savedRowChoice()).toBe(true));
+
+    const host = document.createElement("div");
+    document.body.append(_ownDOM(_fixture, host));
+    const second = _fixture.stack.use(
+      await _fixtureRender(null, { container: host, router: false }),
+    );
+    _fixture.root0.push(second);
+    await act(
+      async () =>
+        await second.rerender(
+          <ScientMarkdownWorkspaceSurface
+            source={"Another\n"}
+            revision="r0"
+            ariaLabel="Another"
+            persist={async () => ({ revision: "r1" })}
+          />,
+        ),
+    );
+    const secondRow = rows().find((row) => host.contains(row))!;
+    expect(shown(secondRow)).toBe(true);
+
+    await act(() => toggle(secondRow, "Hide formatting tools").click());
+    expect(rows().map(shown)).toEqual([false, false]);
+    await vi.waitFor(() => expect(savedRowChoice()).toBe(false));
+
+    // After a restart, a document opens with the saved choice.
+    writeBrowserClientSettings({ ...readBrowserClientSettings()!, formattingRowVisible: true });
+    __resetClientSettingsPersistenceForTests();
+    await ensureClientSettingsHydrated();
+    const third = document.createElement("div");
+    document.body.append(_ownDOM(_fixture, third));
+    const reopened = _fixture.stack.use(
+      await _fixtureRender(null, { container: third, router: false }),
+    );
+    _fixture.root0.push(reopened);
+    await act(
+      async () =>
+        await reopened.rerender(
+          <ScientMarkdownWorkspaceSurface
+            source={"Reopened\n"}
+            revision="r0"
+            ariaLabel="Reopened"
+            persist={async () => ({ revision: "r1" })}
+          />,
+        ),
+    );
+    expect(shown(rows().find((row) => third.contains(row))!)).toBe(true);
+  });
+
+  it("opens keyboard link and math tools from a hidden row at any width and never holds it open", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    await freshClientSettings(_fixture);
+
+    const { controller } = await mountPersistenceFixture(_fixture, {
+      source: "Notes\n",
+      revision: "r0",
+      ariaLabel: "Notes",
+      persist: async () => ({ revision: "r1" }),
+    });
+    const row = document.querySelector<HTMLElement>(
+      "[role='toolbar'][aria-label='Document actions']",
+    )!;
+    let host = row;
+    while (host.parentElement !== document.body) host = host.parentElement!;
+    const shown = () => row.querySelector("[data-dock-group]") !== null;
+    const toggle = (label: string) =>
+      row.querySelector<HTMLButtonElement>(`[aria-label='${label}']`);
+    const palette = () => document.body.querySelector("[aria-label='Math and symbols']");
+
+    for (const width of [800, 320]) {
+      host.style.width = `${width}px`;
+
+      await openCaretLink(controller);
+      expect(shown()).toBe(false);
+      await act(() => linkPopupButton("Cancel").click());
+      await vi.waitFor(() => expect(linkInputs()).toHaveLength(0));
+      expect(shown()).toBe(false);
+
+      const target = `https://example.com/${width}`;
+      const input = await openCaretLink(controller);
+      await act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+          input,
+          target,
+        );
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(() => linkPopupButton("Apply").click());
+      await vi.waitFor(() => expect(linkInputs()).toHaveLength(0));
+      // The caret link applies to what is typed next.
+      await act(() => controller.view!.dispatch(controller.view!.state.tr.insertText("here")));
+      expect(controller.session.session.draftSource).toContain(`[here](${target})`);
+      expect(shown()).toBe(false);
+
+      await act(() => controller.mathInput.execute("math.palette"));
+      await vi.waitFor(() => expect(palette()).not.toBeNull());
+      expect(shown()).toBe(false);
+      await act(() =>
+        document.body
+          .querySelector<HTMLButtonElement>("[aria-label='Close math palette']")!
+          .click(),
+      );
+      await vi.waitFor(() => expect(palette()).toBeNull());
+      expect(shown()).toBe(false);
+
+      await act(() => toggle("Show formatting tools")!.click());
+      expect(shown()).toBe(true);
+      // At 320 px Insert, where the link editor used to open from, is in More.
+      await vi.waitFor(() =>
+        expect(row.querySelector("[data-dock-group='insert']") === null).toBe(width === 320),
+      );
+      await act(() => toggle("Hide formatting tools")!.click());
+      expect(shown()).toBe(false);
+      await vi.waitFor(() => expect(savedRowChoice()).toBe(false));
+    }
+
+    // A refused storage write still shows and hides the row for this session.
+    const refused = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage is full", "QuotaExceededError");
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await act(() => toggle("Show formatting tools")!.click());
+    expect(shown()).toBe(true);
+    await act(() => toggle("Hide formatting tools")!.click());
+    expect(shown()).toBe(false);
+    await act(() => toggle("Show formatting tools")!.click());
+    expect(shown()).toBe(true);
+    refused.mockRestore();
+    // Once storage works again, the saved choice and other windows' changes govern the row.
+    await act(() => toggle("Hide formatting tools")!.click());
+    await vi.waitFor(() => expect(savedRowChoice()).toBe(false));
+    await act(() => {
+      writeBrowserClientSettings({ ...readBrowserClientSettings()!, formattingRowVisible: true });
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: SCIENT_DESKTOP_IDENTITY.clientSettingsStorageKey }),
+      );
+    });
+    await vi.waitFor(() => expect(shown()).toBe(true));
+  });
+
+  // Another window showing and then hiding the row revived a maths palette whose text an undo
+  // had restored, and Enter replaced that text. The palette stays inert until it closes.
+  it("keeps a lost maths palette inert while another window shows and hides the row", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    await freshClientSettings(_fixture);
+
+    const { controller, coordinator } = await mountPersistenceFixture(_fixture, {
+      source: "Notes\n",
+      revision: "r0",
+      ariaLabel: "Notes",
+      persist: async () => ({ revision: "r1" }),
+    });
+    const row = document.querySelector<HTMLElement>(
+      "[role='toolbar'][aria-label='Document actions']",
+    )!;
+    let host = row;
+    while (host.parentElement !== document.body) host = host.parentElement!;
+    host.style.width = "800px";
+    const setRow = (formattingRowVisible: boolean) =>
+      act(() => {
+        writeBrowserClientSettings({ ...readBrowserClientSettings()!, formattingRowVisible });
+        window.dispatchEvent(
+          new StorageEvent("storage", { key: SCIENT_DESKTOP_IDENTITY.clientSettingsStorageKey }),
+        );
+      });
+    const math = () => row.querySelector("[data-dock-group='math']");
+    const field = "input[aria-label='Find a math symbol or command']";
+    const draft = () => controller.session.session.draftSource.trimEnd();
+    await act(() => controller.replaceUserSource("Take one tablet."));
+    const view = controller.view!;
+    const at = view.state.doc.textContent.indexOf("one ") + 1;
+    await act(() => view.dispatch(closeHistory(view.state.tr).delete(at, at + 4)));
+    await act(() => {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)));
+      view.focus();
+    });
+    expect(math()).toBeNull();
+    await act(() => controller.mathInput.execute("math.palette"));
+    await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(field)));
+    await userEvent.keyboard("alpha");
+    await act(() => undo(view.state, view.dispatch));
+    expect(draft()).toBe("Take one tablet.");
+
+    for (const visible of [true, false]) {
+      await setRow(visible);
+      await vi.waitFor(() => expect(math() !== null).toBe(visible));
+      await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(field)));
+      await userEvent.keyboard("{Enter}");
+      expect(draft()).toBe("Take one tablet.");
+    }
+    expect(coordinator.getSnapshot().draftSource.trimEnd()).toBe("Take one tablet.");
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(document.querySelector(field)).toBeNull());
+  });
+
   it("destroys its editor without disposing the shared persistence owner on unmount", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -1180,7 +1466,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
         );
       });
       const caretLinkInput = await vi.waitFor(() => {
-        expect(host.querySelector("[aria-label='Hide formatting tools']")).not.toBeNull();
+        expect(host.querySelector("[aria-label='Show formatting tools']")).not.toBeNull();
         const inputs = document.body.querySelectorAll<HTMLInputElement>(
           'input[aria-label="Link destination"]',
         );

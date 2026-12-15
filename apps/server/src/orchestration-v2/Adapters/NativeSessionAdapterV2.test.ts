@@ -25,7 +25,7 @@ import * as Stream from "effect/Stream";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   makeNativeSessionAdapterV2,
   NativeSessionOperationError,
@@ -44,7 +44,7 @@ const TestLayer = Layer.mergeAll(
   NodeServices.layer,
   IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
 );
-const isProviderEvent = Schema.is(ProviderAdapter.ProviderAdapterV2Event);
+const isProviderEvent = Schema.is(ProviderAdapter.ProviderAdapterEvent);
 
 const harness = Effect.fnUntraced(function* (
   replySettlesTurn = false,
@@ -67,8 +67,8 @@ const harness = Effect.fnUntraced(function* (
     idAllocator,
     defaultCwd: "/workspace",
     capabilities: {
-      ...AcpProviderCapabilitiesV2,
-      threads: { ...AcpProviderCapabilitiesV2.threads, canReadThreadSnapshot },
+      ...AcpProviderCapabilities,
+      threads: { ...AcpProviderCapabilities.threads, canReadThreadSnapshot },
     },
     continuations: {
       offer: () =>
@@ -116,7 +116,7 @@ const harness = Effect.fnUntraced(function* (
     modelSelection,
     runtimePolicy,
   });
-  const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+  const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
   const eventPump = yield* runtime.events.pipe(
     Stream.runForEach((event) => Queue.offer(events, event)),
     Effect.forkScoped,
@@ -146,7 +146,7 @@ const harness = Effect.fnUntraced(function* (
     lastVisitedAt: null,
     deletedAt: null,
   };
-  const turnInput: ProviderAdapter.ProviderAdapterV2TurnInput = {
+  const turnInput: ProviderAdapter.ProviderAdapterTurnInput = {
     appThread,
     threadId,
     runId: RunId.make("native-run"),
@@ -166,8 +166,8 @@ const harness = Effect.fnUntraced(function* (
     },
   };
   const start = runtime.startTurn(turnInput);
-  const recorded: ProviderAdapter.ProviderAdapterV2Event[] = [];
-  const takeUntil = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+  const recorded: ProviderAdapter.ProviderAdapterEvent[] = [];
+  const takeUntil = (predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean) =>
     Effect.gen(function* () {
       while (true) {
         const event = yield* Queue.take(events);

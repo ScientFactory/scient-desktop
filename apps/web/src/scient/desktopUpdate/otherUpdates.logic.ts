@@ -28,7 +28,7 @@ import {
   type ManagedRuntimeUpdateTarget,
 } from "~/scient/providerConnection/ManagedRuntimeUpdateNotification.logic";
 import { resolveServerSelfUpdateCapability } from "~/versionSkew";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { arrowSequence } from "~/scient/bidi/interfaceDirection";
 
 /**
@@ -574,7 +574,7 @@ export function otherUpdateVersionLabel(item: OtherUpdateItem): string | null {
   return item.toVersion ?? item.fromVersion;
 }
 
-export function stopsThreadsLabel(count: number, resolve: MessageResolver = m): string {
+export function stopsThreadsLabel(count: number, resolve: MessageResolver): string {
   return resolve(
     msg`${plural({ count }, { one: part`Stops ${{ count }} running thread`, other: part`Stops ${{ count }} running threads` })}`,
   );

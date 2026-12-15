@@ -152,7 +152,7 @@ function DiscoverResultsPage({
           <MutedLine>{page.data.message}</MutedLine>
         </li>
       ) : null}
-      {!shown.length && !nextCursor ? (
+      {!hide && !shown.length && !nextCursor && !page.data.message ? (
         <li className="col-span-full px-2">
           <MutedLine>
             <T>No more matches.</T>
@@ -247,8 +247,8 @@ function homeSectionRows(available: number): number {
 }
 
 // Use the same rows for rendering and for suppressing duplicates on the store shelves.
-function homeSection(section: DiscoverCatalogSection) {
-  const all = accountServicesFor(section.category);
+function homeSection(section: DiscoverCatalogSection, resolve: MessageResolver) {
+  const all = accountServicesFor(section.category, "", resolve);
   if (section.category !== "most-used" && section.total + all.length < 4)
     return { section, preview: null };
   const services = all.filter((service) => !service.categoryPageOnly?.includes(section.category));
@@ -269,7 +269,9 @@ function DiscoverHome({ kind }: { readonly kind: ExtensionKind | undefined }) {
   const { catalog, catalogError, inventory } = useExtensionsEnvironment();
   const prefetchCategory = usePrefetchCategory();
   const sections =
-    !catalogError && showsKind(kind, "plugins") ? (catalog?.sections.map(homeSection) ?? []) : [];
+    !catalogError && showsKind(kind, "plugins")
+      ? (catalog?.sections.map((section) => homeSection(section, messages)) ?? [])
+      : [];
   const builtIns = inventory?.plugins.filter((plugin) => plugin.origin === "built-in") ?? [];
   return (
     <SettingsSearchTarget
@@ -377,6 +379,7 @@ function DiscoverSearchResults({
     (connector) =>
       matchesQuery(query, [
         connector.displayName,
+        connector.accountLabel,
         connector.serverName,
         connector.description,
         connector.url,
@@ -468,8 +471,18 @@ function Discover({ kind }: { readonly kind: ExtensionKind | undefined }) {
       </SettingsSearchTarget>
       {query ? (
         <>
-          {kind === "skills" ? null : <DiscoverSearchResults query={query} kind={kind} />}
-          {showsKind(kind, "plugins") ? <ProviderStoreShelves query={query} /> : null}
+          {showsKind(kind, "plugins") ? (
+            <div className="grid min-w-0 gap-10 [&>ul:empty]:hidden">
+              <DiscoverSearchResults query={query} kind={kind} />
+              <ProviderStoreShelves query={query} />
+              {/* The grid includes pending and failed reads. An empty store renders nothing. */}
+              <div className="hidden [ul:empty:first-child+&]:block">
+                <MutedLine>
+                  <T>No matching plugins.</T>
+                </MutedLine>
+              </div>
+            </div>
+          ) : null}
           {showsKind(kind, "skills") ? <SkillSections query={query} /> : null}
           <AddYourOwn variant="link" kind={kind} />
         </>

@@ -82,6 +82,7 @@ import { makeSharedPluginStore } from "../../scient/extensions/SharedPluginStore
 import { readScientClaudePlugins } from "../../scient/extensions/ClaudeInstalledPlugins.ts";
 import { discoverScientAgentSkills } from "../scient/ScientAgentSkills.ts";
 import { readScientAgentUsageLimits, scientAgentUsageReader } from "../scient/ScientAgentUsage.ts";
+import { makeGrokNarrator, makePhononNarrator } from "../scient/ScientAgentNarration.ts";
 import { makeScientAgentDictation } from "../scient/ScientAgentDictation.ts";
 import { openScientAgentLiveVoiceCall } from "../scient/ScientAgentLiveVoiceHost.ts";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
@@ -403,32 +404,48 @@ export const ScientAgentDriver: ScientProviderDriver<
         ),
       );
     // One isolated agent process per sign-in or sign-out, in the caller's scope.
-    const openSignIn = makeRpcClient({
-      target: scientAgentTarget,
-      command: launchConfig.binaryPath,
-      env: processEnv,
-      extraArgs: OMP_ISOLATED_ARGS,
-    }).pipe(
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-      Effect.map((client) => ({
-        events: client.events,
-        command: client.command,
-        extensionUiResponse: client.extensionUiResponse,
-        redact: client.redaction.text,
-      })),
-      Effect.mapError(
-        (cause) =>
-          new ProviderConnectionActionError({
-            message: "Scient could not start Scient Agent to manage the account.",
-            cause,
-          }),
-      ),
-    );
+    const openSignIn = (desktopReturn?: string) =>
+      makeRpcClient({
+        target: scientAgentTarget,
+        command:
+          desktopReturn &&
+          effectiveConfig.binaryPath === "scient-agent" &&
+          hostEnvironment.SCIENT_LOCAL_DEV_APP_MANAGED === "1" &&
+          hostEnvironment.SCIENT_NEXT_DEVELOPMENT_STATE === "true" &&
+          serverConfig.devUrl &&
+          serverConfig.mode === "desktop" &&
+          hostEnvironment.SCIENT_DEV_SIGN_IN_AGENT &&
+          path.isAbsolute(hostEnvironment.SCIENT_DEV_SIGN_IN_AGENT)
+            ? hostEnvironment.SCIENT_DEV_SIGN_IN_AGENT
+            : launchConfig.binaryPath,
+        env: desktopReturn
+          ? { ...processEnv, SCIENT_AGENT_DESKTOP_RETURN: desktopReturn }
+          : processEnv,
+        extraArgs: OMP_ISOLATED_ARGS,
+      }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.map((client) => ({
+          events: client.events,
+          command: client.command,
+          extensionUiResponse: client.extensionUiResponse,
+          redact: client.redaction.text,
+        })),
+        Effect.mapError(
+          (cause) =>
+            new ProviderConnectionActionError({
+              message: "Scient could not start Scient Agent to manage the account.",
+              cause,
+            }),
+        ),
+      );
     // Account removal settles this exact instance's native conversations;
     // other instances own independent account roots and remain live.
-    const connectionActions = makeScientAgentConnectionActions({ open: openSignIn });
+    const connectionActions = makeScientAgentConnectionActions({
+      open: openSignIn(),
+      openWithReturn: openSignIn,
+    });
     // Scient Agent has no updater of its own; Scient replaces the executable.
     const maintenance = makeManualOnlyProviderMaintenanceCapabilities({
       provider: DRIVER_KIND,
@@ -534,6 +551,22 @@ export const ScientAgentDriver: ScientProviderDriver<
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
+    const narratePodcast = yield* makePhononNarrator(
+      launchConfig.binaryPath,
+      processEnv,
+      root,
+    ).pipe(
+      Effect.provideService(OmpExecutableGate, executableGate),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
+    const narrateGrok = yield* makeGrokNarrator(launchConfig.binaryPath, processEnv, root).pipe(
+      Effect.provideService(OmpExecutableGate, executableGate),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
     // A voice call runs in an agent of its own, so it needs no running conversation.
     const liveVoiceHost = {
       openCall: openScientAgentLiveVoiceCall(
@@ -565,6 +598,8 @@ export const ScientAgentDriver: ScientProviderDriver<
       connectionActions,
       managedRuntimeActions: managedRuntime.actions,
       voiceDictation,
+      narratePodcast,
+      narrateGrok,
       liveVoiceHost,
     } satisfies ScientProviderInstance;
   }),

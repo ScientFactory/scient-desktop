@@ -1,4 +1,5 @@
 // @effect-diagnostics console:off -- Qualification output records local performance evidence.
+import { mSource } from "gt-react";
 import type { EditorView } from "prosemirror-view";
 import { expect, it } from "vite-plus/test";
 
@@ -40,6 +41,7 @@ it("keeps a 100 KiB source-preserving document responsive", async ({ bench }) =>
   cleanup.defer(() => captured.controller?.destroy());
   const construction = await bench("construct 100 KiB", synchronous, () => {
     captured.controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source,
       revision: "sha256:performance",
       mode: "write",
@@ -136,6 +138,7 @@ it("mounts 64 persistent code surfaces within budget", async ({ bench }) => {
     (_, index) => `\`\`\`typescript\nconst value${index}: number = ${index};\n\`\`\`\n`,
   ).join("\n");
   const controller = new ScientMarkdownEditorView({
+    messages: () => mSource,
     source,
     revision: "sha256:code-dense-performance",
     mode: "write",

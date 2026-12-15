@@ -11,6 +11,7 @@ import type {
   ScientOverleafSyncResult,
   ScientOverleafUnreadableRecord,
 } from "@t3tools/contracts";
+import { getMessages } from "gt-react";
 import { useSyncExternalStore } from "react";
 
 import {
@@ -455,6 +456,8 @@ export function loadOverleafWorkspace(
         void refreshOverleafRemoteState(environmentId, workspaceRoot, connection.connectionId);
     } catch (error) {
       if (listReads.get(key) !== read) return;
+      const m = await getMessages();
+      if (listReads.get(key) !== read) return;
       // A folder that isn't a project has no links. Any other failure says nothing about them.
       const notAProject =
         typeof error === "object" &&
@@ -464,7 +467,7 @@ export function loadOverleafWorkspace(
       update(key, (current) =>
         notAProject
           ? { ...current, loaded: true, error: null, connections: [] }
-          : { ...current, error: operationErrorText(error) },
+          : { ...current, error: operationErrorText(error, "sync", m) },
       );
     } finally {
       if (listReads.get(key) === read) {
@@ -900,6 +903,7 @@ const tokenReads = new Map<EnvironmentId, number>();
 export function setOverleafTokenSaved(environmentId: EnvironmentId, saved: boolean): void {
   // A save or removal decides over a read that started before it.
   tokenReads.set(environmentId, ++readCounter);
+  if (tokens.get(environmentId)?.saved === saved) return;
   tokens.set(environmentId, { loaded: true, saved });
   for (const listener of tokenListeners) listener();
 }

@@ -6,4 +6,4 @@
 // SCIENT-FORK:START The server composes fx with Scient's ACP prompt bridge.
 export { makeFxDriver, type FxDriverEnv, type FxDriverOptions } from "./server/driver.ts";
 // SCIENT-FORK:END The server composes fx with Scient's ACP prompt bridge.
-export { type FxAdapterV2DriverEnv } from "./server/adapter.ts";
+export { type FxAdapterDriverEnv } from "./server/adapter.ts";

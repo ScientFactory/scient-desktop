@@ -22,10 +22,10 @@ function visit(key: string): Visit {
 
 // During a pending navigation the old list is still mounted. Keep its effects
 // on its own entry so they cannot overwrite the incoming item's parent.
-function useVisitState() {
+function useVisitLocation() {
   return useRouterState({
     select: (state) =>
-      (state.isLoading && state.resolvedLocation ? state.resolvedLocation : state.location).state,
+      state.isLoading && state.resolvedLocation ? state.resolvedLocation : state.location,
   });
 }
 
@@ -37,13 +37,15 @@ export function ExtensionVisit({
   children: ReactNode;
 }) {
   const router = useRouter();
-  const id = useVisitState().__TSR_key;
-  const key = JSON.stringify([environmentId, id]);
+  // The list can already be interactive while onBeforeLoad's fromLocation
+  // still points to the item. Capture the visit that owns the mounted UI.
+  const fromLocation = useVisitLocation();
+  const key = JSON.stringify([environmentId, fromLocation.state.__TSR_key]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture the outgoing settings scroller before the router swaps pages
   useLayoutEffect(
     () =>
-      router.subscribe("onBeforeLoad", ({ fromLocation, toLocation }) => {
-        if (!fromLocation || fromLocation.state.__TSR_key !== id || !visits.has(key)) return;
+      router.subscribe("onBeforeLoad", ({ toLocation }) => {
+        if (!visits.has(key)) return;
         const current = visit(key);
         // A visit to an unrelated page must not replay an earlier item return.
         delete current.position;
@@ -86,7 +88,7 @@ export function ExtensionVisit({
               : ((links[index + 1] ?? links[index - 1])?.getAttribute("href") ?? undefined),
         };
       }),
-    [environmentId, id, key, router],
+    [environmentId, fromLocation, key, router],
   );
   return (
     <VisitKey key={visits.get(key)?.mountKey ?? key} value={key}>
@@ -114,7 +116,7 @@ function rowLinks(scroller: Element) {
 
 export function useRememberListPage(label: string) {
   const key = useContext(VisitKey);
-  const index = useVisitState().__TSR_index;
+  const index = useVisitLocation().state.__TSR_index;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the router's return label current when a store name arrives
   useLayoutEffect(() => {
     if (key) visit(key).parent = { label, index };
@@ -169,7 +171,7 @@ export function useListParent() {
   const key = useContext(VisitKey);
   const router = useRouter();
   const parent = visits.get(key)?.parent;
-  const index = useVisitState().__TSR_index;
+  const index = useVisitLocation().state.__TSR_index;
   const steps = parent ? index - parent.index : 0;
   return parent && steps > 0
     ? { label: parent.label, back: () => router.history.go(-steps) }

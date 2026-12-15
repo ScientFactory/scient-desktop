@@ -93,12 +93,14 @@ export const handoffHistoryRowsSql = (
   SELECT span.source_id, span.position + fork.position - span.fork_position, span.view_thread_id,
     fork.source_thread_id, fork.source_item_id, fork.position, NULL, NULL
   FROM scient_handoff_history_ranges AS span
-  JOIN scient_fork_history AS fork ON fork.thread_id = span.view_thread_id
+  JOIN scient_read_fork_history AS fork ON fork.thread_id = span.view_thread_id
+    AND fork.block_start BETWEEN span.fork_position-31 AND span.fork_position+span.item_count-1
     AND fork.position BETWEEN span.fork_position AND span.fork_position + span.item_count - 1
     ${
       positions === undefined
         ? sql``
-        : sql`AND fork.position BETWEEN span.fork_position + ${positions[0]} - span.position
+        : sql`AND fork.block_start BETWEEN (span.fork_position + ${positions[0]} - span.position)-31 AND span.fork_position + ${positions[1]} - span.position
+            AND fork.position BETWEEN span.fork_position + ${positions[0]} - span.position
             AND span.fork_position + ${positions[1]} - span.position`
     }
   WHERE span.source_id = ${sourceId}
@@ -174,7 +176,7 @@ export const expandRangesShowing = Effect.fn("ForkHandoffRanges.expandShowing")(
 ) {
   const spans = yield* sql<{ readonly source_id: string; readonly position: number }>`
     SELECT DISTINCT span.source_id, span.position
-    FROM scient_fork_history AS fork
+    FROM scient_read_fork_history AS fork
     JOIN scient_handoff_history_ranges AS span ON span.view_thread_id = fork.thread_id
       AND span.fork_position <= fork.position AND fork.position < span.fork_position + span.item_count
     WHERE fork.source_thread_id = ${sourceThreadId} AND fork.source_item_id = ${sourceItemId}
@@ -230,12 +232,11 @@ const classifiedRows = (
 ) => sql<ClassifiedRow>`
   SELECT history.source_id, history.position, history.view_thread_id, history.source_thread_id,
     history.source_item_id, history.fork_position, history.run_status, history.body_id,
-    fork.thread_id IS NOT NULL AS matches
-  FROM scient_handoff_history AS history
-  LEFT JOIN scient_fork_history AS fork ON fork.thread_id = history.view_thread_id
+    EXISTS(SELECT 1 FROM scient_read_fork_history AS fork WHERE fork.thread_id = history.view_thread_id
     AND fork.position = history.fork_position
     AND fork.source_thread_id = history.source_thread_id
-    AND fork.source_item_id = history.source_item_id
+    AND fork.source_item_id = history.source_item_id AND fork.block_start=history.fork_position/32*32) AS matches
+  FROM scient_handoff_history AS history
   WHERE history.source_id = ${sourceId} AND history.position > ${from}
   ORDER BY history.position ${limit === undefined ? sql`` : sql`LIMIT ${limit}`}`;
 

@@ -3,6 +3,7 @@
   "owner": "ScientFactory",
   "ownedRoots": ["apps/server/src/scient/extensions", "apps/web/src/scient/extensions"],
   "ownedFiles": [
+    "apps/server/scripts/connector-skills-pilot.ts",
     "apps/server/src/scient/skills/BuiltInDocumentLabSkillSources.ts",
     "apps/web/src/scient/skills/skillCategoryCopy.ts",
     "apps/web/src/scient/releaseNotes/catalog.ts",
@@ -93,7 +94,7 @@
     {
       "path": "apps/server/scripts/acp-mock-agent.ts",
       "anchor": "T3_ACP_MCP_HTTP",
-      "purpose": "Let the ACP mock agent advertise HTTP MCP support so the connector delivery tests can exercise ACP agents (AcpAdapterV2.test.ts)."
+      "purpose": "Let the ACP mock agent advertise HTTP MCP support so the connector delivery tests can exercise ACP agents (AcpAdapter.test.ts)."
     },
     {
       "path": "apps/server/src/auth/RpcAuthorization.ts",
@@ -136,12 +137,12 @@
       "purpose": "Resolve, filter and record connector delivery when issuing or reusing a session's MCP credential (ProviderSessionManager.mcp.test.ts)."
     },
     {
-      "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+      "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
       "anchor": "claudeNativeInventoryFromInit",
       "purpose": "Report the plugins and MCP servers Claude announces at session init into the provider snapshot."
     },
     {
-      "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
+      "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts",
       "anchor": "McpProviderSession.connectorMcpServers(mcpSession",
       "purpose": "Deliver connectors to Codex as additional mcp_servers entries behind the session bearer."
     },
@@ -326,7 +327,7 @@
       "purpose": "Register the manual refresh script for the claude.ai connectors Scient links to."
     },
     {
-      "path": "apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts",
+      "path": "apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts",
       "anchor": "watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart, delivery)",
       "purpose": "Hand the session's delivered connector names to the Antigravity outcome watcher, so a tool server that stopped a turn is attributed to Scient, a connector or the user."
     },
@@ -364,6 +365,11 @@
       "path": "apps/web/src/components/chat/TimelineAssistantRows.tsx",
       "anchor": "WhatsAppSendButton",
       "purpose": "Send a finished assistant answer to a WhatsApp chat Talk to Scient uses, after the user picks and sees the destination."
+    },
+    {
+      "path": "apps/server/src/cli/thread.ts",
+      "anchor": "ThreadToolSessionConnector",
+      "purpose": "T3's thread CLI MCP session hook; its name matches the connector signal but it carries no Scient connector."
     }
   ],
   "scientMounts": [
@@ -371,6 +377,11 @@
       "path": "evals/mcp-tool-use/cases/accounts.ndjson",
       "anchor": "account-explicit-signin",
       "purpose": "Check that an explicit request to sign in to a connector still starts sign-in."
+    },
+    {
+      "path": "apps/server/src/provider/scient/ScientAgentNarration.ts",
+      "anchor": "yield* prepareScientAgent(",
+      "purpose": "Use the native provider's command preparation for podcast narration."
     },
     {
       "path": "apps/server/src/scient/accounts/AccountsRpcHandlers.ts",
@@ -408,7 +419,7 @@
       "purpose": "Define the provider-native plugin inventory and action seams."
     },
     {
-      "path": "apps/server/src/orchestration-v2/testkit/ProviderSessionManagerTestHarness.ts",
+      "path": "apps/server/testkit/ProviderSessionManagerTestHarness.ts",
       "anchor": "ConnectorRuntime",
       "purpose": "Provide connector runtime doubles to provider session manager tests."
     },
@@ -428,7 +439,7 @@
       "purpose": "Scope Settings \u2192 Extensions to one environment, like the other per-server settings pages."
     },
     {
-      "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.wake.testkit.ts",
+      "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.wake.testkit.ts",
       "anchor": "onNativeInventory",
       "purpose": "Let Claude adapter wake fixtures observe native plugin and MCP inventory reports."
     },
@@ -624,7 +635,7 @@
     },
     {
       "path": "apps/server/src/server.testkit.ts",
-      "anchor": "SCIENT-FORK:START — the real extensions owners, as the server composes them.",
+      "anchor": "SCIENT-FORK:START \u2014 the real extensions owners, as the server composes them.",
       "purpose": "Compose the real extensions owners into the shared server router test harness."
     },
     {

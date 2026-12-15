@@ -33,8 +33,8 @@ import {
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { layerFromAdaptersEffect as makeLayerEffect } from "./ProviderAdapterRegistry.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
-import { awaitThreadProjection } from "./testkit/awaitThreadProjection.testkit.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { awaitThreadProjection } from "../../testkit/awaitThreadProjection.testkit.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
 const Audit = Schema.Struct({

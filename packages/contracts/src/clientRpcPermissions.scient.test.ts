@@ -13,6 +13,39 @@ import {
 import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
 import { WS_METHODS } from "./rpc.ts";
 
+it("requires filesystem write access for Inbox and Files changes", () => {
+  expect(clientRpcRequiredScopes(WS_METHODS.projectsChangeEntries, {})).toEqual([
+    AuthFilesystemWriteScope,
+  ]);
+});
+
+it("requires filesystem read access to follow a project's podcast jobs", () => {
+  expect(clientRpcRequiredScopes(WS_METHODS.projectsSubscribePodcastJobs, {})).toEqual([
+    AuthFilesystemReadScope,
+  ]);
+});
+
+it("allows podcast status reads and staged-save retries without the cloud narration grant", () => {
+  expect(clientRpcRequiredScopes(WS_METHODS.projectsPodcastJob, { action: "status" })).toEqual([
+    AuthFilesystemReadScope,
+  ]);
+  expect(clientRpcRequiredScopes(WS_METHODS.projectsPodcastJob, { action: "start" })).toEqual([
+    AuthFilesystemReadScope,
+    AuthFilesystemWriteScope,
+  ]);
+  for (const action of ["publish-local", "upload-local", "publish-upload"])
+    expect(clientRpcRequiredScopes(WS_METHODS.projectsPodcastJob, { action })).toEqual([
+      AuthFilesystemReadScope,
+      AuthFilesystemWriteScope,
+    ]);
+  expect(
+    clientRpcRequiredScopes(WS_METHODS.projectsPodcastJob, { action: "start", narrator: {} }),
+  ).toEqual([AuthFilesystemReadScope, AuthFilesystemWriteScope, AuthSettingsWriteScope]);
+  expect(clientRpcRequiredScopes(WS_METHODS.projectsPodcastJob, { action: "cancel" })).toEqual([
+    AuthFilesystemWriteScope,
+  ]);
+});
+
 function sessionWith(scope: AuthEnvironmentScope): AuthSessionState {
   return {
     authenticated: true,

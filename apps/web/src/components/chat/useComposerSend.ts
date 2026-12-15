@@ -1,9 +1,9 @@
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import * as Equal from "effect/Equal";
-import { msg } from "gt-react";
+import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
@@ -206,21 +206,25 @@ function readEnvironmentPresentation(environmentId: EnvironmentId) {
 function liveAttachmentCapabilities(
   environmentId: EnvironmentId,
   files: ReadonlyArray<ComposerFileAttachment>,
+  m: M,
 ) {
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId) ?? null;
   const supportsAttachmentUploads = config !== null;
   return {
     supportsAttachmentUploads,
-    fileBlockReason: fileAttachmentCapabilityBlockReason({
-      files,
-      environmentId,
-      attachmentUploadsCapabilityKnown: config !== null,
-      supportsAttachmentUploads,
-      maxFileAttachmentBytes: environmentFileAttachmentBytes(
-        config,
-        readPreparedConnection(environmentId),
-      ),
-    }),
+    fileBlockReason: fileAttachmentCapabilityBlockReason(
+      {
+        files,
+        environmentId,
+        attachmentUploadsCapabilityKnown: config !== null,
+        supportsAttachmentUploads,
+        maxFileAttachmentBytes: environmentFileAttachmentBytes(
+          config,
+          readPreparedConnection(environmentId),
+        ),
+      },
+      m,
+    ),
   };
 }
 
@@ -348,6 +352,7 @@ export interface ComposerSendInput {
  * shows and comes back if the send fails.
  */
 export function useComposerSend(input: ComposerSendInput) {
+  const m = useStableCallback(useMessages());
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -534,7 +539,7 @@ export function useComposerSend(input: ComposerSendInput) {
     });
     if (result === "ready") return true;
     setDockedDraftHeroThreadKey((key) => (key === activeThreadKey ? null : key));
-    const notice = approvalRedirectNotice(result);
+    const notice = approvalRedirectNotice(result, m);
     if (notice !== null) {
       toastManager.add({
         type: "info",
@@ -782,7 +787,7 @@ export function useComposerSend(input: ComposerSendInput) {
           useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.agentOnly ===
           true,
       });
-      const capabilities = liveAttachmentCapabilities(environmentId, snapshot.files);
+      const capabilities = liveAttachmentCapabilities(environmentId, snapshot.files, m);
       if (capabilities.fileBlockReason !== null) {
         setThreadError(activeThread.id, capabilities.fileBlockReason);
         return;
@@ -826,7 +831,7 @@ export function useComposerSend(input: ComposerSendInput) {
               })),
             }),
           }),
-          titleSeed: deriveComposerSendTitle(snapshot),
+          titleSeed: deriveComposerSendTitle(snapshot, m),
         });
       }).finally(() => {
         sendInFlightRef.current = false;
@@ -907,13 +912,18 @@ export function useComposerSend(input: ComposerSendInput) {
         if (needsLoadBalancing) {
           toastManager.add({
             type: "warning",
-            ...loadBalancingSendWarning({
-              pending: loadBalancing.pending,
-              threadContexts: threadContextsAtSend,
-              candidateEnvironmentIds: logicalProjectEnvironments.map(
-                (candidate) => candidate.environmentId,
-              ),
-            }),
+            ...loadBalancingSendWarning(
+              {
+                pending: loadBalancing.pending,
+                threadContexts: threadContextsAtSend,
+                candidateEnvironmentIds: logicalProjectEnvironments.map(
+                  (candidate) => candidate.environmentId,
+                ),
+                draftEnvironmentId: environmentId,
+                linkedEnvironments,
+              },
+              m,
+            ),
           });
           return;
         }
@@ -1235,7 +1245,7 @@ export function useComposerSend(input: ComposerSendInput) {
           if (feedbackAttempt._tag === "Failure") {
             setThreadError(
               activeThread.id,
-              chatActionErrorMessage(squashAtomCommandFailure(feedbackAttempt)),
+              chatActionErrorMessage(squashAtomCommandFailure(feedbackAttempt), m),
             );
           }
 
@@ -1246,6 +1256,7 @@ export function useComposerSend(input: ComposerSendInput) {
             const toastCopy = buildExpiredTerminalContextToastCopy(
               expiredTerminalContextCount,
               "empty",
+              m,
             );
             toastManager.add(
               stackedThreadToast({
@@ -1461,7 +1472,7 @@ export function useComposerSend(input: ComposerSendInput) {
         }
 
         const readLiveAttachmentCapabilities = () =>
-          liveAttachmentCapabilities(environmentId, composerFilesSnapshot);
+          liveAttachmentCapabilities(environmentId, composerFilesSnapshot, m);
 
         const multipleTargets: Array<{
           readonly selection: ModelSelection;
@@ -1482,6 +1493,7 @@ export function useComposerSend(input: ComposerSendInput) {
           const providerBlockReason = getAntigravitySendBlockReason(
             provider.snapshot,
             selection.model,
+            m,
           );
           if (providerBlockReason) {
             setThreadError(threadIdForSend, providerBlockReason);
@@ -1718,7 +1730,7 @@ export function useComposerSend(input: ComposerSendInput) {
             if (!sendQueuesBehindSetup) resetLocalDispatch();
             setThreadError(
               threadIdForSend,
-              chatActionErrorMessage(squashAtomCommandFailure(submissionIdentityResult)),
+              chatActionErrorMessage(squashAtomCommandFailure(submissionIdentityResult), m),
             );
             return;
           }
@@ -1789,7 +1801,9 @@ export function useComposerSend(input: ComposerSendInput) {
           // SCIENT-FORK:START — the draft clears as the message shows, like upstream.
           if (directPrompt === null) {
             optimisticBlobPreviews.track(optimisticMessage);
-            clearComposerDraftContent(composerDraftTarget);
+            clearComposerDraftContent(composerDraftTarget, {
+              keepSavedUntil: turnAttachmentsPromise,
+            });
             if (isCurrentRouteThread()) {
               promptRef.current = "";
               composerRef.current?.resetCursorState();
@@ -1857,6 +1871,7 @@ export function useComposerSend(input: ComposerSendInput) {
             const toastCopy = buildExpiredTerminalContextToastCopy(
               expiredTerminalContextCount,
               "omitted",
+              m,
             );
             toastManager.add(
               stackedThreadToast({
@@ -1868,10 +1883,13 @@ export function useComposerSend(input: ComposerSendInput) {
           }
 
           // SCIENT-FORK:START — the title reads plain text: no inline references or citation marks.
-          const title = deriveComposerSendTitle({
-            ...sendSnapshot,
-            messageText: composerCitationsToPlainText(stripInlineContextReferences(trimmed)),
-          });
+          const title = deriveComposerSendTitle(
+            {
+              ...sendSnapshot,
+              messageText: composerCitationsToPlainText(stripInlineContextReferences(trimmed)),
+            },
+            m,
+          );
           // SCIENT-FORK:END
           const threadCreateModelSelection = createModelSelection(
             ctxSelectedModelSelection.instanceId,
@@ -2145,7 +2163,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 try {
                   acknowledgeQueueSubmission(submissionTargetKey, submissionId);
                 } catch (cause) {
-                  setThreadError(threadIdForSend, chatActionErrorMessage(cause));
+                  setThreadError(threadIdForSend, chatActionErrorMessage(cause, m));
                 }
               }
               setOptimisticUserMessages((existing) =>
@@ -2276,7 +2294,7 @@ export function useComposerSend(input: ComposerSendInput) {
           }
           setThreadError(
             threadIdForSend,
-            chatActionErrorMessage(squashAtomCommandFailure(sendAttempt)),
+            chatActionErrorMessage(squashAtomCommandFailure(sendAttempt), m),
           );
           if (!sendQueuesBehindSetup) resetLocalDispatch();
         }
@@ -2288,7 +2306,7 @@ export function useComposerSend(input: ComposerSendInput) {
         // SCIENT-FORK:END
       } catch (error) {
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
-          setThreadError(activeThread.id, chatActionErrorMessage(error));
+          setThreadError(activeThread.id, chatActionErrorMessage(error, m));
         }
       }
     })().finally(() => {

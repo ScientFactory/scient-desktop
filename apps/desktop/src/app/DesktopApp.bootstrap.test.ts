@@ -32,6 +32,7 @@ import * as DesktopState from "./DesktopState.ts";
 // SCIENT-FORK:START — the keep-awake IPC handler needs its service.
 import * as DesktopKeepAwake from "../scient/keepAwake/DesktopKeepAwake.ts";
 import * as DesktopBackgroundRunning from "../scient/backgroundRunning/DesktopBackgroundRunning.ts";
+import * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 // SCIENT-FORK:END
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 import * as DesktopBackendConfiguration from "../backend/DesktopBackendConfiguration.ts";
@@ -45,6 +46,8 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
+// SCIENT-FORK: automatic update idle detector.
+import { ElectronPowerMonitor } from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as MacPermissions from "../permissions/MacPermissions.ts";
@@ -217,6 +220,7 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
       Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, { enabled: true }),
       Layer.succeed(DesktopClockFormat.DesktopClockFormat, { hourCycle: undefined }),
       Layer.mock(DesktopBackgroundRunning.DesktopBackgroundRunning, { start: Effect.void }),
+      DesktopBackgroundDefault.layerTest(false),
       // SCIENT-FORK:END
       Layer.mock(DesktopAppActivation.DesktopAppActivation, { start: Effect.void }),
       Layer.mock(DesktopSnapShot.DesktopSnapShot, { initialize: Effect.void }),
@@ -270,6 +274,8 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
         HttpClient.HttpClient,
         HttpClient.make(() => Effect.die("Unexpected HTTP request in bootstrap fixture")),
       ),
+      // SCIENT-FORK: automatic update idle detector.
+      Layer.mock(ElectronPowerMonitor, {}),
       Layer.mock(ElectronWindow.ElectronWindow, {}),
       Layer.mock(ElectronMenu.ElectronMenu, {}),
       Layer.mock(ElectronTheme.ElectronTheme, {}),

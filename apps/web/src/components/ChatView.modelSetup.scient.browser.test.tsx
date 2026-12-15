@@ -203,8 +203,8 @@ it("keeps a message that nothing can answer, until it is cleared", async () => {
   await expect.element(page.getByText("Scient Agent has no models yet.")).not.toBeInTheDocument();
   await expect.element(note).not.toBeInTheDocument();
 
-  await userEvent.click(editor);
-  await userEvent.keyboard("Plan the assay{Enter}");
+  await editor.fill("Plan the assay");
+  await userEvent.keyboard("{Enter}");
   await expect.element(note).toBeVisible();
   await expect.element(editor).toHaveTextContent("Plan the assay");
   await expect.element(page.getByRole("button", { name: "Connect models" })).toBeVisible();
@@ -221,8 +221,8 @@ it("keeps a message that nothing can answer, until it is cleared", async () => {
 
 it("keeps the sign-in card open while it signs in, then lets the message send", async () => {
   await using _app = await openThread("setup-codex", "codex", "gpt-5.4", [SIGNED_OUT_CODEX]);
-  await userEvent.click(editor);
-  await userEvent.keyboard("Run it{Enter}");
+  await editor.fill("Run it");
+  await userEvent.keyboard("{Enter}");
   await expect.element(note).toBeVisible();
   await page.getByRole("button", { name: "Sign in to Codex" }).click();
   const card = page.getByRole("dialog");
@@ -275,8 +275,7 @@ it("keeps the draft while Codex asks to reconnect after its sign-in expired", as
     connection: { methods: ["codex_browser"], canDisconnect: true, operation: null },
   };
   await using _app = await openThread("reconnect-codex", "codex", "gpt-5.4", [ready]);
-  await userEvent.click(editor);
-  await userEvent.keyboard("Summarize the results");
+  await editor.fill("Summarize the results");
 
   // A turn proved the sign-in expired: the server marks Codex signed out until it is verified.
   await updateProviders([
@@ -320,8 +319,8 @@ it("does not stop a message to a thread that is running", async () => {
   await using _app = await openThread("setup-running", "codex", "gpt-5.4", providers, {
     running: true,
   });
-  await userEvent.click(editor);
-  await userEvent.keyboard("Also check the controls{Enter}");
+  await editor.fill("Also check the controls");
+  await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
   await expect.element(note).not.toBeInTheDocument();
 });
@@ -331,8 +330,8 @@ it("sends as before with a provider that can answer", async () => {
     EMPTY_SCIENT,
     CODEX_PROVIDER,
   ]);
-  await userEvent.click(editor);
-  await userEvent.keyboard("Run it{Enter}");
+  await editor.fill("Run it");
+  await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
   await expect.element(note).not.toBeInTheDocument();
 });
@@ -341,8 +340,8 @@ it("still posts to people in a shared thread, and asks for a model when sent to 
   await using _app = await openThread("setup-room", "scient", "", [], {
     room: ACTIVE_ROOM,
   });
-  await userEvent.click(editor);
-  await userEvent.keyboard("Check lane 2 before running{Enter}");
+  await editor.fill("Check lane 2 before running");
+  await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(postedRoomMessages()).toHaveLength(1));
   await expect.element(note).not.toBeInTheDocument();
   expect(sentMessages()).toEqual([]);
@@ -350,8 +349,8 @@ it("still posts to people in a shared thread, and asks for a model when sent to 
   // Turning on "Send straight to the agent" routes the message to a model, so setup appears.
   const straightToAgent = page.getByRole("button", { name: "Send straight to the agent" });
   await straightToAgent.click();
-  await userEvent.click(editor);
-  await userEvent.keyboard("Plan the assay{Enter}");
+  await editor.fill("Plan the assay");
+  await userEvent.keyboard("{Enter}");
   await expect.element(note).toBeVisible();
   await expect.element(editor).toHaveTextContent("Plan the assay");
   expect(postedRoomMessages()).toHaveLength(1);
@@ -442,8 +441,7 @@ it("queues a Steer follow-up to the agent while the thread compacts, never to th
       compacting: true,
     },
   );
-  await userEvent.click(editor);
-  await userEvent.keyboard("Follow up on compaction");
+  await editor.fill("Follow up on compaction");
   // The button names the agent's queue, not the room.
   await expect.element(page.getByRole("button", { name: "Queue message" })).toBeVisible();
   await userEvent.keyboard("{Enter}");
@@ -464,8 +462,7 @@ it("keeps room Send enabled on a running thread with signed-out Antigravity", as
       followUpBehavior: "queue",
     },
   );
-  await userEvent.click(editor);
-  await userEvent.keyboard("Room note while running");
+  await editor.fill("Room note while running");
   const roomButton = page.getByRole("button", { name: "Send to room" });
   await expect.element(roomButton).toBeEnabled();
   // The modifier sends to the signed-out agent instead, so Send is off and names why.
@@ -511,8 +508,8 @@ it("offers setup instead of dispatching a blank model when every Scient model is
     ],
   };
   await using _app = await openThread("setup-hidden", "scient", "", [hiddenOnlyScient]);
-  await userEvent.click(editor);
-  await userEvent.keyboard("Plan the assay{Enter}");
+  await editor.fill("Plan the assay");
+  await userEvent.keyboard("{Enter}");
   await expect.element(note).toBeVisible();
   await expect.element(editor).toHaveTextContent("Plan the assay");
   expect(sentMessages()).toEqual([]);
@@ -540,8 +537,7 @@ it("keeps the Goal chip when a pending draft checkout resolves into model setup"
   await page.getByRole("option", { name: /^\/goal/ }).click();
   const chip = page.getByRole("button", { name: /your next message is sent as a goal/i });
   await expect.element(chip).toBeVisible();
-  await userEvent.click(editor);
-  await userEvent.keyboard("Check the controls");
+  await editor.fill("Check the controls");
 
   const checkout = Promise.withResolvers<boolean>();
   trackPendingDraftCheckout(draftId, project, checkout.promise);

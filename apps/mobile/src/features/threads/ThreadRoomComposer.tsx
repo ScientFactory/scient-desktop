@@ -1,12 +1,11 @@
 import { RoomMessageId, type ScopedThreadRef } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { msg, useGT } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
 import { prepareTurnAttachments } from "../../lib/attachmentUpload";
 import { uploadComposerAttachmentShared } from "../../state/composer-attachment-uploads";
 import { useNowMinuteMs } from "../../lib/clock";
@@ -49,6 +48,7 @@ export function useRoomPost(
   threadKey: string,
   draftKey: string,
 ) {
+  const m = useMessages();
   const room = useThreadRoom(threadRef);
   const direct = useRoomDirect(threadKey);
   const post = useAtomCommand(threadEnvironment.roomAction, { reportFailure: false });
@@ -67,7 +67,7 @@ export function useRoomPost(
     if (!toPeople || threadRef === null || inFlight.current) return;
     if (room === null) return;
     const draft = getComposerDraftSnapshot(draftKey);
-    const error = roomPostError(draft);
+    const error = roomPostError(draft, m);
     if (error) {
       Dialog.alert(m(msg("Could not post to people")), error);
       return;
@@ -122,7 +122,7 @@ export function useRoomPost(
           },
         },
       });
-      if (roomCommandSucceeded(result)) {
+      if (roomCommandSucceeded(result, m)) {
         if (stillSendable()) clearComposerDraftContent(draftKey);
         attempt.current = null;
       }

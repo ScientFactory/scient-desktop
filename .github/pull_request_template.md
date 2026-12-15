@@ -27,7 +27,7 @@ Documentation impact:
 
 ## Verification
 
-<!-- Focused checks, `vp run check:changed`, results and gaps. For fixes, show how you detected the bug and verified the correction. -->
+<!-- Local and CI checks, results and gaps. For fixes, show how you detected the bug and verified the correction. -->
 
 ## UI Changes
 
@@ -38,11 +38,11 @@ Documentation impact:
 
 ## Review
 
-<!-- Code review tier, result and any skipped reviewer. UI review is separate.
+<!-- Follow AGENTS.md#verification. Report review, result and gaps. UI review is separate.
      None — docs, or UI appearance or copy with no logic change
-     Light Codex — independent correctness review for ordinary code changes
-     Codex high and a live test — data, migrations, security, release or alignment.
-     Get independent review and exercise the changed behavior in a built app with synthetic state.
+     Light correctness review — ordinary code changes
+     Deeper review and a live test — data, migrations, security, release or alignment.
+     Exercise those changes in a built app with synthetic state.
      Verify findings, recheck fixes and repeat review as the remaining risk warrants. -->
 
 Review:

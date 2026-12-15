@@ -1,9 +1,9 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useLayoutEffect } from "react";
 import { useEffect, useRef, useState } from "react";
-import { msg, T } from "gt-react";
+import { msg, T, useMessages } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { renderMermaidDiagram } from "~/scient/diagrams/mermaidRuntime";
 import {
   type ScientRichFenceKind,
@@ -24,7 +24,7 @@ interface RichFenceValidationRequest {
   readonly theme: "light" | "dark";
 }
 
-function richFenceErrorMessage(cause: unknown): string {
+function richFenceErrorMessage(cause: unknown, m: MessageResolver): string {
   return cause instanceof Error && cause.message.trim().length > 0
     ? cause.message
     : m(msg("The current source cannot be rendered yet."));
@@ -54,6 +54,7 @@ async function validateRichFence(
  * always retain the current source; only the visual projection is retained.
  */
 export function ScientEditableRichFence(props: ScientRichFenceProps) {
+  const m = useMessages();
   const { ref, isNearViewport } = useNearViewport();
   const [renderedSource, setRenderedSource] = useState(props.source);
   const [retainedError, setRetainedError] = useState<string | null>(null);
@@ -134,7 +135,7 @@ export function ScientEditableRichFence(props: ScientRichFenceProps) {
           setValidationState("valid");
         } else {
           if (!hasValidSourceRef.current) setRenderedSource(request.source);
-          setRetainedError(hasValidSourceRef.current ? richFenceErrorMessage(cause) : null);
+          setRetainedError(hasValidSourceRef.current ? richFenceErrorMessage(cause, m) : null);
           setValidationState("invalid");
         }
       }

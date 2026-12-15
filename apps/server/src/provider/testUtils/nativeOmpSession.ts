@@ -29,9 +29,9 @@ import { ChildProcessSpawner } from "effect/process";
 import * as ServerConfig from "../../config.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type {
-  ProviderAdapterV2,
-  ProviderAdapterV2Event,
-  ProviderAdapterV2TurnInput,
+  ProviderAdapter,
+  ProviderAdapterEvent,
+  ProviderAdapterTurnInput,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   makeOmpAdapterV2,
@@ -45,7 +45,7 @@ const decodeSettings = Schema.decodeEffect(OmpSettings);
 /** Real native OMP conversation ownership for isolated transport and CLI fixtures. */
 export const nativeOmpSession = Effect.fnUntraced(function* (input: {
   readonly root: string;
-  readonly adapter?: ProviderAdapterV2["Service"];
+  readonly adapter?: ProviderAdapter["Service"];
   readonly eventQueueByteLimit?: number;
   readonly eventQueueItemLimit?: number;
   readonly cwd?: string;
@@ -182,7 +182,7 @@ export const nativeOmpSession = Effect.fnUntraced(function* (input: {
       ),
     );
     const start = (
-      message: Partial<ProviderAdapterV2TurnInput["message"]> & { readonly text: string },
+      message: Partial<ProviderAdapterTurnInput["message"]> & { readonly text: string },
       modelSelection: ModelSelection = input.modelSelection,
     ) =>
       Effect.suspend(() => {
@@ -236,7 +236,7 @@ export const nativeOmpSession = Effect.fnUntraced(function* (input: {
 
 /** Subscribe before start; join the terminal consumer before watching the next native turn. */
 export const watchNativeOmpTextTurn = Effect.fnUntraced(function* <E>(
-  events: Stream.Stream<ProviderAdapterV2Event, E>,
+  events: Stream.Stream<ProviderAdapterEvent, E>,
 ) {
   const terminal = yield* Deferred.make<string, Error>();
   const messages = new Map<string, string>();

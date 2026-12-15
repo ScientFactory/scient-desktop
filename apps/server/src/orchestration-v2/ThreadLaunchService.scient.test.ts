@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EventId,
   GitCommandError,
   MessageId,
   ProjectId,
@@ -10,9 +11,11 @@ import {
   ProviderInstanceId,
   ScheduledTaskId,
   ThreadId,
+  type ScheduledTask,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -41,14 +44,15 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as EventSink from "./EventSink.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { WORKTREE_SETUP_HOLD_ERROR } from "../scient/orchestration/WorktreeSetupHoldReport.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
-import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 
 const projectId = ProjectId.make("project:unborn-repo");
 const modelSelection = {
@@ -58,10 +62,10 @@ const modelSelection = {
 const adapter = {
   instanceId: modelSelection.instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("provider execution is disabled in launch tests"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 const worktreeStrategy = { type: "worktree", baseRef: "main", startFromOrigin: true } as const;
 
 /** A launch stack whose Git calls run against a real repository at `cwd`. */
@@ -368,6 +372,116 @@ it.effect.each(["after", "before"] as const)(
           assert.equal(second.threadId, first.threadId);
           yield* Deferred.succeed(releaseSetup, undefined);
           assert.equal((yield* Fiber.join(held))?.lastRunError, WORKTREE_SETUP_HOLD_ERROR);
+        }).pipe(Effect.provide(harness));
+      }),
+    ),
+);
+
+it.effect.each(["completes", "is removed"] as const)(
+  "a once-task run held by failed worktree setup records how it ends once it %s",
+  (ending) =>
+    withEmptyRepository(({ cwd, git, commit }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-15T09:00:00.000Z"));
+        // The first setup fails; a retry gets its worktree.
+        let setupAttempts = 0;
+        const harness = makeHarness(cwd, git, {
+          createWorktree: (input, progress) =>
+            ++setupAttempts === 1
+              ? Effect.fail(
+                  new GitCommandError({
+                    operation: "GitWorkflowService.createWorktree",
+                    command: "git worktree add",
+                    cwd: input.cwd,
+                    detail: "fatal: could not lock config file",
+                  }),
+                )
+              : git.createWorktree({ ...input, cwd, path: `${cwd}-worktree` }, progress),
+        });
+        yield* commit;
+        yield* Effect.gen(function* () {
+          const tasks = yield* ScheduledTasks.ScheduledTaskService;
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const { task: opener } = yield* tasks.upsert(taskInput("scheduled-task:setup-opener"));
+          const threadId = (yield* tasks.runNow({ id: opener.id })).threadId!;
+          const failedSetup = (yield* preparationSettled(threadId)).runs[0]!;
+          assert.equal(failedSetup.status, "failed");
+
+          // A one-time task bound to that thread queues behind the failed setup.
+          const { task } = yield* tasks.upsert({
+            ...taskInput("scheduled-task:setup-held-once"),
+            enabled: true,
+            schedule: { type: "once", runAt: "2026-12-15T09:01:00.000Z" },
+            threadId,
+          });
+          const listed = tasks
+            .subscribeList()
+            .pipe(
+              Stream.map(({ tasks: all }) => all.find((candidate) => candidate.id === task.id)),
+            );
+          // Live time bounds each wait, so a watch that stopped fails rather than hangs.
+          const listedOnce = (matches: (current: ScheduledTask | undefined) => boolean) =>
+            listed.pipe(
+              Stream.filter(matches),
+              Stream.runHead,
+              Effect.timeoutOption("5 seconds"),
+              TestClock.withLive,
+              Effect.map(Option.flatten),
+            );
+          const held = yield* listedOnce(
+            (current) => current?.lastRunError === WORKTREE_SETUP_HOLD_ERROR,
+          ).pipe(Effect.forkChild);
+          yield* TestClock.adjust("2 minutes");
+          assert.equal(Option.getOrUndefined(yield* Fiber.join(held))?.lastRunStatus, "failed");
+          const heldRun = (yield* threads.getThreadRecords(threadId, ["runs"])).runs.find(
+            (run) => run.id !== failedSetup.id,
+          )!;
+          assert.equal(heldRun.status, "queued");
+          const writeRun = (run: typeof heldRun) =>
+            Effect.gen(function* () {
+              const occurredAt = yield* DateTime.now;
+              yield* eventSink.write({
+                events: [
+                  {
+                    id: EventId.make(`seed:setup-held-once:${run.status}`),
+                    type: "run.updated",
+                    threadId,
+                    occurredAt,
+                    payload: run,
+                  },
+                ],
+              });
+            });
+
+          if (ending === "is removed") {
+            const ended = yield* listedOnce(
+              (current) => current?.lastRunError === "The run was cancelled.",
+            ).pipe(Effect.forkChild);
+            yield* writeRun({ ...heldRun, status: "cancelled", completedAt: yield* DateTime.now });
+            assert.equal(Option.getOrUndefined(yield* Fiber.join(ended))?.lastRunStatus, "failed");
+            return;
+          }
+
+          // Setup recovers, and the held occurrence starts and completes.
+          yield* launches.retryPreparation({
+            commandId: CommandId.make("command:setup-held-once:retry"),
+            threadId,
+            runId: failedSetup.id,
+          });
+          const started = yield* listedOnce(
+            (current) => current?.lastRunStatus === "succeeded",
+          ).pipe(Effect.forkChild);
+          const startedAt = yield* DateTime.now;
+          yield* writeRun({ ...heldRun, status: "running", startedAt });
+          assert.isNull(Option.getOrUndefined(yield* Fiber.join(started))?.lastRunError);
+          const removed = yield* listedOnce((current) => current === undefined).pipe(
+            Effect.forkChild,
+          );
+          yield* writeRun({ ...heldRun, status: "completed", startedAt, completedAt: startedAt });
+          yield* Fiber.join(removed);
+          assert.isFalse((yield* tasks.list()).tasks.some((candidate) => candidate.id === task.id));
         }).pipe(Effect.provide(harness));
       }),
     ),

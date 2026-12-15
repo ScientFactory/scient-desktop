@@ -60,7 +60,10 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   files at a time, each in its own process, and spends no Electron download on these shards.
   The last shard first runs the compute session Python bridge tests and the server timing
   budgets the same way. Both suites split by the durations of recent main runs (see
-  [Shard weights](#shard-weights)). Chromium is installed explicitly for the server browser integration tests. Exactly one shard writes the thread transfer budget
+  [Shard weights](#shard-weights)). Transcription tests use static Linux FFmpeg and ffprobe from
+  the same ffmpeg-static release. Verify both compressed downloads against their pinned SHA-256
+  values even on a cache hit. The cache key includes both digests, so changing either selects a new cache.
+  Chromium is installed explicitly for the server browser integration tests. Exactly one shard writes the thread transfer budget
   report; a presence-gated upload keeps a single `thread-transfer-results` artifact, the exact name
   [`thread-transfer-report.yml`](../../.github/workflows/thread-transfer-report.yml) resolves when
   it posts the PR comment. Web and server shards also preserve their normal human-readable output
@@ -214,7 +217,8 @@ See the [Scient release runbook](../operations/scient-release.md) for the full r
 
 Server and web shards use longest-file-first allocation with package-relative path tie breaking and
 the lowest shard index on equal load. New files receive the sequencer's fallback weight (server
-0.6 seconds; web 1 second). Weights schedule tests; they never select or exclude them. They are the
+0.6 seconds; web 1 second). Server timings include orchestration stories (`.story.ts`).
+Weights schedule tests; they never select or exclude them. They are the
 checked-in `apps/{server,web}/src/testUtils/shardWeights.json`, so every shard of a run derives the
 same split with no job before the shards. Refresh them from main's newest timings (successful
 reports only, medians over up to three runs per suite) after large test changes, or when one shard

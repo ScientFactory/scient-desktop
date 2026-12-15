@@ -447,7 +447,7 @@ function StoreDetail({
       {needsAntigravityConnectionSignIn(entry) ? (
         <AntigravityConnectionSignIn entry={entry} />
       ) : null}
-      <StoreEntryAgents entry={entry} />
+      <StoreEntryAgents entry={entry} provider={provider} />
       <PluginContents
         key={JSON.stringify([provider.instanceId, entry.id])}
         provider={provider}
@@ -459,7 +459,8 @@ function StoreDetail({
       <AboutCard
         rows={[
           [
-            gt`Works with`,
+            // Who this listing's copy reaches; other agents' copies are under Your agents.
+            gt`This version`,
             <WorksWithValue
               key="works-with"
               audience={storeEntryAudience(provider, entry, providers)}

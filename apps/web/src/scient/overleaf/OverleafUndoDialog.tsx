@@ -7,7 +7,7 @@ import type {
   ScientOverleafUndoableSends,
   ScientOverleafUndoResult,
 } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { getMessages, T, useGT, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -20,6 +20,7 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { toastManager } from "~/components/ui/toast";
+import type { MessageResolver } from "~/i18n/messages";
 import { OverleafMark } from "~/scient/files/ExternalFolderMarks";
 
 import { listOverleafUndoableSends } from "./client";
@@ -50,11 +51,12 @@ function changeName(change: Send["changes"][number]): string {
 async function undoSend(
   context: Parameters<typeof runOverleafUndo>[0],
   send: Send,
+  m: MessageResolver,
 ): Promise<Phase> {
   try {
     return { _tag: "done", result: await runOverleafUndo(context, send.attemptNumber) };
   } catch (error) {
-    return { _tag: "failed", message: operationErrorText(error) };
+    return { _tag: "failed", message: operationErrorText(error, "sync", m) };
   }
 }
 
@@ -91,8 +93,9 @@ export function OverleafUndoDialog(props: {
             : (sends.find((listed) => listed.attemptNumber === attemptNumber) ?? null);
         setPhase({ _tag: "ready", send });
       },
-      (error: unknown) => {
-        if (!cancelled) setPhase({ _tag: "failed", message: operationErrorText(error) });
+      async (error: unknown) => {
+        const m = await getMessages();
+        if (!cancelled) setPhase({ _tag: "failed", message: operationErrorText(error, "sync", m) });
       },
     );
     return () => {
@@ -108,6 +111,7 @@ export function OverleafUndoDialog(props: {
     const completed = await undoSend(
       { environmentId, workspaceRoot, connection, openReview: props.openReview },
       chosen,
+      messages,
     );
     if (completed._tag === "done" && overleafUndoSucceeded(completed.result)) {
       const resultView = overleafUndoView(completed.result, messages);

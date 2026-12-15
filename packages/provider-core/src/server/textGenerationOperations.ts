@@ -1,5 +1,6 @@
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { type ChatAttachment, type ModelSelection, TextGenerationError } from "@t3tools/contracts";
@@ -21,6 +22,8 @@ import {
 } from "./textGenerationUtils.ts";
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
+const PodcastTextOutput = Schema.Struct({ reply: Schema.String });
+const decodePodcastEnvelope = Schema.decodeUnknownOption(Schema.fromJsonString(PodcastTextOutput));
 
 const StructuredCorrectionOutput = Schema.Struct({
   segments: Schema.Array(
@@ -50,6 +53,8 @@ export interface Request<S extends Schema.Top> {
   readonly operation: Operation;
   readonly cwd: string;
   readonly structuredCorrection?: "initial" | "repair";
+  /** Wrap a plain model reply for the caller's structured output contract. */
+  readonly plainTextReply?: true;
   readonly prompt: string;
   readonly outputSchema: S;
   readonly modelSelection: ModelSelection;
@@ -105,13 +110,35 @@ export const timeoutResponse =
         );
   };
 
+export function jsonForTextGenerationReply(text: string, plainTextReply?: true) {
+  if (!plainTextReply || !text.trim()) return extractJsonObject(text);
+  const trimmed = text.trim();
+  const candidate = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/iu.exec(trimmed)?.[1] ?? trimmed;
+  // Accept an existing envelope only when it is the whole reply. Spoken text may contain JSON.
+  return Option.isSome(decodePodcastEnvelope(candidate))
+    ? candidate
+    : JSON.stringify({ reply: text });
+}
+
+export function podcastTextRequest(
+  input: Parameters<NonNullable<ProviderTextGeneration["generatePodcastText"]>>[0],
+  enforcesOutputSchema?: boolean,
+) {
+  return {
+    ...input,
+    operation: "generatePodcastText" as const,
+    outputSchema: PodcastTextOutput,
+    ...(!enforcesOutputSchema ? { plainTextReply: true as const } : {}),
+  };
+}
+
 export const decodeJsonReply = <S extends Schema.Top>(
-  request: Pick<Request<S>, "operation" | "outputSchema">,
+  request: Pick<Request<S>, "operation" | "outputSchema" | "plainTextReply">,
   provider: string,
   text: string,
 ) => {
   const decodeOutput = Schema.decodeEffect(Schema.fromJsonString(request.outputSchema));
-  return decodeOutput(extractJsonObject(text)).pipe(
+  return decodeOutput(jsonForTextGenerationReply(text, request.plainTextReply)).pipe(
     Effect.mapError(
       (cause) =>
         new TextGenerationError({
@@ -144,7 +171,9 @@ export function fromRunner(
     /** The runner makes the model reply in `outputSchema`, so prompts need not ask for JSON. */
     readonly enforcesOutputSchema?: boolean;
   },
-): ProviderTextGeneration {
+): ProviderTextGeneration & {
+  generatePodcastText: NonNullable<ProviderTextGeneration["generatePodcastText"]>;
+} {
   const run: Runner = options?.timesResponse
     ? runner
     : (request) => runner(request).pipe(timeoutResponse(request));
@@ -283,6 +312,9 @@ export function fromRunner(
   });
 
   return {
+    generatePodcastText: Effect.fn(`${name}.generatePodcastText`)(function (input) {
+      return run(podcastTextRequest(input, options?.enforcesOutputSchema));
+    }),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

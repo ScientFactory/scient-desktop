@@ -35,6 +35,7 @@ import {
 } from "./libraryLabels";
 
 type ProjectRemoval = {
+  readonly pinned?: boolean | undefined;
   readonly citationKey?: string | undefined;
   readonly alsoCitedAs?: ReadonlyArray<string> | undefined;
   readonly fromSnapshot?: boolean | undefined;
@@ -96,13 +97,13 @@ export function useLibraryProjectActions(
         type: "success",
         title:
           kind === "add"
-            ? addedToProjectLabel(outcome.changed)
-            : removedFromProjectLabel(outcome.changed),
+            ? addedToProjectLabel(outcome.changed, m)
+            : removedFromProjectLabel(outcome.changed, m),
         ...(kind === "remove"
           ? {
               description:
                 snapshots > 0
-                  ? goneFromComputerLabel(snapshots)
+                  ? goneFromComputerLabel(snapshots, m)
                   : outcome.changed === 1
                     ? m(LIBRARY_LABELS.staysInLibrary)
                     : m(LIBRARY_LABELS.stayInLibrary),
@@ -130,6 +131,7 @@ export function useLibraryProjectActions(
       environmentId: input.environmentId,
       root: input.root,
       changes,
+      m,
     });
     await input.refreshOverview().catch(() => undefined);
     announceProjectChange(kind, outcome);
@@ -149,6 +151,7 @@ export function useLibraryProjectActions(
       changes: records.flatMap((record) =>
         projectKeys(record).map((citationKey) => ({ action: "unpin" as const, citationKey })),
       ),
+      m,
     });
     await context.refreshOverview().catch(() => undefined);
     announceProjectChange(
@@ -160,6 +163,7 @@ export function useLibraryProjectActions(
   };
   // A snapshot is only kept for this project; cancellation or failure keeps the selection.
   const removeFromProject = (records: ReadonlyArray<ProjectRemoval>): Promise<boolean> => {
+    if (records.some((r) => r.pinned === false)) return Promise.resolve(false);
     pendingRemovalRef.current?.request.resolve(false);
     pendingRemovalRef.current = null;
     setSnapshotRemoval(null);
@@ -186,13 +190,13 @@ export function useLibraryProjectActions(
       toastManager.add({
         type: "error",
         title: m(LIBRARY_LABELS.readingFailed),
-        description: sourcesErrorMessage(cause),
+        description: sourcesErrorMessage(cause, m),
       });
       return null;
     });
     if (!result) return;
     input.applyReadingState(result);
-    if (announce) toastManager.add({ type: "success", ...readingResultLabel(change, result) });
+    if (announce) toastManager.add({ type: "success", ...readingResultLabel(change, result, m) });
   };
 
   return {

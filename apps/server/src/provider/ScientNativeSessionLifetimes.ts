@@ -15,9 +15,9 @@ import * as Stream from "effect/Stream";
 import {
   ProviderAdapterOpenSessionError,
   ProviderAdapterProtocolError,
-  type ProviderAdapterV2Event,
+  type ProviderAdapterEvent,
   type ProviderAdapterV2InternalEvent,
-  type ProviderAdapterV2SessionRuntime,
+  type ProviderAdapterSessionRuntime,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import {
@@ -28,11 +28,11 @@ import {
 
 /** A retired instance must never reach its old native transport again. */
 const guardSessionLifetime = (
-  runtime: ProviderAdapterV2SessionRuntime,
+  runtime: ProviderAdapterSessionRuntime,
   scope: Scope.Scope,
   instanceScope: Scope.Scope,
   sessionClosed: Deferred.Deferred<boolean>,
-): ProviderAdapterV2SessionRuntime => {
+): ProviderAdapterSessionRuntime => {
   const guard = <A, E>(
     operation: () => Effect.Effect<A, E>,
   ): Effect.Effect<A, E | ProviderAdapterProtocolError> =>
@@ -64,7 +64,7 @@ const guardSessionLifetime = (
   // Retirement closes the session without a native stop, so its streams may never end and no
   // provider event can close its open items. Reporting both lets the manager release the session
   // and fail any run still open.
-  const reportRetirement = <A extends ProviderAdapterV2Event | ProviderAdapterV2InternalEvent, E>(
+  const reportRetirement = <A extends ProviderAdapterEvent | ProviderAdapterV2InternalEvent, E>(
     events: Stream.Stream<A, E>,
   ) =>
     Stream.suspend(() => {
@@ -73,12 +73,12 @@ const guardSessionLifetime = (
         // Native cleanup can end the stream first, so wait for it before reporting.
         if (!instanceClosing() || !(yield* Deferred.await(sessionClosed))) return Stream.empty;
         const updatedAt = yield* DateTime.now;
-        const closed = [...openItems.values()].map((turnItem): ProviderAdapterV2Event => ({
+        const closed = [...openItems.values()].map((turnItem): ProviderAdapterEvent => ({
           type: "turn_item.updated",
           driver: runtime.driver,
           turnItem: { ...turnItem, status: "interrupted", completedAt: updatedAt, updatedAt },
         }));
-        const stopped: ProviderAdapterV2Event = {
+        const stopped: ProviderAdapterEvent = {
           type: "provider_session.updated",
           driver: runtime.driver,
           providerSession: { ...runtime.providerSession, status: "stopped", updatedAt },
@@ -164,6 +164,7 @@ export const ownNativeSessionLifetimes = (
 ): ProviderInstance => {
   const adapter = instance.orchestrationAdapter;
   const generation = instance.textGeneration;
+  const podcastText = generation?.generatePodcastText;
   const ownGeneration = <A>(task: Effect.Effect<A, TextGenerationError>) =>
     Effect.scoped(
       Effect.uninterruptibleMask((restore) =>
@@ -200,6 +201,8 @@ export const ownNativeSessionLifetimes = (
       generateBranchName: (input) => ownGeneration(generation.generateBranchName(input)),
       generateThreadTitle: (input) => ownGeneration(generation.generateThreadTitle(input)),
       generateReviewGuide: (input) => ownGeneration(generation.generateReviewGuide(input)),
+      // Some instances have no text generation; the methods above only read it when called.
+      ...(podcastText ? { generatePodcastText: (input) => ownGeneration(podcastText(input)) } : {}),
       generateTranscriptionPostProcessing: (input) =>
         ownGeneration(generation.generateTranscriptionPostProcessing(input)),
     },

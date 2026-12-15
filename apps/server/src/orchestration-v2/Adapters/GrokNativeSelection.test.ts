@@ -28,14 +28,14 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ServerConfig from "../../config.ts";
-import * as ScientTestProviderHost from "../testkit/ScientTestProviderHost.ts";
+import * as ScientTestProviderHost from "../../../testkit/ScientTestProviderHost.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type { McpCapability } from "../../mcp/McpInvocationContext.ts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
-  ProviderAdapterV2RuntimePolicy,
-  type ProviderAdapterV2TurnInput,
+  ProviderAdapterRuntimePolicy,
+  type ProviderAdapterTurnInput,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeGrokAdapterV2 } from "@t3tools/provider-grok/testing";
 import { scientAcpApplicationBridge } from "./ScientAcpApplicationBridge.ts";
@@ -102,7 +102,7 @@ const harness = Effect.fn("GrokNativeSelection.harness")(function* (
   const instanceId = ProviderInstanceId.make("grok-native-selection");
   const threadId = ThreadId.make("grok-native-selection");
   const modelSelection = { instanceId, ...preference };
-  const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
+  const runtimePolicy = ProviderAdapterRuntimePolicy.make({
     runtimeMode: "full-access",
     interactionMode: "default",
     cwd: directory,
@@ -141,7 +141,7 @@ const harness = Effect.fn("GrokNativeSelection.harness")(function* (
     configureMcp: capabilities !== undefined,
   });
   const now = yield* DateTime.now;
-  const appThread: ProviderAdapterV2TurnInput["appThread"] = {
+  const appThread: ProviderAdapterTurnInput["appThread"] = {
     id: threadId,
     projectId: ProjectId.make("grok-native-project"),
     title: "Native Grok selection",
@@ -245,11 +245,11 @@ it.layer(layer, { excludeTestServices: true })("native Grok model selection", (i
             modelSelection: h.modelSelection,
             runtimePolicy: h.runtimePolicy,
           });
-          const events: import("@t3tools/provider-core/server/ProviderAdapter").ProviderAdapterV2Event[] =
+          const events: import("@t3tools/provider-core/server/ProviderAdapter").ProviderAdapterEvent[] =
             [];
           const terminal =
             yield* Deferred.make<
-              import("@t3tools/provider-core/server/ProviderAdapter").ProviderAdapterV2Event
+              import("@t3tools/provider-core/server/ProviderAdapter").ProviderAdapterEvent
             >();
           yield* runtime.events.pipe(
             Stream.runForEach((event) =>

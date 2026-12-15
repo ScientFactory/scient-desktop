@@ -1,10 +1,9 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useBlocker } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 
 export function pendingSurfaceBlocksActivation(input: {
   readonly activeSurfaceId: string | null;
@@ -51,6 +50,7 @@ export function usePendingSurfaceDeparture(
   pendingSurfaceIds: ReadonlySet<string>,
   options: PendingSurfaceDepartureOptions = EMPTY_OPTIONS,
 ) {
+  const m = useMessages();
   const departureRef = useRef<PendingSurfaceDeparture | null>(null);
   const pendingSurfaceIdsRef = useRef(pendingSurfaceIds);
   const optionsRef = useRef(options);

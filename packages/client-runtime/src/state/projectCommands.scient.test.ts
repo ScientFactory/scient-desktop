@@ -8,6 +8,7 @@ import {
   type ProjectRenameFileResult,
   type ProjectDeleteFileResult,
   type ProjectFileWatchEvent,
+  type PodcastJobEvent,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   ProjectId,
@@ -71,6 +72,7 @@ const PROJECT_ID = ProjectId.make("scratch");
 const makeMetadataHarness = Effect.fn("TestProjectCommands.makeMetadataHarness")(function* () {
   const metadataRequests: string[][] = [];
   const file = { byteLength: 5, path: "/repo/foo" };
+  const podcasts = yield* Queue.unbounded<readonly PodcastJobEvent[]>();
   const fileEvents = yield* Queue.unbounded<ProjectFileWatchEvent>();
   const readResponse = {
     wait: Effect.void as Effect.Effect<void, ProjectReadFileError>,
@@ -126,6 +128,8 @@ const makeMetadataHarness = Effect.fn("TestProjectCommands.makeMetadataHarness")
                 destinationRelativePath: input.destinationRelativePath,
               };
             }),
+          [WS_METHODS.projectsSubscribePodcastJobs]: () =>
+            Stream.fromQueue(podcasts).pipe(Stream.flattenIterable),
           [WS_METHODS.projectsSubscribeFileChanges]: () => Stream.fromQueue(fileEvents),
           [WS_METHODS.filesystemGetMetadata]: (input: { paths: string[] }) =>
             Effect.sync(() => {
@@ -195,8 +199,38 @@ const makeMetadataHarness = Effect.fn("TestProjectCommands.makeMetadataHarness")
     readResponse,
     file,
     fileEvents,
+    podcasts,
   };
 });
+
+it.effect("delivers collection refresh and job completion from the same podcast batch", () =>
+  Effect.gen(function* () {
+    const h = yield* makeMetadataHarness();
+    const events = h.commands.podcastJobEvents({
+      environmentId: ENVIRONMENT_ID,
+      input: { projectId: PROJECT_ID },
+    });
+    const seen = yield* Queue.unbounded<string>();
+    h.registry.subscribe(events, (result) => {
+      if (AsyncResult.isSuccess(result)) Queue.offerUnsafe(seen, result.value.event.type);
+    });
+    yield* Queue.offer(h.podcasts, [
+      { type: "episodes" },
+      {
+        type: "job",
+        stem: "Sample",
+        state: {
+          jobId: "00000000-0000-4000-8000-000000000001",
+          phase: "ready",
+          total: 1,
+          completed: 1,
+        },
+      },
+    ]);
+    expect(yield* Queue.take(seen)).toBe("episodes");
+    expect(yield* Queue.take(seen)).toBe("job");
+  }).pipe(Effect.scoped),
+);
 
 describe("file metadata after rename and external edits", () => {
   it.effect("refreshes the old and negatively cached destination paths after renaming a file", () =>

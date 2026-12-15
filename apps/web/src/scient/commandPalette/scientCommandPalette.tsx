@@ -4,7 +4,7 @@ import {
   getFilesystemBrowsePath,
 } from "@t3tools/client-runtime/state/filesystem";
 import type { EnvironmentId, FilesystemBrowseResult } from "@t3tools/contracts";
-import { msg, useGT } from "gt-react";
+import { getMessages, msg, useGT } from "gt-react";
 import { FolderPlusIcon } from "lucide-react";
 import {
   type ComponentProps,
@@ -28,7 +28,6 @@ import {
 import type { CommandPaletteContent } from "~/components/CommandPaletteContent";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useProjectFolderDrop } from "~/hooks/useProjectFolderDrop";
-import { m } from "~/i18n/messages";
 import { useScientProjectInitialization } from "~/hooks/useScientProjectInitialization";
 import { ensureBrowseDirectoryPath } from "@t3tools/client-runtime/state/projects";
 import { isFilesystemBrowseQuery } from "@t3tools/client-runtime/state/projects";
@@ -125,13 +124,17 @@ export function scientInitializeOpenedProject(
 
 /** Tells the user a new project is saved but not yet in the sidebar. */
 export function notifyScientProjectStillSyncing(): void {
-  toastManager.add(
-    stackedThreadToast({
-      type: "warning",
-      title: m(msg("Project added but still syncing")),
-      description: m(msg("The project is saved. Select it again after it appears in the sidebar.")),
-    }),
-  );
+  void getMessages().then((m) => {
+    toastManager.add(
+      stackedThreadToast({
+        type: "warning",
+        title: m(msg("Project added but still syncing")),
+        description: m(
+          msg("The project is saved. Select it again after it appears in the sidebar."),
+        ),
+      }),
+    );
+  });
 }
 
 /** Records the stage at which adding a project failed. */

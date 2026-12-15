@@ -1398,3 +1398,102 @@ it.effect("a trigger edit waits for a pin of the same task, then sees it", () =>
     }).pipe(Effect.provide(scheduler(realGate(accounts), sent)));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+/** A scheduler whose thread has one queued occurrence of `hourly`, when `queued` says so. */
+const steeringScheduler = (pinned: boolean, queued: boolean) =>
+  Effect.gen(function* () {
+    const modes = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
+    const promotions = yield* Ref.make(0);
+    const message = {
+      id: "scheduled-task-message:task:hours:queued",
+      role: "user",
+      text: hourly.prompt,
+      attachments: [],
+      scheduledTaskId: hourly.id,
+    };
+    const run = {
+      id: "run:queued",
+      status: "queued",
+      ordinal: 2,
+      userMessageId: message.id,
+      queueHeld: false,
+    };
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            sendToThread: (input) =>
+              Ref.update(modes, (sent) => [...sent, input.mode]).pipe(
+                Effect.as({ delivery: "started" } as never),
+              ),
+            getThreadShell: () =>
+              Effect.succeed({ projectId, archivedAt: null, deletedAt: null } as never),
+            getThreadRecords: () =>
+              Effect.succeed(
+                (queued
+                  ? { runs: [run], messages: [message], providerThreads: [] }
+                  : { runs: [], messages: [], providerThreads: [] }) as never,
+              ),
+            steerQueuedRun: () =>
+              Ref.update(promotions, (count) => count + 1).pipe(Effect.as(true)),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          Layer.succeed(ScheduledRunGate, {
+            beforeRun: () => Effect.undefined,
+            pinned: () => Effect.succeed(pinned),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    return { layer, modes, promotions };
+  });
+
+it.effect.each([
+  { pinned: true, mode: "queue" },
+  { pinned: false, mode: "auto" },
+] as const)(
+  "a steer-or-start task sends with $mode when pinned is $pinned: a pin keeps its own turn",
+  ({ pinned, mode }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+      const { layer, modes } = yield* steeringScheduler(pinned, false);
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert({ ...hourly, sendMode: "auto" });
+        yield* service.runNow({ id: hourly.id });
+        // regression: a pinned occurrence steered another prompt's turn, whose opening message
+        // carries no pin, so Accounts let it use any sign-in.
+        assert.deepStrictEqual(yield* Ref.get(modes), [mode]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect.each([
+  { pinned: true, promotions: 0 },
+  { pinned: false, promotions: 1 },
+] as const)(
+  "a queued occurrence of a steer-or-start task is promoted $promotions times when pinned is $pinned",
+  ({ pinned, promotions }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+      const scheduled = yield* steeringScheduler(pinned, true);
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert({ ...hourly, sendMode: "auto" });
+        yield* TestClock.adjust("1 hour");
+        yield* TestClock.adjust("6 seconds");
+        // regression: the next occurrence moved a pinned copy into the running turn.
+        assert.equal(yield* Ref.get(scheduled.promotions), promotions);
+        // The waiting copy covers this occurrence either way: nothing new is sent.
+        assert.deepStrictEqual(yield* Ref.get(scheduled.modes), []);
+      }).pipe(Effect.provide(scheduled.layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

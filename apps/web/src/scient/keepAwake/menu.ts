@@ -1,13 +1,13 @@
 import type { ContextMenuItem } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export type KeepAwakeMenuId = "keep-awake";
 
 export function keepAwakeMenu(
   chosen: boolean | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ContextMenuItem<KeepAwakeMenuId>[] {
   return chosen === undefined
     ? []

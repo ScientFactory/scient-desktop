@@ -919,6 +919,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 @import "./scient/presentation/scient-sidebar-stage.css";
 /* SCIENT-FORK:END */
 
+/* Focus rings are box-shadows, which forced colors removes. Unlayered so it beats layered outline-none. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid;
+  }
+}
+
 @layer components {
   /* AnimatedHeight owns resizing for its contents. Nested collapsibles must
      expose their final layout immediately, otherwise each animation frame
@@ -2113,6 +2120,11 @@ code {
   -webkit-app-region: no-drag;
 }
 
+/* Inert controls are hidden and unclickable, so they must not punch no-drag holes. */
+.drag-region [inert] * {
+  -webkit-app-region: initial;
+}
+
 /* A no-drag scroll strip already covers its own visible box. Resetting its
    descendants stops Electron 44 from inheriting or collecting unclipped no-drag
    rects for scrolled tabs over adjacent drag regions. */
@@ -2154,26 +2166,19 @@ code {
 .scient-markdown-document {
   --text-sm: var(--scient-font-size-markdown-body);
   --text-xs: var(--scient-font-size-markdown-secondary);
-  --text-sm--line-height: calc(1.25 / 0.905);
-  --text-xs--line-height: calc(1 / 0.78);
+  /* Nested `text-sm` keeps its 1.25rem line at the 1rem body size. */
+  --text-sm--line-height: 1.25;
+  --text-xs--line-height: calc(1 / 0.875);
   --scient-font-size-inline-file-chip: calc(14px + 0.03rem);
   --scient-font-size-code-label: var(--scient-font-size-markdown-marker);
   font-size: var(--scient-font-size-markdown-body);
 }
 
-/* Chat reads at the Interface size (scient-font-size-chat-body); the rich editor keeps the
-   markdown body size. H1–H3 and code keep their own sizes; H4–H6 follow the body. Nested
-   `text-sm` keeps its 1.25rem line. */
-.chat-markdown {
-  --scient-font-size-markdown-body: var(--scient-font-size-chat-body);
-  --text-sm--line-height: 1.25;
-}
-
-/* Agent replies read tighter than Tailwind's relaxed leading (1.625). A ratio keeps the
-   spacing proportional to the Interface size; headings keep their own 1.3. `:where()` keeps
-   these at `.chat-markdown` weight so theme CSS can still override them. */
+/* Agent replies read tighter than Tailwind's relaxed leading (1.625), like Markdown documents.
+   A ratio keeps the spacing proportional to the Interface size; headings keep their own 1.3.
+   `:where()` keeps these at `.chat-markdown` weight so theme CSS can still override them. */
 :where(.scient-reply-prose).chat-markdown {
-  line-height: 1.55;
+  line-height: var(--scient-line-height-markdown-body);
 }
 
 /* Inline code and its colour swatches would otherwise push a line taller than its neighbours. */
@@ -2226,10 +2231,12 @@ code {
   font-size: var(--scient-font-size-markdown-h3);
 }
 
-:is(.chat-markdown, .composer-tiptap) h4,
-:is(.chat-markdown, .composer-tiptap) h5,
-:is(.chat-markdown, .composer-tiptap) h6 {
+.chat-markdown :is(h4, h5, h6) {
   font-size: var(--scient-font-size-markdown-body);
+}
+
+.composer-tiptap :is(h4, h5, h6) {
+  font-size: var(--scient-font-size-composer-minor-heading);
 }
 
 /* SCIENT-FORK:END */
@@ -2818,6 +2825,12 @@ code {
   filter: saturate(1.2);
 }
 
+@keyframes podcast-progress {
+  to {
+    transform: translateX(300%);
+  }
+}
+
 @keyframes preview-loading-progress {
   from {
     transform: scaleX(0.04);
@@ -2942,9 +2955,12 @@ html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblo
   margin: 0;
 }
 
-.composer-tiptap:focus,
-.composer-tiptap .ProseMirror:focus {
-  outline: none;
+/* Forced colors keeps the shared :focus-visible outline, the editor's only focus cue there. */
+@media (forced-colors: none) {
+  .composer-tiptap:focus,
+  .composer-tiptap .ProseMirror:focus {
+    outline: none;
+  }
 }
 
 .composer-tiptap :not(pre) > code {
@@ -2967,6 +2983,15 @@ html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblo
 /* Delimiters of source restored by undo or redo, once the caret leaves it. */
 .composer-rich-marker-hidden {
   display: none;
+}
+
+/* Chromium paints the caret before a wrapped chip on the chip's line. An empty
+   inline box keeps it beside the preceding text. Selected chips need a single
+   box for their outline or range highlight. */
+.composer-tiptap
+  span.react-renderer:not(.ProseMirror-selectednode, .composer-chip-range-selected)::before {
+  content: "";
+  display: inline-block;
 }
 
 /* Selected chips (node selection from arrowing into or clicking a chip). */

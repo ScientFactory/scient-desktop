@@ -17,7 +17,7 @@ const { reads, shells } = vi.hoisted(() => ({
   shells: new Map<string, { environmentId: string; id: string; title: string }>(),
 }));
 vi.mock("../../state/entities", () => ({
-  useThreadShell: (ref: ScopedThreadRef | null) => {
+  useQuietThreadShell: (ref: ScopedThreadRef | null) => {
     reads(ref);
     return ref === null ? null : (shells.get(`${ref.environmentId}/${ref.threadId}`) ?? null);
   },

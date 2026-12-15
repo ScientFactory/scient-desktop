@@ -1,3 +1,5 @@
+import { useContext } from "react";
+import { OnboardingSignInContext, bindOnboardingSignIn } from "./onboardingSignIn";
 import { act, render } from "../../../test/render";
 import {
   EnvironmentId,
@@ -31,7 +33,13 @@ vi.mock("./ProviderConnectionDialog", async () => {
         environmentId: props.environmentId,
         instanceId: props.provider.instanceId,
       });
-      return <div>Setup dialog for {props.displayName}</div>;
+      const onboarding = useContext(OnboardingSignInContext);
+      return (
+        <div>
+          Setup dialog for {props.displayName}
+          {onboarding ? <span>{onboarding.chromeProfile}</span> : null}
+        </div>
+      );
     },
   };
 });
@@ -139,4 +147,23 @@ it("leaves alone a sign-in this window did not start", async () => {
   // The reminder observes sign-in state independently of the current route.
   await using _screen = await render(reminder(waitingForCode(undefined)), { router: false });
   expect(add).not.toHaveBeenCalled();
+});
+
+it("restores the matching onboarding context when Enter code reopens a dialog", async () => {
+  using _requests = { [Symbol.dispose]: () => resetProviderSignInForTests() };
+  using add = vi.spyOn(toastManager, "add");
+  const id = await holdRequest();
+  using _binding = {
+    [Symbol.dispose]: bindOnboardingSignIn(id, {
+      chromeProfile: "Profile 2",
+      requested: vi.fn(),
+      installed: vi.fn(),
+    }),
+  };
+  await using screen = await render(reminder(waitingForCode(id)), { router: false });
+  await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(1));
+  const show = add.mock.calls[0]![0].actionProps?.onClick;
+  if (typeof show !== "function") throw new Error("Missing reminder action");
+  await act(async () => (show as () => void)());
+  await expect.element(screen.getByText("Profile 2")).toBeVisible();
 });

@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ScientSourceImportOperation, ScientSourcesPreflightResult } from "@t3tools/contracts";
@@ -211,12 +212,15 @@ describe("what a finished import says it did", () => {
   it("counts what came in from the finished items, not from what the file staged", () => {
     const items = kitItems("completed");
     items[0] = { ...items[0]!, state: "failed", sourceId: null, message: "The disk is full." };
-    const receipt = describeImport({
-      operation: fileImport(items),
-      outcome: null,
-      referenceFile: { name: "references.bib", report: kitReport },
-      target: "project",
-    });
+    const receipt = describeImport(
+      {
+        operation: fileImport(items),
+        outcome: null,
+        referenceFile: { name: "references.bib", report: kitReport },
+        target: "project",
+      },
+      mSource,
+    );
     expect(receipt.headline).toBe("5 references imported and added to this project");
     expect(receipt.notes).toContain("1 could not be imported");
     expect(receipt).toMatchObject({ tone: "error", failures: ["The disk is full."] });

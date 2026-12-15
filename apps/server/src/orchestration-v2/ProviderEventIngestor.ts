@@ -219,7 +219,7 @@ export interface ProviderEventIngestInput {
   readonly runId?: RunId;
   readonly nodeId?: NodeId;
   readonly rawEventId?: RawEventId;
-  readonly event: ProviderAdapter.ProviderAdapterV2Event;
+  readonly event: ProviderAdapter.ProviderAdapterEvent;
   readonly analyticsContext?: ProviderTurnAnalyticsContext;
 }
 
@@ -268,8 +268,8 @@ const isEndedProviderTurn = (status: OrchestrationV2ProviderTurn["status"]) =>
  * under the session's request permit and never block a steer, so they stay unlocked.
  */
 const opensLiveTurnQuestion = (
-  event: ProviderAdapter.ProviderAdapterV2Event,
-): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "runtime_request.updated" }> =>
+  event: ProviderAdapter.ProviderAdapterEvent,
+): event is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "runtime_request.updated" }> =>
   event.type === "runtime_request.updated" &&
   event.runtimeRequest.status === "pending" &&
   event.runtimeRequest.kind === "user_input" &&
@@ -391,7 +391,7 @@ export const layer: Layer.Layer<
     /** The root turn's `turn.terminal` ends its stored provider turn; adapters need not repeat it. */
     const endRootProviderTurn = Effect.fn("ProviderEventIngestor.endRootProviderTurn")(function* (
       input: ProviderEventIngestInput,
-      terminal: Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }>,
+      terminal: Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }>,
     ) {
       const stored = yield* storedProviderTurn(input.threadId, terminal.providerTurnId);
       const promptDropped = terminal.promptDropped === true || stored?.promptDropped === true;
@@ -423,7 +423,7 @@ export const layer: Layer.Layer<
      */
     const repeatsEndedRootTurn = Effect.fn("ProviderEventIngestor.repeatsEndedRootTurn")(function* (
       input: ProviderEventIngestInput,
-      event: Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "provider_turn.updated" }>,
+      event: Extract<ProviderAdapter.ProviderAdapterEvent, { type: "provider_turn.updated" }>,
     ) {
       const incoming = event.providerTurn;
       // Child turns have no turn.terminal; their provider_turn.updated is their only end.
@@ -623,10 +623,13 @@ export const layer: Layer.Layer<
     });
     // SCIENT-FORK:END
 
-    const normalize: ProviderEventIngestorV2Shape["normalize"] =
+    const normalize: (
+      input: ProviderEventIngestInput,
+      compareAtCommit?: boolean,
+    ) => ReturnType<ProviderEventIngestorV2Shape["normalize"]> =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(
-        function* (input) {
+        function* (input, compareAtCommit = false) {
           switch (input.event.type) {
             case "app_thread.created": {
               const offered = input.event.appThread;
@@ -754,7 +757,8 @@ export const layer: Layer.Layer<
             case "node.updated":
               // Adapters send an unchanged node again with each text delta. Compare with the
               // stored node, not the last one sent, because the server also writes nodes.
-              if (yield* projections.isNodeStored(input.event.node)) return [];
+              if (!compareAtCommit && (yield* projections.isNodeStored(input.event.node)))
+                return [];
               return [
                 yield* makeDomainEvent(input, {
                   type: "node.updated",
@@ -821,11 +825,14 @@ export const layer: Layer.Layer<
                   : undefined;
               const payload =
                 plan.kind === "todo_list"
-                  ? withPlanStepDurations(
-                      plan,
-                      previous?.kind === "todo_list" ? previous : undefined,
-                      occurredAt,
-                    )
+                  ? {
+                      ...withPlanStepDurations(
+                        plan,
+                        previous?.kind === "todo_list" ? previous : undefined,
+                        occurredAt,
+                      ),
+                      ...(input.runId === undefined ? {} : { reportedByRunId: input.runId }),
+                    }
                   : plan;
               return [
                 yield* makeDomainEvent(input, {
@@ -990,8 +997,14 @@ export const layer: Layer.Layer<
               if (parent === null || parent.deletedAt !== null) return [];
             }
             // SCIENT-FORK:END
+            const compareAtCommit =
+              input.event.type === "node.updated" &&
+              input.event.node.kind === "tool_call" &&
+              input.commandId === undefined &&
+              input.writeIfRunCurrent === undefined &&
+              input.writeIfProviderThreadOwner === undefined;
             // SCIENT-FORK:START — plans and rewinds may read a child before normalizing its output.
-            const events = yield* normalize(input).pipe(
+            const events = yield* normalize(input, compareAtCommit).pipe(
               Effect.catchTags({
                 ProviderEventNormalizeError: (error) =>
                   isProjectionStoreThreadNotFoundError(error.cause) &&
@@ -1041,6 +1054,7 @@ export const layer: Layer.Layer<
               // SCIENT-FORK:END
               return yield* eventSink
                 .write({
+                  ...(compareAtCommit && { skipUnchangedNode: true }),
                   guardPendingRequestCancellations,
                   // SCIENT-FORK:START — lifecycle writes keep an answer the app already committed.
                   retainCommittedQuestionAnswers: true,

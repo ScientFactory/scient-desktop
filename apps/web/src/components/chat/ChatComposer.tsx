@@ -45,6 +45,10 @@ import { rememberedComposerCursor } from "../ComposerPromptEditorTiptap";
 import { createComposerModelPickerFork } from "./composerModelPickerFork";
 
 import { copySnapshot } from "./copySnapshot";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { RawAudioControl } from "../../scient/voice/RawAudioControl";
+import { useRawAudioChoice } from "../../speech/voiceConsent";
+import { recordingFile } from "../files/voiceWaveform";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
@@ -193,7 +197,13 @@ import {
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
 import { ReadAloudBar } from "./ReadAloudBar";
-import { composerMainSurfaceClassName } from "./ComposerSurface";
+import {
+  composerBodySpacingClassName,
+  composerFooterRowClassName,
+  composerFooterActionsClassName,
+  composerFooterPickerGroupClassName,
+  composerMainSurfaceClassName,
+} from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import {
@@ -340,7 +350,7 @@ import { observeResize } from "~/lib/observeResize";
 
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
-import { m as resolveMessage } from "../../i18n/messages";
+
 import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
@@ -372,6 +382,7 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
 import { useSoftwareKeyboardOpen } from "../../hooks/useSoftwareKeyboardOpen";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import type { TimelineScrollKey } from "./pageScrollController";
 import { usePanelAnimationSettings } from "../../panelAnimations";
 import { readHostEnvironmentId } from "../../state/primaryEnvironment";
 import {
@@ -552,6 +563,8 @@ export interface ChatComposerProps {
   // SCIENT-FORK:END
   readPromptHistory: () => ComposerPromptHistory;
   forceExpandedOnMobile: boolean;
+  // SCIENT-FORK: a fresh projectless draft can start with a request for help.
+  startPage?: "projectless" | "home" | undefined;
   projectSelectionRequired: boolean;
 
   phase: SessionPhase;
@@ -619,7 +632,7 @@ export interface ChatComposerProps {
   composerFilesRef: React.RefObject<ComposerFileAttachment[]>;
   composerTerminalContextsRef: React.RefObject<TerminalContextDraft[]>;
   composerRef: React.RefObject<ChatComposerHandle | null>;
-  onPageScrollKeyDown: (key: "PageUp" | "PageDown") => void;
+  onPageScrollKeyDown: (key: TimelineScrollKey, repeat: boolean) => boolean;
   onPageScrollKeyUp: (key: string) => void;
   onPageScrollRelease: () => void;
 
@@ -746,6 +759,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThreadRuns,
     readPromptHistory,
     forceExpandedOnMobile,
+    startPage,
     projectSelectionRequired,
     phase,
     canInterrupt,
@@ -883,6 +897,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const queuedEditOwnsComposer =
     questionAttachmentTarget === null && pendingUserInputs.length === 0;
   const activeEditingQueuedAttachments = queuedEditOwnsComposer ? editingQueuedAttachments : null;
+  const queuedTiles = activeEditingQueuedAttachments?.filter(
+    ({ attachment, contextIds }) =>
+      !contextIds?.length ||
+      !isQueuedFileAttachment(attachment) ||
+      voiceMessageDuration(attachment) === null,
+  );
   const activeRemovedEditingQueuedAttachments = queuedEditOwnsComposer
     ? removedEditingQueuedAttachments
     : undefined;
@@ -989,26 +1009,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectId: activeProjectId,
   });
   // SCIENT-FORK:END
-  const composerContextActions = {
+  const expandComposerImage = (imageId: string) => {
+    const preview =
+      buildExpandedImagePreview(
+        composerImages,
+        imageId,
+        copyComposerSnapshotStable,
+        saveComposerImageEditStable,
+      ) ??
+      buildExpandedImagePreview(
+        (activeEditingQueuedAttachments ?? []).flatMap(({ attachment, url }) =>
+          isQueuedImageAttachment(attachment) && url ? [{ ...attachment, previewUrl: url }] : [],
+        ),
+        imageId,
+      );
+    if (preview) onExpandImage(preview);
+  };
+  const composerContextActionsBase = {
     environmentId,
     cwd: gitCwd ?? undefined,
     projectId: activeProjectId ?? undefined,
-    expandImage: (imageId: string) => {
-      const preview =
-        buildExpandedImagePreview(
-          composerImages,
-          imageId,
-          copyComposerSnapshotStable,
-          saveComposerImageEditStable,
-        ) ??
-        buildExpandedImagePreview(
-          (activeEditingQueuedAttachments ?? []).flatMap(({ attachment, url }) =>
-            isQueuedImageAttachment(attachment) && url ? [{ ...attachment, previewUrl: url }] : [],
-          ),
-          imageId,
-        );
-      if (preview) onExpandImage(preview);
-    },
     openFile: (fileId: string) => {
       if (composerFiles.some((file) => file.id === fileId)) {
         setPreviewFileId(fileId);
@@ -1557,10 +1577,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const mobileComposerExpandInFlightRef = useRef(false);
   // SCIENT-FORK:START — dictation owns the composer while it records or transcribes.
   const voiceBusyRef = useRef(false);
-  const onVoiceBusyChange = (busy: boolean) => {
+  const onVoiceBusyChange = useStableCallback((busy: boolean) => {
     voiceBusyRef.current = busy;
     setVoiceBusy(busy);
-  };
+  });
   // SCIENT-FORK:END
   const pendingThreadImportsRef = useRef<Map<string, number>>(new Map());
   const isRevertingCheckpointRef = useRef(isRevertingCheckpoint);
@@ -1989,6 +2009,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return stored ? { src: stored.previewUrl, file: stored.file } : null;
   };
   const saveComposerImageEditStable = useStableCallback(saveComposerImageEdit);
+  // Stable after the callbacks it reads, so the compiler can cache the actions every chip reads.
+  const expandImageStable = useStableCallback(expandComposerImage);
+  const composerContextActions = { ...composerContextActionsBase, expandImage: expandImageStable };
   const buildContextClipboardFragmentStable = useStableCallback(buildContextClipboardFragment);
   const {
     loadThreadTranscript,
@@ -2508,6 +2531,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const readComposerSnapshotStable = useStableCallback(readComposerSnapshot);
 
+  // SCIENT-FORK:START — the existing dictation control owns all other drafts.
+  const [rawAudioEnabled] = useRawAudioChoice();
+  const acceptsAudio =
+    rawAudioEnabled === true &&
+    !activePendingProgress &&
+    !draftRoutesToRoom &&
+    fileStagingLimit !== null &&
+    multipleModelSelections === null &&
+    selectedProviderStatus?.models.some(
+      (model) => model.slug === selectedModel && model.supportsAudioInput === true,
+    );
+  // SCIENT-FORK:END
   const dictationDisabled =
     !canOperateThread ||
     environmentUnavailable !== null ||
@@ -3000,6 +3035,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     // SCIENT-FORK:END
     const submission = submitComposerDraft({
+      resolve: m,
       prompt: promptRef.current,
       submissionTarget,
       event,
@@ -4057,7 +4093,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event.stopPropagation();
       setThreadError(
         activeThreadId,
-        resolveMessage(msg("The pasted image has not finished copying. Paste again in a moment.")),
+        m(msg("The pasted image has not finished copying. Paste again in a moment.")),
       );
       return;
     }
@@ -4458,17 +4494,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (noProviderAvailable || pendingUserInputs.length > 0 || isEditingQueuedMessage) {
           return;
         }
-        const change = getComposerReasoningStep({
-          provider: selectedProvider,
-          instanceId: selectedInstanceId,
-          model: selectedModel,
-          models: selectedProviderModels,
-          modelOptions: composerModelOptions?.[selectedInstanceId],
-          reportedModelSelection,
-          prompt: promptRef.current,
-          cursor: readComposerSnapshotStable().expandedCursor,
-          direction,
-        });
+        const change = getComposerReasoningStep(
+          {
+            provider: selectedProvider,
+            instanceId: selectedInstanceId,
+            model: selectedModel,
+            models: selectedProviderModels,
+            modelOptions: composerModelOptions?.[selectedInstanceId],
+            reportedModelSelection,
+            prompt: promptRef.current,
+            cursor: readComposerSnapshotStable().expandedCursor,
+            direction,
+          },
+          m,
+        );
         if (!change) return;
         useComposerDraftStore
           .getState()
@@ -4553,10 +4592,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (activePendingProgress) {
           toastManager.add({
             type: "info",
-            title: resolveMessage(msg("Terminal output can't be added to a question answer.")),
-            description: resolveMessage(
-              msg("Answer or dismiss the question first, then add it to chat."),
-            ),
+            title: m(msg("Terminal output can't be added to a question answer.")),
+            description: m(msg("Answer or dismiss the question first, then add it to chat.")),
           });
           return;
         }
@@ -4628,11 +4665,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setMultipleModelSelections,
       showModelSetup: showModelSetupStable,
       validateProviderInput: (providerInput: string) => {
-        const validationMessage = getComposerSubmissionValidationMessage({
-          prompt: promptRef.current,
-          providerInput,
-          submissionTarget: "provider-turn",
-        });
+        const validationMessage = getComposerSubmissionValidationMessage(
+          {
+            prompt: promptRef.current,
+            providerInput,
+            submissionTarget: "provider-turn",
+          },
+          m,
+        );
         providerInputRejectedRef.current = validationMessage !== null;
         setProviderInputSubmissionError(
           validationMessage === null
@@ -5022,11 +5062,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 };
               }}
               data-chat-composer-body="true"
-              className={cn(
-                "relative px-4 pb-2",
-                "pt-3.5 sm:pt-4",
-                isComposerCollapsedMobile && "hidden",
-              )}
+              className={cn(composerBodySpacingClassName, isComposerCollapsedMobile && "hidden")}
             >
               {isStashMenuOpen && !composerMenuOpen && (
                 <ComposerCommandMenuLayer anchor={composerMenuAnchor} canOverflowTop>
@@ -5075,14 +5111,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 />
               </DeferredComposerCommandMenuLayer>
 
-              {!isComposerCollapsedMobile &&
-                activeEditingQueuedAttachments !== null &&
-                activeEditingQueuedAttachments.length > 0 && (
-                  <ComposerQueuedAttachmentRow
-                    attachments={activeEditingQueuedAttachments}
-                    onRemove={onRemoveEditingQueuedAttachment}
-                  />
-                )}
+              {!isComposerCollapsedMobile && queuedTiles && queuedTiles.length > 0 && (
+                <ComposerQueuedAttachmentRow
+                  attachments={queuedTiles}
+                  environmentId={environmentId}
+                  onOpen={onFileOpen}
+                  onRemove={onRemoveEditingQueuedAttachment}
+                />
+              )}
 
               {composerAttachmentMediaRow}
 
@@ -5162,18 +5198,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                                 composerMode !== null
                                 ? m(COMPOSER_MODE_PLACEHOLDERS[composerMode])
                                 : // SCIENT-FORK:END
-                                  phase === "disconnected"
-                                  ? m(DISCONNECTED_COMPOSER_PLACEHOLDER)
-                                  : // SCIENT-FORK:START — busy-state placeholder while the agent works.
-                                    (offeredPromptSuggestion ??
-                                    composerWorkingPlaceholder ??
-                                    (composerFiles.some((file) => file.source?._tag === "session")
-                                      ? gt`Ask about this session…`
-                                      : composerFiles.some(
-                                            (file) => file.source?._tag === "recording-transcript",
-                                          )
-                                        ? gt`Ask about this recording…`
-                                        : m(DEFAULT_COMPOSER_PLACEHOLDER)))
+                                  startPage &&
+                                    phase !== "disconnected" &&
+                                    !offeredPromptSuggestion &&
+                                    !composerWorkingPlaceholder &&
+                                    composerFiles.length === 0
+                                  ? startPage === "home"
+                                    ? gt`Ask anything about your project`
+                                    : gt`Ask anything, or ask Scient to help set up a project`
+                                  : phase === "disconnected"
+                                    ? m(DISCONNECTED_COMPOSER_PLACEHOLDER)
+                                    : // SCIENT-FORK:START — busy-state placeholder while the agent works.
+                                      (offeredPromptSuggestion ??
+                                      composerWorkingPlaceholder ??
+                                      (composerFiles.some((file) => file.source?._tag === "session")
+                                        ? gt`Ask about this session…`
+                                        : composerFiles.some(
+                                              (file) =>
+                                                file.source?._tag === "recording-transcript",
+                                            )
+                                          ? gt`Ask about this recording…`
+                                          : m(DEFAULT_COMPOSER_PLACEHOLDER)))
                       // SCIENT-FORK:END
                     }
                     placeholderSuffix={
@@ -5184,7 +5229,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           type="button"
                           tabIndex={-1}
                           aria-label={gt`Use suggested prompt`}
-                          className="pointer-events-auto relative ms-2 inline-flex cursor-pointer rounded align-[1px] pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground"
+                          className="pointer-events-auto relative ms-2 -top-px inline-flex cursor-pointer rounded pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground"
                           onPointerDown={(event) => event.preventDefault()}
                           onClick={() => {
                             const accepted = promptSuggestionToAccept(
@@ -5252,7 +5297,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 data-scient-voice-busy={voiceBusy || undefined}
                 // SCIENT-FORK:END
                 className={cn(
-                  "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
+                  composerFooterRowClassName,
                   pendingUserInputs.length > 0 && "pt-2",
                   showMobilePendingAnswerActions && !voiceBusy && "hidden sm:flex",
                 )}
@@ -5292,14 +5337,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   data-chat-composer-primary-actions-compact={
                     isComposerPrimaryActionsCompact ? "true" : "false"
                   }
-                  className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"
+                  className={composerFooterActionsClassName}
                 >
                   <div
                     ref={attachExpandedComposerControls}
                     data-chat-composer-controls="footer"
                     data-chat-composer-footer-controls="true"
                     className={cn(
-                      "relative flex min-w-0 flex-1 items-center justify-end gap-0.5",
+                      composerFooterPickerGroupClassName,
                       // SCIENT-FORK:START — the icon-only model picker yields the row to dictation.
                       voiceBusy && "flex-none",
                       // SCIENT-FORK:END
@@ -5309,31 +5354,52 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   </div>
                   {/* SCIENT-FORK:START — local voice dictation sits beside Send; while it
                       records or transcribes it takes the row and Send steps aside. */}
-                  <ScientVoiceComposerControl
-                    activeProviderInstanceId={selectedModelSelection.instanceId}
-                    projectId={activeProjectId}
-                    shortcut={{
-                      keybindings,
-                      terminalOpen,
-                      modelPickerOpen: isComposerModelPickerOpen,
-                      ...(backgroundThread ? { targetRef: composerFormRef } : {}),
-                    }}
-                    className={voiceBusy ? "flex-1" : ""}
-                    environmentId={environmentId}
-                    onBusyChange={onVoiceBusyChange}
-                    // ordinary-draft dictation is committed to its origin.
-                    draftOrigin={voiceDraftAccepted ? voiceDraftOrigin : null}
-                    localFieldKey={voiceAnswerFieldKey}
-                    onTranscript={insertVoiceTranscript}
-                    {...(pendingUserInputs.length === 0
-                      ? {
-                          onRequestSubmit: () => {
-                            if (composerMountedRef.current) submitComposer();
-                          },
-                        }
-                      : {})}
-                    disabled={dictationDisabled}
-                  />
+                  {acceptsAudio ? (
+                    <RawAudioControl
+                      environmentId={environmentId}
+                      projectId={activeProjectId}
+                      ownerKey={composerDraftTargetKey}
+                      disabled={dictationDisabled}
+                      presented={!hiddenThread}
+                      onBusyChange={onVoiceBusyChange}
+                      shortcut={{
+                        keybindings,
+                        terminalOpen,
+                        modelPickerOpen: isComposerModelPickerOpen,
+                        ...(backgroundThread ? { targetRef: composerFormRef } : {}),
+                      }}
+                      attachAudio={async (wav) => {
+                        const { staged } = await stageComposerAttachments([recordingFile(wav)]);
+                        if (!staged) throw new Error(gt`Could not finish voice recording.`);
+                      }}
+                    />
+                  ) : (
+                    <ScientVoiceComposerControl
+                      activeProviderInstanceId={selectedModelSelection.instanceId}
+                      projectId={activeProjectId}
+                      shortcut={{
+                        keybindings,
+                        terminalOpen,
+                        modelPickerOpen: isComposerModelPickerOpen,
+                        ...(backgroundThread ? { targetRef: composerFormRef } : {}),
+                      }}
+                      className={voiceBusy ? "flex-1" : ""}
+                      environmentId={environmentId}
+                      onBusyChange={onVoiceBusyChange}
+                      // ordinary-draft dictation is committed to its origin.
+                      draftOrigin={voiceDraftAccepted ? voiceDraftOrigin : null}
+                      localFieldKey={voiceAnswerFieldKey}
+                      onTranscript={insertVoiceTranscript}
+                      {...(pendingUserInputs.length === 0
+                        ? {
+                            onRequestSubmit: () => {
+                              if (composerMountedRef.current) submitComposer();
+                            },
+                          }
+                        : {})}
+                      disabled={dictationDisabled}
+                    />
+                  )}
                   {showLiveVoice && !voiceBusy ? (
                     <ScientLiveVoiceButton
                       call={liveVoiceCall}

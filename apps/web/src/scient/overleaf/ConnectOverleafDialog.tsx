@@ -286,6 +286,7 @@ export function ConnectOverleafDialog(props: {
               openReview: props.onSeeChanges ? () => props.onSeeChanges?.(connection) : undefined,
             },
             result,
+            messages,
           );
           onClose();
           return;

@@ -1,8 +1,18 @@
 import type { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
 import { msg, type Msg, T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, LanguagesIcon, PlusIcon } from "lucide-react";
-import { type ComponentType, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { ArrowLeftIcon, CheckIcon, LanguagesIcon, PlusIcon } from "lucide-react";
+import {
+  type ComponentType,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 
+import type { DriverOption } from "../../components/settings/providerDriverMeta";
+import type { MessageResolver } from "../../i18n/messages";
 import { LanguageSelect } from "../../components/settings/LanguageSelect";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
@@ -17,6 +27,9 @@ import { SidebarInset } from "../../components/ui/sidebar";
 import { ScientSymbol } from "../../components/ScientSymbol";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import type { ProviderInstanceEntry } from "../../providerInstances";
+import { OnboardingSetupContext } from "./useOnboardingSignInQueue";
+import { useOnboardingBrowser } from "./OnboardingBrowser";
+import { OnboardingSignInContext } from "../providerConnection/onboardingSignIn";
 import { ProviderSetupFailureLine } from "../providerConnection/ProviderFailureInfo";
 import { ProviderSettingsLifecycleAction } from "../providerConnection/ProviderSettingsLifecycleAction";
 import { ProviderConnectionDialog } from "../providerConnection/ProviderConnectionDialog";
@@ -91,7 +104,7 @@ export function ScientGettingStartedShell(props: {
                           className={
                             current
                               ? "border-b border-primary/70 pb-1 font-medium text-foreground"
-                              : "border-b border-transparent pb-1 text-muted-foreground/75 transition-colors"
+                              : "border-b border-transparent pb-1 text-muted-foreground/75 transition-colors max-[460px]:sr-only"
                           }
                         >
                           <span className="me-1 tabular-nums">{index + 1}</span>
@@ -149,6 +162,25 @@ function GettingStartedStepHeading(props: {
   );
 }
 
+export function gettingStartedProviderCopy(definition: DriverOption, messages: MessageResolver) {
+  if (definition.value === "scient") {
+    return {
+      label: "Scient Agent",
+      detail: "ScientFactory · " + messages(msg("ChatGPT, Claude & more")),
+    };
+  }
+  return {
+    label: definition.label,
+    detail:
+      [
+        definition.vendorLabel,
+        definition.accountLabel === undefined ? undefined : messages(definition.accountLabel),
+      ]
+        .filter((part) => part !== undefined)
+        .join(" · ") || null,
+  };
+}
+
 export interface GettingStartedProviderChoice {
   readonly driverKind: ProviderDriverKind;
   readonly icon: ComponentType<{ className?: string }>;
@@ -165,17 +197,59 @@ export function GettingStartedAgentStep(props: {
   readonly choices: ReadonlyArray<GettingStartedProviderChoice>;
   readonly environmentId: EnvironmentId;
   readonly selectedEntry: ProviderInstanceEntry | null;
+  readonly onReturnToList?: () => void;
   readonly onSelect: (choice: GettingStartedProviderChoice) => void;
   readonly onContinue: () => void;
   readonly canContinue: boolean;
 }) {
-  const gt = useGT();
-  const providerListId = useId();
-  const [managedEntryId, setManagedEntryId] = useState<string | null>(null);
-  const managedEntry = props.choices.find(
-    (choice) => choice.entry?.instanceId === managedEntryId,
-  )?.entry;
+  return <ScopedAgentStep key={props.environmentId} {...props} />;
+}
 
+function ScopedAgentStep(props: Parameters<typeof GettingStartedAgentStep>[0]) {
+  const providerListId = useId();
+  // Installs may finish in either order. Keep one dialog mounted until its own
+  // provider finishes or the user dismisses it, then show the next pending setup.
+  const [queue, setQueue] = useState<readonly string[]>([]);
+  const managedEntry = queue
+    .map((id) => props.choices.find((choice) => choice.entry?.instanceId === id)?.entry)
+    .find((entry) => entry != null);
+  const dismiss = (id: string) => setQueue((ids) => ids.filter((item) => item !== id));
+  const browser = useOnboardingBrowser(
+    props.environmentId,
+    props.choices,
+    props.selectedEntry?.instanceId ?? managedEntry?.instanceId,
+    (instanceId) => {
+      dismiss(instanceId);
+      if (props.selectedEntry?.instanceId === instanceId) props.onReturnToList?.();
+    },
+  );
+  return (
+    <OnboardingSetupContext.Provider value={browser.queue}>
+      <OnboardingSignInContext.Provider value={browser.context}>
+        <AgentChoices
+          {...props}
+          managedEntry={managedEntry ?? undefined}
+          providerListId={providerListId}
+          onManage={(id) => setQueue((ids) => (ids.includes(id) ? ids : [...ids, id]))}
+          onDismiss={dismiss}
+          control={browser.control}
+        />
+      </OnboardingSignInContext.Provider>
+    </OnboardingSetupContext.Provider>
+  );
+}
+
+function AgentChoices(
+  props: Parameters<typeof GettingStartedAgentStep>[0] & {
+    managedEntry: ProviderInstanceEntry | undefined;
+    providerListId: string;
+    onManage: (id: string) => void;
+    onDismiss: (id: string) => void;
+    control: ReactNode;
+  },
+) {
+  const { managedEntry, providerListId } = props;
+  const gt = useGT();
   if (props.selectedEntry) {
     return (
       <div>
@@ -192,6 +266,7 @@ export function GettingStartedAgentStep(props: {
             environmentId={props.environmentId}
           />
         </div>
+        {props.control}
         {props.canContinue ? (
           <div className="mt-7 flex justify-end">
             <Button onClick={props.onContinue} size="sm" type="button">
@@ -214,12 +289,12 @@ export function GettingStartedAgentStep(props: {
         role="region"
         aria-label={gt`AI providers`}
         tabIndex={0}
-        className="mt-3 max-h-[14rem] overflow-y-auto overscroll-y-contain divide-y divide-border/70 border-t border-border/70"
+        className="@container mt-3 max-h-[16.875rem] sm:max-h-[16rem] overflow-y-auto overscroll-y-contain divide-y divide-border/70 border-t border-border/70 pb-4 [mask-image:linear-gradient(to_top,transparent,black_1rem)]"
       >
         {props.choices.map((choice) => (
           <div
             key={choice.driverKind}
-            className="flex min-h-16 w-full items-center gap-3 px-1 py-3"
+            className="grid min-h-16 w-full grid-cols-[2rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1 px-1 py-2.5 @min-[25rem]:grid-cols-[2rem_minmax(0,1fr)_auto] @min-[25rem]:gap-x-3 @min-[25rem]:py-3"
           >
             <GettingStartedProviderIdentity
               choice={choice}
@@ -233,38 +308,53 @@ export function GettingStartedAgentStep(props: {
                 ) : null
               }
             />
-            {choice.entry && choice.actionable ? (
-              <ProviderSettingsLifecycleAction
-                environmentId={props.environmentId}
-                provider={choice.entry.snapshot}
-                displayName={choice.label}
-                onManage={() => setManagedEntryId(choice.entry?.instanceId ?? null)}
-              />
-            ) : (
-              <Button
-                disabled={!choice.actionable}
-                onClick={() => props.onSelect(choice)}
-                size="compact"
-                type="button"
-                variant="ghost-muted"
-              >
-                <T context="verb, manage the provider">Manage</T>
-              </Button>
-            )}
+            <div className="col-start-2 flex min-w-0 items-center justify-end gap-2 @min-[25rem]:col-start-3">
+              {choice.ready ? (
+                <span
+                  role="status"
+                  className="flex items-center gap-1 text-xs font-medium text-primary dark:text-blue-400"
+                >
+                  <CheckIcon aria-hidden className="size-3.5" />
+                  <T>Connected</T>
+                </span>
+              ) : null}
+              {choice.entry && choice.actionable ? (
+                <ProviderSettingsLifecycleAction
+                  environmentId={props.environmentId}
+                  provider={choice.entry.snapshot}
+                  displayName={choice.label}
+                  onManage={() => {
+                    if (choice.entry) props.onManage(choice.entry.instanceId);
+                  }}
+                />
+              ) : (
+                <Button
+                  disabled={!choice.actionable}
+                  onClick={() => props.onSelect(choice)}
+                  size="compact"
+                  type="button"
+                  variant="ghost-muted"
+                >
+                  <T context="verb, manage the provider">Manage</T>
+                </Button>
+              )}
+            </div>
           </div>
         ))}
       </div>
       {managedEntry ? (
         <ProviderConnectionDialog
+          key={managedEntry.instanceId}
           displayName={managedEntry.displayName}
           environmentId={props.environmentId}
           provider={managedEntry.snapshot}
           open
           onOpenChange={(open) => {
-            if (!open) setManagedEntryId(null);
+            if (!open) props.onDismiss(managedEntry.instanceId);
           }}
         />
       ) : null}
+      {props.control}
       {props.canContinue ? (
         <div className="mt-1 flex justify-end">
           <Button onClick={props.onContinue} size="sm" type="button">
@@ -281,15 +371,29 @@ function GettingStartedProviderIdentity(props: {
   readonly failure?: ReactNode;
 }) {
   const Icon = props.choice.icon;
+  const gt = useGT();
+  const waiting = useContext(OnboardingSetupContext)?.current.find(
+    (item) => item.instanceId === props.choice.entry?.instanceId,
+  );
+  const detail = waiting
+    ? waiting.method
+      ? gt`Waiting to sign in`
+      : gt`Waiting for setup`
+    : props.choice.detail;
   return (
     <>
       <span className="flex size-8 shrink-0 items-center justify-center">
         <Icon className="size-6" />
       </span>
-      <span className="min-w-0 flex-1">
+      <span className="min-w-0 [overflow-wrap:anywhere]">
         <span className="block text-sm font-medium text-foreground">{props.choice.label}</span>
-        {props.choice.detail ? (
-          <span className="mt-0.5 block text-xs text-muted-foreground">{props.choice.detail}</span>
+        {detail ? (
+          <span
+            className="mt-0.5 block text-xs text-muted-foreground"
+            role={waiting ? "status" : undefined}
+          >
+            {detail}
+          </span>
         ) : null}
         {props.failure}
       </span>
@@ -304,6 +408,9 @@ const WORK_KIND_LABELS: ReadonlyArray<{
   { value: "scientific", label: msg("Research & science") },
   { value: "code", label: msg("Coding & development") },
   { value: "academic", label: msg("Academic work") },
+  { value: "general", label: msg("General work") },
+  { value: "clinical", label: msg("Clinical medicine") },
+  { value: "legal", label: msg("Legal work") },
 ];
 
 const capitalizeInitialLowercase = (value: string) =>
@@ -313,10 +420,10 @@ export function GettingStartedPreferencesStep(props: {
   readonly workKinds: ReadonlyArray<ScientWorkKind>;
   readonly otherSelected: boolean;
   readonly otherWork: string;
-  readonly field: ScientField | undefined;
-  readonly role: ScientRole | undefined;
-  readonly onFieldChange: (field: ScientField) => void;
-  readonly onRoleChange: (role: ScientRole) => void;
+  readonly fields: ReadonlyArray<ScientField>;
+  readonly roles: ReadonlyArray<ScientRole>;
+  readonly onFieldsChange: (fields: ReadonlyArray<ScientField>) => void;
+  readonly onRolesChange: (roles: ReadonlyArray<ScientRole>) => void;
   readonly onToggleWorkKind: (kind: ScientWorkKind) => void;
   readonly onOtherSelectedChange: (selected: boolean) => void;
   readonly onOtherWorkChange: (value: string) => void;
@@ -340,7 +447,23 @@ export function GettingStartedPreferencesStep(props: {
         description={gt`Choose any that fit. You can change this later.`}
         title={gt`How will you use Scient?`}
       />
-      <fieldset className="mt-5 max-w-md">
+      <div className="mx-auto mt-5 grid w-full gap-x-6 gap-y-3 sm:grid-cols-2">
+        <GettingStartedChoice
+          label={gt`Your field`}
+          labels={SCIENT_FIELD_LABELS}
+          onChange={props.onFieldsChange}
+          value={props.fields}
+          values={SCIENT_FIELD_VALUES}
+        />
+        <GettingStartedChoice
+          label={gt`Your role`}
+          labels={SCIENT_ROLE_LABELS}
+          onChange={props.onRolesChange}
+          value={props.roles}
+          values={SCIENT_ROLE_VALUES}
+        />
+      </div>
+      <fieldset className="mt-4 grid min-w-0 gap-x-6 sm:grid-cols-2">
         <legend className="sr-only">
           <T>Kinds of work</T>
         </legend>
@@ -355,17 +478,19 @@ export function GettingStartedPreferencesStep(props: {
                 checked={selected}
                 onCheckedChange={() => props.onToggleWorkKind(option.value)}
               />
-              <span>{messages(option.label)}</span>
+              <span className={selected ? "text-primary dark:text-blue-400" : undefined}>
+                {messages(option.label)}
+              </span>
             </label>
           );
         })}
-        <div className="flex min-h-11 items-center gap-2.5 py-2 text-sm text-foreground">
+        <div className="flex min-h-11 min-w-0 items-center gap-2.5 py-2 text-sm text-foreground sm:col-span-2">
           <label className="flex shrink-0 cursor-pointer items-center gap-2.5">
             <Checkbox
               checked={props.otherSelected}
               onCheckedChange={(checked) => props.onOtherSelectedChange(checked === true)}
             />
-            <span>
+            <span className={props.otherSelected ? "text-primary dark:text-blue-400" : undefined}>
               <T context="another kind of work">Other</T>
             </span>
           </label>
@@ -391,22 +516,6 @@ export function GettingStartedPreferencesStep(props: {
           ) : null}
         </div>
       </fieldset>
-      <div className="mt-5 grid max-w-md gap-3 sm:grid-cols-2">
-        <GettingStartedChoice
-          label={gt`Your field`}
-          labels={SCIENT_FIELD_LABELS}
-          onChange={props.onFieldChange}
-          value={props.field}
-          values={SCIENT_FIELD_VALUES}
-        />
-        <GettingStartedChoice
-          label={gt`Your role`}
-          labels={SCIENT_ROLE_LABELS}
-          onChange={props.onRoleChange}
-          value={props.role}
-          values={SCIENT_ROLE_VALUES}
-        />
-      </div>
       <div className="mt-7 flex justify-end">
         <Button onClick={props.onContinue} size="sm" type="button">
           <T>Continue</T>
@@ -420,8 +529,8 @@ function GettingStartedChoice<Value extends string>(props: {
   readonly label: string;
   readonly values: ReadonlyArray<Value>;
   readonly labels: Readonly<Record<Value, string>>;
-  readonly value: Value | undefined;
-  readonly onChange: (value: Value) => void;
+  readonly value: ReadonlyArray<Value>;
+  readonly onChange: (value: ReadonlyArray<Value>) => void;
 }) {
   const messages = useMessages();
   const labelId = useId();
@@ -430,30 +539,43 @@ function GettingStartedChoice<Value extends string>(props: {
       <span className="text-sm text-foreground" id={labelId}>
         {props.label}
       </span>
-      <Select
-        onValueChange={(next) => {
-          const match = props.values.find((candidate) => candidate === next);
-          if (match !== undefined) props.onChange(match);
-        }}
-        value={props.value ?? null}
-      >
+      <Select<Value, true> multiple onValueChange={props.onChange} value={props.value}>
         <SelectTrigger aria-labelledby={labelId} size="sm">
           <SelectValue>
-            {props.value === undefined ? (
+            {props.value.length === 0 ? (
               <span className="text-muted-foreground">
                 <T context="pick an option">Choose</T>
               </span>
             ) : (
-              messages(props.labels[props.value])
+              <span className="flex min-w-0 items-center gap-1.5 text-primary dark:text-blue-400">
+                <span className="truncate">{messages(props.labels[props.value[0]!])}</span>
+                {props.value.length > 1 ? (
+                  <span dir="ltr" className="shrink-0 tabular-nums">
+                    +{props.value.length - 1}
+                  </span>
+                ) : null}
+              </span>
             )}
           </SelectValue>
         </SelectTrigger>
         <SelectPopup alignItemWithTrigger={false}>
-          {props.values.map((value) => (
-            <SelectItem key={value} value={value}>
-              {messages(props.labels[value])}
-            </SelectItem>
-          ))}
+          {props.values.map((value) => {
+            const checked = props.value.includes(value);
+            return (
+              <SelectItem key={value} value={value}>
+                <span
+                  className={
+                    checked
+                      ? "flex items-center justify-between gap-2 text-primary dark:text-blue-400"
+                      : undefined
+                  }
+                >
+                  {messages(props.labels[value])}
+                  {checked ? <CheckIcon aria-hidden className="size-4 text-current" /> : null}
+                </span>
+              </SelectItem>
+            );
+          })}
         </SelectPopup>
       </Select>
     </div>

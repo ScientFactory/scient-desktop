@@ -7,7 +7,7 @@ import type {
 } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { dayLabel } from "./dayLabel";
 
@@ -108,14 +108,14 @@ const quoted = (title: string | null, resolve: MessageResolver) =>
 
 const capitalized = (text: string) => `${text.charAt(0).toLocaleUpperCase()}${text.slice(1)}`;
 
-export function mergedTitleLabel(keptTitle: string | null, resolve: MessageResolver = m): string {
+export function mergedTitleLabel(keptTitle: string | null, resolve: MessageResolver): string {
   return resolve(msg`Merged into ${{ title: quoted(keptTitle, resolve) }}`);
 }
 
 /** The toast's second sentence; null when the two had no different values. */
 export function keptDifferentLabel(
   fields: ReadonlyArray<string>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   return fields.length === 0
     ? null
@@ -141,7 +141,7 @@ export function mergedRowLabel(
     readonly kept: { readonly title: string | null } | null;
     readonly differences: ReadonlyArray<Pick<MergeDifference, "field">>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const { mergedTitle, kept } = merge;
   const merged = quoted(mergedTitle, resolve);
@@ -169,7 +169,7 @@ export function mergedRowLabel(
  */
 export function namedDifferencesLabel(
   differences: ReadonlyArray<MergeDifference>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   const fields = differences.filter((difference) => !hasMergeValues(difference));
   if (fields.length === 0) return null;
@@ -181,10 +181,7 @@ export function namedDifferencesLabel(
 }
 
 /** One field the two differed in, with both values: "Volume: none (kept), 12 (merged away)". */
-export function mergeDifferenceLabel(
-  difference: MergeValues,
-  resolve: MessageResolver = m,
-): string {
+export function mergeDifferenceLabel(difference: MergeValues, resolve: MessageResolver): string {
   const word = fieldWords([difference.field], resolve);
   const value = (text: string | null) => text ?? resolve(DUPLICATE_LABELS.none);
   return resolve(
@@ -198,7 +195,7 @@ const SUMMARY_FIELDS: ReadonlyArray<DuplicateField> = ["authors", "year", "journ
 export function sideSummary(
   source: ScientSourcesDuplicateSource,
   options: { readonly projects: boolean },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return [...SUMMARY_FIELDS, ...(options.projects ? (["projects"] as const) : [])]
     .map((field) => fieldValue(source, field, resolve))
@@ -218,7 +215,7 @@ export function sectionCountLabel(label: string, count: number): string {
 export function shownOfTotalLabel(
   shown: number,
   total: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   return total > shown
     ? resolve(
@@ -273,7 +270,7 @@ export function pairReasonLabel(
     readonly kind: string;
     readonly reason?: ScientSourcesDuplicateReason;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   const match = MATCH_WORDS[pair.kind];
   return match && pair.reason
@@ -281,10 +278,7 @@ export function pairReasonLabel(
     : null;
 }
 
-function otherProjectsLabel(
-  names: ReadonlyArray<string>,
-  resolve: MessageResolver = m,
-): string | null {
+function otherProjectsLabel(names: ReadonlyArray<string>, resolve: MessageResolver): string | null {
   return names.length === 0
     ? null
     : resolve(msg`Also in ${{ projects: joinWords(names, resolve) }}`);
@@ -294,8 +288,11 @@ function otherProjectsLabel(
 export function differingFields(
   left: ScientSourcesDuplicateSource,
   right: ScientSourcesDuplicateSource,
+  resolve: MessageResolver,
 ): ReadonlyArray<DuplicateField> {
-  return DUPLICATE_FIELDS.filter((field) => fieldValue(left, field) !== fieldValue(right, field));
+  return DUPLICATE_FIELDS.filter(
+    (field) => fieldValue(left, field, resolve) !== fieldValue(right, field, resolve),
+  );
 }
 
 export const DUPLICATE_FIELDS = [
@@ -321,7 +318,7 @@ const DIFFERS_WORDS: Record<DuplicateField, string | Msg> = {
 
 export function differsLabel(
   fields: ReadonlyArray<DuplicateField>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return fields.length === 0
     ? resolve(msg("Same details."))
@@ -342,7 +339,7 @@ const authorName = (creator: ScientSourcesDuplicateSource["creators"][number]) =
 export function fieldValue(
   source: ScientSourcesDuplicateSource,
   field: DuplicateField,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   switch (field) {
     case "title":
@@ -376,7 +373,7 @@ export function fieldValue(
 /** What an Undo answer means, or null when it undid the merge. */
 export function undoProblem(
   result: ScientSourcesOrganizeResult,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   switch (result.outcome) {
     case "undone":
@@ -397,7 +394,7 @@ export function undoProblem(
 /** The sentence after Undo, when edits made after the merge were kept. */
 export function unrevertedLabel(
   fields: ReadonlyArray<string> | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   return fields && fields.length > 0
     ? resolve(
@@ -409,7 +406,7 @@ export function unrevertedLabel(
 /** Why a merge in the full list has no Undo; null when Undo can run. */
 export function mergeStateLabel(
   undo: ScientSourcesMergeUndoState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   switch (undo) {
     case "available":
@@ -426,7 +423,7 @@ export function mergeStateLabel(
 }
 
 /** Merge files hold the Undo decisions, so one Scient cannot read is said plainly. */
-export function damagedReceiptsLabel(count: number, resolve: MessageResolver = m): string | null {
+export function damagedReceiptsLabel(count: number, resolve: MessageResolver): string | null {
   if (count === 0) return null;
   return count === 1
     ? resolve(

@@ -160,6 +160,8 @@ over 200,000 tokens. Each Claude provider's settings can override it:
 A scheduled task that continues the same thread compacts it right after its run when its next
 run comes after the cache expires. **Never** turns this off.
 
+**Background compaction** in **Settings → Labs** lets Scient prepare a summary on a copy of the conversation. Each summary [counts toward Claude usage](https://code.claude.com/docs/en/settings-reference#precomputecompactionenabled), even if you never use it. Set `"precomputeCompactionEnabled": false` in Claude's settings to skip background summaries while keeping automatic and manual compaction.
+
 ## Usage limits
 
 If Claude reaches a subscription usage limit mid-turn, the conversation shows the limit and the
@@ -185,8 +187,11 @@ custom endpoint names the server it went to under the error.
 
 ## Steering
 
-A steer waits until Claude finishes the tool calls it is running, then Claude reads it
-in the same turn. The message shows as unread until then. If Claude drops it before
+Claude reads a steer in the same turn once its running tool calls finish. If a shell
+command or subagent has been running for three seconds and Claude still hasn't read the
+steer, Scient asks Claude to move that work to the background, so Claude can read your
+message while the work continues. Other tool calls may need to finish first. The message
+shows as unread until Claude reads it. If Claude drops it before
 reading it, the message is sent as the next turn, after any messages queued before it.
 If Claude exits or the server restarts first, the message waits in the queue in that
 same place until you resume it. If you press Stop, Scient shows a notice with the text

@@ -4,9 +4,7 @@ import type {
   ProjectDirectoryView,
   ProjectListDirectoryResult,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
-
-import { m } from "~/i18n/messages";
+import { getMessages, msg } from "gt-react";
 
 type BranchStatus = "idle" | "loading" | "loaded" | "failed";
 
@@ -18,6 +16,7 @@ interface BranchState {
 }
 
 export interface LazyWorkspaceTreeSnapshot {
+  readonly inbox?: ProjectListDirectoryResult["inbox"];
   readonly entries: ReadonlyMap<string, ProjectDirectoryEntry>;
   readonly failures: ReadonlyArray<{ readonly relativeDirectory: string; readonly error: string }>;
   readonly loadingDirectories: ReadonlySet<string>;
@@ -50,10 +49,10 @@ function parentDirectory(relativePath: string): string {
   return separator < 0 ? "" : relativePath.slice(0, separator);
 }
 
-function errorMessage(error: unknown): string {
+async function errorMessage(error: unknown): Promise<string> {
   return error instanceof Error
     ? error.message
-    : m(msg("Workspace directory could not be loaded."));
+    : (await getMessages())(msg("Workspace directory could not be loaded."));
 }
 
 /**
@@ -63,6 +62,7 @@ function errorMessage(error: unknown): string {
 export class LazyWorkspaceTreeController {
   readonly #model: FileTree;
   readonly #loadDirectory: LazyWorkspaceTreeControllerOptions["loadDirectory"];
+  #inbox: ProjectListDirectoryResult["inbox"];
   readonly #onSnapshot: LazyWorkspaceTreeControllerOptions["onSnapshot"];
   readonly #branches = new Map<string, BranchState>();
   readonly #entries = new Map<string, ProjectDirectoryEntry>();
@@ -159,6 +159,7 @@ export class LazyWorkspaceTreeController {
     if (this.#destroyed || from === to) return;
     const renamePath = (path: string) =>
       path === from || path.startsWith(`${from}/`) ? to + path.slice(from.length) : path;
+    if (this.#inbox?.path) this.#inbox = { ...this.#inbox, path: renamePath(this.#inbox.path) };
     const moved = this.#entries.get(from);
     for (const [path, entry] of Array.from(this.#entries)) {
       const next = renamePath(path);
@@ -321,15 +322,17 @@ export class LazyWorkspaceTreeController {
         if (!result.complete) {
           throw new Error("The server returned an incomplete directory listing. Refresh to retry.");
         }
-        this.#apply(relativeDirectory, result.entries);
+        this.#apply(relativeDirectory, result);
         return true;
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
+        if (!this.#isCurrent(relativeDirectory, generation, requestVersion)) return false;
+        const message = await errorMessage(error);
         if (!this.#isCurrent(relativeDirectory, generation, requestVersion)) return false;
         this.#branches.set(relativeDirectory, {
           status: "failed",
           children: this.#branches.get(relativeDirectory)?.children ?? EMPTY_CHILDREN,
-          error: errorMessage(error),
+          error: message,
           hasLoadedOnce: this.#branches.get(relativeDirectory)?.hasLoadedOnce ?? false,
         });
         this.#emit();
@@ -392,9 +395,9 @@ export class LazyWorkspaceTreeController {
     );
   }
 
-  #apply(relativeDirectory: string, nextEntries: readonly ProjectDirectoryEntry[]): void {
+  #apply(relativeDirectory: string, listing: ProjectListDirectoryResult): void {
     const byPath = new Map<string, ProjectDirectoryEntry>();
-    for (const entry of nextEntries) {
+    for (const entry of listing.entries) {
       if (parentDirectory(entry.relativePath) !== relativeDirectory) {
         throw new Error(
           `Directory response contained an out-of-branch path: ${entry.relativePath}`,
@@ -406,6 +409,10 @@ export class LazyWorkspaceTreeController {
       byPath.set(entry.relativePath, entry);
     }
 
+    const previousInbox = this.#inbox;
+    if (relativeDirectory === "") this.#inbox = listing.inbox;
+    let badgeChanged =
+      previousInbox?.path !== this.#inbox?.path || previousInbox?.count !== this.#inbox?.count;
     const previousChildren = this.#branches.get(relativeDirectory)?.children ?? EMPTY_CHILDREN;
     const previousPathCount = this.#entries.size;
     const operations: FileTreeBatchOperation[] = [];
@@ -424,6 +431,7 @@ export class LazyWorkspaceTreeController {
       if (!previousEntry || previousEntry.kind !== entry.kind) {
         operations.push({ type: "add", path: treePath(entry) });
       }
+      if (previousEntry?.inboxCount !== entry.inboxCount) badgeChanged = true;
       this.#entries.set(entry.relativePath, entry);
       if (entry.kind === "directory" && !this.#branches.has(entry.relativePath)) {
         this.#unloadedDirectories.add(entry.relativePath);
@@ -445,6 +453,8 @@ export class LazyWorkspaceTreeController {
       if (batchWork > REBUILD_COST_IN_FOLDER_OPERATIONS * rebuildWork) this.#rebuild(operations);
       else this.#model.batch(operations);
     }
+    // Pierre reads badges from the published entries. A count change alone has no path operation.
+    if (badgeChanged) this.#model.setComposition(this.#model.getComposition());
     this.#loadExpandedBranches();
   }
 
@@ -560,8 +570,15 @@ export class LazyWorkspaceTreeController {
         (entry): entry is [string, BranchState & { error: string }] => entry[1].error !== null,
       )
       .map(([relativeDirectory, branch]) => ({ relativeDirectory, error: branch.error }));
+    const entries = new Map(this.#entries);
+    if (this.#inbox?.path) {
+      const folder = entries.get(this.#inbox.path);
+      if (folder?.kind === "directory")
+        entries.set(folder.relativePath, { ...folder, inboxCount: this.#inbox.count });
+    }
     this.#onSnapshot({
-      entries: new Map(this.#entries),
+      entries,
+      inbox: this.#inbox,
       failures,
       loadingDirectories: new Set(
         [...this.#branches.entries()]

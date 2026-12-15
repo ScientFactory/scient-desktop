@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { getMessages, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   CloudConversation,
@@ -49,7 +49,7 @@ import { SnapshotConversationView } from "./SnapshotConversationView";
 import { shareLinkOrigin, type CloudApi } from "./cloudApi";
 import { InfoTip } from "./InfoTip";
 import { useCloudAccount } from "./useCloudAccount";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 const decodeDocument = Schema.decodeUnknownSync(Schema.fromJsonString(CloudConversation));
 
@@ -145,7 +145,7 @@ const decodeShareRecord = Schema.decodeUnknownSync(ShareRecord);
 
 type ExpiryValue = ExpiryChoice | "current";
 
-function expiryLabel(expiresAt: string | null, resolve: MessageResolver = m): string {
+function expiryLabel(expiresAt: string | null, resolve: MessageResolver): string {
   return expiresAt === null
     ? resolve(msg("Never expires"))
     : resolve(
@@ -269,15 +269,13 @@ function ShareLinkDialog({
           });
         }
       },
-      (error: unknown) => {
+      async (error: unknown) => {
+        const message = messageOf(
+          error,
+          (await getMessages())(msg("The copy couldn't be prepared.")),
+        );
         if (!cancelled) {
-          setBuilt({
-            key,
-            state: {
-              status: "failed",
-              message: messageOf(error, m(msg("The copy couldn't be prepared."))),
-            },
-          });
+          setBuilt({ key, state: { status: "failed", message } });
         }
       },
     );
@@ -333,7 +331,7 @@ function ShareLinkDialog({
     } catch (error) {
       setPublish({
         status: "failed",
-        message: messageOf(error, m(msg("The link couldn't be changed."))),
+        message: messageOf(error, messages(msg("The link couldn't be changed."))),
       });
     }
   };
@@ -394,7 +392,7 @@ function ShareLinkDialog({
     } catch (error) {
       setPublish({
         status: "failed",
-        message: messageOf(error, m(msg("The link couldn't be published."))),
+        message: messageOf(error, messages(msg("The link couldn't be published."))),
       });
     }
   };
@@ -411,7 +409,7 @@ function ShareLinkDialog({
       setConfirmingStop(false);
       setPublish({
         status: "failed",
-        message: messageOf(error, m(msg("Sharing couldn't be stopped."))),
+        message: messageOf(error, messages(msg("Sharing couldn't be stopped."))),
       });
     }
   };

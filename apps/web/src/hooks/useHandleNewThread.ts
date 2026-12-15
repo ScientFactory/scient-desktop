@@ -63,12 +63,19 @@ import { useThreadRouteTarget } from "./useThreadRouteTarget";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import { msg, plural, part } from "gt-react";
-import { m } from "../i18n/messages";
+import { getMessages, msg, plural, part } from "gt-react";
 import { toastManager } from "../components/ui/toast";
 // SCIENT-FORK:START
 import { readCarriedModelSelection } from "../scient/newThread/carriedModelSelection";
 import { forgetSectionForNewThread } from "../scient/sections/pendingNewThreadSections";
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — distinguish the Home landing from an explicit new thread in the same project.
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    scientHomeDraft?: string;
+  }
+}
 // SCIENT-FORK:END
 
 export const LAST_USED_PROJECT_STORAGE_KEY = "t3code:last-used-project:v1";
@@ -122,12 +129,15 @@ export function createNewThreadHandler(router: AnyRouter) {
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
       replace?: boolean;
+      /** Opens another draft and preserves the existing draft. */
+      freshDraft?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
       /** Draft project changes carry typed content and transferable attachments; explicit new-thread actions stay fresh. */
       carryComposerContent?: boolean;
       /** The index route is the only best-effort automatic navigation. */
       navigationKind?: "automatic";
+      showStartCards?: boolean;
       /** A caller may claim ownership before its own asynchronous preparation. */
       navigationIntent?: NewThreadNavigationIntent;
       /** Close the initiating surface once preparation is done, before navigation waits. */
@@ -225,13 +235,15 @@ export function createNewThreadHandler(router: AnyRouter) {
         const remainingCount =
           (remainingDraft?.files.length ?? 0) + (remainingDraft?.images.length ?? 0);
         if (remainingCount > 0) {
-          toastManager.add({
-            type: "warning",
-            title: m(
-              msg`${plural({ count: remainingCount }, { one: part`${{ count: remainingCount }} attachment stayed in the original draft`, other: part`${{ count: remainingCount }} attachments stayed in the original draft` })}`,
-            ),
-            description: m(msg("Return to the original draft or attach the files again.")),
-          });
+          void getMessages().then((m) =>
+            toastManager.add({
+              type: "warning",
+              title: m(
+                msg`${plural({ count: remainingCount }, { one: part`${{ count: remainingCount }} attachment stayed in the original draft`, other: part`${{ count: remainingCount }} attachments stayed in the original draft` })}`,
+              ),
+              description: m(msg("Return to the original draft or attach the files again.")),
+            }),
+          );
         }
       }
     };
@@ -368,7 +380,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         ? getDraftThread(currentRouteTarget.threadRef)
         : getDraftSession(currentRouteTarget.draftId)
       : null;
-    if (emptyStoredDraftThread) {
+    if (!options?.freshDraft && emptyStoredDraftThread) {
       // SCIENT-FORK:START — a reused draft sheds any section remembered by
       // "New thread in section"; that path remembers it again afterward.
       forgetSectionForNewThread(emptyStoredDraftThread.threadId);
@@ -449,6 +461,9 @@ export function createNewThreadHandler(router: AnyRouter) {
         await router.navigate({
           to: "/draft/$draftId",
           params: { draftId: emptyStoredDraftThread.draftId },
+          ...(options?.navigationKind === "automatic" && !options.showStartCards
+            ? { state: { scientHomeDraft: emptyStoredDraftThread.draftId } }
+            : {}),
           replace: options?.replace ?? false,
         });
         return opened;
@@ -456,6 +471,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     }
 
     if (
+      !options?.freshDraft &&
       latestActiveDraftThread &&
       currentRouteTarget?.kind === "draft" &&
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
@@ -495,6 +511,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       const initialEnvMode = options?.envMode ?? defaultEnvMode?.envMode ?? "local";
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
         threadId,
+        ...(options?.freshDraft ? { preservePreviousDraft: true } : {}),
         createdAt,
         branch: options?.branch ?? null,
         worktreePath: options?.worktreePath ?? null,
@@ -521,6 +538,9 @@ export function createNewThreadHandler(router: AnyRouter) {
       await router.navigate({
         to: "/draft/$draftId",
         params: { draftId },
+        ...(options?.navigationKind === "automatic" && !options.showStartCards
+          ? { state: { scientHomeDraft: draftId } }
+          : {}),
         replace: options?.replace ?? false,
       });
       return { draftId, threadId };

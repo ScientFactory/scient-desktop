@@ -18,6 +18,10 @@ import {
   startProviderSignIn,
 } from "./providerSignInFlow";
 
+import { isProviderSignInStartingHere } from "./providerSignInStarting";
+import { bindOnboardingSignIn } from "./onboardingSignIn";
+import { finishDesktopReturn, watchDesktopReturn } from "./providerSignInRequests";
+
 const environmentId = EnvironmentId.make("environment-1");
 const instanceId = ProviderInstanceId.make("antigravity");
 const key = { environmentId, instanceId };
@@ -206,6 +210,181 @@ afterEach(() => {
 });
 
 describe("provider sign-in page opening", () => {
+  it("confirms the desktop return without taking focus from another onboarding login", () => {
+    const completeProviderReturn = vi.fn().mockResolvedValue(undefined);
+    const revealWindow = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("window", {
+      sessionStorage: storage,
+      desktopBridge: { completeProviderReturn, revealWindow },
+    });
+    const hasOtherLogin = vi.fn(() => true);
+    using _binding = {
+      [Symbol.dispose]: bindOnboardingSignIn("account-login", {
+        chromeProfile: null,
+        installed: vi.fn(),
+        requested: vi.fn(),
+        hasOtherLogin,
+      }),
+    };
+    watchDesktopReturn(key, "account-login", "destination");
+    finishDesktopReturn(key, "account-login", true);
+    expect(hasOtherLogin).toHaveBeenCalledWith(instanceId);
+    expect(completeProviderReturn).toHaveBeenCalledExactlyOnceWith("destination", true);
+    expect(revealWindow).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])(
+    "hands off an account start before releasing the starting state, accepted = %s",
+    async (accepted) => {
+      const op = operation({ status: "starting" });
+      const onStartResult = vi.fn((_result: ProviderConnectionOperation | null | undefined) =>
+        isProviderSignInStartingHere(key),
+      );
+      const error = { _tag: "ProviderConnectionError" };
+      const result = startProviderSignIn({
+        key,
+        providerName: "Scient Agent",
+        previousOperationId: null,
+        onStartResult,
+        start: async () => {
+          if (!accepted) throw error;
+          return { accountOperation: op };
+        },
+        operationOf: (response) => response.accountOperation,
+      });
+      if (accepted) await expect(result).resolves.toEqual({ accountOperation: op });
+      else await expect(result).rejects.toBe(error);
+      expect(onStartResult).toHaveBeenCalledExactlyOnceWith(accepted ? op : undefined);
+      expect(onStartResult).toHaveReturnedWith(true);
+      expect(isProviderSignInStartingHere(key)).toBe(false);
+    },
+  );
+  it("retries from the toast with the newly selected profile", async () => {
+    let id = "";
+    open.mockRejectedValueOnce(new Error("Missing profile"));
+    await startProviderSignIn({
+      key,
+      providerName: "Scient",
+      chromeProfile: "Profile 1",
+      previousOperationId: null,
+      start: async (requestId) => {
+        id = requestId;
+        return serve(operation({ signInRequestId: id }));
+      },
+      operationOf: (value) => value,
+    });
+    using _binding = {
+      [Symbol.dispose]: bindOnboardingSignIn(id, {
+        chromeProfile: "Profile 2",
+        requested: vi.fn(),
+        installed: vi.fn(),
+      }),
+    };
+    toast.add.mock.calls[0]![0].actionProps.onClick();
+    expect(open.mock.calls).toEqual([
+      [url, "Profile 1"],
+      [url, "Profile 2"],
+    ]);
+  });
+  it.each([true, false])(
+    "keeps concurrent browser outcomes separate, first finishes first = %s",
+    (first) => {
+      const completeProviderReturn = vi.fn().mockResolvedValue(undefined);
+      const revealWindow = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal("window", {
+        sessionStorage: storage,
+        desktopBridge: { completeProviderReturn, revealWindow },
+      });
+      const other = { ...key, instanceId: ProviderInstanceId.make("scient-second") };
+      watchDesktopReturn(key, "a", "first");
+      watchDesktopReturn(other, "b", "second");
+      finishDesktopReturn(other, "a", false);
+      if (first) finishDesktopReturn(key, "a", true);
+      finishDesktopReturn(other, "b", false);
+      if (!first) finishDesktopReturn(key, "a", true);
+      const expected = [
+        ["first", true],
+        ["second", false],
+      ];
+      expect(completeProviderReturn.mock.calls).toEqual(first ? expected : expected.reverse());
+      expect(revealWindow).toHaveBeenCalledTimes(1);
+    },
+  );
+  it("keeps the first return alive when another attempt for the same instance is rejected", async () => {
+    const completeProviderReturn = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("window", { sessionStorage: storage, desktopBridge: { completeProviderReturn } });
+    watchDesktopReturn(key, "original", "first");
+    const error = { _tag: "ProviderConnectionError" };
+    await expect(
+      startProviderSignIn({
+        key,
+        providerName: "Scient",
+        previousOperationId: null,
+        start: async (id) => {
+          watchDesktopReturn(key, id, "second");
+          throw error;
+        },
+        operationOf: () => null,
+      }),
+    ).rejects.toBe(error);
+    observeProviderSignInSnapshots(environmentId, [
+      provider(operation({ signInRequestId: "original", status: "connected" })),
+    ]);
+    expect(completeProviderReturn.mock.calls).toEqual([
+      ["second", false],
+      ["first", true],
+    ]);
+  });
+  it.each(["connected", "failed", "cancelled"] as const)(
+    "reports only a matching %s result after the browser opens",
+    async (status) => {
+      const completeProviderReturn = vi.fn().mockResolvedValue(undefined);
+      const revealWindow = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal("window", {
+        sessionStorage: storage,
+        desktopBridge: { completeProviderReturn, revealWindow },
+      });
+      const destination = "http://127.0.0.1:41821/return/" + "e".repeat(32);
+      let id = "";
+      await startProviderSignIn({
+        key,
+        providerName: "Scient",
+        previousOperationId: null,
+        start: async (requestId) => {
+          id = requestId;
+          watchDesktopReturn(key, id, destination);
+          return serve(operation({ signInRequestId: id }));
+        },
+        operationOf: (value) => value,
+      });
+      expect(open).toHaveBeenCalledTimes(1);
+      const feed = (op: ProviderConnectionOperation) => {
+        const p = provider(null);
+        observeProviderSignInSnapshots(environmentId, [
+          { ...p, connection: { ...p.connection!, accountOperation: op } },
+        ]);
+      };
+      feed(operation({ signInRequestId: "another", status: "connected" }));
+      feed(operation({ signInRequestId: id, status: "verifying" }));
+      expect(completeProviderReturn).not.toHaveBeenCalled();
+      feed(operation({ signInRequestId: id, status }));
+      feed(operation({ signInRequestId: id, status: "connected" }));
+      expect(revealWindow).toHaveBeenCalledTimes(status === "connected" ? 1 : 0);
+      expect(completeProviderReturn.mock.calls).toEqual([[destination, status === "connected"]]);
+    },
+  );
+  it("opens the selected Chrome profile once after the server grants the request", async () => {
+    await startProviderSignIn({
+      key,
+      providerName: "Antigravity",
+      previousOperationId: null,
+      chromeProfile: "Profile 2",
+      start: async (id) => serve(operation({ signInRequestId: id })),
+      operationOf: (value) => value,
+    });
+    expect(open.mock.calls).toEqual([[url, "Profile 2"]]);
+    expect(storage.getItem(STORAGE_KEY)).toBeNull();
+  });
   it("opens the page of an operation this client started, once the server grants it", async () => {
     await start(async (id) => operation({ signInRequestId: id }));
     expect(server.claim).toHaveBeenCalledTimes(1);

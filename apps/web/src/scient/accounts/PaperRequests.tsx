@@ -27,9 +27,9 @@ import { useSignIn } from "./useSignIn";
 import { showPublisher } from "./BackgroundBrowser";
 import { useAccountBrowser } from "./useAccountBrowser";
 import { useAccountCommand, useAccounts } from "./useAccounts";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
-function requestLine(request: PaperRequest, resolve: MessageResolver = m) {
+function requestLine(request: PaperRequest, resolve: MessageResolver) {
   const site = request.site?.replace(/^www\./iu, "");
   switch (request.kind) {
     case "university":

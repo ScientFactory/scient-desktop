@@ -27,7 +27,7 @@ import {
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as Secrets from "../../auth/ServerSecretStore.ts";
 import * as Projections from "../../orchestration-v2/ProjectionStore.ts";
-import * as ProjectionReplay from "../../orchestration-v2/testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import * as LegacyImporter from "../../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Snapshot from "../conversationExport/ConversationSnapshotService.ts";
 import { PNG, makePackage, zipBytesPromise } from "../conversationFile/scic.test-fixtures.ts";

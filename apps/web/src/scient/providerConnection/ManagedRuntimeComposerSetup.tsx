@@ -49,7 +49,6 @@ import {
   startReviewedProviderRuntimeAction,
 } from "./providerLifecycleActions";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
-import { m } from "~/i18n/messages";
 
 type Pending = "install" | "repair" | "update" | "external-update" | "cancel";
 
@@ -106,7 +105,7 @@ export function ManagedRuntimeComposerSetup(props: {
     runProviderSetupAction(
       { setPending, setError: setLocalError },
       next,
-      m(ACTION_FAILURES[next](name)),
+      messages(ACTION_FAILURES[next](name)),
       async () => {
         if (next === "cancel") {
           if (active) await props.controller.cancelRuntime(active.operationId);
@@ -358,7 +357,7 @@ export function ManagedRuntimeComposerSetup(props: {
   }
 
   if (updateOffer) {
-    const issue = providerUpdateIssue(props.provider, updateOffer, localError);
+    const issue = providerUpdateIssue(props.provider, updateOffer, localError, messages);
     return (
       <AssistedSetupFrame>
         <AssistedSetupUpdateStatus

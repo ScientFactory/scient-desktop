@@ -16,7 +16,7 @@ layer("059_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 142 }, (_, index) => index + 1).filter((id) => id !== 50),
+        Array.from({ length: 154 }, (_, index) => index + 1).filter((id) => id !== 50),
       );
     }),
   );
@@ -114,6 +114,18 @@ layer("059_OrchestrationV2", (it) => {
         [140, "ScheduledTaskGateScript"],
         [141, "DropUnusedNodeAndTurnItemIndexes"],
         [142, "ScheduledTaskOrigin"],
+        [143, "EffectClaimIndex"],
+        [144, "ActiveShellIndexDelegatedFrom"],
+        [145, "TurnItemFoldPlanningIndexes"],
+        [146, "LimitRecoveryWakeIndex"],
+        [147, "PendingHandoffIndex"],
+        [148, "ThreadWorktreeLookupIndex"],
+        [149, "IssueThreadIndex"],
+        [150, "ScheduledTaskSendMode"],
+        [151, "SubagentResultTransferIndex"],
+        [152, "EffectOutboxPruneIndex"],
+        [153, "WorkflowStepThreadIndex"],
+        [154, "PackedHistory"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -221,6 +233,18 @@ layer("059_OrchestrationV2", (it) => {
         { migration_id: 140, name: "ScheduledTaskGateScript" },
         { migration_id: 141, name: "DropUnusedNodeAndTurnItemIndexes" },
         { migration_id: 142, name: "ScheduledTaskOrigin" },
+        { migration_id: 143, name: "EffectClaimIndex" },
+        { migration_id: 144, name: "ActiveShellIndexDelegatedFrom" },
+        { migration_id: 145, name: "TurnItemFoldPlanningIndexes" },
+        { migration_id: 146, name: "LimitRecoveryWakeIndex" },
+        { migration_id: 147, name: "PendingHandoffIndex" },
+        { migration_id: 148, name: "ThreadWorktreeLookupIndex" },
+        { migration_id: 149, name: "IssueThreadIndex" },
+        { migration_id: 150, name: "ScheduledTaskSendMode" },
+        { migration_id: 151, name: "SubagentResultTransferIndex" },
+        { migration_id: 152, name: "EffectOutboxPruneIndex" },
+        { migration_id: 153, name: "WorkflowStepThreadIndex" },
+        { migration_id: 154, name: "PackedHistory" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

@@ -1,5 +1,5 @@
 import { assert, it } from "vite-plus/test";
-import { formatTransferBudgetResult } from "../apps/server/integration/TransferBudgetReport.integration.ts";
+import { formatTransferBudgetResult } from "../apps/server/benchmarks/TransferBudgetReport.integration.ts";
 import reporter from "../.github/scripts/thread-transfer-report.cjs";
 
 it("produces artifacts accepted by the trusted publisher for each startup transport", () => {

@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 import {
   ComputeExecutionId,
@@ -11,7 +12,10 @@ import {
 } from "@t3tools/contracts";
 
 import { parseComputeFigureSurfaceId } from "./computeFigureReference";
-import { computeFigurePresentation } from "./computeFigurePresentation";
+import { computeFigurePresentation as presentWith } from "./computeFigurePresentation";
+
+const computeFigurePresentation = (input: Parameters<typeof presentWith>[0]) =>
+  presentWith(input, mSource);
 
 describe("compute figure presentation", () => {
   it("keeps durable identity in the surface and leaves authorization to the viewer", () => {

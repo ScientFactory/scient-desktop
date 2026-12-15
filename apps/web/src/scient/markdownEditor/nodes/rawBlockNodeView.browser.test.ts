@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { EditorState, NodeSelection, TextSelection, type Transaction } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -51,6 +52,7 @@ function fixture(
     node,
     view,
     () => 0,
+    () => mSource,
     registerSourceEditor,
     registerCodeEditor,
   );

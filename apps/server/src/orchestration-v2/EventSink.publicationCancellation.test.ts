@@ -95,20 +95,20 @@ it.live.each(controls.map(({ phase, name }) => ({ caseTitle: name, phase, name }
       };
       // Only the scheduler yields are decorated. SQL, projection mutations and
       // both publication buses retain their real implementations.
+      const gateBody = (eventIds: ReadonlyArray<EventId>) =>
+        phase === "body" && eventIds.includes(targetId)
+          ? Deferred.succeed(gateReached, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseGate)),
+            )
+          : Effect.void;
+      // Writes project their stored events in one batch; single applies remain for other paths.
       const controlledProjections = ProjectionStore.ProjectionStoreV2.of({
         ...projections,
-        apply: (event) =>
+        apply: (event) => projections.apply(event).pipe(Effect.andThen(gateBody([event.id]))),
+        applyStoredEvents: (events) =>
           projections
-            .apply(event)
-            .pipe(
-              Effect.andThen(
-                phase === "body" && event.id === targetId
-                  ? Deferred.succeed(gateReached, undefined).pipe(
-                      Effect.andThen(Deferred.await(releaseGate)),
-                    )
-                  : Effect.void,
-              ),
-            ),
+            .applyStoredEvents(events)
+            .pipe(Effect.andThen(gateBody(events.map((stored) => stored.event.id)))),
       });
       const controlledEvents = EventStore.EventStoreV2.of({
         ...eventStore,

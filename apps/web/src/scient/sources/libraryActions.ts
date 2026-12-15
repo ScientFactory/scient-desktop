@@ -1,5 +1,7 @@
 import type { EnvironmentId, ScientSourcesLibraryOrganizeAction } from "@t3tools/contracts";
 
+import type { MessageResolver } from "~/i18n/messages";
+
 import { organizeScientSources } from "./client";
 import { sourcesErrorMessage } from "./errorMessage";
 
@@ -22,6 +24,7 @@ export async function changeProjectSources(input: {
   readonly environmentId: EnvironmentId;
   readonly root: string;
   readonly changes: ReadonlyArray<ProjectSourcesChange>;
+  readonly m: MessageResolver;
 }) {
   let changed = 0;
   let failed = 0;
@@ -33,7 +36,7 @@ export async function changeProjectSources(input: {
       root: input.root,
       change: { action: "change-pins", changes },
     }).catch((cause: unknown) => {
-      error ??= sourcesErrorMessage(cause);
+      error ??= sourcesErrorMessage(cause, input.m);
       return null;
     });
     for (const [index, change] of changes.entries()) {

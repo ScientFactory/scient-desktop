@@ -1,7 +1,7 @@
 import type { ScientSourcesOverviewResult } from "@t3tools/contracts";
 import { T, useMessages } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { Button } from "../../components/ui/button";
 import type { SourcesActivityItem } from "./sourcesFeedback";
@@ -45,7 +45,7 @@ function LibraryNoticeChanges(props: NoticeChangesProps) {
 /** Worth knowing, never blocking: it leaves Activity once dismissed. */
 export function libraryNoticeChangesActivity(
   props: NoticeChangesProps,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): SourcesActivityItem | null {
   const line = noticeChangesLine(props.changes, resolve);
   if (!line) return null;

@@ -24,12 +24,29 @@ started on 1.x continue on 2.x.
 
 ## Compaction
 
-OpenCode compacts long conversations itself, and Scient has no setting for it. On
+OpenCode compacts long conversations itself. On
 OpenCode 2, change it under `compaction` in an OpenCode configuration file, such as
 `opencode.json`: `auto` turns
 automatic compaction on or off, `buffer` sets the token headroom, and `keep.tokens`
 sets how much recent context stays. OpenCode 1.x configures compaction differently.
 Send `/compact` to compact a thread yourself.
+
+### Background compaction
+
+Turn on **Settings → Labs → Background compaction** to prepare a summary before the context fills
+up. Preparing a summary uses tokens even if you never need it.
+
+- On OpenCode 1.x, Scient prepares the summary in a copy of the session.
+- On OpenCode 2.3.1 and newer, OpenCode prepares the summary itself. The switch takes effect the
+  next time Scient starts the OpenCode server. It leaves running sessions alone and respects
+  `compaction.background: false` and `compaction.auto: false`. With a **Server URL**, configure
+  background compaction on that server instead.
+- If Scient cannot parse `OPENCODE_CONFIG_CONTENT`, for example because it contains an unquoted
+  `{env:CONFIG}` substitution, it passes the value to OpenCode unchanged. Background compaction can
+  then stay on even with Labs off. To turn it off, set `compaction.background` to `false` in
+  OpenCode's configuration.
+- On OpenCode 2.1.4 through 2.3.0, only OpenCode's experimental `background_compaction` flag
+  controls this. Earlier 2.x versions lack it. Upgrade to 2.3.1 or later to use the Labs switch.
 
 ## Server authentication
 
@@ -76,9 +93,10 @@ Scient loads the model list when an enabled OpenCode provider starts and keeps t
 cache. Reconnecting a client or using a refresh control asks OpenCode for the list again. The
 periodic provider health setting does not refresh OpenCode's catalog.
 
-After changing an OpenCode login or configuration outside Scient, open **Settings > Providers**,
-select the environment, and choose **Refresh provider status**. Changing the provider's
-configuration in Scient also replaces that provider connection.
+After upgrading OpenCode or changing its login or configuration outside Scient, open
+**Settings > Providers**, select the environment, and choose **Refresh provider status** so Scient
+detects the new version and settings. Changing the provider's configuration in Scient also replaces
+that provider connection.
 
 On mobile, open the thread settings and select **Refresh models**. The control stays disabled while
 the refresh runs and shows an error if the refresh fails.

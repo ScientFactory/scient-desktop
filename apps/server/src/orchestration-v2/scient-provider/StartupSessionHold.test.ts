@@ -4,23 +4,23 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 
-import type { ProviderAdapterV2SessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeStartupSessionReservations } from "./StartupSessionHold.ts";
 
 const providerSessionId = ProviderSessionId.make("provider-session:startup-hold");
 const key = String(providerSessionId);
-const runtimeA = { label: "A" } as unknown as ProviderAdapterV2SessionRuntime;
-const runtimeB = { label: "B" } as unknown as ProviderAdapterV2SessionRuntime;
+const runtimeA = { label: "A" } as unknown as ProviderAdapterSessionRuntime;
+const runtimeB = { label: "B" } as unknown as ProviderAdapterSessionRuntime;
 
 type Entry = {
-  readonly runtime: ProviderAdapterV2SessionRuntime;
+  readonly runtime: ProviderAdapterSessionRuntime;
   readonly idleGeneration: number;
   readonly busyTurns: ReadonlySet<string>;
-  readonly idleFiber: Fiber.Fiber<void, never> | null;
+  readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
 };
 
 const entry = (
-  runtime: ProviderAdapterV2SessionRuntime,
+  runtime: ProviderAdapterSessionRuntime,
   idleFiber: Fiber.Fiber<void, never> | null,
 ): Entry => ({
   runtime,
@@ -33,10 +33,10 @@ const entry = (
 const makeScenario = () =>
   Effect.gen(function* () {
     const sessions = yield* Ref.make(new Map([[key, entry(runtimeA, null)]]));
-    const cancelled: Array<Fiber.Fiber<void, never>> = [];
+    const cancelled: Array<Fiber.Fiber<unknown, unknown>> = [];
     const forked: Array<{
       readonly generation: number;
-      readonly expectedRuntime: ProviderAdapterV2SessionRuntime;
+      readonly expectedRuntime: ProviderAdapterSessionRuntime;
       readonly fiber: Fiber.Fiber<void, never>;
     }> = [];
     const reservations = makeStartupSessionReservations({

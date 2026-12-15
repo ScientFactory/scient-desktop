@@ -1,6 +1,7 @@
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
-import { msg, T, useGT, plural, part } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { translatableError } from "@t3tools/client-runtime/errors";
+import { useMessages, msg, T, useGT, plural, part } from "gt-react";
+import { useEffectEvent, useEffect, useRef, useState } from "react";
 import { FileSurfaceLoading } from "../fileSurfaceChrome";
 import type { PaintPage } from "./OfficePages";
 // SCIENT-FORK:START
@@ -16,7 +17,6 @@ import {
 import { createWorkerClient } from "./worker-rpc";
 import type { SlideMethods, SlideSummary } from "./slide-protocol";
 import { rasterize } from "./vector-pictures";
-import { m } from "~/i18n/messages";
 
 // SCIENT-FORK: the reader's sidebar, find and text layer.
 type Opened = {
@@ -66,7 +66,7 @@ function openPresentationSession(source: ArrayBuffer): OfficeSession<SlideState>
     const context = canvas.getContext("bitmaprenderer");
     if (!context) {
       result.bitmap.close();
-      throw new Error(m(msg("This browser cannot draw slides.")));
+      throw translatableError(msg("This browser cannot draw slides."));
     }
     canvas.width = result.bitmap.width;
     canvas.height = result.bitmap.height;
@@ -88,7 +88,7 @@ function openPresentationSession(source: ArrayBuffer): OfficeSession<SlideState>
     .call("open", { bytes }, { transfer: [bytes], signal: controller.signal })
     .then((slides) => {
       if (slides.length === 0 || slides.length > 500)
-        throw new Error(m(msg("Preview limited to presentations with 1 to 500 slides.")));
+        throw translatableError(msg("Preview limited to presentations with 1 to 500 slides."));
       store.set({
         ...store.get(),
         opened: {
@@ -125,6 +125,8 @@ export default function Presentation(props: {
   // SCIENT-FORK: where the opened presentation is kept between visits.
   session?: OfficeSessionSlot | undefined;
 }) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const { onError, bytes: source, onDetails, session: slot } = props;
   const gt = useGT();
   // SCIENT-FORK:START
@@ -140,7 +142,7 @@ export default function Presentation(props: {
       if (next.opened) {
         const count = next.opened.slides.length;
         onDetails(
-          m(
+          readMessages()(
             msg`${plural({ count }, { one: part`${{ count }} slide`, other: part`${{ count }} slides` })}`,
           ),
         );

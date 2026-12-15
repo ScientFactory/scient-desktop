@@ -11,9 +11,8 @@ import {
   useThreadAccountHandoffs,
 } from "~/scient/accounts/AccountApprovals";
 // SCIENT-FORK:END
-import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { T, useGT, useMessages, plural, part as gtPart } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
   draftRuntimeModeLimitsInstance,
@@ -251,6 +250,8 @@ import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
+  lazy,
+  Suspense,
   use,
   useEffect,
   useLayoutEffect,
@@ -317,6 +318,12 @@ import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import { useBrowserHistoryProjectLink } from "~/scient/browser/useBrowserHistoryProjectLink";
 import { renameInTabHistory, useRightPanelTabHistory } from "~/scient/rightPanel/tabHistory";
 import { PanelFilesLayout } from "~/scient/rightPanel/PanelFilesColumn";
+import {
+  openPodcastCollection,
+  startThreadPodcast,
+  type PodcastStart,
+} from "~/scient/podcast/threadPodcastDraft";
+import { OpenPodcastContext } from "~/scient/podcast/podcastEntryPoint";
 import { usePanelTabShortcuts } from "~/scient/rightPanel/usePanelTabShortcuts";
 import { PanelTabNewWindowProvider } from "~/scient/multiWindow/PanelTabNewWindowItem";
 import { ThreadTasksBar } from "~/scient/threadTasks/ThreadTasksBar";
@@ -442,6 +449,8 @@ import {
   buildComposerPromptHistoryEntries,
   type ComposerPromptHistory,
 } from "./chat/composerPromptHistory";
+import { ProjectStartCards } from "~/scient/onboarding/ProjectStartCards";
+import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { pendingDraftWork } from "./chat/pendingDraftWork";
@@ -620,6 +629,12 @@ type ChatViewProps =
     };
 
 const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
+
+const ThreadPodcastPanel = lazy(() =>
+  import("~/scient/podcast/ThreadPodcastPanel").then((module) => ({
+    default: module.ThreadPodcastPanel,
+  })),
+);
 
 // SCIENT-FORK: a cached banner callback must not capture ChatView's render scope.
 function incrementDismissTick(setTick: (update: (tick: number) => number) => void) {
@@ -875,6 +890,16 @@ function ChatViewContent(props: ChatViewProps) {
   );
   const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
+  const loadOldestTimelineHistory = (signal: AbortSignal) => {
+    if (routeThreadDetailRef === null) return;
+    return loadEarlierThreadHistory(
+      {
+        environmentId: routeThreadDetailRef.environmentId,
+        input: { threadId: routeThreadDetailRef.threadId, throughStart: true },
+      },
+      { signal },
+    );
+  };
   const hasDeferredTurnWork = serverVisibleTurnItems.some(
     (row) => row.item.deferredWork?.deferredTurn === true,
   );
@@ -2273,7 +2298,7 @@ function ChatViewContent(props: ChatViewProps) {
       toastManager.add({
         type: "error",
         title: gt`Could not download ${{ name: attachment.name }}`,
-        description: thrownErrorMessage(error, m) ?? gt`The attachment is unavailable.`,
+        description: thrownErrorMessage(error, messages) ?? gt`The attachment is unavailable.`,
       });
     }
   };
@@ -2440,6 +2465,17 @@ function ChatViewContent(props: ChatViewProps) {
     backgroundSubmissionPending,
     hasWorktreeSetupCard: worktreeSetup !== null,
   });
+  // SCIENT-FORK:START — keep the picker in its usual place, directly above the composer.
+  const homeDraft = useLocation({ select: (location) => location.state.scientHomeDraft });
+  const triageDraft = useComposerDraftStore((store) =>
+    draftId && activeProjectIsScratch
+      ? isTriagePrompt(store.getComposerDraft(draftId)?.prompt ?? "")
+      : false,
+  );
+  const showHomeCards = isDraftHeroState && !!draftId && homeDraft === draftId && !triageDraft;
+  const hasStartCards =
+    showHomeCards || (isDraftHeroState && activeProjectIsScratch && !triageDraft);
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — the draft composer's move always animates, unless motion is reduced.
   const draftHeroMotion = useDraftHeroMotion();
   // SCIENT-FORK:END
@@ -2470,6 +2506,9 @@ function ChatViewContent(props: ChatViewProps) {
     setForkCommandTarget,
   });
   // SCIENT-FORK:END
+  // The revert dialog reads only checkpoints, which keep their identity through tool updates.
+  const checkpoints = serverProjection?.checkpoints;
+  const checkpointScopes = serverProjection?.checkpointScopes;
   const availableRevertTurnCounts = deriveAvailableRevertTurnCounts(serverProjection);
   const threadStartCheckpointAvailable = hasThreadStartCheckpoint(
     serverProjection,
@@ -2519,6 +2558,11 @@ function ChatViewContent(props: ChatViewProps) {
     ),
     refresh: useEnvironmentQueryRefresh(gitStatusAtom).refresh,
   };
+  // A checkout, reset or pull changes files without a workspace mutation, so Files also keys on
+  // Git's HEAD commit, or on its branch from a server that does not send the commit.
+  const filesHead = gitStatusQuery.data?.headSha ?? gitStatusQuery.data?.refName ?? null;
+  const filesMutationId =
+    filesHead === null ? workspaceMutationId : `${workspaceMutationId ?? ""}:${filesHead}`;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const backgroundThread = use(BackgroundThreadContext);
   // SCIENT-FORK:START — Back and Forward for file tabs; stand down in background like other shortcuts
@@ -2802,7 +2846,7 @@ function ChatViewContent(props: ChatViewProps) {
       const error = squashAtomCommandFailure(result);
       setThreadError(
         activeThread.id,
-        thrownErrorMessage(error, m) ?? gt`Failed to interrupt the current turn.`,
+        thrownErrorMessage(error, messages) ?? gt`Failed to interrupt the current turn.`,
       );
     }
     // SCIENT-FORK:START — only an accepted command keeps the acknowledgement.
@@ -2842,6 +2886,42 @@ function ChatViewContent(props: ChatViewProps) {
     scheduleComposerFocusStable();
   };
   const insertArtifactTemplateStable = useStableCallback(insertArtifactTemplate);
+  const draftPodcastPromptInChat = useStableCallback((request: string) => {
+    if (!composerRef.current?.insertTextAtEnd(request, { ensureLeadingBoundary: true })) {
+      toastManager.add({
+        type: "error",
+        title: gt`Unable to add to chat`,
+        description: gt`The composer is busy; try again once it is ready.`,
+      });
+      return;
+    }
+    if (activeThreadRef) useRightPanelStore.getState().setMaximized(activeThreadRef, false);
+    scheduleComposerFocusStable();
+  });
+  const openPodcastForThread = useStableCallback(async (sources?: PodcastStart) => {
+    if (!activeProjectRef || !activeProject || !activeWorkspaceRoot) return;
+    try {
+      await startThreadPodcast({
+        previous: activeThreadRef,
+        sources,
+        createDraft: async () => {
+          const draft = await handleNewThread(activeProjectRef, {
+            freshDraft: true,
+            envMode: activeThreadWorktreePath ? "worktree" : "local",
+            worktreePath: activeThreadWorktreePath,
+            branch: activeThreadWorktreePath ? (activeThread?.branch ?? null) : null,
+          });
+          return draft ? scopeThreadRef(environmentId, draft.threadId) : undefined;
+        },
+      });
+    } catch (cause) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not open the podcast composer.`,
+        ...(cause instanceof Error ? { description: cause.message } : {}),
+      });
+    }
+  });
   const sendAppMessage = async (text: string) => {
     if (!isServerThread || activeThreadId === null) {
       throw new Error(gt`Messages from apps need a started thread.`);
@@ -3005,14 +3085,25 @@ function ChatViewContent(props: ChatViewProps) {
         projection: serverProjection,
         shells: childSubagentShells,
       }));
-  const subagentRequests = new Map<ThreadId, "approval" | "user_input">();
-  for (const shell of childSubagentShells) {
-    const request = subagentRequest(shell);
-    if (request) subagentRequests.set(shell.id, request);
+  // Built only from hook outputs that keep their identity, so the compiler reuses the map and
+  // timeline rows skip a render each time this view does.
+  let subagentRequests: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
+  if (rawChildSubagentShells.length > 0) {
+    const runs = serverProjection?.runs;
+    const subagents = serverProjection?.subagents;
+    const rolledBack = partitionProjectionSubagents(
+      runs && subagents ? { runs, subagents } : null,
+    ).rolledBackOnlyChildThreadIds;
+    const next = new Map<ThreadId, "approval" | "user_input">();
+    for (const shell of filterNonRolledBackSubagentShells(rawChildSubagentShells, rolledBack)) {
+      const request = subagentRequest(shell);
+      if (request) next.set(shell.id, request);
+    }
+    if (next.size > 0) subagentRequests = next;
   }
-  const subagentsTabStatus = [...subagentRequests.values()].includes("approval")
+  const subagentsTabStatus = [...(subagentRequests?.values() ?? [])].includes("approval")
     ? ("approval" as const)
-    : subagentRequests.size > 0
+    : subagentRequests !== undefined
       ? ("user_input" as const)
       : hasActiveSubagents
         ? ("running" as const)
@@ -3053,6 +3144,7 @@ function ChatViewContent(props: ChatViewProps) {
   useProactivePanels({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
     enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded,
+    poppedOut,
     settingsHydrated: clientSettingsHydrated,
     threadDetailLoading,
     runningTurnId: activeRunningTurnId,
@@ -3260,6 +3352,7 @@ function ChatViewContent(props: ChatViewProps) {
   } = useReadingFollow({
     legendListRef,
     composerOverlayElement,
+    loadOldestHistory: serverThreadHistory.hasMoreHistory ? loadOldestTimelineHistory : undefined,
     composerTimelineInset,
     routeThreadKey,
     activeThreadKey,
@@ -4195,12 +4288,13 @@ function ChatViewContent(props: ChatViewProps) {
     activeThread?.lineage.sideChat !== true &&
     !isSubagentThread &&
     serverConfig?.environment.capabilities.sideChats === true;
+  const readAuxiliaryChatSettings = useStableCallback(() => ({
+    runtimeMode,
+    modelSelection: composerRef.current?.getSendContext().selectedModelSelection,
+  }));
   const sideChat = useSideChat({
     threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
-    readSettings: () => ({
-      runtimeMode,
-      modelSelection: composerRef.current?.getSendContext().selectedModelSelection,
-    }),
+    readSettings: readAuxiliaryChatSettings,
     onError: (message) => {
       if (activeThread) setThreadError(activeThread.id, message);
     },
@@ -4405,6 +4499,8 @@ function ChatViewContent(props: ChatViewProps) {
   );
   const onComposerResumeStable = useStableCallback(onResume);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
+  // Rebuilt on every item update but only read from key handlers, so the composer can skip those.
+  const readPromptHistoryStable = useStableCallback(readPromptHistory);
   // SCIENT-FORK:START — the reading end owns scrolling; pending guest messages do not follow.
   const pendingGuestMessageCount =
     serverProjection?.thread.guestShare?.messages.filter((message) => message.status === "pending")
@@ -4460,7 +4556,7 @@ function ChatViewContent(props: ChatViewProps) {
         toastManager.add({
           type: "error",
           title: gt`Unable to add to chat`,
-          description: thrownErrorMessage(error, m) ?? gt`The attachment is unavailable.`,
+          description: thrownErrorMessage(error, messages) ?? gt`The attachment is unavailable.`,
         });
       })
       .finally(() => pendingDraftWork.end(draftKey));
@@ -4730,7 +4826,27 @@ function ChatViewContent(props: ChatViewProps) {
 
   const rightPanelContent = activeThreadRef ? (
     // SCIENT-FORK:START — Scient-owned surfaces render from their modules.
-    renderedRightPanelSurface?.kind === "scient" ? (
+    renderedRightPanelSurface?.id === "scient:podcast" ? (
+      rightPanelOpen && activeRightPanelSurface?.id === "scient:podcast" ? (
+        <Suspense fallback={null}>
+          <ThreadPodcastPanel
+            key={activeThreadKey}
+            cwd={activeWorkspaceRoot}
+            project={activeProject}
+            threadRef={activeThreadRef}
+            collection={
+              renderedRightPanelSurface.kind === "scient" &&
+              renderedRightPanelSurface.module === "podcast"
+                ? renderedRightPanelSurface.collection
+                : undefined
+            }
+            onOpenFile={openFileSurfaceStable}
+            chatModel={composerSelectedModelSelection ?? activeThread?.modelSelection}
+            onDraftPrompt={draftPodcastPromptInChat}
+          />
+        </Suspense>
+      ) : null
+    ) : renderedRightPanelSurface?.kind === "scient" ? (
       <ScientRightPanelContent
         surface={renderedRightPanelSurface}
         activeThreadRef={activeThreadRef}
@@ -4757,7 +4873,7 @@ function ChatViewContent(props: ChatViewProps) {
         composerDraftTarget={composerDraftTarget}
         keybindings={keybindings}
         previewScripts={activeProject ? activeProjectScripts : undefined}
-        workspaceMutationId={workspaceMutationId}
+        workspaceMutationId={filesMutationId}
         workspaceRevision={workspaceRevision.revision}
         getShortcutContext={getShortcutContextStable}
         onSendAnnotation={sendPreviewAnnotationStable}
@@ -5241,11 +5357,14 @@ function ChatViewContent(props: ChatViewProps) {
               ref={setComposerOverlayElement}
               inert={isRevertingCheckpoint}
               data-chat-composer-overlay="true"
-              className={
-                isDraftHeroState
-                  ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
-                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
-              }
+              className={cn(
+                "scrollbar-gutter-both",
+                hasStartCards
+                  ? "absolute inset-0 z-20 flex flex-col overflow-y-auto overscroll-contain py-5 *:my-auto *:shrink-0"
+                  : isDraftHeroState
+                    ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
+                    : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
+              )}
             >
               <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
                 <div
@@ -5253,7 +5372,7 @@ function ChatViewContent(props: ChatViewProps) {
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
                 >
                   {isDraftHeroState ? (
-                    <div className="absolute inset-x-0 bottom-full">
+                    <div className={hasStartCards ? undefined : "absolute inset-x-0 bottom-full"}>
                       <div
                         className="pb-4 group-has-data-[composer-shoulder-tab]/composer-stack:pb-0"
                         style={
@@ -5263,6 +5382,7 @@ function ChatViewContent(props: ChatViewProps) {
                         }
                       >
                         <DraftHeroHeadline
+                          home={showHomeCards}
                           draftId={draftId}
                           activeProjectRef={activeProjectRef}
                           activeProjectTitle={activeProject?.title ?? null}
@@ -5358,9 +5478,16 @@ function ChatViewContent(props: ChatViewProps) {
                                 activeThread={activeThread}
                                 activeThreadShell={activeThreadShell}
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
-                                readPromptHistory={readPromptHistory}
+                                readPromptHistory={readPromptHistoryStable}
                                 // SCIENT-FORK:START — conversation fork availability and turned-off skills.
                                 hasConversationMessages={hasConversationMessages}
+                                startPage={
+                                  activeProjectIsScratch && isDraftHeroState
+                                    ? "projectless"
+                                    : showHomeCards
+                                      ? "home"
+                                      : undefined
+                                }
                                 disabledSkills={disabledSkills}
                                 // SCIENT-FORK:END
                                 forceExpandedOnMobile={
@@ -5606,16 +5733,20 @@ function ChatViewContent(props: ChatViewProps) {
                       {isDraftHeroState && composerBannerItems.length > 0 ? (
                         // Out of flow, like the headline, so a notice never moves the centered composer.
                         // Short windows keep the notice in flow so it can use the space above.
-                        <div className="absolute inset-x-0 top-full flex flex-col gap-1 pt-4 [@media(max-height:34rem)]:static">
+                        <div
+                          className={
+                            hasStartCards
+                              ? "flex flex-col gap-1 pt-4"
+                              : "absolute inset-x-0 top-full flex flex-col gap-1 pt-4 [@media(max-height:34rem)]:static"
+                          }
+                        >
                           <ComposerBannerStack items={composerBannerItems} detached />
                         </div>
                       ) : null}
                     </div>
-                    <div
-                      aria-hidden
-                      className="h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
-                    />
+                    <ComposerSurface.BottomInset />
                   </div>
+                  {showHomeCards ? <ProjectStartCards draftId={draftId} mode="home" /> : null}
                 </div>
               </div>
             </div>
@@ -5630,7 +5761,7 @@ function ChatViewContent(props: ChatViewProps) {
             )}
             {/* SCIENT-FORK:END */}
 
-            {canOperatePreview && activeThreadRef && activeEnvironmentServerBrowser && !embedded ? (
+            {canOperatePreview && activeThreadRef && activeEnvironmentServerBrowser ? (
               <PreviewSessionSync threadRef={activeThreadRef} />
             ) : null}
             {activeThreadRef && shownPreviewMiniPlayer && !embedded ? (
@@ -5755,124 +5886,140 @@ function ChatViewContent(props: ChatViewProps) {
       </div>
 
       {rightPanelPresent && activeThreadRef && !embedded ? (
-        <ChatRightPanel
-          ref={rightPanelTabsRef}
-          sheet={shouldUsePlanSidebarSheet}
-          workspaceLayoutElement={workspaceLayoutElement}
-          widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
-          sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
-          onCloseSheet={closePreviewPanelStable}
-          open={rightPanelOpen}
-          keybindings={keybindings}
-          getShortcutContext={getShortcutContextStable}
-          maximized={rightPanelMaximized}
-          layoutControls={
-            rightPanelOpen ? (
-              <div className="me-px flex items-center gap-1">
-                <RightPanelMaximizeControl
-                  maximized={rightPanelMaximized}
-                  onToggle={toggleRightPanelMaximizedStable}
-                  shortcutLabel={rightPanelMaximizeShortcutLabel}
-                />
-                {panelToggleControls}
-              </div>
-            ) : null
-          }
-          surfaces={renderedRightPanelSurfaces}
-          selectionScope={activeThreadKey}
-          environmentId={activeThreadRef.environmentId}
-          activeSurfaceId={renderedRightPanelSurface?.id ?? null}
-          pendingSurfaceIds={genericPendingFileSurfaceIds}
-          attentionSurfaceIds={markdownAttentionSurfaceIds}
-          previewSessions={activePreviewState.sessions}
-          desktopByTabId={activePreviewState.desktopByTabId}
-          previewRuntimeTabId={resolvePreviewRuntimeTabId}
-          terminalLabelsById={activeTerminalLabelsById}
-          onActivate={activateRightPanelSurfaceStable}
-          onKeepFile={keepFileSurfaceStable}
-          onCloseSurface={closeRightPanelSurfaceStable}
-          onCloseSelectedSurfaces={closeSelectedRightPanelSurfaces}
-          onOpenInMainView={openSurfaceInMainView}
-          onRenameDevice={(surfaceId, title) => {
-            if (activeThreadRef)
-              useRightPanelStore.getState().renameDevice(activeThreadRef, surfaceId, title);
-          }}
-          onCloseOtherSurfaces={closeOtherRightPanelSurfacesStable}
-          onCloseSurfacesToRight={closeRightPanelSurfacesToRightStable}
-          onCloseAllSurfaces={closeAllRightPanelSurfacesStable}
-          onMoveSurfaces={moveRightPanelSurfacesStable}
-          onCopyFilePath={copyRightPanelFilePathStable}
-          onAddBrowser={() => createBrowserSurface()}
-          onAddBrowserInProfile={createBrowserSurfaceStable}
-          onAddTerminal={addTerminalSurfaceStable}
-          onAddDiff={addDiffSurfaceStable}
-          onAddFiles={addFilesSurfaceStable}
-          onAddPullRequest={addPullRequestSurfaceStable}
-          onAddPullRequests={addPullRequestsSurfaceStable}
-          onAddSources={addSourcesSurface}
-          onAddRecordings={
-            activeProject &&
-            activeThreadRef &&
-            activeProject.environmentId === primaryEnvironment?.environmentId
-              ? () =>
-                  useRightPanelStore
-                    .getState()
-                    .openScient(activeThreadRef, scientRecordingsSurface(activeProject.id))
-              : undefined
-          }
-          // SCIENT-FORK:START — "+" and its shortcut open the launcher as a tab
-          onAddNewTab={addNewTabSurface}
-          onDuplicateSurface={panelTabs.duplicateSurface}
-          onOpenSurfaceInNewWindow={panelTabs.openSurfaceInNewWindow}
-          // SCIENT-FORK:END
-          onAddDocuments={addDocumentsSurface}
-          documentsAvailable={activeWorkspaceRoot !== undefined}
-          onAddCompute={addComputeSurface}
-          onAddDevice={addDeviceSurfaceStable}
-          onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
-          onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
-          browserAvailable={canOperatePreview && browserAvailable}
-          terminalAvailable={activeProject !== null && canOperateTerminal}
-          diffAvailable={diffAvailable}
-          filesAvailable={activeWorkspaceRoot !== undefined}
-          pullRequestAvailable={pullRequestSurfaceAvailable}
-          pullRequestsAvailable={linkedItemsSurfaceAvailable}
-          sourcesAvailable={activeProject !== null && activeWorkspaceRoot !== undefined}
-          computeAvailable={activeProject !== null && activeWorkspaceRoot !== undefined}
-          deviceAvailable={activeThreadRef !== null}
-          subagentsAvailable={subagentsSurfaceAvailable}
-          subagentsStatus={subagentsTabStatus}
-          sideChatAvailable={sideChat.available}
-          sideChatDisabledReason={sideChatDisabledReason}
+        <OpenPodcastContext
+          value={activeProject && activeWorkspaceRoot ? openPodcastForThread : null}
         >
-          {/* SCIENT-FORK:START — the project's file list can sit beside any tab, whose page can open it in a new window */}
-          {rightPanelContentShown ? (
-            <PanelFilesLayout
-              surface={renderedRightPanelSurface}
-              environmentId={activeThreadRef.environmentId}
-              cwd={activeWorkspaceRoot}
-              projectName={activeProjectName}
-              workspaceMutationId={workspaceMutationId}
-              onOpenFile={openFileSurfaceStable}
-              onOpenFileSource={openFileSourceSurface}
-            >
-              <PanelTabNewWindowProvider
+          <ChatRightPanel
+            ref={rightPanelTabsRef}
+            sheet={shouldUsePlanSidebarSheet}
+            workspaceLayoutElement={workspaceLayoutElement}
+            widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
+            sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
+            onCloseSheet={closePreviewPanelStable}
+            open={rightPanelOpen}
+            keybindings={keybindings}
+            getShortcutContext={getShortcutContextStable}
+            maximized={rightPanelMaximized}
+            layoutControls={
+              rightPanelOpen ? (
+                <div className="me-px flex items-center gap-1">
+                  <RightPanelMaximizeControl
+                    maximized={rightPanelMaximized}
+                    onToggle={toggleRightPanelMaximizedStable}
+                    shortcutLabel={rightPanelMaximizeShortcutLabel}
+                  />
+                  {panelToggleControls}
+                </div>
+              ) : null
+            }
+            surfaces={renderedRightPanelSurfaces}
+            selectionScope={activeThreadKey}
+            environmentId={activeThreadRef.environmentId}
+            activeSurfaceId={renderedRightPanelSurface?.id ?? null}
+            pendingSurfaceIds={genericPendingFileSurfaceIds}
+            attentionSurfaceIds={markdownAttentionSurfaceIds}
+            previewSessions={activePreviewState.sessions}
+            desktopByTabId={activePreviewState.desktopByTabId}
+            previewRuntimeTabId={resolvePreviewRuntimeTabId}
+            terminalLabelsById={activeTerminalLabelsById}
+            onActivate={activateRightPanelSurfaceStable}
+            onKeepFile={keepFileSurfaceStable}
+            onCloseSurface={closeRightPanelSurfaceStable}
+            onCloseSelectedSurfaces={closeSelectedRightPanelSurfaces}
+            onOpenInMainView={openSurfaceInMainView}
+            onRenameDevice={(surfaceId, title) => {
+              if (activeThreadRef)
+                useRightPanelStore
+                  .getState()
+                  .renameDevice(
+                    activeThreadRef,
+                    surfaceId,
+                    title,
+                    messages(msg({ context: "a simulator or emulator" })`Device`),
+                  );
+            }}
+            onCloseOtherSurfaces={closeOtherRightPanelSurfacesStable}
+            onCloseSurfacesToRight={closeRightPanelSurfacesToRightStable}
+            onCloseAllSurfaces={closeAllRightPanelSurfacesStable}
+            onMoveSurfaces={moveRightPanelSurfacesStable}
+            onCopyFilePath={copyRightPanelFilePathStable}
+            onAddBrowser={() => createBrowserSurface()}
+            onAddBrowserInProfile={createBrowserSurfaceStable}
+            onAddTerminal={addTerminalSurfaceStable}
+            onAddDiff={addDiffSurfaceStable}
+            onAddFiles={addFilesSurfaceStable}
+            onAddPullRequest={addPullRequestSurfaceStable}
+            onAddPullRequests={addPullRequestsSurfaceStable}
+            onAddSources={addSourcesSurface}
+            onAddRecordings={
+              activeProject &&
+              activeThreadRef &&
+              activeProject.environmentId === primaryEnvironment?.environmentId
+                ? () =>
+                    useRightPanelStore
+                      .getState()
+                      .openScient(activeThreadRef, scientRecordingsSurface(activeProject.id))
+                : undefined
+            }
+            onAddPodcast={
+              activeProject && activeWorkspaceRoot
+                ? () => openPodcastCollection(activeThreadRef, "project")
+                : undefined
+            }
+            // SCIENT-FORK:START — "+" and its shortcut open the launcher as a tab
+            onAddNewTab={addNewTabSurface}
+            onDuplicateSurface={panelTabs.duplicateSurface}
+            onOpenSurfaceInNewWindow={panelTabs.openSurfaceInNewWindow}
+            // SCIENT-FORK:END
+            onAddDocuments={addDocumentsSurface}
+            documentsAvailable={activeWorkspaceRoot !== undefined}
+            onAddCompute={addComputeSurface}
+            onAddDevice={addDeviceSurfaceStable}
+            onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
+            onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
+            browserAvailable={canOperatePreview && browserAvailable}
+            terminalAvailable={activeProject !== null && canOperateTerminal}
+            diffAvailable={diffAvailable}
+            filesAvailable={activeWorkspaceRoot !== undefined}
+            pullRequestAvailable={pullRequestSurfaceAvailable}
+            pullRequestsAvailable={linkedItemsSurfaceAvailable}
+            sourcesAvailable={activeProject !== null && activeWorkspaceRoot !== undefined}
+            computeAvailable={activeProject !== null && activeWorkspaceRoot !== undefined}
+            deviceAvailable={activeThreadRef !== null}
+            subagentsAvailable={subagentsSurfaceAvailable}
+            subagentsStatus={subagentsTabStatus}
+            sideChatAvailable={sideChat.available}
+            sideChatDisabledReason={sideChatDisabledReason}
+          >
+            {/* SCIENT-FORK:START — the project's file list can sit beside any tab, whose page can open it in a new window */}
+            {rightPanelContentShown ? (
+              <PanelFilesLayout
                 surface={renderedRightPanelSurface}
-                onOpen={panelTabs.openSurfaceInNewWindow}
+                environmentId={activeThreadRef.environmentId}
+                cwd={activeWorkspaceRoot}
+                projectName={activeProjectName}
+                workspaceMutationId={filesMutationId}
+                onOpenFile={openFileSurfaceStable}
+                onOpenFileSource={openFileSourceSurface}
               >
-                {rightPanelContent}
-              </PanelTabNewWindowProvider>
-            </PanelFilesLayout>
-          ) : null}
-          {/* SCIENT-FORK:END */}
-        </ChatRightPanel>
+                <PanelTabNewWindowProvider
+                  surface={renderedRightPanelSurface}
+                  onOpen={panelTabs.openSurfaceInNewWindow}
+                >
+                  {rightPanelContent}
+                </PanelTabNewWindowProvider>
+              </PanelFilesLayout>
+            ) : null}
+            {/* SCIENT-FORK:END */}
+          </ChatRightPanel>
+        </OpenPodcastContext>
       ) : null}
 
       <RevertConfirmHost
         threadKey={routeThreadKey}
         environmentId={environmentId}
         taskFolderPath={activeThreadWorktreePath}
-        projection={serverProjection}
+        projection={checkpoints && checkpointScopes ? { checkpoints, checkpointScopes } : null}
         worktreePath={activeThread?.worktreePath ?? null}
         onConfirm={onConfirmRevertStable}
         // SCIENT-FORK:START — the dialog stays open while rewinding, says why files stay, and

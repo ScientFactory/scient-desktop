@@ -19,7 +19,7 @@ import {
   secretRequestIdOf,
 } from "@t3tools/shared/scientAccountSecretRequest";
 // SCIENT-FORK:END
-import { mFallback, msg, type Msg } from "gt-i18n";
+import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 // SCIENT-FORK:START — Scient Accounts: the Accounts cards' copy.
@@ -86,7 +86,7 @@ export const accountCardAccountId = (
 export const accountCardLabel = (
   item: Pick<SecretRequestItem, "secretStatus"> & { readonly id: string },
   outcome: ReturnType<typeof accountCardOutcome>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) =>
   !isAccountSecretRequest(item.id)
     ? undefined
@@ -106,10 +106,18 @@ export type SecretRequestItem = Extract<
   { readonly type: "secret_request" }
 >;
 
+export const secretRequestPrivacyLabel = (
+  item: Pick<SecretRequestItem, "delivery">,
+  resolve: M = mSource,
+) =>
+  item.delivery === "file"
+    ? resolve(msg("Agent access for 24h"))
+    : resolve(msg("Hidden from agent"));
+
 /** A `file` request lets the agent's commands read the value, so its card must not promise more. */
 export const secretRequestPrivacyNote = (
   item: Pick<SecretRequestItem, "delivery" | "fields"> & { readonly id?: string },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) => {
   // SCIENT-FORK:START — Scient Accounts: an Accounts card keeps the key in Accounts.
   const kind = accountSecretKind(item.id);
@@ -135,11 +143,13 @@ export interface SecretRequestInput {
   readonly placeholder: string;
   /** Masked, with a toggle to show it. */
   readonly secret: boolean;
+  /** May be left empty. */
+  readonly optional: boolean;
 }
 
 export function secretRequestInputs(
   item: Pick<SecretRequestItem, "label" | "placeholder" | "fields">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<SecretRequestInput> {
   if (item.fields === undefined) {
     return [
@@ -148,15 +158,20 @@ export function secretRequestInputs(
         label: item.label,
         placeholder: item.placeholder ?? resolve(SECRET_REQUEST_DEFAULT_PLACEHOLDER),
         secret: true,
+        optional: false,
       },
     ];
   }
-  return item.fields.map((field) => ({
-    key: field.name,
-    label: field.label,
-    placeholder: field.placeholder ?? "",
-    secret: field.secret !== false,
-  }));
+  return item.fields.map((field) => {
+    const optional = field.optional === true;
+    return {
+      key: field.name,
+      label: optional ? resolve(msg`${{ label: field.label }} (optional)`) : field.label,
+      placeholder: field.placeholder ?? "",
+      secret: field.secret !== false,
+      optional,
+    };
+  });
 }
 
 // Backticks, <angle brackets> and markdown link targets (balanced parentheses allowed) keep their
@@ -270,7 +285,7 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
 export function secretRequestDisplay(
   item: Pick<SecretRequestItem, "secretStatus"> & { readonly id?: string },
   visibility: "local" | "inherited" | "synthetic",
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): SecretRequestDisplay {
   switch (item.secretStatus) {
     case "pending":
@@ -320,7 +335,7 @@ const INVALID_REFERENCE_MESSAGES: ReadonlyMap<string, string | Msg> = new Map([
 ]);
 
 /** A secret provider's `invalidReferenceMessage` in the UI language when it is a known one. */
-export function invalidSecretReferenceText(message: string, resolve: M = mFallback): string {
+export function invalidSecretReferenceText(message: string, resolve: M = mSource): string {
   const translated = INVALID_REFERENCE_MESSAGES.get(message);
   return translated === undefined ? message : resolve(translated);
 }
@@ -335,7 +350,7 @@ const decodeConfigByKind = new Map(
 export function secretRequestSources(
   config: Pick<ServerConfig, "secretRequestReferences"> | null | undefined,
   providers: ServerSettings["secretProviders"],
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<SecretRequestSource> {
   if (config?.secretRequestReferences !== true) return NO_SOURCES;
   return configuredSecretSources(providers, resolve);
@@ -343,7 +358,7 @@ export function secretRequestSources(
 
 export function configuredSecretSources(
   providers: ServerSettings["secretProviders"],
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<SecretRequestSource> {
   return (Object.keys(providers) as Array<SecretProviderId>).flatMap((id) => {
     const provider = providers[id];
@@ -395,7 +410,7 @@ export type SecretRequestReply =
   | { readonly type: "reference"; readonly source: SecretRequestSource; readonly reference: string }
   | { readonly type: "decline" };
 
-/** Null until every input has a value, or while a reference is not `source`'s syntax. */
+/** Null until every required input (and at least one) has a value, or while a reference is not `source`'s syntax. */
 export function secretRequestAnswerInput(
   item: Pick<SecretRequestItem, "id" | "threadId" | "label" | "placeholder" | "fields">,
   answer: SecretRequestReply,
@@ -409,10 +424,13 @@ export function secretRequestAnswerInput(
         : undefined;
     return reference === undefined ? null : { ...base, answer: { type: "reference", reference } };
   }
-  const entries = secretRequestInputs(item).map(
-    (input) => [input.key, secretRequestValue(answer.values, input.key).trim()] as const,
-  );
-  if (entries.some(([, value]) => value.length === 0)) return null;
+  const entries: Array<readonly [string, string]> = [];
+  for (const input of secretRequestInputs(item)) {
+    const value = secretRequestValue(answer.values, input.key).trim();
+    if (value.length > 0) entries.push([input.key, value]);
+    else if (!input.optional) return null;
+  }
+  if (entries.length === 0) return null;
   if (item.fields === undefined) {
     return { ...base, answer: { type: "save", secret: entries[0]?.[1] ?? "" } };
   }
@@ -426,7 +444,7 @@ const USER_FACING_FAILURE_TAGS = new Set(["SecretRequestError", "EnvironmentAuth
  * Only known server errors pass their message through: anything else (transport or encoding
  * failures) gets the generic copy, so the typed value can never surface in the UI.
  */
-export function secretRequestFailureMessage(failure: unknown, resolve: M = mFallback): string {
+export function secretRequestFailureMessage(failure: unknown, resolve: M = mSource): string {
   if (
     typeof failure === "object" &&
     failure !== null &&

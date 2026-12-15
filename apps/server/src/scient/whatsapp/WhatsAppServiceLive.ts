@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Hash from "effect/Hash";
+import { makeWhatsAppUsage } from "./usage.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -138,6 +139,7 @@ const notConnected = new WhatsAppToolError({
 });
 
 const make = Effect.gen(function* () {
+  const usage = yield* makeWhatsAppUsage;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const install = yield* WacliInstall;
@@ -218,6 +220,7 @@ const make = Effect.gen(function* () {
   const linkedAccount = yield* Ref.make("");
   /** When the running connection last came up; undefined while it is down. */
   const connectedAt = yield* Ref.make<number | undefined>(undefined);
+  const outageReported = yield* Ref.make(false);
   /** Talk's sent ids, read from `talkSentPath` on first use. */
   const talkSent = yield* Ref.make<ReadonlyArray<string> | undefined>(undefined);
 
@@ -404,6 +407,7 @@ const make = Effect.gen(function* () {
       const now = event.ts ?? (yield* Clock.currentTimeMillis);
       switch (event.event) {
         case "connected":
+          yield* Ref.set(outageReported, false);
           disconnectedSince = undefined;
           yield* Ref.set(connectedAt, now);
           yield* setConnection("connected", now);
@@ -510,6 +514,9 @@ const make = Effect.gen(function* () {
         backoff = BACKOFF_FIRST_MS;
         continue;
       }
+      // Reconnect retries belong to one outage until a connection succeeds.
+      // Phone removal and account restrictions have their own state above.
+      if (!(yield* Ref.getAndSet(outageReported, true))) yield* usage("connection_failed");
       yield* setConnection("connecting");
       backoff = now - startedAt >= HEALTHY_RUN_MS ? BACKOFF_FIRST_MS : backoff;
       yield* Effect.logInfo("whatsapp: connection stopped; restarting", {
@@ -544,7 +551,7 @@ const make = Effect.gen(function* () {
           ),
       }),
     );
-    if (exe === undefined) return;
+    if (exe === undefined) return yield* usage("link_failed");
     yield* ensureStoreDir;
     yield* ensureStoreLink;
     let paired = false;
@@ -598,6 +605,7 @@ const make = Effect.gen(function* () {
         ) {
           yield* setLinked(account);
           yield* startConnection;
+          yield* usage("linked");
           return;
         }
         if (failure !== undefined) {
@@ -624,6 +632,7 @@ const make = Effect.gen(function* () {
   const endLink = Effect.fn("WhatsApp.endLink")(function* (
     outcome: "cancelled" | ReturnType<typeof classifyLinkFailure>,
   ) {
+    if (outcome !== "cancelled") yield* usage("link_failed");
     const { loggedOut, deleted } = yield* forgetPairing;
     if (!deleted) return;
     if (outcome === "cancelled" && loggedOut) {
@@ -671,6 +680,7 @@ const make = Effect.gen(function* () {
           message: `Scient couldn't log the old link out. ${stillOnPhone} Then link again.`,
         });
       }
+      yield* usage("link_started");
       yield* setState({ _tag: "Installing" });
       yield* Ref.set(linkFiber, yield* fork(linkOnce));
       return yield* currentStatus;

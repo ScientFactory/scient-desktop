@@ -1,7 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off - FileSystem cannot create a FIFO, and reads spy on native realpath.
+// @effect-diagnostics nodeBuiltinImport:off - FileSystem cannot create a FIFO.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
-import * as NodeFSP from "node:fs/promises";
 
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
@@ -54,11 +53,6 @@ vi.mock("node:fs", async (importOriginal) => {
       ]);
     },
   };
-});
-
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeFSP>();
-  return { ...actual, realpath: vi.fn(actual.realpath), open: vi.fn(actual.open) };
 });
 
 const UNKNOWN_WORKSPACE_PREFIX = "t3code-unknown-workspace-";
@@ -354,21 +348,20 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
             ),
             Effect.provide(Layer.merge(layerKnownWorkspacesTest, NodePath.layerWin32)),
           );
+          const targets: Array<string> = [];
           // Rejects without touching the filesystem, so a Windows runner never looks the share up.
-          const realpath = resources.use(
-            vi
-              .spyOn(NodeFSP, "realpath")
-              .mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" })),
-          );
-
           yield* workspaceFileSystem[method]({
             cwd: "\\\\?\\UNC\\nas.test\\share\\project",
             relativePath: "\\\\?\\UNC\\attacker.test\\s\\..\\..\\nas.test\\share\\project\\a.md",
-          }).pipe(Effect.exit);
+          }).pipe(
+            Effect.provideService(WorkspaceFileSystem.Realpath, (target) => {
+              targets.push(target);
+              return Promise.reject(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+            }),
+            Effect.exit,
+          );
 
-          expect(realpath.mock.calls.map(([target]) => target)).toEqual([
-            "\\\\?\\UNC\\nas.test\\share\\project\\a.md",
-          ]);
+          expect(targets).toEqual(["\\\\?\\UNC\\nas.test\\share\\project\\a.md"]);
         }).pipe(Effect.scoped),
     );
 

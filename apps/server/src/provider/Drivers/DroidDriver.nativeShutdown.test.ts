@@ -1,3 +1,4 @@
+import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodePath from "node:path";
@@ -46,8 +47,8 @@ import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import { layerProviderRuntimeTestServices } from "../../orchestration-v2/testkit/ProviderRuntimeTestServices.ts";
-import type { ProviderAdapterV2SessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import { layerProviderRuntimeTestServices } from "../../../testkit/ProviderRuntimeTestServices.ts";
+import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventIngestor from "../../orchestration-v2/ProviderEventIngestor.ts";
@@ -108,6 +109,7 @@ const testLayer = ServerConfig.layerTest(process.cwd(), { prefix: "droid-native-
   Layer.provideMerge(ModelManifest.layerTest),
   Layer.provideMerge(ProviderLatestVersions.layer),
   Layer.provideMerge(McpProviderSessions.layer),
+  Layer.provideMerge(ThreadViewers.layer),
   Layer.provideMerge(ServerSettingsService.layerTest()),
   Layer.provideMerge(
     Layer.mock(BackgroundPolicy.BackgroundPolicy)({
@@ -331,7 +333,7 @@ const seedThread = Effect.fn("DroidShutdown.seedThread")(function* (
   return { input, appThread };
 });
 const turn = Effect.fn("DroidShutdown.turn")(function* (
-  runtime: ProviderAdapterV2SessionRuntime,
+  runtime: ProviderAdapterSessionRuntime,
   seeded: Effect.Success<ReturnType<typeof seedThread>>,
   ordinal: number,
 ) {

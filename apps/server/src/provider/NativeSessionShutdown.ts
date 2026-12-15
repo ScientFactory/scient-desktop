@@ -10,15 +10,15 @@ import {
   ProviderAdapterCloseSessionError,
   ProviderAdapterOpenSessionError,
   ProviderAdapterProtocolError,
-  type ProviderAdapterV2SessionRuntime,
+  type ProviderAdapterSessionRuntime,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const guardRuntime = (
-  runtime: ProviderAdapterV2SessionRuntime,
+  runtime: ProviderAdapterSessionRuntime,
   isRetired: () => boolean,
   closed: Deferred.Deferred<void>,
-): ProviderAdapterV2SessionRuntime => {
+): ProviderAdapterSessionRuntime => {
   const guard = <A, E>(operation: () => Effect.Effect<A, E>) =>
     Effect.suspend((): Effect.Effect<A, E | ProviderAdapterProtocolError> =>
       isRetired()
@@ -97,7 +97,7 @@ const guardRuntime = (
 
 /** Factory-local physical teardown; registry and manager retain logical ownership. */
 export const makeNativeSessionShutdown = Effect.fn("makeNativeSessionShutdown")(function* (
-  native: ProviderAdapter.ProviderAdapterV2["Service"],
+  native: ProviderAdapter.ProviderAdapter["Service"],
 ) {
   const factoryScope = yield* Scope.Scope;
   const admission = yield* Semaphore.make(1);
@@ -157,7 +157,7 @@ export const makeNativeSessionShutdown = Effect.fn("makeNativeSessionShutdown")(
     if (isRetired()) return yield* retired();
   });
 
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
     ...native,
     openSession: (input) =>
       Effect.uninterruptibleMask((restore) =>

@@ -16,9 +16,9 @@ import { ProjectionStoreV2, layer as projectionLayer } from "../../ProjectionSto
 import {
   ProjectionReplay,
   layer as projectionReplayLayer,
-} from "../../testkit/ProjectionReplay.ts";
+} from "../../../../testkit/ProjectionReplay.ts";
 import { OrchestratorV2 } from "../../Orchestrator.ts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import { makeNativeSessionAdapterV2 } from "../../Adapters/NativeSessionAdapterV2.ts";
 import { IdAllocatorV2, layer as allocatorLayer } from "@t3tools/provider-core/server/IdAllocator";
 import { layerFromAdapters } from "../../ProviderAdapterRegistry.ts";
@@ -87,10 +87,10 @@ it.live.each(["fork-first", "native-delete-first"] as const)(
           instanceId: PROVIDER_ID,
           driver: ProviderDriverKind.make("codex"),
           capabilities: {
-            ...AcpProviderCapabilitiesV2,
-            threads: { ...AcpProviderCapabilitiesV2.threads, canRollbackThread: true },
+            ...AcpProviderCapabilities,
+            threads: { ...AcpProviderCapabilities.threads, canRollbackThread: true },
             checkpointing: {
-              ...AcpProviderCapabilitiesV2.checkpointing,
+              ...AcpProviderCapabilities.checkpointing,
               providerCanRollbackConversation: true,
               providerRollbackReturnsSnapshot: true,
             },

@@ -29,7 +29,7 @@ import { ProjectStoreV2 } from "../../orchestration-v2/ProjectStore.ts";
 import * as LocalDuplexProcess from "../execution/LocalDuplexProcess.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { McpSessionRegistry, connectorProxyUrl } from "../../mcp/McpSessionRegistry.ts";
-import { claudeMcpQueryOverrides } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { claudeMcpQueryOverrides } from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { makeHarness } from "../accounts/Accounts.testkit.ts";
 import { accountTokenRef } from "../accounts/AccountBoundRef.ts";
 import { makePluginKeyBindings } from "./PluginKeyBindings.ts";

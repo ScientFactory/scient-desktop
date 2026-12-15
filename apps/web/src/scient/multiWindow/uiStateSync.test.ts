@@ -28,7 +28,13 @@ describe("UI state across app windows", () => {
     using first = await openUiStateWindow(storage);
     using second = await openUiStateWindow(storage);
 
-    first.store.getState().reorderProjects(["a", "b", "c"], ["c"], ["a"]);
+    first.store.getState().reorderProjects(
+      ["a", "b", "c"].map((physicalProjectKey) => ({
+        memberProjects: [{ physicalProjectKey, workspaceRoot: "/" + physicalProjectKey }],
+      })),
+      2,
+      0,
+    );
     first.save();
     second.store.getState().setPullRequestMergeMethod("squash");
     second.save();
@@ -93,7 +99,13 @@ describe("UI state across app windows", () => {
     storage.setItem(PERSISTED_STATE_KEY, JSON.stringify({ projectOrder: ["a", "b", "c"] }));
     using appWindow = await openUiStateWindow(storage);
 
-    appWindow.store.getState().reorderProjects(["a", "b", "c"], ["c"], ["a"]);
+    appWindow.store.getState().reorderProjects(
+      ["a", "b", "c"].map((physicalProjectKey) => ({
+        memberProjects: [{ physicalProjectKey, workspaceRoot: "/" + physicalProjectKey }],
+      })),
+      2,
+      0,
+    );
     vi.spyOn(storage, "setItem").mockImplementationOnce(() => {
       throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
     });

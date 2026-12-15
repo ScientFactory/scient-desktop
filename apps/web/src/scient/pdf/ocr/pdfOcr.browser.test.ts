@@ -1,5 +1,6 @@
 import { ArtifactAuthority, LogicalDocumentKey } from "@scientfactory/document-artifacts";
 import { AnnotationMode, OPS, getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { readPdfTextSelection } from "../anchors/pdfTextLayer";
@@ -84,7 +85,7 @@ describe("reading a scanned PDF in the reader", () => {
       runtime.viewer.currentScaleValue = "page-width";
       runtime.viewer.update();
     });
-    const ocrBinding = attachPdfOcr(runtime, session);
+    const ocrBinding = attachPdfOcr(runtime, session, () => mSource);
     await using _cleanup = {
       [Symbol.asyncDispose]: async () => {
         ocrBinding.detach();

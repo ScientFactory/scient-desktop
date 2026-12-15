@@ -24,8 +24,8 @@ import * as CodexReplay from "effect-codex-app-server/replay";
 import {
   CodexOrchestratorReplayHarness,
   layer as makeCodexProviderAdapterRegistryReplayLayer,
-} from "../Adapters/CodexAdapterV2.testkit.ts";
-import { CODEX_THREAD_CONFIG } from "../Adapters/CodexAdapterV2.ts";
+} from "../Adapters/CodexAdapter.testkit.ts";
+import { CODEX_THREAD_CONFIG } from "../Adapters/CodexAdapter.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { historicalMessage } from "../ScientHistoricalContext.ts";
 import {
@@ -36,7 +36,7 @@ import {
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import { ProjectionStoreV2 } from "../ProjectionStore.ts";
 import { conversationSnapshotProjection } from "../../scient/conversationExport/conversationSnapshotProjection.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import {
   materializeReplayTranscriptWorkspace,
@@ -45,15 +45,15 @@ import {
 import {
   THREAD_FORK_NATIVE_SOURCE_PROMPT,
   THREAD_FORK_NATIVE_TARGET_PROMPT,
-} from "../testkit/fixtures/shared.ts";
+} from "../../../testkit/fixtures/shared.ts";
 import { CheckpointStore } from "../../checkpointing/CheckpointStore.ts";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import { layerFromPath as makeSqlitePersistenceLive } from "../../persistence/Sqlite.ts";
-import { forkConversation } from "../testkit/ConversationForkCommand.ts";
+import { forkConversation } from "../../../testkit/ConversationForkCommand.ts";
 import {
   liveCodexThreadSetup,
   materializeCodexThreadSetup,
-} from "../testkit/CodexReplayThreadSetup.ts";
+} from "../../../testkit/CodexReplayThreadSetup.ts";
 
 // SCIENT-FORK: native thread names follow their app threads' titles (upstream 767f194fd9).
 const forkThreadNames = (nativeThreadId: string) =>

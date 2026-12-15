@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -31,6 +32,7 @@ describe("rich-editor code header fallback copy", () => {
       const code = "alpha βeta gamma\n  delta omega";
       const onUserSourceChange = vi.fn();
       const controller = new ScientMarkdownEditorView({
+        messages: () => mSource,
         source: `\`\`\`text\n${code}\n\`\`\`\n`,
         revision: "original",
         mode: "write",

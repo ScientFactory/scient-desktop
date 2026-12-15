@@ -110,10 +110,12 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
     });
   // SCIENT-FORK:END
   const isRuntimeExternal = isRuntimeExternalCliDependency;
-  // Only onnxruntime-node's postinstall requires these; its runtime needs onnxruntime-common.
+  // ONNX Runtime's postinstall extracts optional binaries with tar in 1.21 and adm-zip
+  // in newer versions. Its runtime needs onnxruntime-common.
   const installScriptOnly = new Set([
     "onnxruntime-node -> adm-zip",
     "onnxruntime-node -> global-agent",
+    "onnxruntime-node -> tar",
   ]);
 
   it.effect("keeps every runtime dependency of an external package external too", () =>

@@ -69,6 +69,10 @@ it.effect(
           "initialized",
         );
         const file = path.join(root, "AGENTS.md");
+        for (const name of ["MEMORY.md", "LESSONS.md", "FOLLOWUPS.md"])
+          assert.isTrue(yield* fs.exists(path.join(root, name)));
+        assert.include(yield* fs.readFileString(path.join(root, "PROJECT.md")), "from your phone");
+        assert.include(yield* fs.readFileString(file), "scient_project_list");
         assert.include(yield* fs.readFileString(file), "scient_thread_send");
         assert.equal(yield* fs.readFileString(path.join(root, "CLAUDE.md")), "@AGENTS.md\n");
         yield* fs.writeFileString(file, "Personal preferences");
@@ -80,6 +84,63 @@ it.effect(
         assert.notEqual(yield* again.ensure("phone-b"), id);
         const config = yield* ServerConfig.ServerConfig;
         const managed = path.join(config.baseDir, "projects");
+        const bindings = path.join(config.stateDir, "whatsapp-assistants");
+        for (const name of yield* fs.readDirectory(bindings)) {
+          const record = path.join(bindings, name);
+          const text = yield* fs.readFileString(record);
+          if (text.includes(id))
+            yield* fs.writeFileString(record, text.replace(',"guidanceVersion":2', ""));
+        }
+        // The upgrade recognizes the exact shipped v1 file, regardless of today's project starter.
+        const project = path.join(root, "PROJECT.md");
+        yield* fs.writeFileString(
+          project,
+          `# WhatsApp
+
+<!--
+This is a starting point for the project's living context, not a finished specification.
+Build it gradually from the user's conversations, relevant project materials, and confirmed decisions.
+Use real, supported information; do not guess or fill sections for completeness. Leave unknowns open, and distinguish assumptions from established facts when useful.
+Keep it concise and useful. The structure is flexible: sections may be added, removed, renamed, or rearranged.
+Remove guidance comments as they are replaced by meaningful project content.
+-->
+
+## Purpose
+
+<!-- Why does this project exist? What is it trying to create, understand, or accomplish? -->
+
+## Current focus
+
+<!-- What matters most at the present stage? -->
+
+## Context
+
+<!-- Add only useful materials, references, decisions, constraints, and working assumptions. -->
+
+## Open questions
+
+<!-- What remains unresolved, uncertain, or likely to change? -->
+
+## Continuation notes
+
+<!-- Add only durable information needed to continue well. Do not turn this into a running activity log. -->
+`,
+        );
+        yield* fs.writeFileString(path.join(root, "LESSONS.md"), "My lessons");
+        yield* fs.remove(path.join(root, "MEMORY.md"));
+        yield* home.upgrade("phone-a", unrelated.id);
+        assert.isFalse(yield* fs.exists(path.join(root, "MEMORY.md")));
+        yield* home.upgrade("phone-a", id);
+        assert.include(yield* fs.readFileString(project), "from your phone");
+        assert.equal(yield* fs.readFileString(file), "Personal preferences");
+        assert.equal(yield* fs.readFileString(path.join(root, "LESSONS.md")), "My lessons");
+        assert.include(
+          yield* fs.readFileString(path.join(root, "AGENTS.suggested.md")),
+          "scient_project_list",
+        );
+        yield* fs.remove(path.join(root, "MEMORY.md"));
+        yield* home.upgrade("phone-a", id);
+        assert.isFalse(yield* fs.exists(path.join(root, "MEMORY.md")));
         const before = yield* fs.readDirectory(managed);
         const failure = new ProjectInvalidError({ projectId: id, detail: "test failure" });
         for (const commit of [false, true]) {

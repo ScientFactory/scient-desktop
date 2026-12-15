@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ACCOUNTS_PROTOCOL_2,
@@ -10,7 +10,6 @@ import {
 import { useState } from "react";
 import { InputGroupAddon } from "~/components/ui/input-group";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { savedPasswordsLink } from "./accountsLink";
 import { useLoginActions } from "./loginActions";
 import { loginState, signInKeyChoices } from "./savedLogins";
@@ -37,6 +36,7 @@ export function ServerTabSignIn({
   url: string;
 }) {
   const { data, canWrite } = useAccounts(environmentId);
+  const m = useMessages();
   const signIn = useAccountCommand(accountsState.signInAsPerson, environmentId);
   const login = useLoginActions(environmentId);
   const navigate = useNavigate();

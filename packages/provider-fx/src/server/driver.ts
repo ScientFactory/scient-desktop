@@ -11,7 +11,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import { type FxAdapterV2DriverEnv, makeFxAdapterV2Driver } from "./adapter.ts";
+import { type FxAdapterDriverEnv, makeFxAdapterDriver } from "./adapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialFxProviderSnapshot,
@@ -67,7 +67,7 @@ const unsupportedTextGeneration: ProviderTextGeneration = (() => {
 })();
 
 export type FxDriverEnv =
-  | FxAdapterV2DriverEnv
+  | FxAdapterDriverEnv
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
@@ -180,7 +180,7 @@ export const makeFxDriver = (
       ),
     );
 
-    const orchestrationAdapter = yield* makeFxAdapterV2Driver(
+    const orchestrationAdapter = yield* makeFxAdapterDriver(
       (cwd) =>
         readFxDefaultChoice(effectiveConfig, processEnv, cwd).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

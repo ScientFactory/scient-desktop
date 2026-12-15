@@ -23,13 +23,13 @@ import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
-import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
   ProjectionStoreReadError,
   ProjectionStoreThreadNotFoundError,
@@ -38,19 +38,17 @@ import {
   type ProjectionStoreV2Shape,
 } from "./ProjectionStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { conversationForkOf } from "./testkit/ConversationForkCommand.ts";
+import { conversationForkOf } from "../../testkit/ConversationForkCommand.ts";
 
 const forkCases = (["codex", "claudeAgent"] as const).map((driverName) => {
   const driver = ProviderDriverKind.make(driverName);
   const instanceId = ProviderInstanceId.make(driver);
   const modelSelection = { instanceId, model: "test-model" };
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId,
     driver,
     getCapabilities: () =>
-      Effect.succeed(
-        driver === "codex" ? CodexProviderCapabilitiesV2 : ClaudeProviderCapabilitiesV2,
-      ),
+      Effect.succeed(driver === "codex" ? CodexProviderCapabilities : ClaudeProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: () => Effect.die("Execution is paused after dispatch for handoff inspection"),
   };
@@ -681,15 +679,15 @@ const runForkWithFailingNativeSource = (
   const driver = ProviderDriverKind.make("claudeAgent");
   const instanceId = ProviderInstanceId.make("claudeAgent");
   const modelSelection = { instanceId, model: "test-model" };
-  const started = Deferred.makeUnsafe<ProviderAdapter.ProviderAdapterV2TurnInput>();
+  const started = Deferred.makeUnsafe<ProviderAdapter.ProviderAdapterTurnInput>();
   let forkCalls = 0;
   // The fallback asks for a fresh native session after a clone attempt.
   let forcedNewThreads = 0;
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId,
     driver,
     // A test may give the agent other fork support.
-    getCapabilities: () => Effect.succeed(scient?.capabilities ?? ClaudeProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(scient?.capabilities ?? ClaudeProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -706,7 +704,7 @@ const runForkWithFailingNativeSource = (
             cwd: "/tmp/fork-missing-native-source",
             model: modelSelection.model,
             // A test may give the agent other fork support.
-            capabilities: scient?.capabilities ?? ClaudeProviderCapabilitiesV2,
+            capabilities: scient?.capabilities ?? ClaudeProviderCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
@@ -747,7 +745,7 @@ const runForkWithFailingNativeSource = (
                   nativeThreadRef: { driver, nativeId: "native-forked", strength: "strong" },
                   updatedAt: now,
                 }),
-        } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+        } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
       }),
   };
   return Effect.gen(function* () {
@@ -1110,8 +1108,8 @@ it.effect(
 // The start reads the source before and after the clone; `laterRunFrom` adds a source run from
 // that read on. No turn follows the fork point, so Pi and Kiro would copy that run's prompt.
 const headCopyingAgent = {
-  ...ClaudeProviderCapabilitiesV2,
-  threads: { ...ClaudeProviderCapabilitiesV2.threads, canForkWhileSourceRunning: false },
+  ...ClaudeProviderCapabilities,
+  threads: { ...ClaudeProviderCapabilities.threads, canForkWhileSourceRunning: false },
 };
 const runForkWhileSourceStarts = (
   laterRunFrom: number,
@@ -1192,7 +1190,7 @@ it.effect("a fork drops its native clone when a run starts past an uncut later t
 it.effect("an agent that cuts at the fork point keeps its clone when a source run starts", () =>
   Effect.gen(function* () {
     const { projection, forkCalls, decisionReads } = yield* runForkWhileSourceStarts(2, {
-      capabilities: ClaudeProviderCapabilitiesV2,
+      capabilities: ClaudeProviderCapabilities,
     });
     assert.equal(forkCalls, 1);
     assert.equal(decisionReads, 1);

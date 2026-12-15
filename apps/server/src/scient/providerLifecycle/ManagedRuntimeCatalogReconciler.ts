@@ -15,8 +15,7 @@ import { ManagedRuntimeCatalog } from "./ManagedRuntimeCatalog.ts";
 export function catalogProviderForDriver(
   driver: ProviderDriverKind,
 ): ManagedRuntimeProvider | undefined {
-  // Managed drivers use their catalog key. ACP is a separate release family
-  // of the Antigravity driver, handled by the change filter below.
+  // The historical paired Antigravity entry has no active channel.
   return MANAGED_RUNTIME_CATALOG_PROVIDERS.find(
     (provider): provider is ManagedRuntimeProvider =>
       provider !== "antigravityAcp" && provider === driver,
@@ -38,11 +37,7 @@ export const reconcileManagedRuntimeProviders = Effect.fn(
   yield* Effect.forEach(
     providers.filter((provider) => {
       const catalogProvider = catalogProviderForDriver(provider.driver);
-      return (
-        catalogProvider !== undefined &&
-        (changed.has(catalogProvider) ||
-          (provider.driver === "antigravity" && changed.has("antigravityAcp")))
-      );
+      return catalogProvider !== undefined && changed.has(catalogProvider);
     }),
     (provider) =>
       Effect.gen(function* () {

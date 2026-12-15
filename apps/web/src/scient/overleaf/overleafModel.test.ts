@@ -3,6 +3,7 @@ import type {
   ScientOverleafStatus,
   ScientOverleafSyncResult,
 } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -10,29 +11,58 @@ import {
   fileDecisionsRequest,
   newFilesToSend,
   outgoingAfterDecisions,
-  readNothingToDoLine,
-  reviewHeldLines,
+  readNothingToDoLine as nothingToDoLine,
+  reviewHeldLines as heldLines,
   overleafSyncSucceeded,
   choicesFor,
   connectionForPath,
   countOverleafConflictBlocks,
   overleafConflictBlocks,
   resolvedConflictLines,
-  folderNameProblem,
+  folderNameProblem as nameProblem,
   workspaceFolderPath,
-  workspaceFolderProblem,
+  workspaceFolderProblem as folderProblem,
   OVERLEAF_REQUEST_FAILED,
-  operationErrorText,
-  overleafChipView,
-  overleafResultView,
-  overleafUndoView,
+  operationErrorText as errorText,
+  overleafChipView as chipView,
+  overleafResultView as resultView,
+  overleafUndoView as undoView,
   overleafUndoSucceeded,
   parseOverleafProjectInput,
-  refusalText,
-  setAsideAction,
-  unreadableRecordLines,
+  refusalText as refusal,
+  setAsideAction as setAside,
+  unreadableRecordLines as unreadableLines,
   workspacePathOf,
 } from "./overleafModel";
+
+// The model's copy in English, as the tests read it.
+const folderNameProblem = (name: string) => nameProblem(name, mSource);
+const workspaceFolderProblem = (path: string) => folderProblem(path, mSource);
+const operationErrorText = (error: unknown, action: "sync" | "connect" = "sync") =>
+  errorText(error, action, mSource);
+const overleafChipView = (
+  status: Parameters<typeof chipView>[0],
+  syncing: boolean,
+  last: Parameters<typeof chipView>[2] = null,
+  remote: Parameters<typeof chipView>[3] = null,
+) => chipView(status, syncing, last, remote, mSource);
+const overleafResultView = (result: Parameters<typeof resultView>[0]) =>
+  resultView(result, mSource);
+const overleafUndoView = (result: Parameters<typeof undoView>[0]) => undoView(result, mSource);
+const refusalText = (
+  value: Parameters<typeof refusal>[0],
+  action: "sync" | "connect" = "sync",
+  afterProgress = false,
+) => refusal(value, action, afterProgress, mSource);
+const setAsideAction = (record: Parameters<typeof setAside>[0]) => setAside(record, mSource);
+const unreadableRecordLines = (record: Parameters<typeof unreadableLines>[0]) =>
+  unreadableLines(record, mSource);
+const reviewHeldLines = (
+  review: Parameters<typeof heldLines>[0],
+  markerPaths: Parameters<typeof heldLines>[1] = [],
+) => heldLines(review, markerPaths, mSource);
+const readNothingToDoLine = (review: Parameters<typeof nothingToDoLine>[0]) =>
+  nothingToDoLine(review, mSource);
 
 const ID = "0123456789abcdef01234567";
 

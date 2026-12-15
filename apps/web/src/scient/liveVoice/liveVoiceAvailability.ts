@@ -2,7 +2,7 @@ import type { ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { scientAgentAccounts } from "../providerConnection/scientAgentAccountList.ts";
 
@@ -40,7 +40,7 @@ export function liveVoiceUnavailableReason(
     readonly provider: ServerProvider | undefined;
     readonly threadStarted: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   const signedIn = input.provider ? scientAgentChatGptSignedIn(input.provider) : undefined;
   if (signedIn === false) return resolve(msg("Sign in to ChatGPT in Scient Agent to talk"));

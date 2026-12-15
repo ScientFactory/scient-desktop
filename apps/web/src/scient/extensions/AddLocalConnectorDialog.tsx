@@ -10,12 +10,14 @@ import type {
   LocalImportableServer,
   ImportableSkill,
   PersonalSkillCandidate,
+  PersonalSkillInspection,
   PersonalSkillSource,
+  ProjectId,
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import { VaultSecretRef } from "@t3tools/contracts";
 import { BotIcon, ChevronDownIcon, PlusIcon, XIcon } from "lucide-react";
-import { T, useGT, Var, plural, part } from "gt-react";
+import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { SecretInput } from "../../components/settings/SecretInput";
@@ -48,6 +50,8 @@ import { useScientAnalyticsView } from "../analytics/client";
 import { finishSkillPrompt, useSkillAgentChat } from "../skills/skillAgentChat";
 import { canAddCandidate, ImportableSkillRows, SkillCandidateRows } from "./AddSkillsRows";
 import { MAKE_CONNECTOR_PROMPT, useConnectorAgentChat } from "./connectorAgentChat";
+import { addOptions } from "./connectorAccounts";
+import { AvailableInField, useAddProjects } from "./ConnectorAddOptions";
 import { commandFailureMessage, ErrorNote } from "./ExtensionsFeedback";
 import {
   addConnector,
@@ -230,9 +234,14 @@ export function AddLocalConnectorDialog({
   onWebAddress,
   kind,
   agents,
+  onAdded,
+  inspectedSkill,
 }: {
+  readonly inspectedSkill?: Extract<PersonalSkillInspection, { kind: "skills" }>;
   /** The agents chosen when it was added from Discover; absent gives it to every agent. */
   readonly agents?: ReadonlyArray<ProviderInstanceId> | undefined;
+  /** The connection it added, once the form closes; for going to its page. */
+  readonly onAdded?: ((connector: ConnectorSummary) => void) | undefined;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly environmentId: EnvironmentId;
@@ -243,6 +252,7 @@ export function AddLocalConnectorDialog({
   readonly kind?: ExtensionKind | undefined;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const formId = useId();
   const pkg = entry?.localPackage;
   const add = useAtomCommand(addConnector, { reportFailure: false });
@@ -252,7 +262,9 @@ export function AddLocalConnectorDialog({
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const accounts = useKeyAccounts(environmentId);
   const filePicker = useRef<HTMLInputElement>(null);
-  const [step, setStep] = useState<Step>({ name: "choose" });
+  const [step, setStep] = useState<Step>(() =>
+    inspectedSkill ? { name: "skills", ...inspectedSkill } : { name: "choose" },
+  );
   const [path, setPath] = useState("");
   const [reading, setReading] = useState(false);
   const listImportable = useAtomCommand(listImportableConnectors, { reportFailure: false });
@@ -281,6 +293,9 @@ export function AddLocalConnectorDialog({
   );
   const [commandLine, setCommandLine] = useState("");
   const [displayName, setDisplayName] = useState(entry ? entryName(entry) : "");
+  /** The one project it is for; null for every project. */
+  const [projectId, setProjectId] = useState<ProjectId | null>(null);
+  const projects = useAddProjects(environmentId);
   const [variables, setVariables] = useState<ReadonlyArray<Variable>>([]);
   const [failure, setFailure] = useState<Failure | null>(null);
   const setError = (message: string | null, summary?: string) =>
@@ -293,7 +308,7 @@ export function AddLocalConnectorDialog({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads other apps' servers from the environment's computer once the dialog opens
   useEffect(() => {
-    if (pkg !== undefined) return;
+    if (pkg !== undefined || inspectedSkill) return;
     let live = true;
     if (skillsFirst) {
       void listSkills({ environmentId, input: {} }).then((result) => {
@@ -307,13 +322,13 @@ export function AddLocalConnectorDialog({
     return () => {
       live = false;
     };
-  }, [environmentId, listImportable, listSkills, pkg, skillsFirst]);
+  }, [environmentId, inspectedSkill, listImportable, listSkills, pkg, skillsFirst]);
 
   /** Skills come first: a source that holds none falls through to connectors and plugins. */
   const readSkills = async (source: PersonalSkillSource) => {
     const result = await inspectSkills({ environmentId, input: { source } });
     if (result._tag !== "Success") {
-      setError(commandFailureMessage(result), gt`Scient could not use that.`);
+      setError(commandFailureMessage(result, messages), gt`Scient could not use that.`);
       return "failed" as const;
     }
     if (result.value.kind === "none") return "none" as const;
@@ -339,7 +354,7 @@ export function AddLocalConnectorDialog({
     });
     setBusy(null);
     if (result._tag !== "Success") {
-      setError(commandFailureMessage(result), gt`Scient could not add it.`);
+      setError(commandFailureMessage(result, messages), gt`Scient could not add it.`);
       return;
     }
     onOpenChange(false);
@@ -380,7 +395,9 @@ export function AddLocalConnectorDialog({
     setBusy(null);
     if (result._tag !== "Success" || result.value.kind === "none") {
       setError(
-        result._tag === "Success" ? gt`That is no longer a skill.` : commandFailureMessage(result),
+        result._tag === "Success"
+          ? gt`That is no longer a skill.`
+          : commandFailureMessage(result, messages),
         gt`Scient could not use that.`,
       );
       return;
@@ -423,7 +440,7 @@ export function AddLocalConnectorDialog({
     const result = await inspect({ environmentId, input: { path: trimmed } });
     setReading(false);
     if (result._tag !== "Success") {
-      setError(commandFailureMessage(result), gt`Scient could not use that.`);
+      setError(commandFailureMessage(result, messages), gt`Scient could not use that.`);
       return;
     }
     if (result.value.kind === "plugin") {
@@ -451,12 +468,13 @@ export function AddLocalConnectorDialog({
         ...(name && target.type !== "local-import" ? { displayName: name } : {}),
         ...(description ? { description } : {}),
         ...(agents === undefined ? {} : { agents }),
+        ...addOptions({ projectId }),
       },
     });
     setBusy(null);
     if (result._tag !== "Success") {
       setError(
-        commandFailureMessage(result),
+        commandFailureMessage(result, messages),
         label === undefined
           ? gt`Scient could not add it.`
           : gt`Scient could not add ${{ name: label }}.`,
@@ -477,7 +495,7 @@ export function AddLocalConnectorDialog({
               outcome: "error",
               checkedAt: connector.updatedAt,
               tools: [],
-              message: commandFailureMessage(checked) ?? gt`The check did not finish`,
+              message: commandFailureMessage(checked, messages) ?? gt`The check did not finish`,
             },
     });
   };
@@ -507,13 +525,13 @@ export function AddLocalConnectorDialog({
       setBusy(null);
       if (result._tag === "Success") return onOpenChange(false);
       return setError(
-        commandFailureMessage(result),
+        commandFailureMessage(result, messages),
         gt`Scient could not install ${{ name: step.displayName }}.`,
       );
     }
     if (pkg !== undefined && entry !== null) {
       const fields = packageFields(entry);
-      const input = setupInput(fields, answers);
+      const input = setupInput(fields, answers, messages);
       if (typeof input === "string") return setError(input);
       const entries = fields.flatMap((field): LocalEnvironmentInput[] => {
         const key = input.keys[field.key];
@@ -541,7 +559,7 @@ export function AddLocalConnectorDialog({
       );
     }
     if (step.name === "bundle") {
-      const input = setupInput(step.bundle.fields, answers);
+      const input = setupInput(step.bundle.fields, answers, messages);
       if (typeof input === "string") return setError(input);
       return finish({ type: "local-bundle", path: step.path, ...input }, "add");
     }
@@ -592,10 +610,15 @@ export function AddLocalConnectorDialog({
             ? gt`This runs a program on the computer running this environment. Every agent can use its tools.`
             : gt`This runs a program on the computer running this environment. The agents you chose can use its tools.`;
   const choosing = step.name === "choose" && pkg === undefined;
+  /** Closes the form; once a connection was added and checked, its page is next. */
+  const close = () => {
+    onOpenChange(false);
+    if (step.name === "check") onAdded?.(step.connector);
+  };
   const importCount = skillsFirst ? importableSkills.length : importable.length;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <DialogPopup className="max-w-lg">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
@@ -940,13 +963,22 @@ export function AddLocalConnectorDialog({
                 />
               </div>
             ) : null}
+            {showsSetup ? (
+              <AvailableInField
+                id="local-project"
+                projects={projects}
+                value={projectId}
+                disabled={busy !== null}
+                onChange={setProjectId}
+              />
+            ) : null}
             <ErrorNote message={failure?.message ?? null} summary={failure?.summary} />
             <button type="submit" hidden />
           </form>
         </DialogPanel>
         <DialogFooter variant="bare">
           {step.name === "check" ? (
-            <Button disabled={step.result === null} onClick={() => onOpenChange(false)}>
+            <Button disabled={step.result === null} onClick={close}>
               <T>Done</T>
             </Button>
           ) : (
@@ -964,7 +996,7 @@ export function AddLocalConnectorDialog({
                   <T>Run a command…</T>
                 </Button>
               ) : null}
-              {step.name !== "choose" && pkg === undefined ? (
+              {step.name !== "choose" && pkg === undefined && !inspectedSkill ? (
                 <Button
                   variant="outline"
                   onClick={() => {

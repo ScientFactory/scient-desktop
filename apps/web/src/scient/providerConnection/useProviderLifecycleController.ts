@@ -11,6 +11,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 
+import { useContext } from "react";
+import { ManagedInstallContext, OnboardingSignInContext } from "./onboardingSignIn";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isRuntimePlanStale } from "./isRuntimePlanStale";
@@ -151,6 +153,8 @@ export function useProviderLifecycleController(input: {
     reportFailure: false,
   });
 
+  const trackInstall = useContext(ManagedInstallContext);
+  const onboarding = useContext(OnboardingSignInContext);
   const instanceId = input.provider.instanceId;
   const providerDriver = input.provider.driver;
   const signInKey = { environmentId: input.environmentId, instanceId };
@@ -163,9 +167,12 @@ export function useProviderLifecycleController(input: {
   ) => {
     return startProviderSignIn({
       key: signInKey,
+      chromeProfile: onboarding?.chromeProfile,
+      onStartResult: onboarding?.beginLaunch?.(input.provider, "operation"),
       providerName,
       previousOperationId: currentOperationId,
       start: async (signInRequestId) => {
+        onboarding?.requested(signInKey, signInRequestId);
         const result = await startProviderConnection({
           environmentId: input.environmentId,
           input: { instanceId, method, signInRequestId, ...(mode ? { mode } : {}) },
@@ -236,7 +243,10 @@ export function useProviderLifecycleController(input: {
       if (plan.action === "remove" || !isRuntimePlanStale(cause)) throw cause;
       return start(await planRuntime(plan.action));
     });
-    return providerFromResult(value.providers, instanceId);
+    const started = providerFromResult(value.providers, instanceId);
+    const op = started.connection?.runtime?.operation;
+    if (plan.action === "install" && op?.action === "install") trackInstall?.(op.operationId);
+    return started;
   };
 
   const cancelRuntime = async (operationId: string) => {
@@ -272,7 +282,7 @@ export function useProviderLifecycleController(input: {
     cancelConnection,
     submitAuthorizationCode,
     disconnect,
-    openAuthorizationPage: openProviderAuthorizationPage,
+    openAuthorizationPage: (url) => openProviderAuthorizationPage(url, onboarding?.chromeProfile),
     planRuntime,
     startRuntime,
     cancelRuntime,

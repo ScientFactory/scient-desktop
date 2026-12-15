@@ -31,9 +31,22 @@ import {
 } from "../scient/backgroundRunning/DesktopBackgroundRunning.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Quit reads this computer's running work when the person quits.
+import {
+  installAutomaticUpdates,
+  getAutomaticUpdates,
+  setAutomaticUpdates,
+} from "../scient/automaticUpdates/controller.ts";
 import { installRunningWorkReader, setRunningWork } from "../scient/quitGuard/quitGuard.ts";
 // SCIENT-FORK:END
 
+// SCIENT-FORK:START — local browser choices.
+import {
+  completeProviderReturn,
+  prepareProviderReturn,
+  providerSignInBrowsers,
+  openProviderChrome,
+} from "../scient/providerBrowser.ts";
+// SCIENT-FORK:END
 import { receiveProviderAuthCallback, cancelProviderAuthCallback } from "./methods/providerAuth.ts";
 import {
   appleSpeechAvailable,
@@ -41,6 +54,11 @@ import {
   appleSpeechTranscribe,
 } from "./methods/appleSpeech.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
+// SCIENT-FORK:START — a local folder picker shortcut, no Drive authorization.
+import { localDriveFolder } from "../scient/localDrive.ts";
+import { LOCAL_DRIVE_FOLDER } from "./channels.ts";
+import * as DriveSchema from "effect/Schema";
+// SCIENT-FORK:END
 import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
 import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
 import {
@@ -106,6 +124,7 @@ import {
   pickFolder,
   toLocalBackendPath,
   pickProjectFavicon,
+  pickProjectZip,
   pickThemeFiles,
   setTheme,
   syncHtmlFullscreen,
@@ -156,6 +175,9 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   // SCIENT-FORK:START — replaces upstream's installNotificationBadge(): one owner for the app icon.
   yield* installUnreadAnswerBadge();
   yield* installRunningWorkReader;
+  yield* ipc.handleSync(getAutomaticUpdates);
+  yield* ipc.handle(setAutomaticUpdates);
+  yield* installAutomaticUpdates;
   yield* ipc.handle(setRunningWork);
   // SCIENT-FORK:END
   yield* PreviewIpc.installPreviewEventForwarding();
@@ -237,7 +259,18 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(setWslOnly);
 
   yield* ipc.handle(pickFolder);
+  // SCIENT-FORK:START — resolve the local Drive mount on demand.
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: LOCAL_DRIVE_FOLDER,
+      payload: DriveSchema.Undefined,
+      result: DriveSchema.NullOr(DriveSchema.String),
+      handler: () => localDriveFolder,
+    }),
+  );
+  // SCIENT-FORK:END
   yield* ipc.handle(toLocalBackendPath);
+  yield* ipc.handle(pickProjectZip);
   yield* ipc.handle(pickProjectFavicon);
   yield* ipc.handle(saveAssetCopy);
   yield* ipc.handle(savePdfBytesCopy);
@@ -250,6 +283,12 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(openExternal);
   yield* ipc.handle(readMedia);
   yield* ipc.handle(writeClipboardPng);
+  // SCIENT-FORK:START — local browser choices.
+  yield* ipc.handle(prepareProviderReturn);
+  yield* ipc.handle(completeProviderReturn);
+  yield* ipc.handle(providerSignInBrowsers);
+  yield* ipc.handle(openProviderChrome);
+  // SCIENT-FORK:END
   yield* ipc.handle(receiveProviderAuthCallback);
   yield* ipc.handle(cancelProviderAuthCallback);
   yield* ipc.handle(openSystemSettings);

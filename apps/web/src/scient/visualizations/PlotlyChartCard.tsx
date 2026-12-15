@@ -9,10 +9,10 @@ import {
   FileImageIcon,
   ImageIcon,
 } from "lucide-react";
-import { T, msg, useGT, useLocale } from "gt-react";
+import { T, msg, useGT, useLocale, useMessages } from "gt-react";
 import { useEffect, useId, useRef, useState } from "react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuTrigger } from "~/components/ui/menu";
@@ -82,6 +82,7 @@ function plotlySlotStatus(
 
 function parseSource(
   source: string,
+  m: MessageResolver,
 ):
   | { readonly parsed: ParsedPlotlySource; readonly error: null }
   | { readonly parsed: null; readonly error: Error } {
@@ -100,9 +101,9 @@ function parseSource(
  * Keeps its identity while `source` and `locale` do, so state that follows it settles; a language
  * switch parses again, with errors in the new language.
  */
-function chartSource(source: string, locale: string) {
+function chartSource(source: string, locale: string, resolve: MessageResolver) {
   void locale;
-  const result = parseSource(source);
+  const result = parseSource(source, resolve);
   const parsed = result.parsed;
   return {
     ...result,
@@ -120,8 +121,9 @@ export function PlotlyChartCard({
   title,
 }: PlotlyChartCardProps) {
   const gt = useGT();
+  const messages = useMessages();
   const locale = useLocale();
-  const parsedSource = chartSource(source, locale);
+  const parsedSource = chartSource(source, locale, messages);
   const parsed = parsedSource.parsed;
   const fileTitle = title || parsedSource.figureTitle;
   const displayTitle = fileTitle || gt`Plotly figure`;

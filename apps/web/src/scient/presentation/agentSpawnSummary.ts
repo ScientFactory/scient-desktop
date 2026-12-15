@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /** "Ran 2 subagents", "Launched 1 subagent and 2 batches": what the row started, as one sentence. */
 function spawnLead(
@@ -42,7 +42,7 @@ export function deriveAgentSpawnSummary(
     agentCount: number;
     coordinatorStatus?: RuntimeSubagent["status"] | undefined;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ) {
   const working = agents.filter((agent) => isActiveSubagentStatus(agent.status)).length;
   const failed = agents.filter((agent) => agent.status === "failed").length;

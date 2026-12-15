@@ -172,6 +172,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   keepAwake: (choice) => ipcRenderer.invoke(IpcChannels.KEEP_AWAKE_CHANNEL, choice),
   // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient keeps running in the background.
+  getAutomaticUpdates: () => ipcRenderer.sendSync(IpcChannels.GET_AUTOMATIC_UPDATES) === true,
+  setAutomaticUpdates: (enabled) => ipcRenderer.invoke(IpcChannels.SET_AUTOMATIC_UPDATES, enabled),
+  onUpdateNotice: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, visible: unknown) =>
+      listener(visible === true);
+    ipcRenderer.on(IpcChannels.UPDATE_NOTICE, handler);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.UPDATE_NOTICE, handler);
+    };
+  },
   getKeepRunningInBackground: () =>
     ipcRenderer.sendSync(IpcChannels.GET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL) === true,
   setKeepRunningInBackground: (enabled) =>
@@ -205,6 +215,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     const handler = () => listener();
     ipcRenderer.on(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
+  },
+  onSystemResume: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on(IpcChannels.SYSTEM_RESUME_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.SYSTEM_RESUME_CHANNEL, handler);
   },
   onTrackpadScrollBegin: (listener) => {
     const handler = () => listener();
@@ -361,6 +376,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ...(position === undefined ? {} : { position }),
       ...(source === undefined ? {} : { source }),
     }),
+  // SCIENT-FORK:START — leave the choice on this device.
+  completeProviderReturn: (url: string, connected: boolean) =>
+    ipcRenderer.invoke(IpcChannels.COMPLETE_PROVIDER_RETURN, { url, connected }),
+  prepareProviderReturn: () => ipcRenderer.invoke(IpcChannels.PREPARE_PROVIDER_RETURN),
+  pickProjectZip: () => ipcRenderer.invoke(IpcChannels.PICK_PROJECT_ZIP),
+  localDriveFolder: () => ipcRenderer.invoke(IpcChannels.LOCAL_DRIVE_FOLDER),
+  providerSignInBrowsers: () => ipcRenderer.invoke(IpcChannels.PROVIDER_SIGN_IN_BROWSERS),
+  openProviderChrome: (url: string, directory: string | null) =>
+    ipcRenderer.invoke(IpcChannels.OPEN_PROVIDER_CHROME, { url, directory }),
+  // SCIENT-FORK:END
   receiveProviderAuthCallback: (url: string) =>
     ipcRenderer.invoke(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL, url),
   cancelProviderAuthCallback: (url: string) =>

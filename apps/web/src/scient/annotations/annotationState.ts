@@ -11,10 +11,9 @@ import {
   type ScientUnplacedAnnotation,
 } from "@t3tools/contracts";
 
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 
 import { isLibraryMovingError, LIBRARY_MOVING_MESSAGE } from "../sources/errorMessage";
@@ -85,6 +84,7 @@ async function send(
     });
     const key = annotatedPdfKey(pdf);
     if (result.annotation) storeOne(key, result.annotation);
+    const m = await getMessages();
     if (result.outcome === "stale") {
       toastManager.add({
         type: "info",
@@ -102,6 +102,7 @@ async function send(
     }
     return result;
   } catch (cause) {
+    const m = await getMessages();
     toastManager.add({
       type: "error",
       title: m(msg("Couldn't save the annotation")),
@@ -166,6 +167,7 @@ export async function removeAnnotation(
   });
   const removed = result?.outcome === "removed" ? result.annotation : null;
   if (!removed) return;
+  const m = await getMessages();
   toastManager.add({
     type: "success",
     title: isScientRegionAnchor(removed.anchor)
@@ -200,6 +202,7 @@ export async function removeUnplacedAnnotation(
   if (result?.unplaced) changed(result.unplaced);
   const removed = result?.outcome === "removed" ? result.unplaced : undefined;
   if (!removed) return;
+  const m = await getMessages();
   toastManager.add({
     type: "success",
     title:

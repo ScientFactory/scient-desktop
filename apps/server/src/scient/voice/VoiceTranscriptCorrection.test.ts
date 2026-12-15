@@ -52,6 +52,7 @@ function settings(): ServerSettingsService["Service"] {
     updateProviderInstance: () => Effect.succeed(current),
     updateProjectMcpServer: () => Effect.die("Unexpected project MCP edit"),
     withThreadSectionCatalog: () => Effect.die("unused in this fixture"),
+    hasLegacyAntigravityHistory: () => Effect.succeed(false), // SCIENT-FORK
     withSettingsSnapshot: (use) => use(current),
     streamChanges: Stream.make(current),
     subscribeChanges: Effect.succeed(Stream.make(current)),

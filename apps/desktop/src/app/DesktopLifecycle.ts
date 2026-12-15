@@ -24,6 +24,7 @@ import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 // SCIENT-FORK:START — Scient keeps running in the background.
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import type * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
 import { backgroundRunningInEffect } from "../scient/backgroundRunning/backgroundRunningInEffect.ts";
 
@@ -63,10 +64,11 @@ type DesktopLifecycleRegistrationServices =
   | DesktopLifecycleRuntimeServices
   | ElectronWindow.ElectronWindow
   // SCIENT-FORK: Scient keeps running in the background.
-  | DesktopAppSettings.DesktopAppSettings;
+  | DesktopAppSettings.DesktopAppSettings
+  | DesktopBackgroundDefault.DesktopBackgroundDefault;
 
 /**
- * @effect-expect-leaking DesktopAppSettings | DesktopEnvironment | DesktopShutdown | DesktopState | DesktopWindow | ElectronApp | ElectronTheme | ElectronWindow
+ * @effect-expect-leaking DesktopAppSettings | DesktopBackgroundDefault | DesktopEnvironment | DesktopShutdown | DesktopState | DesktopWindow | ElectronApp | ElectronTheme | ElectronWindow
  */
 export class DesktopLifecycle extends Context.Service<
   DesktopLifecycle,
@@ -197,19 +199,39 @@ function handleBeforeQuit(
   void runEffect(
     Effect.gen(function* () {
       const state = yield* DesktopState.DesktopState;
-      if (yield* Ref.get(state.quitting)) return true;
+      const onQuit = yield* Ref.get(state.updateOnQuit);
+      // An idle save can already hold the quit lock. Skip just the initial work prompt:
+      // taking over that save can still require confirmation about new work or unsaved edits.
+      const alreadyQuitting = yield* Ref.get(state.quitting);
       // Only running with no window needs the count read at Quit; otherwise the app reports it.
       const source = (yield* backgroundRunningInEffect) ? "read" : "reported";
       // The windowless period as Quit began: a window shown during the check must not hide it.
       const facts = yield* Effect.serviceOption(DesktopBackgroundFacts.DesktopBackgroundFacts);
       const snapshot = Option.isSome(facts) ? yield* facts.value.quitStarted : undefined;
-      const prompt = yield* Effect.promise(() => confirmQuitStopsRunningWork(source));
-      if (Option.isSome(facts) && snapshot) yield* facts.value.quitDecided(snapshot, prompt);
-      return prompt !== "cancelled";
+      let prompt = alreadyQuitting
+        ? ("none" as const)
+        : yield* Effect.promise(() => confirmQuitStopsRunningWork(source));
+      let decision =
+        prompt === "cancelled" ? ("cancel" as const) : yield* onQuit(prompt === "confirmed");
+      if (decision === "confirm") {
+        prompt = yield* Effect.promise(() => confirmQuitStopsRunningWork("update"));
+        decision = prompt === "confirmed" ? yield* onQuit(true) : "cancel";
+      }
+      if (decision === "unsaved") {
+        // Never discard edits based on permission to stop jobs alone.
+        const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
+        prompt = yield* Effect.promise(() => confirmQuitStopsRunningWork("unsaved", platform));
+        decision = prompt === "confirmed" ? "proceed" : "cancel";
+      }
+      if (Option.isSome(facts) && snapshot && (!alreadyQuitting || prompt !== "none"))
+        yield* facts.value.quitDecided(snapshot, prompt);
+      return decision;
     }),
   ).then(
     (proceed) => {
-      if (proceed) {
+      // A native installer owns the next quit. Never undo its synchronous "allowed" transition.
+      if (proceed === "handled" || quit.phase === "allowed") return;
+      if (proceed === "proceed") {
         shutDownForQuit(runEffect, quit);
         return;
       }

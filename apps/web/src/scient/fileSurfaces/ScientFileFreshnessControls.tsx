@@ -7,7 +7,7 @@ import * as Cause from "effect/Cause";
 import { Button } from "~/components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle } from "~/components/ui/popover";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 
 import { staleCopyNotice } from "./fileFailureCopy";
@@ -21,10 +21,7 @@ export type RetainedFileAttention =
   | "outcome_unknown";
 
 /** Terminal mutation notices never imply that retrying an old intent is safe. */
-export function retainedAttentionCopy(
-  attention: RetainedFileAttention,
-  resolve: MessageResolver = m,
-) {
+export function retainedAttentionCopy(attention: RetainedFileAttention, resolve: MessageResolver) {
   switch (attention) {
     case "recovery_required":
       return {

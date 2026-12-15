@@ -64,8 +64,8 @@ import {
   scientAgentProcessEnvironment,
 } from "../../provider/scient/ScientAgentTarget.ts";
 import type {
-  ProviderAdapterV2Event,
-  ProviderAdapterV2Error,
+  ProviderAdapterEvent,
+  ProviderAdapterError,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 const decodeOmpSettings = Schema.decodeEffect(OmpSettings);
 
@@ -343,14 +343,14 @@ const harness = Effect.fnUntraced(function* (
       creationSource: "web" as const,
     },
   };
-  const projected = yield* Queue.unbounded<ProviderAdapterV2Event>();
-  const recorded: ProviderAdapterV2Event[] = [];
+  const projected = yield* Queue.unbounded<ProviderAdapterEvent>();
+  const recorded: ProviderAdapterEvent[] = [];
   yield* runtime.events.pipe(
     Stream.runForEach((event) => Queue.offer(projected, event)),
     Effect.forkScoped,
   );
   const takeUntil = Effect.fnUntraced(function* (
-    predicate: (event: ProviderAdapterV2Event) => boolean,
+    predicate: (event: ProviderAdapterEvent) => boolean,
   ) {
     while (true) {
       const event = yield* Queue.take(projected).pipe(
@@ -625,7 +625,7 @@ const capturedTurn = Effect.fnUntraced(function* (name: OmpCaptureName, interrup
   });
   if (!replay) return yield* Effect.die("Missing actual capture transport");
   yield* h.runtime.startTurn({ ...h.input, message: { ...h.input.message, text: "Say hello." } });
-  let interrupting: Fiber.Fiber<void, ProviderAdapterV2Error> | undefined;
+  let interrupting: Fiber.Fiber<void, ProviderAdapterError> | undefined;
   while (true) {
     const event = yield* h.takeUntil(() => true);
     if (
@@ -2976,7 +2976,7 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
             initial: { provider: "test", id: "selected" },
           });
           let launches = 0;
-          let retry: Effect.Effect<unknown, ProviderAdapterV2Error, Scope.Scope> =
+          let retry: Effect.Effect<unknown, ProviderAdapterError, Scope.Scope> =
             Effect.die("Missing native retry");
           const refused = yield* harness(false, {
             threadId,
@@ -3031,7 +3031,7 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
         });
         let launches = 0;
         let root: string | undefined;
-        let retry: Effect.Effect<unknown, ProviderAdapterV2Error, Scope.Scope> =
+        let retry: Effect.Effect<unknown, ProviderAdapterError, Scope.Scope> =
           Effect.die("Missing startup retry");
         const refused = yield* harness(false, {
           prepareOpen: (input, adapter) =>
@@ -4178,7 +4178,7 @@ it.layer(TestLayer)("OMP shared desktop presentation", (it) => {
           stoppedAt,
           ...(promptCache === undefined ? {} : { promptCache }),
         });
-        const recorded = (event: ProviderAdapterV2Event) =>
+        const recorded = (event: ProviderAdapterEvent) =>
           event.type === "provider_thread.updated" &&
           event.providerThread.promptCacheWarmingStopped !== undefined;
         yield* peer.emit([

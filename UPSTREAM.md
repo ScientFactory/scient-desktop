@@ -1,5 +1,11 @@
 # Upstream maintenance
 
+T3's `apps/desktop/src/preview/CdpRelay.ts` now re-exports the implementation in
+`packages/shared/src/scientCdpRelay.ts`. Apply upstream transport changes there
+so Electron and the installed Chrome adapter keep one implementation. Run both
+Desktop's CdpRelay tests and the server's ChromeTabs tests. Keep external tab
+selection explicit and outside the broker's default thread assignment.
+
 Scient owns subscription-model policy in `packages/shared/src/scientModel.ts` and quota
 fallback in `packages/shared/src/scientAgentModelFallback.ts` and `packages/shared/src/usageLimits.ts`,
 mounted in `ChatView.tsx`.
@@ -242,18 +248,25 @@ call live in `apps/web/src/scient/desktopUpdate/updateReadyNotice.tsx`; callers 
 `SCIENT-FORK` markers. Upstream's `showDesktopUpdateDownloadedToast` and
 `getDesktopUpdateInstallConfirmationMessage` stay in place but unused by these
 callers; do not reintroduce the confirmation during alignment. A managed policy's feed stays the
-update source on every channel. Install-on-quit and early native (Squirrel.Mac) preparation stay
-off. Electron 44.10.1 pins Squirrel.Mac `fffea30e4a339a7f7d69a3391314b72548d209bd`,
+update source on every channel. Keep electron-updater's own install-on-quit off.
+Scient owns automatic installs in `apps/desktop/src/scient/automaticUpdates`. The per-machine
+preference defaults on. After the quit guard or a 30-minute idle period and cancellable
+notice, require a fresh backend preflight and use the same version-bound save barriers.
+Quit must stay closed. Only idle and requested restarts ask the installer to reopen. Electron 44.10.1 pins Squirrel.Mac `fffea30e4a339a7f7d69a3391314b72548d209bd`,
 whose `downloadAndPrepareUpdate` arms installation after ordinary termination. Electron's
 public API has no prepare-without-arming or cancellation operation; changing
 `electron-updater.autoInstallOnAppQuit` cannot change that native guarantee.
-Keep native preparation behind explicit consent unless a qualified native adapter separates
-staging from commit. Outer `update-downloaded` proves only the archive download.
-After explicit consent, `MacUpdatePreparation.ts` uses Electron's public updater API and
+Only begin native preparation after a manual request or an eligible automatic
+install has saved work and rechecked the preference and activity. Outer `update-downloaded` proves only the archive download.
+After authorization, `MacUpdatePreparation.ts` uses Electron's public updater API and
 matches native `update-downloaded.updateURL` to the exact random loopback ZIP URL emitted
 by the pinned electron-updater patch (`nativeUpdateUrl`). Never replace this receipt with
-MacUpdater's unversioned `squirrelDownloadedUpdate` boolean. Preparation waits five minutes;
-a timeout retry rejoins that native operation. A terminal native error invalidates the
+MacUpdater's unversioned `squirrelDownloadedUpdate` boolean. Manual and idle preparation wait up to five minutes.
+Ordinary Quit waits at most five seconds for a new native preparation and never waits again
+for a pending one. Quit can take over a manual or idle wait. Both saves still apply. A failed save requires
+explicit confirmation before continuing ordinary Quit without an install record. Only a matching
+native readiness event permits an install record. An unfinished preparation can still complete
+during shutdown. A retry rejoins that native operation. A terminal native error invalidates the
 download's install eligibility; retry refreshes the feed before reusing cached bytes and
 uses the normal download retry schedule. Preparing again requires fresh explicit consent.
 The install reservation spans `preparing`, both all-window save acknowledgements
@@ -746,6 +759,48 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`ba20e03593aacdeedf79df00619551dfe682c8bf` is recorded in
+[the 2026-12-15 ba20e03593a receipt](docs/internals/t3-upstream-sync-20261215-ba20e03593a.md), Scient PR #1422.
+Literal merge `fd39fc29d826a8c3eac9ecea11b7e5867e8fd017` retains the 111 official commits after
+`ebd704cacd7` from owned base `445ff18532c9b291f7b17f7f878a96978e192fba`.
+It adds opt-in provider updates, project-scoped Codex tool approvals, staged service
+updates and a read/unread shortcut. Scient retains its workspace save and installer handoff.
+
+The previous committed alignment through
+`ebd704cacd718e79e4d211eab29fa52c63daa8ce` is recorded in
+[the 2026-12-15 ebd704cacd7 receipt](docs/internals/t3-upstream-sync-20261215-ebd704cacd7.md), Scient PR #1414.
+Literal merge `0d1c9ff27a9f0fc4da0ab71ac1a36548298aa2e2` retains the 59 official commits after
+`5fd5923c171` from owned base `b9155cfbca6a3f852a010cc75f8faacb82015840`.
+It takes T3's General Translation upgrade, which drops the synchronous message resolver, so
+Scient's own code resolves text through `useMessages()`, `getMessages()` or a caller's resolver.
+Scient's macOS service already runs a fixed program, so T3's launcher copy stays off.
+
+The previous committed alignment through
+`5fd5923c17174c512015a176ae418831e3bfdbc3` is recorded in
+[the 2026-12-15 5fd5923c171 receipt](docs/internals/t3-upstream-sync-20261215-5fd5923c171.md), Scient PR #1408.
+Literal merge `7a4a148326d9ac1b9137fc14ea21f579e223e7aa` retains the 200 official commits after
+`cf49ef199fa` from owned base `54f6da3ede43b78fe6674b8a6bb311d5520c0e2c`.
+It adds opening threads at the last message, thread group icons and colors, a separate
+"waiting on you" list and steer-or-start scheduled tasks, and takes T3's revert of per-account
+quotas. Scient keeps Ctrl+Tab for side-panel tabs and queues pinned or mode-changing scheduled
+steers.
+
+The previous committed alignment through
+`cf49ef199fad16c35ae0d4db3b05311ba616f1fe` is recorded in
+[the 2026-12-14 cf49ef199fa receipt](docs/internals/t3-upstream-sync-20261214-cf49ef199fa.md), Scient PR #1385.
+Literal merge `a3a25677d7e43e23f072deff87b4ce03cd0e6757` retains the 163 official commits after
+`226bcfcacca` from owned base `668798a3d7b4694bf68ee11b4f524da3a348611f`.
+It adds recording attachments, per-account usage and quiet scheduled checks while preserving
+Scient's voice choices, background tasks and sidebar sections.
+
+The previous committed alignment through
+`226bcfcacca7668105054ccbc19e3124372cb097` is recorded in
+[the 2026-12-14 receipt](docs/internals/t3-upstream-sync-20261214-226bcfcacca.md), Scient PR #1384.
+Literal merge `1c85c642c6c86e396f27580899217aeeee4c0d87` retains the 199 official commits after
+`807bfad2907` from owned base `61f80428bee79185da9365d20a94948f9f5f1579`.
+It adds archive search, groups usage by provider and batches progress writes while preserving fork history.
+
+The previous committed alignment through
 `807bfad2907755452ed62589abd4fc84b98593b0` is recorded in
 [the 2026-12-13 807bfad2907 receipt](docs/internals/t3-upstream-sync-20261213-807bfad2907.md), Scient PR #1360.
 Literal merge `21c52f8804ffc807dc4e58ce6ceb0df735c8ea2e` retains the 98 official commits after
@@ -1955,6 +2010,11 @@ support this operation; Claude workflow stopping remains separate. The native ad
 the owning session and sends Oh My Pi's `cancel_subagent` with the task's protocol ID, leaving
 the parent turn intact. Native lifecycle events own the resulting child state.
 
+Scient also reads the Antigravity CLI's MCP configuration in
+`apps/server/src/mcp/AgentMcpServers.ts` for explicit server import. Project
+lookup failure in `ProviderSessionManager` skips connector delivery because a
+project can exclude an otherwise shared account.
+
 Scient Extensions owns `apps/server/src/scient/extensions` and
 `apps/web/src/scient/extensions`. Connected services stay on the Scient server:
 agents reach them only through the per-connector proxy route
@@ -2072,13 +2132,13 @@ identity and controller. Keep the bounded authorization-link handoff, safe failu
 presentation/diagnostics, process teardown and publication guards. Scient plugin
 projection lives under `scient/skills`; voice correction shares the existing guarded
 generation runner. Retain these narrow mounts without forking the native engine.
-Legacy CLI owners are named explicitly and remain active for explicit `agy` paths
-and targets outside the qualified native set; removing a fallback requires native
-replacement qualification, not merely an available Google archive. T3 now installs Google's
-native CLI and dropped its pinned ACP release. Scient installs the CLI too, but from its own
-catalog's `antigravity` key (1.5.12 and later, through T3's CLI install path), and keeps the
-paired release as the floor where no qualified CLI is listed
-(`scient/providerLifecycle/antigravityAcpCatalog.ts`); T3's own CLI channel runs only where no
+Keep stream-json for explicit `agy` paths, unsupported targets and Intel Mac instances with
+pre-migration sessions. Their continuation cursors cannot be used as ACP session IDs.
+New instances follow T3's CLI targets. Preserve the profile link to `~/.gemini/config/rules`.
+Scient qualifies the `antigravity` CLI through both installers, including native musl builds.
+The old `antigravityAcp` entry is read-only for older clients. Prefer the verified feed CLI,
+then the bundled CLI, then the bundled pair where no qualified CLI is listed
+(`scient/providerLifecycle/antigravityAcpCatalog.ts`). T3's own CLI channel runs only where no
 catalog is supplied. `startRelease` treats the CLI as newer than any paired release, and
 `prepareAntigravityProfile` takes `nativePlugins` so a CLI launch skips Scient's projection.
 T3 also removed harness support and rates Antigravity below 1.5 broken; Scient's manifest keeps
@@ -2209,30 +2269,25 @@ scratch folders. Other Git failures remain closed, and failed admission is retri
 request. Clients gate on the advertised root, including remote/mobile entry points. The dev runner selects persistent scratch storage outside the
 checkout without moving its existing profile; that selected parent must also be
 outside Git.
-Thread deletion retains scratch files. Moving a started scratch conversation and
-its files into another project remains unsupported. The owner approved both as
-temporary limits, with two planned follow-ups: an explicit option to delete the
-conversation's scratch files when deleting it, and moving a started conversation
-with its files into an existing or newly created project. Neither capability is
-implemented by this alignment. Cleanup must preserve files shared by another
-conversation; relocation must preserve conversation history, attachments,
-workspace authority, and provider continuation or explicitly restart the session
-when continuation cannot survive the move.
+Thread deletion retains scratch files. **Move to project** changes the
+conversation's workspace and leaves files in place. **Turn into project**
+with a destination moves the Scratch folder, its conversations and their
+scheduled tasks into a new Scient project. Preserve the workspace lease,
+Compute and terminal checks, recovery paths and session detachment on
+upstream updates. Older clients without a destination keep in-place promotion.
 
-`pingdotgg/t3code#14527` "start a new project from just a name", merged in the same
-commit, remains off through `createProjectFromNameEnabled`. Scient already
-creates a project from any typed path through the palette's "Create & Add", and that
-path then runs Scient project initialization (`PROJECT.md`, `AGENTS.md`,
-`.scient/project.json`). Upstream's path slugs the name into a `projects` folder
-under the data directory, writes its own README and icon, runs `git init`, and never
-calls that initializer, so enabling it would give users two different "new project"
-behaviors with Scient-managed projects from only one of them.
+Scient enables `createProjectFromNameEnabled` and advertises
+`scientProjectsRoot` and `scientProjectTransfers`. Desktop and agent calls
+use the same [project setup](docs/internals/scient-project-initialization.md).
+Keep the user's visible name, default to `~/Scient Projects` and run the
+Scient initializer. The upstream Git scaffold from `pingdotgg/t3code#14527`
+still has its own contract and stays off for Scient projects.
 
 Scient's first-run Getting Started flow is isolated under
 `apps/web/src/scient/onboarding`. It reuses canonical provider, project, and
 permission state and owns only local presentation and optional
-preference records. The inherited-host seams are limited to the empty chat
-route, one General settings row, and the generated route entry. Preserve those
+preference records. The mounts include the empty chat, draft composer, project palette,
+settings and route entries. Preserve those
 mounts through upstream reconciliation;
 `scient-onboarding-seams.json` is the machine-readable inventory. See
 [Scient getting started](docs/internals/scient-onboarding.md).
@@ -2896,15 +2951,19 @@ T3 refuses a new worktree only for a folder that is not a Git repository. A repo
 commit, no local branch and no remote passes its base check, then fails every worktree launch,
 and a scheduled task saved there with a worktree failed each run. Scient treats such a repository
 as a plain folder (`scient-fork/EmptyRepositoryWorkspace.ts`) unless the requested base resolves:
-the marked `isNonGitProject` entry in `ThreadLaunchService` makes task saves store a root
-strategy, and the marked `launch` normalization runs tasks already saved with a worktree at the
-root, as T3 does for Scratch. Only Git's "no remote configured" refusal counts as no remote.
+the marked `isNonGitProject` entry and `resolveClientWorkspaceStrategy` block in
+`ThreadLaunchService` make task saves store a root strategy (since T3's #56075 that resolver
+decides whether a folder with no repository at its root holds repositories), and the marked
+`launch` normalization runs tasks already saved with a worktree at the root, as T3 does for
+Scratch. Only Git's "no remote configured" refusal counts as no remote.
 
 A message sent into a thread whose worktree setup failed waits behind T3's `worktreeSetupPending`
 hold until someone retries setup, and T3's scheduled-task wait gave up only after a day. The
-marked wait in `ScheduledTaskService.recordRunFailure` calls
+marked wait in `ScheduledTaskService.recordRunOutcome` calls
 `scient/orchestration/WorktreeSetupHoldReport.ts`, which records that run as failed once it is
-stuck, including when the setup ahead of it fails later. `Orchestrator.ts` only re-exports the
+stuck, including when the setup ahead of it fails later. The scheduler keeps watching that
+message. Once it runs, the setup warning clears and the actual outcome counts. A completed
+one-time task is removed as usual. `Orchestrator.ts` only re-exports the
 predicate. Tested in `ThreadLaunchService.scient.test.ts` and `EmptyRepositoryWorkspace.test.ts`.
 T3 main has the same launch, save and wait code, so this is offered upstream; when T3 takes an
 equal change, use its version and delete the blocks, modules and tests.

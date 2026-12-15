@@ -2,7 +2,7 @@ import type { ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /**
  * Oh My Pi, Pi and Scient Agent list the user's own sign-ins and API keys together with the
@@ -92,7 +92,7 @@ export function parseModelSourceSectionKey(
 export function modelSourceSectionLabel(
   section: ModelSourceSection,
   providerDisplayName: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return section === "custom"
     ? resolve(msg("Scient custom models"))

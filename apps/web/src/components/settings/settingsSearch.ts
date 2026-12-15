@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
-import { mFallback, msg, useMessages, type Msg } from "gt-react";
+import { mSource, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { COMPUTE_LANGUAGE_CATALOG } from "@t3tools/contracts";
@@ -277,7 +277,6 @@ const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right
     to: "/settings/keybindings" as const,
     searchTerms: [command, ...defaultKeys],
     secondary: true,
-    ...(defaultKeys.length === 0 ? { targetId: "keybindings" } : {}),
   };
 });
 
@@ -750,7 +749,17 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Thread groups"),
     to: "/settings/labs",
     scope: "environment-defaults",
-    searchTerms: [msg("beta group related threads sidebar machines")],
+    searchTerms: [
+      msg(
+        "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
+      ),
+    ],
+  },
+  {
+    id: "thread-group-tint",
+    title: msg("Group color background"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta thread group tint colour background highlight sidebar")],
   },
   {
     id: "boring-sidebar-multiline",
@@ -778,6 +787,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
 
+  {
+    id: "open-threads-at-last-user-message",
+    title: msg("Open threads at your last message"),
+    to: "/settings/chat",
+    searchTerms: [msg("scroll position anchor jump bottom end last message reply start reading")],
+  },
   {
     id: "tool-call-visibility",
     title: msg("Tool calls in chat"),
@@ -870,8 +885,23 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta fast worktree checkout clone apfs copy-on-write cache macos speed")],
   },
   {
+    id: "podcast-narration-model",
+    title: msg("Narrate with"),
+    to: "/settings/transcription",
+    searchTerms: [msg("podcast narration text to speech TTS voice Phonon Grok audio")],
+  },
+  {
+    id: "recording-transcription-engine",
+    title: msg("Recording engine"),
+    to: "/settings/transcription",
+    environmentOnly: true,
+    searchTerms: [
+      msg("recordings default engine language lecture meeting audio transcript speech to text"),
+    ],
+  },
+  {
     id: "voice-transcription-destination",
-    title: msg("Transcribe with"),
+    title: msg("Dictate with"),
     to: "/settings/transcription",
     searchTerms: [
       msg(
@@ -948,6 +978,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("Cleanup"),
       msg("speech transcription polish clean provider prompt post-processing"),
+    ],
+  },
+  {
+    id: "voice-raw-audio",
+    title: msg("Raw audio"),
+    to: "/settings/transcription",
+    searchTerms: [
+      msg("Attach a recording instead of transcribing it when the model supports audio."),
     ],
   },
   {
@@ -1330,6 +1368,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("about check for updates download install upgrade release")],
   },
   {
+    // SCIENT-FORK:START — local automatic installation.
+    id: "automatic-updates",
+    title: msg("Automatically install updates"),
+    to: "/settings/about",
+    desktopOnly: true,
+  },
+  // SCIENT-FORK:END
+  {
     id: "update-track",
     title: msg("Update track"),
     to: "/settings/about",
@@ -1485,6 +1531,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     textGeneratorsOnly: true,
   },
   {
+    id: "provider-auto-update",
+    title: msg("Automatically update provider CLIs"),
+    to: "/settings/providers",
+    providerSettingsOnly: true,
+  },
+  {
     id: "provider-health-check-interval",
     title: msg("Health check interval"),
     to: "/settings/providers",
@@ -1500,8 +1552,9 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "voice-models",
-    title: msg("Voice models"),
+    title: msg("Speech models"),
     to: "/settings/transcription",
+    searchTerms: [msg("voice models download install dictation podcast narration voices Phonon")],
     desktopOnly: true,
   },
   {
@@ -1668,8 +1721,8 @@ export const SETTINGS_SEARCH_ITEMS = [
     // SCIENT-FORK:START — Scient Accounts: browser profile search follows its owner.
     to: "/settings/accounts",
     targetId: "accounts-browser-profiles",
+    searchTerms: [msg("Browsing"), msg("Chrome tabs sharing")],
     // SCIENT-FORK:END
-    searchTerms: [msg("Browsing")],
   },
   {
     id: "browser-default-profile",
@@ -2247,6 +2300,8 @@ export function settingsForThisPlatform(
   const transcriptionTargets = new Set([
     "voice-models",
     "voice-transcription-destination",
+    "podcast-narration-model",
+    "recording-transcription-engine",
     "voice-microphone",
     "dictation-shortcut-mode",
     "speech-models",
@@ -2275,7 +2330,7 @@ function titleMatchRank(title: string, query: string, queryTokens: ReadonlyArray
 export function searchSettings(
   query: string,
   items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS,
-  translate: (message: string | Msg) => string = mFallback,
+  translate: (message: string | Msg) => string = mSource,
 ): ReadonlyArray<SettingsSearchItem> {
   const normalizedQuery = normalizeSearchText(query);
   if (normalizedQuery.length === 0) return [];
@@ -2283,7 +2338,7 @@ export function searchSettings(
 
   return settingsForThisPlatform(items)
     .flatMap((item, index) => {
-      const title = normalizeSearchText(mFallback(item.title));
+      const title = normalizeSearchText(mSource(item.title));
       // The title as displayed, so search also works in the active language.
       const displayedTitle = normalizeSearchText(translate(item.title));
       const navLabel = SETTINGS_NAV_LABELS[item.to];
@@ -2294,7 +2349,7 @@ export function searchSettings(
         displayedTitle,
         normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),
         normalizeSearchText(displayedNavLabel),
-        ...(item.searchTerms ?? []).map((term) => normalizeSearchText(mFallback(term))),
+        ...(item.searchTerms ?? []).map((term) => normalizeSearchText(mSource(term))),
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(translate(term))),
       ];
       if (!queryTokens.every((token) => fields.some((field) => field.includes(token)))) return [];

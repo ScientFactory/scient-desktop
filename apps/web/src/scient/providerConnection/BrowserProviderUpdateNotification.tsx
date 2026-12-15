@@ -1,4 +1,4 @@
-import { msg, useGT } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   AuthProvidersManageScope,
@@ -25,7 +25,6 @@ import {
   connectedProviderEnvironments,
   useManagedRuntimeUpdates,
 } from "./useManagedRuntimeUpdates";
-import { m } from "~/i18n/messages";
 
 const dismissalsSchema = Schema.Struct({ keys: Schema.Array(Schema.String) });
 const seenNotificationKeys = new Set<string>();
@@ -42,6 +41,7 @@ interface AvailabilityNotice {
 }
 
 function useAvailabilityNotice(notice: AvailabilityNotice) {
+  const m = useMessages();
   const updateEnvironments = notice.update?.environments ?? [];
   const allowedEnvironments = useEnvironmentsWithScope(
     updateEnvironments,
@@ -132,7 +132,7 @@ function useAvailabilityNotice(notice: AvailabilityNotice) {
     seenNotificationKeys.add(key);
     id = toastManager.add(options);
     active.current = { id, key };
-  }, [notice, canUpdate, dismissals.keys, setDismissals, close, settings, update]);
+  }, [notice, canUpdate, dismissals.keys, setDismissals, close, settings, update, m]);
 }
 
 function BrowserAvailabilityNotices() {

@@ -1,5 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { DraftId } from "../../composerDraftStore";
@@ -35,7 +36,7 @@ const readOnlyThreadMenu = () =>
       titleRegeneration: true,
     },
     snoozePresets: [],
-    openInNewWindow: openInNewWindowMenuItem(),
+    openInNewWindow: openInNewWindowMenuItem(mSource),
   });
 
 const draftMenu = () =>
@@ -43,7 +44,7 @@ const draftMenu = () =>
     hasPath: false,
     hasBranch: false,
     hasProject: false,
-    openInNewWindow: openInNewWindowMenuItem(),
+    openInNewWindow: openInNewWindowMenuItem(mSource),
   });
 
 describe("open in new window", () => {

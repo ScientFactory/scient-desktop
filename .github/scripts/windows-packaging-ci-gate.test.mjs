@@ -25,6 +25,7 @@ NodeTest.test("only ordinary packaged source receives the PR installer proof", (
   for (const input of [
     "apps/desktop/resources/installer.nsh",
     "apps/desktop/src/electron/ElectronUpdater.ts",
+    "packages/shared/src/directoryEntries.ts",
     "packages/shared/src/scientDesktopIdentity.ts",
     "packages/shared/src/windowsSecurityDescriptor.ts",
     "native/resource-monitor/build.rs",
@@ -229,7 +230,7 @@ NodeTest.test(
       "apps/server/src/textGeneration/__tests__/prompt.ts",
       "apps/web/test/browserSetup.ts",
       "apps/server/src/workspace/knownWorkspaces.testkit.ts",
-      "apps/server/src/orchestration-v2/testkit/fixtures/shared.ts",
+      "apps/server/testkit/fixtures/shared.ts",
       "packages/effect-omp-rpc/test/fixtures/v18.3.1/live-turn.jsonl",
       "apps/desktop/src/__snapshots__/main.test.ts.snap",
       "apps/web/latexPaging.vitest.config.ts",
@@ -291,6 +292,10 @@ NodeTest.test(
       NodeAssert.equal(needsWindowsPackaging([...testOnly, path]), true, path);
       NodeAssert.equal(needsLinuxPackaging([...testOnly, path]), true, path);
     }
+    const setup = [".github/actions/setup-ci-deps/action.yml"];
+    NodeAssert.equal(needsWindowsPackaging(setup), true);
+    NodeAssert.equal(needsLinuxPackaging(setup), true);
+    NodeAssert.equal(needsRemoteServerPackaging(setup), true);
     // Test files that packaging jobs execute stay exact inputs.
     NodeAssert.equal(needsLinuxPackaging([".github/scripts/linux-packaging-probe.test.mjs"]), true);
     NodeAssert.equal(

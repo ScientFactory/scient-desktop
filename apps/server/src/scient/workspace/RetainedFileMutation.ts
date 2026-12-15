@@ -566,6 +566,8 @@ export async function inspectGuardedFile(
       ...(text ? { utf8 } : {}),
       revision: `sha256:${hash.digest("hex")}`,
       leadingRevision: `sha256:${leading.digest("hex")}`,
+      /** The descriptor's metadata for the bytes just hashed. */
+      stat: after,
     };
   } catch (cause) {
     if (absent(cause) || (cause as NodeJS.ErrnoException).code === "ELOOP") return null;
