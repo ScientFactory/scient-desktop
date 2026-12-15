@@ -108,7 +108,9 @@ the queue and cannot be quarantined.
 
 The same Git pack and object errors occurred at checkout in [Windows packaging](https://github.com/ScientFactory/scient-desktop/actions/runs/49298775669/job/151685424143)
 and [Document Lab on Intel](https://github.com/ScientFactory/scient-desktop/actions/runs/49316884305/job/151749951979)
-on 2026-12-14. Both passed on the second attempt. Three jobs across three runs including Web 12.
+on 2026-12-14. Earlier matches were [Web 9 on 12-12](https://github.com/ScientFactory/scient-desktop/actions/runs/49038203319/job/150838085361)
+and [Document Lab on 12-13](https://github.com/ScientFactory/scient-desktop/actions/runs/49173069896/job/151268248389).
+All four passed on the second attempt. Five jobs across five runs including Web 12.
 
 ## Fixed
 
