@@ -203,6 +203,26 @@ describe("finding text in a PDF with scanned pages", () => {
     expect(visits).toEqual(["3:0:3", "1:0:1", "2:0:2"]);
   });
 
+  it("finds a Turkish dotted capital I typed as a plain i in text read during a search", async () => {
+    await using reader = await openReader(["scan", "istanbul office"], {
+      height: 1_400,
+      slots: 1,
+      read: { 1: "Merkez İSTANBUL" },
+    });
+    await vi.waitFor(() => expect(reader.asked).toEqual([1]));
+
+    // Page 1 is searched without its reading, then the reading arrives mid-search.
+    reader.find("istanbul");
+    await vi.waitFor(() => {
+      expect(reader.found).toMatchObject({ state: FindState.FOUND, current: 1, total: 1 });
+    });
+    reader.release(1);
+    await vi.waitFor(() => expect(reader.found).toMatchObject({ total: 2 }));
+    await vi.waitFor(() =>
+      expect(reader.layer(1)!.querySelector(".highlight")?.textContent).toBe("İSTANBUL"),
+    );
+  });
+
   it("keeps an active query and avoids double-counting when the viewer re-applies the same document", async () => {
     await using reader = await openReader(["alpha needle", "beta needle"], {
       height: 1_000,
