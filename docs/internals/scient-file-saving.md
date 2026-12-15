@@ -32,11 +32,16 @@ use native retained publication.
 4. **Read back.** If the bytes are already on disk the save counts as done, which also
    settles a save whose answer was lost.
 
-Text saves check that the bytes they would replace are valid UTF-8, both at
+Revision-checked text saves check that the bytes they would replace are valid UTF-8, both at
 admission and at the final revision check. Even **Overwrite disk** cannot
 convert an unreadable file. A version restore may put back the original bytes
 without decoding them. A notebook restored this way must be readable as text
 before the server accepts another cell edit.
+
+**Save plan to workspace** supplies a destination without an expected revision.
+It keeps the existing overwrite behavior, including when another program
+changes the destination. Only a request for an exclusive create requires the
+name to remain free.
 
 A stale revision is refused and leaves the file untouched (`revision_conflict`). Any
 failure that left the target as before is reported as `"unchanged"`, with the system's

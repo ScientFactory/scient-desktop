@@ -480,6 +480,7 @@ export async function runWindowsRetainedMutation(
       await save({ phase: "prepared", ...(parentChange === undefined ? {} : { parentChange }) });
       await point("prepared");
       if (!creation) {
+        const textOnly = replacesTextOnly({ kind, condition, guardMaxBytes: input.guardMaxBytes });
         const snapshot =
           kind === "prune"
             ? null
@@ -487,7 +488,7 @@ export async function runWindowsRetainedMutation(
                 target,
                 input.guardMaxBytes,
                 input.nativePublicationHelper,
-                replacesTextOnly({ kind, guardMaxBytes: input.guardMaxBytes }),
+                textOnly,
               );
         if (
           kind !== "prune" &&
@@ -496,10 +497,9 @@ export async function runWindowsRetainedMutation(
             (condition === "revision" && snapshot.revision !== record.expected) ||
             (kind === "rename" && snapshot.revision !== stageRevision) ||
             (input.guardMaxBytes !== undefined &&
-              (snapshot.byteLength > input.guardMaxBytes ||
-                snapshot.binary ||
-                (replacesTextOnly({ kind, guardMaxBytes: input.guardMaxBytes }) &&
-                  !replaceableText(snapshot, input.guardMaxBytes)))))
+              (textOnly
+                ? !replaceableText(snapshot, input.guardMaxBytes)
+                : snapshot.byteLength > input.guardMaxBytes || snapshot.binary)))
         )
           return await finish("skipped", "revision");
         await save({ currentRevision: snapshot?.revision ?? null });

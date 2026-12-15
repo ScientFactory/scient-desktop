@@ -476,13 +476,16 @@ export async function fileRevision(file: string): Promise<string | null> {
 }
 
 /**
- * Only text saves guard a write by its first MiB. They may replace UTF-8 text only: the editor
- * shows any other file decoded or not at all, so its text written back would change the bytes.
+ * A revision-checked editor save must not write decoded text back over other bytes.
+ * Saving a proposed plan names a destination without a source revision and keeps its
+ * existing overwrite behavior.
  */
 export const replacesTextOnly = (intent: {
   readonly kind?: RetainedMutationInput["kind"];
+  readonly condition?: RetainedMutationInput["condition"];
   readonly guardMaxBytes?: number | undefined;
-}) => intent.kind === "write" && intent.guardMaxBytes !== undefined;
+}) =>
+  intent.kind === "write" && intent.condition === "revision" && intent.guardMaxBytes !== undefined;
 
 /** Whether a text save may replace a file: all of it was read, it has no NUL and is UTF-8. */
 export const replaceableText = (
@@ -1171,21 +1174,20 @@ async function run(
   };
   const guarded = async (file: string) => {
     if (!(await regular(file))) return false;
-    const textOnly = replacesTextOnly({ kind, guardMaxBytes: input.guardMaxBytes });
-    if (condition !== "revision" && !textOnly) return true;
+    if (condition !== "revision") return true;
+    const textOnly = replacesTextOnly({ kind, condition, guardMaxBytes: input.guardMaxBytes });
     const snapshot = await inspectGuardedFile(file, input.guardMaxBytes, undefined, textOnly);
     if (!snapshot) return false;
-    if (condition === "revision")
-      record = {
-        ...record,
-        currentRevision:
-          input.guardMaxBytes === undefined ? snapshot.revision : snapshot.leadingRevision,
-      };
-    if (textOnly && !replaceableText(snapshot, input.guardMaxBytes!)) return false;
-    if (condition !== "revision") return true;
+    record = {
+      ...record,
+      currentRevision:
+        input.guardMaxBytes === undefined ? snapshot.revision : snapshot.leadingRevision,
+    };
     if (
       input.guardMaxBytes !== undefined &&
-      (snapshot.byteLength > input.guardMaxBytes || snapshot.binary)
+      (textOnly
+        ? !replaceableText(snapshot, input.guardMaxBytes)
+        : snapshot.byteLength > input.guardMaxBytes || snapshot.binary)
     )
       return false;
     return snapshot.revision === record.expected;
@@ -1281,14 +1283,11 @@ async function run(
     (record.phase === "preparing" || record.phase === "prepared")
   )
     return finish("skipped", "revision");
-  // This durable refusal is definitive: no native source syscall was admitted. A text save
-  // also refuses here, unguarded, a standing file that is not whole UTF-8 text.
+  // This durable refusal is definitive: no native source syscall was admitted.
   if (
     record.sourceMutation === false &&
     (record.phase === "preparing" || record.phase === "prepared") &&
-    (condition === "revision" ||
-      (replacesTextOnly({ kind, guardMaxBytes: input.guardMaxBytes }) &&
-        (await regular(target)))) &&
+    condition === "revision" &&
     !(await guarded(target))
   )
     return finish("skipped", record.currentRevision === null ? "target" : "revision");

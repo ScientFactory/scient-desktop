@@ -1413,11 +1413,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
     };
     await beforeChange(() => NodeFSP.mkdir(directory, { recursive: true }));
     await folderUnchanged();
-    // A text save that found no file creates one: a file that appeared meanwhile is never replaced.
-    const exclusive =
-      intent.kind === "create" ||
-      intent.condition === "absent" ||
-      (replacesTextOnly(intent) && !snapshot);
+    const exclusive = intent.kind === "create" || intent.condition === "absent";
     const standing = snapshot ? await beforeChange(() => NodeFSP.stat(resolved.target)) : null;
     const mode = standing ? Number(standing.mode) & 0o7777 : intent.executable ? 0o777 : 0o666;
     await sweepTemporaries(resolved.target);
@@ -1449,10 +1445,8 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         refused ??= stage;
       });
       // Narrow the window for another program: check the folder and guarded bytes again last.
-      // A text save checks them even unguarded: only the bytes found to be text may be replaced.
       await folderUnchanged();
-      const recheck = (intent.condition === "revision" || replacesTextOnly(intent)) && snapshot;
-      if (recheck) {
+      if (intent.condition === "revision" && snapshot) {
         const now = await beforeChange(() =>
           inspectGuardedFile(resolved.target, intent.guardMaxBytes, deps.nativePublicationHelper),
         );
@@ -1480,7 +1474,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
           if (refused !== null) throw refused;
           // Checked before each try, since a held file can keep this waiting.
           await replaceByRename(temporary, resolved.target, async (from, to) => {
-            if (recheck) {
+            if (intent.condition === "revision" && snapshot) {
               const now = await inspectGuardedFile(
                 resolved.target,
                 intent.guardMaxBytes,
@@ -1825,7 +1819,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       replacesTextOnly(intent) &&
       snapshot &&
       !replaceableText(snapshot, intent.guardMaxBytes!) &&
-      (intent.condition !== "revision" || snapshot.revision === intent.expectedRevision)
+      snapshot.revision === intent.expectedRevision
     )
       throw new WorkspaceBinaryFileError({
         workspaceRoot: input.cwd,
@@ -3030,7 +3024,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
     if (
       result.outcome === "skipped" &&
       result.sourceMutation === false &&
-      intent.kind === "write"
+      replacesTextOnly(intent)
     ) {
       const current = yield* Effect.promise(() =>
         inspectGuardedFile(
@@ -3043,7 +3037,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       if (
         current &&
         !replaceableText(current, intent.guardMaxBytes) &&
-        (input.expectedRevision === undefined || current.revision === input.expectedRevision)
+        current.revision === input.expectedRevision
       )
         return yield* new WorkspaceBinaryFileError({
           workspaceRoot: input.cwd,
