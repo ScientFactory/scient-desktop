@@ -47,12 +47,42 @@ export const storagePressure = Effect.fn("HistoryMaintenance.pressure")(
 export type Pressure = Effect.Success<ReturnType<typeof storagePressure>> | "paused";
 export type Activity = Pressure | "working" | "complete" | "retry";
 
+// On persistent page errors, leave source data alone and defer the smallest safe
+// range until the next sweep. A transient disk error must not disable a whole job.
+const deferPage = Effect.fn("HistoryMaintenance.deferPage")(function* (
+  sql: SqlClient.SqlClient,
+  name: string,
+) {
+  yield* sql`INSERT OR IGNORE INTO scient_storage_progress(job,cursor) VALUES (${name},0)`;
+  if (name === "forks") {
+    yield* sql`UPDATE scient_storage_progress SET (owner,cursor,skipped)=(
+      SELECT thread_id,max(position),skipped+count(*) FROM (
+        SELECT thread_id,position FROM scient_fork_history WHERE (thread_id,position)>(owner,cursor)
+        ORDER BY thread_id,position LIMIT 32
+      ) GROUP BY thread_id ORDER BY thread_id LIMIT 1
+    ) WHERE job='forks'`;
+    return;
+  }
+  const table =
+    name === "imports"
+      ? "scient_legacy_reconciliation_changes"
+      : name === "summaries"
+        ? "scient_history_bodies"
+        : "orchestration_v2_projection_" + name;
+  yield* sql`UPDATE scient_storage_progress SET (cursor,skipped)=(
+    SELECT coalesce(max(pos),cursor),skipped+count(*) FROM (
+      SELECT rowid AS pos FROM ${sql(table)} WHERE rowid>cursor ORDER BY rowid LIMIT ${name === "summaries" ? 1 : 128}
+    )
+  ) WHERE job=${name}`;
+});
+
 // A pass drains every class fairly. New tail rows are picked up on each wake. Occasionally rewind
 // all scan hints to pick up edits, rows skipped during import, and rowids changed by offline repair.
 export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
   sql: SqlClient.SqlClient,
   pressure: Effect.Effect<Pressure>,
   report: (activity: Activity) => void,
+  failures = new Map<string, number>(),
 ) {
   const state = yield* pressure;
   if (state !== "idle" && state !== "active") {
@@ -60,7 +90,7 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
     return;
   }
   const now = yield* Clock.currentTimeMillis;
-  yield* sql`UPDATE scient_storage_progress SET cursor=0,owner='',next_sweep=0
+  yield* sql`UPDATE scient_storage_progress SET cursor=0,owner='',next_sweep=0,skipped=0
   WHERE next_sweep>0 AND (next_sweep<=${now} OR next_sweep>${now + WEEK})`;
   let started = yield* Clock.monotonicTimeNanos;
   let mode = state;
@@ -97,10 +127,17 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
       const result = yield* work.pipe(
         Effect.match({ onFailure: () => null, onSuccess: (value) => value }),
       );
+      if (result !== null) failures.delete(name);
       if (!result) {
         pending.delete(job);
         if (result === null) {
           failed = true;
+          const attempts = (failures.get(name) ?? 0) + 1;
+          failures.set(name, attempts);
+          if (attempts >= 3) {
+            yield* sql.withTransaction(deferPage(sql, name));
+            failures.delete(name);
+          }
           yield* Effect.logWarning("Database cleanup deferred a history batch", { job: name });
         } else {
           const done = yield* Clock.currentTimeMillis;

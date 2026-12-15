@@ -203,6 +203,15 @@ it.layer(TestLayer)("shared archived history bodies", (it) => {
         assert.deepEqual(yield* snapshot, before);
         assert.throws(() => summaryChunkSql(sql, 1, 65536), /aligned frame/);
         assert.throws(() => summaryChunkSql(sql, 0, 10), /aligned frame/);
+        // Even a crash followed by removal of the last owner leaves no staged fragments.
+        yield* Effect.exit(packSummaryPage(sql, Effect.interrupt));
+        assert.isAbove((yield* sql`SELECT hash FROM scient_history_frames`).length, 0);
+        yield* sql`CREATE TEMP TABLE owners AS SELECT * FROM scient_handoff_shared_sources`;
+        yield* sql`DELETE FROM scient_handoff_shared_sources`;
+        yield* packSummaryPage(sql, Effect.void);
+        assert.deepEqual(yield* sql`SELECT hash FROM scient_history_frames`, []);
+        yield* sql`INSERT INTO scient_handoff_shared_sources SELECT * FROM owners`;
+        yield* sql`UPDATE scient_storage_progress SET cursor=0 WHERE job='summaries'`;
         // The summary is now paged out of independent, checksummed frames.
         assert.isTrue(yield* packSummaryPage(sql, Effect.void));
         assert.deepStrictEqual(

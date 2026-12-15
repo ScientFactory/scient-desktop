@@ -279,12 +279,19 @@ function HistoryRow({
   const [pending, setPending] = useState(false);
   const working = history.activity === "working";
   const paused = history.activity === "paused";
+  const canPause =
+    working ||
+    history.activity === "checkpoint" ||
+    history.activity === "low-space" ||
+    history.activity === "active" ||
+    history.activity === "unavailable" ||
+    history.activity === "retry";
   const change = async () => {
     setPending(true);
     try {
       const result = await optimize({
         environmentId,
-        input: { action: working ? "pause" : "optimize" },
+        input: { action: canPause ? "pause" : "optimize" },
       });
       if (result._tag !== "Success" && !isAtomCommandInterrupted(result))
         toastManager.add({
@@ -325,7 +332,7 @@ function HistoryRow({
       control={
         allowed ? (
           <Button focus="edge" disabled={pending} variant="outline" size="xs" onClick={change}>
-            {working ? gt`Pause` : paused ? gt`Resume` : gt`Optimize now`}
+            {canPause ? gt`Pause` : paused ? gt`Resume` : gt`Optimize now`}
           </Button>
         ) : undefined
       }

@@ -142,3 +142,32 @@ it.effect("a newer write wins even if it keeps the original timestamp and length
     );
   }).pipe(Effect.provide(layerMemory)),
 );
+
+it.effect("defers a repeatedly failing page and continues with later history", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* seedModern(sql);
+    yield* sql`CREATE TRIGGER refused BEFORE UPDATE OF scient_packed ON orchestration_v2_projection_turn_items
+      WHEN OLD.ordinal=0 BEGIN SELECT RAISE(ABORT,'refused'); END`;
+    const failures = new Map<string, number>();
+    const run = maintainHistory(sql, Effect.succeed("idle"), () => {}, failures).pipe(
+      Effect.provideService(Clock.Clock, { ...(yield* Clock.Clock), sleep: () => Effect.yieldNow }),
+    );
+    for (let i = 0; i < 4; i++) yield* run;
+    assert.deepEqual(
+      yield* sql`SELECT count(*) AS n FROM orchestration_v2_projection_turn_items WHERE scient_packed IS NOT NULL`,
+      [{ n: 64 }],
+    );
+    assert.deepEqual(
+      yield* sql`SELECT skipped FROM scient_storage_progress WHERE job='turn_items'`,
+      [{ skipped: 128 }],
+    );
+    yield* sql`DROP TRIGGER refused`;
+    yield* sql`UPDATE scient_storage_progress SET next_sweep=691200000`;
+    yield* run;
+    assert.deepEqual(
+      yield* sql`SELECT converted,skipped FROM scient_storage_progress WHERE job='turn_items'`,
+      [{ converted: 192, skipped: 0 }],
+    );
+  }).pipe(Effect.provide(layerMemory)),
+);

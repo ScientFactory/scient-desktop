@@ -281,13 +281,8 @@ const make = Effect.gen(function* () {
   const optimizeHistory = Effect.fn("DatabaseStorage.optimizeHistory")(
     function* (action: "pause" | "optimize") {
       const stop = action === "pause";
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
-          yield* sql`INSERT INTO scient_storage_progress (job,cursor) VALUES ('paused',${stop ? 1 : 0})
+      yield* sql`INSERT INTO scient_storage_progress (job,cursor) VALUES ('paused',${stop ? 1 : 0})
         ON CONFLICT(job) DO UPDATE SET cursor=excluded.cursor`;
-          if (!stop) yield* sql`UPDATE scient_storage_progress SET next_sweep=1 WHERE next_sweep>0`;
-        }),
-      );
       paused = stop;
       activity = stop ? "paused" : "working";
       if (!stop) yield* Queue.offer(wake, undefined);
@@ -297,12 +292,20 @@ const make = Effect.gen(function* () {
       () => new DatabaseReclaimError({ reason: "Could not update database optimization." }),
     ),
   );
+  const activityChanges = yield* Queue.sliding<void>(1);
+  yield* forkParked(
+    Effect.forever(Queue.take(activityChanges).pipe(Effect.andThen(publishStatus))),
+  );
   const optimize = maintainHistory(
     sql,
     Effect.suspend(() => (paused ? Effect.succeed("paused" as const) : pressure)),
     (next) => {
-      activity = next;
+      if (activity !== next) {
+        activity = next;
+        Queue.offerUnsafe(activityChanges, undefined);
+      }
     },
+    new Map(),
   ).pipe(
     Effect.catchCause(() =>
       Effect.sync(() => {

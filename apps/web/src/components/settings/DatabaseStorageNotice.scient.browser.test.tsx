@@ -22,7 +22,9 @@ vi.mock(import("../../state/server"), async (original) => {
     canReclaim: true,
     compactCommand: "scient doctor",
     history: {
-      activity: state.activity,
+      get activity() {
+        return state.activity;
+      },
       packed: 24519,
       removed: 100,
       skipped: 0,
@@ -93,3 +95,26 @@ it("shows online maintenance separately from a restart to reclaim pages", async 
   await pause.click();
   expect(state.command).toHaveBeenCalledWith({ environmentId: "host", input: { action: "pause" } });
 });
+
+it.each(["low-space", "checkpoint", "unavailable", "retry"])(
+  "lets the user pause while waiting for %s",
+  async (activity) => {
+    state.activity = activity;
+    try {
+      await using screen = await render(
+        <RegistryProvider>
+          <DatabaseStorageNotice
+            environments={[{ environmentId: EnvironmentId.make("host"), label: "This Mac" }]}
+          />
+        </RegistryProvider>,
+      );
+      await screen.getByRole("button", { name: "Pause" }).click();
+      expect(state.command).toHaveBeenLastCalledWith({
+        environmentId: "host",
+        input: { action: "pause" },
+      });
+    } finally {
+      state.activity = "working";
+    }
+  },
+);

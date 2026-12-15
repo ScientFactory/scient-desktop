@@ -29,6 +29,19 @@ export const packSummaryPage = Effect.fn("SummaryFrames.pack")(function* (
   sql: SqlClient.SqlClient,
   between: Effect.Effect<void>,
 ) {
+  // A crash can leave unpublished frames behind, even if a source disappears
+  // before the next scan. Only one summary can be in progress per server.
+  const [pending] = yield* sql<{
+    owner: string;
+  }>`SELECT owner FROM scient_storage_progress WHERE job='summary-stage'`;
+  if (pending)
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* sql`DELETE FROM scient_history_frames WHERE hash=unhex(${pending.owner})
+      AND NOT EXISTS(SELECT 1 FROM scient_history_bodies WHERE hash=unhex(${pending.owner}) AND typeof(body)='blob')`;
+        yield* sql`DELETE FROM scient_storage_progress WHERE job='summary-stage'`;
+      }),
+    );
   const cursor = yield* readCursor(sql, job);
   const rows = yield* sql<{ pos: number; hash: Uint8Array; bytes: number; eligible: number }>`
  SELECT rowid AS pos,hash,bytes,
@@ -68,6 +81,9 @@ export const packSummaryPage = Effect.fn("SummaryFrames.pack")(function* (
     }
     yield* sql.withTransaction(
       Effect.gen(function* () {
+        if (start === 0)
+          yield* sql`INSERT INTO scient_storage_progress(job,cursor,owner)
+          VALUES ('summary-stage',0,hex(${hash}))`;
         for (const { offset, frame } of frames)
           yield* sql`INSERT OR REPLACE INTO scient_history_frames(hash,offset,frame) VALUES (${hash},${offset},${frame})`;
       }),
@@ -99,6 +115,7 @@ export const packSummaryPage = Effect.fn("SummaryFrames.pack")(function* (
       if (!changed.length)
         yield* sql`DELETE FROM scient_history_frames WHERE hash=${hash}
     AND NOT EXISTS(SELECT 1 FROM scient_history_bodies WHERE hash=${hash} AND typeof(body)='blob')`;
+      yield* sql`DELETE FROM scient_storage_progress WHERE job='summary-stage'`;
       yield* recordProgress(
         sql,
         job,
