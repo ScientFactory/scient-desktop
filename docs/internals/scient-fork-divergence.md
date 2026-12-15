@@ -148,15 +148,14 @@ merge resolution.
 Every fork, from web, mobile and MCP, is T3's `thread.fork` through the Orchestrator. Scient's
 choices ride on it as `scient: { boundary, workspaceMode }` (`scientConversationFork.ts`): the
 boundary is an assistant response, a user message or a running turn. A command without them
-(mobile, MCP) forks after the settled run its source point names. The Orchestrator's one mount
-hands every fork that is not a side chat to
-[`ConversationForkDispatch`](../../apps/server/src/orchestration-v2/scient-fork/ConversationForkDispatch.ts):
-[`ConversationForkService.admit`](../../apps/server/src/orchestration-v2/scient-fork/ConversationForkService.ts)
-hydrates legacy source facts through `LegacyV1ThreadImporter` and uses
-[`ConversationForkPlan`](../../apps/server/src/orchestration-v2/scient-fork/ConversationForkPlan.ts)
-to freeze the exact retained prefix; T3's `ThreadForkService` builds the thread and transfer; the
-frozen facts replace T3's live source link. Side chats stay T3's live view and carry none of a
-parent's fork state. A mobile or MCP fork whose project or folder is unavailable works in T3's
+(mobile, MCP) forks after the settled run its source point names. All forks share the Orchestrator's runtime check,
+transfer allocation, group planning, `ThreadForkService` call and event sequence.
+For a conversation fork, [admission](../../apps/server/src/orchestration-v2/scient-fork/ConversationForkService.ts)
+hydrates legacy source facts and [plans the exact retained prefix](../../apps/server/src/orchestration-v2/scient-fork/ConversationForkPlan.ts).
+[ConversationForkDispatch](../../apps/server/src/orchestration-v2/scient-fork/ConversationForkDispatch.ts)
+replaces the live link with frozen facts and commits the history, draft and workspace setup
+in the same transaction. An empty prefix has no transfer. Side chats keep T3's live view.
+A mobile or MCP fork whose project or folder is unavailable works in T3's
 folder without a restore point, as before; a web fork requires its project.
 
 1. The service checks the owning project, source message/run, actual workspace, retained

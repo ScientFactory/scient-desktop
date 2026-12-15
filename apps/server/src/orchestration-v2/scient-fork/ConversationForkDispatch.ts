@@ -5,24 +5,19 @@
  */
 import {
   OrchestrationDispatchCommandError,
-  type ContextTransferId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ContextSourcePoint,
   type OrchestrationV2ContextTransfer,
   type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type ScientConversationFork,
-  type ThreadId,
 } from "@t3tools/contracts";
 import {
   ProviderTextSnapshotError,
   type CapturedProviderText,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
+import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -32,11 +27,9 @@ import type { PendingOrchestrationEffectV2 } from "../EffectOutbox.ts";
 import type {
   OrchestratorCommandRejectedError,
   OrchestratorDispatchError,
-  OrchestratorV2Error,
 } from "../Orchestrator.ts";
 import type { ProjectionStoreV2Shape } from "../ProjectionStore.ts";
 import { isForkableSourceRunStatus, type ThreadForkServiceV2Shape } from "../ThreadForkService.ts";
-import { newGroupFor } from "../threadGroups.ts";
 import { conversationForkBoundaryItem } from "./ConversationForkBoundaryItem.ts";
 import {
   conversationForkHistoryEvents,
@@ -49,7 +42,7 @@ import type {
   ConversationForkService,
   ThreadForkV2Command,
 } from "./ConversationForkService.ts";
-import type { Emit, MapDispatchError } from "./DispatchDeps.ts";
+import type { EmitEvent, MapDispatchError } from "./DispatchDeps.ts";
 import type { ForkHistoryEntry } from "./ForkHistory.ts";
 
 /** A running turn's unsaved text, captured before the fork took its thread locks. */
@@ -78,7 +71,7 @@ const isForkRefusal = Schema.is(
 );
 
 /** The fork's T3 thread with Scient's frozen facts in place of the live source link. */
-function withFrozenFacts(input: {
+export function withFrozenFacts(input: {
   readonly command: ThreadForkV2Command;
   readonly admission: ConversationForkAdmission;
   readonly targetThread: Effect.Success<
@@ -140,24 +133,37 @@ function withFrozenFacts(input: {
   return { targetThread, transfer, conversationFork };
 }
 
-export const dispatchConversationFork = Effect.fn("ConversationForkDispatch.dispatch")(function* (
+export const readConversationForkSource = Effect.fn("ConversationForkDispatch.source")(function* (
+  projectionStore: Pick<ProjectionStoreV2Shape, "findThread" | "getThreadProjection">,
+  command: ThreadForkV2Command,
+  mapDispatchError: MapDispatchError,
+  reject: (cause: unknown) => OrchestratorCommandRejectedError,
+) {
+  // Accepted retries replay their receipt before dispatch; a fresh fork never
+  // resurrects a tombstone or replaces another conversation.
+  const destinationExists =
+    (yield* projectionStore.findThread(command.targetThreadId).pipe(mapDispatchError(command))) !==
+    null;
+  if (destinationExists)
+    return yield* reject("The destination already exists. Choose a new fork identity.");
+  const capture = yield* RunningForkCapture;
+  // A running fork plans from its source as the capture read it, at the captured frame.
+  const projection =
+    capture?.projection ??
+    (yield* projectionStore
+      .getThreadProjection(command.sourceThreadId)
+      .pipe(mapDispatchError(command)));
+  return { projection, capture };
+});
+
+export const admitConversationFork = Effect.fn("ConversationForkDispatch.admit")(function* (
   deps: {
     readonly conversationForks: ConversationForkService["Service"];
-    readonly threadForkService: ThreadForkServiceV2Shape;
-    readonly projectionStore: Pick<ProjectionStoreV2Shape, "findThread" | "getThreadProjection">;
-    readonly allocateTransferId: Effect.Effect<ContextTransferId, OrchestratorDispatchError>;
-    readonly mapDispatchError: MapDispatchError;
-    readonly emit: Emit;
-    readonly refuseAboveDispatchModeLimit: (
-      command: ThreadForkV2Command,
-      threadId: ThreadId,
-      thread: OrchestrationV2AppThread,
-    ) => Effect.Effect<void, OrchestratorV2Error>;
+    readonly projection: OrchestrationV2ThreadProjection;
+    readonly capture: CapturedProviderText | null;
     readonly reject: (cause: unknown) => OrchestratorCommandRejectedError;
     /** Upstream's failure for a T3 source point, so callers see what a T3 fork returns. */
     readonly fail: (cause: string) => OrchestratorDispatchError;
-    /** Labs → Thread groups, read when the fork plans its group as T3's fork does. */
-    readonly threadGroupsEnabled: Effect.Effect<boolean>;
     /** The folder T3 gives a fork of this run; a mobile or MCP fork falls back to it. */
     readonly runtimeCwd: (
       projection: OrchestrationV2ThreadProjection,
@@ -166,42 +172,11 @@ export const dispatchConversationFork = Effect.fn("ConversationForkDispatch.disp
     readonly runForSourcePoint: (
       projection: OrchestrationV2ThreadProjection,
     ) => OrchestrationV2Run | null;
-    readonly providerThreadForRun: (
-      projection: OrchestrationV2ThreadProjection,
-      run: OrchestrationV2Run,
-    ) => OrchestrationV2ProviderThread | undefined;
-    readonly providerTurnForRun: (
-      projection: OrchestrationV2ThreadProjection,
-      run: OrchestrationV2Run,
-    ) => OrchestrationV2ProviderTurn | undefined;
-    readonly contextSourcePointForRun: (
-      projection: OrchestrationV2ThreadProjection,
-      run: OrchestrationV2Run,
-    ) => OrchestrationV2ContextSourcePoint;
   },
   command: ThreadForkV2Command,
-  events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
 ) {
-  const { conversationForks, mapDispatchError, projectionStore } = deps;
-  // Accepted retries replay their receipt before dispatch; a fresh fork never
-  // resurrects a tombstone or replaces another conversation.
-  const destinationExists =
-    (yield* projectionStore.findThread(command.targetThreadId).pipe(mapDispatchError(command))) !==
-    null;
-  if (destinationExists)
-    return yield* deps.reject("The destination already exists. Choose a new fork identity.");
-  const capture = yield* RunningForkCapture;
-  // A running fork plans from its source as the capture read it, at the captured frame.
-  const projection =
-    capture?.projection ??
-    (yield* projectionStore
-      .getThreadProjection(command.sourceThreadId)
-      .pipe(mapDispatchError(command)));
-  // Read under the source's lock; validate the modes copied here, not an earlier read.
-  yield* deps.refuseAboveDispatchModeLimit(command, command.sourceThreadId, projection.thread);
-  if (projection.thread.deletedAt !== null)
-    return yield* deps.reject("The original conversation was deleted.");
+  const { conversationForks, projection, capture } = deps;
   let boundary: ConversationForkBoundary;
   let fallbackCwd: string | undefined;
   if (command.scient !== undefined) boundary = command.scient.boundary;
@@ -233,94 +208,36 @@ export const dispatchConversationFork = Effect.fn("ConversationForkDispatch.disp
   // T3's builder takes only a settled run; Scient's frozen facts own every other boundary.
   const sourceRun =
     boundaryRun !== null && isForkableSourceRunStatus(boundaryRun.status) ? boundaryRun : null;
-  const now = command.createdAt ?? (yield* DateTime.now);
-  const transferId = yield* deps.allocateTransferId;
-  // As T3's fork: the fork joins its source's group, and an ungrouped source joins a new one
-  // with it. The source's lock is held, so its current row is the one to regroup.
-  const groupSource = (yield* deps.threadGroupsEnabled)
-    ? yield* projectionStore.findThread(command.sourceThreadId).pipe(mapDispatchError(command))
-    : null;
-  const madeGroup =
-    groupSource !== null && groupSource.group == null ? newGroupFor(groupSource) : undefined;
-  const group = groupSource?.group ?? madeGroup;
-  const planned = yield* deps.threadForkService
-    .plan({
-      sourceProjection: admission.projection,
-      sourceRun,
-      sourceProviderThread:
-        sourceRun === null ? undefined : deps.providerThreadForRun(admission.projection, sourceRun),
-      sourceTokenUsage: undefined,
-      canonicalSourcePoint:
-        sourceRun === null
-          ? { threadId: admission.projection.thread.id }
-          : deps.contextSourcePointForRun(admission.projection, sourceRun),
-      transferId,
+  const finish = Effect.fn("ConversationForkDispatch.finish")(function* (
+    conversationFork: ScientConversationFork,
+    now: DateTime.Utc,
+    emitEvent: EmitEvent,
+  ) {
+    for (const event of conversationForkHistoryEvents({
       targetThreadId: command.targetThreadId,
-      ...(command.title === undefined ? {} : { title: command.title }),
-      ...(group == null ? {} : { group }),
-      createdBy: command.createdBy,
-      creationSource: command.creationSource,
-      createdAt: now,
-    })
-    .pipe(mapDispatchError(command));
-  const { targetThread, transfer, conversationFork } = withFrozenFacts({
-    command,
-    admission,
-    targetThread: planned.targetThread,
-    transfer: planned.transfer,
-    sourceTokenUsage:
-      boundaryRun === null
-        ? undefined
-        : deps.providerTurnForRun(admission.projection, boundaryRun)?.tokenUsage,
-  });
-  const emitEvent = deps.emit(events, command);
-  yield* emitEvent({
-    type: "thread.created",
-    threadId: command.targetThreadId,
-    providerInstanceId: targetThread.providerInstanceId,
-    occurredAt: now,
-    payload: targetThread,
-  });
-  if (groupSource !== null && madeGroup !== undefined)
-    yield* emitEvent({
-      type: "thread.tags-updated",
-      threadId: groupSource.id,
-      providerInstanceId: groupSource.providerInstanceId,
+      history: admission.plan,
+      boundaryItem: conversationForkBoundaryItem({
+        targetThreadId: command.targetThreadId,
+        source: admission.markerSource,
+        ordinal: admission.plan.history.length,
+        createdAt: now,
+      }),
       occurredAt: now,
-      payload: { ...groupSource, group: madeGroup },
-    });
-  // An empty prefix (a fork from the first message) has no context to carry.
-  if (admission.plan.history.length > 0)
-    yield* emitEvent({
-      type: "context-transfer.created",
-      threadId: command.targetThreadId,
-      providerInstanceId: transfer.sourceProviderInstanceId ?? targetThread.providerInstanceId,
-      occurredAt: now,
-      payload: transfer,
-    });
-  for (const event of conversationForkHistoryEvents({
-    targetThreadId: targetThread.id,
-    history: admission.plan,
-    boundaryItem: conversationForkBoundaryItem({
-      targetThreadId: targetThread.id,
-      source: admission.markerSource,
-      ordinal: admission.plan.history.length,
-      createdAt: now,
-    }),
-    occurredAt: now,
-  }))
-    yield* emitEvent(event);
-  const provision = conversationForkProvisionEffect(
-    command.commandId,
-    targetThread.id,
-    conversationFork,
-  );
-  if (provision !== undefined) yield* Ref.update(effects, (existing) => [...existing, provision]);
-  return {
-    forkHistory: admission.plan.history,
-    commit: (commit, plannedEvents) =>
-      conversationForks
-        .commit({ command, admission, capture, events: plannedEvents, conversationFork, commit })
-        .pipe(Effect.catchIf(isForkRefusal, (cause) => Effect.fail(deps.reject(cause)))),
-  } satisfies ConversationForkCommitPlan;
+    }))
+      yield* emitEvent(event);
+    const provision = conversationForkProvisionEffect(
+      command.commandId,
+      command.targetThreadId,
+      conversationFork,
+    );
+    if (provision !== undefined) yield* Ref.update(effects, (existing) => [...existing, provision]);
+    return {
+      forkHistory: admission.plan.history,
+      commit: (commit, plannedEvents) =>
+        conversationForks
+          .commit({ command, admission, capture, events: plannedEvents, conversationFork, commit })
+          .pipe(Effect.catchIf(isForkRefusal, (cause) => Effect.fail(deps.reject(cause)))),
+    } satisfies ConversationForkCommitPlan;
+  });
+  return { admission, boundaryRun, sourceRun, finish };
 });
