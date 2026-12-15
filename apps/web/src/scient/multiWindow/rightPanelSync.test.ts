@@ -93,3 +93,33 @@ describe("side panel state across app windows", () => {
     expect(panelView(first, threadA)).toMatchObject({ activeSurfaceId: "pull-requests" });
   });
 });
+
+it("keeps the desktop preview slot, close and restart layout local to each app window", async () => {
+  const storage = sharedLocalStorage();
+  const secondary = sharedLocalStorage();
+  async function desktop(additionalAppWindow: boolean) {
+    return openAppWindow(storage, async () => {
+      Object.assign(window, { desktopBridge: { additionalAppWindow }, sessionStorage: secondary });
+      return (await import("../../rightPanelStore")).useRightPanelStore;
+    });
+  }
+  using a = await desktop(false);
+  a.module.getState().openFile(threadA, "paper.pdf", undefined, "preview");
+  using b = await desktop(true);
+  const key = scopedThreadKey(threadA);
+  expect(b.module.getState().byThreadKey[key]).toBeUndefined();
+  b.module.getState().openFile(threadA, "paper.pdf", undefined, "preview");
+  b.module.getState().setMaximized(threadA, true);
+  a.module.getState().openFile(threadA, "notes.md", 23, "preview");
+  b.receiveStorageEvent(RIGHT_PANEL_STORAGE_KEY);
+  expect(b.module.getState().byThreadKey[key]).toMatchObject({
+    activeSurfaceId: "file:paper.pdf",
+    maximized: true,
+  });
+  a.module.getState().closeSurface(threadA, "file:notes.md");
+  b.receiveStorageEvent(RIGHT_PANEL_STORAGE_KEY);
+  using reload = await desktop(true);
+  expect(reload.module.getState().byThreadKey[key]?.activeSurfaceId).toBe("file:paper.pdf");
+  using restart = await desktop(false);
+  expect(restart.module.getState().byThreadKey[key]?.isOpen ?? false).toBe(false);
+});

@@ -137,6 +137,13 @@ export function followPreviewSessions(
 ): void {
   if (readEnvironmentSupportsServerBrowser(threadRef.environmentId) && !state.listLoaded) return;
   const sessions = Object.values(state.sessions);
+  // SCIENT-FORK: Explicit opens add their own tab. A shared snapshot must not recreate a
+  // moved tab, or open every browser in every window. Only surface new arrivals here.
+  const independent =
+    typeof window !== "undefined" && window.desktopBridge?.additionalAppWindow !== undefined;
+  const acceptsNew = !independent || document.hasFocus();
+  const baseline =
+    independent && (window.desktopBridge?.additionalAppWindow || previous?.listLoaded);
   // A closed popup returns to the tab that opened it, while that tab is still open.
   const openerTabIds = new Map<string, string>();
   for (const closed of Object.values(previous?.sessions ?? {})) {
@@ -153,7 +160,14 @@ export function followPreviewSessions(
     sessions.map((session) => session.tabId),
     new Set(
       sessions
-        .filter((session) => isHiddenFromPanel(session, state.closingTabIds))
+        .filter(
+          (session) =>
+            isHiddenFromPanel(session, state.closingTabIds) ||
+            (independent &&
+              (!acceptsNew ||
+                (baseline &&
+                  (!previous?.listLoaded || previous.sessions[session.tabId] !== undefined)))),
+        )
         .map((session) => session.tabId),
     ),
     openerTabIds,
@@ -220,7 +234,10 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
     // SCIENT-FORK:END
     // Reveals run first so a revealed tab floats before it gains a panel tab.
     const revealed = freshlyRevealedServerTabs(before, next);
-    if (revealed.length > 0) {
+    if (
+      revealed.length > 0 &&
+      (typeof window === "undefined" || !window.desktopBridge || document.hasFocus())
+    ) {
       // SCIENT-FORK:START
       const generation = ++revealGeneration;
       // SCIENT-FORK:END

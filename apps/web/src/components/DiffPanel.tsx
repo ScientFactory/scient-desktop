@@ -60,7 +60,7 @@ import {
   useDiffPanelSessionStore,
   useDiffPanelStore,
 } from "../diffPanelStore";
-import { useLocalStorage } from "../hooks/useLocalStorage";
+import { useWindowPreference } from "~/scient/multiWindow/windowPreferences";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
@@ -308,7 +308,7 @@ export default function DiffPanel({
   const wordWrap = wordWrapOverride ?? settings.wordWrap;
   const diffIgnoreWhitespace =
     useDiffPanelSessionStore((state) => state.ignoreWhitespace) ?? settings.diffIgnoreWhitespace;
-  const [fileTreeOpen, setFileTreeOpen] = useLocalStorage(
+  const [fileTreeOpen, setFileTreeOpen] = useWindowPreference(
     DIFF_FILE_TREE_STORAGE_KEY,
     false,
     Schema.Boolean,

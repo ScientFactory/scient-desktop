@@ -147,6 +147,7 @@ export interface ScientDesktopBridge {
    * `/<environmentId>/<threadId>`; `atCursor` opens the window under the pointer
    * instead of beside the current one. Resolves whether a window opened.
    */
+  readonly additionalAppWindow?: boolean;
   openNewWindow?: (route?: string, options?: { readonly atCursor?: boolean }) => Promise<boolean>;
   /** Scient: another app window saved client settings. */
   onClientSettingsChanged?: (listener: (settings: ClientSettings) => void) => () => void;

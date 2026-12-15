@@ -5,6 +5,8 @@ import { getLocalStorageItem, setLocalStorageItem } from "./useLocalStorage";
 import { useResizeDrag } from "./useResizeDrag";
 import { useStableCallback } from "./useStableCallback";
 
+// SCIENT-FORK: switching tabs remounts the file explorer. Retain this window's width.
+const windowWidths = new Map<string, number>();
 const WidthSchema = Schema.Finite;
 
 /** The host must size itself from this custom property. */
@@ -43,7 +45,11 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
   const readWidth = (): number | null => {
     if (typeof window === "undefined") return null;
     try {
-      return getLocalStorageItem(storageKey, WidthSchema);
+      if (window.desktopBridge?.additionalAppWindow === undefined)
+        return getLocalStorageItem(storageKey, WidthSchema);
+      const width = windowWidths.get(storageKey) ?? getLocalStorageItem(storageKey, WidthSchema);
+      if (width !== null) windowWidths.set(storageKey, width);
+      return width;
     } catch (error) {
       console.error("Could not read persisted panel width.", error);
       return null;
@@ -63,6 +69,8 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
     // Resizing remains usable for this session when browser storage is unavailable.
     setWidthState({ storageKey: nextStorageKey, width: nextWidth });
     try {
+      if (window.desktopBridge?.additionalAppWindow !== undefined)
+        windowWidths.set(nextStorageKey, nextWidth);
       setLocalStorageItem(nextStorageKey, nextWidth, WidthSchema);
     } catch (error) {
       console.error("Could not persist panel width.", error);

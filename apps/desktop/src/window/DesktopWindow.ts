@@ -655,6 +655,8 @@ export const make = Effect.gen(function* () {
         nodeIntegration: false,
         sandbox: true,
         webviewTag: true,
+        // SCIENT-FORK: Secondary windows keep their layout through reloads in session storage.
+        ...(additionalWindow ? { additionalArguments: ["--scient-additional-window"] } : {}),
         // Guest fullscreen propagates to the embedder; both must opt out to keep it inside the webview.
         // The app's own fullscreen elements reach OS fullscreen through syncHtmlFullscreen.
         disableHtmlFullscreenWindowResize: true,

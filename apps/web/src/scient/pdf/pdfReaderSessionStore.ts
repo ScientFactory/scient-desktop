@@ -272,7 +272,7 @@ export function restorePdfReaderViewport(
 function createBrowserStorage(): StateStorage {
   if (typeof window === "undefined") return createMemoryStorage();
   try {
-    return window.localStorage;
+    return window.desktopBridge?.additionalAppWindow ? window.sessionStorage : window.localStorage;
   } catch {
     return createMemoryStorage();
   }

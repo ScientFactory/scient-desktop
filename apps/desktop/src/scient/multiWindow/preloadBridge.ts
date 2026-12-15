@@ -9,8 +9,12 @@ import {
 
 export function makeMultiWindowBridge(
   ipc: Pick<IpcRenderer, "invoke" | "on" | "removeListener">,
-): Pick<DesktopBridge, "openNewWindow" | "onClientSettingsChanged" | "onConnectionCatalogChanged"> {
+): Pick<
+  DesktopBridge,
+  "additionalAppWindow" | "openNewWindow" | "onClientSettingsChanged" | "onConnectionCatalogChanged"
+> {
   return {
+    additionalAppWindow: process.argv.includes("--scient-additional-window"),
     openNewWindow: (route, options) =>
       ipc.invoke(OPEN_NEW_WINDOW_CHANNEL, { route, atCursor: options?.atCursor }),
     onClientSettingsChanged: (listener) => {
