@@ -409,14 +409,19 @@ export const readForkHistoryWindow = Effect.fn("ForkHistory.readWindow")(functio
 ) {
   if (window.rowLimit === 0) return [];
   const [size] = yield* sql<{ readonly size: number | null }>`
-    SELECT MAX(position) + 1 AS size FROM scient_read_fork_history WHERE thread_id = ${threadId}
+    -- Complete blocks are 32 entries. Seek the two endpoints without expanding the fork.
+    SELECT MAX(tail) AS size FROM (
+      SELECT MAX(position)+1 AS tail FROM scient_fork_history WHERE thread_id = ${threadId}
+      UNION ALL
+      SELECT MAX(base)+32 FROM scient_fork_spans WHERE thread_id = ${threadId}
+    )
   `;
   const anchor =
     window.anchorItemId === undefined
       ? undefined
       : (yield* sql<{ readonly position: number }>`
           SELECT position FROM scient_read_fork_history
-          WHERE thread_id = ${threadId} AND source_item_id = ${window.anchorItemId}
+          WHERE thread_id = ${threadId} AND source_item_id = ${window.anchorItemId} ORDER BY position LIMIT 1
         `)[0]?.position;
   const shown = anchor === undefined ? (size?.size ?? 0) : anchor + 1;
   if (shown === 0) return [];
@@ -426,10 +431,22 @@ export const readForkHistoryWindow = Effect.fn("ForkHistory.readWindow")(functio
     ...(window.userTurnLimit === undefined
       ? []
       : yield* sql<{ readonly position: number; readonly user_turn: number }>`
-          SELECT position, user_turn FROM scient_read_fork_history
-          WHERE thread_id = ${threadId} AND turn_start = 1 AND position < ${shown}
-          ORDER BY position DESC
-          LIMIT ${window.maxRawTurns + 2}
+          -- Bound each input before combining them. A sort over the expanded view would
+          -- touch every item, even for a window of only a few turns.
+          SELECT position,user_turn FROM (
+            SELECT position,user_turn FROM scient_fork_history INDEXED BY scient_fork_history_turn_start
+            WHERE thread_id=${threadId} AND turn_start=1 AND position<${shown}
+            ORDER BY position DESC LIMIT ${window.maxRawTurns + 2}
+          )
+          UNION ALL
+          SELECT position,user_turn FROM (
+            SELECT m.position,m.user_turn FROM scient_fork_spans s
+            CROSS JOIN scient_fork_members m INDEXED BY scient_members_turn
+            WHERE s.thread_id=${threadId} AND s.base<${shown}
+              AND m.block=s.block AND m.turn_start=1 AND m.position<${shown}
+            ORDER BY s.base DESC,m.position DESC LIMIT ${window.maxRawTurns + 2}
+          )
+          ORDER BY position DESC LIMIT ${window.maxRawTurns + 2}
         `
     )
       .toReversed()

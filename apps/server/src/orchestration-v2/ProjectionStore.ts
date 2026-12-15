@@ -4996,11 +4996,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 -- CROSS JOIN keeps the sorted IDs as the outer loop, so SQLite
                 -- skips sorting again once the payloads are attached. Carry the
                 -- rowid through selection to avoid a second string-key index lookup.
-                SELECT ${turnItemMetadataSql(sql, sql`item.payload_json`)} AS payload_json,
+                SELECT CASE WHEN item.scient_packed IS NOT NULL THEN CAST(scient_unpack_v1(item.scient_packed) AS TEXT) ELSE ${turnItemMetadataSql(sql, sql`item.payload_json`)} END AS payload_json,
                   tail.turn_item_id AS work_last_id,
                   deferred.last_ordinal AS work_last_ordinal, deferred.item_count AS work_item_count
                 FROM retained
-                CROSS JOIN scient_read_turn_items AS item
+                CROSS JOIN orchestration_v2_projection_turn_items AS item
                   ON item.rowid = retained.item_rowid
                 LEFT JOIN deferred_work deferred ON deferred.run_id = item.run_id
                   AND deferred.first_ordinal = item.ordinal

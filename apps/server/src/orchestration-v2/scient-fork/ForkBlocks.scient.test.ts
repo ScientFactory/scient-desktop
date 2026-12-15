@@ -1,3 +1,5 @@
+import { ThreadId, TurnItemId } from "@t3tools/contracts";
+import { readForkHistoryWindow } from "./ForkHistory.ts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -18,16 +20,26 @@ it.effect("shares new and upgraded prefixes, preserving tails, edits and reverse
     yield* sql`INSERT INTO scient_fork_history
  SELECT 'a',key,json_extract(value,'$[0]'), json_extract(value,'$[1]'),json_extract(value,'$[2]'),
  json_extract(value,'$[3]'),json_extract(value,'$[4]'),json_extract(value,'$[5]') FROM json_each(${JSON.stringify(members)})`;
+    const window = readForkHistoryWindow(sql, ThreadId.make("a"), {
+      rowLimit: 120,
+      userTurnLimit: 3,
+      maxRawTurns: 10,
+      anchorItemId: TurnItemId.make("tool:274"),
+    });
+    const expected = yield* window;
+    assert.equal(expected.at(-1)?.position, 274);
     const before =
       yield* sql`SELECT * FROM scient_read_fork_history WHERE thread_id='a' ORDER BY position`;
     yield* sql`INSERT INTO scient_fork_frozen_items VALUES ('a',1,'old',NULL)`;
     yield* sql.withTransaction(writeMembership(sql, "b", members));
     assert.isTrue(yield* shareForkPage(sql));
+    assert.deepEqual(yield* window, expected);
     assert.deepEqual(
       yield* sql`SELECT * FROM scient_read_fork_history WHERE thread_id='a' ORDER BY position`,
       before,
     );
     assert.isTrue(yield* shareForkPage(sql));
+    assert.deepEqual(yield* window, expected);
     assert.deepEqual(
       yield* sql`SELECT * FROM scient_read_fork_history WHERE thread_id='a' ORDER BY position`,
       before,
