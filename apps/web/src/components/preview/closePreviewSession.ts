@@ -7,7 +7,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { rendersServerTabNatively } from "~/browser/previewRuntime";
-import { useClosedViewStore } from "~/closedViewStore";
+import { closeOrder, useClosedViewStore } from "~/closedViewStore";
 import {
   beginPreviewSessionClose,
   cancelPreviewSessionClose,
@@ -31,6 +31,7 @@ export async function closePreviewSession<E>(
 ): Promise<AtomCommandResult<void, E>> {
   // Unmounting a webview destroys its page, so a tab this window renders stays mounted until the
   // server has unloaded it.
+  const closedAt = closeOrder();
   const keepMounted = rendersServerTabNatively(
     input.threadRef.environmentId,
     appAtomRegistry.get(primaryEnvironmentIdAtom),
@@ -49,11 +50,14 @@ export async function closePreviewSession<E>(
   }
   if (keepMounted) beginPreviewSessionClose(input.threadRef, input.tabId);
   if (input.snapshot) {
-    useClosedViewStore.getState().remember({
-      kind: "browser",
-      threadRef: input.threadRef,
-      snapshot: input.snapshot,
-    });
+    useClosedViewStore.getState().remember(
+      {
+        kind: "browser",
+        threadRef: input.threadRef,
+        snapshot: input.snapshot,
+      },
+      closedAt,
+    );
   }
   return result;
 }

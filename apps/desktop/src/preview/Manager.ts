@@ -688,7 +688,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       }),
     );
 
-  let forwardedShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
+  // SCIENT-FORK: A renderer may register or clear only its own browser shortcuts.
+  const shortcutsByHost = new WeakMap<
+    Electron.WebContents,
+    ReadonlyArray<PreviewForwardedShortcut>
+  >();
+  let defaultShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
   const annotationThemeRef = yield* Ref.make(DEFAULT_ANNOTATION_THEME);
   const annotationSendEnabled = new Map<string, boolean>();
   const mainWindowRef = yield* Ref.make<Option.Option<BrowserWindow>>(Option.none());
@@ -1772,14 +1777,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         keys.altKey &&
         /^(?:[^a-zA-Z0-9]|Dead)$/u.test(keys.key)
       ) &&
-      forwardedShortcuts.find(({ shortcut }) =>
-        matchesKeybindingShortcut(
-          keys,
-          shortcut,
-          hostPlatform === "darwin" ? "MacIntel" : hostPlatform,
-          undefined,
-          allowDottedIFallback,
-        ),
+      ((wc.hostWebContents && shortcutsByHost.get(wc.hostWebContents)) ?? defaultShortcuts).find(
+        ({ shortcut }) =>
+          matchesKeybindingShortcut(
+            keys,
+            shortcut,
+            hostPlatform === "darwin" ? "MacIntel" : hostPlatform,
+            undefined,
+            allowDottedIFallback,
+          ),
       );
     const findForwardedShortcut = (keys: Parameters<typeof matchesKeybindingShortcut>[0]) =>
       matchForwardedShortcut(keys, false) ??
@@ -4273,9 +4279,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     setCaptureDrawn,
     setColorScheme,
     setMainWindow,
-    setForwardedShortcuts: (shortcuts: ReadonlyArray<PreviewForwardedShortcut>) =>
+    setForwardedShortcuts: (shortcuts: ReadonlyArray<PreviewForwardedShortcut>, senderId = -1) =>
       Effect.sync(() => {
-        forwardedShortcuts = shortcuts;
+        if (senderId === -1) {
+          defaultShortcuts = shortcuts;
+          return;
+        }
+        const sender = webContents.fromId(senderId);
+        if (sender && !sender.isDestroyed()) shortcutsByHost.set(sender, shortcuts);
       }),
     startRecording,
     closePictureInPicture,
@@ -4471,6 +4482,7 @@ export class PreviewManager extends Context.Service<
     readonly setMainWindow: (window: BrowserWindow) => Effect.Effect<void, PreviewManagerError>;
     readonly setForwardedShortcuts: (
       shortcuts: ReadonlyArray<PreviewForwardedShortcut>,
+      senderId?: number,
     ) => Effect.Effect<void>;
     readonly getBrowserSession: (
       scope?: string,

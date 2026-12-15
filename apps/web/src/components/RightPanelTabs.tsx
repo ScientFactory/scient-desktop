@@ -136,6 +136,7 @@ import { SCIENT_PANEL_TAB_CLASS, useScientTabStrip } from "~/scient/rightPanel/t
 import { canDuplicatePanelSurface } from "~/scient/rightPanel/panelTabCommands";
 import { PanelFilesToggle } from "~/scient/rightPanel/PanelFilesColumn";
 import { AllTabsMenu } from "~/scient/rightPanel/AllTabsMenu";
+import { useClosedViewStore } from "~/closedViewStore";
 import { useTabDragOut } from "~/scient/multiWindow/tabDragOut";
 import { BrowserTabHoverCard } from "~/scient/browser/BrowserTabHoverCard";
 // SCIENT-FORK:END
@@ -317,6 +318,9 @@ const SURFACE_UNAVAILABLE_HINTS = {
 
 type TabContextMenuAction =
   // SCIENT-FORK:START
+  | "reopen"
+  | "recent"
+  | `recent:${string}`
   | "open-in-new-window"
   | "duplicate"
   // SCIENT-FORK:END
@@ -1908,6 +1912,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     const menuOverlay = menuPreviewTabId ? (props.desktopByTabId[menuPreviewTabId] ?? null) : null;
     const menuMuted = menuOverlay?.audioMuted ?? false;
     const menuFilePath = surface.kind === "file" ? fileSurfacePath(surface) : null;
+    const history = useClosedViewStore.getState().entries;
+    const shortcut = shortcutLabelForCommand(props.keybindings, "view.reopenClosed");
     const items: readonly ContextMenuItem<TabContextMenuAction>[] = [
       // SCIENT-FORK:START
       ...(props.onOpenSurfaceInNewWindow
@@ -1926,6 +1932,31 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         : []),
       ...(surface.kind === "device" && props.onRenameDevice
         ? ([{ id: "rename", label: gt`Rename` }] as const)
+        : []),
+      {
+        id: "reopen",
+        label: gt`Reopen closed tab`,
+        ...(shortcut ? { detail: shortcut } : {}),
+        disabled: history.length === 0,
+      },
+      ...(history.length
+        ? [
+            {
+              id: "recent",
+              label: gt`Recently closed`,
+              children: history.map((entry) => ({
+                id: `recent:${entry.id}` as const,
+                label:
+                  entry.kind === "browser"
+                    ? entry.snapshot.navStatus._tag === "Idle"
+                      ? gt`Browser`
+                      : entry.snapshot.navStatus.title || entry.snapshot.navStatus.url
+                    : entry.surface.kind === "file"
+                      ? entry.surface.relativePath
+                      : entry.surface.kind,
+              })),
+            } as const,
+          ]
         : []),
       ...buildTabContextMenuItems(
         {
@@ -1955,6 +1986,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       { x: event.clientX, y: event.clientY },
       contextMenuSourceOf(event),
     );
+    if (action === "reopen" || action?.startsWith("recent:")) {
+      window.dispatchEvent(
+        new CustomEvent("scient:reopen-tab", {
+          detail: action === "reopen" ? undefined : action.slice(7),
+        }),
+      );
+      return;
+    }
     switch (action) {
       case "open-in-main-view":
         if (surface.kind === "thread" || surface.kind === "linked-thread") {

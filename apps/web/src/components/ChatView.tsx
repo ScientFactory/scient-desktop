@@ -4156,6 +4156,18 @@ function ChatViewContent(props: ChatViewProps) {
     addTerminal: addTerminalSurfaceStable,
   });
   // SCIENT-FORK:END
+  const runPanelShortcut = useStableCallback((action: string) => {
+    if (
+      action === "rightPanel.nextTab" ||
+      action === "rightPanel.previousTab" ||
+      action === "rightPanel.duplicateTab" ||
+      action === "rightPanel.toggleFiles"
+    )
+      panelTabs.shortcuts[action]?.({
+        event: new KeyboardEvent("keydown"),
+        terminalFocusOwner: null,
+      });
+  });
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
   const closeActiveRightPanelSurfaceStable = useStableCallback(() => {
     if (rightPanelTabsRef.current?.closeSelectedTabs()) return;
@@ -4258,6 +4270,7 @@ function ChatViewContent(props: ChatViewProps) {
   useEffect(() => {
     if (embedded || backgroundThread || poppedOut) return;
     return window.desktopBridge?.onMenuAction((action) => {
+      runPanelShortcut(action);
       if (action === "rightPanel.toggle") toggleRightPanelStable();
       else if (action === "rightPanel.toggleMaximized") toggleRightPanelMaximizedStable();
       else if (action === "rightPanel.close") closeActiveRightPanelSurfaceStable();
@@ -4272,6 +4285,7 @@ function ChatViewContent(props: ChatViewProps) {
     toggleRightPanelStable,
     toggleRightPanelMaximizedStable,
     closeActiveRightPanelSurfaceStable,
+    runPanelShortcut,
     copyActiveThreadReferenceStable,
   ]);
 

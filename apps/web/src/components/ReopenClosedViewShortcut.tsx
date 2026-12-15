@@ -17,7 +17,7 @@ import { useMessages, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
-import { useClosedViewStore } from "../closedViewStore";
+import { reopenInOrder, useClosedViewStore } from "../closedViewStore";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
 import { effectiveShortcutsForCommand, resolveShortcutCommand } from "../keybindings";
@@ -74,6 +74,10 @@ const PREVIEW_FORWARDED_COMMANDS = [
   "rightPanel.toggleMaximized",
   "rightPanel.new",
   "rightPanel.close",
+  "rightPanel.nextTab",
+  "rightPanel.previousTab",
+  "rightPanel.toggleFiles",
+  "rightPanel.duplicateTab",
   "thread.copyReference",
   "preview.focusUrl",
   "preview.zoomIn",
@@ -216,8 +220,10 @@ export function ReopenClosedViewShortcut() {
     });
   };
 
-  const reopenNext = useEffectEvent(async (request: ReopenNavigation) => {
-    const requested = new Set(useClosedViewStore.getState().entries.map((entry) => entry.id));
+  const reopenNext = useEffectEvent(async (request: ReopenNavigation, id?: string) => {
+    const requested = new Set(
+      id ? [id] : useClosedViewStore.getState().entries.map((entry) => entry.id),
+    );
     const workflowRunIds = new Map<EnvironmentId, ReadonlySet<string> | null>();
     const ownerFamilies = new Map<string, OrchestrationV2ThreadFamily | null>();
     let plan = planReopen(requested, workflowRunIds, ownerFamilies);
@@ -355,13 +361,13 @@ export function ReopenClosedViewShortcut() {
     stopWatching();
   });
 
-  const enqueueReopen = useEffectEvent(() => {
+  const enqueueReopen = useEffectEvent((id?: string) => {
     const location = router.history.location;
     const previous = reopenNavigation.current;
     const request = previous?.location === location ? previous : { location };
     reopenNavigation.current = request;
     pending.current = pending.current
-      .then(() => reopenNext(request))
+      .then(() => reopenInOrder(() => reopenNext(request, id)))
       .catch((error: unknown) => {
         toastManager.add({
           type: "error",
@@ -399,11 +405,15 @@ export function ReopenClosedViewShortcut() {
       event.stopPropagation();
       if (!event.repeat) enqueueReopen();
     };
+    const onReopen = (event: Event) =>
+      enqueueReopen((event as CustomEvent<string | undefined>).detail);
+    window.addEventListener("scient:reopen-tab", onReopen);
     window.addEventListener("keydown", onKeyDown, true);
     const unsubscribe = window.desktopBridge?.onMenuAction((action) => {
       if (action === "view.reopenClosed" && !isCommandPaletteOpen()) enqueueReopen();
     });
     return () => {
+      window.removeEventListener("scient:reopen-tab", onReopen);
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };
