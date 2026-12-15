@@ -317,6 +317,11 @@
       "purpose": "Execute account operations over server and desktop CDP sessions."
     },
     {
+      "path": "apps/server/src/preview/ServerBrowserStream.ts",
+      "anchor": "SCIENT-FORK:START — A private sign-in is visible only to its claimed viewer.",
+      "purpose": "Check the private viewer on the browser stream and revoke it when the sign-in ends."
+    },
+    {
       "path": "apps/server/src/preview/ServerBrowserContexts.ts",
       "anchor": "SCIENT-FORK:START — Scient Accounts: a tab waits for a cookie copy into its profile.",
       "purpose": "Hook ProfileContextLeases into contextFor and the clear path so tabs and clears wait for a cookie copy's hold; keep profile directories private."

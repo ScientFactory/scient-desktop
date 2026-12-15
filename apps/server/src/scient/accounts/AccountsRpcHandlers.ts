@@ -52,6 +52,7 @@ import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import type { ScientRpcObservers } from "../ScientRpcObservers.ts";
 import * as Queue from "effect/Queue";
 import { makeSignInAttempts } from "./agent/signInAttempts.ts";
+import type { SignInDevice } from "./agent/PrivateSignIns.ts";
 import { AccountsService, type AccountsServiceShape } from "./AccountsService.ts";
 import { checkKey } from "./keyCheck.ts";
 import { keepFromPage } from "./twoFactorSetup.ts";
@@ -145,6 +146,7 @@ export const makeAccountsRpcHandlers = ({
   accounts,
   analytics,
   caller,
+  signInDevice,
   observeRpcEffect,
   observeRpcStream,
   check,
@@ -173,6 +175,8 @@ export const makeAccountsRpcHandlers = ({
   readonly speechConsumers?: Effect.Effect<readonly AccountSpeechConsumer[]>;
   /** The socket's authenticated session; another computer's copies are bound to it. */
   readonly caller?: AccountsCallerSession;
+  /** A proof-bound owner on this host. Re-evaluate trust for each request. */
+  readonly signInDevice?: Effect.Effect<SignInDevice | undefined>;
   readonly check: (
     input: AccountsCheckInput,
   ) => Effect.Effect<
@@ -660,6 +664,16 @@ export const makeAccountsRpcHandlers = ({
       observeEmpty(WS_METHODS.accountsProfileChoose, accounts.chooseProfile(input)),
     [WS_METHODS.accountsHandoffShow]: (input) =>
       observeEmpty(WS_METHODS.accountsHandoffShow, accounts.showHandoff(input.handoffId)),
+    [WS_METHODS.accountsHandoffAccess]: (input) =>
+      observe(
+        WS_METHODS.accountsHandoffAccess,
+        Effect.gen(function* () {
+          const device = signInDevice && (yield* signInDevice);
+          if (!device) return { state: "unavailable" } as const;
+          const { privateSignIns } = yield* accounts.signInAttempts;
+          return yield* privateSignIns.access(input, device);
+        }),
+      ),
     [WS_METHODS.accountsHandoffCancel]: (input) =>
       observeEmpty(WS_METHODS.accountsHandoffCancel, accounts.cancelHandoff(input.handoffId)),
     [WS_METHODS.accountsNeedsYouDismiss]: (input) =>

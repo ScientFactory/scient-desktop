@@ -67,6 +67,10 @@ const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["d
 /** Coordinates are page CSS px. */
 export type PreviewStreamInput =
   | { readonly type: "takeControl" }
+  // SCIENT-FORK:START — Carry the observed generation with an implicit gesture.
+  | { readonly type: "takeControl"; readonly temporary: true; readonly generation: number }
+  | { readonly type: "composition"; readonly active: boolean }
+  // SCIENT-FORK:END
   | { readonly type: "releaseControl" }
   | {
       readonly type: "dialog";
@@ -220,6 +224,8 @@ export interface PreviewStreamTarget {
   readonly access: DeviceHubAccess;
   readonly threadId: string;
   readonly tabId: string;
+  // SCIENT-FORK: The private viewer proves its claim in the first frame of each connection.
+  readonly privateSignIn?: string;
   /** Viewer backing-store size in device px. The server never sends larger frames. */
   readonly maxWidth: number;
   readonly maxHeight: number;
@@ -280,6 +286,8 @@ export function createPreviewStreamClient(
       maxHeight: String(maxHeight),
     });
     if (target.interactive === false) query.set("interactive", "false");
+    // SCIENT-FORK: No claim key in URLs, logs or referrers.
+    if (target.privateSignIn !== undefined) query.set("privateSignIn", "1");
     if (paused) query.set("paused", "true");
     return withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
   };
@@ -288,6 +296,9 @@ export function createPreviewStreamClient(
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let failures = 0;
   let control: PreviewStreamControl | null = null;
+  // SCIENT-FORK:START
+  let taking = false;
+  // SCIENT-FORK:END
   let fileChooser: string | null = null;
   let selectMenu: string | null = null;
   // Older servers ignore pause; their latest frame paints on resume so an idle page is not stale.
@@ -318,6 +329,10 @@ export function createPreviewStreamClient(
     let unavailable: string | null = null;
     ws.addEventListener("open", () => {
       if (socket !== ws) return;
+      // SCIENT-FORK:START — Authenticate before a pending pause/resume or connected handler.
+      if (target.privateSignIn !== undefined)
+        ws.send(JSON.stringify({ type: "privateSignIn", key: target.privateSignIn }));
+      // SCIENT-FORK:END
       opened = true;
       if (paused !== connectedPaused) ws.send(paused ? PAUSE_MESSAGE : RESUME_MESSAGE);
       events.onConnectedChange(true);
@@ -465,6 +480,9 @@ export function createPreviewStreamClient(
           dialog,
         };
         control = nextControl;
+        // SCIENT-FORK:START
+        taking = false;
+        // SCIENT-FORK:END
         events.onControl?.(nextControl);
       }
     });
@@ -472,6 +490,9 @@ export function createPreviewStreamClient(
       if (socket !== ws) return;
       socket = null;
       control = null;
+      // SCIENT-FORK:START
+      taking = false;
+      // SCIENT-FORK:END
       pausedFrame = null;
       withdrawFileChooser();
       withdrawSelectMenu();
@@ -509,7 +530,19 @@ export function createPreviewStreamClient(
     send: (input) => {
       if (socket?.readyState !== WebSocket.OPEN) return false;
       if (!control?.canOperate) return false;
-      if (input.type !== "takeControl" && control.controller !== "you") return false;
+      // SCIENT-FORK:START — Send the initiating gesture on this socket immediately
+      // behind its reservation. The server checks ownership on every input.
+      if (input.type === "takeControl" && "temporary" in input) {
+        if (paused || control.controller !== "agent" || input.generation !== control.generation)
+          return false;
+        taking = true;
+      } else if (
+        input.type !== "takeControl" &&
+        control.controller !== "you" &&
+        !(taking && ["mouse", "key", "probe", "wheel", "text", "composition"].includes(input.type))
+      )
+        return false;
+      // SCIENT-FORK:END
       socket.send(JSON.stringify(input));
       return true;
     },

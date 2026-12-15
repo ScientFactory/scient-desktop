@@ -461,6 +461,7 @@ import {
   accountsUserRunsForRpc,
   makeAccountsRpcHandlers,
 } from "./scient/accounts/AccountsRpcHandlers.ts";
+import { trustedSignInDevice } from "./scient/accounts/agent/signInDevice.ts";
 import { vouchedClientKind } from "./scient/accounts/clientLeases.ts";
 import { linkKeyForRpc } from "./scient/accounts/keyLinks.ts";
 import { restoreKeptKeysForRpc } from "./scient/accounts/keptAgentKeys.ts";
@@ -5880,6 +5881,7 @@ export const layerWsRpc = (
           WsAccountsRpcGroup.toLayer(
             makeAccountsRpcHandlers({
               accounts,
+              signInDevice: trustedSignInDevice(currentSession, bootstrapCredentials),
               analytics,
               ...(typeof clientAnalyticsProps.surface === "string"
                 ? { surface: clientAnalyticsProps.surface }
