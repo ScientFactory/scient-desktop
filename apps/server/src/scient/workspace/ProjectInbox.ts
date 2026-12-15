@@ -164,7 +164,7 @@ export async function inspectProjectInbox(
   // window is exhausted. The newly saved hint takes precedence over old copies.
   let remaining = mode === "list" ? 256 : 2048;
   const queue = [""];
-  for (const parent of queue) {
+  scan: for (const parent of queue) {
     const location = NodePath.join(root, parent);
     const children = await NodeFSP.readdir(location, { withFileTypes: true }).catch(
       (error: NodeJS.ErrnoException) => {
@@ -176,10 +176,7 @@ export async function inspectProjectInbox(
       if (!child.isDirectory()) continue;
       const folder = parent ? `${parent}/${child.name}` : child.name;
       if (!allowed(folder)) continue;
-      if (remaining-- === 0) {
-        remember(key, null);
-        return empty;
-      }
+      if (remaining-- === 0) break scan;
       const childPath = NodePath.join(root, folder);
       if (await stat(NodePath.join(childPath, ".scient"))) continue;
       if (
@@ -201,6 +198,7 @@ export async function inspectProjectInbox(
     }
   }
   remember(key, null);
+  suggestions.sort();
   return empty;
 }
 

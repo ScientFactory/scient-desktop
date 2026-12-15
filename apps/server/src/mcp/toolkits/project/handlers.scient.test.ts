@@ -315,7 +315,7 @@ it.effect(
       expect(yield* fs.readFileString(`${workspaceRoot}/PROJECT.md`)).toContain("Research");
       const projectId = [...stored.values()].find((p) => p.workspaceRoot === workspaceRoot)!.id;
       const folder = "Inbox - Pinball Stats";
-      expect((yield* read(projectId)).at(-1)?.result).toMatchObject({
+      expect((yield* read(projectId)).at(-1)?.encodedResult).toMatchObject({
         inbox: { path: folder, count: 0, root: workspaceRoot },
       });
       const originalCaller = { ...caller };
@@ -324,7 +324,7 @@ it.effect(
         interactionMode: "plan",
         runtimeMode: "approval-required",
       });
-      expect((yield* read()).at(-1)?.result).toMatchObject({ inbox: { path: folder } });
+      expect((yield* read()).at(-1)?.encodedResult).toMatchObject({ inbox: { path: folder } });
       expect((yield* inbox({ action: "remove", folder })).at(-1)?.result).toMatchObject({
         code: "capability_denied",
       });
@@ -333,7 +333,9 @@ it.effect(
         initializeScientProject({ root: worktreePath, title: "Checkout" }),
       );
       Object.assign(caller, { ...originalCaller, projectId, worktreePath });
-      expect((yield* read()).at(-1)?.result).toMatchObject({ inbox: { path: "Inbox - Checkout" } });
+      expect((yield* read()).at(-1)?.encodedResult).toMatchObject({
+        inbox: { path: "Inbox - Checkout", root: worktreePath },
+      });
       expect(
         (yield* inbox({ action: "remove", folder: "Inbox - Checkout" })).at(-1)?.result,
       ).toMatchObject({ path: null });
@@ -341,6 +343,15 @@ it.effect(
       Object.assign(caller, originalCaller);
       expect((yield* inbox({ projectId, action: "remove", folder })).at(-1)?.result).toMatchObject({
         path: null,
+      });
+      yield* fs.makeDirectory(`${workspaceRoot}/Courses/Incoming`, { recursive: true });
+      expect((yield* read(projectId)).at(-1)?.encodedResult).toMatchObject({
+        inbox: {
+          path: null,
+          count: 0,
+          root: workspaceRoot,
+          suggestions: ["Courses/Incoming", folder],
+        },
       });
       expect(
         (yield* inbox({ projectId, action: "assign", folder: "Notes" })).at(-1)?.result,

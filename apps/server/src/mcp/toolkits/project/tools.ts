@@ -79,6 +79,12 @@ const ProjectListTool = Tool.make("scient_project_list", {
   .annotate(Tool.Destructive, false);
 const ProjectReadTool = Tool.make("scient_project_read", {
   ...shared,
+  success: Schema.Struct({
+    ...Project.fields,
+    inbox: Schema.optionalKey(
+      Schema.Struct({ ...WorkspaceInboxStatus.fields, root: TrimmedNonEmptyString }),
+    ),
+  }),
   description: "Read workspace, scripts and Inbox for the current checkout or projectId.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
