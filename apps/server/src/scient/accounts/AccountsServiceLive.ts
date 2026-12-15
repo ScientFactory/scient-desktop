@@ -5188,9 +5188,8 @@ export const layer = Layer.effect(
               },
               {},
               later,
-              (copy) =>
-                !held.universityCorrection &&
-                copies.some((pinned) => pinned.accountId === copy.summary.accountId),
+              // The current sharing plan must also match the copies pinned at the offer.
+              (copy) => copies.some((pinned) => pinned.accountId === copy.summary.accountId),
               true,
             );
             // On the site's word, Scient may submit it by itself until a site refuses it.

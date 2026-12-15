@@ -7071,6 +7071,84 @@ it.effect(
 );
 
 it.effect(
+  "accepting an offered university correction updates only the shared logins still holding their original password",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const origin = "https://idp.example.com";
+      const base = website();
+      const details = {
+        ...base.details,
+        sites: ["example.com", origin],
+        institution: { name: "Example", domain: "example.com", entityId: origin + "/entity" },
+      };
+      const uni = yield* service.save({ ...base, details });
+      const add = (path: string) => {
+        const login = {
+          ...website(),
+          details: { ...base.details, sites: [origin], loginUrl: origin + path },
+        };
+        return Effect.map(service.save(login), ({ accountId }) => ({ ...login, accountId }));
+      };
+      const shared = yield* add("/library");
+      const changed = yield* add("/campus");
+      const rows = (yield* service.snapshot).accounts;
+      const passwordPeers = [shared, changed].map((item) =>
+        universityPeer(
+          details,
+          rows.find((row) => row.accountId === item.accountId)!,
+        )!,
+      );
+      yield* service.save({
+        ...base,
+        accountId: uni.accountId,
+        details: { ...details, passwordPeers },
+      });
+      const current = (yield* service.snapshot).accounts.find(
+        (row) => row.accountId === uni.accountId,
+      )!;
+      const corrected = syntheticValue();
+      expect(
+        yield* service.keepTyped(uni.accountId, {
+          origin,
+          username: details.username,
+          password: Redacted.make(corrected),
+          version: current.updatedAt,
+        }),
+      ).toBe("offered");
+      const pending = (yield* service.snapshot).pendingSecrets![0]!;
+      expect(pending.universityCorrection).toBe(true);
+      // While the offer waits, a website changes tenant and gets a new password.
+      // Its identity matches again at acceptance, but its password revision no longer does.
+      const newer = syntheticValue();
+      yield* service.save({
+        ...changed,
+        details: { ...changed.details, loginUrl: origin + "/other" },
+        secrets: website(newer).secrets,
+      });
+      yield* service.save({ ...changed, secrets: {} });
+      const matches = (id: AccountId, value: string) =>
+        Effect.map(service.resolveSecrets(id, ["password"]), (s) =>
+          secretEquals(s.password, value),
+        );
+      const original = base.secrets.password.value;
+      expect(yield* matches(shared.accountId, original)).toBe(true);
+      const previous = new Set((yield* service.snapshot).passwordUpdates?.map((u) => u.undoId));
+      yield* service.pending({ type: "save", pendingId: pending.pendingId });
+      expect(yield* matches(uni.accountId, corrected)).toBe(true);
+      expect(yield* matches(shared.accountId, corrected)).toBe(true);
+      expect(yield* matches(changed.accountId, newer)).toBe(true);
+      const update = (yield* service.snapshot).passwordUpdates!.find(
+        (u) => !previous.has(u.undoId),
+      )!;
+      yield* service.undoPasswordUpdate(update.undoId);
+      expect(yield* matches(uni.accountId, original)).toBe(true);
+      expect(yield* matches(shared.accountId, original)).toBe(true);
+      expect(yield* matches(changed.accountId, newer)).toBe(true);
+    }),
+);
+
+it.effect(
   "sharing covers a whole login, pauses on a new profile, and warns in either direction",
   () =>
     Effect.gen(function* () {
