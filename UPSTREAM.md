@@ -759,6 +759,14 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`ba20e03593aacdeedf79df00619551dfe682c8bf` is recorded in
+[the 2026-12-15 ba20e03593a receipt](docs/internals/t3-upstream-sync-20261215-ba20e03593a.md), Scient PR #1422.
+Literal merge `fd39fc29d826a8c3eac9ecea11b7e5867e8fd017` retains the 111 official commits after
+`ebd704cacd7` from owned base `445ff18532c9b291f7b17f7f878a96978e192fba`.
+It adds opt-in provider updates, project-scoped Codex tool approvals, staged service
+updates and a read/unread shortcut. Scient retains its workspace save and installer handoff.
+
+The previous committed alignment through
 `ebd704cacd718e79e4d211eab29fa52c63daa8ce` is recorded in
 [the 2026-12-15 ebd704cacd7 receipt](docs/internals/t3-upstream-sync-20261215-ebd704cacd7.md), Scient PR #1414.
 Literal merge `0d1c9ff27a9f0fc4da0ab71ac1a36548298aa2e2` retains the 59 official commits after

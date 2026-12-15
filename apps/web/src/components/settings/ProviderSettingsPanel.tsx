@@ -1224,7 +1224,7 @@ export function EnvironmentProviderSettings({
       ) : null}
 
       {settings.codexMcpToolApprovals.length > 0 ? (
-        <RememberedToolApprovals environmentId={environmentId} />
+        <RememberedToolApprovals environmentId={environmentId} settings={settings} />
       ) : null}
       <SettingsSection title={gt`Advanced`}>
         <SettingsRow

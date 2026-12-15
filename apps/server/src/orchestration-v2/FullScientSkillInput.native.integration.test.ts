@@ -315,7 +315,10 @@ const runConjunction = () =>
               }),
             ),
         },
-      }).pipe(Effect.provideService(McpProviderSessions.McpProviderSessions, mcpSessions));
+      }).pipe(
+        Effect.provide(ServerSettings.layerTest().pipe(Layer.orDie)),
+        Effect.provideService(McpProviderSessions.McpProviderSessions, mcpSessions),
+      );
       const citationData = {
         version: 1 as const,
         environmentId: EnvironmentId.make("source-env"),
@@ -890,7 +893,6 @@ const runConjunction = () =>
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          ServerSettings.layerTest().pipe(Layer.orDie),
           DocumentText.layer.pipe(
             Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
           ),

@@ -1,3 +1,5 @@
+import * as SqlClient from "effect/sql/SqlClient";
+import { selectContextHistory } from "../../orchestration-v2/scient-fork/ContextHistorySource.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -307,6 +309,7 @@ const serveBox = (
     );
     return {
       ...served,
+      sql: Context.get(core, SqlClient.SqlClient),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
     };
   });
@@ -825,7 +828,18 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       expect(first?.text).toContain("NEWEST_RESULT");
       expect(first?.text).toContain("LAPTOP_QUESTION");
       expect(first?.text).toContain("LAPTOP_ANSWER");
-      const summary = there.contextHandoffs[0]?.summaryText;
+      // SCIENT-FORK:START — the stored handoff references immutable items. Reopen them
+      // under the summary budget, independently of what the first provider received.
+      const handoff = there.contextHandoffs[0]!;
+      expect(handoff.historySource?.itemCount).toBeGreaterThan(0);
+      const reread = yield* selectContextHistory(b.sql, {
+        handoffs: [handoff],
+        coverage: handoff.summaryText,
+        budget: 32_000,
+        alreadyDeliveredItemIds: new Set(),
+      });
+      const summary = reread.messages.map((message) => message.text).join("\n");
+      // SCIENT-FORK:END
       expect(summary).toContain("LAPTOP_QUESTION");
       expect(summary).toContain("LAPTOP_ANSWER");
       const history = there.messages.map((message) => message.text).join("\n");

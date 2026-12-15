@@ -167,8 +167,13 @@ const runSetup = (host: {
   const { spawner, commands } = fakeSpawner(host);
   const fs = FileSystem.makeNoop({
     exists: (path) => Effect.succeed(path === "/usr/bin/apt-get" || path === BROWSER),
-    readDirectory: (path) =>
-      Effect.succeed(path.endsWith("chrome-headless-shell") ? ["linux64"] : ["154"]),
+    readDirectoryEntries: (path) =>
+      Effect.succeed([
+        {
+          name: path.endsWith("chrome-headless-shell") ? "linux64" : "154",
+          type: "Directory" as const,
+        },
+      ]),
   });
   return Effect.gen(function* () {
     yield* Command.runWith(browserCommand, { version: "0.0.0" })(["setup", "--base-dir", "/t3"]);

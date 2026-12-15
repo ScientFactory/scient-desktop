@@ -310,7 +310,7 @@ const runConjunction = (refusal = false) =>
               }),
             ),
         },
-      });
+      }).pipe(Effect.provide(ServerSettings.layerTest().pipe(Layer.orDie)));
       const citationData = {
         version: 1 as const,
         environmentId: EnvironmentId.make("source-env"),
@@ -928,7 +928,6 @@ const runConjunction = (refusal = false) =>
             Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
           ),
           idAllocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
-          ServerSettings.layerTest().pipe(Layer.orDie),
           McpProviderSessions.layer,
           McpAppModelContext.layerEmpty,
         ),

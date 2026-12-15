@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderAuthState,
@@ -32,12 +33,20 @@ const state = vi.hoisted(() => ({
   uninstall: vi.fn(),
   acceptUrlAuth: vi.fn(),
   updateSettings: vi.fn(),
+  revoke: vi.fn(),
   updateModelPreferences: vi.fn(),
   toggleFavorite: vi.fn(),
   mutateProviderInstance: vi.fn(),
   confirm: vi.fn<() => Promise<boolean>>(),
 }));
 
+vi.mock(import("./SettingsScopeContext"), async (original) => ({
+  ...(await original()),
+  useSettingsScope: (() => ({
+    scope: { kind: "project", members: [{ environmentId: "remote-device", id: "checkout-a" }] },
+    groups: [],
+  })) as never,
+}));
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
@@ -47,6 +56,7 @@ vi.mock(import("../../state/server"), async (original) => {
   const providerAuth = Atom.make(null);
   state.providerAuthQuery = providerAuth;
   const commandLabels = {
+    updateSettings: "revoke",
     refreshProviders: "refresh",
     updateProvider: "update",
     uninstallAcpRegistryManagedBinary: "uninstall",
@@ -74,6 +84,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: ((command: { label?: string }) =>
     ({
+      revoke: state.revoke,
       refresh: state.refresh,
       update: state.updateProvider,
       uninstall: state.uninstall,
@@ -236,6 +247,7 @@ async function setup() {
   state.readEnvironmentIds = [];
   state.updateEnvironmentIds = [];
   state.mutationEnvironmentIds = [];
+  state.revoke.mockReset();
   state.updateSettings.mockReset();
   state.updateModelPreferences.mockReset();
   state.toggleFavorite.mockReset();
@@ -487,3 +499,32 @@ describe("EnvironmentProviderSettings instance removal", () => {
       .toBe(concurrentCheckedAt);
   });
 });
+
+// SCIENT-FORK:START — this case uses the panel's private routing fixture.
+it("revokes just the selected project's Scient grants with the gateway off", async () => {
+  await setup();
+  const grant = {
+    projectId: ProjectId.make("checkout-a"),
+    instanceId: codexId,
+    server: "scient-direct",
+    tool: "delegate_task",
+  } as const;
+  state.settings = {
+    ...DEFAULT_UNIFIED_SETTINGS,
+    mcpGatewayEnabled: false,
+    codexMcpToolApprovals: [
+      grant,
+      { ...grant, projectId: ProjectId.make("checkout-b"), tool: "schedule_task" },
+    ],
+  };
+  await using _screen = await render(panel());
+  await userEvent.click(page.getByRole("button", { name: /Scient tools/ }));
+  await expect.element(page.getByText("delegate_task")).toBeVisible();
+  expect(page.getByText("schedule_task").query()).toBeNull();
+  await userEvent.click(page.getByRole("button", { name: "Reset all", exact: true }));
+  expect(state.revoke).toHaveBeenCalledExactlyOnceWith({
+    environmentId,
+    input: { patch: { revokeCodexMcpToolApprovals: [grant] } },
+  });
+});
+// SCIENT-FORK:END

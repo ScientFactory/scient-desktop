@@ -196,7 +196,7 @@ export const git = Effect.fn("checkChanged.git")(function* (
 });
 export const gitLines = (cwd: string, args: ReadonlyArray<string>) =>
   git(cwd, args).pipe(Effect.map((stdout) => stdout.toString().split("\n").filter(Boolean)));
-export const gitPaths = (cwd: string, command: "diff" | "ls-files", args: ReadonlyArray<string>) =>
+const gitPaths = (cwd: string, command: "diff" | "ls-files", args: ReadonlyArray<string>) =>
   git(cwd, [command, "-z", ...args]).pipe(
     Effect.map((stdout) => stdout.toString().split("\0").filter(Boolean)),
   );

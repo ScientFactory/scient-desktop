@@ -1343,33 +1343,30 @@ function AgentOption({ source }: { readonly source: AgentMcpServerSource | undef
 // revocation available under Providers for the same environment and project scope.
 export function RememberedToolApprovals({
   environmentId,
+  settings,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly settings: Pick<ServerSettings, "codexMcpToolApprovals" | "providerInstances">;
 }) {
   const m = useMessages();
   const gt = useGT();
   const { scope, groups } = useSettingsScope();
   const projectScoped = scope.kind === "project" || scope.kind === "checkout";
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
-  const rememberedApprovals =
-    settings?.codexMcpToolApprovals.filter(
-      ({ projectId }) =>
-        !projectScoped ||
-        scope.members.some(
-          (member) => member.environmentId === environmentId && member.id === projectId,
-        ),
-    ) ?? [];
-  const checkouts = new Map<ProjectId, { label: string; workspaceRoot: string }>();
+  const rememberedApprovals = settings.codexMcpToolApprovals.filter(
+    ({ projectId }) =>
+      !projectScoped ||
+      scope.members.some(
+        (member) => member.environmentId === environmentId && member.id === projectId,
+      ),
+  );
+  const checkouts = new Map<ProjectId, string>();
   if (rememberedApprovals.length) {
     for (const group of groups) {
       const local = group.memberProjects.filter((member) => member.environmentId === environmentId);
       for (const { id, workspaceRoot } of local) {
-        checkouts.set(id, {
-          label: local.length > 1 ? workspaceRoot : group.displayName,
-          workspaceRoot,
-        });
+        checkouts.set(id, local.length > 1 ? workspaceRoot : group.displayName);
       }
     }
   }
@@ -1380,9 +1377,9 @@ export function RememberedToolApprovals({
       summary={m(alwaysAllowedCount(rememberedApprovals.length))}
     >
       {rememberedApprovals.map((approval) => {
-        const checkout = checkouts.get(approval.projectId)?.label ?? approval.projectId;
+        const checkout = checkouts.get(approval.projectId) ?? approval.projectId;
         const provider =
-          settings?.providerInstances[approval.instanceId]?.displayName ??
+          settings.providerInstances[approval.instanceId]?.displayName ??
           (approval.instanceId === "codex" ? "Codex" : approval.instanceId);
         const detail = [checkout, provider].join(" · ");
         return (

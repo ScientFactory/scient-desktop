@@ -237,7 +237,7 @@ it.effect("keeps a fresh Codex session through startup that outlasts the idle wi
             environment: { HOME: "/synthetic/home" },
             revision: "synthetic",
           }),
-        }),
+        }).pipe(Effect.provide(ServerSettings.layerTest().pipe(Layer.orDie))),
       ]);
       const layer = ProviderReplayHarness.layerWithRegistry(
         { name: "codex-startup-idle-hold", runtimePolicyOverride: { cwd } },
@@ -327,7 +327,6 @@ it.effect("keeps a fresh Codex session through startup that outlasts the idle wi
             Layer.provide(NodeServices.layer),
           ),
           Layer.succeed(HostProcess.Environment, {}),
-          ServerSettings.layerTest().pipe(Layer.orDie),
           McpProviderSessions.layer,
         ),
       ),

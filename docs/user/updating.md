@@ -193,8 +193,6 @@ Run the copied update command exactly as Scient provides it. Changing its
 package, version, or release URL can install a server that does not match the
 desktop client.
 
-Turn on **Automatically update provider CLIs** in **Settings → Providers → Advanced** to install compatible updates per environment when no agent is working or waiting for your approval. A new release is installed once it has been out for a day, and a failed update is retried once a day later (requires provider update checks).
-
 ## Background-service updates
 
 A managed background service downloads its next compatible release in advance. It keeps running until you choose to restart it.
@@ -257,6 +255,13 @@ shows as unavailable; Scient does not try the public registry instead. Machines
 without npm check the public npm registry directly.
 
 ## Update providers
+
+Automatic provider updates are off by default. To turn them on for an environment,
+enable update checks and **Automatically update provider CLIs** in
+**Settings → Providers → Advanced**. Scient waits until it has seen the same
+compatible release as the latest for a day. It then installs the update when no
+agent on the machine is working or waiting for approval. If the install fails,
+Scient tries once more a day later.
 
 The sidebar's update circle lists provider updates for every connected
 environment beside its server updates. Servers requiring an exact Scient release
