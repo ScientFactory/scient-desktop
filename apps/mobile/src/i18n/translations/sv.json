@@ -7976,6 +7976,7 @@
     " igen."
   ],
   "bea831d808c58a30": "Serveruppdateringen misslyckades:",
+  "77625f785f46dcb6": "Scient-verktyg",
   "7d58eea9b7b3617b": "Kunde inte synkronisera miljöns data.",
   "1f18ce565b54190e": [
     [
@@ -13372,5 +13373,16 @@
         "other": ["Tried to use podcasts ", ["count"], " times"]
       }
     ]
-  ]
+  ],
+  "f18e7c514079a1a3": "Tryck för att ta ett foto eller håll inne för att spela in video med ljud",
+  "48a6fa34da982072": "Tillåt åtkomst till mikrofonen i inställningarna för att spela in video med ljud.",
+  "c3634a39f8c033a6": "Återkalla",
+  "fffe0c4762768026": "Återställ alla",
+  "87fb3f6be3f8e816": ["Återkalla godkännandet för ", ["tool"]],
+  "d6515e16e908a762": "Ta foto eller spela in video",
+  "4794fd5ae2302a97": ["Alltid tillåtna: ", ["count"]],
+  "c28f422543af48ca": "Tillåt alltid i det här projektet",
+  "140118abcfb24271": "Spelar in video",
+  "551ac50634a4b00e": "Spela in video",
+  "3191668c53a48a74": "Stoppa videoinspelning"
 }

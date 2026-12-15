@@ -159,6 +159,7 @@
       "types": "./src/scientTextGenerationSelection.ts",
       "import": "./src/scientTextGenerationSelection.ts"
     },
+    "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": {
       "types": "./src/formatBytes.ts",

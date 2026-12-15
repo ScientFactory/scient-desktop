@@ -1,3 +1,4 @@
+import * as ServerSettings from "../src/serverSettings.ts";
 import * as Digest from "effect/crypto/Digest";
 // @effect-diagnostics nodeBuiltinImport:off
 /** Only external JSONL is controlled: native adapter, manager, turn start and worker are production. */
@@ -326,6 +327,7 @@ it.effect("keeps a fresh Codex session through startup that outlasts the idle wi
             Layer.provide(NodeServices.layer),
           ),
           Layer.succeed(HostProcess.Environment, {}),
+          ServerSettings.layerTest().pipe(Layer.orDie),
           McpProviderSessions.layer,
         ),
       ),

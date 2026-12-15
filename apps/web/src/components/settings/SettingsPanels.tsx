@@ -271,7 +271,7 @@ function AboutVersionSection() {
       return;
     }
 
-    if (action === "install") {
+    if (action === "install" && updateState) {
       if (isUpdateActionPending) return;
       setIsUpdateActionPending(true);
       // SCIENT-FORK: Restart is the user's explicit action; no second confirmation. It installs

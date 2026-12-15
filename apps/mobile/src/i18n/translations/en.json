@@ -8522,6 +8522,7 @@
     "."
   ],
   "bea831d808c58a30": "Server update failed:",
+  "77625f785f46dcb6": "Scient tools",
   "7d58eea9b7b3617b": "Could not synchronize environment data.",
   "1f18ce565b54190e": [
     [
@@ -14538,5 +14539,16 @@
         "other": ["Tried to use podcasts ", ["count"], " times"]
       }
     ]
-  ]
+  ],
+  "f18e7c514079a1a3": "Tap for a photo or hold to record video with sound",
+  "48a6fa34da982072": "Allow microphone access in Settings to record video with sound.",
+  "c3634a39f8c033a6": "Revoke",
+  "fffe0c4762768026": "Reset all",
+  "87fb3f6be3f8e816": ["Revoke approval for ", ["tool"]],
+  "d6515e16e908a762": "Take Photo or Video",
+  "4794fd5ae2302a97": [["count"], " always allowed"],
+  "c28f422543af48ca": "Always allow in this project",
+  "140118abcfb24271": "Recording video",
+  "551ac50634a4b00e": "Record video",
+  "3191668c53a48a74": "Stop recording video"
 }

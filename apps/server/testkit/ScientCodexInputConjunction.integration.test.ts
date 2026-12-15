@@ -1,3 +1,4 @@
+import * as ServerSettings from "../src/serverSettings.ts";
 import * as DocumentText from "../src/provider/DocumentText.ts";
 import * as Digest from "effect/crypto/Digest";
 import { vi } from "vite-plus/test";
@@ -927,6 +928,7 @@ const runConjunction = (refusal = false) =>
             Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
           ),
           idAllocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest().pipe(Layer.orDie),
           McpProviderSessions.layer,
           McpAppModelContext.layerEmpty,
         ),

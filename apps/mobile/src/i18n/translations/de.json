@@ -8239,6 +8239,7 @@
     " erneut zu versuchen."
   ],
   "bea831d808c58a30": "Server-Update fehlgeschlagen:",
+  "77625f785f46dcb6": "Scient-Werkzeuge",
   "7d58eea9b7b3617b": "Die Umgebungsdaten konnten nicht synchronisiert werden.",
   "1f18ce565b54190e": [
     [
@@ -13815,5 +13816,16 @@
         "other": ["Tried to use podcasts ", ["count"], " times"]
       }
     ]
-  ]
+  ],
+  "f18e7c514079a1a3": "Für ein Foto tippen oder für ein Video mit Ton gedrückt halten",
+  "48a6fa34da982072": "Erlaube in den Einstellungen den Mikrofonzugriff, um Videos mit Ton aufzunehmen.",
+  "c3634a39f8c033a6": "Widerrufen",
+  "fffe0c4762768026": "Alle zurücksetzen",
+  "87fb3f6be3f8e816": ["Genehmigung für ", ["tool"], " widerrufen"],
+  "d6515e16e908a762": "Foto oder Video aufnehmen",
+  "4794fd5ae2302a97": [["count"], " immer erlaubt"],
+  "c28f422543af48ca": "In diesem Projekt immer erlauben",
+  "140118abcfb24271": "Videoaufnahme läuft",
+  "551ac50634a4b00e": "Video aufnehmen",
+  "3191668c53a48a74": "Videoaufnahme beenden"
 }

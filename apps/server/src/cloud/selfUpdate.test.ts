@@ -1,3 +1,4 @@
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 // SCIENT-FORK:START the progress-stream test awaits the whole update result.
@@ -31,6 +32,7 @@ import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 import * as ServerSelfUpdate from "./selfUpdate.ts";
 
 interface HarnessOptions {
+  readonly httpClient?: HttpClient.HttpClient;
   readonly mode?: "web" | "desktop";
   readonly managed?: boolean;
   readonly launcherProtocol?: 3 | typeof SERVICE_LAUNCHER_PROTOCOL;
@@ -155,6 +157,10 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
     Effect.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
   );
   const selfUpdate = yield* ServerSelfUpdate.make().pipe(
+    Effect.provideService(
+      HttpClient.HttpClient,
+      options.httpClient ?? HttpClient.make(() => Effect.die("unexpected release lookup")),
+    ),
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
     Effect.provideService(ServiceLauncherClient.ServiceLauncherClient, launcher),
     Effect.provideService(
@@ -221,6 +227,8 @@ it.layer(NodeServices.layer)("server self update", (it) => {
           (yield* harness.selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip)).reason,
         ).toBe("Example Corp manages Scient updates.");
       }
+      yield* TestClock.adjust("1 hour");
+      expect([...service.urls, ...desktop.urls]).toEqual([]);
       expect([...service.order, ...desktop.order]).toEqual([]);
     }),
   );
@@ -265,11 +273,13 @@ it.layer(NodeServices.layer)("server self update", (it) => {
         mode: "desktop",
         desktopAppUpdate: {
           available: true,
-          run: (reportProgress) =>
-            reportProgress("downloading").pipe(
+          run: (reportProgress, target) => {
+            expect(target).toEqual({ targetVersion: "1.1.0" });
+            return reportProgress("downloading").pipe(
               Effect.andThen(reportProgress("installing")),
               Effect.as({ targetVersion: "1.2.0", method: "desktop-app" as const }),
-            ),
+            );
+          },
           commit: () => Effect.never,
         },
       });
@@ -313,6 +323,40 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       expect((yield* selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe("launcher-id");
       expect(order).toEqual(["install", "preflight", "preflight", "accept"]);
     }),
+  );
+
+  it.effect(
+    "an update during a background mirror download shares the archive and restarts once",
+    () =>
+      Effect.gen(function* () {
+        const downloading = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const { selfUpdate, order, urls } = yield* makeHarness({
+          policy: {
+            schemaVersion: 1,
+            organization: "Example Corp",
+            limits: { updates: { mode: "auto", feedUrl: "https://updates.example.com/" } },
+          },
+          beforeDownload: Deferred.succeed(downloading, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+          ),
+          httpClient: HttpClient.make((request) =>
+            request.url.startsWith("https://updates.example.com/latest")
+              ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response("version: 1.1.0")))
+              : Effect.die("unexpected release lookup"),
+          ),
+        });
+        yield* TestClock.adjust("1 minute");
+        yield* Deferred.await(downloading);
+        expect(order).toEqual([]);
+        const install = yield* Effect.forkChild(selfUpdate.update({ targetVersion: "1.1.0" }), {
+          startImmediately: true,
+        });
+        yield* Deferred.succeed(release, undefined);
+        expect((yield* Fiber.join(install)).updateId).toBe("launcher-id");
+        expect(urls).toEqual(["https://updates.example.com/v1.1.0/scient-server-1.1.0.tgz"]);
+        expect(order).toEqual(["install", "preflight", "preflight", "accept"]);
+      }),
   );
 
   // SCIENT-FORK:START regression: 296e08ded07 wait for the detached update (marker publish included)
@@ -400,7 +444,11 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
     const baseDir = input.symlinkedHome ? path.join(tempDir, "linked-home") : realHome;
     const versionsDir = path.join(baseDir, "runtime", "versions");
     yield* TestClock.setTime(24 * 60 * 60 * 1000);
-    for (const version of [staleVersion, packageJson.version]) {
+    for (const version of [
+      staleVersion,
+      packageJson.version,
+      ...(input.managed ? ["1.0.0", "1.1.0"] : []),
+    ]) {
       const directory = path.join(realHome, "runtime", "versions", version);
       yield* fs.makeDirectory(directory, { recursive: true });
       // SCIENT-FORK:START a Scient runtime is a Node package entry, not a `t3` executable.
@@ -443,7 +491,7 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
       input.executable === "own runtime"
         ? yield* fs.realPath(pinnedRuntimePaths(path, baseDir, packageJson.version).entryPath)
         : path.join(tempDir, "development", "bin.mjs");
-    const removed = yield* ServerSelfUpdate.pruneRuntimesOnStart({
+    const removed = yield* ServerSelfUpdate.pruneRuntimes({
       baseDir,
       managed: input.managed ?? false,
     }).pipe(
@@ -473,8 +521,8 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
 
   it.effect("prunes for a boot-service server wherever it runs from", () =>
     Effect.gen(function* () {
-      const { removed } = yield* pruneOnStart({ executable: "elsewhere", managed: true });
-      expect(removed).toEqual([staleVersion]);
+      const { remaining } = yield* pruneOnStart({ executable: "elsewhere", managed: true });
+      expect(remaining).toEqual([packageJson.version, "1.1.0"].toSorted());
     }),
   );
 

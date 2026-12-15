@@ -193,7 +193,11 @@ Run the copied update command exactly as Scient provides it. Changing its
 package, version, or release URL can install a server that does not match the
 desktop client.
 
+Turn on **Automatically update provider CLIs** in **Settings → Providers → Advanced** to install compatible updates per environment when no agent is working or waiting for your approval. A new release is installed once it has been out for a day, and a failed update is retried once a day later (requires provider update checks).
+
 ## Background-service updates
+
+A managed background service downloads its next compatible release in advance. It keeps running until you choose to restart it.
 
 A supported background service prepares the target version before replacing
 the active server. It reports one of these outcomes:

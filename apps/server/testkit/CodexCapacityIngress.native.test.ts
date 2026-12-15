@@ -1399,6 +1399,7 @@ it.live(
               Layer.provide(NodeServices.layer),
             ),
             Layer.succeed(HostProcess.Environment, {}),
+            ServerSettings.layerTest().pipe(Layer.orDie),
             McpProviderSessions.layer,
           ),
         ),

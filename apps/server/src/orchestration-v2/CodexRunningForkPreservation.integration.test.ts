@@ -1,3 +1,4 @@
+import * as ServerSettings from "../serverSettings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -438,6 +439,7 @@ it.live(
               factoryLayer,
               Layer.succeed(ServerConfig.ServerConfig, config),
               allocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+              ServerSettings.layerTest().pipe(Layer.orDie),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,

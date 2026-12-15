@@ -1,3 +1,4 @@
+import * as ServerSettings from "../serverSettings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DocumentText from "../provider/DocumentText.ts";
 // Native and issued-token evidence uses digests, never bearer values.
@@ -889,6 +890,7 @@ const runConjunction = () =>
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
+          ServerSettings.layerTest().pipe(Layer.orDie),
           DocumentText.layer.pipe(
             Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
           ),
