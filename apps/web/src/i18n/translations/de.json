@@ -16027,6 +16027,25 @@
   "8bcc9cc94e7de1a0": ["Startet Scient dort neu. Es ist etwa ", ["minutes"], " Min. offline."],
   "127d03b4d22e1c7e": ["Der letzte Versuch ist fehlgeschlagen: ", ["reason"]],
   "2b083cdcf213ce2f": "Zurückgewinnen",
+  "418e849ec7331fe3": [
+    "Die Verlaufsoptimierung auf ",
+    ["environment"],
+    " konnte nicht geändert werden."
+  ],
+  "ed793e98a3efab19": "Verlauf wird optimiert",
+  "9b22ca3bda39a6fd": "Warten auf freien Speicherplatz",
+  "32e42b0d5757ea1a": "Warten auf den Abschluss der Lesezugriffe",
+  "e53726eb9a32ff16": "Freier Speicherplatz kann nicht geprüft werden",
+  "69dc2eec98e1b9ec": "Einige Einträge werden später erneut verarbeitet",
+  "fcf4008c19f678f8": ["Verlauf auf ", ["environment"]],
+  "915c23e70f2195ea": ["Datenbankgröße ", ["size"], " · ", ["free"], " wiederverwendbar"],
+  "96f5980a15af647d": [
+    "Optimierte Einträge ",
+    ["packed"],
+    " · Entfernte Importduplikate ",
+    ["removed"]
+  ],
+  "c060c6db54b478e7": "Jetzt optimieren",
   "32441d85d8403ba4": "Befehl kopieren",
   "ce4546e7cc603908": [{ "i": 1, "v": "v" }, " auf ", { "i": 2, "v": "v" }, " zurückgewinnen?"],
   "019579a7bdd9c9cb": [

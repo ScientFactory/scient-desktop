@@ -15251,6 +15251,21 @@
   "8bcc9cc94e7de1a0": ["Startar om Scient där. Det är offline i ungefär ", ["minutes"], " min."],
   "127d03b4d22e1c7e": ["Senaste försöket misslyckades: ", ["reason"]],
   "2b083cdcf213ce2f": "Återta",
+  "418e849ec7331fe3": ["Det gick inte att ändra historikoptimeringen på ", ["environment"], "."],
+  "ed793e98a3efab19": "Optimerar historiken",
+  "9b22ca3bda39a6fd": "Väntar på ledigt diskutrymme",
+  "32e42b0d5757ea1a": "Väntar på att läsningen från databasen ska slutföras",
+  "e53726eb9a32ff16": "Det går inte att kontrollera diskutrymmet",
+  "69dc2eec98e1b9ec": "Vissa poster bearbetas igen senare",
+  "fcf4008c19f678f8": ["Historik på ", ["environment"]],
+  "915c23e70f2195ea": ["Databasstorlek ", ["size"], " · ", ["free"], " kan återanvändas"],
+  "96f5980a15af647d": [
+    ["packed"],
+    " poster optimerade · ",
+    ["removed"],
+    " importerade dubbletter borttagna"
+  ],
+  "c060c6db54b478e7": "Optimera nu",
   "32441d85d8403ba4": "Kopiera kommando",
   "ce4546e7cc603908": ["Återta ", { "i": 1, "v": "v" }, " på ", { "i": 2, "v": "v" }, "?"],
   "019579a7bdd9c9cb": [

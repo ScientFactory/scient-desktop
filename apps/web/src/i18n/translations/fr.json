@@ -15623,6 +15623,25 @@
   ],
   "127d03b4d22e1c7e": ["La dernière tentative a échoué : ", ["reason"]],
   "2b083cdcf213ce2f": "Récupérer",
+  "418e849ec7331fe3": [
+    "Impossible de modifier l’optimisation de l’historique sur ",
+    ["environment"],
+    "."
+  ],
+  "ed793e98a3efab19": "Optimisation de l’historique",
+  "9b22ca3bda39a6fd": "En attente d’espace disque libre",
+  "32e42b0d5757ea1a": "En attente de la fin des lectures de la base de données",
+  "e53726eb9a32ff16": "Vérification de l’espace disque indisponible",
+  "69dc2eec98e1b9ec": "Certains enregistrements seront traités à nouveau plus tard",
+  "fcf4008c19f678f8": ["Historique sur ", ["environment"]],
+  "915c23e70f2195ea": ["Base de données de ", ["size"], " · ", ["free"], " réutilisables"],
+  "96f5980a15af647d": [
+    ["packed"],
+    " enregistrements optimisés · ",
+    ["removed"],
+    " doublons d’importation supprimés"
+  ],
+  "c060c6db54b478e7": "Optimiser maintenant",
   "32441d85d8403ba4": "Copier la commande",
   "ce4546e7cc603908": ["Récupérer ", { "i": 1, "v": "v" }, " sur ", { "i": 2, "v": "v" }, " ?"],
   "019579a7bdd9c9cb": [
