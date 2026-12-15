@@ -197,14 +197,15 @@ export function HostedBrowserWebview(props: {
           // Tab creation and webview attachment use separate effects; wait to avoid PreviewTabNotFoundError.
           await lease.ready;
           if (disposed || webviewRef.current !== webview) return;
-          if (nativeSurface)
-            native ??= attachNativePreview(
+          if (nativeSurface && native === undefined) {
+            native = attachNativePreview(
               nativeSurface,
               webview,
               runtimeTabId,
               config.partition,
               webviewGeneration === 0 ? initialSrc : recoverySrc,
             );
+          }
           const webContentsId = native
             ? await native.ready
             : (webview as ElectronWebview).getWebContentsId();
