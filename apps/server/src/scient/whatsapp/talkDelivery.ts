@@ -1,8 +1,11 @@
+// @effect-diagnostics nodeBuiltinImport:off -- streaming SHA-256 of the original export and the private copy sent by wacli.
+import * as NodeCrypto from "node:crypto";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import { TextGeneration } from "../../textGeneration/TextGeneration.ts";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts";
 
@@ -43,6 +46,17 @@ export function deliveryParts(text: string) {
   return { ask, files: files.slice(0, 8), body };
 }
 
+export const exportDigest = Effect.fn("WhatsApp.exportDigest")(function* (
+  fs: FileSystem.FileSystem,
+  file: string,
+) {
+  const hash = NodeCrypto.createHash("sha256");
+  yield* fs
+    .stream(file, { bytesToRead: 100 * 1024 * 1024 + 1 })
+    .pipe(Stream.runForEach((bytes) => Effect.sync(() => hash.update(bytes))));
+  return hash.digest("hex");
+});
+
 export const makeOutbox = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -69,7 +83,7 @@ export const makeOutbox = Effect.gen(function* () {
         info.mtime.value.getTime() < since
       )
         return;
-      return file;
+      return { path: file, sha256: yield* exportDigest(fs, file) };
     },
     Effect.orElseSucceed(() => undefined),
   );

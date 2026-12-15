@@ -17,6 +17,7 @@
     "packages/contracts/src/scient/secrets.ts",
     "apps/web/src/routes/_chat.settings.accounts.tsx",
     "apps/web/src/routes/finish.tsx",
+    "apps/server/src/scient/whatsapp/paperHandoff.testkit.ts",
     "packages/contracts/src/clientRpcPermissions.scient.test.ts",
     "apps/server/src/mcp/toolkits/preview/handlers.scient.test.ts",
     "packages/shared/src/scientAccountSecretRequest.ts",
@@ -594,6 +595,11 @@
     }
   ],
   "scientMounts": [
+    {
+      "path": "apps/server/src/scient/whatsapp/WhatsAppTalk.ts",
+      "anchor": "accounts.signInAttempts",
+      "purpose": "Route sign-in invitations only to the owner's matching Message Yourself job."
+    },
     {
       "path": "apps/server/src/provider/ScientAwareness.ts",
       "anchor": "scient_account_request",

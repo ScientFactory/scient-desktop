@@ -133,6 +133,22 @@ If you edit a generated section, Scient leaves it alone and reports a problem.
 Move your edits above it and remove the whole generated section, including its
 two HTML comments, to let Scient rebuild it.
 
+### Finish a sign-in from your phone
+
+If a request in **Message Yourself** needs you to sign in, Scient can send
+a private link to that chat. Open it on a device already connected to
+Scient. Choose the computer running the task. Check the site, computer,
+browser profile and expiry before choosing **Open sign-in page**.
+
+Sign in on the page itself. Keep passwords and codes out of chat. The
+page runs on the original computer, where the site can keep you signed
+in. You have up to three minutes. **Stop viewing** closes your view.
+Use **Stop** on the task to cancel the work.
+
+If the link expires, check the request in Scient. If WhatsApp could
+not confirm a reply or attachment, check the conversation in Scient
+before asking again. Scient skips an uncertain send to avoid duplicates.
+
 ### Where answers appear
 
 - **Your Scient group** receives answers to your messages, voice notes and files.

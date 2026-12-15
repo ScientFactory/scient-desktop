@@ -41,6 +41,7 @@ import {
   talkPrefix,
   type TalkGroup,
   type TalkMessage,
+  type TalkSendGuard,
   type WhatsAppTalkTransport,
 } from "./talkTransport.ts";
 
@@ -72,6 +73,30 @@ const Receipt = Schema.Struct({
   ack: Schema.optional(Schema.Boolean),
 });
 type Delivery = Omit<typeof Receipt.Type, "id" | "at" | "threadId">;
+// A message ID is the only acknowledgment. A crash on either side of the
+// socket write leaves the same attempting marker, so it is never replayed.
+const Outcome = Schema.Union([
+  Schema.Literals(["ready", "attempting", "unconfirmed", "failed"]),
+  Schema.Struct({ id: Schema.String.check(Schema.isNonEmpty()) }),
+]);
+type Outcome = typeof Outcome.Type;
+const ReplyPlan = Schema.Struct({
+  answerId: RunId,
+  key: Schema.String,
+  to: Schema.String,
+  asking: Schema.Boolean,
+  paperNotice: Schema.optionalKey(Schema.Literal(true)),
+  parts: Schema.Array(
+    Schema.Struct({
+      kind: Schema.Literals(["text", "file"]),
+      digest: Schema.String,
+      outcome: Outcome,
+    }),
+  ),
+});
+type ReplyPlan = typeof ReplyPlan.Type;
+type Export = Effect.Success<ReturnType<Effect.Success<typeof makeOutbox>>>;
+type Part = { kind: "text"; body: string } | { kind: "file"; file: Export };
 const Job = Schema.Struct({
   threadId: ThreadId,
   runId: RunId,
@@ -83,8 +108,30 @@ const Job = Schema.Struct({
   runThreadId: Schema.optional(ThreadId),
   background: Schema.optional(Schema.Boolean),
   reviewProvider: Schema.optional(Schema.String),
-  delivered: Schema.optional(Schema.Number),
+  delivered: Schema.optional(Schema.Number), // Legacy reservation cursor, never a receipt.
+  reply: Schema.optionalKey(ReplyPlan),
+  // Set only at admission. A rerouted group or a private clarification is not a self request.
+  selfRequest: Schema.optionalKey(Schema.Boolean),
+  paper: Schema.optional(Schema.Literals(["waiting", "dispatching", "retrying"])),
+  originalRunId: Schema.optionalKey(RunId),
+  invitations: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ id: Schema.String, outcome: Outcome })),
+  ),
 });
+type Job = typeof Job.Type;
+
+export interface SelfJob {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly storeId: string;
+  readonly self: string;
+}
+export interface SignInInvitation {
+  readonly id: string;
+  readonly url: string;
+  readonly expiresAt: number;
+}
+export type PaperProgress = "unrelated" | "working" | "saved" | "stopped" | "unavailable";
 
 /** Only routing metadata. Content lives in the linked store and the ordinary thread. */
 export const TalkState = Schema.Struct({
@@ -109,9 +156,38 @@ export const TalkState = Schema.Struct({
   sent: Schema.Array(Receipt),
   jobs: Schema.Array(Job),
   answered: Schema.Array(RunId),
+  incomplete: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        threadId: ThreadId,
+        runId: RunId,
+        at: Schema.Number,
+        reply: ReplyPlan,
+      }),
+    ),
+  ),
   problem: Schema.optional(Schema.String),
 });
 export type TalkState = typeof TalkState.Type;
+const unconfirmed = (outcome: Outcome) => outcome === "attempting" || outcome === "unconfirmed";
+const uncertainReply = (reply: ReplyPlan) => reply.parts.some((part) => unconfirmed(part.outcome));
+const invitationProblem =
+  "WhatsApp didn’t confirm a private sign-in message. Open Scient to continue.";
+const incompleteMessage = (reply: ReplyPlan) => {
+  const file = reply.parts.some((p) => p.kind === "file" && unconfirmed(p.outcome));
+  return uncertainReply(reply)
+    ? "WhatsApp didn’t confirm " +
+        (file ? "an attachment" : "a reply") +
+        ". Check WhatsApp and the original conversation in Scient before resending. A second copy may arrive."
+    : "WhatsApp couldn’t confirm the full reply. Check the original conversation and any exports in Scient.";
+};
+const incompleteFor = (config: TalkState, runId: RunId) =>
+  config.incomplete?.find((item) => item.runId === runId || item.reply.answerId === runId);
+// A receipt still prevents duplicate delivery after its warning leaves the UI.
+const recentFailure = (state: TalkState, now: number, threadId?: ThreadId) =>
+  state.incomplete?.findLast(
+    (item) => item.at > now - day && (!threadId || item.threadId === threadId),
+  );
 const peersFor = (config: TalkState) => (config.anywhere ? (config.peers ?? []) : []);
 const replacePeer = (config: TalkState, route: Route) =>
   (config.peers ?? []).map((peer) =>
@@ -146,6 +222,8 @@ const routeFor = (shell: OrchestrationV2ThreadShell): Route => ({
 const fail = (message: string) => Effect.fail(new WhatsAppError({ message }));
 const keyFor = (...parts: string[]) =>
   "wa-" + NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+const paperKey = (config: TalkState, job: Job) =>
+  keyFor("paper-continuation", config.storeId, config.self, job.threadId, job.runId) + "-self";
 const MAX_THREADS = 24;
 const maxAge = 5 * 60_000;
 // Bind other-chat receipts to their source without storing third-party chat IDs.
@@ -195,9 +273,17 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
   const text = message.text.trim();
   const tag = (state.anywhere ? talkMention : talkPrefix).exec(text);
   const tagged = !!tag;
+  const quotedStop =
+    message.quotedId &&
+    !message.media &&
+    /^\/?stop[.!]?$/iu.test(text) &&
+    state.jobs.some(
+      (j) => !j.background && j.chat === message.chat && j.replyTo === message.quotedId,
+    );
   if (
     message.chat === state.self &&
     !reply &&
+    !quotedStop &&
     (!tagged ||
       (state.chat !== state.self &&
         (!state.anywhere || message.at <= (state.anywhereSince ?? state.since))))
@@ -230,7 +316,9 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
             job.chat === message.chat &&
             !job.background &&
             (message.quotedId
-              ? job.replyTo === message.quotedId || job.runId === reply?.runId
+              ? job.replyTo === message.quotedId ||
+                job.runId === reply?.runId ||
+                (!!job.originalRunId && job.originalRunId === reply?.runId)
               : true),
         )
       : undefined;
@@ -247,6 +335,14 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
 }
 
 export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
+  paperProgress?: (job: SelfJob) => Effect.Effect<PaperProgress>;
+  selfJobs?: (jobs: readonly SelfJob[]) => void;
+  signInInvitations?: (
+    threadId: ThreadId,
+    runId: RunId,
+    storeId: string,
+    self: string,
+  ) => Effect.Effect<readonly SignInInvitation[]>;
   memory?: TalkMemory;
   maintenance?: TalkMaintenance;
   updates?: TalkUpdates["updates"];
@@ -276,9 +372,57 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
   const unreadable = new Map<string, number>();
   let lastLateNotice = -Infinity;
   let paused = false;
+  // A failed transport check closes the send gate, but only a change of owner,
+  // job removal or explicit pause revokes an already trusted phone session.
+  let verified = false;
+  let ownerVerified = false;
+  let checkedAt = 0;
+  const selfRequest = (config: TalkState, job: Job) =>
+    ownerVerified &&
+    !paused &&
+    job.selfRequest &&
+    job.requestedAt !== undefined &&
+    job.requestedAt > checkedAt - day &&
+    job.chat === config.self &&
+    !job.background &&
+    !job.runThreadId &&
+    !job.delivered;
+  const eligible = (config: TalkState, job: Job) =>
+    verified && selfRequest(config, job) && !job.reply;
+  const selfJob = (config: TalkState, job: Job): SelfJob => ({
+    threadId: job.threadId,
+    runId: job.runId,
+    storeId: config.storeId,
+    self: config.self,
+  });
+  const publishSelfJobs = () => {
+    const config = state;
+    options.selfJobs?.(
+      config
+        ? config.jobs
+            .filter((job) => selfRequest(config, job) && !job.reply)
+            .map((job) => selfJob(config, job))
+        : [],
+    );
+  };
+  const offline = Clock.currentTimeMillis.pipe(
+    Effect.map((now) => {
+      verified = false;
+      // A short outage keeps existing jobs alive, never beyond the one-day cutoff.
+      checkedAt = now;
+      publishSelfJobs();
+    }),
+  );
+  const disarm = () => {
+    ownerVerified = false;
+    verified = false;
+    publishSelfJobs();
+  };
+  disarm();
   let cancel = yield* Deferred.make<void>();
   const pause = Effect.suspend(() => {
     paused = true;
+    disarm();
     return Deferred.succeed(cancel, undefined);
   });
   let writeFailed = false;
@@ -311,11 +455,13 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         Effect.tap(() =>
           Effect.sync(() => {
             state = value;
+            publishSelfJobs();
           }),
         ),
       ),
     );
   const clear = Effect.gen(function* () {
+    disarm();
     challenge = undefined;
     failedJobs.clear();
     unreadable.clear();
@@ -384,13 +530,21 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       : yield* threads.list(
           config?.routes.map((r) => r.threadId) ?? (previous?.threadId ? [previous.threadId] : []),
         );
+    const incomplete =
+      config?.jobs.find((j) => j.reply && uncertainReply(j.reply))?.reply ??
+      (config ? recentFailure(config, yield* Clock.currentTimeMillis)?.reply : undefined);
+    const invitation = config?.jobs.some((job) =>
+      job.invitations?.some((i) => unconfirmed(i.outcome)),
+    );
     const problem =
       warning ??
       config?.problem ??
+      (invitation ? invitationProblem : undefined) ??
       reviewWarning ??
       (config?.maintenance?.failed
         ? "Daily review couldn’t update the workspace. Check the shared notes and model in Scient."
-        : undefined);
+        : undefined) ??
+      (incomplete ? incompleteMessage(incomplete) : undefined);
     return {
       enabled: config !== undefined,
       ...(config ? { memory: !!config.memory, maintenance: !!config.maintenance } : {}),
@@ -633,6 +787,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       ].slice(-256),
       jobs,
       answered: account?.answered ?? [],
+      incomplete: account?.incomplete ?? [],
     });
     challenge = undefined;
     warning = undefined;
@@ -673,73 +828,260 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       ),
   );
 
-  // Reserve each part separately so reconnects cannot repeat successful sends.
+  const sendPart = (chat: string, part: Part, replyTo?: string, guard?: TalkSendGuard) => {
+    const sent =
+      part.kind === "text"
+        ? transport.sendChat(chat, part.body, replyTo, guard)
+        : part.file && transport.sendFile
+          ? transport.sendFile(
+              chat,
+              part.file.path,
+              signature.trimEnd(),
+              replyTo,
+              guard ? { ...guard, sha256: part.file.sha256 } : undefined,
+            )
+          : Effect.fail(
+              new WhatsAppToolError({ code: "invalid-input", message: "Missing export." }),
+            );
+    return sent.pipe(
+      Effect.map((id): Outcome => (id.trim() ? { id } : "unconfirmed")),
+      Effect.catch((error) =>
+        Effect.succeed<Outcome>(
+          error.code === "not-connected" || error.code === "restricted"
+            ? "ready"
+            : error.code === "send-uncertain"
+              ? "unconfirmed"
+              : "failed",
+        ),
+      ),
+    );
+  };
+  const withReceipt = (
+    config: TalkState,
+    target: Route,
+    delivery: Delivery,
+    id: string,
+    at: number,
+  ) => {
+    const { problem: _problem, ...rest } = config;
+    return {
+      ...rest,
+      sent: [...config.sent, { id, threadId: target.threadId, at, ...delivery }].slice(-1024),
+    };
+  };
+  const blocked = new WhatsAppToolError({ code: "not-connected", message: "Messaging paused." });
+  const startSend = (record: Effect.Effect<void, WhatsAppError>) =>
+    record.pipe(
+      Effect.mapError(() => blocked),
+      Effect.andThen(() => (paused ? Effect.fail(blocked) : Effect.void)),
+    );
+
+  const invite = Effect.fn("WhatsApp.signInInvitations")(function* (target: Route, job: Job) {
+    const find = options.signInInvitations;
+    if (!find || !state || !eligible(state, job)) return false;
+    if (!canReview) return true;
+    const { self, storeId } = state;
+    const current = () => find(job.threadId, job.runId, storeId, self);
+    let waiting = false;
+    for (const invitation of yield* current()) {
+      if (paused || !state) return true;
+      if (!(invitation.expiresAt > (yield* Clock.currentTimeMillis))) continue;
+      waiting = true;
+      const id = keyFor(invitation.id);
+      const previous = state.jobs
+        .find((j) => j.runId === job.runId)
+        ?.invitations?.find((i) => i.id === id);
+      if (previous && previous.outcome !== "ready") continue;
+      const record = (config: TalkState, outcome: Outcome) =>
+        save({
+          ...config,
+          ...(outcome === "unconfirmed" || outcome === "failed"
+            ? { problem: invitationProblem }
+            : {}),
+          jobs: config.jobs.map((j) =>
+            j.runId !== job.runId
+              ? j
+              : {
+                  ...j,
+                  invitations: [
+                    ...(j.invitations ?? []).filter((i) => i.id !== id),
+                    { id, outcome },
+                  ],
+                },
+          ),
+        });
+      const start = Effect.gen(function* () {
+        // The request could have expired or been cancelled while waiting for the send lock.
+        if (paused || !state || !eligible(state, job)) return yield* blocked;
+        yield* startSend(record(state, "attempting"));
+        const open = (yield* current()).some(
+          (i) =>
+            i.id === invitation.id &&
+            i.url === invitation.url &&
+            i.expiresAt === invitation.expiresAt,
+        );
+        if (!open || paused || invitation.expiresAt <= (yield* Clock.currentTimeMillis))
+          return yield* blocked;
+      });
+      yield* threads.current(target);
+      const body =
+        signature + "Sign in privately to continue your request in Scient.\n" + invitation.url;
+      const outcome = yield* sendPart(self, { kind: "text", body }, undefined, {
+        self,
+        storeId,
+        start,
+      });
+      if (writeFailed) return true;
+      const config =
+        typeof outcome === "string"
+          ? state
+          : withReceipt(
+              state,
+              target,
+              { chat: self, ack: true, runId: job.runId },
+              outcome.id,
+              yield* Clock.currentTimeMillis,
+            );
+      yield* record(config, outcome);
+      if (outcome === "ready") return true;
+    }
+    return waiting;
+  });
+
+  // Immediate commands and progress notices have no pending answer job.
   const post = Effect.fn("WhatsApp.talkReply")(function* (
     target: Route,
     text: string,
     replyTo?: string,
     delivery: Delivery = {},
-    files: readonly string[] = [],
-    job?: typeof Job.Type,
   ) {
     if (!state || paused) return;
-    // Jobs accepted before destinations were recorded stay in Message Yourself.
     const chat = delivery.chat ?? state.self;
-    const parts = formatReply(text);
-    const total = parts.length + files.length;
     let uncertain = false;
-    for (let i = job?.delivered ?? 0; i < total; i++) {
-      if (paused || !state) return;
+    const parts = formatReply(text);
+    if (!parts.length) return;
+    for (const body of parts) {
       yield* threads.current(target);
-      const body = parts[i];
-      const file = files[i - parts.length];
-      const send = Effect.gen(function* () {
-        if (paused) return;
-        if (file && transport.sendFile)
-          return yield* transport.sendFile(chat, file, signature.trimEnd(), replyTo);
-        if (body) return yield* transport.sendChat(chat, body, replyTo);
-        return;
-      });
-      const before: TalkState = state;
-      if (job)
-        yield* save({
-          ...before,
-          jobs: before.jobs.map((j) => (j.runId === job.runId ? { ...j, delivered: i + 1 } : j)),
-        });
-      const id = yield* send.pipe(
-        Effect.catch((error) =>
-          Effect.succeed(
-            error.code === "not-connected"
-              ? null
-              : error.code === "send-uncertain"
-                ? (false as const)
-                : undefined,
-          ),
-        ),
-      );
-      if (id === null) {
-        if (job) yield* save(before);
-        return false;
-      }
-      if (!id) {
+      if (paused || !state) return;
+      const outcome = yield* sendPart(chat, { kind: "text", body }, replyTo);
+      if (outcome === "ready") return false;
+      if (typeof outcome === "string") {
         yield* save({
           ...state,
           problem: "WhatsApp didn’t confirm a reply. Check the conversation in Scient.",
         });
-        // Never repeat a possibly delivered part. Later parts have their own receipts.
-        if (id !== false) return "failed" as const;
+        if (outcome === "failed") return;
         uncertain = true;
         continue;
       }
-      const at = yield* Clock.currentTimeMillis;
-      const { problem, ...rest }: TalkState = state;
       yield* save({
-        ...rest,
-        ...(uncertain ? { problem } : {}),
-        sent: [...state.sent, { id, threadId: target.threadId, at, ...delivery }].slice(-1024),
+        ...withReceipt(state, target, delivery, outcome.id, yield* Clock.currentTimeMillis),
+        ...(uncertain ? { problem: state.problem } : {}),
       });
     }
     return uncertain ? undefined : true;
+  });
+
+  const deliverReply = Effect.fn("WhatsApp.deliverReply")(function* (
+    target: Route,
+    job: Job,
+    answer: { runId: RunId; text: string; paperNotice?: true },
+    delivery: Delivery,
+    asking: boolean,
+    text: string,
+    files: readonly Export[],
+  ) {
+    if (!state || paused) return;
+    const { self, storeId } = state;
+    const chat = delivery.chat ?? self;
+    const replyTo = asking ? undefined : job.replyTo;
+    const parts: Part[] = [
+      ...formatReply(text).map((body) => ({ kind: "text" as const, body })),
+      ...files.map((file) => ({ kind: "file" as const, file })),
+    ];
+    // Never persist reply text, filenames or paths. Ordinals distinguish even
+    // two identical parts. A changed answer or route cannot reuse this plan.
+    const key = keyFor(
+      storeId,
+      self,
+      target.threadId,
+      job.runId,
+      answer.runId,
+      delivery.origin ?? "",
+      delivery.originalId ?? "",
+      answer.text,
+    );
+    const to = keyFor(chat, replyTo ?? "");
+    const digest = (part: Part) =>
+      part.kind === "text" ? keyFor(part.body) : (part.file?.sha256 ?? "");
+    const legacy = job.delivered ?? 0;
+    // The old bridge dropped missing files before numbering parts. Once its
+    // cursor could have reached a file, no remaining file slot is trustworthy.
+    const legacyFile =
+      legacy > 0 &&
+      files.length > 0 &&
+      legacy > formatReply(deliveryParts(answer.text).body).length;
+    let plan: ReplyPlan = job.reply ?? {
+      answerId: answer.runId,
+      key,
+      to,
+      asking,
+      ...(answer.paperNotice ? { paperNotice: true as const } : {}),
+      parts: parts.map((part, i) => ({
+        kind: part.kind,
+        digest: digest(part),
+        outcome:
+          i < legacy || (legacyFile && part.kind === "file")
+            ? "unconfirmed"
+            : part.kind === "file" && !part.file
+              ? "failed"
+              : "ready",
+      })),
+    };
+    const persistPart = (config: TalkState, index: number, outcome: Outcome) => {
+      plan = { ...plan, parts: plan.parts.map((p, i) => (i === index ? { ...p, outcome } : p)) };
+      return save({
+        ...config,
+        jobs: config.jobs.map((j) => (j.runId === job.runId ? { ...j, reply: plan } : j)),
+      });
+    };
+    if (!job.reply)
+      yield* save({
+        ...state,
+        jobs: state.jobs.map((j) => (j.runId === job.runId ? { ...j, reply: plan } : j)),
+      });
+    for (const [index, expected] of plan.parts.entries()) {
+      if (!state || paused) return;
+      if (expected.outcome !== "ready") continue;
+      const part = parts[index];
+      if (
+        key !== plan.key ||
+        to !== plan.to ||
+        plan.parts.length !== parts.length ||
+        !part ||
+        part.kind !== expected.kind ||
+        digest(part) !== expected.digest
+      ) {
+        yield* persistPart(state, index, "failed");
+        continue;
+      }
+      yield* threads.current(target);
+      if (paused) return;
+      const start = Effect.suspend(() => {
+        if (!state || paused) return Effect.fail(blocked);
+        return startSend(persistPart(state, index, "attempting"));
+      });
+      const outcome = yield* sendPart(chat, part, replyTo, { self, storeId, start });
+      if (writeFailed) return;
+      const config =
+        typeof outcome === "string"
+          ? state
+          : withReceipt(state, target, delivery, outcome.id, yield* Clock.currentTimeMillis);
+      // One atomic write pairs the acknowledgment with its echo/quote receipt.
+      yield* persistPart(config, index, outcome);
+      if (outcome === "ready") return;
+    }
+    return plan;
   });
 
   const notice = (config: TalkState, text: string) =>
@@ -867,10 +1209,20 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       };
     const route = target;
     if (input.stop) {
-      const stopped = yield* threads.stop(route, key, input.stop.runId);
+      const jobs = next.jobs.map((j) =>
+        j.runId === input.stop?.runId ? { ...j, ack: true, selfRequest: false } : j,
+      );
+      // Disarm the handoff first, without consuming the stop until the command returns.
+      if (input.stop.selfRequest) yield* save({ ...config, jobs });
+      const stopRun = input.stop.paper
+        ? yield* threads.sentRun(route, paperKey(config, input.stop))
+        : input.stop.runId;
+      const stopped = stopRun
+        ? yield* threads.stop(route, key, stopRun)
+        : "I won’t continue this request. Check the paper queue in Scient.";
       yield* save({
         ...next,
-        jobs: next.jobs.map((j) => (j.runId === input.stop?.runId ? { ...j, ack: true } : j)),
+        jobs: input.stop.paper ? jobs.filter((j) => j.runId !== input.stop?.runId) : jobs,
       });
       return yield* post(route, stopped, message.id, delivery);
     }
@@ -1012,14 +1364,18 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       }
       yield* save(next);
       if (body === "/stop") return yield* reply(yield* threads.stop(target, key));
-      if (body === "/status")
+      if (body === "/status") {
+        const incomplete =
+          chat === config.self && recentFailure(config, observedAt, route.threadId);
+        const status = shell.pendingRuntimeRequest
+          ? "Waiting for you in Scient."
+          : shell.activeRunId || next.jobs.some((j) => j.threadId === route.threadId && j.paper)
+            ? "Working."
+            : "No active task.";
         return yield* reply(
-          shell.pendingRuntimeRequest
-            ? "Waiting for you in Scient."
-            : shell.activeRunId
-              ? "Working."
-              : "No active task.",
+          incomplete ? status + "\n" + incompleteMessage(incomplete.reply) : status,
         );
+      }
       return yield* reply(help);
     }
     if (next.jobs.length >= 48) {
@@ -1124,8 +1480,11 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
           replyTo,
           chat,
           startedAt: observedAt,
+          ...(chat === config.self && message.chat === config.self && !input.reply?.origin
+            ? { selfRequest: true }
+            : {}),
           ...(chatMemory && !message.media && !withQuote ? { reviewProvider: route.provider } : {}),
-          ...(input.external ? { requestedAt: message.at } : {}),
+          ...(input.external || chat === config.self ? { requestedAt: message.at } : {}),
         },
       ],
     });
@@ -1159,27 +1518,198 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
           row.threadId === target.threadId ? { ...row, request, latest } : row,
         ),
       });
-      if (
-        request &&
-        request !== target.request &&
-        jobs.some((j) => j.threadId === target.threadId && j.runId === shell.activeRunId)
-      )
+      const active = jobs.find(
+        (j) => j.threadId === target.threadId && j.runId === shell.activeRunId,
+      );
+      if (request && request !== target.request && active)
         yield* post(target, "Open Scient to answer a question or review an approval.", undefined, {
-          chat: state.chat,
+          chat: active.chat === state.self ? state.self : state.chat,
         });
     }
     for (const job of state.jobs.filter((j) => j.threadId === target.threadId)) {
-      if (paused || !state) return;
+      if (paused || !state || writeFailed) return;
       if (state.jobs.some((j) => j.runId === job.runId)) yield* checkJob(target, job, request);
     }
   });
 
+  const finishReply = Effect.fn("WhatsApp.finishReply")(function* (job: Job, reply: ReplyPlan) {
+    if (!state || paused) return;
+    const confirmed =
+      reply.parts.length > 0 && reply.parts.every((p) => typeof p.outcome !== "string");
+    const now = yield* Clock.currentTimeMillis;
+    const review: PendingReview | undefined =
+      confirmed &&
+      job.reviewProvider &&
+      state.memory &&
+      !reply.asking &&
+      !reply.paperNotice &&
+      job.chat &&
+      !job.background
+        ? {
+            provider: job.reviewProvider,
+            chat: job.chat,
+            threadId: job.threadId,
+            runId: job.runId,
+            at: now,
+          }
+        : undefined;
+    const jobs = state.jobs.filter((j) => j.runId !== job.runId && j.runId !== reply.answerId);
+    if (confirmed) {
+      yield* save({
+        ...state,
+        jobs,
+        ...(review
+          ? { pendingReviews: [...(state.pendingReviews ?? []), review].slice(-256) }
+          : {}),
+        answered: [...new Set([...state.answered, job.runId, reply.answerId])].slice(-256),
+      });
+    } else {
+      yield* save({
+        ...state,
+        jobs,
+        incomplete: [
+          ...(state.incomplete ?? []),
+          {
+            runId: job.runId,
+            threadId: job.threadId,
+            at: now,
+            reply: {
+              ...reply,
+              parts: reply.parts.map((p) =>
+                p.outcome === "attempting" ? { ...p, outcome: "unconfirmed" as const } : p,
+              ),
+            },
+          },
+        ].slice(-256),
+      });
+    }
+    // Emit only after retiring the job, so a restart cannot report it twice.
+    if (!job.background && job.chat && !paused)
+      yield* usage(
+        confirmed ? "reply" : uncertainReply(reply) ? "reply_unconfirmed" : "reply_failed",
+        chatKind(job.chat),
+        confirmed && job.startedAt !== undefined ? now - job.startedAt : undefined,
+      );
+  });
+
+  // A reply produced while sign-in was pending cannot have used the saved paper.
+  // Only that recorded wait can trigger one new, ordinary queued turn.
+  const adoptPaper = (config: TalkState, job: Job, runId: RunId) =>
+    save({
+      ...config,
+      jobs: config.jobs.map((j) =>
+        j.runId !== job.runId
+          ? j
+          : {
+              ...j,
+              runId,
+              originalRunId: job.runId,
+              selfRequest: false,
+              paper: undefined,
+              reviewProvider: undefined,
+              ack: true,
+            },
+      ),
+    });
+  const continuePaper = Effect.fn("WhatsApp.continuePaper")(function* (
+    target: Route,
+    job: Job,
+    answerId: RunId,
+  ) {
+    if (!state || paused) return true;
+    const config = state;
+    const progress = options.paperProgress;
+    const end = (problem: string) =>
+      save({
+        ...config,
+        jobs: config.jobs.filter((j) => j.runId !== job.runId),
+        problem,
+      }).pipe(Effect.as(true));
+    const unavailable =
+      "Couldn’t confirm the paper result. Check the conversation in Scient before trying again.";
+    const notice = job.reply?.paperNotice;
+    if (!progress || !verified || !selfRequest(config, job))
+      return job.paper || notice ? yield* end(unavailable) : false;
+    const key = paperKey(config, job);
+    const replace = (updated: Job) =>
+      save({
+        ...config,
+        jobs: config.jobs.map((j) => (j.runId === job.runId ? updated : j)),
+      });
+    const owner = selfJob(config, job);
+    const status = yield* progress(owner);
+    if (status === "working" && !notice && job.paper !== "retrying") {
+      if (!job.paper) yield* replace({ ...job, paper: "waiting" });
+      yield* invite(target, job);
+      return true;
+    }
+    // A Stop may still be waiting on the next page or an unreadable row.
+    if ((job.paper || notice || status !== "unrelated") && !canReview) return true;
+    if (status === "stopped")
+      return yield* end("The paper request stopped. Check the conversation in Scient.");
+    if (!job.paper && !notice && status !== "unavailable") return false;
+    const shell = yield* threads.current(target);
+    if (shell.latestRunId && shell.latestRunId !== job.runId && shell.latestRunId !== answerId)
+      return yield* end("The conversation moved on. Open Scient to continue with the saved paper.");
+    if (paused || !(yield* connected)) return true;
+    if (
+      (yield* transport.selfChat()) !== owner.self ||
+      (yield* transport.checkpoint()).storeId !== owner.storeId
+    ) {
+      yield* clear;
+      return true;
+    }
+    if (paused || !(yield* connected)) return true;
+    if ((job.requestedAt ?? 0) + day <= (yield* Clock.currentTimeMillis))
+      return yield* end(unavailable);
+    // The earlier answer predates the paper result. Never replay its text or
+    // files. A short notice uses the same guarded, restart-safe delivery path.
+    if (notice || status !== "saved" || job.paper === "retrying") {
+      const plan = yield* deliverReply(
+        target,
+        job,
+        { runId: answerId, text: unavailable, paperNotice: true },
+        { chat: owner.self, runId: answerId, requestedAt: job.requestedAt },
+        false,
+        unavailable,
+        [],
+      );
+      if (plan) yield* finishReply(job, plan);
+      return true;
+    }
+    if ((yield* progress(owner)) !== "saved") return true;
+    yield* replace({ ...job, paper: job.paper === "waiting" ? "dispatching" : "retrying" });
+    if (paused) return true;
+    const runId = yield* threads
+      .send(
+        target,
+        key,
+        "Read the completed paper result with scient_papers_status and finish the original request. Do not repeat the download or any earlier actions.",
+        undefined,
+        () => !paused && verified,
+      )
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (runId) yield* adoptPaper(config, job, runId);
+    return true;
+  });
+
   const checkJob = Effect.fn("WhatsApp.checkJob")(function* (
     target: Route,
-    job: typeof Job.Type,
+    job: Job,
     request: string | null,
   ) {
     if (!state || paused) return;
+    if (job.reply && job.reply.parts.every((part) => part.outcome !== "ready"))
+      return yield* finishReply(job, job.reply);
+    if (job.reply?.paperNotice) {
+      yield* continuePaper(target, job, job.reply.answerId);
+      return;
+    }
+    // Recover before reading the original answer. It may no longer be available.
+    if (job.selfRequest && (job.paper === "dispatching" || job.paper === "retrying")) {
+      const accepted = yield* threads.sentRun(target, paperKey(state, job));
+      if (accepted) return yield* adoptPaper(state, job, accepted);
+    }
     const source = job.runThreadId
       ? yield* threads.select(job.runThreadId).pipe(
           Effect.map(routeFor),
@@ -1212,8 +1742,10 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     }
     failedJobs.delete(job.runId);
     if (!answer) {
+      if (yield* invite(target, job)) return;
       if (
         job.chat &&
+        !job.reply &&
         !job.ack &&
         !job.background &&
         !request &&
@@ -1235,88 +1767,62 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       }
       return;
     }
-    let review: PendingReview | undefined;
-    if (!state.answered.includes(answer.runId)) {
-      const parts = job.chat
-        ? deliveryParts(answer.text)
-        : { body: answer.text, files: [], ask: false };
-      const asking = parts.ask && job.chat !== state.self && !job.background;
-      const peer = state.peers?.find((p) => p.chat === job.chat);
-      const delivery: Delivery = asking
-        ? { chat: state.self, origin: job.chat, originalId: job.replyTo }
-        : job.chat
-          ? { chat: job.chat, runId: answer.runId, requestedAt: job.requestedAt }
-          : {};
-      const files: string[] = [];
-      if (parts.files.length && options.outbox && job.startedAt !== undefined && !asking) {
-        const root = yield* threads.workspace(source);
-        for (const path of parts.files) {
-          const file = yield* options.outbox(root, path, job.startedAt);
-          if (file) files.push(file);
-        }
-      }
-      const body = [
-        asking
-          ? "For " +
-            (peer?.name ?? (job.chat === state.chat ? state.groupName : undefined) ?? "WhatsApp") +
-            " · Reply to this message to continue."
-          : undefined,
-        parts.body,
-        files.length < parts.files.length
-          ? "I couldn’t attach the file. Open Scient to check the export."
-          : undefined,
-      ]
-        .filter(Boolean)
-        .join("\n");
-      const delivered = yield* post(
-        target,
-        body || (!files.length ? "Open Scient to check the result." : ""),
-        asking ? undefined : job.replyTo,
-        delivery,
-        files,
-        job,
-      );
-      // Offline jobs stay queued. Count the final outcome once per reply, even
-      // when it has several parts. Exclude progress messages and scheduled updates.
-      if (delivered === false) return;
-      if (
-        delivered === true &&
-        job.reviewProvider &&
-        state.memory &&
-        !asking &&
-        job.chat &&
-        !job.background
-      ) {
-        review = {
-          provider: job.reviewProvider,
-          chat: job.chat,
-          threadId: job.threadId,
-          runId: job.runId,
-          at: yield* Clock.currentTimeMillis,
-        };
-      }
-      if (!job.background && job.chat && !paused) {
-        const latency =
-          job.startedAt === undefined
-            ? undefined
-            : (yield* Clock.currentTimeMillis) - job.startedAt;
-        yield* usage(
-          delivered === true
-            ? "reply"
-            : delivered === "failed"
-              ? "reply_failed"
-              : "reply_unconfirmed",
-          chatKind(job.chat),
-          delivered === true ? latency : undefined,
-        );
-      }
+    if (state.answered.includes(answer.runId) || incompleteFor(state, answer.runId)) {
+      yield* save({
+        ...state,
+        jobs: state.jobs.filter((j) => j.runId !== job.runId && j.runId !== answer.runId),
+      });
+      return;
     }
-    yield* save({
-      ...state,
-      jobs: state.jobs.filter((j) => j.runId !== job.runId && j.runId !== answer.runId),
-      ...(review ? { pendingReviews: [...(state.pendingReviews ?? []), review].slice(-256) } : {}),
-      answered: [...new Set([...state.answered, job.runId, answer.runId])].slice(-256),
-    });
+    if (answer.completed && !job.reply && (yield* continuePaper(target, job, answer.runId))) return;
+    const parts = job.chat
+      ? deliveryParts(answer.text)
+      : { body: answer.text, files: [], ask: false };
+    const asking = parts.ask && job.chat !== state.self && !job.background;
+    const peer = state.peers?.find((p) => p.chat === job.chat);
+    const delivery: Delivery = asking
+      ? { chat: state.self, origin: job.chat, originalId: job.replyTo }
+      : job.chat
+        ? { chat: job.chat, runId: answer.runId, requestedAt: job.requestedAt }
+        : {};
+    const files: Export[] = [];
+    if (parts.files.length && !asking) {
+      const root = yield* threads.workspace(source);
+      const plannedFiles = job.reply?.parts.filter((part) => part.kind === "file");
+      for (const [index, path] of parts.files.entries())
+        files.push(
+          options.outbox &&
+            job.startedAt !== undefined &&
+            (!plannedFiles || plannedFiles[index]?.outcome === "ready")
+            ? yield* options.outbox(root, path, job.startedAt)
+            : undefined,
+        );
+    }
+    // Retain missing-file slots, even if an export later appears or disappears.
+    const missing = job.reply
+      ? job.reply.parts.some((p) => p.kind === "file" && !p.digest)
+      : files.some((file) => !file) || files.length < parts.files.length;
+    const body = [
+      asking
+        ? "For " +
+          (peer?.name ?? (job.chat === state.chat ? state.groupName : undefined) ?? "WhatsApp") +
+          " · Reply to this message to continue."
+        : undefined,
+      parts.body,
+      missing ? "I couldn’t attach the file. Open Scient to check the export." : undefined,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const plan = yield* deliverReply(
+      target,
+      job,
+      answer,
+      delivery,
+      asking,
+      body || (!files.length ? "Open Scient to check the result." : ""),
+      files,
+    );
+    if (plan) yield* finishReply(job, plan);
   });
 
   const enqueueUpdates = Effect.fn("WhatsApp.enqueueUpdates")(function* (config: TalkState) {
@@ -1339,7 +1845,11 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     for (const entry of updates) {
       if (jobs.length >= 48) break;
       cursor = entry.at;
-      if (jobs.some((j) => j.runId === entry.runId) || config.answered.includes(entry.runId))
+      if (
+        jobs.some((j) => j.runId === entry.runId) ||
+        config.answered.includes(entry.runId) ||
+        incompleteFor(config, entry.runId)
+      )
         continue;
       const peer = peersFor(config).find((p) => p.threadId === entry.threadId);
       let chat = entry.origin?.endsWith("-self") ? config.self : (peer?.chat ?? config.chat);
@@ -1390,7 +1900,14 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       problem,
       jobs: config.jobs.map((j) =>
         j.chat === config.chat
-          ? { ...j, chat: config.self, replyTo: undefined, reviewProvider: undefined }
+          ? {
+              ...j,
+              chat: config.self,
+              replyTo: undefined,
+              reviewProvider: undefined,
+              // Keep existing receipts and file digests on the private fallback.
+              ...(j.reply ? { reply: { ...j.reply, to: keyFor(config.self, "") } } : {}),
+            }
           : j,
       ),
     };
@@ -1633,7 +2150,11 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         yield* clear;
         return;
       }
-      if (link._tag !== "Linked" || link.connection !== "connected") return;
+      if (link._tag !== "Linked") {
+        disarm();
+        return;
+      }
+      if (link.connection !== "connected") return yield* offline;
       const page = yield* transport
         .changes(
           state.checkpoint,
@@ -1657,9 +2178,13 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         warning = "WhatsApp changed. Test the connection again.";
         return;
       }
+      checkedAt = yield* Clock.currentTimeMillis;
+      ownerVerified = true;
+      verified = true;
+      publishSelfJobs();
       warning = undefined;
       writeFailed = false;
-      const observedAt = yield* Clock.currentTimeMillis;
+      const observedAt = checkedAt;
       yield* upgrade(state).pipe(Effect.ignore);
       yield* checkGroup(state, observedAt);
       if (page.skippedRows)
@@ -1731,6 +2256,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         ),
       );
       for (const row of allRoutes(state)) {
+        if (writeFailed || !state) break;
         if (!state.jobs.some((job) => job.threadId === row.threadId)) continue;
         yield* check(row).pipe(
           Effect.catch((error) =>
@@ -1752,12 +2278,18 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
           ),
         );
       }
+      if (writeFailed)
+        warning = "Couldn’t save WhatsApp reply progress. Check the conversation in Scient.";
     }),
   ).pipe(
     Effect.catchCause(() =>
-      Effect.sync(() => {
-        warning = "Couldn’t check WhatsApp. Check the connection in Scient.";
-      }),
+      offline.pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            warning = "Couldn’t check WhatsApp. Check the connection in Scient.";
+          }),
+        ),
+      ),
     ),
   );
   let reviewing = false;

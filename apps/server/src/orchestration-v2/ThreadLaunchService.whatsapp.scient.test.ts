@@ -314,6 +314,8 @@ it.effect(
         router.send(target, "wa-one", "WhatsApp test message", undefined, () => true);
       const run = yield* send();
       assert.equal(yield* send(), run);
+      assert.equal(yield* router.sentRun(target, "wa-one"), run);
+      assert.isUndefined(yield* router.sentRun(destination(followUp), "wa-one"));
       const projection = yield* threads.getThreadProjection(threadId);
       assert.deepStrictEqual(
         projection.messages.map((message) => message.text),

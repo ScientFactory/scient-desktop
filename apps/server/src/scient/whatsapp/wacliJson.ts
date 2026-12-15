@@ -486,7 +486,9 @@ export const sendUncertainError = () =>
   });
 
 /** A failed send, from wacli's error text. */
-export function sendFailure(error: string, to: string): WhatsAppToolError {
+export function sendFailure(error: string, to: string, retryUnsent = false): WhatsAppToolError {
+  // A lost confirmation can include a nested "not connected" error.
+  if (/may still have gone through|uncertain/iu.test(error)) return sendUncertainError();
   if (/\b463\b/u.test(error)) {
     return new WhatsAppToolError({
       code: "first-message-from-phone",
@@ -499,27 +501,27 @@ export function sendFailure(error: string, to: string): WhatsAppToolError {
       message: "Scient can't send WhatsApp messages to your own number.",
     });
   }
+  // wacli refuses a request it never dispatched in so many words.
+  if (/was not sent/iu.test(error)) {
+    return new WhatsAppToolError({
+      code: retryUnsent ? "not-connected" : "failed",
+      message: "WhatsApp didn't send the message. Try again.",
+    });
+  }
+  // After dispatch: the message may be with WhatsApp although no answer came back.
+  if (
+    /deadline exceeded|timed out|timeout|EOF|broken pipe|connection reset|disconnected/iu.test(
+      error,
+    )
+  ) {
+    return sendUncertainError();
+  }
   // Before dispatch: another process holds the store, or nothing is connected.
   if (/store is locked|store lock|not connected|not authenticated/iu.test(error)) {
     return new WhatsAppToolError({
       code: "not-connected",
       message: "WhatsApp isn't connected right now. Try again in a minute.",
     });
-  }
-  // wacli refuses a request it never dispatched in so many words.
-  if (/was not sent/iu.test(error)) {
-    return new WhatsAppToolError({
-      code: "failed",
-      message: "WhatsApp didn't send the message. Try again.",
-    });
-  }
-  // After dispatch: the message may be with WhatsApp although no answer came back.
-  if (
-    /may still have gone through|uncertain|deadline exceeded|timed out|timeout|EOF|broken pipe|connection reset|disconnected/iu.test(
-      error,
-    )
-  ) {
-    return sendUncertainError();
   }
   if (AMBIGUOUS.test(error) || NOT_FOUND.test(error)) return readFailure(error);
   return new WhatsAppToolError({ code: "failed", message: "WhatsApp couldn't send the message." });

@@ -194,9 +194,29 @@ resolve the finished assistant message separately from the destination.
 Notification discovery and pending run delivery use independent persisted state.
 
 Each direct request can receive one acknowledgment after 20 seconds. A
-24-hour input cutoff applies to all setups. Pending results have no age cutoff. Each part is reserved before send.
-A definite disconnect can retry. An uncertain send or crash during dispatch
-can lose a part. Detached launch notices are best effort across server restarts.
+24-hour input cutoff applies to all setups. Reply plans keep a digest and
+an outcome for each text or attachment. Record `attempting` before dispatch
+and accept a nonempty message ID as confirmation. A part known never to have
+reached the transport can retry. A crash during dispatch or a missing
+acknowledgment leaves an unconfirmed part. Report it without replaying
+it. Recheck the destination and file digest before sending. Detached launch
+notices are best effort across server restarts.
+
+### Personal sign-in and paper recovery
+
+Only the owner's Message Yourself request under 24 hours old can invite a
+device to a private sign-in. Match a single live job by thread, run, owner
+and WhatsApp store. A short disconnect blocks sending but keeps the job
+alive. Stop, expiry, loss of ownership and a reply plan withdraw eligibility.
+The link opens [the private viewer](scient-accounts.md#agent-tools) on an
+already connected device. The host keeps the signed-in browser data.
+
+For a paper still in progress, wait for the matching run's saved status.
+Continue once per change using its stable key. Check the original job
+again before each write. If the request can no longer continue, send a
+short notice through the same delivery path. A stopped job sends nothing.
+Keep the paper receipt independent of the reply so a missing acknowledgment
+cannot cause another download or another filing.
 
 ### Chat memory and response speed
 

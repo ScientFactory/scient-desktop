@@ -66,7 +66,8 @@ import {
   WacliProcessError,
   type WacliOutput,
 } from "./wacliProcess.ts";
-import { makeTalkTransport, type WacliReply } from "./talkTransport.ts";
+import { exportDigest } from "./talkDelivery.ts";
+import { makeTalkTransport, type TalkSendGuard, type WacliReply } from "./talkTransport.ts";
 import { WhatsAppService } from "./WhatsAppService.ts";
 
 const READ_TIMEOUT = Duration.seconds(30);
@@ -874,6 +875,7 @@ const make = Effect.gen(function* () {
     /** What an unconfirmed send leaves to compare owner messages with. */
     readonly text: string;
     readonly budget: number;
+    readonly start?: TalkSendGuard["start"] | undefined;
     readonly request: (budget: number, deadline: number) => object;
   }) {
     const link = yield* requireLink;
@@ -882,6 +884,7 @@ const make = Effect.gen(function* () {
       Effect.catchCause(() => Effect.fail(notConnected)),
     );
     if (input.budget <= 0) return yield* notConnected;
+    if (input.start) yield* input.start;
     const now = yield* Clock.currentTimeMillis;
     // Once dispatched, the send runs to its own end even if the caller goes away: wacli keeps
     // sending, so the call keeps its slot and an unlink waits for it.
@@ -900,11 +903,11 @@ const make = Effect.gen(function* () {
           return yield* sendUncertainError();
       }
       const reply = readDelegateReply(outcome.reply);
-      if (reply?.ok === true && reply.id) {
+      if (reply?.ok === true && reply.id?.trim()) {
         return { messageId: reply.id, to: reply.to ?? input.to };
       }
       if (reply === undefined || reply.ok) return yield* sendUncertainError();
-      return yield* sendFailure(reply.error ?? "", input.to);
+      return yield* sendFailure(reply.error ?? "", input.to, input.start !== undefined);
     }).pipe(
       Effect.tapError((error) =>
         error.code === "send-uncertain" && input.text.trim() !== ""
@@ -924,11 +927,13 @@ const make = Effect.gen(function* () {
     readonly text: string;
     readonly replyTo?: string | undefined;
     readonly allowSelf?: boolean | undefined;
+    readonly start?: TalkSendGuard["start"];
   }) {
     return yield* delegateSend({
       to: request.to,
       text: request.text,
       budget: SEND_BUDGET_MS,
+      start: request.start,
       request: (budget, deadline) => ({
         version: 1,
         kind: "text",
@@ -959,6 +964,8 @@ const make = Effect.gen(function* () {
       readonly path: string;
       readonly caption: string;
       readonly replyTo?: string | undefined;
+      readonly start?: TalkSendGuard["start"];
+      readonly sha256?: string;
     }) {
       const link = yield* requireLink;
       if (link.connection !== "connected") return yield* notConnected;
@@ -1002,10 +1009,18 @@ const make = Effect.gen(function* () {
               .pipe(Effect.mapError(() => fileUnreadable));
             if (copied.type !== "File") return yield* fileUnreadable;
             yield* checkSize(Number(copied.size));
+            if (
+              request.sha256 !== undefined &&
+              (yield* exportDigest(fileSystem, staged).pipe(
+                Effect.mapError(() => fileUnreadable),
+              )) !== request.sha256
+            )
+              return yield* fileProblem("The export changed. Check the file in Scient.");
             const sent = yield* delegateSend({
               to: request.to,
               text: request.caption,
               budget: FILE_SEND_BUDGET_MS,
+              start: request.start,
               request: (budget, deadline) => ({
                 version: 1,
                 kind: "file",
@@ -1355,9 +1370,10 @@ const make = Effect.gen(function* () {
         ownerRead(allowUnprefixed, talkTransport.message(chat, id, mention, allowUnprefixed)),
       quote: (request, allowUnprefixed) => talkCall(talkTransport.quote(request, allowUnprefixed)),
       send: (chat, text, replyTo) => talkCall(talkTransport.send(chat, text, replyTo)),
-      sendChat: (chat, text, replyTo) => talkCall(talkTransport.sendChat(chat, text, replyTo)),
-      sendFile: (chat, file, caption, replyTo) =>
-        talkCall(talkTransport.sendFile(chat, file, caption, replyTo)),
+      sendChat: (chat, text, replyTo, guard) =>
+        talkCall(talkTransport.sendChat(chat, text, replyTo, guard)),
+      sendFile: (chat, file, caption, replyTo, guard) =>
+        talkCall(talkTransport.sendFile(chat, file, caption, replyTo, guard)),
       chatInfo: (chat) => talkCall(talkTransport.chatInfo(chat)),
       privateGroups: (only) => talkCall(talkTransport.privateGroups(only)),
       download: (chat, id, mention, allowUnprefixed) =>

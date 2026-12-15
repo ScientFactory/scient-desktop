@@ -11,8 +11,11 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ServerConfig } from "../../config.ts";
 import { ServerRuntimeStartup } from "../../serverRuntimeStartup.ts";
+import { AccountsService } from "../accounts/AccountsService.ts";
+import type { PrivateSignIns } from "../accounts/agent/PrivateSignIns.ts";
+import { paperJobStatus, type PaperJobStatus } from "../papers/paperJobStatus.ts";
 import { WhatsAppService } from "./WhatsAppService.ts";
-import { makeBridge, TalkState } from "./talkBridge.ts";
+import { makeBridge, type PaperProgress, type SelfJob, TalkState } from "./talkBridge.ts";
 import { makeTalkHome } from "./talkHome.ts";
 import { makeTalkUpdates } from "./talkUpdates.ts";
 import { makeFollowUp, makeOutbox } from "./talkDelivery.ts";
@@ -35,6 +38,44 @@ export class WhatsAppTalk extends Context.Service<
 const stateFile = Schema.fromJsonString(TalkState);
 const encodeState = Schema.encodeEffect(stateFile);
 const decodeState = Schema.decodeUnknownEffect(stateFile);
+
+export const makeTalkHandoffs = Effect.fn("WhatsAppTalk.handoffs")(function* (
+  privateSignIns: Pick<PrivateSignIns, "jobs" | "invitations">,
+  read: (
+    job: SelfJob,
+  ) => Effect.Effect<Pick<PaperJobStatus, "state" | "papers" | "saved" | "unfiled">>,
+) {
+  yield* Effect.addFinalizer(() => Effect.sync(() => privateSignIns.jobs([])));
+  return {
+    selfJobs: (jobs: readonly SelfJob[]) => privateSignIns.jobs(jobs),
+    signInInvitations: (
+      threadId: SelfJob["threadId"],
+      runId: SelfJob["runId"],
+      storeId: string,
+      self: string,
+    ) => privateSignIns.invitations({ threadId, runId, storeId, self }),
+    paperProgress: Effect.fn("WhatsAppTalk.paperProgress")(function* (
+      job: SelfJob,
+    ): Effect.fn.Return<PaperProgress> {
+      const result = yield* read(job);
+      switch (result.state) {
+        case "unknown":
+          return "unrelated";
+        case "working":
+          return "working";
+        case "needs-you":
+          return (yield* privateSignIns.invitations(job)).length ? "working" : "unrelated";
+        case "issue":
+          return "unavailable";
+        case "saved":
+          return result.papers > 0 && result.saved === result.papers && result.unfiled === 0
+            ? "saved"
+            : "unavailable";
+      }
+    }),
+  };
+});
+
 const make = Effect.gen(function* () {
   const wa = yield* WhatsAppService;
   const transport = wa.talk;
@@ -50,6 +91,9 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig;
+  const accounts = yield* AccountsService;
+  const privateSignIns = (yield* accounts.signInAttempts).privateSignIns;
+  const context = yield* Effect.context<FileSystem.FileSystem | Path.Path | ServerConfig>();
   const startup = yield* ServerRuntimeStartup;
   const file = path.join(config.stateDir, "whatsapp", "talk.json");
   const initial = yield* fs.readFileString(file).pipe(
@@ -66,6 +110,9 @@ const make = Effect.gen(function* () {
         });
   const threads = yield* makeTalkThreads;
   const bridge = yield* makeBridge({
+    ...(yield* makeTalkHandoffs(privateSignIns, ({ threadId, runId }) =>
+      paperJobStatus({ threadId, runId }).pipe(Effect.provideContext(context)),
+    )),
     transport,
     home: yield* makeTalkHome,
     memory: yield* makeTalkMemory,
