@@ -71,6 +71,7 @@ it.effect("refreshes installed search triggers on a profile already at migration
       [152, "EffectOutboxPruneIndex"],
       [153, "WorkflowStepThreadIndex"],
       [154, "PackedHistory"],
+      [155, "FramedHandoffs"],
     ]);
     yield* insertMessage("new", "unreadable");
     assert.deepEqual(

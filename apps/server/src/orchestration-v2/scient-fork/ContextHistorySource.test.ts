@@ -1,6 +1,11 @@
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  NodeId,
+  ProviderSessionId,
   ComposerContextId,
   EnvironmentId,
   EventId,
@@ -10,6 +15,9 @@ import {
   ProviderThreadId,
   ProviderDriverKind,
   RunId,
+  RuntimeRequestId,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ProviderThread,
   ThreadId,
   TurnItemId,
   OrchestrationV2ContextHandoffJson,
@@ -17,6 +25,7 @@ import {
   ContextHandoffId,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { historyCost, selectHistory } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
@@ -36,7 +45,14 @@ import * as ProjectionMaintenance from "../ProjectionMaintenance.ts";
 import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import { historicalMessage } from "../ScientHistoricalContext.ts";
 import { deliverContextHandoffs } from "../ContextHandoffDelivery.ts";
-import { isLegacyContextHistoryReadable, selectContextHistory } from "./ContextHistorySource.ts";
+import {
+  isLegacyContextHistoryReadable,
+  selectContextHistory,
+  shareLegacyContextHistories,
+} from "./ContextHistorySource.ts";
+import { forkHistoryEntry, writeForkHistory } from "./ForkHistory.ts";
+import { readForkBoundary } from "./ForkContextBoundary.ts";
+import { packFrame, packProjectionPage } from "./PackedHistory.ts";
 import CopyLegacyHandoffSources from "./migrations/028_CopyLegacyHandoffSources.ts";
 
 const StoreLayer = Layer.mergeAll(ProjectionStore.layer, EventStore.layer).pipe(
@@ -55,7 +71,7 @@ const target = ProviderThreadId.make("target");
 const encodeHandoff = Schema.encodeSync(Schema.fromJsonString(OrchestrationV2ContextHandoffJson));
 const encodeItem = Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2TurnItemJson));
 
-const item = (ordinal: number, text: string): OrchestrationV2TurnItem => ({
+const itemBase = (ordinal: number) => ({
   id: TurnItemId.make(`source:${ordinal}`),
   threadId,
   runId: null,
@@ -65,11 +81,15 @@ const item = (ordinal: number, text: string): OrchestrationV2TurnItem => ({
   nativeItemRef: null,
   parentItemId: null,
   ordinal,
-  status: "completed",
+  status: "completed" as const,
   title: null,
   startedAt: now,
   completedAt: now,
   updatedAt: now,
+});
+
+const item = (ordinal: number, text: string): OrchestrationV2TurnItem => ({
+  ...itemBase(ordinal),
   ...(ordinal % 3 === 0
     ? {
         type: "user_message" as const,
@@ -86,6 +106,28 @@ const item = (ordinal: number, text: string): OrchestrationV2TurnItem => ({
         text,
         streaming: false,
       }),
+});
+
+const providerThread = (id: ContextHandoffId): OrchestrationV2ProviderThread => ({
+  id: target,
+  driver: ProviderDriverKind.make("codex"),
+  providerInstanceId: instance,
+  providerSessionId: null,
+  appThreadId: threadId,
+  ownerNodeId: null,
+  nativeThreadRef: {
+    driver: ProviderDriverKind.make("codex"),
+    nativeId: "native",
+    strength: "strong",
+  },
+  nativeConversationHeadRef: null,
+  status: "active",
+  firstRunOrdinal: 1,
+  lastRunOrdinal: 1,
+  handoffIds: [id],
+  forkedFrom: null,
+  createdAt: now,
+  updatedAt: now,
 });
 
 const fixture = Effect.fn("ContextHistory.fixture")(function* (
@@ -155,6 +197,238 @@ const fixture = Effect.fn("ContextHistory.fixture")(function* (
   return { store, handoff: records.contextHandoffs.find((handoff) => handoff.id === prepared.id)! };
 });
 
+it.effect(
+  "distinguishes a scheduled prompt and a late parent start without parsing deep tool results",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const owner = RunId.make("after-fork");
+      const start = item(90, "Reset");
+      assert.ok(start.type === "user_message");
+      const reset = { ...start, freshContext: true };
+      yield* fixture([reset, item(93, "Schedule"), item(96, "Late")]);
+      yield* sql`INSERT INTO scient_fork_history
+        SELECT thread_id, (ordinal-90)/3, thread_id, turn_item_id, type, NULL,1,1
+        FROM orchestration_v2_projection_turn_items WHERE thread_id=${threadId}`;
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json=json_set(payload_json,'$.freshContext',json('true'),'$.scheduledTaskId','task')
+        WHERE ordinal=93`;
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json=json_set(payload_json,'$.freshContext',json('true'),'$.runId',${owner}) WHERE ordinal=96`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+        VALUES (${owner},'origin',1,'codex','queued','now','{}')`;
+      const deep = '{"output":' + "[".repeat(1100) + "0" + "]".repeat(1100) + "}";
+      yield* sql`INSERT INTO scient_fork_history VALUES (${threadId},3,'parent','tool','dynamic_tool',NULL,0,0)`;
+      yield* sql`INSERT INTO scient_fork_frozen_items VALUES (${threadId},3,${deep},NULL)`;
+      const expected = { version: 1 as const, resets: [{ start: 0, excluded: [] }] };
+      assert.deepEqual(yield* readForkBoundary(sql, threadId), expected);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed',
+        payload_json='{"startedAt":"2099-01-01T00:00:00.000Z"}' WHERE run_id=${owner}`;
+      assert.deepEqual(yield* readForkBoundary(sql, threadId), expected);
+    }).pipe(Effect.provide(TestLayer)),
+);
+
+it.effect("reads a framed accepted receipt through rollback, projections and summary paging", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { store, handoff } = yield* fixture([item(0, "A saved summary")]);
+    const delivery = {
+      nativeThreadId: "native",
+      status: "inline" as const,
+      runId: RunId.make("next"),
+      itemIds: [],
+      omittedItemIds: Array.from({ length: 4200 }, (_, i) =>
+        TurnItemId.make("omitted:" + i + ":" + "a".repeat(1024)),
+      ),
+    };
+    yield* store.apply({
+      id: EventId.make("delivered"),
+      type: "context-handoff.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...handoff, delivery },
+    });
+    const scopeId = CheckpointScopeId.make("root");
+    const checkpointId = CheckpointId.make("baseline");
+    const nodeId = NodeId.make("node");
+    const event = { threadId, occurredAt: now };
+    yield* store.apply({
+      ...event,
+      id: EventId.make("scope"),
+      type: "checkpoint-scope.created",
+      payload: {
+        id: scopeId,
+        threadId,
+        nodeId,
+        parentScopeId: null,
+        providerThreadId: target,
+        runId: null,
+        kind: "root_run",
+        ordinalWithinParent: 0,
+        advancesAppRunCount: true,
+        cwd: "/project",
+        createdAt: now,
+      },
+    });
+    yield* store.apply({
+      ...event,
+      id: EventId.make("checkpoint"),
+      type: "checkpoint.captured",
+      payload: {
+        id: checkpointId,
+        threadId,
+        scopeId,
+        nodeId,
+        parentCheckpointId: null,
+        runId: null,
+        ordinalWithinScope: 0,
+        appRunOrdinal: null,
+        ref: CheckpointRef.make("refs/t3/test/0"),
+        status: "ready",
+        files: [],
+        capturedAt: now,
+      },
+    });
+    yield* store.apply({
+      ...event,
+      id: EventId.make("provider"),
+      type: "provider-thread.updated",
+      payload: {
+        ...providerThread(handoff.id),
+        providerSessionId: ProviderSessionId.make("session"),
+      },
+    });
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json=json_set(payload_json,'$.activeProviderThreadId',${target}) WHERE thread_id=${threadId}`;
+    yield* store.apply({
+      ...event,
+      id: EventId.make("run"),
+      type: "run.created",
+      payload: {
+        id: delivery.runId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId: instance,
+        modelSelection: { instanceId: instance, model: "test" },
+        providerThreadId: target,
+        userMessageId: MessageId.make("message:0"),
+        rootNodeId: nodeId,
+        activeAttemptId: null,
+        status: "completed",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: now,
+        checkpointId: null,
+        contextHandoffId: handoff.id,
+      },
+    });
+    const read = Effect.gen(function* () {
+      const rollback = yield* store.getCheckpointRollbackContext(threadId, {
+        scopeId,
+        checkpointId,
+        providerThreadId: target,
+      });
+      const records = yield* store.getThreadRecords(threadId, ["contextHandoffs"]);
+      const projection = yield* store.getThreadProjection(threadId);
+      const page = yield* store.getContextHandoffSummaryPage(threadId, handoff.id, 0, 50);
+      return {
+        rollback: rollback.discardedInlineHandoffs?.[0]?.delivery,
+        records: records.contextHandoffs[0]?.delivery,
+        projection: projection.contextHandoffs[0]?.delivery,
+        page,
+      };
+    });
+    const before = yield* read;
+    assert.deepEqual(before.rollback, delivery);
+    assert.deepEqual(before.records, delivery);
+    assert.deepEqual(before.projection, delivery);
+    assert.isNotNull(before.page);
+    yield* packProjectionPage(sql, "context_handoffs");
+    assert.deepEqual(
+      yield* sql`SELECT hex(substr(scient_packed,1,1)) version FROM orchestration_v2_projection_context_handoffs`,
+      [{ version: "02" }],
+    );
+    assert.deepEqual(yield* read, before);
+  }).pipe(Effect.provide(TestLayer)),
+);
+
+it.effect("shares a nested block across a reset and quotes a packed command's context once", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const prompt = item(30, "/goal continue");
+    assert.ok(prompt.type === "user_message");
+    const items = [
+      ...Array.from({ length: 30 }, (_, i) => item(i, "before")),
+      { ...prompt, freshContext: true },
+      {
+        ...itemBase(31),
+        type: "command_execution" as const,
+        input: "test",
+        output: "b".repeat(8000) + "done",
+      },
+    ];
+    const { store, handoff } = yield* fixture(items);
+    yield* packProjectionPage(sql, "turn_items");
+    assert.deepEqual(
+      yield* sql`SELECT count(*) n FROM orchestration_v2_projection_turn_items WHERE scient_packed IS NOT NULL`,
+      [{ n: 1 }],
+    );
+    const child = ThreadId.make("child");
+    const grand = ThreadId.make("grand");
+    const entries = items.map((row) => forkHistoryEntry(threadId, row.id, row));
+    for (const [id, parent] of [
+      [child, threadId],
+      [grand, child],
+    ] as const) {
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+          (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+          VALUES (${id},'p','Fork','codex','full-access','default','now','now',
+            json_object('lineage',json_object('parentThreadId',${parent})))`;
+      yield* writeForkHistory(sql, id, entries).pipe(sql.withTransaction);
+    }
+    assert.deepEqual(
+      yield* sql`SELECT count(*) n,count(distinct block) blocks FROM scient_fork_spans`,
+      [{ n: 2, blocks: 1 }],
+    );
+    const candidates = yield* store.getContextHistoryCandidates(grand);
+    assert.deepEqual(
+      candidates.map((c) => c.forkPosition),
+      [30, 31],
+    );
+    const id = ContextHandoffId.make("nested");
+    yield* store.apply({
+      id: EventId.make("handoff-nested"),
+      type: "context-handoff.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        ...handoff,
+        id,
+        historySource: {
+          id,
+          itemCount: 2,
+          entries: candidates.map((c) => ({
+            threadId: grand,
+            itemId: c.id,
+            forkPosition: c.forkPosition!,
+          })),
+        },
+      },
+    });
+    const saved = (yield* store.getThreadRecords(threadId, [
+      "contextHandoffs",
+    ])).contextHandoffs.find((c) => c.id === id)!;
+    const selected = yield* store.resolveContextHistory({
+      handoffs: [saved],
+      coverage: "Nested",
+      budget: 40_000,
+      alreadyDeliveredItemIds: new Set(),
+    });
+    assert.lengthOf(selected.messages, 2);
+    assert.equal(selected.messages[0]!.text, "/\u2060goal continue");
+    assert.include(selected.messages[1]!.text, "done");
+  }).pipe(Effect.provide(TestLayer)),
+);
+
 it.layer(TestLayer)("bounded immutable context sources", (it) => {
   it.effect(
     "matches whole-item selection while the source greatly exceeds the receiving allowance",
@@ -184,9 +458,66 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
             budget,
           });
           assert.deepEqual(actual.messages, expected.messages);
+          assert.equal(actual.context, expected.context);
+          assert.equal(actual.omittedItems, expected.omittedItems);
           assert.deepEqual(actual.omittedItemIds, expected.omittedItemIds);
           assert.isAtMost(historyCost(actual.messages, actual.context), budget);
         }
+      }),
+  );
+
+  it.effect(
+    "verifies packed candidates even when they cannot fit and prefers both frozen versions",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const command = {
+          ...itemBase(900),
+          type: "command_execution" as const,
+          input: "test",
+          output: "界".repeat(44_000) + "passed",
+        };
+        const { handoff } = yield* fixture([command]);
+        const read = (budget: number) =>
+          selectContextHistory(sql, {
+            handoffs: [handoff],
+            budget,
+            coverage: "Packed history",
+            alreadyDeliveredItemIds: new Set(),
+          });
+        const raw = yield* encodeItem(command);
+        const packed = yield* packFrame(Buffer.from(raw));
+        yield* sql`UPDATE orchestration_v2_projection_turn_items
+          SET payload_json=json_remove(payload_json, '$.output'), scient_packed=${packed}
+          WHERE turn_item_id=${command.id}`;
+        // The read limit applies to the full UTF-8 length, before command tail formatting.
+        assert.deepEqual((yield* read(4_000)).omittedItemIds, [command.id]);
+        assert.include((yield* read(80_000)).messages[0]!.text, "passed");
+
+        // Even matching projection columns cannot vouch for a different decoded type.
+        yield* sql`UPDATE orchestration_v2_projection_turn_items
+          SET type='dynamic_tool', payload_json=json_set(payload_json,'$.type','dynamic_tool')
+          WHERE turn_item_id=${command.id}`;
+        assert.isTrue(yield* Effect.isFailure(read(4_000)));
+        const malformed = yield* packFrame(Buffer.from('{"type":"dynamic_tool",}'));
+        yield* sql`UPDATE orchestration_v2_projection_turn_items SET scient_packed=${malformed}
+          WHERE turn_item_id=${command.id}`;
+        assert.isTrue(yield* Effect.isFailure(read(4_000)));
+        const damaged = Uint8Array.from(packed);
+        damaged[5] = damaged[5]! ^ 1;
+        yield* sql`UPDATE orchestration_v2_projection_turn_items
+          SET type='command_execution', payload_json=json_set(payload_json,'$.type','command_execution'),
+            scient_packed=${damaged} WHERE turn_item_id=${command.id}`;
+        assert.isTrue(yield* Effect.isFailure(read(4_000)));
+
+        yield* sql`INSERT INTO scient_handoff_frozen_items VALUES
+          ('kept-command', ${yield* encodeItem(item(900, "handoff copy"))})`;
+        yield* sql`UPDATE scient_handoff_history SET body_id='kept-command', fork_position=0,
+          view_thread_id='packed-view' WHERE source_id=${handoff.historySource!.id}`;
+        assert.equal((yield* read(4_000)).messages[0]?.text, "handoff copy");
+        yield* sql`INSERT INTO scient_fork_frozen_items (thread_id, position, item_json)
+          VALUES ('packed-view', 0, ${yield* encodeItem(item(900, "fork copy"))})`;
+        assert.equal((yield* read(4_000)).messages[0]?.text, "fork copy");
       }),
   );
 
@@ -408,6 +739,147 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
   );
 
   it.effect(
+    "ignores queued and never-started legacy resets but honors a started cancellation",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const prompts = [0, 3, 6, 9].map((ordinal, index) => {
+          const row = item(ordinal, "prompt " + index);
+          assert.ok(row.type === "user_message");
+          return { ...row, runId: RunId.make("legacy-" + index), freshContext: true as const };
+        });
+        const { store } = yield* fixture(prompts);
+        const view = ThreadId.make("cancelled-view");
+        for (const [position, row] of prompts.entries()) {
+          const status = position === 0 ? "completed" : position === 1 ? "cancelled" : "queued";
+          yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+          VALUES (${row.runId},${threadId},${position + 1},'codex',${status},'now','{"startedAt":null}')`;
+          yield* sql`INSERT INTO scient_fork_history
+          (thread_id, position, source_thread_id, source_item_id, item_type, message_id, turn_start, user_turn)
+          VALUES (${view}, ${position}, ${threadId}, ${row.id}, 'user_message', NULL, 1, 1)`;
+        }
+        const visibleIds = store
+          .getForkHistoryItems(view)
+          .pipe(Effect.map((rows) => rows.map((row) => row.id)));
+        assert.deepEqual(
+          yield* visibleIds,
+          prompts.map((row) => row.id),
+        );
+        yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json='{"startedAt":"2026-10-10T10:10:10Z"}' WHERE run_id='legacy-1'`;
+        assert.deepEqual(
+          yield* visibleIds,
+          prompts.slice(1).map((row) => row.id),
+        );
+      }),
+  );
+
+  it.effect("restricts already captured fork positions and their local copies after a clear", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const old = item(90, "Cleared local copy");
+      const prompt = item(93, "After reset");
+      assert.ok(prompt.type === "user_message");
+      const reset = { ...prompt, freshContext: true };
+      const { store, handoff } = yield* fixture([old, reset]);
+      for (const [position, row] of [old, reset].entries()) {
+        yield* sql`INSERT INTO scient_fork_history
+          (thread_id, position, source_thread_id, source_item_id, item_type, message_id, turn_start, user_turn)
+          VALUES (${threadId}, ${position}, ${threadId}, ${row.id}, 'user_message', NULL, 1, 1)`;
+      }
+      const extra = item(96, "Other local item");
+      const history = yield* store.getForkHistoryItems(threadId, [old, reset, extra]);
+      assert.deepEqual(
+        history.map((row) => row.id),
+        [reset.id, extra.id],
+      );
+      const id = ContextHandoffId.make(`${handoff.id}:pending`);
+      yield* store.apply({
+        id: EventId.make("pending-before-clear"),
+        type: "context-handoff.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...handoff,
+          id,
+          historySource: {
+            id,
+            itemCount: 2,
+            entries: [old, reset].map((row, forkPosition) => ({
+              threadId,
+              itemId: row.id,
+              forkPosition,
+            })),
+          },
+        },
+      });
+      const saved = (yield* store.getThreadRecords(threadId, [
+        "contextHandoffs",
+      ])).contextHandoffs.find((candidate) => candidate.id === id)!;
+      const selected = yield* store.resolveContextHistory({
+        handoffs: [saved],
+        coverage: "Existing fork",
+        budget: 4000,
+        alreadyDeliveredItemIds: new Set(),
+      });
+      assert.deepEqual(
+        selected.messages.map((row) => row.text),
+        ["After reset"],
+      );
+      const { historySource: _source, history: _history, ...base } = handoff;
+      const messages = [old, reset, extra].map((row) => historicalMessage(row)!);
+      const legacy = {
+        ...base,
+        id: ContextHandoffId.make("legacy-pending"),
+        history: { messages, coverage: "Legacy", omittedItemIds: [], omittedItems: 0 },
+      };
+      const summary = {
+        ...base,
+        id: ContextHandoffId.make("legacy-summary"),
+        summaryText: "Cleared local copy",
+      };
+      for (const payload of [legacy, summary])
+        yield* store.apply({
+          id: EventId.make(`saved:${payload.id}`),
+          type: "context-handoff.updated",
+          threadId,
+          occurredAt: now,
+          payload,
+        });
+      const archived = (yield* store.getThreadRecords(threadId, [
+        "contextHandoffs",
+      ])).contextHandoffs.filter((row) => row.id === legacy.id || row.id === summary.id);
+      assert.lengthOf(archived, 2);
+      const verify = Effect.fn(function* (handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>) {
+        const result = yield* store.resolveContextHistory({
+          handoffs,
+          coverage: "Existing fork",
+          budget: 4000,
+          alreadyDeliveredItemIds: new Set(),
+        });
+        assert.deepEqual(
+          result.messages.map((row) => row.text),
+          ["After reset", "Other local item"],
+        );
+        assert.notInclude(result.context, "Cleared local copy");
+      });
+      yield* verify([legacy]);
+      yield* verify(archived);
+      yield* shareLegacyContextHistories(sql, Effect.void);
+      for (const row of archived)
+        assert.deepEqual(
+          yield* sql`SELECT 1 AS shared FROM scient_handoff_shared_sources
+          WHERE source_id=${row.historySource!.id}`,
+          [{ shared: 1 }],
+        );
+      yield* verify(archived);
+      assert.equal(
+        (yield* store.getContextHandoffSummaryPage(threadId, summary.id, 0, 100))?.text,
+        summary.summaryText,
+      );
+    }),
+  );
+
+  it.effect(
     "captures the exact frozen fork position when one item has more than one saved version",
     () =>
       Effect.gen(function* () {
@@ -504,6 +976,121 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
       }),
   );
 
+  it.effect("matches eager prompts and receipts through a refused send and retry", () =>
+    Effect.gen(function* () {
+      const items: OrchestrationV2TurnItem[] = [
+        item(600, "Use dataset A."),
+        item(601, "Already delivered"),
+        {
+          ...itemBase(602),
+          type: "command_execution",
+          input: "check",
+          output: "failed".repeat(300),
+          exitCode: 1,
+        },
+        { ...itemBase(603), type: "file_change", fileName: "analysis.ts" },
+        {
+          ...itemBase(604),
+          type: "dynamic_tool",
+          id: TurnItemId.make("server:conversation-import:1:item:604"),
+          toolName: "inspect",
+          input: { kind: "activity", summary: "Imported result", tone: "info", payload: "🧪" },
+        },
+        {
+          ...itemBase(605),
+          type: "user_input_request",
+          requestId: RuntimeRequestId.make("dataset"),
+          questions: [{ id: "q", header: "Data", question: "Which dataset?", options: [] }],
+          questionAnswer: {
+            requestId: "dataset",
+            answers: { q: "B" },
+            attachmentsByQuestionId: {},
+          },
+        },
+        item(606, "Correction /goal use dataset B."),
+        {
+          ...itemBase(607),
+          type: "command_execution",
+          input: "check",
+          output: "passed",
+          exitCode: 0,
+        },
+        item(608, "Which chart should I keep?"),
+      ];
+      const { store, handoff } = yield* fixture(items);
+      const { historySource: _source, ...base } = handoff;
+      const prior = TurnItemId.make("prior-omission");
+      const history = { ...handoff.history!, omittedItems: 1, omittedItemIds: [prior] };
+      const eager = {
+        ...base,
+        history: { ...history, messages: items.map((source) => historicalMessage(source)!) },
+      };
+      const deferred = { ...handoff, history };
+      const run = (budget: number, lazy: boolean) =>
+        Effect.gen(function* () {
+          const receipts: Array<OrchestrationV2ContextHandoff["delivery"]> = [];
+          const offers: Array<ProviderAdapter.ProviderAdapterHistoricalContext> = [];
+          const send = () =>
+            deliverContextHandoffs({
+              handoffs: [lazy ? deferred : eager],
+              providerThread: providerThread(handoff.id),
+              budget,
+              alreadyDeliveredItemIds: new Set([items[1]!.id]),
+              ...(lazy ? { resolveHistory: store.resolveContextHistory } : {}),
+              inject: (offer) =>
+                Effect.sync(() => {
+                  offers.push(offer);
+                  return false;
+                }),
+              persist: (updated) =>
+                Effect.sync(() => {
+                  receipts.push(updated.delivery);
+                }),
+            });
+          const refused = yield* send();
+          yield* refused.unsent;
+          const retried = yield* send();
+          yield* retried.delivered;
+          assert.equal(refused.context, retried.context);
+          assert.deepEqual(offers[0], offers[1]);
+          assert.deepEqual(
+            receipts.map((entry) => entry?.status),
+            ["pending", undefined, "pending", "inline"],
+          );
+          return { context: retried.context, receipts, offer: offers[0]! };
+        });
+      for (const budget of [3_000, 16_000]) {
+        const expected = yield* run(budget, false);
+        const actual = yield* run(budget, true);
+        assert.deepEqual(actual, expected);
+        assert.isAtMost(historyCost(actual.offer.messages, actual.offer.context), budget);
+        assert.include(actual.context, "Correction /\u2060goal use dataset B.");
+        assert.include(actual.context, "Which chart should I keep?");
+        assert.include(actual.context, "passed");
+        assert.include(actual.context, "analysis.ts");
+        assert.notInclude(actual.context, "Already delivered");
+        assert.deepEqual(
+          actual.receipts.at(-1)?.itemIds,
+          actual.offer.messages.map((m) => m.itemId),
+        );
+        assert.deepEqual(actual.receipts.at(-1)?.omittedItemIds, [
+          prior,
+          ...items
+            .filter(
+              (source) =>
+                source !== items[1] && !actual.offer.messages.some((m) => m.itemId === source.id),
+            )
+            .map((source) => source.id),
+        ]);
+        if (budget === 16_000) {
+          assert.include(actual.context, "Answer: B");
+          assert.include(actual.context, "Imported result");
+          assert.include(actual.context, "failed");
+        } else assert.notInclude(actual.context, "failed");
+      }
+    }),
+  );
+
   it.effect(
     "freezes the captured body before an ancestor rewrite and keeps delivery updates small",
     () =>
@@ -521,27 +1108,7 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
         const delivered: Array<string> = [];
         const result = yield* deliverContextHandoffs({
           handoffs: [handoff],
-          providerThread: {
-            id: target,
-            driver: ProviderDriverKind.make("codex"),
-            providerInstanceId: instance,
-            providerSessionId: null,
-            appThreadId: threadId,
-            ownerNodeId: null,
-            nativeThreadRef: {
-              driver: ProviderDriverKind.make("codex"),
-              nativeId: "native",
-              strength: "strong",
-            },
-            nativeConversationHeadRef: null,
-            status: "active",
-            firstRunOrdinal: 1,
-            lastRunOrdinal: 1,
-            handoffIds: [handoff.id],
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-          },
+          providerThread: providerThread(handoff.id),
           budget: 384_000,
           alreadyDeliveredItemIds: new Set(),
           resolveHistory: (input) => selectContextHistory(sql, input),
