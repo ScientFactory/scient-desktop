@@ -53,11 +53,8 @@ function ComputerControlPermissionChecklist({
   const [busy, setBusy] = useState(false);
   const request = async (permission: ToolHostPermission) => {
     setBusy(true);
-    try {
-      if (await open(permission)) setRequested(permission);
-    } finally {
-      setBusy(false);
-    }
+    const opened = await open(permission).finally(() => setBusy(false));
+    if (opened) setRequested(permission);
   };
   return (
     <PermissionChecklist
