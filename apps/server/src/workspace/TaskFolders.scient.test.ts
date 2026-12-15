@@ -1,7 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { type ManagedPolicyDocument, type ProjectTrackedFolder } from "@t3tools/contracts";
+import {
+  ThreadId,
+  type ManagedPolicyDocument,
+  type ProjectTrackedFolder,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -199,6 +203,64 @@ it.live("reports a restore that rebuilt a checkout, so its setup runs again", ()
       });
       assert.isTrue(rebuilt);
       assert.equal(yield* run(webWorktree, "symbolic-ref", "--short", "HEAD"), "feature");
+    }),
+  ),
+);
+
+// An imported worktree can end in whitespace: `feature ` is a sibling of `feature`, and
+// `feature /nested` lies inside it.
+it.live("finds the threads inside a worktree whose name ends in whitespace", () =>
+  withState(() =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp } = yield* fixture;
+      const spaced = path.join(tmp, "feature ");
+      const sibling = path.join(tmp, "feature");
+      yield* fileSystem.makeDirectory(path.join(spaced, "nested"), { recursive: true });
+      yield* fileSystem.makeDirectory(sibling);
+      const bindings = [
+        { threadId: ThreadId.make("nested"), worktreePath: path.join(spaced, "nested") },
+        { threadId: ThreadId.make("sibling"), worktreePath: sibling },
+      ];
+      assert.deepStrictEqual(yield* TaskFolders.findWorktreeThreadIds(bindings, spaced), [
+        ThreadId.make("nested"),
+      ]);
+      assert.deepStrictEqual(yield* TaskFolders.findWorktreeThreadIds(bindings, sibling), [
+        ThreadId.make("sibling"),
+      ]);
+    }),
+  ),
+);
+
+it.live("keeps a worktree whose name ends in whitespace while a project lies inside it", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const api = yield* repository("api");
+      state.workspaceRoot = api;
+      const spaced = path.join(tmp, "feature ");
+      const sibling = path.join(tmp, "feature");
+      yield* run(api, "worktree", "add", "-q", "-b", "spaced", spaced);
+      yield* fileSystem.makeDirectory(path.join(spaced, "nested"));
+      yield* fileSystem.makeDirectory(sibling);
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const remove = taskFolders.removeWorktree({
+        cwd: api,
+        path: spaced,
+        force: true,
+        projectCommands: "permitted",
+      });
+
+      state.otherProjectRoots = [path.join(spaced, "nested")];
+      const refused = yield* Effect.result(remove);
+      assert.equal(refused._tag, "Failure");
+      assert.isTrue(yield* fileSystem.exists(spaced));
+      if (refused._tag === "Failure") assert.include(refused.failure.message, "still used");
+
+      // A project in the sibling folder does not hold this worktree.
+      state.otherProjectRoots = [sibling];
+      yield* remove;
+      assert.isFalse(yield* fileSystem.exists(spaced));
+      assert.isTrue(yield* fileSystem.exists(sibling));
     }),
   ),
 );

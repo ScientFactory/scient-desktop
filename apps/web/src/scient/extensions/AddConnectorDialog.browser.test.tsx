@@ -8,6 +8,7 @@ import {
   type DiscoverEntry,
   EnvironmentId,
   ExtensionsError,
+  ProjectId,
   ProviderInstanceId,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
@@ -44,6 +45,13 @@ const state = vi.hoisted(() => ({
   externalIdentitiesComplete: true,
   externalIdentitiesRefresh: vi.fn(),
   externalIdentitiesAtom: null as unknown,
+  projects: [] as Array<{
+    readonly id: string;
+    readonly title: string;
+    readonly environmentId: string;
+    readonly isScratch?: boolean;
+  }>,
+  onAdded: vi.fn(),
 }));
 
 vi.mock("../../state/query", () => ({
@@ -83,6 +91,10 @@ vi.mock("./extensionsState", () => ({
   startConnectorSignIn: "start-sign-in",
 }));
 vi.mock("../../state/environments", () => ({ usePrimaryEnvironmentId: () => "local" }));
+vi.mock("../../state/entities", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../state/entities")>()),
+  useProjects: () => state.projects,
+}));
 vi.mock("../skills/scientSkillsState", () => ({
   inspectPersonalSkills: "skills-inspect",
   addPersonalSkills: "skills-add",
@@ -195,10 +207,16 @@ function setup() {
   state.openInBrowser.mockReset().mockResolvedValue(true);
   state.toast.mockReset();
   state.onOpenChange.mockReset();
+  state.onAdded.mockReset();
+  state.projects = [];
   const stack = new AsyncDisposableStack();
   let screen: Screen | undefined;
   return {
-    async render(entry: DiscoverEntry | null = null, agents?: ReadonlyArray<ProviderInstanceId>) {
+    async render(
+      entry: DiscoverEntry | null = null,
+      agents?: ReadonlyArray<ProviderInstanceId>,
+      anotherAccountOf?: ConnectorSummary,
+    ) {
       const ui = (
         <AddConnectorDialog
           open
@@ -207,6 +225,8 @@ function setup() {
           entry={entry}
           callbackOrigin="http://127.0.0.1:3773"
           agents={agents}
+          anotherAccountOf={anotherAccountOf}
+          onAdded={state.onAdded}
         />
       );
       if (screen) await screen.rerender(ui);
@@ -637,5 +657,89 @@ describe("local connectors", () => {
         },
       },
     });
+  });
+});
+
+describe("AddConnectorDialog accounts and projects", () => {
+  const lab = ProjectId.make("project-lab");
+  const projects = [
+    { id: lab, title: "Lab", environmentId: "local" },
+    { id: "project-scratch", title: "Scratch", environmentId: "local", isScratch: true },
+    { id: "project-other", title: "Elsewhere", environmentId: "remote" },
+  ];
+
+  it("keeps the ordinary form free of project choice when there are no projects", async () => {
+    await using fixture = setup();
+    await fixture.render();
+    expect(field("connector-project")).toBeNull();
+    expect(field("connector-account-label")).toBeNull();
+  });
+
+  it("adds for one project of this environment, or every project by default", async () => {
+    await using fixture = setup();
+    state.projects = projects;
+    state.add.mockResolvedValue({ _tag: "Success", value: { connector, nextStep: "ready" } });
+    await fixture.render();
+    const select = field<HTMLSelectElement>("connector-project");
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      "All projects",
+      "Lab",
+    ]);
+    await userEvent.fill(field<HTMLInputElement>("connector-url"), "https://mcp.example.com/mcp");
+    await userEvent.selectOptions(select, lab);
+    await submit();
+    expect(state.add).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: { target: { type: "url", url: "https://mcp.example.com/mcp" }, projectId: lab },
+    });
+    expect(state.onAdded).toHaveBeenCalledExactlyOnceWith(connector);
+  });
+
+  it("adds another account on the same address, named, with nothing of the first one's sign-in", async () => {
+    await using fixture = setup();
+    state.projects = projects;
+    const work: ConnectorSummary = {
+      ...connector,
+      connectorId: ConnectorId.make("con_linear0002"),
+      serverName: "linear-work",
+      accountLabel: "Work",
+    };
+    state.add.mockResolvedValue({
+      _tag: "Success",
+      value: { connector: work, nextStep: "sign-in-required" },
+    });
+    await fixture.render(null, undefined, {
+      ...connector,
+      status: "connected",
+      auth: { type: "oauth", usesOwnClient: true },
+    });
+
+    expect(page.getByRole("heading", { name: "Add another account" })).toBeVisible();
+    // The address is the first account's; there is no other name to give.
+    expect(field("connector-url")).toBeNull();
+    expect(field("connector-name")).toBeNull();
+    expect(field<HTMLInputElement>("connector-client-id")).toBeNull();
+
+    await press("Add account");
+    expect(state.add).not.toHaveBeenCalled();
+    expect(errorText("connector-account-label")).toBe("Enter an account name.");
+    expect(document.activeElement?.id).toBe("connector-account-label");
+
+    await userEvent.fill(field<HTMLInputElement>("connector-account-label"), " Work ");
+    await userEvent.selectOptions(field<HTMLSelectElement>("connector-project"), lab);
+    await press("Add account");
+    expect(state.add).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: {
+        target: { type: "url", url: connector.url },
+        displayName: "Linear",
+        projectId: lab,
+        accountLabel: "Work",
+      },
+    });
+
+    await press("Later");
+    expect(state.onOpenChange).toHaveBeenCalledWith(false);
+    expect(state.onAdded).toHaveBeenCalledExactlyOnceWith(work);
   });
 });

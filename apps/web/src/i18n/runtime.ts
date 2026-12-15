@@ -1,39 +1,55 @@
+// SCIENT-FORK:START
 import { SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
-import { getTranslationsSnapshot } from "gt-react";
+// SCIENT-FORK:END
+// SCIENT-FORK: getLocale names the locale on screen for the interface direction.
+import { getLocale, onLocaleChange, setLocale } from "gt-react";
 
 // SCIENT-FORK:START
 import { interfaceDirection } from "~/scient/bidi/interfaceDirection";
 // SCIENT-FORK:END
 
-import { initializeI18n } from "./initializeI18n";
 import { DEFAULT_LOCALE, resolveWebLocaleSelection } from "./locales";
-import { setActiveLocale } from "./messages";
-
-export interface I18nSnapshot {
-  readonly locale: string;
-  readonly formattingLocale: string | undefined;
-}
 
 const listeners = new Set<() => void>();
-let snapshot: I18nSnapshot = { locale: DEFAULT_LOCALE, formattingLocale: undefined };
-let requestedLocale: ReturnType<typeof resolveWebLocaleSelection> = {
-  catalogLocale: DEFAULT_LOCALE,
-  formattingLocale: undefined,
-};
+let formattingLocale: string | undefined;
+let requested: ReturnType<typeof resolveWebLocaleSelection> | undefined;
+let pending = Promise.resolve();
+let started = false;
 
-function activateLocale(locale: string): void {
-  if (requestedLocale.catalogLocale !== locale) return;
-  // SCIENT-FORK: the direction is on the document before the first frame in the new language.
-  // The runtime's unit tests run without a document.
-  if (typeof document !== "undefined") document.documentElement.dir = interfaceDirection(locale);
-  const { formattingLocale } = requestedLocale;
-  if (snapshot.locale === locale && snapshot.formattingLocale === formattingLocale) return;
-  snapshot = { locale, formattingLocale };
-  setActiveLocale(locale);
+async function activate(selection: ReturnType<typeof resolveWebLocaleSelection>): Promise<void> {
+  let next = selection.formattingLocale;
+  try {
+    await setLocale(selection.catalogLocale);
+  } catch (error) {
+    if (requested !== selection) return;
+    console.warn("Could not load language", selection.catalogLocale, error);
+    // A failed switch keeps the working catalog. On startup a stale cookie isn't a loaded catalog.
+    if (started) return;
+    await setLocale(DEFAULT_LOCALE);
+    next = undefined;
+  }
+  if (requested !== selection) return;
+  started = true;
+  // SCIENT-FORK: setLocale does not notify when the locale was already on screen.
+  applyDirection(getLocale());
+  applyFormatting(next);
+}
+
+function applyFormatting(next: string | undefined) {
+  if (formattingLocale === next) return;
+  formattingLocale = next;
   for (const listener of listeners) listener();
 }
 
-// SCIENT-FORK:START — callers supply the language; the runtime does not read app settings.
+// SCIENT-FORK:START — the direction is on the document before the first frame in the new
+// language, and before the app's first render. The runtime's unit tests run without a document.
+function applyDirection(locale: string): void {
+  if (typeof document !== "undefined") document.documentElement.dir = interfaceDirection(locale);
+}
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — callers supply the language; the runtime does not read app settings, so
+// pages without the app shell (the public share page) use it too.
 let requestedLanguage: string = SYSTEM_LANGUAGE;
 
 export function setI18nLanguage(language: string = SYSTEM_LANGUAGE): Promise<void> {
@@ -45,42 +61,42 @@ export function setI18nLanguage(language: string = SYSTEM_LANGUAGE): Promise<voi
 
 function applyLanguageSetting(): void {
   // Not desktopBridge.getSystemLocale(): that is the regional/time locale, not the UI language.
-  requestedLocale = resolveWebLocaleSelection(
+  const selection = resolveWebLocaleSelection(
     // SCIENT-FORK:START
     requestedLanguage,
     // SCIENT-FORK:END
     navigator.languages,
     window.desktopBridge?.getPreferredSystemLanguages(),
   );
-  void whenLocaleReady();
+  if (
+    requested?.catalogLocale === selection.catalogLocale &&
+    requested.formattingLocale === selection.formattingLocale
+  )
+    return;
+  requested = selection;
+  pending = activate(selection);
 }
 
-// SCIENT-FORK:START — the host applies the language through setI18nLanguage.
 export function startI18n(): void {
-  initializeI18n();
-  // SCIENT-FORK:END
+  // GT notifies the provider before setLocale resolves; the same catalog can also change region without notifying.
+  onLocaleChange((locale) => {
+    // SCIENT-FORK:START
+    applyDirection(locale);
+    // SCIENT-FORK:END
+    if (requested?.catalogLocale === locale) applyFormatting(requested.formattingLocale);
+  });
+  // SCIENT-FORK:START — the host applies the language through setI18nLanguage.
   window.addEventListener("languagechange", applyLanguageSetting);
+  // SCIENT-FORK:END
 }
 
-/**
- * Resolves once the requested locale's catalog is in GT's cache; immediate for English. GT's
- * provider then renders that locale without a fallback first, so the splash screen is replaced
- * by the app and the language, dates and call-time formatting switch together. A catalog that
- * fails to load does not activate (SCIENT-FORK): GT warns and the current language stays.
- */
-export function whenLocaleReady(): Promise<void> {
-  const locale = requestedLocale.catalogLocale;
-  // SCIENT-FORK:START — GT resolves a failed load to an empty catalog. The current language and
-  // direction then stay, as they do when the load rejects.
-  return getTranslationsSnapshot(locale).then(
-    (loaded) => {
-      if (locale === DEFAULT_LOCALE || Object.keys(loaded[locale] ?? {}).length > 0) {
-        activateLocale(locale);
-      }
-    },
-    () => {},
-  );
-  // SCIENT-FORK:END
+export async function whenLocaleReady(): Promise<void> {
+  // Settings hydration can supersede the initial selection while its catalog loads.
+  let current;
+  do {
+    current = pending;
+    await current;
+  } while (current !== pending);
 }
 
 export function subscribeI18n(listener: () => void): () => void {
@@ -90,10 +106,6 @@ export function subscribeI18n(listener: () => void): () => void {
   };
 }
 
-export function getI18nSnapshot(): I18nSnapshot {
-  return snapshot;
-}
-
 export function getFormattingLocale(): string | undefined {
-  return snapshot.formattingLocale;
+  return formattingLocale;
 }

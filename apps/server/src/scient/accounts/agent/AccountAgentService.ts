@@ -27,6 +27,7 @@ import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { signInHeld } from "@t3tools/shared/scientAccountSignIn";
 import {
@@ -62,6 +63,7 @@ import { answerTabCode, tabCodeLogin } from "./tabCodes.ts";
 import { codeSenderSites } from "../signIn/mailCodes.ts";
 import { continueWaitingPapers } from "../../papers/getPaper.ts";
 import { lookAtAccount, userRunInvocation } from "../checkAccounts.ts";
+import { keyOutcome } from "../keyRefusals.ts";
 import { checkKey } from "../keyCheck.ts";
 import { findProfiles } from "./findProfiles.ts";
 import { addAccount } from "./accountAdd.ts";
@@ -391,24 +393,30 @@ export const accountAgentOperations = {
               ? cause
               : fail("denied", "The account request could not be completed."),
         });
-        // One use's outcome; the key counts as refused once a second use refuses it too.
-        // Only a 401 refuses the key, and only a success shows it works; the rest says neither.
-        const refused = response.status === 401;
-        const worked = response.status >= 200 && response.status < 300;
-        if (accounts.reportKeyUse && (refused || worked))
+        const outcome = keyOutcome(response);
+        if (accounts.reportKeyUse && outcome) {
+          const url = new URL(input.url);
+          // A stable operation identity, without storing user-supplied URLs or query values.
+          const id = typedDigest([input.method.toUpperCase(), url.origin, url.pathname].join("\0"));
           yield* accounts
             .reportKeyUse(
               accountId,
-              { kind: "request", id: accountId },
-              refused ? "refused" : "ok",
+              { kind: "request", id },
+              outcome,
               typedDigest(Redacted.value(values.token!)),
             )
             .pipe(Effect.exit);
-        const note = refused
-          ? {
-              note: "The service refused this key. Call scient_account_add with this accountId to ask the user for a new one.",
-            }
-          : {};
+        }
+        const note =
+          outcome === "invalid"
+            ? {
+                note: "The service reports an invalid key. Use scient_account_add with this accountId to replace it.",
+              }
+            : outcome === "permission"
+              ? { note: "Access denied. Check permissions for this operation and resource." }
+              : outcome === "refused"
+                ? { note: "Authentication failed. Check the service and authentication settings." }
+                : {};
         if (response.text && response.bytes.byteLength <= 256 * 1024)
           return {
             status: response.status,
@@ -427,11 +435,25 @@ export const accountAgentOperations = {
   scient_account_find_profile: Effect.fn("AccountsAgent.findProfile")(function* (
     input: ToolInput<"scient_account_find_profile">,
   ) {
-    return yield* findProfiles(
+    const found = yield* findProfiles(
       yield* accountSessionScope(),
       yield* AgentInvocationContext,
       input.url,
+      { profileIds: input.profileIds },
     );
+    if (!found.best) {
+      return {
+        ...found,
+        next:
+          found.uncheckedProfileIds || found.skipped
+            ? "Check IDs and access in scient_accounts_list. For an Ask profile, use preview_open with its profileId and reuseExistingTab false to request approval."
+            : "Check scient_accounts_list for a matching sign-in. If the user wants to sign in, use scient_account_sign_in. Otherwise check the URL and access with the user.",
+      };
+    }
+    return {
+      ...found,
+      next: "To continue, call preview_open with the same URL, profileId set to best and reuseExistingTab false. Verify the signed-in identity before acting.",
+    };
   }),
   scient_account_browser_session: Effect.fn("AccountsAgent.browserSession")(function* (
     input: ToolInput<"scient_account_browser_session">,
@@ -620,7 +642,7 @@ const effectiveAccess = Effect.fn("AccountsAgent.effectiveAccess")(function* (
 
 /**
  * The user's own sign-in to a row, beside their conversation: it runs on after the reply, which
- * names the tab as soon as it opens, in the service's scope, so shutdown interrupts it.
+ * names the tab when it needs to be shown. Shutdown interrupts the service-scoped run.
  */
 const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
   scope: Scope.Scope,
@@ -636,7 +658,10 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
       reason: "invalid-input",
       message: "Choose a website or university to sign in to.",
     });
+  const quiet = input.quietUniversity && !input.tabId && universityDetails(account.details);
+  let owner = input.threadId;
   const opened = yield* Deferred.make<PreviewTabId>();
+  const reveal = (tabId: PreviewTabId) => Deferred.succeed(opened, tabId).pipe(Effect.asVoid);
   const services = yield* Effect.context<
     AccountsService | FileSystem.FileSystem | Path.Path | PreviewAutomationBroker
   >();
@@ -645,33 +670,44 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
     ...(input.tabId ? { page: { tabId: input.tabId } } : {}),
     caller: {
       kind: "person",
+      onResume: (threadId) => {
+        owner = threadId;
+      },
+      ...(quiet ? { onInteraction: reveal } : {}),
       afterSignIn: continueWaitingPapers(environmentId, account.accountId).pipe(
         Effect.provideContext(services),
       ),
       ...(input.discardIfUnfinished ? { discardIfUnfinished: true } : {}),
     },
-    onTab: (tabId) => Deferred.succeed(opened, tabId).pipe(Effect.asVoid),
+    ...(quiet ? {} : { onTab: reveal }),
   }).pipe(
     Effect.onExit((exit) => recordSignInEnd(account.accountId, exit)),
     Effect.provideService(AgentInvocationContext, userRunInvocation(input.threadId, environmentId)),
     Effect.forkIn(scope),
   );
-  const tabId = yield* Deferred.await(opened).pipe(
+  return yield* Deferred.await(opened).pipe(
+    Effect.map((tabId) => ({ tabId, threadId: owner })),
     Effect.raceFirst(
       Fiber.join(signing).pipe(
         Effect.flatMap((ended) =>
-          Effect.fail(
-            new AccountsError({
-              reason: "unavailable",
-              message:
-                ("message" in ended && ended.message) || "The browser could not open the sign-in.",
-            }),
-          ),
+          quiet && ended.tabId && ended.outcome === "signed-in"
+            ? Effect.succeed({
+                tabId: ended.tabId,
+                threadId: input.threadId,
+                finished: true as const,
+              })
+            : Effect.fail(
+                new AccountsError({
+                  reason: "unavailable",
+                  message:
+                    ("message" in ended && ended.message) ||
+                    "The browser could not open the sign-in.",
+                }),
+              ),
         ),
       ),
     ),
   );
-  return { tabId, threadId: input.threadId };
 });
 
 /** The person's own sign-ins, and what they type in one Scient runs, for the server's life. */
@@ -682,7 +718,7 @@ export class AccountAgentService extends Context.Service<
       input: AccountSignInAsPersonInput,
       environmentId: EnvironmentId,
     ) => Effect.Effect<
-      { readonly tabId: PreviewTabId; readonly threadId: ThreadId },
+      { readonly tabId: PreviewTabId; readonly threadId: ThreadId; readonly finished?: true },
       AccountsError,
       PreviewAutomationBroker | FileSystem.FileSystem | Path.Path
     >;
@@ -709,6 +745,7 @@ export const layer = Layer.effect(
       );
     /** The person's tabs whose code step is being answered, by thread and tab. */
     const watching = new Set<string>();
+    const opening = new Map<AccountId, ReturnType<typeof signInAsPerson>>();
     return AccountAgentService.of({
       watchTabCode: Effect.fn("AccountAgentService.watchTabCode")(function* (
         input: AccountTabCodeInput,
@@ -757,9 +794,32 @@ export const layer = Layer.effect(
         input: AccountSignInAsPersonInput,
         environmentId: EnvironmentId,
       ) {
-        return yield* signInAsPerson(scope, input, environmentId).pipe(
-          Effect.provideService(AccountsService, accounts),
+        const start = yield* Effect.cached(
+          Effect.gen(function* () {
+            const current = (yield* accounts.attempts).find(
+              (item) => item.state !== "pending" && item.accountId === input.accountId,
+            );
+            if (current?.state === "person")
+              return { threadId: current.threadId, tabId: current.tabId };
+            if (current)
+              return yield* new AccountsError({
+                reason: "conflict",
+                message:
+                  "Sign-in is already in progress. Finish it in the open tab or try again when it ends.",
+              });
+            return yield* signInAsPerson(scope, input, environmentId);
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                opening.delete(input.accountId);
+              }),
+            ),
+          ),
         );
+        // Share presses through the first interaction or quiet completion.
+        const running = opening.get(input.accountId) ?? start;
+        opening.set(input.accountId, running);
+        return yield* running.pipe(Effect.provideService(AccountsService, accounts));
       }),
       keepTyped: Effect.fn("AccountAgentService.keepTyped")(function* (
         input: AccountKeepTypedInput,

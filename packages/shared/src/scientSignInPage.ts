@@ -1,5 +1,5 @@
 import type { AccountHandoff, AccountsSnapshot, AccountUseAction } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 /** Checkbox wording that keeps a sign-in or trusts this device, as source for page scripts. */
@@ -39,11 +39,14 @@ const HANDOFF_INSTRUCTIONS: Readonly<Record<AccountHandoff["kind"], string>> = {
  * shows is not what the person must fix.
  */
 export const accountHandoffInstruction = (
-  handoff: Pick<AccountHandoff, "kind" | "refused" | "choose" | "notLoaded" | "number" | "via">,
-  resolve: M = mFallback,
+  handoff: Pick<
+    AccountHandoff,
+    "kind" | "refused" | "choose" | "notLoaded" | "number" | "via" | "codeIssue"
+  >,
+  resolve: M = mSource,
 ) =>
   handoff.refused === "password"
-    ? resolve(msg("Password refused. Type it again."))
+    ? resolve(msg("Check your username and password on the sign-in page."))
     : handoff.notLoaded
       ? resolve(msg("Page didn't load."))
       : handoff.choose === "account"
@@ -52,9 +55,20 @@ export const accountHandoffInstruction = (
           ? resolve(msg`Approve on your phone · ${{ number: handoff.number }}`)
           : handoff.kind === "passkey" && handoff.via === "security-key"
             ? resolve(msg("Touch your security key"))
-            : handoff.kind === "code" && handoff.via === "text"
-              ? resolve(msg("Enter the code sent to your phone"))
-              : resolve(HANDOFF_INSTRUCTIONS[handoff.kind]);
+            : handoff.kind === "code" && handoff.codeIssue
+              ? resolve(CODE_ISSUES[handoff.codeIssue])
+              : handoff.kind === "code" && handoff.via === "text"
+                ? resolve(msg("Enter the code sent to your phone"))
+                : resolve(HANDOFF_INSTRUCTIONS[handoff.kind]);
+
+const CODE_ISSUES = {
+  unavailable: msg(
+    "A code source is unavailable. Enter the code or check Sign-in codes in Accounts.",
+  ),
+  timeout: msg("A code source timed out. You can enter the code here."),
+  empty: msg("No matching code yet. You can enter it here."),
+  multiple: msg("Several codes arrived. Choose the one for this sign-in."),
+};
 
 const APPROVAL_QUESTIONS: Readonly<Record<AccountUseAction, string>> = {
   "sign-in": msg("Let the agent sign in?"),
@@ -64,7 +78,7 @@ const APPROVAL_QUESTIONS: Readonly<Record<AccountUseAction, string>> = {
   "open-profile": msg("Let the agent open a browser tab?"),
 };
 
-export const accountApprovalQuestion = (action: AccountUseAction, resolve: M = mFallback) =>
+export const accountApprovalQuestion = (action: AccountUseAction, resolve: M = mSource) =>
   resolve(APPROVAL_QUESTIONS[action]);
 
 /**
@@ -81,7 +95,7 @@ const PASSWORD_FINDINGS: Readonly<Record<PasswordFinding, string>> = {
 };
 
 /** The one word a saved password's row shows about its health. */
-export const passwordFindingLabel = (finding: PasswordFinding, resolve: M = mFallback) =>
+export const passwordFindingLabel = (finding: PasswordFinding, resolve: M = mSource) =>
   resolve(PASSWORD_FINDINGS[finding]);
 
 /** Each thread with a sign-in or approval waiting for the user, in words for a notification. */

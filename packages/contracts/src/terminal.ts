@@ -1,5 +1,7 @@
 import * as Schema from "effect/Schema";
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+// SCIENT-FORK:START — terminal folders keep edge whitespace.
+import { NonBlankString, TrimmedNonEmptyString } from "./baseSchemas.ts";
+// SCIENT-FORK:END
 import { ProviderInstanceId } from "./providerInstance.ts";
 
 export const DEFAULT_TERMINAL_ID = "term-1";
@@ -247,8 +249,10 @@ export type TerminalSessionInput = typeof TerminalSessionInput.Encoded;
 
 export const TerminalOpenInput = Schema.Struct({
   ...TerminalSessionInput.fields,
-  cwd: TrimmedNonEmptyStringSchema,
-  worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyStringSchema)),
+  // SCIENT-FORK:START — a worktree can end in whitespace; trimming names a sibling checkout.
+  cwd: NonBlankString,
+  worktreePath: Schema.optional(Schema.NullOr(NonBlankString)),
+  // SCIENT-FORK:END
   cols: Schema.optional(TerminalColsSchema),
   rows: Schema.optional(TerminalRowsSchema),
   env: Schema.optional(TerminalEnvSchema),
@@ -271,8 +275,10 @@ export type TerminalObserveInput = typeof TerminalObserveInput.Encoded;
 
 export const TerminalAttachInput = Schema.Struct({
   ...TerminalObserveInput.fields,
-  cwd: Schema.optional(TrimmedNonEmptyStringSchema),
-  worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyStringSchema)),
+  // SCIENT-FORK:START — a worktree can end in whitespace; trimming names a sibling checkout.
+  cwd: Schema.optional(NonBlankString),
+  worktreePath: Schema.optional(Schema.NullOr(NonBlankString)),
+  // SCIENT-FORK:END
   cols: Schema.optional(TerminalColsSchema),
   rows: Schema.optional(TerminalRowsSchema),
   env: Schema.optional(TerminalEnvSchema),
@@ -353,7 +359,9 @@ export const TerminalSessionSnapshot = Schema.Struct({
   threadId: Schema.String.check(Schema.isNonEmpty()),
   terminalId: Schema.String.check(Schema.isNonEmpty()),
   cwd: Schema.String.check(Schema.isNonEmpty()),
-  worktreePath: Schema.NullOr(TrimmedNonEmptyStringSchema),
+  // SCIENT-FORK:START — the worktree as written.
+  worktreePath: Schema.NullOr(NonBlankString),
+  // SCIENT-FORK:END
   status: TerminalSessionStatus,
   pid: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
   supportsConditionalWrites: Schema.optional(Schema.Boolean),
@@ -383,7 +391,9 @@ export const TerminalSummary = Schema.Struct({
   threadId: Schema.String.check(Schema.isNonEmpty()),
   terminalId: Schema.String.check(Schema.isNonEmpty()),
   cwd: Schema.String.check(Schema.isNonEmpty()),
-  worktreePath: Schema.NullOr(TrimmedNonEmptyStringSchema),
+  // SCIENT-FORK:START — the worktree as written.
+  worktreePath: Schema.NullOr(NonBlankString),
+  // SCIENT-FORK:END
   status: TerminalSessionStatus,
   pid: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
   exitCode: Schema.NullOr(Schema.Int),

@@ -1,5 +1,7 @@
+import { nestedStorage, scientProjectRootFor } from "@scientfactory/scient-sources/project-files";
 import {
   AccountsError,
+  DEFAULT_BROWSER_PROFILE_ID,
   type AccountPaperForSourceInput,
   type AccountId,
   type EnvironmentId,
@@ -22,6 +24,8 @@ import { AccountsService, type AccountSessionScope } from "../accounts/AccountsS
 import { authorize } from "../accounts/agent/accountUse.ts";
 import { authorizePreviewProfile } from "../accounts/agent/previewProfileAccess.ts";
 import { accountSessionScope } from "../accounts/agent/scope.ts";
+import { clearHolds } from "./paperAttempt.ts";
+import { ownsPublisherTab } from "./paperFetch.ts";
 import { universitiesOf, universityDetails } from "@t3tools/shared/scientPaperLinks";
 import {
   continuePapers,
@@ -74,7 +78,7 @@ const agentRequester = Effect.fn("Papers.agentRequester")(function* () {
         )
       : Effect.succeed(false);
   const universities = yield* Effect.filter(universitiesOf(allowed), (account) =>
-    mayBrowse(universityDetails(account.details)?.profileId).pipe(
+    mayBrowse(universityDetails(account.details)?.profileId ?? DEFAULT_BROWSER_PROFILE_ID).pipe(
       Effect.flatMap((allowedHere) =>
         allowedHere
           ? authorize(scope, { type: "account", accountId: account.accountId }, "sign-in").pipe(
@@ -100,6 +104,7 @@ const agentRoot = consumeAgentWorkspace().pipe(
 );
 
 interface AgentPaperAsked {
+  readonly libraryId?: string | undefined;
   readonly doi?: string | undefined;
   readonly url?: string | undefined;
   readonly addToLibrary?: boolean | undefined;
@@ -107,19 +112,30 @@ interface AgentPaperAsked {
 }
 
 const NO_LIBRARY_ACCESS =
-  "This conversation may not change the Library, so the PDF was only saved.";
+  "This conversation may save PDFs in papers/ but cannot change the Library.";
 
 /** An agent's paper as the queue takes it: Library work needs the Sources write grant. */
 export const askedForLibrary = Effect.fn("Papers.askedForLibrary")(function* (
   root: string,
   input: AgentPaperAsked,
 ) {
-  const { addToLibrary, sourceId, ...paper } = input;
-  const wanted = addToLibrary === true || sourceId !== undefined;
+  const { addToLibrary, sourceId, libraryId, ...paper } = input;
+  if (addToLibrary === false) return { asked: paper };
   const invocation = yield* AgentInvocationContext;
-  if (!wanted) return { asked: paper };
   if (!invocation.capabilities.has("sources:write"))
     return { asked: paper, note: NO_LIBRARY_ACCESS };
+  if (libraryId && libraryId !== ".") {
+    if (sourceId)
+      return {
+        missing:
+          "To attach to a named source, omit libraryId. File it separately with scient_sources_organize.",
+      };
+    yield* Effect.tryPromise({
+      try: () => scientProjectRootFor(nestedStorage(root, libraryId)),
+      catch: () => unavailable("Choose an existing sublibrary."),
+    });
+    return { asked: { ...paper, libraryId, library: true } };
+  }
   if (sourceId === undefined) return { asked: { ...paper, library: true } };
   // Library mode: a library ID, or this project's source ID resolved to its library record.
   const library = yield* resolveScientLibraryStoreAt(root, "write").pipe(
@@ -244,6 +260,12 @@ export const getPaperForSource = Effect.fn("Papers.getForSource")(function* (
   const [item] = yield* requestPapers(root, [asked], userRequester(environmentId));
   if (!item) return yield* unavailable("The paper could not be queued.");
   const done = yield* waitForPaper(root, item.itemId, ONE_PAPER_WAIT);
+  if (done?.state === "saved" && done.sourceId === undefined)
+    return {
+      status: "needs-you" as const,
+      message:
+        done.message ?? "The PDF was saved to the project. Attach it to this source from there.",
+    };
   if (done?.state === "saved")
     return {
       status: "attached" as const,
@@ -251,6 +273,36 @@ export const getPaperForSource = Effect.fn("Papers.getForSource")(function* (
       ...(done.through ? { through: done.through } : {}),
       ...(done.route === "university" || done.route === "library" ? { route: done.route } : {}),
     };
+  const need = done?.needed;
+  if (
+    done?.state === "needs-you" &&
+    need?.kind === "check" &&
+    need.tabId &&
+    need.site &&
+    need.profileId &&
+    ownsPublisherTab(need.tabId, environmentId, need.profileId, need.kind, need.openUrl)
+  ) {
+    const { tabId, site, profileId, kind } = need;
+    yield* continuePapers(root, userRequester(environmentId), {
+      publisher: { kind, tabId, site, profileId },
+    });
+    return {
+      status: "needs-you" as const,
+      message: `${site} requires verification. The download resumes automatically afterward.`,
+      publisherTab: { tabId, site },
+    };
+  }
+  if (done?.state === "needs-you" && need) {
+    const site = need.site ?? "the publisher";
+    const messages = {
+      check: `Verify on ${site} in Library Activity to resume the download.`,
+      terms: `Review the terms from ${site} in Library Activity.`,
+      "sign-in": `Sign in to ${need.site ?? "your university"} to resume the download.`,
+      university: "Connect your university to check for access.",
+      access: "Review account access in Library Activity.",
+    };
+    return { status: "needs-you" as const, message: messages[need.kind] };
+  }
   return {
     status: done?.state ?? ("waiting" as const),
     message: done?.message ?? "Still fetching. It will appear on the source when it arrives.",
@@ -273,27 +325,45 @@ export const continuePapersAsUser = (
   input: PaperQueueContinueInput,
   environmentId: EnvironmentId,
 ) =>
-  continuePapers(
-    input.root,
-    userRequester(environmentId),
-    undefined,
-    input.terms,
-    input.unreached,
-  ).pipe(Effect.as({}), Effect.provide(FetchHttpClient.layer));
-
-/** A sign-in or a check just worked, so every paper that waited on the user goes again. */
-export const continueWaitingPapers = (environmentId: EnvironmentId, signedIn?: AccountId) =>
-  waitingPaperRoots().pipe(
-    Effect.flatMap((roots) =>
-      Effect.forEach(
-        roots,
-        (root) => continuePapers(root, userRequester(environmentId), signedIn),
-        { discard: true },
-      ),
-    ),
-    Effect.ignore,
+  continuePapers(input.root, userRequester(environmentId), input).pipe(
+    Effect.map((tabId) => (tabId ? { tabId } : {})),
     Effect.provide(FetchHttpClient.layer),
   );
+
+/** A verified sign-in releases that login and, for a university, new connection requests. */
+export const continueWaitingPapers = Effect.fn("Papers.continueWaiting")(
+  function* (environmentId: EnvironmentId, restored: AccountId | readonly AccountId[]) {
+    const ids = new Set(typeof restored === "string" ? [restored] : restored);
+    if (!ids.size) return;
+    const { accounts } = yield* (yield* AccountsService).snapshot;
+    const rows = accounts.filter(
+      (row) => ids.has(row.accountId) && row.signIn?.state === "signed-in",
+    );
+    if (!rows.length) return;
+    for (const row of rows) clearHolds(row.accountId);
+    const signedIn = rows.map(({ accountId, details }) => ({
+      accountId,
+      profileId:
+        (details.kind === "website" ? details.profileId : undefined) ?? DEFAULT_BROWSER_PROFILE_ID,
+    }));
+    const university = rows.some((row) => Boolean(universityDetails(row.details)));
+    yield* waitingPaperRoots().pipe(
+      Effect.flatMap((roots) =>
+        Effect.forEach(
+          roots,
+          (root) =>
+            continuePapers(root, userRequester(environmentId), {
+              signedIn,
+              connectedUniversity: university,
+            }),
+          { discard: true },
+        ),
+      ),
+    );
+  },
+  (effect) => Effect.ignore(effect),
+  Effect.provide(FetchHttpClient.layer),
+);
 
 /** After a restart, what every project's papers wait for shows again. */
 export const showPapersAfterRestart = (environmentId: EnvironmentId) =>

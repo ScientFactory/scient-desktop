@@ -1,3 +1,4 @@
+import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodePath from "node:path";
@@ -44,8 +45,8 @@ import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import { layerProviderRuntimeTestServices } from "../../orchestration-v2/testkit/ProviderRuntimeTestServices.ts";
-import type { ProviderAdapterV2SessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import { layerProviderRuntimeTestServices } from "../../../testkit/ProviderRuntimeTestServices.ts";
+import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventIngestor from "../../orchestration-v2/ProviderEventIngestor.ts";
@@ -106,6 +107,7 @@ const testLayer = ServerConfig.layerTest(process.cwd(), { prefix: "grok-native-s
   Layer.provideMerge(ModelManifest.layerTest),
   Layer.provideMerge(ProviderLatestVersions.layer),
   Layer.provideMerge(McpProviderSessions.layer),
+  Layer.provideMerge(ThreadViewers.layer),
   Layer.provideMerge(Layer.mock(SecretResolver.SecretResolver)({})),
   Layer.provideMerge(ServerSettingsService.layerTest()),
   Layer.provideMerge(
@@ -362,14 +364,14 @@ const seedThread = Effect.fn("GrokShutdown.seedThread")(function* (
   return { input, appThread };
 });
 const turn = Effect.fn("GrokShutdown.turn")(function* (
-  runtime: ProviderAdapterV2SessionRuntime,
+  runtime: ProviderAdapterSessionRuntime,
   seeded: Effect.Success<ReturnType<typeof seedThread>>,
   ordinal: number,
 ) {
   const providerThread = yield* runtime.ensureThread(seeded.input);
   if (!runtime.subscribeEvents)
     return yield* Effect.die("Expected the actual manager event subscription");
-  const subscription = yield* runtime.subscribeEvents;
+  const subscription = yield* runtime.subscribeEvents();
   yield* Effect.addFinalizer(() => subscription.close);
   yield* runtime.startTurn({
     ...seeded.input,

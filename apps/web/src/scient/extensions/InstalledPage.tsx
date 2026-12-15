@@ -1,3 +1,4 @@
+import { useListState, useRememberListPage } from "./extensionHistory";
 import type {
   McpServerConfig,
   ProviderInstanceId,
@@ -6,7 +7,8 @@ import type {
   ServerProviderMcpServer,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { PlusIcon, RefreshCwIcon } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { RefreshCwIcon } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 
 import { useMcpServerDialog } from "../../components/settings/McpServerDialog";
@@ -19,7 +21,6 @@ import { Button } from "../../components/ui/button";
 import { NativeSelect } from "../../components/ui/select";
 import { useEnvironment } from "../../state/environments";
 import { EditSettingsServerDialog, SettingsServerItem } from "./SettingsServerItem";
-import { useCanAddSettingsServer } from "./extensionActions";
 import { AddYourOwn } from "./AddYourOwn";
 import {
   ConnectorItem,
@@ -36,7 +37,6 @@ import {
   SectionShowAllToggle,
   MutedLine,
   useExtensionsEnvironment,
-  useRememberListPage,
 } from "./ExtensionsPage";
 import { ExtensionRow, ExtensionTable } from "./ExtensionRow";
 import {
@@ -58,7 +58,7 @@ import { AccountServiceItem } from "./AccountServicePages";
 import {
   ACCOUNT_SERVICES,
   type AccountService,
-  accountServiceForApp,
+  accountServicePlugin,
   accountServiceOfServer,
   installedAccountServices,
 } from "./accountServices";
@@ -77,20 +77,24 @@ const isAppGateway = (group: ProviderExtensionGroup, server: ServerProviderMcpSe
 
 /**
  * Each agent's own plugins and servers, one row per installation. No row for a plugin another
- * agent shares, a project merely echoes, or whose app is listed; nor for a server a listed app,
+ * agent shares, a project merely echoes, or a single service can manage directly. Skip a server a listed app,
  * its plugin or Codex's apps stand for, unless only its row offers a needed sign-in.
  */
 function agentRows(
   groups: ReadonlyArray<ProviderExtensionGroup>,
   services: ReadonlyArray<AccountService>,
 ) {
-  const listed = new Set(services.map((service) => service.id));
   const providers = groups.map((group) => group.provider);
   const installations = new Set<string>();
   const rows: ReactNode[] = [];
-  for (const group of groups)
+  for (const group of groups) {
+    const folded = new Set(
+      services.flatMap((service) => {
+        const wrapper = accountServicePlugin(group.provider, service);
+        return wrapper ? [wrapper.id] : [];
+      }),
+    );
     for (const { plugin, cwd } of group.plugins) {
-      if (plugin.apps?.some((app) => listed.has(accountServiceForApp(app)?.id ?? ""))) continue;
       // Two agents that load the same plugin share its id; each agent's own plugins do not.
       const owner =
         providerExtensionAudience(group.provider, plugin, providers).layer === "shared"
@@ -102,6 +106,7 @@ function agentRows(
       const id = cwd === undefined ? everywhere : `${everywhere}:${cwd}`;
       if (installations.has(id) || installations.has(everywhere)) continue;
       installations.add(id);
+      if (cwd === undefined && folded.has(plugin.id)) continue;
       rows.push(
         <ProviderPluginItem
           key={`${group.provider.instanceId}:plugin:${plugin.id}:${cwd ?? ""}`}
@@ -112,11 +117,12 @@ function agentRows(
         />,
       );
     }
+  }
   for (const group of groups)
     for (const server of group.mcpServers) {
       const ofPlugin =
         Boolean(server.pluginId) || server.scope === "plugin" || server.name.startsWith("plugin:");
-      // A plugin's server that waits for a sign-in keeps its row: the plugin's page has no such action.
+      // Keep sign-in reachable even when the plugin cannot identify its live server.
       const needsRow = server.canStartSignIn === true || server.status === "needs-auth";
       if (
         (ofPlugin && !needsRow) ||
@@ -161,7 +167,7 @@ function YoursTable({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useListState("expanded", false);
   const [edited, setEdited] = useState<{
     readonly name: string;
     readonly server: McpServerConfig;
@@ -172,9 +178,9 @@ function YoursTable({
   const scientServices = ACCOUNT_SERVICES.filter(
     (service) => service.scientSetup === "whatsapp" && isWhatsAppInstalled(whatsApp?.state),
   );
-  const settingsServers = useEnvironment(environmentId)?.serverConfig?.settings.mcpServers ?? {};
-  const canAddServer = useCanAddSettingsServer();
-  // T3's full form, for adding and for what the one-line form can't keep: headers, sign-in
+  const settings = useEnvironment(environmentId)?.serverConfig?.settings;
+  const settingsServers = settings?.mcpServers ?? {};
+  // T3's full form for what the one-line form can't keep: headers, sign-in
   // settings and environment values.
   const serverDialog = useMcpServerDialog({
     environmentId,
@@ -267,11 +273,6 @@ function YoursTable({
         title={gt({ context: "the user's own extensions" })`Yours`}
         action={
           <div className="flex items-center gap-2">
-            {canAddServer ? (
-              <SectionAction icon={PlusIcon} onClick={serverDialog.add}>
-                {gt`Add server`}
-              </SectionAction>
-            ) : null}
             <SectionAction icon={RefreshCwIcon} disabled={!canWrite} onClick={refreshAgents}>
               {gt`Refresh`}
             </SectionAction>
@@ -289,6 +290,15 @@ function YoursTable({
           <MutedLine>
             <T>Unavailable.</T>
           </MutedLine>
+        ) : null}
+        {canWrite && settings?.disabledAgentMcpServers.length ? (
+          <Button
+            size="sm"
+            variant="outline"
+            render={<Link to="/settings/tools" search={{ machine: environmentId }} />}
+          >
+            {gt`Found in your agents`}
+          </Button>
         ) : null}
         {connectorsNote ? <MutedLine>{connectorsNote}</MutedLine> : null}
         {/* A read that ended with gaps says which below; the rows are what the agents reported. */}
@@ -366,6 +376,7 @@ export function RecentlyRemoved({
   readonly canWrite: boolean;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { environmentId } = useExtensionsEnvironment();
   const undo = useAtomCommand(undoConnector, { reportFailure: true });
   const [pending, setPending] = useState<string | null>(null);
@@ -408,7 +419,7 @@ export function RecentlyRemoved({
                     setRefused(null);
                     void undo({ environmentId, input: { connectorId: entry.connectorId } })
                       .then((result) => {
-                        const message = commandFailureMessage(result);
+                        const message = commandFailureMessage(result, messages);
                         if (message !== null)
                           setRefused({ connectorId: entry.connectorId, message });
                       })
@@ -434,7 +445,7 @@ function Installed({ kind }: { readonly kind: ExtensionKind | undefined }) {
   useRememberListPage(gt`Installed`);
   const { environmentId, inventory, inventoryError, providers, providerInventory, canWrite } =
     useExtensionsEnvironment();
-  const [worksWith, setWorksWith] = useState<ProviderInstanceId | null>(null);
+  const [worksWith, setWorksWith] = useListState<ProviderInstanceId | null>("worksWith", null);
   // The agents this person has; ones Scient merely knows about are not worth filtering by.
   const options = worksWithOptions(inventory?.providerSupport ?? [], providers).filter((option) =>
     providers.some(
@@ -459,7 +470,7 @@ function Installed({ kind }: { readonly kind: ExtensionKind | undefined }) {
       <ExtensionsTopBar tab="installed" kind={kind}>
         <span className="flex items-center gap-2">
           <AddYourOwn kind={kind} />
-          <span className="w-56">
+          <span className="min-w-0 w-56 max-w-full">
             <NativeSelect
               size="sm"
               aria-label={gt`Works with`}

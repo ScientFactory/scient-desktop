@@ -173,6 +173,29 @@ it.effect(
         );
         expect(late.reason).toBe("denied");
         expect(yield* Effect.promise(() => NodeFSP.readdir(folder))).toEqual([]);
+
+        const script = fakeAccounts({
+          accounts: [
+            {
+              ...account,
+              details: {
+                kind: "cli-login",
+                tool: "other",
+                simpleSecret: { note: "internal note" },
+                variables: [{ name: "SCIENT_SECRET", secret: true }],
+              },
+              secrets: { SCIENT_SECRET: { source: { type: "scient" } } },
+            },
+          ],
+          values: { SCIENT_SECRET: "synthetic-token" },
+        });
+        current = script.service.snapshot;
+        const delivery = yield* run(script);
+        expect(delivery.usage).toContain("SCIENT_SECRET");
+        expect(JSON.stringify(delivery)).not.toMatch(/internal note|synthetic-token/);
+        expect(yield* Effect.promise(() => NodeFSP.readFile(delivery.paths[0]!, "utf8"))).toBe(
+          "export SCIENT_SECRET='synthetic-token'\n",
+        );
       } finally {
         yield* Effect.promise(() => NodeFSP.rm(root, { recursive: true, force: true }));
       }

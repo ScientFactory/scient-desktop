@@ -5,7 +5,9 @@ import {
   type EnvironmentId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { useContext, useEffect, useState } from "react";
+import { useMessages } from "gt-react";
+import type * as Cause from "effect/Cause";
+import { useContext, useEffect, useEffectEvent, useState } from "react";
 
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -46,6 +48,11 @@ export function useProviderInventory({
   readonly enabled: boolean;
 }): ProviderInventoryView {
   const registry = useContext(RegistryContext);
+  const messages = useMessages();
+  // A translation update must not restart the inventory requests the effect owns.
+  const describeFailure = useEffectEvent((cause: Cause.Cause<unknown>) =>
+    formatEnvironmentQueryError(cause, messages),
+  );
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const permitted = useAtomValue(serverEnvironment.refreshProviders.permissionAtom(environmentId));
   const rootsKey = JSON.stringify([...new Set(roots)].sort());
@@ -79,7 +86,7 @@ export function useProviderInventory({
           { environmentId, input },
           { reportFailure: false },
         );
-        if (reply._tag === "Failure") throw new Error(formatEnvironmentQueryError(reply.cause));
+        if (reply._tag === "Failure") throw new Error(describeFailure(reply.cause));
         return reply.value;
       },
       publish: (view) => setResult({ scopeKey, view }),
@@ -91,7 +98,7 @@ export function useProviderInventory({
       extensionsChanges({ environmentId, input: {} }),
       (change) => {
         if (change._tag === "Failure") {
-          request.changesFailed(formatEnvironmentQueryError(change.cause));
+          request.changesFailed(describeFailure(change.cause));
         } else if (change._tag === "Success") {
           request.changesFailed(null);
           // Servers without the separate count announce every change through `revision`.
@@ -121,6 +128,7 @@ export function useProviderInventory({
     return {
       providers: [],
       phase: "error",
+      readDenied: true,
       errors: ["This connection cannot read agent extensions."],
     };
   }

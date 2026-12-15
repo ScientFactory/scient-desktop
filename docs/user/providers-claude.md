@@ -160,6 +160,8 @@ over 200,000 tokens. Each Claude provider's settings can override it:
 A scheduled task that continues the same thread compacts it right after its run when its next
 run comes after the cache expires. **Never** turns this off.
 
+**Background compaction** in **Settings → Labs** lets Scient prepare a summary on a copy of the conversation. Each summary [counts toward Claude usage](https://code.claude.com/docs/en/settings-reference#precomputecompactionenabled), even if you never use it. Set `"precomputeCompactionEnabled": false` in Claude's settings to skip background summaries while keeping automatic and manual compaction.
+
 ## Usage limits
 
 If Claude reaches a subscription usage limit mid-turn, the conversation shows the limit and the
@@ -185,8 +187,11 @@ custom endpoint names the server it went to under the error.
 
 ## Steering
 
-A steer waits until Claude finishes the tool calls it is running, then Claude reads it
-in the same turn. The message shows as unread until then. If Claude drops it before
+Claude reads a steer in the same turn once its running tool calls finish. If a shell
+command or subagent has been running for three seconds and Claude still hasn't read the
+steer, Scient asks Claude to move that work to the background, so Claude can read your
+message while the work continues. Other tool calls may need to finish first. The message
+shows as unread until Claude reads it. If Claude drops it before
 reading it, the message is sent as the next turn, after any messages queued before it.
 If Claude exits or the server restarts first, the message waits in the queue in that
 same place until you resume it. If you press Stop, Scient shows a notice with the text
@@ -224,9 +229,9 @@ and a thread already set to it asks about each action. See [Permission modes](pe
 
 ## Sign in to an MCP server
 
-When an MCP server you added to Claude needs you to sign in, the thread's plug button at the top
-shows it as needing attention: open it and choose **Sign in** beside the server. On mobile, a card
-above the composer offers **Sign in**. Nothing is added to the conversation. Approve access on the
+When an MCP server needs a sign-in, open **Settings** and select the MCP warning.
+Choose **Sign in** beside the server. You can also use the plug button in the thread
+or the card above the composer on mobile. Approve access on the
 page it opens. Your
 browser then goes to a page that may not load, especially when Claude runs on another machine:
 copy that page's address, paste it into Scient, and choose **Finish sign-in**. Claude keeps the
@@ -236,16 +241,14 @@ same list, each with its own **Sign in**; they never ask for attention on their 
 
 ## Claude in Chrome
 
-Claude threads can use the Claude in Chrome extension, which works in your own
-Chrome with its sign-ins. Scient sessions load it only when asked: add `--chrome`
-to **Launch arguments** in the Claude instance's settings in **Settings > Providers**.
-It applies to sessions that start after you save. Set up the extension as you would
-for Claude Code first; see Claude Code's [Chrome guide](https://code.claude.com/docs/en/chrome).
+When the [Claude in Chrome extension](https://code.claude.com/docs/en/chrome) is installed in a common Chrome, Edge, Brave, or other Chromium browser profile on the machine that runs Claude, new Claude sessions start with Claude in Chrome on. Ask Claude to use your browser when a task needs your signed-in sites. Claude still uses Scient's own browser for normal preview work.
 
-The instance must be signed in with `/login` on a direct Anthropic plan. Instances
-that use an API key or a `claude setup-token` token don't get it, even with
-`--chrome`, and neither do third-party providers such as Amazon Bedrock. Claude Code
-doesn't support it in WSL.
+- You need a direct Anthropic `/login` plan. The extension must be on and signed in to the same Claude account. Claude Code keeps Chrome off for API keys, `setup-token`, Bedrock/Vertex, WSL, and organizations that block it. The first connection can ask you to restart your browser.
+- Scient looks for the extension only on the machine that runs Claude. Claude Code picks the browser it connects to.
+- If Scient does not find your browser profile, add `--chrome` to **Launch arguments**.
+- To turn it off, add `--no-chrome` to **Launch arguments**. You can also set `CLAUDE_CODE_ENABLE_CFC=0` in the instance's **Environment → Variables** or in your user or managed Claude settings. Or turn off **Enabled by default** in Claude Code's `/chrome` menu.
+- Turning off **Settings → Browser → Agent browser access** only stops Scient from turning it on automatically. Your explicit Claude in Chrome settings still apply. Project settings cannot turn it on.
+- Claude acts on sites under your normal Claude permissions. Your permission mode and rules decide when it asks first.
 
 ## I Want Work And Personal Claude Accounts
 

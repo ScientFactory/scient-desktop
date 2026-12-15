@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import { msg, plural, part, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export interface FeedbackPreviewInput {
   readonly message: string;
@@ -78,7 +78,7 @@ function recentProblems(details: FeedbackAppDetails, resolve: MessageResolver): 
 /** The "What's sent" list: one row per part of the report the app will upload. */
 export function feedbackPreviewRows(
   input: FeedbackPreviewInput,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReadonlyArray<FeedbackPreviewRow> {
   const { details } = input;
   const rows: Array<FeedbackPreviewRow> = [];

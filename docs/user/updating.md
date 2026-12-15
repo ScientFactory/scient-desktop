@@ -10,7 +10,20 @@ Packaged Scient releases check their selected update track shortly after
 startup, every hour while the app is open, and shortly after the computer wakes
 from sleep. When a release is available, Scient
 downloads it in the background; the update control stays quiet meanwhile, and
-its tooltip shows the download. Installing is your choice:
+its tooltip shows the download.
+
+**Automatically install updates** is on by default in **Settings → About**.
+When an update is ready and work can be saved, quitting Scient installs it
+and leaves the app closed. Closing a window while Scient keeps running in
+the background is different from choosing **Quit**.
+
+Scient can also restart after 30 minutes without activity on your computer.
+Move the pointer or press a key during the 30-second notice to postpone it.
+Scient waits if it detects running or queued work, an active remote session
+or a recent WhatsApp conversation, or if it cannot check the local server.
+
+Turn the setting off to keep background downloads and choose when to install.
+You can always restart manually:
 
 1. When the download is ready, the update control shows **Update**. Its tooltip
    says **Restart and update to** that version.
@@ -36,21 +49,19 @@ meantime; choose it to download right away. When that download finishes, a
 notice appears next to the control for about five seconds with **Restart
 now**; afterwards the control shows **Update**.
 
-**Install** in **Settings** also restarts Scient right away for the version
-shown there, with no extra confirmation. The **Read more** link in the card
-opens that version's Scient release notes; reading them does not install the
-update. On Windows, Scient can stay closed for a few minutes while the update
-installs, then reopens.
+In **Settings → About**, choose **Restart to update** to install the version
+shown there. Scient restarts immediately without another confirmation.
+The **Read more** link in the card opens that version's Scient release notes.
+Reading them does not install the update. On Windows, Scient can stay closed
+for a few minutes while the update installs, then reopens.
 
 Without the icon rail, on a narrow sidebar, **Import conversation** and
 **Usage** move into the three-dot **More sidebar actions** menu while the update
 control or the update circle is showing. Widening the sidebar brings their
 icons back into the footer row.
 
-Scient installs an update only after you choose **Restart now** or
-**Install**, or run an update of everything that includes this app (below).
-Quitting Scient before that consent does not install a downloaded archive.
-Restarting interrupts running agent turns and terminal commands, so let them finish first.
+Choosing **Restart now** or **Restart to update** can interrupt running agent
+turns and terminal commands, so let them finish first.
 Threads, settings, and project files remain in their existing locations.
 
 On macOS, choosing **Restart now** first saves open workspaces and prepares the
@@ -72,9 +83,9 @@ A terminal native verification failure requires downloading
 the archive again, then choosing **Restart now** again.
 A preparation wait ends after five minutes; retrying waits for that same
 authorized update rather than starting a competing native operation. On macOS,
-native preparation itself arms installation on quit: after you have authorized
-it, quitting normally can apply that update even if automatic restart did not
-finish. Changing tracks or replacing an already-authorized native update waits
+native preparation arms installation on quit. Once preparation starts,
+quitting can apply that update even if you postpone the restart or turn off
+automatic installation afterwards. Changing tracks or replacing an already-authorized native update waits
 until that operation ends or you restart Scient.
 
 If the app restarts on its old version, Scient tells you the update did not
@@ -184,6 +195,8 @@ desktop client.
 
 ## Background-service updates
 
+A managed background service downloads its next compatible release in advance. It keeps running until you choose to restart it.
+
 A supported background service prepares the target version before replacing
 the active server. It reports one of these outcomes:
 
@@ -228,9 +241,9 @@ data directory and pair with the running server.
 
 If the desktop app's server keeps failing at startup, Scient shows a "Scient
 could not start" window instead of the app. If a newer version is available,
-choose **Update** to install it. If not, the window links to the last version
-that started on your computer. Download and install it to go back. Use **Copy
-details** to include the error in a bug report.
+choose **Update** to install it. If the window reports incompatible database
+migrations, use the build that last wrote the database or install a compatible
+update. Choose **Copy details** to include the error in a bug report.
 
 ## Registries and proxies
 
@@ -242,6 +255,13 @@ shows as unavailable; Scient does not try the public registry instead. Machines
 without npm check the public npm registry directly.
 
 ## Update providers
+
+Automatic provider updates are off by default. To turn them on for an environment,
+enable update checks and **Automatically update provider CLIs** in
+**Settings → Providers → Advanced**. Scient waits until it has seen the same
+compatible release as the latest for a day. It then installs the update when no
+agent on the machine is working or waiting for approval. If the install fails,
+Scient tries once more a day later.
 
 The sidebar's update circle lists provider updates for every connected
 environment beside its server updates. Servers requiring an exact Scient release

@@ -13,7 +13,7 @@ import {
 import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { createContext, use, useId, useSyncExternalStore, type ReactElement } from "react";
 
 import { SelectionCitationToolbar } from "~/components/chat/AssistantSelectionToolbar";
@@ -21,7 +21,6 @@ import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { m } from "~/i18n/messages";
 import {
   captureAssistantTextSelection,
   type AssistantCitationSourceAnchor,
@@ -207,6 +206,7 @@ export function useOfficeCite() {
   const file = use(OfficeFileContext);
   const composerRef = useComposerHandleContext();
   const citeInSideChat = use(SideChatCitationContext);
+  const m = useMessages();
   if (composerRef === null || file === null) return null;
   return {
     file,

@@ -11,10 +11,16 @@ export const SCIENT_PRODUCT_NAME = "Scient";
  * no longer matches upstream text fails the agent-copy test.
  */
 const SCIENT_AGENT_COPY_DIFFERENCES: ReadonlyArray<readonly [string, string]> = [
+  // Both the built-in browser and shared Chrome tabs use the preview tools.
+  [
+    "When browser work was asked, `preview_*` is the browser you share with the user:",
+    "For browser requests use `preview_*` (Scient by default or shared Chrome).",
+  ],
+  ["Switch browsers only if", "Leave preview only if"],
   // Scient offers no T3 Connect tunnel; a webhook needs the environment's own public URL.
   [
-    "only creation returns it, with T3 Connect and run permission.",
-    "only creation returns it, given run permission and a public URL for this environment, such as through Tailscale or the user's own HTTPS proxy.",
+    "(creation only, with T3 Connect and run permission; else in Settings)",
+    "(creation only, given run permission and a public URL for this environment, such as through Tailscale or the user's own HTTPS proxy; else in Settings)",
   ],
   [
     "Creation may omit it without T3 Connect remote access or run permission.",
@@ -33,8 +39,8 @@ const SCIENT_AGENT_COPY_DIFFERENCES: ReadonlyArray<readonly [string, string]> = 
   ],
   // Scient chat renders chart and diagram fences inline.
   [
-    "show any visual the user asks for here: pass an HTML file path or inline HTML to `html_preview`, then `html_render`.",
-    "show any visual the user asks for here: a fenced `mermaid`, `vega-lite` or `plotly` block when one fits, otherwise pass an HTML file path or inline HTML to `html_preview`, then `html_render`.",
+    "show any visual asked for here: pass an HTML file or inline HTML to `html_preview`, then `html_render`.",
+    "show any visual asked for here: a fenced `mermaid`, `vega-lite` or `plotly` block when one fits, otherwise pass an HTML file or inline HTML to `html_preview`, then `html_render`.",
   ],
 ];
 

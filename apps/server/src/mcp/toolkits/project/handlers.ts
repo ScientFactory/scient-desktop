@@ -2,6 +2,7 @@ import { scientAgentCopy } from "../../../provider/ScientAgentCopy.ts";
 import {
   CommandId,
   type EnvironmentId,
+  GitRefName,
   linkOriginIsFenced,
   MessageId,
   type ModelSelection,
@@ -34,6 +35,7 @@ import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
+import { manageProjectInbox } from "../../../scient/workspace/ProjectInbox.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
@@ -238,6 +240,22 @@ const access = Effect.gen(function* () {
   return yield* Project.ProjectService;
 });
 
+// Only the caller's recorded checkout can override a registered project root.
+const inboxTarget = Effect.fn("mcp.inboxTarget")(function* (requested: ProjectId | undefined) {
+  const context = yield* readCaller();
+  const projectId = yield* resolveProjectId(context, requested);
+  const projects = yield* Project.ProjectService;
+  const result = yield* projects.getById(projectId).pipe(Effect.mapError(unavailable));
+  if (Option.isNone(result))
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "The project was not found.",
+    });
+  const project = result.value;
+  const worktree = context.caller?.projectId === projectId ? context.caller.worktreePath : null;
+  return { project, root: worktree ?? project.workspaceRoot };
+});
+
 /** Settings, not the project record, hold the default model and actions that new threads use. */
 const withSavedProjectSettings = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService.pipe(
@@ -274,6 +292,7 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
   function* (
     launched: {
       readonly callerId: ThreadId;
+      readonly callerRunId: RunId | null;
       readonly threadId: ThreadId;
       readonly projectId: ProjectId;
       readonly runId: RunId;
@@ -324,12 +343,22 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
     const { caller } = yield* loadCaller();
     if (status === undefined || caller === undefined || caller.archivedAt !== null) return;
     const key = `${environmentId ?? "here"}:${launched.threadId}:${launched.runId}`;
+    // SCIENT-FORK:START — carry the initiating WhatsApp request across local and remote launches.
+    const callerRun = launched.callerRunId;
+    const origin = callerRun
+      ? yield* threads.getThreadRecords(launched.callerId, ["runs"], { runIds: [callerRun] }).pipe(
+          Effect.map(({ runs }) => runs.find((r) => r.id === callerRun)?.userMessageId),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : undefined;
+    const noticeKey = origin?.startsWith("wa-") ? origin + ":origin:" + key : key;
+    // SCIENT-FORK:END
     const where = environmentId === undefined ? "" : ` environmentId ${environmentId}`;
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`server:launch-notice:${key}`),
       threadId: launched.callerId,
-      messageId: MessageId.make(`message:launch-notice:${key}`),
+      messageId: MessageId.make(`message:launch-notice:${noticeKey}`),
       text: `The thread you launched, ${launched.link ?? launched.threadId}, ended: ${status}. Read it with ${scientAgentCopy("t3_thread_read")} threadId ${launched.threadId}${where}.`,
       notification: {
         source: { kind: "system" },
@@ -445,16 +474,55 @@ const launchesThread = McpToolAccess.startsThreads(
                 }),
               ),
             );
-      const workspaceStrategy =
-        project !== undefined && input.workspaceStrategy?.type === "existing_worktree"
-          ? {
-              ...input.workspaceStrategy,
-              worktreePath: yield* projectWorktreePath(
-                project.workspaceRoot,
-                input.workspaceStrategy.worktreePath,
-              ),
-            }
-          : input.workspaceStrategy;
+      let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
+      if (project !== undefined && input.workspaceStrategy?.type === "existing_worktree") {
+        workspaceStrategy = {
+          ...input.workspaceStrategy,
+          worktreePath: yield* projectWorktreePath(
+            project.workspaceRoot,
+            input.workspaceStrategy.worktreePath,
+          ),
+        };
+      } else if (input.workspaceStrategy?.type === "worktree") {
+        if (input.workspaceStrategy.baseRef !== undefined) {
+          workspaceStrategy = {
+            ...input.workspaceStrategy,
+            baseRef: input.workspaceStrategy.baseRef,
+          };
+        } else if (replaying) {
+          workspaceStrategy = {
+            ...input.workspaceStrategy,
+            baseRef: GitRefName.make("HEAD"),
+          };
+        } else if (project !== undefined) {
+          const git = yield* GitVcsDriver.GitVcsDriver;
+          const remoteDefault = yield* git.resolvePrimaryRemoteName(project.workspaceRoot).pipe(
+            Effect.flatMap((remoteName) =>
+              git
+                .resolveDefaultBranchName(project.workspaceRoot, remoteName)
+                .pipe(
+                  Effect.map((branch) =>
+                    branch === null ? null : GitRefName.make(`${remoteName}/${branch}`),
+                  ),
+                ),
+            ),
+            Effect.orElseSucceed(() => null),
+          );
+          let baseRef: typeof GitRefName.Type;
+          if (remoteDefault !== null) {
+            baseRef = remoteDefault;
+          } else {
+            const fallback = yield* defaultWorktreeStrategy(project.workspaceRoot);
+            baseRef = fallback?.type === "worktree" ? fallback.baseRef : GitRefName.make("HEAD");
+          }
+          workspaceStrategy = {
+            ...input.workspaceStrategy,
+            baseRef,
+          };
+        }
+      } else {
+        workspaceStrategy = input.workspaceStrategy;
+      }
       let validatedModelSelection = input.modelSelection;
       if (!replaying && input.modelSelection !== undefined) {
         const requestedSelection = input.modelSelection;
@@ -675,6 +743,7 @@ const launchesThread = McpToolAccess.startsThreads(
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
         yield* notifyWhenLaunchEnds({
           callerId: caller.id,
+          callerRunId: caller.activeRunId,
           threadId: thread.id,
           projectId: thread.projectId,
           runId: run.id,
@@ -704,6 +773,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           yield* notifyWhenLaunchEnds(
             {
               callerId: caller.id,
+              callerRunId: caller.activeRunId,
               threadId: launched.threadId,
               projectId: launched.projectId,
               runId: launched.runId,
@@ -857,18 +927,31 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   ),
   scient_project_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
-      const projects = yield* access;
-      const result = yield* projects.getById(input.projectId).pipe(Effect.mapError(unavailable));
-      if (Option.isNone(result))
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: "The project was not found.",
-        });
-      return (yield* withSavedProjectSettings)(result.value);
+      const { project, root } = yield* inboxTarget(input.projectId);
+      const settings = (yield* withSavedProjectSettings)(project);
+      const inbox = yield* Effect.promise(() =>
+        manageProjectInbox(root, { action: "inspect" }).catch(() => undefined),
+      );
+      return { ...settings, ...(inbox ? { inbox: { ...inbox, root } } : {}) };
+    }),
+  ),
+  scient_project_inbox: McpToolAccess.writesEnvironment((input, check) =>
+    Effect.gen(function* () {
+      const { project, root } = yield* inboxTarget(input.projectId);
+      yield* check;
+      return yield* Effect.tryPromise({
+        try: () => manageProjectInbox(root, { ...input, title: project.title }),
+        catch: (error) =>
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              error instanceof Error ? error.message : "Could not manage this project's Inbox.",
+          }),
+      });
     }),
   ),
   scient_project_create: McpToolAccess.writesEnvironment(
-    ({ workspaceRoot, ...input }) =>
+    ({ workspaceRoot, startingPoint, parentDirectory, ...input }) =>
       Effect.gen(function* () {
         const projects = yield* Project.ProjectService;
         if (workspaceRoot === undefined) {
@@ -888,6 +971,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           const created = yield* folders
             .createNamedProject({
               name: input.title,
+              ...(startingPoint ? { startingPoint } : {}),
+              ...(parentDirectory ? { parentDirectory } : {}),
               ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
             })
             .pipe(
@@ -912,6 +997,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ...(created.commitError === undefined ? {} : { commitError: created.commitError }),
           };
         }
+        if (startingPoint || parentDirectory)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Omit workspaceRoot to create a named project with these options.",
+          });
         if (input.defaultModelSelection !== undefined && input.defaultModelSelection !== null)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",

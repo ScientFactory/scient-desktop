@@ -15,13 +15,13 @@ import {
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 
-import type { ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import type {
   ProviderEventRouteIdentity,
   ProviderEventRoutingState,
 } from "../RunExecutionService.ts";
 
-type SubagentUpdatedEvent = Extract<ProviderAdapterV2Event, { readonly type: "subagent.updated" }>;
+type SubagentUpdatedEvent = Extract<ProviderAdapterEvent, { readonly type: "subagent.updated" }>;
 
 /** An accepted runless workflow member's own node, exactly as its member row describes it. */
 export function isWorkflowMemberNode(

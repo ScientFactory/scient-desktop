@@ -191,6 +191,7 @@ export const LatexReferenceDialog = memo(
     const libraryChoices = libraryLatexCitationChoices(
       library ?? [],
       new Set(fileChoices.map((entry) => entry.key)),
+      messages,
     );
     const candidates =
       mode === "reference"

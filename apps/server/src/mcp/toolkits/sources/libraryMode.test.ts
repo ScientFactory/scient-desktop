@@ -48,6 +48,9 @@ import {
   exportScientSourcesForInvocation,
   getScientSourceForInvocation,
   libraryCopyFolder,
+  citeScientSourcesForInvocation,
+  searchScientSourcesForInvocation,
+  checkScientSourceQuotesForInvocation,
   listScientSourcesForInvocation,
   organizeLibrarySourcesForInvocation,
   syncScientBibliographyForInvocation,
@@ -251,6 +254,35 @@ const addSource = (fixture: Fixture, title: string, doi: string, pdfRelativePath
   );
 
 describe("Sources tools on the library backend", () => {
+  it.effect("restricts reads and writes to the thread project and its libraries", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const projectId = "project-sources-library";
+      const change = { action: "edit-library", name: "Course", parent: "." } as const;
+      expect(
+        yield* run(listScientSourcesForInvocation({ projectId: "other" }), fixture, {
+          write: false,
+        }).pipe(Effect.flip),
+      ).toMatchObject({ code: "project-required" });
+      expect(
+        yield* run(
+          organizeLibrarySourcesForInvocation({ projectId: "other", change }),
+          fixture,
+        ).pipe(Effect.flip),
+      ).toMatchObject({ code: "project-required" });
+      yield* run(organizeLibrarySourcesForInvocation({ projectId, change }), fixture);
+      const listed = yield* run(listScientSourcesForInvocation({ projectId }), fixture);
+      const libraryId =
+        "libraries" in listed ? listed.libraries?.find((l) => l.name === "Course")?.id : undefined;
+      if (!libraryId) throw new Error("Expected a Course sublibrary");
+      expect(
+        (yield* run(listScientSourcesForInvocation({ projectId, libraryId }), fixture, {
+          write: false,
+        })).records,
+      ).toEqual([]);
+    }),
+  );
+
   it.effect("export with notes writes the project note, never My note", () =>
     Effect.gen(function* () {
       const fixture = yield* Effect.promise(setup);
@@ -791,3 +823,104 @@ describe("Sources tools on the library backend", () => {
     expect(libraryCopyFolder("~ada/Backups", home)).toBe("~ada/Backups");
   });
 });
+
+it.effect(
+  "a parent agent can discover, file and read a course paper without adding it to the parent",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* Effect.promise(setup);
+      const paper = yield* Effect.promise(() =>
+        libraryRecord(f, "shared-study", { title: "Clinical reasoning" }),
+      );
+      const created = yield* run(
+        organizeLibrarySourcesForInvocation({
+          change: { action: "edit-library", parent: ".", name: "Clinical skills" },
+        }),
+        f,
+      );
+      if (created.outcome !== "library-edited") throw new Error("Missing library");
+      const libraryId = created.libraryId;
+      yield* run(
+        organizeLibrarySourcesForInvocation({
+          libraryId,
+          change: { action: "pin", sourceId: paper.sourceId, note: "For practice" },
+        }),
+        f,
+      );
+      const parent = yield* run(listScientSourcesForInvocation({}), f);
+      expect(parent).toMatchObject({
+        total: 0,
+        libraries: [{ id: libraryId, name: "Clinical skills" }],
+      });
+      const all = yield* run(listScientSourcesForInvocation({ includeSublibraries: true }), f);
+      expect(all.records).toMatchObject([
+        { sourceId: paper.sourceId, libraryIds: [libraryId], pinned: false },
+      ]);
+      expect(
+        yield* run(
+          citeScientSourcesForInvocation({ libraryId, sources: [paper.sourceId] }),
+          f,
+        ).pipe(Effect.flip),
+      ).toMatchObject({ message: expect.stringContaining("no managed bibliography") });
+      const course = yield* run(listScientSourcesForInvocation({ libraryId }), f);
+      expect(course.records.map((record) => record.sourceId)).toEqual([paper.sourceId]);
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(
+          NodePath.join(
+            f.root,
+            ".scient/library/sublibraries",
+            libraryId,
+            ".scient/library/pins.json",
+          ),
+          "<<<<<",
+        ),
+      );
+      expect(
+        yield* run(listScientSourcesForInvocation({ includeSublibraries: true }), f, {
+          write: false,
+        }),
+      ).toMatchObject({ warning: expect.stringContaining("Clinical skills"), total: 0 });
+      expect(
+        yield* run(
+          searchScientSourcesForInvocation({ query: "study", includeSublibraries: true }),
+          f,
+          { write: false },
+        ),
+      ).toMatchObject({ warning: expect.stringContaining("Clinical skills"), hits: [] });
+      expect(
+        yield* run(
+          checkScientSourceQuotesForInvocation({
+            quotes: [{ quote: "clinical study" }],
+            includeSublibraries: true,
+          }),
+          f,
+          { write: false },
+        ),
+      ).toMatchObject({ warning: expect.stringContaining("Clinical skills") });
+    }),
+);
+
+it.effect("promotes a linked leaf in the thread project and returns its folder", () =>
+  Effect.gen(function* () {
+    const f = yield* Effect.promise(setup);
+    const folder = NodePath.join(f.root, "Course");
+    yield* Effect.promise(() => NodeFSP.mkdir(folder));
+    const created = yield* run(
+      organizeLibrarySourcesForInvocation({
+        change: { action: "edit-library", parent: ".", name: "Course", folder: "Course" },
+      }),
+      f,
+    );
+    if (created.outcome !== "library-edited") throw new Error("Missing library");
+    const promote = organizeLibrarySourcesForInvocation({
+      change: { action: "promote-library", id: created.libraryId },
+    });
+    expect(yield* run(promote, f, { write: false }).pipe(Effect.flip)).toMatchObject({
+      code: "operation-failed",
+    });
+    expect(yield* run(promote, f)).toMatchObject({
+      outcome: "library-edited",
+      promotedFolder: yield* Effect.promise(() => NodeFSP.realpath(folder)),
+    });
+  }),
+);

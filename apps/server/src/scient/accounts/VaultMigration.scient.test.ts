@@ -164,13 +164,14 @@ it.effect.each([
   "denied",
   "broken-journal",
   "bad-request",
+  "wrong-leftover",
 ])("handles %s at exclusive startup", (scenario) =>
   Effect.gen(function* () {
     const stateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "vault-start-"));
     try {
       const secretsDir = NodePath.join(stateDir, "secrets");
       NodeFS.mkdirSync(secretsDir);
-      const legacy = scenario === "legacy";
+      const legacy = scenario === "legacy" || scenario === "wrong-leftover";
       const marker = Buffer.from([
         Number(legacy),
         ...(yield* encryptBlob(old, "accounts-vault", empty)),
@@ -185,6 +186,11 @@ it.effect.each([
         NodeFS.writeFileSync(
           NodePath.join(secretsDir, "accounts-master-key.bin"),
           Redacted.value(old),
+        );
+      if (scenario === "wrong-leftover")
+        NodeFS.writeFileSync(
+          NodePath.join(secretsDir, "accounts-master-key.bin"),
+          Redacted.value(fresh),
         );
       const expiry = (yield* Clock.currentTimeMillis) + (scenario === "stale" ? -1 : 120000);
       const hash = NodeCrypto.createHash("sha256").update(marker).digest("hex");
@@ -217,9 +223,9 @@ it.effect.each([
         } as ServerConfig["Service"]),
       );
       yield* start;
-      const moved = legacy || scenario === "file";
+      const moved = scenario === "legacy" || scenario === "file";
       expect(reads).toBe(Number(legacy));
-      expect(opens).toBe(Number(moved || scenario === "denied"));
+      expect(opens).toBe(Number(moved || scenario === "denied" || scenario === "wrong-leftover"));
       if (scenario === "broken-journal") {
         const { store } = memoryStore();
         const vault = yield* makeAccountVault(
@@ -232,10 +238,14 @@ it.effect.each([
         expect(movePending(secretsDir)).toBe(true);
         return;
       }
-      expect(NodeFS.readFileSync(sentinel)[0]).toBe(moved ? 2 : 0);
+      expect(NodeFS.readFileSync(sentinel)[0]).toBe(moved ? 2 : Number(legacy));
+      if (scenario === "wrong-leftover")
+        expect(NodeFS.readFileSync(NodePath.join(secretsDir, "accounts-master-key.bin"))).toEqual(
+          Buffer.from(Redacted.value(fresh)),
+        );
       expect(NodeFS.existsSync(request)).toBe(scenario === "non-desktop");
       expect(NodeFS.existsSync(failure)).toBe(
-        ["stale", "mismatch", "denied", "bad-request"].includes(scenario),
+        ["stale", "mismatch", "denied", "bad-request", "wrong-leftover"].includes(scenario),
       );
       yield* start;
       expect(NodeFS.existsSync(failure)).toBe(false);

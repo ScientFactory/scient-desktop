@@ -14,7 +14,7 @@ import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import { makeLinkedWorktreeCleanupFixture } from "../testUtils/linkedWorktreeCleanupFixture.ts";
-import { threadCreated, THREAD_ID } from "../../integration/TransferBudgetV2Fixture.integration.ts";
+import { threadCreated, THREAD_ID } from "../../benchmarks/TransferBudgetV2Fixture.integration.ts";
 import { ServerConfig } from "../config.ts";
 import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts";
 import { GitManager } from "../git/GitManager.ts";
@@ -25,7 +25,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import * as Settings from "../serverSettings.ts";
 import * as StorageCleanup from "../storageCleanup.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -316,11 +316,19 @@ describe("V2 Compute worktree cleanup lifecycle", () => {
                 })),
               execute: (input) =>
                 Effect.gen(function* () {
+                  const gitPaths = [
+                    "index",
+                    "rebase-merge",
+                    "rebase-apply",
+                    "MERGE_HEAD",
+                    "MERGE_AUTOSTASH",
+                    "BISECT_LOG",
+                  ];
                   if (input.operation === "StorageCleanup.branchChanged") {
                     assert.deepEqual(
                       input.args,
                       input.args[0] === "rev-parse"
-                        ? ["rev-parse", "--git-path", "index"]
+                        ? ["rev-parse", ...gitPaths.flatMap((file) => ["--git-path", file])]
                         : ["symbolic-ref", "--quiet", "HEAD"],
                     );
                   }
@@ -336,7 +344,9 @@ describe("V2 Compute worktree cleanup lifecycle", () => {
                     stdout:
                       input.operation === "StorageCleanup.branchChanged"
                         ? input.args[0] === "rev-parse"
-                          ? path.join(config.baseDir, "fixture-index")
+                          ? gitPaths
+                              .map((file) => path.join(config.baseDir, `fixture-${file}`))
+                              .join("\n")
                           : "refs/heads/feature\n"
                         : "",
                     stderr: "",

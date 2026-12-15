@@ -10,7 +10,12 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as SqlClient from "effect/sql/SqlClient";
+
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
@@ -19,6 +24,7 @@ import * as ScientKeepAwakeWork from "../scient/keepAwake/KeepAwakeService.ts";
 // SCIENT-FORK:END
 import { forkParked } from "../serverActivation.ts";
 import * as Settings from "../serverSettings.ts";
+import { holdWindowsSleepInhibitorNative } from "./windowsKeepAwake.ts";
 
 // Bridges gaps between back-to-back runs, so a long-idle machine does not sleep mid-queue.
 const RELEASE_GRACE = Duration.seconds(60);
@@ -173,6 +179,97 @@ export const acquireTranscriptionHold = Effect.fn("KeepAwake.acquireTranscriptio
   },
 );
 
+// Events that can change whether any run, background task or checks-pending watch is holding work.
+const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
+  "run.created",
+  "run.updated",
+  "provider-thread.updated",
+  "thread.pull-request-synced",
+  "thread.pull-request-link-updated",
+  // Carries a pull request unlink made through `thread.metadata.update`.
+  "thread.metadata-updated",
+  "thread.archived",
+  "thread.unarchived",
+  "thread.settled",
+  "thread.deleted",
+]);
+
+// Background work `backgroundWorkHoldsCompletion` holds a thread for.
+const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
+      EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
+          INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
+        WHERE (CASE WHEN json_valid(provider_thread.payload_json)
+               THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
+               ELSE 0 END)
+          -- Recovery skips deleted threads, so their pending tasks are never cleared.
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_threads AS owner
+            WHERE owner.thread_id = provider_thread.thread_id AND owner.deleted_at IS NOT NULL
+          )
+          AND EXISTS (
+            SELECT 1 FROM json_each(
+              CASE WHEN json_valid(provider_thread.payload_json)
+              THEN provider_thread.payload_json ELSE '{}' END,
+              '$.pendingBackgroundTasks'
+            ) AS task
+            WHERE json_extract(task.value, '$.awaited') = 1
+              OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task')
+          )
+      )
+`;
+
+/**
+ * Whether a provider CLI may be in use: a run, including one waiting on a person, or background
+ * work. Unlike keep-awake, a pull request watch does not count.
+ */
+export const hasProviderWork = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly active: number }>`
+    SELECT (
+      EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs
+        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+      )
+      OR ${pendingBackgroundWork(sql)}
+    ) AS active
+  `.pipe(NodeSqliteClient.readOnly);
+  return rows[0]?.active === 1;
+});
+
+/** Whether this server has active work, read again on every event that can change it. */
+export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
+  check: typeof hasProviderWork,
+) {
+  const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+  const sql = yield* SqlClient.SqlClient;
+  const hasWork = check.pipe(
+    Effect.provideService(SqlClient.SqlClient, sql),
+    retryWithBackoff("keep-awake could not read active work"),
+  );
+  // Read the cursor before the snapshot so a run changing in between is replayed, not missed.
+  return Stream.unwrap(
+    events.latestApplicationSequence.pipe(
+      retryWithBackoff("keep-awake could not read the event cursor"),
+      Effect.map((afterSequence) =>
+        Stream.concat(
+          Stream.succeed(undefined),
+          events
+            .streamApplicationEvents({ afterSequence })
+            .pipe(
+              Stream.filter((stored) => "event" in stored && workEvents.has(stored.event.type)),
+            ),
+        ),
+      ),
+    ),
+  ).pipe(
+    Stream.mapEffect(() => hasWork),
+    // A failed subscription resubscribes, which re-reads the cursor and the snapshot.
+    Stream.tapCause((cause) => Effect.logWarning("keep-awake event stream failed", { cause })),
+    Stream.retry(backoff),
+  );
+});
+
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
@@ -240,7 +337,7 @@ export const layer = Layer.effectDiscard(
       }),
     );
 
-    const holdOnce = Effect.gen(function* () {
+    const holdSubprocess = Effect.gen(function* () {
       const child = yield* spawner.spawn(
         ChildProcess.make(command.command, command.args, {
           detached: false,
@@ -276,6 +373,13 @@ export const layer = Layer.effectDiscard(
         stderr: (yield* Fiber.join(stderr)).trim(),
       });
     }).pipe(Effect.scoped);
+    const holdOnce = Effect.gen(function* () {
+      if (platform === "win32") {
+        // Holds until interrupted on success; returns false when FFI is unavailable or rejected.
+        yield* holdWindowsSleepInhibitorNative();
+      }
+      return yield* holdSubprocess;
+    });
     const hold = holdOnce.pipe(
       retryWithBackoff("keep-awake sleep inhibitor stopped"),
       Effect.ignore,

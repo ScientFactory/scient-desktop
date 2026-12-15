@@ -142,9 +142,11 @@ const withCli = (
   },
 });
 
+const cliTargets = [...targets, ["darwin", "x64"]] as const;
+
 it("makes the catalog's ACP-capable agy CLI the managed default on every ACP target", () => {
   const served = withCli("1.5.14");
-  for (const [platform, arch] of targets) {
+  for (const [platform, arch] of cliTargets) {
     const key = platform === "linux" ? `${platform}-${arch}-glibc` : `${platform}-${arch}`;
     const artifact = served.providers.antigravity!.artifacts[key]!;
     const selected = selectAntigravityManagedRelease(served, platform, arch, false);
@@ -157,15 +159,13 @@ it("makes the catalog's ACP-capable agy CLI the managed default on every ACP tar
       format: platform === "win32" ? "executable" : "tar.gz",
     });
   }
-  // Intel Macs keep the legacy backend: the CLI is not offered to the ACP driver there.
-  expect(resolveAntigravityCliCatalogAsset(served, "darwin", "x64")).toBeUndefined();
 });
 
-it("keeps the paired release as the floor where no qualified CLI is listed", () => {
+it("prefers the bundled CLI when the feed is stale or invalid, keeping the pair only for missing targets", () => {
   const paired = (platform: NodeJS.Platform, arch: string) =>
     resolveAntigravityAcpCatalogAsset(BUNDLED_MANAGED_RUNTIME_CATALOG, platform, arch);
-  // Offline, the bundled CLI is the default; musl computers have no reviewed CLI.
-  for (const [platform, arch] of targets) {
+  // Offline, the bundled CLI is the default; the bundled catalog lacks musl.
+  for (const [platform, arch] of cliTargets) {
     const cli = resolveAntigravityCliCatalogAsset(BUNDLED_MANAGED_RUNTIME_CATALOG, platform, arch);
     expect(cli).toBeDefined();
     expect(
@@ -176,9 +176,9 @@ it("keeps the paired release as the floor where no qualified CLI is listed", () 
     selectAntigravityManagedRelease(BUNDLED_MANAGED_RUNTIME_CATALOG, "linux", "x64", true),
   ).toEqual(paired("linux", "x64"));
   expect(selectAntigravityManagedRelease(withCli("1.5.11"), "linux", "x64", false)).toEqual(
-    paired("linux", "x64"),
+    resolveAntigravityCliCatalogAsset(BUNDLED_MANAGED_RUNTIME_CATALOG, "linux", "x64"),
   );
-  // Google publishes no reviewed musl CLI.
+  // A glibc CLI must never be offered on musl.
   expect(selectAntigravityManagedRelease(withCli("1.5.14"), "linux", "x64", true)).toEqual(
     paired("linux", "x64"),
   );
@@ -189,5 +189,26 @@ it("keeps the paired release as the floor where no qualified CLI is listed", () 
       "x64",
       false,
     ),
-  ).toEqual(paired("linux", "x64"));
+  ).toEqual(resolveAntigravityCliCatalogAsset(BUNDLED_MANAGED_RUNTIME_CATALOG, "linux", "x64"));
+});
+
+it.each(["x64", "arm64"])("resolves only the matching qualified musl CLI on Linux %s", (arch) => {
+  const catalog = withCli("1.5.30");
+  const cli = catalog.providers.antigravity!;
+  const glibc = cli.artifacts["linux-" + arch + "-glibc"]!;
+  const musl = {
+    ...glibc,
+    artifactName: "cli_linux_" + arch + "_musl.tar.gz",
+    url: glibc.url.replace("/cli_linux", "-musl/cli_linux").replace(".tar.gz", "_musl.tar.gz"),
+  };
+  const withMusl = {
+    ...catalog,
+    providers: {
+      ...catalog.providers,
+      antigravity: { ...cli, artifacts: { ...cli.artifacts, ["linux-" + arch + "-musl"]: musl } },
+    },
+  };
+  expect(selectAntigravityManagedRelease(withMusl, "linux", arch, true)?.url).toBe(musl.url);
+  expect(selectAntigravityManagedRelease(withMusl, "linux", arch, false)?.url).toBe(glibc.url);
+  expect(resolveAntigravityCliCatalogAsset(catalog, "linux", arch, true)).toBeUndefined();
 });

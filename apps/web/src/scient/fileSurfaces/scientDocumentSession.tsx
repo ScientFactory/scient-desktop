@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import {
   clearProjectFileQueryData,
@@ -26,7 +26,7 @@ export function scientDocumentSessionFile(
   markdownSnapshot: ReturnType<typeof useMarkdownPersistenceLease>["snapshot"],
   relativePath: string | null,
   hostOs: string | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ) {
   // The editor keeps showing its last confirmed version when a refresh read
   // fails; this is why it failed, so the notice can say the file moved.

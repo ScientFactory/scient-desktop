@@ -13,7 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { computeLanguageGroupTitle } from "./computeContractCopy";
 
@@ -52,7 +52,7 @@ const onThisComputer = (runtime: ComputeLanguageRuntimeInventory | undefined) =>
 /** Every language in its one place, with what is on this computer leading each group. */
 export function computeLanguageGroups(
   languages: ReadonlyArray<ComputeLanguageRuntimeInventory>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReadonlyArray<ComputeLanguageGroup> {
   const reported = new Map<string, ComputeLanguageRuntimeInventory>(
     languages.map((language) => [language.descriptor.languageId, language]),
@@ -126,7 +126,7 @@ export function computeLanguagePrimaryAction(
     readonly selected: ComputeSettingsInstallation | undefined;
     readonly failureRetry: ComputeManagedRuntimeAction | null | undefined;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ComputeLanguagePrimaryAction | null {
   const { language, summary, managed, selected, failureRetry } = input;
   const part = computeScientPart(language.descriptor.languageId);

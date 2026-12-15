@@ -1,5 +1,18 @@
+import { nestedStorage } from "@scientfactory/scient-sources/project-files";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, ThreadId, type PaperQueueSummary } from "@t3tools/contracts";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
+import { userRunInvocation } from "../accounts/checkAccounts.ts";
+import { BrowserTabNoteBoard, BrowserTabNotes } from "../../telemetry/BrowserTabNotes.ts";
+import { fetchFromPage } from "./paperFetch.ts";
+import {
+  AccountId,
+  EnvironmentId,
+  PreviewTabId,
+  ThreadId,
+  type PaperQueueSummary,
+} from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -28,7 +41,10 @@ import {
   scientLibraryLocation,
   scientLibraryRootFor,
 } from "@scientfactory/scient-sources/library-root";
-import { readScientProjectPins } from "@scientfactory/scient-sources/project-pins";
+import {
+  updateNestedLibrary,
+  readScientProjectPins,
+} from "@scientfactory/scient-sources/project-pins";
 import { sourceAttachmentAbsolutePath } from "@scientfactory/scient-sources/store";
 import { ServerConfig } from "../../config.ts";
 import {
@@ -252,6 +268,175 @@ it.effect("keeps an agent's limited access across a restart, whoever resumes the
   ),
 );
 
+it.effect("a verified login resumes only its own papers, with their original requester", () =>
+  withServices((settled) =>
+    Effect.gen(function* () {
+      const accountId = AccountId.make("acc_university-a");
+      const root = yield* restarted({
+        items: [
+          {
+            itemId: "one",
+            doi: "10.1/check-needs-you",
+            state: "needs-you",
+            needed: { kind: "check", site: "journal.test", profileId: "work" },
+          },
+          {
+            itemId: "two",
+            doi: "10.1/login-needs-you",
+            state: "needs-you",
+            needed: { kind: "sign-in", accountId, site: "Fixture University", profileId: "main" },
+          },
+          {
+            itemId: "four",
+            doi: "10.1/other-profile",
+            state: "needs-you",
+            needed: { kind: "sign-in", accountId, site: "Fixture University", profileId: "work" },
+          },
+          {
+            itemId: "three",
+            doi: "10.1/other-needs-you",
+            state: "needs-you",
+            needed: { kind: "sign-in", accountId: "acc_university-b", site: "Other University" },
+          },
+        ],
+        requesters: { one: agent, two: otherAgent, three: agent },
+      });
+      fetched.calls.length = 0;
+      yield* continuePapers(root, user, { signedIn: [{ accountId, profileId: "main" }] });
+      yield* settled(root);
+      expect(fetched.calls).toEqual([{ doi: "10.1/login-needs-you", requester: otherAgent }]);
+    }),
+  ),
+);
+
+it.effect.each(["institution", "PDF"])("resumes only the matching check after %s", (end) =>
+  withServices((settled) =>
+    Effect.gen(function* () {
+      const tabId = PreviewTabId.make("publisher-1");
+      const publisher = {
+        kind: "check" as const,
+        site: "sciencedirect.com",
+        profileId: "main",
+        tabId,
+      };
+      const openUrl = "https://www.sciencedirect.com/science/article/pii/S0140673624007694";
+      const shown = {
+        url: end === "PDF" ? `${openUrl}/pdfft?crasolve=1` : openUrl,
+        title: "Article",
+        status: 200,
+        pdf: false,
+        pdfUrl: null as string | null,
+        login: false,
+        challenge: true,
+        terms: false,
+        institutionUrl: null as string | null,
+        buy: false,
+      };
+      const operations: string[] = [];
+      const broker = PreviewAutomationBroker.of({
+        connect: () => Effect.succeed(Stream.empty),
+        focusHost: () => Effect.void,
+        respond: () => Effect.void,
+        invoke: <A>(request: { readonly operation: string; readonly tabId?: string }) =>
+          Effect.sync(() => {
+            operations.push(request.operation);
+            if (request.operation === "open") return { tabId, downloads: [] } as A;
+            expect(request.tabId).toBe(tabId);
+            if (request.operation === "status")
+              return { tabId, tabs: [{ tabId, profileId: "main" }] } as A;
+            return (request.operation === "evaluate" ? shown : undefined) as A;
+          }),
+      });
+      const job = yield* fetchFromPage({
+        url: openUrl,
+        profileId: "main",
+        caller: {
+          kind: "paper",
+          scope: {
+            threadId: ThreadId.make("scient-paper-get"),
+            projectId: undefined,
+            unattended: true,
+          },
+          requester: {},
+        },
+        accept: () => Effect.succeed("the-paper" as const),
+      }).pipe(
+        Effect.provideService(PreviewAutomationBroker, broker),
+        Effect.provideService(BrowserTabNotes, new BrowserTabNoteBoard()),
+        Effect.provideService(
+          AgentInvocationContext,
+          userRunInvocation(ThreadId.make("scient-paper-get"), environmentId),
+        ),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("25 seconds");
+      expect(yield* Fiber.join(job)).toMatchObject({ tabId, reason: "bot-check" });
+      const root = yield* restarted({
+        items: [
+          {
+            itemId: "one",
+            doi: "10.1/one",
+            state: "needs-you",
+            needed: { ...publisher, openUrl },
+          },
+          {
+            itemId: "also",
+            doi: "10.1/also",
+            state: "needs-you",
+            // The earlier challenge was lost on restart. One live check serves both papers.
+            needed: { ...publisher, openUrl, tabId: end === "PDF" ? "expired" : tabId },
+          },
+          {
+            itemId: "two",
+            doi: "10.1/two",
+            state: "needs-you",
+            needed: { ...publisher, openUrl, profileId: "work", tabId: "publisher-2" },
+          },
+        ],
+        requesters: { one: agent, also: otherAgent, two: otherAgent },
+      });
+      fetched.calls.length = 0;
+      const open = continuePapers(root, user, { publisher }).pipe(
+        Effect.provideService(PreviewAutomationBroker, broker),
+      );
+      yield* open;
+      const activity = yield* resumePapers(root, user);
+      expect(activity.find((row) => row.itemId === "also")?.needed?.tabId).toBe(tabId);
+      expect(activity.find((row) => row.itemId === "two")?.needed?.tabId).toBeUndefined();
+      const [duplicate] = yield* requestPapers(root, [{ doi: "10.1/one", library: true }], agent);
+      expect(duplicate).toMatchObject({ state: "needs-you", library: true, needed: { tabId } });
+      yield* open;
+      yield* TestClock.adjust("6 seconds");
+      shown.challenge = false;
+      shown.url = "https://other.test/article";
+      shown.pdfUrl = "https://other.test/article.pdf";
+      yield* TestClock.adjust("6 seconds");
+      expect(fetched.calls).toEqual([]);
+      expect(operations).not.toContain("close");
+      shown.pdfUrl = null;
+      if (end === "PDF") {
+        shown.pdf = true;
+        shown.url = "https://pdf.sciencedirectassets.com/271074/1-s2.0-S0000000000000000/main.pdf";
+        yield* TestClock.adjust("6 seconds");
+        expect(fetched.calls).toEqual([]);
+        expect(operations).not.toContain("close");
+        shown.url =
+          "https://pdf.sciencedirectassets.com/271074/1-s2.0-S0140673624X00203/1-s2.0-S0140673624007694/main.pdf?temporary=1";
+      } else {
+        shown.url = openUrl;
+        shown.institutionUrl = openUrl + "/access";
+      }
+      yield* TestClock.adjust("6 seconds");
+      expect(operations.filter((op) => op === "close" || op === "open")).toEqual(["open", "close"]);
+      yield* settled(root);
+      expect(fetched.calls.toSorted((a, b) => a.doi!.localeCompare(b.doi!))).toEqual([
+        { doi: "10.1/also", requester: otherAgent },
+        { doi: "10.1/one", requester: agent },
+      ]);
+    }),
+  ),
+);
+
 it.effect("runs a paper from an older queue file with free copies only", () =>
   withServices((settled) =>
     Effect.gen(function* () {
@@ -397,7 +582,7 @@ it.effect("retries an unreached paper as whoever asked, and forgets them once it
       ]);
       // The person's Retry runs it as the agent that asked, with that agent's access.
       fetched.calls.length = 0;
-      yield* continuePapers(root, user, undefined, undefined, "retry");
+      yield* continuePapers(root, user, { unreached: "retry" });
       yield* settled(root);
       expect(fetched.calls).toEqual([{ doi: "10.1/gone", requester: agent }]);
       const saved = yield* fs.makeTempDirectoryScoped({ prefix: "scient-papers-" });
@@ -538,5 +723,82 @@ it.effect("keeps the credit of a named source when a Library request joins it", 
         { sourceId: source.sourceId, updatedBy: "user", attachments: [{}] },
       ]);
     }),
+  ),
+);
+
+it.effect(
+  "on the library backend, files a paper on a library record pinned only in the selected sublibrary",
+  () =>
+    withServices((settled) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "scient-papers-" });
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "scient-papers-state-" });
+        yield* Effect.promise(() => initializeScientProject({ root }));
+        const libraryId = yield* Effect.promise(() =>
+          updateNestedLibrary(root, { name: "Course", parent: "." }),
+        );
+        yield* requestPapers(
+          root,
+          [{ libraryId, doi: "10.1/preprint", library: true }],
+          agent,
+        ).pipe(
+          Effect.provideService(ServerConfig, { stateDir } as ServerConfig["Service"]),
+          Effect.provideService(ScientSourcesBackend, "library"),
+        );
+        yield* settled(root);
+
+        const library = scientLibraryLocation(scientLibraryRootFor(stateDir));
+        const records = yield* Effect.promise(() => listScientSourceRecords(library));
+        expect(records).toMatchObject([
+          { title: "The registry's title", origin: { actor: "agent", intake: "paper" } },
+        ]);
+        const pdf = sourceAttachmentAbsolutePath(library, records[0]!.attachments[0]!);
+        expect(pdf.startsWith(path.join(library.root, "files"))).toBe(true);
+        expect(yield* fs.exists(pdf)).toBe(true);
+        expect(yield* Effect.promise(() => readScientProjectPins(root))).toEqual([]);
+        expect(
+          yield* Effect.promise(() => readScientProjectPins(nestedStorage(root, libraryId))),
+        ).toMatchObject([{ sourceId: records[0]!.sourceId }]);
+        expect(yield* fs.exists(path.join(root, ".scient", "sources", "records"))).toBe(false);
+      }).pipe(Effect.provideService(SourceIdentifierLookup, foundInRegistry)),
+    ),
+);
+
+it.effect("retains the saved record and reports a failed sublibrary pin", () =>
+  withServices((settled) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "scient-papers-" });
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "scient-papers-state-" });
+      yield* Effect.promise(() => initializeScientProject({ root }));
+      const libraryId = yield* Effect.promise(() =>
+        updateNestedLibrary(root, { name: "Course", parent: "." }),
+      );
+      yield* fs.makeDirectory(
+        path.join(nestedStorage(root, libraryId), ".scient", "library", "pins.json"),
+        { recursive: true },
+      );
+      yield* requestPapers(root, [{ libraryId, doi: "10.1/preprint", library: true }], agent).pipe(
+        Effect.provideService(ServerConfig, { stateDir } as ServerConfig["Service"]),
+        Effect.provideService(ScientSourcesBackend, "library"),
+      );
+      yield* settled(root);
+
+      const library = scientLibraryLocation(scientLibraryRootFor(stateDir));
+      const records = yield* Effect.promise(() => listScientSourceRecords(library));
+      expect(records).toMatchObject([
+        { title: "The registry's title", origin: { actor: "agent", intake: "paper" } },
+      ]);
+      expect((yield* readQueue(root)).items).toMatchObject([
+        {
+          state: "saved",
+          sourceId: records[0]!.sourceId,
+          message: expect.stringContaining("Saved in the Library"),
+        },
+      ]);
+    }).pipe(Effect.provideService(SourceIdentifierLookup, foundInRegistry)),
   ),
 );

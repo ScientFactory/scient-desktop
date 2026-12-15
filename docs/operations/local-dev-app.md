@@ -325,8 +325,9 @@ cd ~/scient-desktop-identity && pnpm install && pnpm dev:app:start
   themes and personal skills copy at first setup or a full `seed --force`.
 - For protected sync on macOS, update both checkouts to protocol 4. In a
   fresh candidate run `SCIENT_DEV_IDENTITY=off pnpm dev:app:start`. Open
-  Accounts & secrets. If the vault uses a file or legacy key, choose **Manage**
-  and move it to Keychain. You can do the same in the identity home. Each
+  Accounts & secrets. If the vault uses a file or legacy key, choose **macOS Keychain →
+  Manage → Use Scient Credentials**. The standard move on the Scient row
+  keeps the older format and does not enable protected sync. You can do the same in the identity home. Each
   protected vault has a separate key. Older checkouts cannot open it.
 - Stop the candidate with `pnpm dev:app:stop` there. From the registered
   identity checkout run `pnpm dev:identity trust /path/to/candidate`, then
@@ -464,3 +465,16 @@ pnpm dev:app:uninstall
 The command refuses to remove an unrecognized app or one owned by another
 checkout. Removing the launcher does not delete repository files or dev state.
 Any later state deletion is a separate, explicitly confirmed operation.
+
+## Test first-run provider setup on macOS
+
+Run `pnpm dev:app:fresh` once in an unused candidate checkout with dependencies installed.
+It refuses a populated state directory and the stable role. The candidate skips dev identity
+import, uses a separate backend home and system-only search path, and holds off automatic
+Scient Agent installation until you choose it. The external browser still uses your real
+profiles. Claude uses the macOS account home to reach the login Keychain while its
+`CLAUDE_CONFIG_DIR` stays inside the candidate. Provider websites and OS sign-in
+services can remember accounts. Never reset the login Keychain for a test.
+
+Use `pnpm dev:app:stop` and `pnpm dev:app:start` to resume that candidate. The fresh-user
+marker keeps it isolated across starts. Use another unused checkout to repeat first launch.

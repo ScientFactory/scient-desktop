@@ -14,9 +14,9 @@ import {
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { recordCredentialRepair } from "../analytics/accountBrowserAnalytics";
 import { accountsState } from "./accountsState";
 import { accountRepairPrompt } from "./credentialRepair";
@@ -85,6 +85,7 @@ function pendingNotice(
   environmentId: EnvironmentId,
   entry: AccountPendingSecret,
   accounts: ReadonlyArray<AccountSummary>,
+  m: MessageResolver,
 ): AccountNotice & { readonly version: string } {
   const answer = (input: AccountPendingInput) => () =>
     answerPending(registry, environmentId, input);
@@ -96,6 +97,22 @@ function pendingNotice(
   };
   // The login as the person sees it now: an answer for it holds only while it stays so.
   const login = accounts.find((account) => account.accountId === entry.accountId);
+  if (entry.universityCorrection)
+    return {
+      ...base,
+      version: pendingId,
+      body: m(msg("Update your saved university login?")),
+      action: {
+        label: m(msg("Update saved login")),
+        stay: true,
+        run: answer({ type: "save", pendingId }),
+      },
+      secondary: {
+        label: m(msg("Just this time")),
+        stay: true,
+        run: answer({ type: "discard", pendingId }),
+      },
+    };
   if (entry.kind === "password")
     return entry.conflict
       ? {
@@ -175,92 +192,102 @@ export function watchAccountNotifications(
   const key = `scient:account-notices:${environmentId}`;
   let seen = readSeen(key);
   let waits = new Set<string>();
-  return registry.subscribe(
+  // Notices are worded once the catalog is ready; a snapshot after the watch stopped says nothing.
+  let live = true;
+  const unsubscribe = registry.subscribe(
     accountsState.snapshot({ environmentId, input: {} }),
     (result) => {
       if (!AsyncResult.isSuccess(result)) return;
-      const notices: Array<AccountNotice & { readonly version: string }> = [];
-      // Insert is protocol 2's: an older server's notice says what to do, without the action.
-      const speaks2 = (result.value.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_2;
-      for (const entry of result.value.handoffs ?? []) {
-        const codes = speaks2 ? (entry.codes ?? []) : [];
-        const [code] = codes;
-        // A changed step (a push turned into a code, a new number to tap) is a new notice.
-        notices.push({
-          waitId: entry.handoffId,
-          version: `:${entry.kind}:${entry.number ?? ""}:${entry.via ?? ""}${
-            codes.length === 0 ? "" : codes.length === 1 ? `:${code!.codeId}` : ":codes"
-          }`,
-          threadId: entry.threadId,
-          title: entry.accountName,
-          body:
-            codes.length === 1
-              ? m(msg("A code arrived."))
-              : codes.length
-                ? m(msg("Codes arrived. Pick one in the chat."))
-                : accountHandoffInstruction(entry, m),
-          // One code: the notice's own click inserts it; with several the person picks in the chat.
-          ...(codes.length === 1
-            ? {
-                action: {
-                  label: m(msg("Insert code")),
-                  run: () =>
-                    void runQuietly(registry, accountsState.insertHandoffCode, environmentId, {
-                      handoffId: entry.handoffId,
-                      codeId: code!.codeId,
-                    }).then((inserted) => {
-                      // Another click or Scient itself may have put a code in first.
-                      if (inserted._tag !== "Failure") return;
-                      const error = Cause.squash(inserted.cause);
-                      if (isAccountsError(error))
-                        toastManager.add({ type: "error", title: error.message });
-                    }),
-                },
-              }
-            : {}),
-        });
-      }
-      for (const entry of result.value.needsYou ?? []) {
-        // A sign-in it asks for is a prompt to repair that login; the notice only leads there.
-        const repair =
-          entry.action === "sign-in"
-            ? accountRepairPrompt(
-                result.value.accounts.find((account) => account.accountId === entry.accountId),
-                "notification",
-                entry.since,
-              )
-            : undefined;
-        notices.push({
-          waitId: entry.needId,
-          version: `:${entry.detail}`,
-          threadId: entry.threadId,
-          title: entry.name,
-          body: entry.detail,
-          ...(repair
-            ? { opened: () => recordCredentialRepair(environmentId, repair, "opened") }
-            : {}),
-        });
-      }
-      for (const entry of result.value.approvals)
-        notices.push({
-          waitId: entry.approvalId,
-          version: "",
-          threadId: entry.threadId,
-          title: entry.targetName,
-          body: accountApprovalQuestion(entry.action, m),
-        });
-      // Secrets held until the person settles them: the notice itself carries the answer (save to
-      // the suggested login, or "It took it" / "It didn't"); anything else opens Accounts.
-      for (const entry of result.value.pendingSecrets ?? [])
-        notices.push(pendingNotice(registry, environmentId, entry, result.value.accounts));
-      const next = new Set(notices.map(({ waitId }) => waitId));
-      for (const waitId of waits) if (!next.has(waitId)) withdraw(waitId);
-      for (const { version, ...notice } of notices)
-        if (!seen.has(notice.waitId + version)) present(notice);
-      waits = next;
-      seen = new Set(notices.map(({ waitId, version }) => waitId + version));
-      writeSeen(key, seen);
+      void getMessages().then((m) => {
+        if (!live) return;
+        const notices: Array<AccountNotice & { readonly version: string }> = [];
+        // Insert is protocol 2's: an older server's notice says what to do, without the action.
+        const speaks2 = (result.value.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_2;
+        for (const entry of result.value.handoffs ?? []) {
+          const codes = speaks2 ? (entry.codes ?? []) : [];
+          const [code] = codes;
+          // A changed step (a push turned into a code, a new number to tap) is a new notice.
+          notices.push({
+            waitId: entry.handoffId,
+            version: `:${entry.kind}:${entry.number ?? ""}:${entry.via ?? ""}${
+              codes.length === 0 ? "" : codes.length === 1 ? `:${code!.codeId}` : ":codes"
+            }`,
+            threadId: entry.threadId,
+            title: entry.accountName,
+            body:
+              codes.length === 1
+                ? m(msg("A code arrived."))
+                : codes.length
+                  ? m(msg("Codes arrived. Pick one in the chat."))
+                  : accountHandoffInstruction(entry, m),
+            // One code: the notice's own click inserts it; with several the person picks in the
+            // chat.
+            ...(codes.length === 1
+              ? {
+                  action: {
+                    label: m(msg("Insert code")),
+                    run: () =>
+                      void runQuietly(registry, accountsState.insertHandoffCode, environmentId, {
+                        handoffId: entry.handoffId,
+                        codeId: code!.codeId,
+                      }).then((inserted) => {
+                        // Another click or Scient itself may have put a code in first.
+                        if (inserted._tag !== "Failure") return;
+                        const error = Cause.squash(inserted.cause);
+                        if (isAccountsError(error))
+                          toastManager.add({ type: "error", title: error.message });
+                      }),
+                  },
+                }
+              : {}),
+          });
+        }
+        for (const entry of result.value.needsYou ?? []) {
+          // A sign-in it asks for is a prompt to repair that login; the notice only leads there.
+          const repair =
+            entry.action === "sign-in"
+              ? accountRepairPrompt(
+                  result.value.accounts.find((account) => account.accountId === entry.accountId),
+                  "notification",
+                  entry.since,
+                )
+              : undefined;
+          notices.push({
+            waitId: entry.needId,
+            version: `:${entry.detail}`,
+            threadId: entry.threadId,
+            title: entry.name,
+            body: entry.detail,
+            ...(repair
+              ? { opened: () => recordCredentialRepair(environmentId, repair, "opened") }
+              : {}),
+          });
+        }
+        for (const entry of result.value.approvals)
+          notices.push({
+            waitId: entry.approvalId,
+            version: "",
+            threadId: entry.threadId,
+            title: entry.targetName,
+            body: accountApprovalQuestion(entry.action, m),
+          });
+        // Secrets held until the person settles them: the notice itself carries the answer (save to
+        // the suggested login, or "It took it" / "It didn't"); anything else opens Accounts.
+        for (const entry of result.value.pendingSecrets ?? [])
+          notices.push(pendingNotice(registry, environmentId, entry, result.value.accounts, m));
+        const next = new Set(notices.map(({ waitId }) => waitId));
+        for (const waitId of waits) if (!next.has(waitId)) withdraw(waitId);
+        for (const { version, ...notice } of notices)
+          if (!seen.has(notice.waitId + version)) present(notice);
+        waits = next;
+        seen = new Set(notices.map(({ waitId, version }) => waitId + version));
+        writeSeen(key, seen);
+      });
     },
     { immediate: true },
   );
+  return () => {
+    live = false;
+    unsubscribe();
+  };
 }

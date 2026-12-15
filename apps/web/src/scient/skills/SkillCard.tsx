@@ -19,6 +19,7 @@ export function SkillCard({
   error,
   onOpenChange,
   onTry,
+  onImport,
 }: {
   readonly name: string;
   readonly displayName?: string | undefined;
@@ -28,6 +29,7 @@ export function SkillCard({
   readonly instructions: string | null;
   readonly error?: string | null | undefined;
   readonly onOpenChange: (open: boolean) => void;
+  readonly onImport?: (() => void) | undefined;
   readonly onTry?: (() => Promise<void>) | undefined;
 }) {
   const gt = useGT();
@@ -51,6 +53,11 @@ export function SkillCard({
             <EllipsisIcon aria-hidden />
           </MenuTrigger>
           <MenuPopup align="end">
+            {onImport ? (
+              <MenuItem disabled={!instructions} onClick={onImport}>
+                <T>Add to my skills…</T>
+              </MenuItem>
+            ) : null}
             <MenuItem
               disabled={!instructions}
               onClick={() => {

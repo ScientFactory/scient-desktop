@@ -1,3 +1,4 @@
+import { COLLECTION_ROW, COLLECTION_ROW_BUTTON } from "./PanelChrome";
 import { msg, useGT, useMessages } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -19,6 +20,9 @@ type SourceRecord = ScientSourcesOverviewResult["records"][number];
 
 /** What every row of the sources list shares: the panel's state and its handlers. */
 export interface SourceRowContext {
+  readonly membership?: ((id: string) => string) | undefined;
+  readonly drag?: (id: string) => void;
+  readonly stopDrag?: () => void;
   readonly environmentId: EnvironmentId;
   readonly root: string;
   readonly listed: NonNullable<ScientSourcesOverviewResult["scopes"]>["listed"] | undefined;
@@ -205,7 +209,16 @@ export function SourceRow(props: {
   const hasPdf = material === "Selected" || material === "SeveralMaterials";
   return (
     <div
-      className={`group @container/row flex w-full items-center gap-2 rounded-xl px-2 py-1.5 transition-colors hover:bg-foreground/[0.045] ${row.selection.has(record.sourceId) ? "bg-accent/35" : ""}`}
+      className={`${COLLECTION_ROW} ${row.selection.has(record.sourceId) ? "bg-accent/35" : ""}`}
+      draggable={!!row.drag}
+      onDragStart={(event) => {
+        if (row.drag) {
+          event.dataTransfer.setData("application/x-scient-source", record.sourceId);
+          event.dataTransfer.effectAllowed = "copy";
+          row.drag(record.sourceId);
+        }
+      }}
+      onDragEnd={row.stopDrag}
       onContextMenu={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -226,7 +239,7 @@ export function SourceRow(props: {
           render={
             <button
               type="button"
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md px-1 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className={COLLECTION_ROW_BUTTON}
               onClick={(event) => activateSource(event, record, row)}
             >
               <SourceJournalIcon record={record} />
@@ -237,6 +250,7 @@ export function SourceRow(props: {
                 <span className="mt-0.5 block text-xs text-muted-foreground">
                   {creatorLabel(record, m)}
                   {record.issuedYear ? ` · ${record.issuedYear}` : ""}
+                  {row.membership?.(record.sourceId)}
                   {sourceTrustLabel(record, m)}
                   {record.fromSnapshot ? sourcePinLabel(record, row.listed, m) : null}
                 </span>

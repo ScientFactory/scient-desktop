@@ -1,4 +1,4 @@
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import type { ScientPdfRuntime } from "./pdfRuntime";
 import { ReaderPageThumbnail } from "../writing/ReaderPageThumbnail";
@@ -69,6 +69,7 @@ export function PdfThumbnail(props: {
   readonly children?: React.ReactNode;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [visible, setVisible] = useState(false);
@@ -193,6 +194,7 @@ export function PdfThumbnail(props: {
               count: props.dragPages.length,
               pointer: { x: event.clientX, y: event.clientY },
               onActive: (active) => props.onDragState(active ? props.dragPages : null),
+              messages: m,
             });
           }
           if (container) startDragScroll(container);

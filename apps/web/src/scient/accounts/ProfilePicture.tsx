@@ -41,9 +41,15 @@ export function ProfilePicture({
     return (
       <span
         aria-hidden
-        className={cn("flex shrink-0 items-center justify-center rounded-full border", frame)}
+        className={cn(
+          "flex shrink-0 items-center justify-center rounded-full bg-foreground/8 dark:bg-foreground/20",
+          frame,
+        )}
       >
-        <ScientSymbol className="size-3/5" />
+        <ScientSymbol
+          weight={size === "sm" ? "strong" : "regular"}
+          className={size === "sm" ? "size-3.5" : "size-6"}
+        />
       </span>
     );
   if (mark) return <AccountLogo src={mark} className={cn("rounded-[25%]", frame)} />;

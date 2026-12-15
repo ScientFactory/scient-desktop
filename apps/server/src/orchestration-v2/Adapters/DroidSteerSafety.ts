@@ -14,7 +14,7 @@ import {
   observeDroidSubagentToolCall,
   droidSubagentActivity,
 } from "../../provider/droid/DroidSubagents.ts";
-import type { ProviderAdapterV2SessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 
 export class DroidSteerDeferred extends Schema.TaggedError<DroidSteerDeferred>()(
   "DroidSteerDeferred",
@@ -108,7 +108,7 @@ type DroidSteerOwnerTurn = {
 };
 
 type DroidSteerRuntimeMethods = Pick<
-  ProviderAdapterV2SessionRuntime,
+  ProviderAdapterSessionRuntime,
   | "configureDroidSteerOwner"
   | "droidSteerTerminalHeld"
   | "invalidateDroidSteer"
@@ -144,7 +144,7 @@ export function makeAcpDroidSteerSupervision<Turn extends DroidSteerOwnerTurn>(i
   let droidLease: { id: string; epoch: number; context: Turn } | undefined;
   let consumedDroidLease: string | undefined;
   let droidCanonicalOwner:
-    | Parameters<NonNullable<ProviderAdapterV2SessionRuntime["configureDroidSteerOwner"]>>[0]
+    | Parameters<NonNullable<ProviderAdapterSessionRuntime["configureDroidSteerOwner"]>>[0]
     | undefined;
   const invalidateDroidSteer = () => {
     droidLease = undefined;
@@ -244,7 +244,7 @@ export function makeAcpDroidSteerSupervision<Turn extends DroidSteerOwnerTurn>(i
     },
     /** Canonical callbacks are bound by registration, never inferred from logs. */
     runtimeMethods: (
-      interruptTurn: ProviderAdapterV2SessionRuntime["interruptTurn"],
+      interruptTurn: ProviderAdapterSessionRuntime["interruptTurn"],
     ): DroidSteerRuntimeMethods =>
       !enabled
         ? {}

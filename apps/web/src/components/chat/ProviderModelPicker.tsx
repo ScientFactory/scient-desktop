@@ -26,6 +26,7 @@ import { OverlayScrollScope } from "../ui/overlay-scroll-scope";
 import { Badge } from "../ui/badge";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
@@ -55,11 +56,13 @@ function lockBackgroundScroll(
   shouldAllowOverlayScroll: (target: EventTarget | null) => boolean,
 ) {
   if (!popup) return;
-  const { documentElement, body } = document;
+  const ownerDocument = popup.ownerDocument;
+  const ownerWindow = ownerDocument.defaultView ?? window;
+  const { documentElement, body } = ownerDocument;
   const previousDocumentOverscrollBehavior = documentElement.style.overscrollBehavior;
   const previousBodyOverflow = body.style.overflow;
   const previousBodyPaddingRight = body.style.paddingRight;
-  const scrollbarWidth = window.innerWidth - documentElement.clientWidth;
+  const scrollbarWidth = ownerWindow.innerWidth - documentElement.clientWidth;
 
   documentElement.style.overscrollBehavior = "contain";
   body.style.overflow = "hidden";
@@ -80,15 +83,18 @@ function lockBackgroundScroll(
     event.preventDefault();
   };
 
-  document.addEventListener("wheel", preventBackgroundWheel, { capture: true, passive: false });
-  document.addEventListener("touchmove", preventBackgroundTouchMove, {
+  ownerDocument.addEventListener("wheel", preventBackgroundWheel, {
+    capture: true,
+    passive: false,
+  });
+  ownerDocument.addEventListener("touchmove", preventBackgroundTouchMove, {
     capture: true,
     passive: false,
   });
 
   return () => {
-    document.removeEventListener("wheel", preventBackgroundWheel, { capture: true });
-    document.removeEventListener("touchmove", preventBackgroundTouchMove, { capture: true });
+    ownerDocument.removeEventListener("wheel", preventBackgroundWheel, { capture: true });
+    ownerDocument.removeEventListener("touchmove", preventBackgroundTouchMove, { capture: true });
     documentElement.style.overscrollBehavior = previousDocumentOverscrollBehavior;
     body.style.overflow = previousBodyOverflow;
     body.style.paddingRight = previousBodyPaddingRight;
@@ -134,7 +140,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   isProviderSetupAvailable?: (entry: ProviderInstanceEntry) => boolean;
   renderProviderSetup?: (entry: ProviderInstanceEntry) => ReactNode;
   renderProviderFooter?: (entry: ProviderInstanceEntry) => ReactNode;
-  statusLabel?: string;
   onContinueInNewChat?: () => void;
   continueInNewChatDisabled?: boolean;
   onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
@@ -189,7 +194,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     lockBackgroundScroll(
       popup,
       (target) =>
-        target instanceof Element &&
+        isElementOfAnyWindow(target) &&
         (target
           .closest("[data-overlay-scroll-scope]")
           ?.getAttribute("data-overlay-scroll-scope") === scrollScope.id ||
@@ -229,18 +234,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     selectedModel && group && !selectedModel.isUnavailable
       ? { ...selectedModel, name: group.name, shortName: group.name }
       : selectedModel;
-  const triggerTitle =
-    props.statusLabel ??
-    (triggerModel
-      ? getTriggerDisplayModelName(triggerModel, activeEntry?.driverKind)
-      : unresolvedTitle);
+  const triggerTitle = triggerModel
+    ? getTriggerDisplayModelName(triggerModel, activeEntry?.driverKind)
+    : unresolvedTitle;
   const withUnavailable = (model: string, isUnavailable: boolean | undefined) =>
     isUnavailable ? gt`${{ model }} (Unavailable)` : model;
-  const triggerLabel =
-    props.statusLabel ??
-    (triggerModel
-      ? withUnavailable(getDisplayModelName(triggerModel), triggerModel.isUnavailable)
-      : triggerTitle);
+  const triggerLabel = triggerModel
+    ? withUnavailable(getDisplayModelName(triggerModel), triggerModel.isUnavailable)
+    : triggerTitle;
   const showInstanceBadge =
     activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
 
@@ -364,7 +365,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     ...ownDirectionProps(triggerText),
     // SCIENT-FORK:END
     // SCIENT-FORK:START — a model name too narrow to read leaves only the provider icon.
-    "data-model-trigger-text": props.statusLabel ? undefined : "true",
+    "data-model-trigger-text": "true",
     // SCIENT-FORK:END
   } as const;
 
@@ -450,11 +451,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 aria-label={[
                   props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
                   // SCIENT-FORK:START — a hidden model name keeps its cost in the trigger's name.
-                  props.modelNameHidden && !props.statusLabel && selectedModel?.providerCostLabel
+                  props.modelNameHidden && selectedModel?.providerCostLabel
                     ? gt`Costs ${{ cost: selectedModel.providerCostLabel }} of the provider's base token rate`
                     : null,
                   // SCIENT-FORK:END
-                  props.statusLabel ? null : props.triggerDetail,
+                  props.triggerDetail,
                 ]
                   .filter(Boolean)
                   .join(", ")}
@@ -569,7 +570,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                       {triggerText}
                     </SharedTooltipTrigger>
                   )}
-                  {!props.statusLabel && selectedModel?.providerCostLabel ? (
+                  {selectedModel?.providerCostLabel ? (
                     <Tooltip>
                       <TooltipTrigger
                         render={
@@ -591,9 +592,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                       </TooltipPopup>
                     </Tooltip>
                   ) : null}
-                  {props.statusLabel ? null : props.triggerSuffix}
-                  {!props.statusLabel &&
-                  !selectedEntries &&
+                  {props.triggerSuffix}
+                  {!selectedEntries &&
                   props.triggerLabel === undefined &&
                   selectedModel?.isUnavailable ? (
                     <Badge variant="outline" size="sm">
@@ -602,7 +602,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                   ) : null}
                   {/* SCIENT-FORK:START — an icon-only trigger keeps an unavailable model's badge. */}
                   {props.modelNameHidden &&
-                  !props.statusLabel &&
                   props.triggerLabel === undefined &&
                   selectedEntries?.some((selection) => selection.isUnavailable) ? (
                     <Badge data-model-trigger-hidden-status variant="outline" size="sm">

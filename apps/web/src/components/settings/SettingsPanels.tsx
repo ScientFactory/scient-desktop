@@ -1,6 +1,6 @@
 import { AutomaticThreadPlacementSettings } from "../../scient/sections/AutomaticThreadPlacementSettings";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m as resolveMessage } from "~/i18n/messages";
+
 import { NotificationSettings } from "./NotificationSettings";
 import { CheckIcon, LoaderCircleIcon } from "lucide-react";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
@@ -50,13 +50,18 @@ import { AboutVersionTitle as CopyableVersionTitle } from "./AboutVersionTitle";
 // SCIENT-FORK:END
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
+// SCIENT-FORK: local automatic installation.
+import { AutomaticUpdatesSetting } from "../../scient/desktopUpdate/AutomaticUpdatesSetting";
 // SCIENT-FORK: Scient keeps running in the background.
 import { BackgroundRunningSetting } from "./BackgroundRunningSetting";
 import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
+  getDesktopUpdateCardTitle,
   getDesktopUpdateDisabledReason,
+  getDesktopUpdateReleaseHistoryUrl,
   isDesktopUpdateButtonDisabled,
+  manualUpdateGuidance,
   resolveDesktopUpdateButtonAction,
 } from "../../components/desktopUpdate.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -80,6 +85,7 @@ import {
   formatAboutVersionLabel,
   shouldShowDesktopUpdateChannelSelector,
 } from "./SettingsPanels.logic";
+import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
@@ -146,6 +152,7 @@ import { useSearchableSetting } from "./settingsSearch";
 import { LanguageSelect } from "./LanguageSelect";
 // SCIENT-FORK: fork context size preference.
 import { ForkContextSettings } from "../../scient/fork/ForkContextSettings";
+import { ScientProjectImportAction } from "../../scient/onboarding/ScientProjectImportAction";
 import { ScientGettingStartedSettingsRow } from "../../scient/onboarding/ScientGettingStartedSettingsRow";
 // SCIENT-FORK: Scient's settings rows that Restore defaults covers.
 import {
@@ -264,7 +271,7 @@ function AboutVersionSection() {
       return;
     }
 
-    if (action === "install") {
+    if (action === "install" && updateState) {
       if (isUpdateActionPending) return;
       setIsUpdateActionPending(true);
       // SCIENT-FORK: Restart is the user's explicit action; no second confirmation. It installs
@@ -300,7 +307,7 @@ function AboutVersionSection() {
             title: gt`Could not check for updates`,
             description:
               error instanceof Error
-                ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+                ? (thrownErrorMessage(error, messages) ?? error.message)
                 : gt`Update check failed.`,
           }),
         );
@@ -320,7 +327,12 @@ function AboutVersionSection() {
       ? !canCheckForUpdate(updateState)
       : isDesktopUpdateButtonDisabled(updateState);
 
-  const actionLabel: Record<string, string> = { download: gt`Download`, install: gt`Install` };
+  // SCIENT-FORK:START — describe the immediate restart.
+  const actionLabel: Record<string, string> = {
+    download: gt`Download`,
+    install: gt`Restart to update`,
+  };
+  // SCIENT-FORK:END
   const statusLabel: Record<string, string> = {
     checking: gt`Checking…`,
     downloading: gt`Downloading…`,
@@ -330,14 +342,48 @@ function AboutVersionSection() {
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
   // SCIENT-FORK:START — About names the version on offer before Download or Install.
   const offeredVersion = updateState?.downloadedVersion ?? updateState?.availableVersion ?? null;
-  const description = isPreparingUpdate
-    ? (updateState.message ?? gt`Preparing update…`)
-    : action === "download" || action === "install"
-      ? offeredVersion
-        ? gt`Version ${{ version: offeredVersion }} is available.`
-        : gt`Update available.`
-      : // SCIENT-FORK:END
-        (disabledReason ?? gt`Current version of the application.`);
+  // SCIENT-FORK:END
+  const description = isPreparingUpdate ? ( // SCIENT-FORK: preparing shows its progress.
+    (updateState.message ?? gt`Preparing update…`)
+  ) : updateState?.status === "manual" && updateState.availableVersion && !updatesDenial ? (
+    <>
+      {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
+      {messages(manualUpdateGuidance)}{" "}
+      <Button
+        size="xs"
+        variant="link"
+        onClick={() =>
+          void ensureLocalApi().shell.openExternal(
+            // SCIENT-FORK: Scient's builds are on its own release pages.
+            getDesktopUpdateReleaseHistoryUrl(updateState.channel),
+          )
+        }
+      >
+        <T>Open downloads</T>
+      </Button>
+    </>
+  ) : updateState?.enabled === false && disabledReason === null ? (
+    messages(manualUpdateGuidance)
+  ) : action === "install" && updateState?.status === "downloaded" ? ( // SCIENT-FORK:START — distinguish a ready download from an offer.
+    <>
+      {getDesktopUpdateCardTitle(updateState, messages)}
+      {offeredVersion && (
+        <>
+          {" "}
+          · <bdi>{offeredVersion}</bdi>
+        </>
+      )}
+    </>
+  ) : action === "download" || action === "install" ? (
+    offeredVersion ? (
+      gt`Version ${{ version: offeredVersion }} is available.`
+    ) : (
+      gt`Update available.`
+    )
+  ) : (
+    // SCIENT-FORK:END
+    (disabledReason ?? gt`Current version of the application.`)
+  );
 
   return (
     <>
@@ -345,7 +391,14 @@ function AboutVersionSection() {
         id={setting("app-version").id}
         title={<AboutVersionTitle />}
         // The desktop process's update messages are English.
-        description={<span {...ownDirectionProps(description)}>{description}</span>}
+        description={
+          <span
+            // SCIENT-FORK: the manual-update notice is markup, not one direction-sniffable string.
+            {...ownDirectionProps(typeof description === "string" ? description : undefined)}
+          >
+            {description}
+          </span>
+        }
         managed={updatesDenial}
         control={
           <Tooltip>
@@ -577,6 +630,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility
       ? [gt`Tool calls in chat`]
       : []),
+    ...(settings.openThreadsAtLastUserMessage !==
+    DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage
+      ? [gt`Open threads at your last message`]
+      : []),
     ...(settings.screenReaderAnnouncements !== DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements
       ? [gt`Screen reader announcements`]
       : []),
@@ -710,6 +767,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
+      openThreadsAtLastUserMessage: DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage,
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
@@ -744,6 +802,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
       sidebarRowLayout: DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,
+      sidebarRowLayoutSetAt: localSidebarRowLayoutSetAt(),
       ...RESET_THREAD_DETAILS_ITEMS,
       fontFamilySans: DEFAULT_UNIFIED_SETTINGS.fontFamilySans,
       fontFamilyComposer: DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer,
@@ -844,6 +903,11 @@ export function GeneralSettingsPanel() {
   return (
     <SettingsPageContainer>
       <ScientGettingStartedSettingsRow />
+      <SettingsRow
+        title={gt`Import projects and conversations`}
+        description={gt`Projects and chats from Codex, Claude Code or Pi`}
+        control={<ScientProjectImportAction settings />}
+      />
       <SettingsSection id="notifications" title={gt`Notifications`}>
         <NotificationSettings />
         <SettingsRow
@@ -1475,6 +1539,36 @@ export function ChatSettingsPanel() {
         />
       </SettingsSection>
 
+      <SettingsSection id="opening-threads" title={gt`Opening threads`}>
+        <SettingsRow
+          {...setting("open-threads-at-last-user-message")}
+          description={gt`Show your last message at the top with the reply below it, instead of jumping to the end.`}
+          resetAction={
+            settings.openThreadsAtLastUserMessage !==
+            DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset open threads at your last message to default`}
+                onClick={() =>
+                  updateSettings({
+                    openThreadsAtLastUserMessage:
+                      DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.openThreadsAtLastUserMessage}
+              onCheckedChange={(checked) =>
+                updateSettings({ openThreadsAtLastUserMessage: Boolean(checked) })
+              }
+              aria-label={gt`Open threads at your last message`}
+            />
+          }
+        />
+      </SettingsSection>
+
       <SettingsSection id="activity" title={gt`Activity`}>
         <ToolCallVisibilityRow />
       </SettingsSection>
@@ -1853,7 +1947,7 @@ function PromptSuggestionsRow() {
       serverScoped
       {...setting("prompt-suggestions")}
       settingKeys={["promptSuggestionsEnabled"]}
-      description={gt`Show a predicted next message in the empty composer after a Claude, Codex or Scient Agent turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.`}
+      description={gt`Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.`}
       resetAction={
         mixed ||
         settings.promptSuggestionsEnabled !== DEFAULT_UNIFIED_SETTINGS.promptSuggestionsEnabled ? (
@@ -2584,6 +2678,9 @@ export function AboutSettingsPanel() {
             />
           </>
         )}
+        {/* SCIENT-FORK:START — local automatic installation. */}
+        {isElectron && <AutomaticUpdatesSetting />}
+        {/* SCIENT-FORK:END */}
         <MobileAppSettingsRow />
         {/* SCIENT-FORK:START — opens the version list of the What's new window. */}
         <SettingsRow

@@ -14,19 +14,18 @@ import {
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as ServerConfig from "../../config.ts";
-import * as ScientTestProviderHost from "../testkit/ScientTestProviderHost.ts";
+import * as ScientTestProviderHost from "../../../testkit/ScientTestProviderHost.ts";
 import { makeDroidAcpRuntime } from "../../provider/acp/DroidAcpSupport.ts";
 import { scriptedDroid } from "../../provider/testUtils/scriptedDroid.ts";
 import { layer as idAllocatorLayer } from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { awaitThreadProjection } from "../../../testkit/awaitThreadProjection.testkit.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import { layerFromAdapters as makeLayer } from "../ProviderAdapterRegistry.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { makeDroidAdapterV2 } from "./DroidAdapterV2.ts";
 const decodeSettings = Schema.decodeEffect(DroidSettings);
@@ -80,21 +79,7 @@ it.layer(layer, { excludeTestServices: true })("Droid native persisted interacti
           yield* Effect.gen(function* () {
             const orchestrator = yield* OrchestratorV2;
             const waitFor = (predicate: (projection: OrchestrationV2ThreadProjection) => boolean) =>
-              Effect.gen(function* () {
-                const sequence = yield* orchestrator.getThreadEventSequence(threadId);
-                const pull = yield* Stream.toPull(
-                  orchestrator.streamStoredEventsFrom({ threadId, afterSequence: sequence }),
-                );
-                const found = yield* Stream.concat(
-                  Stream.fromEffect(orchestrator.getThreadProjection(threadId)),
-                  Stream.fromPull(Effect.succeed(pull)).pipe(
-                    Stream.mapEffect(() => orchestrator.getThreadProjection(threadId)),
-                  ),
-                ).pipe(Stream.filter(predicate), Stream.runHead);
-                if (Option.isNone(found))
-                  return yield* Effect.die("Native interaction stream ended before receipt");
-                return found.value;
-              }).pipe(Effect.timeout("10 seconds"));
+              awaitThreadProjection(threadId, predicate).pipe(Effect.timeout("10 seconds"));
             yield* orchestrator.dispatch({
               type: "thread.create",
               commandId: CommandId.make("native-form-create"),

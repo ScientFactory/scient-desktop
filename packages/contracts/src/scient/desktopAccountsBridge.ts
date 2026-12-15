@@ -285,6 +285,18 @@ export interface DesktopQualifyCase {
   readonly detail?: string;
 }
 
+export interface DesktopChromeProfile {
+  /** Current browser session. Only this handle may open the profile's consent page. */
+  readonly id: string;
+  readonly name: string | null;
+  /** Shared profiles on newer hosts also identify their permission row across sessions. */
+  readonly profileId?: string;
+}
+
+export type DesktopChromeSetup =
+  | { readonly status: "ready"; readonly folder: string }
+  | { readonly status: "missing" | "outdated" | "invalid" | "failed" };
+
 export interface DesktopAccountsBridge {
   /** Set only when fill enforces expectedOrigin in the native guest before applying values. */
   readonly originBoundFill?: true;
@@ -307,6 +319,12 @@ export interface DesktopAccountsBridge {
     readonly refused?: string;
     readonly skipped: number;
   } | null>;
+  /** Local Chrome extensions only. No browser titles, URLs or credentials cross this bridge. */
+  readonly chromeProfiles?: () => Promise<ReadonlyArray<DesktopChromeProfile>>;
+  readonly existingChromeExtension?: () => Promise<string | null>;
+  readonly prepareChromeExtension?: () => Promise<DesktopChromeSetup>;
+  readonly revealChromeExtension?: () => Promise<boolean>;
+  readonly openChromeSettings?: (id: string) => Promise<boolean>;
   readonly sourceProfiles: () => Promise<ReadonlyArray<DesktopSourceProfileDetails>>;
   /** The site's icon as an image data URI, from the site itself and cached on disk; null if none. */
   readonly siteIcon?: (site: string) => Promise<string | null>;

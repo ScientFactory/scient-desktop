@@ -18,7 +18,7 @@ import { CellSelection, cellAround, findTable } from "prosemirror-tables";
 import { EditorView, type DirectEditorProps } from "prosemirror-view";
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import type { ScientRichFenceContextMenuHandler } from "~/scient/presentation/RichFenceSourceActions";
 
@@ -57,6 +57,7 @@ import {
 } from "./commands";
 import { scientMarkdownParser, scientMarkdownSchema } from "./schema";
 import { selectionMarkValue } from "./selectionMarkValue";
+import { popupTarget, setPopupTarget } from "./popupTarget";
 import { drawnPointsAt } from "../../writing/fontChoices";
 import {
   addImageUploadPlaceholder,
@@ -138,6 +139,11 @@ export interface ScientMarkdownUploadedImage {
 }
 
 export interface ScientMarkdownEditorViewOptions {
+  /**
+   * Returns the owner's current resolver for the editor's own labels. Read at the point of use,
+   * so labels drawn after a language switch use the new language without recreating the editor.
+   */
+  readonly messages: () => MessageResolver;
   readonly source: string;
   readonly revision: string;
   readonly authoritativeSource?: string;
@@ -336,7 +342,22 @@ function placeholderAttributes(placeholder: string): Readonly<Record<string, str
   return { "aria-placeholder": placeholder, style: `--scient-markdown-placeholder: ${cssString}` };
 }
 
+/** Viewport box of the range's ends and the lines between them. */
+function rangeRect(view: EditorView, from: number, to: number): DOMRect {
+  const start = view.coordsAtPos(from);
+  const end = view.coordsAtPos(to);
+  const left = Math.min(start.left, end.left);
+  const top = Math.min(start.top, end.top);
+  return new DOMRect(
+    left,
+    top,
+    Math.max(start.right, end.right) - left,
+    Math.max(start.bottom, end.bottom) - top,
+  );
+}
+
 function accessibilityAttributes(
+  m: MessageResolver,
   mode: MarkdownDocumentMode,
   ariaLabel: string,
   empty: boolean,
@@ -361,7 +382,10 @@ function accessibilityAttributes(
  * view props in place and never recreate, parse, or transact the document.
  */
 export class ScientMarkdownEditorView {
-  readonly mathInput = markdownMathController(() => this.editorView);
+  readonly mathInput = markdownMathController(
+    () => this.editorView,
+    () => this.selectPopupTarget(),
+  );
   private keyboardStatus: HTMLSpanElement | null = null;
   private readonly keyboardSequence = new ShortcutSequence("markdown", (hint) => {
     if (this.keyboardStatus) this.keyboardStatus.textContent = hint;
@@ -403,6 +427,8 @@ export class ScientMarkdownEditorView {
   private pendingLinkOpen: ReturnType<typeof globalThis.setTimeout> | null = null;
   private linkPointerOrigin: { readonly x: number; readonly y: number } | null = null;
   private linkPointerDragged = false;
+  /** A caret popup follows its text; see `followPopupTarget`. */
+  private popupTargetFollowed = false;
   private slashActiveIndex = 0;
   private citationCandidates: ReadonlyArray<LibraryCitationCandidate> = [];
   private citationActiveIndex = 0;
@@ -452,6 +478,79 @@ export class ScientMarkdownEditorView {
       top: Math.min(fromCoords.top, toCoords.top),
       bottom: Math.max(fromCoords.bottom, toCoords.bottom),
     };
+  }
+
+  /**
+   * Viewport box of the caret, or of the selection's ends and the lines between them, for popups
+   * the keyboard opens at the text. Null before the editor is mounted.
+   */
+  caretRect(): DOMRect | null {
+    const view = this.editorView;
+    if (!view) return null;
+    const { from, to } = view.state.selection;
+    return rangeRect(view, from, to);
+  }
+
+  /**
+   * Starts or stops following the selection through edits to the document, for a popup opened at
+   * it. While it is followed, `popupTargetRect` measures where it has moved.
+   */
+  followPopupTarget(follow: boolean, link = false): void {
+    const view = this.editorView;
+    if (!view) return;
+    this.popupTargetFollowed = follow;
+    const { from, to, empty } = view.state.selection;
+    // Cmd+K at a caret in or beside a link edits that link: its whole run, as it is now.
+    const target = (link && empty && selectedMarkdownLink(view.state)) || { from, to };
+    view.dispatch(
+      setPopupTarget(view.state.tr, follow ? { from: target.from, to: target.to } : null)
+        .setMeta(scientMarkdownTransactionOriginKey, "system")
+        .setMeta("addToHistory", false),
+    );
+  }
+
+  /**
+   * Whether the followed text is lost: an edit changed it, or the document was replaced. Its
+   * popup stays open but must not act.
+   */
+  popupTargetLost(): boolean {
+    const target = this.editorView ? popupTarget(this.editorView.state) : null;
+    return this.popupTargetFollowed && (target === null || target === "deleted");
+  }
+
+  /** Where the followed text is now; "lost" once an edit changed it; null when none is followed. */
+  private followedPopupRange(): { readonly from: number; readonly to: number } | "lost" | null {
+    if (this.popupTargetLost()) return "lost";
+    const target = this.editorView ? popupTarget(this.editorView.state) : null;
+    return target === "deleted" ? "lost" : target;
+  }
+
+  /**
+   * Selects the followed text again, so a popup's action applies to it whatever moved the
+   * selection since it opened (an undo, an outside update). "lost" once an edit changed that
+   * text, and the action must not run; null when no text is followed.
+   */
+  selectPopupTarget(): "selected" | "lost" | null {
+    const view = this.editorView;
+    const target = this.followedPopupRange();
+    if (!view || target === null) return null;
+    if (target === "lost") return "lost";
+    const { doc, selection } = view.state;
+    if (selection.from === target.from && selection.to === target.to) return "selected";
+    view.dispatch(
+      view.state.tr
+        .setSelection(TextSelection.between(doc.resolve(target.from), doc.resolve(target.to)))
+        .setMeta(scientMarkdownTransactionOriginKey, "system"),
+    );
+    return "selected";
+  }
+
+  /** Viewport box of the followed text, or null once edits removed it or replaced the document. */
+  popupTargetRect(): DOMRect | null {
+    const view = this.editorView;
+    const target = view ? popupTarget(view.state) : null;
+    if (!view || target === null || target === "deleted") return null;
+    return rangeRect(view, target.from, target.to);
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -832,14 +931,15 @@ export class ScientMarkdownEditorView {
   }
 
   setLink(href: string, title: string | null = null): boolean {
+    const followed = this.followedPopupRange();
+    if (followed === "lost") return false;
     const view = this.editorView;
     const link = scientMarkdownSchema.marks.link;
     if (!view || !link || !modeIsEditable(this.mode) || href.trim().length === 0) return false;
     const destination = scientMarkdownParser.tokenizer.normalizeLink(href.trim());
     if (!scientMarkdownParser.tokenizer.validateLink(destination)) return false;
-    const current = selectedMarkdownLink(view.state);
-    const range = view.state.selection.empty && current ? current : view.state.selection;
     const mark = link.create({ href: destination, title });
+    const range = this.linkActionRange(followed);
     view.dispatch(
       range.from === range.to
         ? view.state.tr.addStoredMark(mark)
@@ -849,16 +949,29 @@ export class ScientMarkdownEditorView {
     return true;
   }
 
+  /**
+   * The range Apply and Remove act on: a followed target exactly as Cmd+K opened on it, never a
+   * link that arrived since, leaving the selection alone unless the target is a caret.
+   */
+  private linkActionRange(followed: { readonly from: number; readonly to: number } | null) {
+    const view = this.editorView!;
+    if (followed && followed.from === followed.to) this.selectPopupTarget();
+    if (followed) return followed;
+    const current = selectedMarkdownLink(view.state);
+    return view.state.selection.empty && current ? current : view.state.selection;
+  }
+
   currentLink(): ReturnType<typeof selectedMarkdownLink> {
     return this.editorView ? selectedMarkdownLink(this.editorView.state) : null;
   }
 
   removeLink(): boolean {
+    const followed = this.followedPopupRange();
+    if (followed === "lost") return false;
     const view = this.editorView;
     const link = scientMarkdownSchema.marks.link;
     if (!view || !link || !modeIsEditable(this.mode)) return false;
-    const current = selectedMarkdownLink(view.state);
-    const range = view.state.selection.empty && current ? current : view.state.selection;
+    const range = this.linkActionRange(followed);
     const transaction = view.state.tr.removeMark(range.from, range.to, link).removeStoredMark(link);
     if (!transaction.docChanged && !transaction.storedMarksSet) return false;
     view.dispatch(transaction);
@@ -1210,6 +1323,7 @@ export class ScientMarkdownEditorView {
     return {
       state: this.session.state,
       attributes: accessibilityAttributes(
+        this.options.messages(),
         this.mode,
         this.ariaLabel ?? this.options.ariaLabel,
         documentIsEmpty(this.session.state.doc),
@@ -1224,6 +1338,7 @@ export class ScientMarkdownEditorView {
         this.applyTransaction(transaction, origin);
       },
       nodeViews: buildScientMarkdownNodeViews({
+        messages: this.options.messages,
         imageOptions: {
           ...this.options.imageOptions,
           ...(this.options.uploadImage ? { uploadImage: this.options.uploadImage } : {}),
@@ -1909,6 +2024,7 @@ export class ScientMarkdownEditorView {
     if (!view) return;
     view.setProps({
       attributes: accessibilityAttributes(
+        this.options.messages(),
         this.mode,
         this.ariaLabel ?? this.options.ariaLabel,
         documentIsEmpty(view.state.doc),
@@ -1979,7 +2095,11 @@ export class ScientMarkdownEditorView {
     const slashItems =
       slashQuery === null
         ? []
-        : filterScientMarkdownSlashCommands(slashQuery, this.canInsertResults);
+        : filterScientMarkdownSlashCommands(
+            slashQuery,
+            this.canInsertResults,
+            this.options.messages(),
+          );
     const citationItems = this.citationMenu()?.items ?? [];
     return {
       activeMarks,
@@ -2151,7 +2271,11 @@ export class ScientMarkdownEditorView {
   private handleSlashKeyDown(event: KeyboardEvent): boolean {
     const query = this.slashQuery();
     if (query === null) return false;
-    const items = filterScientMarkdownSlashCommands(query, this.canInsertResults);
+    const items = filterScientMarkdownSlashCommands(
+      query,
+      this.canInsertResults,
+      this.options.messages(),
+    );
     if (items.length === 0) return false;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();

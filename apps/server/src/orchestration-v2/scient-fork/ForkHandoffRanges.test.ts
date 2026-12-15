@@ -27,9 +27,10 @@ import { runMigrations } from "../../persistence/Migrations.ts";
 import { layerMemory } from "../../persistence/Sqlite.ts";
 import * as ContextHandoffService from "../ContextHandoffService.ts";
 import { deliverContextHandoffs } from "../ContextHandoffDelivery.ts";
+import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
-import * as ProjectionReplay from "../testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import { selectContextHistory } from "./ContextHistorySource.ts";
 import {
   convertForkHandoffHistory,
@@ -252,6 +253,12 @@ const prepare = Effect.fn("ForkHandoffRanges.prepare")(function* (threadId: Thre
 const captureAsBefore = (sql: SqlClient.SqlClient, handoff: OrchestrationV2ContextHandoff) =>
   Effect.gen(function* () {
     const source = handoff.historySource!;
+    // Recreate the original physical layout for this reference implementation, including
+    // the old-table update trigger used to simulate a rewrite during conversion.
+    yield* sql`INSERT INTO scient_fork_history
+      SELECT s.thread_id,m.position,m.source_thread_id,m.source_item_id,m.item_type,m.message_id,
+        m.turn_start,m.user_turn FROM scient_fork_spans s JOIN scient_fork_members m ON m.block=s.block`;
+    yield* sql`DELETE FROM scient_fork_spans`;
     yield* sql`DELETE FROM scient_handoff_history WHERE source_id = ${source.id}`;
     yield* sql`DELETE FROM scient_handoff_history_ranges WHERE source_id = ${source.id}`;
     yield* sql`
@@ -375,6 +382,80 @@ const sameAcrossModes = <A, E>(run: (mode: Mode) => Effect.Effect<A, E, never>) 
     assert.deepStrictEqual(results.get("converted"), results.get("rows"));
     return results;
   });
+
+it.effect("freezes a fork and a handoff captured after preparing a progress update", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const item = {
+      ...base(sourceId, "tool", 0),
+      type: "command_execution" as const,
+      input: "inspect",
+      output: "original",
+      exitCode: 0,
+    };
+    for (const id of [sourceId, forkId]) {
+      yield* commit({
+        id: EventId.make("create:" + id),
+        type: "thread.created",
+        threadId: id,
+        occurredAt: now,
+        payload: thread(id, id === forkId ? sourceId : null),
+      });
+    }
+    yield* commit(itemEvent(sourceId, item, "before"));
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const context = yield* Effect.context<Layer.Success<typeof TestLayer>>();
+    const update = itemEvent(sourceId, { ...item, output: "replacement" }, "after");
+    // Capture both views after projection preparation and before the coordinated batch.
+    const capture = Effect.gen(function* () {
+      yield* writeForkHistory(sql, forkId, [forkHistoryEntry(sourceId, item.id, item)]).pipe(
+        sql.withTransaction,
+      );
+      yield* prepare(sourceId, "direct");
+      yield* prepare(forkId, "inherited");
+    }).pipe(Effect.provide(context), Effect.orDie);
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sink.write({ events: [update] });
+    }).pipe(
+      Effect.provide(EventSink.layer),
+      Effect.provideService(ProjectionStore.ProjectionStoreV2, {
+        ...store,
+        prepareProgress: (...args) =>
+          store.prepareProgress!(...args).pipe(Effect.tap(() => capture)),
+      }),
+    );
+    for (const id of [sourceId, forkId]) {
+      const { contextHandoffs } = yield* store.getThreadRecords(id, ["contextHandoffs"]);
+      const resolved = yield* store.resolveContextHistory({
+        handoffs: contextHandoffs,
+        coverage: "Earlier conversation",
+        budget: 4_000,
+        alreadyDeliveredItemIds: new Set(),
+      });
+      assert.deepEqual(
+        resolved.messages.map((message) => message.text),
+        ["Command: inspect\nExit code: 0\noriginal"],
+      );
+    }
+    const frozen = yield* sql<{
+      output: string;
+    }>`SELECT json_extract(item_json, '$.output') AS output
+      FROM scient_fork_frozen_items WHERE thread_id = ${forkId}`;
+    assert.deepEqual(
+      frozen.map((row) => row.output),
+      ["original"],
+    );
+    const live = yield* sql<{
+      output: string;
+    }>`SELECT json_extract(payload_json, '$.output') AS output
+      FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${item.id}`;
+    assert.deepEqual(
+      live.map((row) => row.output),
+      ["replacement"],
+    );
+  }).pipe(Effect.provide(TestLayer)),
+);
 
 it.effect("splits only inherited, unfrozen, consecutive fork positions into ranges", () =>
   Effect.sync(() => {
@@ -594,7 +675,7 @@ it.effect("upgrades a database with per-item fork handoff rows and converts them
     const sql = yield* SqlClient.SqlClient;
     yield* runMigrations();
     yield* runScientMigrations(sql);
-    yield* sql`DELETE FROM scient_schema_migrations WHERE migration_id = 31`;
+    yield* sql`DELETE FROM scient_schema_migrations WHERE migration_id >= 31`;
     yield* sql`DROP TABLE scient_handoff_history_ranges`;
     yield* sql`INSERT INTO scient_fork_history
       (thread_id, position, source_thread_id, source_item_id, item_type, message_id, turn_start, user_turn)
@@ -609,7 +690,10 @@ it.effect("upgrades a database with per-item fork handoff rows and converts them
       SELECT * FROM (${handoffHistoryRowsSql(sql, sql`${"old"}`)}) ORDER BY position`;
     const before = yield* sql<HandoffHistoryRow>`
       SELECT * FROM scient_handoff_history ORDER BY position`;
-    assert.deepStrictEqual(yield* runScientMigrations(sql), [[31, "fork-handoff-history-ranges"]]);
+    assert.deepStrictEqual(yield* runScientMigrations(sql), [
+      [31, "fork-handoff-history-ranges"],
+      [32, "compact-history"],
+    ]);
     assert.deepStrictEqual(yield* rows, before);
     assert.deepStrictEqual(yield* convertForkHandoffHistory(sql, Effect.void), {
       ranges: 1,

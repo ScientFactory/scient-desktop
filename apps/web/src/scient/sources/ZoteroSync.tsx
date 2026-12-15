@@ -42,8 +42,6 @@ type RefreshState =
       readonly result: ScientSourceZoteroRefreshResult;
     };
 
-const errorText = (cause: unknown) => scientSourcesErrorMessage(cause, import.meta.env.DEV);
-
 /** Refresh from Zotero and Send to Zotero for one project's Library. */
 export function useZoteroSync(input: {
   readonly environmentId: EnvironmentId;
@@ -53,6 +51,8 @@ export function useZoteroSync(input: {
   readonly onChanged: () => Promise<void> | void;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const errorText = (cause: unknown) => scientSourcesErrorMessage(cause, import.meta.env.DEV, m);
   const [refresh, setRefresh] = useState<RefreshState | null>(null);
   const [resolving, setResolving] = useState<string | null>(null);
   const [writableGroups, setWritableGroups] = useState<ReadonlyArray<ZoteroGroup>>([]);

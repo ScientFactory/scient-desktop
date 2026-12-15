@@ -26,8 +26,9 @@ extensions.
 - **Installed** lists what this environment already has, grouped by who manages
   it.
 
-Select a service, plugin or app to open its page. Its back link returns to the list you opened it
-from.
+Select a service, plugin or app to open its page. Use the back link to return to
+the same place in the list, with your search, filters and expanded results intact.
+In **Installed**, choose **Show all** to see more than the first 24 items in **Yours**.
 
 To give your agents access to your messages, see [Link WhatsApp as a device](./whatsapp.md).
 
@@ -42,6 +43,10 @@ agents over the internet.
    choose **Add**.
 3. If the service asks you to sign in, Scient opens its sign-in page in your
    browser. Complete it there, then return to Scient.
+
+When the setup form shows **Available in**, choose a project to limit access from
+the start. The default is **All projects**. For a server you manage directly in
+**Settings → Tools**, use **Add → Configure MCP server…**.
 
 To add a service that is not listed, choose **Add** at the top of **Extensions**, then
 **Add from a file, folder or link** if a menu opens. Paste the server's URL, choose
@@ -162,6 +167,10 @@ its key. **Sign in** or **Reconnect** appears when signing in is possible; use
 or key, even in a chat or scheduled task you aren't watching, is listed once in **Needs you** in
 Accounts & secrets, with **Sign in** or **Manage**, until it works again.
 
+In a chat, choose **Retry** beside a service to see the result there.
+**Reachable** means the service answered. The current session may still need
+to restart before it can use the service. **Manage** opens that service's settings.
+
 - **Use with agents** turns the service on or off for every agent.
 - **Agents** chooses **All agents** or **Selected agents**. With selected
   agents, turn each agent on or off in the list below. An agent you add later
@@ -198,6 +207,24 @@ with Claude.
 
 On **Installed**, the **Works with** filter shows only what a chosen agent can
 use.
+
+## Choose when an agent can use a skill
+
+A skill gives the agent instructions for a task. A connector gives it tools
+to work with a service. For example, a skill can tell an agent how to review
+your notes. If the notes are in Google Drive, the agent also needs access to
+the files. You can attach them or [connect the service](#add-a-connected-service).
+
+Open **Settings → Extensions** and select **Skills**. Use **Discover** to
+find a built-in skill and turn it on. Under **Installed**, look for active
+built-in skills under **Scient skills**, your own under **Your skills**, and
+provider-managed ones under **Agent skills**. For instructions that belong
+to one project, see [Project skills](project-settings.md#manage-project-skills).
+
+For a Scient skill, choose **Agent access** to let an agent use it when it
+fits your request. Choose **$name only** to decide each time. Type `$` in
+your message and select the skill by name. Switch a skill off to deactivate
+it. To turn a built-in skill back on, find it in **Discover**.
 
 ## Your skills
 
@@ -243,7 +270,7 @@ its settings.
 To install a plugin bundle, choose **Add your own** and pick the bundle's folder
 on the computer running the environment, or paste its path. A bundle
 contains only skills and connected-service definitions; nothing in it runs as a
-program. Its skills appear in **Settings → Skills**, turned off until you turn
+program. Its skills appear in **Extensions → Discover → Skills**, turned off until you turn
 them on, and its services appear under **Connected services**, waiting for you
 to sign in. A bundle's page has an On/Off switch and **Uninstall**.
 
@@ -252,10 +279,15 @@ servers that each agent manages in its own configuration. Scient lists them so
 you can see everything in one place, but the agent remains in charge. Project-scoped
 items include all known projects in the selected environment, even projects you have
 not opened recently. The list reports when inventory is still being checked or could
-not be fully read.
+not be fully read. If an agent shows **Unavailable** on a service page, choose
+**Check again** to refresh its status.
 **Uninstall** and **Sign in** appear only where that agent allows Scient to do
-them. A section shows six items at first; use **Show all** in its header to see
-the rest.
+them. When a plugin needs you to sign in, look for **Sign in** beside its server
+on the plugin page or in **Installed**.
+If the agent leaves out which plugin owns a server, use the server row in **Installed**.
+
+If a service and its Codex plugin share a row, open the service and choose
+**Manage plugin** under Codex to see its skills and settings.
 
 ## Plugins for Claude and Scient Agent
 
@@ -291,8 +323,8 @@ disabled-source settings still apply.
 ## Codex apps and Claude connectors
 
 **From the Codex store** needs a Codex instance signed in with ChatGPT.
-Discover shows featured and installed apps; search finds others, and the
-heading opens the full searchable store. Apps that duplicate Scient's curated
+Discover highlights apps you can add. Search also finds installed Codex plugins
+and marks them **Added**. Select the store heading to browse the full store. Apps that duplicate Scient's curated
 services appear through the wider Scient version in Discover.
 
 On an app's page, choose **Install in Codex**, then **Connect <app>** when
@@ -386,6 +418,33 @@ with the reason, such as **Needs sign-in**, **Off for this project**, or **Not
 supported by this agent**. **Manage connected services** opens the Installed
 page.
 
+## Use a different account for a project
+
+Open a connected service in **Installed**. Next to its sign-in status, open **…**
+and choose **Add another account**. Give it a name such as Work. Check which
+account you sign in to on the service’s website. The name only helps you tell
+the connections apart in Scient.
+
+Choose a project under **Available in** to have that project use the new account
+alone. With **All projects**, both accounts can be available together.
+On the service page, **Account** switches the connection you’re viewing.
+**Account by project** lets you choose which one a project uses. If that account
+is off, signed out, removed or disabled for this project, the project has no
+access to this service until you restore access or choose another account.
+Choose **All available accounts** to use each connection’s project settings again.
+
+## Other ways to connect
+
+- On Telegram’s page, use the Claude Code plugin to chat with Claude. Under
+  **More options**, the GhostPaw bot lets agents work with Telegram messages.
+  Open **Set up a bot** for instructions.
+- On Figma’s page, **More options** links to the Claude Code plugin when an
+  agent can use it. The Figma connection through your Claude account stays separate.
+- Open an installed Antigravity skill and choose **… → Add to my skills…** to
+  review a personal copy. You can also import personal skills from Antigravity,
+  pick an MCP server in **Settings → Tools**, or choose a plugin folder under
+  **Add** to review its local servers. Sign in again if a server asks.
+
 ## Remote environments
 
 When **Tools on** names a remote environment, services are added to and used
@@ -398,8 +457,6 @@ computer, and the sign-in page returns to that environment when you finish.
   package (for example a Docker image), need command-line arguments, or need
   extra configuration are listed with the reason and cannot be added yet.
 - Double-clicking a `.mcpb` file does not open Scient yet; use **Add your own**.
-- Each service can be connected once per environment. To use a different
-  account, use **Reconnect** instead of adding it again.
 - Scient plugin bundles cannot contain code, local servers, or interface
   panels; add local servers with **Add your own** instead.
 - Signing in with Scient for GitHub does not let `git clone` reach private

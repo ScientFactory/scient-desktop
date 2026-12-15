@@ -7,6 +7,7 @@ import {
 import { waitForMeasuredRow } from "../../../test/listMeasurement";
 import { advanceTestClock } from "../../../test/testClock";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { randomUUID } from "~/lib/utils";
 import "../../index.css";
 import {
   EnvironmentId,
@@ -86,6 +87,7 @@ function message(
   index: number,
   role: "user" | "assistant",
   options: {
+    id?: MessageId;
     text?: string;
     runId?: string;
     inputIntent?: OrchestrationV2UserMessageInputIntent;
@@ -97,7 +99,7 @@ function message(
     id: `entry-${index}`,
     createdAt: date,
     message: {
-      id: MessageId.make(`message-${index}`),
+      id: options.id ?? MessageId.make(`message-${index}`),
       role,
       text: options.text ?? `Message ${index}\n\n${"Readable paragraph. ".repeat(28)}`,
       runId: RunId.make(options.runId ?? `run-${index}`),
@@ -755,14 +757,17 @@ it("yields to the reader scrolling down mid-follow, then carries on from where t
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
   await _setupFixture0(_fixture);
 
-  const key = "follow:yield";
+  const key = `follow:yield:${randomUUID()}`;
   const { history, runs } = await answeredThread(_fixture, key);
   const prompt = message(10, "user", { text: "Short follow-up", runId: "run-10" });
   const runningRuns = [...runs, run("run-10", "message-10", "running")];
   await _fixtureAct(() => _fixture.chat.sendAtEnd("message-10"));
   await render(_fixture, key, [...history, prompt], runningRuns);
   await playUntil(_fixture, () => toEnd(_fixture) <= 1);
+  // A remounted message resumes its saved reveal. Each run needs a new answer.
+  const answerId = MessageId.make(`${key}:answer`);
   const answer = message(13, "assistant", {
+    id: answerId,
     runId: "run-10",
     streaming: true,
     text: Array.from({ length: 6 }, () => "A paragraph that wraps. ".repeat(12)).join("\n\n"),
@@ -797,11 +802,13 @@ it("yields to the reader scrolling down mid-follow, then carries on from where t
   // Once they stop, the follow carries on to where it rests: this answer is
   // taller than the reading area, so its start at the top margin.
   const answerTop = () =>
-    _fixture.host!.querySelector('[data-message-id="message-13"]')!.getBoundingClientRect().top -
+    _fixture.host!.querySelector(`[data-message-id="${answerId}"]`)!.getBoundingClientRect().top -
     node.getBoundingClientRect().top;
   expect(answerTop()).toBeGreaterThan(CHAT_TIMELINE_ANCHOR_OFFSET + 1);
   await playUntil(_fixture, () => answerTop() <= CHAT_TIMELINE_ANCHOR_OFFSET + 1);
   await play(_fixture, 192);
+  // The reveal changes the row on fake frames. The scroll range follows its native measurement.
+  await waitForMeasuredRow(_fixture.listRef.current!, answer.id, context.signal);
   expect(answerTop()).toBeGreaterThanOrEqual(CHAT_TIMELINE_ANCHOR_OFFSET - 1);
   expect(toEnd(_fixture)).toBeGreaterThan(1);
 });

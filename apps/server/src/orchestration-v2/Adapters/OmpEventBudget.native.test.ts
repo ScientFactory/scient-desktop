@@ -20,7 +20,7 @@ import { nativeOmpOrchestration } from "../../provider/testUtils/nativeOmpOrches
 import { scriptedOmpRpc } from "../../provider/testUtils/scriptedOmpRpc.ts";
 import { ompTarget } from "../../provider/omp/OmpTarget.ts";
 import { layer as allocatorLayer } from "@t3tools/provider-core/server/IdAllocator";
-import type { ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 
 const encodeEventJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -161,8 +161,8 @@ const fixture = Effect.fnUntraced(function* (limit = 64 * 1024, itemLimit = 8192
 const observe = Effect.fnUntraced(function* (
   session: Effect.Success<ReturnType<typeof nativeOmpSession>>,
 ) {
-  const events: ProviderAdapterV2Event[] = [];
-  const queue = yield* Queue.unbounded<ProviderAdapterV2Event>();
+  const events: ProviderAdapterEvent[] = [];
+  const queue = yield* Queue.unbounded<ProviderAdapterEvent>();
   const ended = yield* Deferred.make<void>();
   yield* session.events.pipe(
     Stream.runForEach((event) =>
@@ -173,7 +173,7 @@ const observe = Effect.fnUntraced(function* (
     Effect.ensuring(Deferred.succeed(ended, undefined)),
     Effect.forkScoped,
   );
-  const take = Effect.fnUntraced(function* (predicate: (event: ProviderAdapterV2Event) => boolean) {
+  const take = Effect.fnUntraced(function* (predicate: (event: ProviderAdapterEvent) => boolean) {
     for (;;) {
       const event = yield* Queue.take(queue);
       if (predicate(event)) return event;
@@ -541,7 +541,7 @@ describe("native OMP event ingress budgets", () => {
           expect(
             yield* observers[0]!.take((event) => event.type === "turn.terminal"),
           ).toMatchObject({ status: "failed", threadDisposition: "broken" });
-          const runningBytes = (events: readonly ProviderAdapterV2Event[]) =>
+          const runningBytes = (events: readonly ProviderAdapterEvent[]) =>
             events
               .filter(
                 (event) =>

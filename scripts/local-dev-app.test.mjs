@@ -20,6 +20,7 @@ import {
   stopApp,
   uninstallDevelopmentAppBundle,
   shareDevelopmentIdentity,
+  configureFreshUser,
 } from "./local-dev-app.mjs";
 
 const roots = [];
@@ -503,5 +504,36 @@ describe("local dev app identity", () => {
       error = cause;
     }
     assert.match(String(error), /seed is filling this identity home/u);
+  });
+});
+
+describe("fresh development user", () => {
+  it("keeps a fresh checkout separate on restart and leaves automatic Agent installation off", () => {
+    const { paths } = fixture();
+    const env = {};
+    configureFreshUser(paths, true, env);
+    assert.deepEqual(env, { SCIENT_DEV_FRESH_USER: "1", SCIENT_DEV_IDENTITY: "off" });
+    const restart = {};
+    configureFreshUser(paths, false, restart);
+    assert.deepEqual(restart, env);
+    assert.equal(
+      JSON.parse(
+        NodeFS.readFileSync(
+          NodePath.join(paths.stateRoot, "provider-runtimes/.background/scient-agent.json"),
+          "utf8",
+        ),
+      ).userStopped,
+      true,
+    );
+    assert.throws(() => configureFreshUser(paths, true, {}), /unused checkout/);
+  });
+  it("refuses populated or stable profiles and leaves normal restarts alone", () => {
+    const { paths } = fixture();
+    NodeFS.mkdirSync(NodePath.join(paths.stateRoot, "scient-next-dev"), { recursive: true });
+    assert.throws(() => configureFreshUser(paths, true, {}), /unused checkout/);
+    assert.throws(() => configureFreshUser({ ...paths, role: "stable" }, true, {}), /candidate/);
+    const env = {};
+    configureFreshUser(paths, false, env);
+    assert.deepEqual(env, {});
   });
 });

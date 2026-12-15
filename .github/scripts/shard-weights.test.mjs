@@ -40,14 +40,19 @@ NodeTest.test("rejects malformed inputs instead of silently replacing recorded w
 });
 
 NodeTest.test("server weights are each file's own duration, whatever ran beside it", () => {
-  const first = report("/runner/apps/server/integration/a.test.ts", 2);
+  const first = report("/runner/apps/server/benchmarks/a.test.ts", 2);
   const second = report("/runner/apps/server/scripts/b.test.ts", 1);
   second.testResults[0].startTime = 6_000;
   second.testResults[0].endTime = 7_000;
-  const combined = { success: true, testResults: [...second.testResults, ...first.testResults] };
+  const story = report("/runner/apps/server/stories/Thread.story.ts", 4);
+  const combined = {
+    success: true,
+    testResults: [...second.testResults, ...first.testResults, ...story.testResults],
+  };
   NodeAssert.deepEqual(weightsFromReports([combined], "server"), {
-    "integration/a.test.ts": 2,
+    "benchmarks/a.test.ts": 2,
     "scripts/b.test.ts": 1,
+    "stories/Thread.story.ts": 4,
   });
   NodeAssert.throws(() => weightsFromReports([combined], "mobile"));
   NodeAssert.throws(() => weightsFromReports([{ ...first, success: false }], "server"));

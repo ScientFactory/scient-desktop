@@ -68,7 +68,8 @@ export interface DesktopSettings {
   // Requires restart because the pool chooses its primary spec at layer initialization.
   readonly wslOnly: boolean;
   // SCIENT-FORK:START — per machine; agents have no path to change it. The person's choice, or
-  // null before they make one: `keepsRunningInBackground` then applies the platform's default.
+  // null before they make one: `keepsRunningInBackground` then applies this computer's default.
+  readonly automaticUpdates: boolean;
   readonly keepRunningInBackground: boolean | null;
   // SCIENT-FORK:END
 }
@@ -115,8 +116,9 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   wslDistro: null,
   voiceSelectedModelId: null,
   wslOnly: false,
-  // SCIENT-FORK: no choice yet, so the platform's default applies.
+  // SCIENT-FORK: no choice yet, so this computer's default applies.
   keepRunningInBackground: null,
+  automaticUpdates: true,
 };
 
 const DesktopWindowBoundsDocument = Schema.Struct({
@@ -150,6 +152,7 @@ const DesktopSettingsDocument = Schema.Struct({
   voiceSelectedModelId: optionalReadableKey(Schema.NullOr(Schema.String)),
   wslOnly: optionalReadableKey(Schema.Boolean),
   // SCIENT-FORK: Scient background running.
+  automaticUpdates: optionalReadableKey(Schema.Boolean),
   keepRunningInBackground: optionalReadableKey(Schema.Boolean),
 });
 
@@ -235,6 +238,9 @@ export class DesktopAppSettings extends Context.Service<
       DesktopSettingsWriteError
     >;
     // SCIENT-FORK:START — Scient background running.
+    readonly setAutomaticUpdates: (
+      enabled: boolean,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setKeepRunningInBackground: (
       enabled: boolean,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -312,6 +318,7 @@ function normalizeDesktopSettingsDocument(
     // SCIENT-FORK:END
     wslOnly: parsed.wslOnly === true,
     // SCIENT-FORK: Scient background running.
+    automaticUpdates: parsed.automaticUpdates !== false,
     keepRunningInBackground:
       typeof parsed.keepRunningInBackground === "boolean" ? parsed.keepRunningInBackground : null,
   };
@@ -355,6 +362,8 @@ function toDesktopSettingsDocument(
   if (settings.tailscaleServePort !== defaults.tailscaleServePort) {
     document.tailscaleServePort = settings.tailscaleServePort;
   }
+  // A chosen channel is kept even when it matches this build's default: a build on
+  // the other channel reads the same file and would otherwise fall back to its own.
   if (settings.updateChannelConfiguredByUser || settings.updateChannel !== defaults.updateChannel) {
     document.updateChannel = settings.updateChannel;
   }
@@ -374,8 +383,9 @@ function toDesktopSettingsDocument(
     document.wslOnly = settings.wslOnly;
   }
 
-  // SCIENT-FORK:START — Scient background running: a choice is kept even when it matches today's
-  // default, so a later change of default never overrides it.
+  // SCIENT-FORK:START — persist an opt-out so unrelated settings writes cannot re-enable updates.
+  if (!settings.automaticUpdates) document.automaticUpdates = false;
+  // Keep an explicit background choice even when it matches today’s default.
   if (settings.keepRunningInBackground !== null) {
     document.keepRunningInBackground = settings.keepRunningInBackground;
   }
@@ -482,6 +492,15 @@ function setLocalEnvironmentEnabled(settings: DesktopSettings, enabled: boolean)
 }
 
 // SCIENT-FORK:START — Scient background running.
+function setAutomaticUpdates(
+  settings: DesktopSettings,
+  automaticUpdates: boolean,
+): DesktopSettings {
+  return settings.automaticUpdates === automaticUpdates
+    ? settings
+    : { ...settings, automaticUpdates };
+}
+
 function setKeepRunningInBackground(settings: DesktopSettings, enabled: boolean): DesktopSettings {
   return settings.keepRunningInBackground === enabled
     ? settings
@@ -489,14 +508,14 @@ function setKeepRunningInBackground(settings: DesktopSettings, enabled: boolean)
 }
 
 /**
- * Whether closing the last window leaves Scient running. With no choice made it is on for macOS,
- * where apps stay in the Dock anyway, and off for Windows and Linux.
+ * Whether closing the last window leaves Scient running: the person's choice, else the default
+ * `DesktopBackgroundDefault` resolves for this computer.
  */
 export function keepsRunningInBackground(
   settings: Pick<DesktopSettings, "keepRunningInBackground">,
-  platform: NodeJS.Platform,
+  enabledByDefault: boolean,
 ): boolean {
-  return settings.keepRunningInBackground ?? platform === "darwin";
+  return settings.keepRunningInBackground ?? enabledByDefault;
 }
 // SCIENT-FORK:END
 
@@ -761,6 +780,9 @@ export const make = Effect.gen(function* () {
       },
     ),
     // SCIENT-FORK:START — Scient background running.
+    setAutomaticUpdates: Effect.fn("DesktopAppSettings.setAutomaticUpdates")((enabled) =>
+      persist((settings) => setAutomaticUpdates(settings, enabled)),
+    ),
     setKeepRunningInBackground: Effect.fn("desktop.settings.setKeepRunningInBackground")(
       function* (enabled) {
         yield* Effect.annotateCurrentSpan({ enabled });
@@ -847,6 +869,9 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
           },
         ),
         // SCIENT-FORK:START — Scient background running.
+        setAutomaticUpdates: Effect.fn("DesktopAppSettings.setAutomaticUpdates")((enabled) =>
+          update((settings) => setAutomaticUpdates(settings, enabled)),
+        ),
         setKeepRunningInBackground: Effect.fn("DesktopAppSettings.setKeepRunningInBackground")(
           function (enabled) {
             return update((settings) => setKeepRunningInBackground(settings, enabled));

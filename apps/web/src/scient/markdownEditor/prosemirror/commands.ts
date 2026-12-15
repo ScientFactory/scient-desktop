@@ -30,7 +30,7 @@ import {
   selectedRect,
 } from "prosemirror-tables";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { CODE_FREE_MARKS, scientMarkdownSchema } from "./schema";
 import { selectMarkdownTable } from "./tables";
@@ -899,8 +899,8 @@ export function runScientMarkdownTableInsert(
  */
 export function filterScientMarkdownSlashCommands(
   query: string,
-  results = false,
-  resolve: MessageResolver = m,
+  results: boolean,
+  resolve: MessageResolver,
 ): ReadonlyArray<ScientSlashCommandItem> {
   const normalized = query.trim().toLocaleLowerCase();
   return SCIENT_MARKDOWN_SLASH_COMMANDS.filter(

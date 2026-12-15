@@ -14,8 +14,8 @@ import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   makePiDriver,
-  makePiAdapterV2,
-  type PiAdapterV2Options,
+  makePiAdapter,
+  type PiAdapterOptions,
   piContinuationRequestsIfProvided,
   piMaintenanceResolver,
   type PiDriverEnv,
@@ -87,11 +87,11 @@ const scientPiAdapterOptions = {
 
 /** Native sessions use the same application policy as the production driver. */
 export const makeScientPiAdapterV2 = Effect.fn("makeScientPiAdapterV2")(function* (
-  options: Omit<PiAdapterV2Options, keyof typeof scientPiAdapterOptions>,
+  options: Omit<PiAdapterOptions, keyof typeof scientPiAdapterOptions>,
 ) {
   const continuationRequests =
     options.continuationRequests ?? (yield* piContinuationRequestsIfProvided);
-  return yield* makePiAdapterV2({
+  return yield* makePiAdapter({
     ...options,
     ...scientPiAdapterOptions,
     ...(continuationRequests === undefined ? {} : { continuationRequests }),

@@ -184,7 +184,7 @@ export function NeedsYouBand({
                 ) : null}
                 {need.action === undefined && row?.details.kind === "api-key" ? (
                   <Button size="xs" disabled={!canWrite} onClick={() => onEdit(row)}>
-                    {gt`Replace key`}
+                    {need.reviewKey ? gt`Review key` : gt`Replace key`}
                   </Button>
                 ) : null}
                 {need.connectorId ? (
@@ -217,8 +217,9 @@ export function NeedsYouBand({
       })}
       {waiting.map((held) => {
         const site = URL.parse(held.site)?.hostname ?? held.site;
-        const what =
-          held.kind === "password"
+        const what = held.universityCorrection
+          ? gt`Update your saved university login?`
+          : held.kind === "password"
             ? held.conflict
               ? gt`${{ name: held.accountId ? nameOf(held.accountId) : (held.label ?? site) }} changed since this new password for ${{ site }} was made. Both are kept.`
               : gt`Did ${{ site }} take the new password for ${{ name: held.accountId ? nameOf(held.accountId) : (held.label ?? site) }}?`
@@ -257,7 +258,11 @@ export function NeedsYouBand({
                       });
                     }}
                   >
-                    {held.conflict ? gt`Use this one` : gt`It took it`}
+                    {held.universityCorrection
+                      ? gt`Update saved login`
+                      : held.conflict
+                        ? gt`Use this one`
+                        : gt`It took it`}
                   </Button>
                 ) : (
                   <>
@@ -297,11 +302,13 @@ export function NeedsYouBand({
                   disabled={!canWrite}
                   onClick={() => void pending({ type: "discard", pendingId: held.pendingId })}
                 >
-                  {held.kind !== "password"
-                    ? gt`Discard`
-                    : held.conflict
-                      ? gt`Keep the saved one`
-                      : gt`It didn't`}
+                  {held.universityCorrection
+                    ? gt`Just this time`
+                    : held.kind !== "password"
+                      ? gt`Discard`
+                      : held.conflict
+                        ? gt`Keep the saved one`
+                        : gt`It didn't`}
                 </Button>
               </span>
             }

@@ -50,7 +50,7 @@ import {
 } from "./scient/workspace/CheckoutBarrier.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
-import { CodexProviderCapabilitiesV2 } from "./orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapter.ts";
 import { ServerActivation } from "./serverActivation.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -351,7 +351,7 @@ const cleanupFixture = (
                             status: "ready",
                             cwd: openSessionCwd,
                             model: null,
-                            capabilities: CodexProviderCapabilitiesV2,
+                            capabilities: CodexProviderCapabilities,
                             createdAt: "2026-06-01T12:00:00.000Z",
                             updatedAt: "2026-06-01T12:00:00.000Z",
                             lastError: null,
@@ -382,10 +382,12 @@ const cleanupFixture = (
       } as unknown as TerminalManager.TerminalManager["Service"]),
       Effect.provideService(PendingSettleScripts.PendingSettleScripts, {
         has: () => false,
+        isQueued: () => false,
         track: () => (effect) => effect,
         unstarted: [],
-        enqueue: () => Effect.void,
+        enqueue: () => Effect.succeed(false),
         settle: () => Effect.void,
+        isPersisted: () => Effect.succeed(false),
       }),
       Effect.provideService(ServerActivation, Deferred.await(activated)),
       Effect.provideService(TaskFolders.TaskFolders, {
@@ -679,12 +681,21 @@ const taskFolderCleanupFixture = Effect.gen(function* () {
   });
   const api = yield* trackedRepository("api");
   const web = yield* trackedRepository("web");
+  const git = yield* GitVcsDriver.GitVcsDriver;
   const context = yield* Layer.build(
     layerTaskFoldersWithGit({
       workspaceRoot: repo,
       trackedFolders: [api, web],
       thread: null,
     }).pipe(Layer.provide(NodeCrypto.layer)),
+  ).pipe(
+    // Cleanup immediately checks index.lock. Finish Git's checkout refresh before inspecting
+    // the worktrees, so only the fixture's intended guards can keep them.
+    Effect.provideService(GitVcsDriver.GitVcsDriver, {
+      ...git,
+      createWorktree: (input, options) =>
+        git.createWorktree(input, { ...options, refreshIndexBeforeReturning: true }),
+    }),
   );
   const taskFolders = Context.get(context, TaskFolders.TaskFolders);
   const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });

@@ -1,5 +1,6 @@
-import { PDFFindController } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
+import type { PDFFindController } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
 
+import { ScientPdfFindController } from "../pdfFindController";
 import {
   composePdfTextContent,
   type PdfOcrDocument,
@@ -80,7 +81,8 @@ async function findPageText(
     off: () => undefined,
     dispatch: () => undefined,
   };
-  const scratch = new PDFFindController({
+  // The reader's own controller class, so recognized text matches as the page's own text does.
+  const scratch = new ScientPdfFindController({
     linkService: { pagesCount: 1, page: 1 } as never,
     eventBus: eventBus as never,
     delay: 0,

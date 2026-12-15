@@ -6,7 +6,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
@@ -17,7 +17,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, FolderPlusIcon, FolderInputIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -35,10 +35,11 @@ import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 // SCIENT-FORK:START
 import { useNewSectionForThreads } from "~/scient/sections/useNewSectionForThreads";
 import { ExtensionsReceiptIndicator } from "~/scient/extensions/ExtensionsReceiptIndicator";
+import { Button } from "../ui/button";
 import { ShareThreadButton } from "~/scient/cloud/ShareThreadButton";
 // SCIENT-FORK:END
 import { readLocalApi } from "~/localApi";
-import { useProjects } from "../../state/entities";
+import { useProjects, useQuietThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -184,7 +185,7 @@ export const ChatHeader = memo(function ChatHeader({
       stopObserving();
     };
   }, [
-    // Title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Title, font and rename changes can resize the text without resizing the observed list.
     activeProjectName,
     activeThreadTitle,
     parentThreadLink,
@@ -239,7 +240,7 @@ export const ChatHeader = memo(function ChatHeader({
   // SCIENT-FORK:START
   const newSection = useNewSectionForThreads();
   // SCIENT-FORK:END
-  const { openMenu, closeMenu } = useThreadActionMenu({
+  const { openMenu, closeMenu, readMenu } = useThreadActionMenu({
     threadRef: isServerThread ? activeThreadRef : null,
     // SCIENT-FORK:START
     onRequestNewSection: newSection.request,
@@ -310,7 +311,7 @@ export const ChatHeader = memo(function ChatHeader({
     <div
       ref={breadcrumbContainerRef}
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
+        "@container/threadheader flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
         rightPanelOpen ? "pe-10" : "pe-24",
       )}
       onContextMenu={handleHeaderContextMenu}
@@ -425,7 +426,7 @@ export const ChatHeader = memo(function ChatHeader({
                   className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-start focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               }
-              label={activeThreadTitle}
+              label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
             >
               <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
                 <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
@@ -445,7 +446,7 @@ export const ChatHeader = memo(function ChatHeader({
                   dir={textDirection(activeThreadTitle)}
                 />
               }
-              label={activeThreadTitle}
+              label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
             >
               <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
@@ -475,6 +476,13 @@ export const ChatHeader = memo(function ChatHeader({
       />
       {/* SCIENT-FORK:START */}
       {newSection.popover}
+      {activeProject?.isScratch && isServerThread && canOperateThread ? (
+        <ScratchProjectActions
+          key={scopedThreadKey(activeThreadRef)}
+          threadRef={activeThreadRef}
+          readMenu={readMenu}
+        />
+      ) : null}
       {isServerThread && canOperateThread ? (
         <ShareThreadButton threadRef={activeThreadRef} />
       ) : null}
@@ -490,3 +498,46 @@ export const ChatHeader = memo(function ChatHeader({
     </div>
   );
 });
+
+// SCIENT-FORK:START
+function ScratchProjectActions({
+  threadRef,
+  readMenu,
+}: {
+  threadRef: ScopedThreadRef;
+  readMenu: ReturnType<typeof useThreadActionMenu>["readMenu"];
+}) {
+  // The menu takes a snapshot on demand. Keep the visible actions in sync between clicks.
+  const thread = useQuietThreadShell(threadRef);
+  const [busy, setBusy] = useState(false);
+  const scratchMenu = thread ? readMenu() : null;
+  if (!scratchMenu) return null;
+  return scratchMenu.items
+    .filter((item) => item.id === "turn-into-project" || item.id === "move-workspace")
+    .reverse()
+    .map((item) => (
+      <Button
+        key={item.id}
+        size="compact"
+        type="button"
+        focus="edge"
+        variant="ghost-muted"
+        aria-label={item.label}
+        disabled={busy || item.disabled === true}
+        onClick={() => {
+          setBusy(true);
+          void scratchMenu.run(item.id).finally(() => setBusy(false));
+        }}
+      >
+        {item.id === "turn-into-project" ? (
+          <FolderPlusIcon aria-hidden />
+        ) : (
+          <FolderInputIcon aria-hidden />
+        )}
+        <span className="hidden @[620px]/threadheader:inline">
+          {item.id === "turn-into-project" ? <T>Turn into project</T> : <T>Move to project</T>}
+        </span>
+      </Button>
+    ));
+}
+// SCIENT-FORK:END

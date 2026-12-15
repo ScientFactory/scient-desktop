@@ -90,6 +90,7 @@ function Occurrence(props: {
 
 /** The project's documents that cite the source, each opening to where it does. */
 function SourceUsesSection(props: {
+  readonly libraryName?: string | undefined;
   readonly state: SourceUsesState;
   readonly onRetry: () => void;
   readonly onOpenFile?: (path: string, line: number) => void;
@@ -99,6 +100,7 @@ function SourceUsesSection(props: {
     <section className="space-y-2" aria-busy={state.status === "loading"}>
       <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
         <T>Used in this project</T>
+        {props.libraryName ? " · " + props.libraryName : null}
       </h3>
       {state.status === "loading" ? (
         <p className="text-sm text-muted-foreground">
@@ -207,6 +209,7 @@ function SourceUsesResult(props: {
  * Library changes (`version`) and when the window comes back to the front.
  */
 export function ProjectSourceUses(props: {
+  readonly libraryName?: string;
   readonly environmentId: EnvironmentId;
   readonly root: string;
   readonly sourceId: string;
@@ -270,6 +273,7 @@ export function ProjectSourceUses(props: {
       : loaded.state;
   return (
     <SourceUsesSection
+      libraryName={props.libraryName}
       state={state}
       onRetry={() => setAttempt((count) => count + 1)}
       {...(props.onOpenFile ? { onOpenFile: props.onOpenFile } : {})}

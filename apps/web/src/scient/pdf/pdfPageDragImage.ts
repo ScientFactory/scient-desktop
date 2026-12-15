@@ -3,7 +3,7 @@
 // SCIENT-FORK:START
 import { msg, part, plural } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 // SCIENT-FORK:END
 
 const BLANK_DRAG_IMAGE =
@@ -33,6 +33,8 @@ export function startPdfPageDragFollow(input: {
   readonly count: number;
   readonly pointer: { readonly x: number; readonly y: number };
   readonly onActive?: (active: boolean) => void;
+  // SCIENT-FORK: names the page count in the interface language.
+  readonly messages: MessageResolver;
 }) {
   stopFollow?.();
   const grabbed = input.canvases[0];
@@ -70,7 +72,7 @@ export function startPdfPageDragFollow(input: {
     badge.className = "scient-pdf-page-drag-count";
     // SCIENT-FORK: the count is interface text, in the interface language.
     const count = input.count;
-    badge.textContent = m(
+    badge.textContent = input.messages(
       msg`${plural({ count }, { one: part`${{ count }} page`, other: part`${{ count }} pages` })}`,
     );
     lead.card.append(badge);

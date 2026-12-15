@@ -67,14 +67,39 @@ const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* (
 
 export const runDoctor = Effect.fn("runDoctor")(function* (
   paths: { readonly dbPath: string; readonly serverRuntimeStatePath: string },
-  options: { readonly fix: boolean; readonly dryRun: boolean; readonly interactive?: boolean },
+  options: {
+    readonly fix: boolean;
+    readonly dryRun: boolean;
+    readonly interactive?: boolean;
+    readonly unpackHistory?: boolean;
+  },
 ) {
   const databasePath = paths.dbPath;
   const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
   const status = yield* maintenance.inspect(databasePath);
+  const incrementalVacuumEnabled = status.autoVacuum === 2;
   yield* Console.log(
     `Database: ${formatBytes(status.databaseBytes)}, ${formatBytes(status.reclaimableBytes)} reclaimable.`,
   );
+  // SCIENT-FORK:START — explicit offline recovery is separate from --fix.
+  if (options.unpackHistory) {
+    yield* Console.log(
+      "Unpack compressed history and shared fork positions. This needs additional disk space and pauses automatic optimization. The migration ledger stays in place.",
+    );
+    if (options.dryRun) return;
+    const service = yield* BootService.BootService;
+    const recovered = yield* service.withStopped(
+      lockServerHome(paths).pipe(
+        Effect.andThen(DatabaseMaintenance.unpackDatabaseHistory(databasePath, status.file)),
+        Effect.scoped,
+      ),
+    );
+    yield* Console.log(
+      `Unpacked ${recovered} records and fork spans. History optimization is paused.`,
+    );
+    return;
+  }
+  // SCIENT-FORK:END
   const legacyRecords = status.legacyOnlyRecords;
   if (status.legacyDatabaseBytes !== null) {
     yield* Console.log(
@@ -91,19 +116,19 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
     }
   }
   const repairs = [
-    ...(status.incrementalVacuumEnabled && status.reclaimableBytes === 0
+    ...(incrementalVacuumEnabled && status.reclaimableBytes === 0
       ? []
       : [
           {
             id: "database" as const,
             title: "Reclaim database space",
             description: `${
-              status.incrementalVacuumEnabled
+              incrementalVacuumEnabled
                 ? "Returns unused space to disk."
                 : "Returns unused space to disk and turns on automatic shrinking."
             }\n  Rewrites the whole ${formatBytes(status.databaseBytes)} database, which can take more than an hour on a large database or slow disk.\n  Pauses the background service, if installed, while it runs and may need temporary disk space.`,
             recommended:
-              !status.incrementalVacuumEnabled ||
+              !incrementalVacuumEnabled ||
               status.reclaimableBytes >= DATABASE_COMPACTION_RECOMMENDED_BYTES,
           },
         ]),
@@ -164,18 +189,10 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
   }
   if (selected.includes("database")) {
     // Check free space before pausing the background service or pruning the event store.
-    const shortfall = yield* DatabaseMaintenance.reclaimSpaceShortfall(
+    yield* DatabaseMaintenance.checkReclaimSpace(
       databasePath,
       Math.max(0, status.databaseBytes - status.reclaimableBytes),
-    ).pipe(Effect.orElseSucceed(() => null));
-    if (shortfall !== null) {
-      return yield* new DatabaseMaintenance.DatabaseInsufficientSpaceError({
-        path: databasePath,
-        directory: shortfall.directory,
-        neededBytes: shortfall.neededBytes,
-        freeBytes: shortfall.freeBytes,
-      });
-    }
+    );
     const service = yield* BootService.BootService;
     yield* Console.log("\nReclaiming database space. Each step is shown as it starts.");
     const startedAt = yield* Clock.monotonicTimeNanos;
@@ -188,7 +205,7 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
     // Report the repair before restarting, which can fail independently.
     yield* service.withStopped(
       lockServerHome(paths).pipe(
-        Effect.andThen(maintenance.compact(databasePath, reportStep)),
+        Effect.andThen(maintenance.compact(databasePath, status, reportStep)),
         Effect.tap((result) =>
           Clock.monotonicTimeNanos.pipe(
             Effect.flatMap((now) =>
@@ -211,6 +228,14 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
 
 export const doctorCommand = Command.make("doctor", {
   ...projectLocationFlags,
+  // SCIENT-FORK:START — recovery is never implicit.
+  unpackHistory: Flag.Boolean("unpack-history").pipe(
+    Flag.withDescription(
+      "Restore full history rows and pause optimization. Requires extra disk space. Does not downgrade the database.",
+    ),
+    Flag.withDefault(false),
+  ),
+  // SCIENT-FORK:END
   fix: Flag.Boolean("fix").pipe(
     Flag.withDescription("Apply the recommended repairs without prompting."),
     Flag.withDefault(false),
@@ -232,9 +257,11 @@ export const doctorCommand = Command.make("doctor", {
       yield* reportSettingsFile().pipe(
         Effect.provide(ManagedPolicy.layer.pipe(Layer.provideMerge(ServerConfig.layer(config)))),
       );
-      yield* runDoctor(config, { fix: flags.fix, dryRun: flags.dryRun }).pipe(
-        Effect.provide(Layer.merge(DatabaseMaintenance.layer, CliService.layer(config))),
-      );
+      yield* runDoctor(config, {
+        fix: flags.fix,
+        dryRun: flags.dryRun,
+        unpackHistory: flags.unpackHistory,
+      }).pipe(Effect.provide(Layer.merge(DatabaseMaintenance.layer, CliService.layer(config))));
     }),
   ),
 );

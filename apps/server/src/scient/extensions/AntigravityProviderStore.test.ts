@@ -229,6 +229,48 @@ const provide = <A, E>(
 ) => Effect.scoped(effect).pipe(Effect.provide(NodeServices.layer));
 
 describe("AntigravityProviderStore", () => {
+  it.effect(
+    "promotes Discover picks only on the shelf and pages both feeds in provider order",
+    () =>
+      provide(
+        Effect.gen(function* () {
+          const { store, fixture: inventory } = yield* setup((fixture, { gmail }) => {
+            const feed = officialFeed(gmail);
+            fixture.routes.set(OFFICIAL.url, () =>
+              Response.json({
+                ...feed,
+                plugins: ["alpha", "gsheets", "scientific-literature"].map((name) => ({
+                  ...feed.plugins[0],
+                  name,
+                  displayName: name,
+                  description: "common",
+                })),
+              }),
+            );
+          });
+          for (const preview of [true, false]) {
+            const first = yield* store.search({ preview, limit: 1 });
+            expect(first.entries[0]?.name).toBe(preview ? "gsheets" : "alpha");
+            inventory.listOutput = "unreadable";
+            expect(
+              (yield* store.search({ preview, cursor: first.nextCursor! })).entries.map(
+                (x) => x.name,
+              ),
+            ).toEqual(
+              preview
+                ? ["scientific-literature", "alpha", "canva"]
+                : ["gsheets", "scientific-literature", "canva"],
+            );
+            inventory.listOutput = "[]";
+          }
+          expect((yield* store.search({ query: "common" })).entries.map((x) => x.name)).toEqual([
+            "alpha",
+            "gsheets",
+            "scientific-literature",
+          ]);
+        }),
+      ),
+  );
   it.effect("lists both catalogs in order with their publishers, skipping malformed entries", () =>
     provide(
       Effect.gen(function* () {
@@ -531,6 +573,73 @@ describe("AntigravityProviderStore", () => {
         const entry = yield* store.entry(id);
         expect(entry.installed).toBe(false);
         expect(entry.disabledReason).toMatch(/different plugin named gmail/);
+      }),
+    ),
+  );
+
+  it.effect("shows a copy added without a recorded origin by its catalog declaration", () =>
+    provide(
+      Effect.gen(function* () {
+        const { store, actions, fixture, pluginPath, fs, path } = yield* setup();
+        const id = "canva@antigravity-plugins-partners";
+        const folder = pluginPath("canva");
+        yield* fs.makeDirectory(path.join(folder, "skills", "local-only"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(folder, "plugin.json"),
+          encode({ name: "canva", version: "0.9.0", author: { name: "Canva" } }),
+        );
+        yield* fs.writeFileString(
+          path.join(folder, "skills", "local-only", "SKILL.md"),
+          "---\nname: local-only\ndescription: Not from the catalog.\n---\n",
+        );
+        fixture.installed.set("canva", { enabled: true, version: "0.9.0", path: folder });
+
+        const entry = yield* store.entry(id);
+        expect(entry.installed).toBe(true);
+        expect(entry.includes).toEqual(["Skills", "MCP servers"]);
+        // Added, so nothing is promised after an install; the declaration, not this folder.
+        const contents = yield* store.contents!(id);
+        expect(contents.deferred).toBeUndefined();
+        expect(contents.skills).toEqual([
+          expect.objectContaining({ name: "edit-design", documentAvailable: false }),
+        ]);
+        expect(contents.skills[0]).not.toHaveProperty("path");
+        expect(
+          (yield* store.skillDocument!(id, "skills/local-only/SKILL.md").pipe(Effect.flip)).message,
+        ).toMatch(/read its files/);
+        // Its own row in Installed keeps the folder and its own id.
+        expect((yield* actions.listPluginRoots!({ fresh: false }))[0]).toMatchObject({
+          id: "antigravity:canva",
+          root: folder,
+        });
+      }),
+    ),
+  );
+
+  it.effect("reads an identified copy's own files under its catalog entry", () =>
+    provide(
+      Effect.gen(function* () {
+        const { store, fs, path, pluginPath } = yield* setup();
+        const id = "gmail@antigravity-plugins-official";
+        expect((yield* store.contents!(id)).deferred).toBe(true);
+        yield* store.install(id);
+        yield* fs.writeFileString(
+          path.join(pluginPath("gmail"), "skills", "gmail", "SKILL.md"),
+          "---\nname: gmail\ndescription: Mail.\n---\nRead mail.\n",
+        );
+        const contents = yield* store.contents!(id);
+        expect(contents.deferred).toBeUndefined();
+        expect(contents.skills).toEqual([
+          expect.objectContaining({
+            id: "skills/gmail/SKILL.md",
+            documentAvailable: true,
+            path: path.join(pluginPath("gmail"), "skills", "gmail", "SKILL.md"),
+          }),
+        ]);
+        expect((yield* store.skillDocument!(id, "skills/gmail/SKILL.md")).instructions).toContain(
+          "Read mail.",
+        );
+        expect((yield* store.entry(id)).includes).toEqual([]);
       }),
     ),
   );

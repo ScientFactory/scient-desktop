@@ -1,3 +1,4 @@
+import * as ServerSettings from "../serverSettings.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 /** Scripted native SDK frames, actual V2 admission/SQL and live snapshot overlay.
  * No vendor account, credentials or live provider is accessed. */
@@ -33,7 +34,7 @@ import { layer as ProviderRegistryLive } from "../provider/ProviderRegistry.ts";
 import * as ProviderInstances from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "../provider/ProviderInstanceRegistryMutator.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as Claude from "./Adapters/ClaudeAdapterV2.ts";
+import * as Claude from "./Adapters/ClaudeAdapter.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -42,7 +43,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts";
 import * as ProviderAdapters from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessions from "./ProviderSessionManager.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 
 const settings = Schema.decodeSync(ClaudeSettings)({});
 const testLayer = Layer.mergeAll(
@@ -96,7 +97,7 @@ it.effect.each(
           skills: [],
           connection: { methods: ["claude_subscription"], canDisconnect: true, operation: null },
         };
-        const adapter = yield* Claude.makeClaudeAdapterV2({
+        const adapter = yield* Claude.makeClaudeAdapter({
           random,
           instanceId,
           settings,
@@ -222,6 +223,7 @@ it.effect.each(
       subscribeChanges: PubSub.subscribe(changes),
     });
     const liveSnapshots = ProviderRegistryLive.pipe(
+      Layer.provide(ServerSettings.layerTest()),
       Layer.provide(
         Layer.mergeAll(
           instanceLayer,
@@ -249,7 +251,7 @@ it.effect.each(
               .pipe(Effect.tap(() => Deferred.succeed(invalidated, undefined))),
         };
       }),
-    ).pipe(Layer.provide(liveSnapshots));
+    ).pipe(Layer.provide(liveSnapshots), Layer.orDie);
     const replay = makeOrchestratorV2ReplayLayerWithRegistry(
       { name: "native-claude-revoked-auth" },
       ProviderAdapters.layerFromProviderInstanceRegistry.pipe(

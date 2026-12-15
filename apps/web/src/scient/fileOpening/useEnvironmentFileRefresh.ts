@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
+import { useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { formatEnvironmentQueryError } from "~/state/query";
@@ -62,6 +63,7 @@ export function useEnvironmentFileRefresh(input: {
   readonly environmentId: EnvironmentId;
   readonly path: string;
 }): EnvironmentFileRefreshView {
+  const m = useMessages();
   const preparationAtom = environmentFilePreparation({
     environmentId: input.environmentId,
     input: { path: EnvironmentFilePath.make(input.path) },
@@ -107,7 +109,8 @@ export function useEnvironmentFileRefresh(input: {
 
   return {
     automaticRefreshUnavailable,
-    error: preparation._tag === "Failure" ? formatEnvironmentQueryError(preparation.cause) : null,
+    error:
+      preparation._tag === "Failure" ? formatEnvironmentQueryError(preparation.cause, m) : null,
     file,
     isPending: preparation.waiting,
     refresh,

@@ -63,12 +63,12 @@ export function SourceHistoryDialog(props: {
     let current = true;
     void readScientSourceRevisions(environmentId, { root, sourceId }).then(
       (result) => current && setRevisions(result.revisions),
-      (cause: unknown) => current && setProblem(sourcesErrorMessage(cause)),
+      (cause: unknown) => current && setProblem(sourcesErrorMessage(cause, m)),
     );
     return () => {
       current = false;
     };
-  }, [environmentId, root, sourceId]);
+  }, [environmentId, root, sourceId, m]);
 
   const restore = async (toRevision: number) => {
     setPending(toRevision);
@@ -105,7 +105,7 @@ export function SourceHistoryDialog(props: {
                 : gt`Earlier version restored`,
           });
         } catch (cause) {
-          setProblem(sourcesErrorMessage(cause));
+          setProblem(sourcesErrorMessage(cause, m));
         }
       },
       () => setPending(null),

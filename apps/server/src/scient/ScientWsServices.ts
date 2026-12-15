@@ -1,4 +1,5 @@
 import { TranscriptionJobs } from "../transcription/TranscriptionJobs.ts";
+import { PodcastJobs } from "./podcast/PodcastJobs.ts";
 /**
  * The server-lifetime Scient services that every WebSocket connection's RPC
  * layer is built with. ws.ts captures them once for the route and provides
@@ -28,6 +29,7 @@ import { AccountsService } from "./accounts/AccountsService.ts";
 import { accountsForRpc } from "./accounts/AccountsRpcHandlers.ts";
 import { makeRemoteSessions, RemoteSessions } from "./accounts/remoteSessions.ts";
 // SCIENT-FORK:END
+import { WhatsAppTalk } from "./whatsapp/WhatsAppTalk.ts";
 import { BrowserHistory } from "./browserHistory/BrowserHistory.ts";
 
 export const captureScientWsServices = Effect.gen(function* () {
@@ -40,7 +42,9 @@ export const captureScientWsServices = Effect.gen(function* () {
   // the route's layer, so shutdown interrupts the sweep and waits for its finalizers.
   yield* remoteSessions.watch.pipe(Effect.forkScoped);
   // SCIENT-FORK:END
+  const whatsappTalk = yield* WhatsAppTalk;
   const transcriptionJobs = yield* TranscriptionJobs;
+  const podcastJobs = yield* PodcastJobs;
   const analysis = yield* AnalysisService.AnalysisService;
   const browserHistory = yield* BrowserHistory;
   const compute = yield* ComputeSessionService.ComputeSessionService;
@@ -69,7 +73,9 @@ export const captureScientWsServices = Effect.gen(function* () {
     Layer.succeed(ProviderRuntimeManager.ProviderRuntimeManager, providerRuntimeManager),
     Layer.succeed(ScientAgentBackgroundRuntime, scientAgentBackground),
     Layer.succeed(ProviderModelFreshness, providerModelFreshness),
+    Layer.succeed(WhatsAppTalk, whatsappTalk),
     Layer.succeed(TranscriptionJobs, transcriptionJobs),
+    Layer.succeed(PodcastJobs, podcastJobs),
     Layer.succeed(AnalysisService.AnalysisService, analysis),
     Layer.succeed(BrowserHistory, browserHistory),
     Layer.succeed(ComputeSessionService.ComputeSessionService, compute),

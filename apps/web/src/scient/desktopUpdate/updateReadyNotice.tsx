@@ -1,5 +1,5 @@
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
-import { msg, T } from "gt-react";
+import { getMessages, msg, T } from "gt-react";
 import { ArrowRightIcon } from "lucide-react";
 
 import {
@@ -10,7 +10,7 @@ import {
 } from "~/components/desktopUpdate.logic";
 import { openDesktopUpdateReleaseNotes } from "~/components/desktopUpdate.toast";
 import { anchoredToastManager, stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { isWindowsPlatform } from "~/lib/utils";
 
 /**
@@ -67,9 +67,14 @@ async function runInstall(
   reportError: ReportDesktopInstallError,
   expectedVersion: string | undefined,
 ): Promise<boolean> {
+  // The install starts at once: it listens for a refusal from the moment it is asked for.
+  const install = installDesktopUpdate(shell, expectedVersion);
+  // Its failure is reported below, once the messages are ready.
+  void install.catch(() => undefined);
+  const m = await getMessages();
   const title = m(msg("Could not install update"));
   try {
-    const result = await installDesktopUpdate(shell, expectedVersion);
+    const result = await install;
     if (!result.accepted) {
       const replaced =
         expectedVersion !== undefined && result.state.downloadedVersion !== expectedVersion;
@@ -148,6 +153,7 @@ export function showScientUpdateReadyNotice({
   install = (version) => installDesktopUpdateNow(shell, undefined, version),
   persistent = false,
   onClose,
+  m,
 }: {
   readonly shell: UpdateNoticeShell;
   readonly state: DesktopUpdateState;
@@ -158,6 +164,7 @@ export function showScientUpdateReadyNotice({
   /** Opened by the user, so it waits for them instead of timing out. */
   readonly persistent?: boolean;
   readonly onClose?: () => void;
+  readonly m: MessageResolver;
 }): ScientUpdateReadyNoticeHandle {
   const version = getDesktopUpdateDownloadedVersion(state);
   const releaseUrl = getDesktopUpdateReleaseUrl(version);

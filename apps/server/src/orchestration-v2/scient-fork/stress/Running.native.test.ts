@@ -1,3 +1,4 @@
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -27,13 +28,13 @@ import {
   createDeterministicAttachmentId,
   resolveAttachmentPath,
 } from "../../../attachmentStore.ts";
-import { CodexOrchestratorReplayHarness } from "../../Adapters/CodexAdapterV2.testkit.ts";
+import { CodexOrchestratorReplayHarness } from "../../Adapters/CodexAdapter.testkit.ts";
 import { EventSinkV2 } from "../../EventSink.ts";
 import { OrchestratorV2 } from "../../Orchestrator.ts";
 import { OrchestrationEffectWorkerV2 } from "../../EffectWorker.ts";
 import { ProjectionStoreV2 } from "../../ProjectionStore.ts";
-import { layerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
-import { makeReplayServerConfig } from "../../testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry } from "../../../../testkit/ProviderReplayHarness.ts";
+import { makeReplayServerConfig } from "../../../../testkit/ProviderReplayHarness.ts";
 import { layer as allocatorLayer } from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { layerFromAdaptersEffect } from "../../ProviderAdapterRegistry.ts";
@@ -42,15 +43,15 @@ import {
   DEFAULT_CODEX_SETTINGS,
   makeCodexReplayTurn,
   withConfigReads,
-} from "../../Adapters/CodexAdapterV2.replay.testkit.ts";
-import * as CodexAdapterV2 from "../../Adapters/CodexAdapterV2.ts";
+} from "../../Adapters/CodexAdapter.replay.testkit.ts";
+import * as CodexAdapter from "../../Adapters/CodexAdapter.ts";
 import { ProviderAdapterOpenSessionError } from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
 import { runtimeOptions } from "./stressHarness.ts";
 import * as PortScanner from "../../../preview/PortScanner.ts";
-import { forkConversation } from "../../testkit/ConversationForkCommand.ts";
+import { forkConversation } from "../../../../testkit/ConversationForkCommand.ts";
 
 // A provider turn's terminal event lands before the run's final write, which
 // enqueues its checkpoint effect; drain only once the run has left `running`.
@@ -172,14 +173,14 @@ it.live(
         );
         const received = yield* Effect.forEach(chunks, () => Deferred.make<void>());
         let receipts = 0;
-        const factory = Layer.succeed(CodexAdapterV2.CodexAppServerClientFactory, {
+        const factory = Layer.succeed(CodexAdapter.CodexAppServerClientFactory, {
           open: (input) =>
             Effect.gen(function* () {
               const context = yield* Layer.build(CodexReplay.layerReplayWithDriver(driver)).pipe(
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapterOpenSessionError({
-                      driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+                      driver: CodexAdapter.CODEX_DRIVER_KIND,
                       providerSessionId: input.providerSessionId,
                       cause,
                     }),
@@ -204,7 +205,7 @@ it.live(
             }),
         });
         const registry = layerFromAdaptersEffect(
-          CodexAdapterV2.createCodexAdapterV2({
+          CodexAdapter.createCodexAdapter({
             instanceId: modelSelection.instanceId,
             displayName: undefined,
             environment: [],
@@ -218,6 +219,7 @@ it.live(
               factory,
               Layer.succeed(ServerConfig, config),
               allocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+              ServerSettings.layerTest().pipe(Layer.orDie),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,

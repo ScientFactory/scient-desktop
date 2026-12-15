@@ -4,6 +4,7 @@ import {
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vitest";
 import {
   audienceLabel,
@@ -42,7 +43,7 @@ describe("extension audiences", () => {
     ]);
     expect(audienceReaches(audience, codex)).toBe(true);
     expect(audienceReaches(audience, provider("codex", "second"))).toBe(false);
-    expect(audienceSupport(audience, [codex, claude], [])[1]).toMatchObject({
+    expect(audienceSupport(audience, [codex, claude], [], mSource)[1]).toMatchObject({
       status: "unsupported",
       reason: "Uses Codex's own ChatGPT account",
     });
@@ -54,7 +55,7 @@ describe("extension audiences", () => {
       ).layer,
     ).toBe("agent");
     // "Codex only" lists Codex alone; Scient connectors still explain every agent.
-    const support = audienceSupport(audience, [codex, claude], []);
+    const support = audienceSupport(audience, [codex, claude], [], mSource);
     expect(worksWithCardAgents(audience, support).map((entry) => entry.driver)).toEqual(["codex"]);
     expect(worksWithCardAgents({ layer: "scient" }, support)).toHaveLength(2);
   });
@@ -83,13 +84,13 @@ describe("extension audiences", () => {
 
     const reached = providerExtensionAudience(codex, installed, [codex, loads]);
     expect(reached).toEqual({ layer: "codex", ownerInstanceId: codex.instanceId });
-    expect(audienceLabel(reached)).toBe("Works with Codex and Scient Agent");
+    expect(audienceLabel(reached, mSource)).toBe("Works with Codex and Scient Agent");
     expect(
       [codex, provider("codex", "second"), loads, scient, claude].map((agent) =>
         audienceReaches(reached, agent),
       ),
     ).toEqual([true, false, true, false, false]);
-    expect(audienceSupport(reached, [loads, scient], [])[1]).toMatchObject({
+    expect(audienceSupport(reached, [loads, scient], [], mSource)[1]).toMatchObject({
       status: "unsupported",
       reason: "Uses Codex’s plugin format",
     });
@@ -104,7 +105,7 @@ describe("extension audiences", () => {
       providerStoreAudience(codex, "codex", [codex, loads], "capture@openai-curated-remote"),
       providerStoreAudience(codex, "codex", [codex, scient], "linear@openai-curated"),
     ]) {
-      expect(audienceLabel(audience)).toBe("Codex only");
+      expect(audienceLabel(audience, mSource)).toBe("Codex only");
       expect(audienceReaches(audience, loads)).toBe(false);
     }
     expect(providerStoreAudience(codex, "codex", [codex, loads], "linear@openai-curated")).toEqual(
@@ -128,7 +129,7 @@ describe("extension audiences", () => {
       ownerInstanceId: codex.instanceId,
       remoteCatalog: true,
     });
-    expect(audienceLabel(remote)).toBe("Works with Codex and Scient Agent");
+    expect(audienceLabel(remote, mSource)).toBe("Works with Codex and Scient Agent");
     expect([codex, loads, loadsRemote].map((agent) => audienceReaches(remote, agent))).toEqual([
       true,
       false,
@@ -137,6 +138,7 @@ describe("extension audiences", () => {
     expect(
       audienceLabel(
         providerStoreAudience(codex, "codex", [codex, loadsRemote], "messages@openai-bundled"),
+        mSource,
       ),
     ).toBe("Codex only");
   });
@@ -180,25 +182,29 @@ it("offers sign-in only when the grant is needed and keeps account connector ide
 });
 
 it("validates typed server URLs and HTTP header names", () => {
-  expect(validateConnectorUrl("")).toBe("Enter the server URL.");
-  expect(validateConnectorUrl("mcp.example.com")).toBe(
+  expect(validateConnectorUrl("", mSource)).toBe("Enter the server URL.");
+  expect(validateConnectorUrl("mcp.example.com", mSource)).toBe(
     "Enter a full URL, for example https://mcp.example.com/mcp.",
   );
   // The environment server decides which hosts may use plain http.
-  expect(validateConnectorUrl("http://192.168.1.20:8080/mcp")).toBeNull();
-  expect(validateConnectorUrl("ftp://mcp.example.com/mcp")).toBe(
+  expect(validateConnectorUrl("http://192.168.1.20:8080/mcp", mSource)).toBeNull();
+  expect(validateConnectorUrl("ftp://mcp.example.com/mcp", mSource)).toBe(
     "Use an https:// URL, or http:// for a server on this computer or network.",
   );
-  expect(validateHeaderName("")).toBe("Enter the header name.");
-  expect(validateHeaderName("X API Key")).toBe("Header names use letters, digits and dashes.");
-  expect(validateHeaderName("X-API-Key")).toBeNull();
+  expect(validateHeaderName("", mSource)).toBe("Enter the header name.");
+  expect(validateHeaderName("X API Key", mSource)).toBe(
+    "Header names use letters, digits and dashes.",
+  );
+  expect(validateHeaderName("X-API-Key", mSource)).toBeNull();
 });
 
 // Tenant endpoints must never accept an alternate host, credentials or query parameters.
 describe("curated tenant addresses", () => {
   it("accepts one tenant label and refuses URL components outside the template", () => {
     const template = "https://<tenant>.mcp.benchling.com/mcp";
-    expect(validateCuratedAddress("https://my-lab.mcp.benchling.com/mcp", template)).toBeNull();
+    expect(
+      validateCuratedAddress("https://my-lab.mcp.benchling.com/mcp", template, mSource),
+    ).toBeNull();
     for (const url of [
       "http://lab.mcp.benchling.com/mcp",
       "https://a.b.mcp.benchling.com/mcp",
@@ -208,7 +214,7 @@ describe("curated tenant addresses", () => {
       "https://lab.mcp.benchling.com/other",
       "invalid",
     ]) {
-      expect(validateCuratedAddress(url, template), url).not.toBeNull();
+      expect(validateCuratedAddress(url, template, mSource), url).not.toBeNull();
     }
   });
 });
@@ -221,20 +227,22 @@ describe("settings servers", () => {
       args: ["", "it's", 'say "hi"', "C:\\data\\", '\\"', "--flag=a b", "--root=C:\\x"],
       env: [],
     };
-    expect(editedServerTransport(transport, serverTransportText(transport))).toEqual(transport);
+    expect(editedServerTransport(transport, serverTransportText(transport), mSource)).toEqual(
+      transport,
+    );
   });
 
   it("refuses a URL or command that agents cannot use", () => {
     const http = { type: "http" as const, url: "https://old.example/mcp", headers: [] };
     const stdio = { type: "stdio" as const, command: "uvx", args: [], env: [] };
-    expect(editedServerTransport(http, " https://new.example/mcp ")).toEqual({
+    expect(editedServerTransport(http, " https://new.example/mcp ", mSource)).toEqual({
       ...http,
       url: "https://new.example/mcp",
     });
-    expect(typeof editedServerTransport(http, "https://lab example/mcp")).toBe("string");
-    expect(typeof editedServerTransport(http, "ftp://new.example")).toBe("string");
-    expect(typeof editedServerTransport(stdio, "uvx 'open")).toBe("string");
-    expect(typeof editedServerTransport(stdio, "''")).toBe("string");
+    expect(typeof editedServerTransport(http, "https://lab example/mcp", mSource)).toBe("string");
+    expect(typeof editedServerTransport(http, "ftp://new.example", mSource)).toBe("string");
+    expect(typeof editedServerTransport(stdio, "uvx 'open", mSource)).toBe("string");
+    expect(typeof editedServerTransport(stdio, "''", mSource)).toBe("string");
   });
 
   it("edits a connection only when no key would follow it and its text fits one line", () => {

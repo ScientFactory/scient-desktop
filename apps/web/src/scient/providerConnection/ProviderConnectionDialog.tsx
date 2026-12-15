@@ -21,6 +21,8 @@ import {
   XIcon,
 } from "lucide-react";
 import { useRef, useState } from "react";
+import { ManagedInstallContext } from "./onboardingSignIn";
+import { useInstallSignIn } from "./ProviderSettingsLifecycleAction";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
@@ -40,6 +42,7 @@ import {
 import {
   hasActiveProviderRuntimeOperation,
   isActiveProviderConnectionOperation,
+  isActiveProviderRuntimeOperation,
   isProviderAccountPresentedAsConnected,
   isSafeProviderAuthorizationUrl,
   preferredProviderConnectionMethod,
@@ -79,6 +82,25 @@ interface ProviderConnectionDialogProps {
 }
 
 export function ProviderConnectionDialog(props: ProviderConnectionDialogProps) {
+  if (!props.open) return null;
+  return (
+    <OpenProviderConnectionDialog
+      key={props.environmentId + "-" + props.provider.instanceId}
+      {...props}
+    />
+  );
+}
+
+function OpenProviderConnectionDialog(props: ProviderConnectionDialogProps) {
+  const trackInstall = useInstallSignIn({ ...props, onManage: () => {} });
+  return (
+    <ManagedInstallContext.Provider value={trackInstall}>
+      <ProviderConnectionDialogBody {...props} />
+    </ManagedInstallContext.Provider>
+  );
+}
+
+function ProviderConnectionDialogBody(props: ProviderConnectionDialogProps) {
   const { repairSucceededRecently, reportRuntimeActionSucceeded } = useTransientRepairSuccess(
     props.open,
   );
@@ -212,7 +234,11 @@ function DisabledProviderConnectionDialog(props: ProviderConnectionDialogProps) 
 function AssistedProviderConnectionDialog(props: ProviderConnectionDialogContentProps) {
   const titleRef = useRef<HTMLHeadingElement>(null);
   const [accountActionPending, setAccountActionPending] = useState(false);
-  const isRuntimeWorking = hasActiveProviderRuntimeOperation(props.provider);
+  // The setup below this dialog's runtime section draws any active operation
+  // itself, a waiting one included, so the section stays the only one shown.
+  const isRuntimeWorking = isActiveProviderRuntimeOperation(
+    props.provider.connection?.runtime?.operation,
+  );
   const isConnected = isProviderAccountPresentedAsConnected(props.provider);
   const isAntigravity = props.provider.driver === "antigravity";
   const isClaude = props.provider.driver === "claudeAgent";

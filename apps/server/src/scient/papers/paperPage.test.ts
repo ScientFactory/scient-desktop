@@ -22,9 +22,44 @@ it("follows a PDF link even beside words that say the paper is for sale", () => 
   });
 });
 
+it("does not leave a journal article for a linked study preregistration PDF", () => {
+  const url = "https://journals.sagepub.com/doi/10.1177/09567976251344551";
+  const pdfUrl = "https://aspredicted.org/example.pdf";
+  expect(pageState(page({ url, pdfUrl }))).toEqual({ state: "pdf-link", url: pdfAddressFor(url) });
+});
+
 it("reads a bot check as a bot check, never as a paywall", () => {
   expect(pageState(page({ title: "Just a moment...", challenge: true, status: 403 }))).toEqual({
     state: "bot-check",
+  });
+});
+
+it("recognises JAMA's successful HTTP response that asks the reader to validate", () => {
+  for (const host of [
+    "jamanetwork.com",
+    "www.jamanetwork.com",
+    "jamanetwork-com.proxy.example.edu",
+  ]) {
+    expect(
+      pageState(
+        page({
+          url: `https://${host}/crawlprevention/governor?resource=article`,
+          title: "Validate User",
+          status: 200,
+        }),
+      ),
+    ).toEqual({ state: "bot-check" });
+  }
+  expect(
+    pageState(
+      page({
+        url: "https://jamanetwork.com/journals/jama/fullarticle/2840175",
+        title: "Validate User",
+      }),
+    ),
+  ).toEqual({ state: "unclear" });
+  expect(pageState(page({ url: "https://example.com/crawlprevention/governor" }))).toEqual({
+    state: "unclear",
   });
 });
 

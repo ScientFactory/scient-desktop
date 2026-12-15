@@ -5,11 +5,11 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ScientTooltip } from "../presentation/ScientTooltip";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 function runtimeSourceTitle(
   source: ServerProvider["connection"],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const value = source?.runtime?.source;
   if (value === "scient_managed") return resolve(msg("Scient-managed"));

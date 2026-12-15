@@ -1,7 +1,7 @@
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export interface ComputeCodeSlice {
   readonly code: string;
@@ -203,8 +203,8 @@ export function resolveComputeRunTarget(
   contents: string,
   lineSelection: { readonly start: number; readonly end: number } | null,
   editorSelection: ComputeTextRange | null,
-  marker?: RegExp,
-  resolve: MessageResolver = m,
+  marker: RegExp | undefined,
+  resolve: MessageResolver,
 ): ComputeRunTarget {
   const exactSelection =
     editorSelection === null ? null : computeTextSelection(contents, editorSelection);

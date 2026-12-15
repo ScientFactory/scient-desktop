@@ -782,10 +782,11 @@ const make = Effect.gen(function* () {
     }
     // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
     // unless it is another branch's.
+    const links = threadPullRequestsOf(thread);
     // SCIENT-FORK:START — identical branch names across repositories cannot select a PR.
     const candidates =
       thread.branchPullRequest == null && url === undefined && number === undefined
-        ? threadPullRequestsOf(thread).filter(
+        ? links.filter(
             (link) =>
               link.source === "created" &&
               (link.snapshot === null || link.snapshot.headBranch === thread.branch),
@@ -807,10 +808,37 @@ const make = Effect.gen(function* () {
       project.repositoryIdentity == null
         ? undefined
         : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
+    const targetRepository = input.repository ?? branchRepository;
+    const projectHost =
+      project.repositoryIdentity == null
+        ? null
+        : sourceControlDefinitions
+            .changeRequestHost(project.repositoryIdentity, project.repositoryIdentity.provider)
+            ?.toLowerCase();
+    // A number names a PR on the project's own host when it has one; links only fill a missing host.
+    const matchedLinks =
+      input.number === undefined
+        ? []
+        : visibleThreadPullRequests(links).filter(
+            (link) =>
+              link.number === input.number &&
+              (projectHost == null || link.host.toLowerCase() === projectHost) &&
+              (targetRepository === undefined ||
+                link.repository.toLowerCase() === targetRepository.toLowerCase()),
+          );
+    // A known PR's own URL names its host, which a project without a recognised remote cannot.
+    const known =
+      input.number === undefined
+        ? branchPullRequest
+        : matchedLinks.length === 1
+          ? matchedLinks[0]
+          : undefined;
     const named =
-      input.number !== undefined
-        ? { number: input.number, repository: input.repository ?? branchRepository }
-        : branchPullRequest; // SCIENT-FORK: preserve the linked URL, including its host.
+      known != null
+        ? { url: known.url, repository: known.repository, number: known.number }
+        : input.number !== undefined
+          ? { number: input.number, repository: targetRepository }
+          : null;
     // SCIENT-FORK:START — explicit URLs go through the same target resolver.
     const selected = url === undefined ? named : { url };
     if (selected === null) return yield* new PullRequestBranchHasNoneError();
@@ -851,7 +879,7 @@ const make = Effect.gen(function* () {
     let cursor = thread.nextCommentsCursor;
     for (let page = 0; cursor !== undefined && page < THREAD_COMMENT_PAGES; page += 1) {
       const read = yield* pullRequests
-        .threadComments({ ...ref, threadId: thread.id, cursor })
+        .threadComments({ ...ref, threadId: thread.id, cursor }, "conversation")
         .pipe(Effect.option);
       if (Option.isNone(read)) break;
       comments.push(...read.value.comments);
@@ -869,26 +897,32 @@ const make = Effect.gen(function* () {
   ) {
     const wants = (section: PullRequestReadSection) => sections.includes(section);
     const diffCursor = cursor !== undefined && "diff" in cursor ? cursor.diff : undefined;
-    // Detail first: when the checkout's own push left its cached head behind, the read that
-    // refreshes it also clears the activity and diff read after it.
-    // SCIENT-FORK:START — other repositories do not share this checkout's remote refs.
-    const detail = yield* (
+    // SCIENT-FORK:START — other repositories do not share this checkout's remote refs, so an
+    // external pull request reads its detail fresh, then the conversation and diff.
+    const { detail, activity, diff } = yield* (
       cwd === undefined
-        ? pullRequests.detail({ ...ref, allowStale: false })
-        : git.pullRequestDetail({ cwd, reference: ref })
+        ? Effect.gen(function* () {
+            const detail = yield* pullRequests.detail({ ...ref, allowStale: false });
+            const [activity, diff] = yield* Effect.all(
+              [
+                pullRequests.activity(ref, "conversation"),
+                wants("diff")
+                  ? pullRequests
+                      .diff({ ...ref, ...(diffCursor === undefined ? {} : { cursor: diffCursor }) })
+                      .pipe(Effect.asSome)
+                  : Effect.succeedNone,
+              ],
+              { concurrency: "unbounded" },
+            );
+            return { detail, activity, diff };
+          })
+        : git.pullRequestRead({
+            cwd,
+            reference: ref,
+            diff: wants("diff") ? { cursor: diffCursor } : undefined,
+          })
     ).pipe(Effect.mapError(forgeFailure));
     // SCIENT-FORK:END
-    const [activity, diff] = yield* Effect.all(
-      [
-        pullRequests.activity(ref),
-        wants("diff")
-          ? pullRequests
-              .diff({ ...ref, ...(diffCursor === undefined ? {} : { cursor: diffCursor }) })
-              .pipe(Effect.asSome)
-          : Effect.succeedNone,
-      ],
-      { concurrency: "unbounded" },
-    ).pipe(Effect.mapError(forgeFailure));
     const wantsThreads = wants("threads");
     const wantsComments = wants("comments");
     const page =
@@ -941,6 +975,7 @@ const make = Effect.gen(function* () {
                           author: comment.author?.login ?? null,
                           body: comment.body,
                           createdAt: comment.createdAt,
+                          ...(comment.editedAt ? { editedAt: comment.editedAt } : {}),
                         }),
                       ),
                       moreComments: threadRests[index]!.moreComments,
@@ -955,6 +990,7 @@ const make = Effect.gen(function* () {
                       author: comment.author?.login ?? null,
                       body: comment.body,
                       createdAt: comment.createdAt,
+                      ...(comment.editedAt ? { editedAt: comment.editedAt } : {}),
                       path: comment.path,
                       reviewState: comment.reviewState,
                     })),

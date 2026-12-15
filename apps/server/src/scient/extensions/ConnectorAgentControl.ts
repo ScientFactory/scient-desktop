@@ -7,11 +7,15 @@
 import * as NodePath from "node:path";
 
 import {
+  type ConnectorAccountLabel,
   type ConnectorAddInput,
   type ConnectorSummary,
+  type ProjectId,
   type ProviderInstanceId,
   type DiscoverEntry,
   ExtensionsError,
+  isConnectorAvailableIn,
+  resolveConnectorReference,
   type VaultSecretRef,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -56,33 +60,6 @@ const services = Effect.gen(function* () {
   };
 });
 
-const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-
-const findSummary = (connectors: ReadonlyArray<ConnectorSummary>, name: string) =>
-  connectors.find(
-    (item) =>
-      item.serverName === name.trim() ||
-      item.connectorId === name.trim() ||
-      same(item.displayName, name),
-  );
-
-const requireSummary = Effect.fn("ConnectorAgentControl.find")(function* (name: string) {
-  const { runtime } = yield* services;
-  const found = findSummary((yield* runtime.list()).connectors, name);
-  if (found === undefined)
-    return yield* notFound(`No connector is named ${name}. scient_connector_list shows them.`);
-  return found;
-});
-
-/** Whether a Scient connector goes by this name; false where Scient has no connectors. */
-export const isScientConnector = Effect.fn("ConnectorAgentControl.isScientConnector")(
-  function* (name: string) {
-    const { runtime } = yield* services;
-    return findSummary((yield* runtime.list()).connectors, name) !== undefined;
-  },
-  Effect.orElseSucceed(() => false),
-);
-
 /** Whether the person gave this connector to the calling agent; every agent when none were chosen. */
 const forThisAgent = (
   summary: Pick<ConnectorSummary, "agents">,
@@ -93,7 +70,111 @@ const forThisAgent = (
 const notForThisAgent = (asked: string) =>
   `${asked} is not available to this agent. The person can choose this agent on its page in Settings → Extensions.`;
 
-const rowOf = (summary: ConnectorSummary) => {
+/**
+ * What a name an agent gave picks out. A server name or connector id is exact, among every
+ * connector. Otherwise `resolveConnectorReference` reads it among those this agent may use: a
+ * display name or account label several share, as two accounts of one service may, is `ambiguous`,
+ * never a guess. `hidden` means only other agents' connectors match.
+ */
+export type ConnectorMatch =
+  | { readonly type: "found"; readonly summary: ConnectorSummary }
+  | { readonly type: "ambiguous"; readonly candidates: ReadonlyArray<ConnectorSummary> }
+  | { readonly type: "hidden"; readonly summary: ConnectorSummary }
+  | { readonly type: "none" };
+
+export const matchConnector = (
+  connectors: ReadonlyArray<ConnectorSummary>,
+  name: string,
+  caller: ProviderInstanceId | undefined,
+): ConnectorMatch => {
+  const wanted = name.trim();
+  const exact = connectors.find(
+    (item) => item.serverName === wanted || item.connectorId === wanted,
+  );
+  if (exact !== undefined)
+    return forThisAgent(exact, caller)
+      ? { type: "found", summary: exact }
+      : { type: "hidden", summary: exact };
+  const mine = resolveConnectorReference(
+    connectors.filter((item) => forThisAgent(item, caller)),
+    wanted,
+  );
+  if (mine.type === "found") return { type: "found", summary: mine.connector };
+  if (mine.type === "ambiguous") return { type: "ambiguous", candidates: mine.candidates };
+  const others = resolveConnectorReference(connectors, wanted);
+  if (others.type === "found") return { type: "hidden", summary: others.connector };
+  if (others.type === "ambiguous") return { type: "hidden", summary: others.candidates[0]! };
+  return { type: "none" };
+};
+
+/** Several connectors this agent may use share the name it gave; their server names tell them apart. */
+export const ambiguousName = (asked: string, candidates: ReadonlyArray<ConnectorSummary>) =>
+  invalid(
+    `Several connections match ${asked}, including ${candidates
+      .map((item) =>
+        item.accountLabel === undefined
+          ? item.serverName
+          : `${item.serverName} (${item.accountLabel})`,
+      )
+      .join(
+        ", ",
+      )}. If the request doesn't identify one, ask the user which to use. Pass its exact server name.`,
+  );
+
+const byId = (connectors: ReadonlyArray<ConnectorSummary>, connectorId: string) =>
+  connectors.find((item) => item.connectorId === connectorId);
+
+/**
+ * The one connector a name picks out for this agent. One given to other agents only comes back
+ * marked, so each caller says so in its own way without learning more of it.
+ */
+const requireSummary = Effect.fn("ConnectorAgentControl.find")(function* (
+  name: string,
+  caller: ProviderInstanceId | undefined,
+) {
+  const { runtime } = yield* services;
+  const match = matchConnector((yield* runtime.list()).connectors, name, caller);
+  switch (match.type) {
+    case "none":
+      return yield* notFound(`No connector is named ${name}. scient_connector_list shows them.`);
+    case "ambiguous":
+      return yield* ambiguousName(name, match.candidates);
+    case "hidden":
+      return { summary: match.summary, forThisAgent: false };
+    case "found":
+      return { summary: match.summary, forThisAgent: true };
+  }
+});
+
+/** Whether a Scient connector goes by this name; false where Scient has no connectors. */
+export const isScientConnector = Effect.fn("ConnectorAgentControl.isScientConnector")(
+  function* (name: string) {
+    const { runtime } = yield* services;
+    return matchConnector((yield* runtime.list()).connectors, name, undefined).type !== "none";
+  },
+  Effect.orElseSucceed(() => false),
+);
+
+/**
+ * The server name an installed connector's name picks out for this agent, for runtime calls that
+ * look a name up themselves: a shared display name is refused here rather than guessed there.
+ * Names that match nothing this agent may use pass through, so the runtime's own answer stands.
+ */
+export const resolveConnectorName = Effect.fn("ConnectorAgentControl.resolveName")(function* (
+  name: string,
+  caller: ProviderInstanceId | undefined,
+  options?: { readonly preferLocal?: boolean },
+) {
+  const { runtime } = yield* services;
+  const match = matchConnector((yield* runtime.list()).connectors, name, caller);
+  if (match.type === "found") return match.summary.serverName;
+  if (match.type !== "ambiguous") return name;
+  const local = match.candidates.filter((item) => item.local !== undefined);
+  if (options?.preferLocal === true && local.length === 1) return local[0]!.serverName;
+  return yield* ambiguousName(name, match.candidates);
+});
+
+const rowOf = (summary: ConnectorSummary, projectId?: ProjectId | undefined) => {
   const host = summary.local === undefined ? connectorHostOf(summary.url) : undefined;
   const missing = [
     ...(summary.local?.missing ?? []),
@@ -102,8 +183,12 @@ const rowOf = (summary: ConnectorSummary) => {
   return {
     connector: summary.serverName,
     name: summary.displayName,
+    ...(summary.accountLabel === undefined ? {} : { account: summary.accountLabel }),
     kind: summary.local === undefined ? ("hosted" as const) : ("local" as const),
     ...(host === undefined ? {} : { host }),
+    scope: summary.availability.type,
+    // Delivery's own rule for the chat's project, a project's choice of another account included.
+    here: isConnectorAvailableIn(summary, projectId),
     on: summary.enabled,
     status: agentStatusOf(summary),
     ...(summary.lastError === undefined ? {} : { lastError: oneLine(summary.lastError) }),
@@ -253,6 +338,8 @@ const missedName = Effect.fn("ConnectorAgentControl.missedName")(function* (
 export const listConnectors = Effect.fn("ConnectorAgentControl.list")(function* (input: {
   readonly query?: string | undefined;
   readonly providerInstanceId?: ProviderInstanceId | undefined;
+  /** The chat's project, so each row says whether it reaches this chat. */
+  readonly projectId?: ProjectId | undefined;
 }) {
   const { runtime, discover, observed } = yield* services;
   // A blank query is no query.
@@ -266,7 +353,7 @@ export const listConnectors = Effect.fn("ConnectorAgentControl.list")(function* 
       const elsewhere = new Set(
         connectors.filter((item) => !mine.includes(item)).map((item) => item.connectorId),
       );
-      const rows = mine.map(rowOf);
+      const rows = mine.map((summary) => rowOf(summary, input.projectId));
       if (query === undefined) return { connectors: rows };
       if (Option.isNone(discover))
         return { connectors: rows, found: [], message: "Discover is unavailable here." };
@@ -310,18 +397,31 @@ export const nextStep = (summary: ConnectorSummary, status: AgentConnectorStatus
   }
 };
 
+/** Where an added or saved connector is on, as its report says it. */
+const reachOf = (summary: ConnectorSummary, projectId?: ProjectId) => {
+  if (!summary.enabled) return "";
+  if (summary.availability.type === "all-projects")
+    return summary.withheldIn?.length
+      ? ", on except where another account is selected"
+      : ", on for every project";
+  const ids = summary.availability.projectIds;
+  if (ids.length === 0) return ", with no projects selected";
+  if (projectId && ids.length === 1 && ids[0] === projectId)
+    return summary.chosenIn?.includes(projectId)
+      ? ", selected as this project's account for this service"
+      : ", on for this project only";
+  return ", on for selected projects";
+};
+
 /** How a connector stands after an agent added or saved it, and what is left to do. */
 export const changeReport = (
   verb: "Added" | "Saved",
   summary: ConnectorSummary,
   tools: ReadonlyArray<string>,
+  projectId?: ProjectId,
 ) => {
   const status = agentStatusOf(summary);
-  const reach = !summary.enabled
-    ? ""
-    : summary.availability.type === "all-projects"
-      ? ", on for every project"
-      : ", on for the projects the user chose";
+  const reach = reachOf(summary, projectId);
   const undo =
     verb === "Saved" ? " The user can undo this on its page in Settings → Extensions." : "";
   return {
@@ -365,9 +465,15 @@ export interface AddAsks {
 
 const isPath = (from: string) => /\.(mcpb|zip)$/iu.test(from) && !/^https?:\/\//iu.test(from);
 
+/** Where an agent's add puts the connector: every project (the default), or the chat's own. */
+export type AddScope = "project" | "all";
+
+const isHostedTarget = (target: ConnectorAddInput["target"]) =>
+  target.type === "url" || target.type === "registry" || target.type === "catalog";
+
 /**
  * Adds a Discover or Registry entry by name, a hosted connector by https address, or a `.mcpb`
- * file, as the Extensions page would; it is on for every project.
+ * file, as the Extensions page would; it is on for every project unless `scope` is "project".
  */
 export const addConnector = Effect.fn("ConnectorAgentControl.add")(function* (input: {
   readonly from: string;
@@ -377,16 +483,32 @@ export const addConnector = Effect.fn("ConnectorAgentControl.add")(function* (in
   readonly location?: ConnectorLocation | undefined;
   /** Asks the user for a hosted connector's key or sign-in app; absent where no one can answer. */
   readonly asks?: AddAsks | undefined;
+  /** "all" (the default) as before; "project" puts it on for `projectId` only. */
+  readonly scope?: AddScope | undefined;
+  /** The authenticated chat's own project, never one the agent named. */
+  readonly projectId?: ProjectId | undefined;
+  /** Names a further connection to a hosted service already added, with its own sign-in. */
+  readonly accountLabel?: ConnectorAccountLabel | undefined;
 }) {
   const { runtime, discover, observed } = yield* services;
   const from = input.from.trim();
   const variant = /^https?:\/\//iu.test(from) ? "url" : isPath(from) ? "bundle" : "discover";
+  const scope = input.scope ?? "all";
+  const accountLabel = input.accountLabel?.trim() || undefined;
   return yield* observed("connectors.agent.add", { variant })(
     Effect.gen(function* () {
       const caller = input.location?.providerInstanceId;
+      // A project-only add never falls back to every project.
+      if (scope === "project" && input.projectId === undefined)
+        return yield* invalid(
+          "Open a chat in the project to add a connector just for that project. Nothing was added.",
+        );
+      const hereProject = input.projectId ?? input.location?.projectId;
       let request: ConnectorAddInput;
       if (variant === "url") request = { target: { type: "url", url: from } };
       else if (variant === "bundle") {
+        if (accountLabel !== undefined)
+          return yield* invalid("Local bundles do not support account labels.");
         if (!NodePath.isAbsolute(from) && input.workingFolder === undefined)
           return yield* invalid("Give the bundle's full path.");
         const path = NodePath.isAbsolute(from)
@@ -405,14 +527,26 @@ export const addConnector = Effect.fn("ConnectorAgentControl.add")(function* (in
             ? yield* missedName(discover.value, from, elsewhere)
             : found.failure;
         const entry = found.success;
+        // A further account is a new connection, whatever is already added.
         const existing =
-          entry.installedConnectorId === undefined
+          entry.installedConnectorId === undefined || accountLabel !== undefined
             ? undefined
-            : findSummary(connectors, entry.installedConnectorId);
+            : byId(connectors, entry.installedConnectorId);
         // Given to other agents only: this agent learns no more than that, and adds no second copy.
         if (existing !== undefined && !forThisAgent(existing, caller))
           return yield* invalid(
             `${entry.title ?? entry.name} is already added for other agents. The person can choose this agent on its page in Settings → Extensions.`,
+          );
+        // Added, but not for this chat's project: "already added" would promise tools it won't get.
+        if (
+          existing !== undefined &&
+          hereProject !== undefined &&
+          !isConnectorAvailableIn(existing, hereProject)
+        )
+          return yield* invalid(
+            existing.withheldIn?.includes(hereProject)
+              ? "This project has a different account selected. Check scient_connector_list for connections available here."
+              : `${existing.displayName} (${existing.serverName}) is unavailable in this project. The user can grant access in Settings → Extensions.`,
           );
         if (existing !== undefined) {
           const status = agentStatusOf(existing);
@@ -421,13 +555,17 @@ export const addConnector = Effect.fn("ConnectorAgentControl.add")(function* (in
             status,
             tools: [],
             missing: rowOf(existing).missing ?? [],
-            message: `${existing.displayName} is already added. ${nextStep(existing, status)}`,
+            message: `${existing.displayName} is already added. For another hosted account, add it with a distinct accountLabel. For this connection, ${nextStep(existing, status)}`,
           };
         }
         const choice = agentAddTarget(entry);
         if ("reason" in choice)
           return yield* invalid(
             `Scient can't add ${entry.title ?? entry.name} for you: ${choice.reason}. To build one instead, use the connector-authoring skill.`,
+          );
+        if (accountLabel !== undefined && !isHostedTarget(choice.target))
+          return yield* invalid(
+            `${entry.title ?? entry.name} runs locally. Only hosted connections support account labels.`,
           );
         const description = entry.description?.trim().slice(0, 1_000);
         const displayName = entry.title ?? entry.name.split("/").pop() ?? entry.name;
@@ -440,6 +578,11 @@ export const addConnector = Effect.fn("ConnectorAgentControl.add")(function* (in
             : yield* askedSetup(entry, choice.target, choice.needs, displayName, input.asks)),
         };
       }
+      request = {
+        ...request,
+        ...(scope === "project" ? { projectId: input.projectId! } : {}),
+        ...(accountLabel === undefined ? {} : { accountLabel }),
+      };
       const added = yield* runtime.add({ ...request, changedBy: "agent" }).pipe(
         Effect.mapError((error) =>
           error.reason === "sign-in-failed" && request.credential?.type === "bound"
@@ -461,15 +604,17 @@ export const addConnector = Effect.fn("ConnectorAgentControl.add")(function* (in
         ),
       );
       const summary = added.connector;
-      if (agentStatusOf(summary) !== "ready") return changeReport("Added", summary, []);
+      if (agentStatusOf(summary) !== "ready")
+        return changeReport("Added", summary, [], hereProject);
       const tested = yield* testedTools(summary, input.location);
-      if (tested.problem === undefined) return changeReport("Added", summary, tested.tools);
+      if (tested.problem === undefined)
+        return changeReport("Added", summary, tested.tools, hereProject);
       return {
         connector: summary.serverName,
         status: "error" as const,
         tools: tested.tools,
         missing: [],
-        message: `Added ${summary.displayName}, on for every project, but its check failed: ${oneLine(tested.problem)} scient_connector_check {"connector":"${summary.serverName}"} shows more.`,
+        message: `Added ${summary.displayName}${reachOf(summary, hereProject)}, but its check failed: ${oneLine(tested.problem)} scient_connector_check {"connector":"${summary.serverName}"} shows more.`,
       };
     }),
     (result) => ({ status: result.status, tools: result.tools.length }),
@@ -544,12 +689,9 @@ export type ControlAction = "on" | "off" | "restart" | "sign-in" | "remove";
 
 /** Whether the caller's project receives it, the rule delivery uses; any project when unknown. */
 const forThisProject = (
-  summary: Pick<ConnectorSummary, "availability">,
+  summary: Pick<ConnectorSummary, "availability" | "withheldIn">,
   location: ConnectorLocation | undefined,
-) =>
-  location === undefined ||
-  summary.availability.type === "all-projects" ||
-  (location.projectId != null && summary.availability.projectIds.includes(location.projectId));
+) => location === undefined || isConnectorAvailableIn(summary, location.projectId);
 
 /**
  * Turns a connector on or off, restarts a local one, or opens a sign-in for the user to finish:
@@ -564,9 +706,9 @@ export const controlConnector = Effect.fn("ConnectorAgentControl.control")(funct
   const { runtime, observed } = yield* services;
   return yield* observed("connectors.agent.control", { variant: input.action })(
     Effect.gen(function* () {
-      const summary = yield* requireSummary(input.connector);
-      if (!forThisAgent(summary, location?.providerInstanceId))
-        return yield* invalid(notForThisAgent(input.connector));
+      const named = yield* requireSummary(input.connector, location?.providerInstanceId);
+      if (!named.forThisAgent) return yield* invalid(notForThisAgent(input.connector));
+      const summary = named.summary;
       // SCIENT-FORK: plan review fix 11 (2026-12-07): changes stay within the chat's project.
       if (!forThisProject(summary, location))
         return yield* invalid(
@@ -576,7 +718,7 @@ export const controlConnector = Effect.fn("ConnectorAgentControl.control")(funct
       const server = summary.serverName;
       const now = Effect.map(
         runtime.list(),
-        ({ connectors }) => findSummary(connectors, summary.connectorId) ?? summary,
+        ({ connectors }) => byId(connectors, summary.connectorId) ?? summary,
       );
       const result = (current: ConnectorSummary, message: string, signInUrl?: string) => ({
         connector: current.serverName,
@@ -696,10 +838,11 @@ export const testConnector = Effect.fn("ConnectorAgentControl.test")(function* (
   const { runtime, observed } = yield* services;
   return yield* observed("connectors.agent.check", { variant: "installed" })(
     Effect.gen(function* () {
-      const summary = yield* requireSummary(name);
+      const named = yield* requireSummary(name, location?.providerInstanceId);
       // Before anything of its own is read: its setup and sign-in are not this agent's to learn.
-      if (!forThisAgent(summary, location?.providerInstanceId))
+      if (!named.forThisAgent)
         return { ok: false, tools: [], calls: [], missing: [], error: notForThisAgent(name) };
+      const summary = named.summary;
       const tested = yield* runtime.test({
         connectorId: summary.connectorId,
         location,

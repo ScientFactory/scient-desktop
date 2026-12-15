@@ -131,7 +131,7 @@ actions menu. **Reset to default** brings it back.
 
 `mod+shift+d` starts dictation in the focused editor, or the composer, and finishes it on the next press;
 `Esc` discards the recording. Change the chord under **Composer: Start or Finish
-Dictation**, and the hold or toggle behavior in **Settings → Voice**. See
+Dictation**, and the hold or toggle behavior in **Settings → Voice & Transcription** on desktop. See
 [Voice input](./voice-input.md).
 
 In **Settings → Chat → Send shortcut**, choose whether Enter sends, requires
@@ -165,9 +165,8 @@ workspace, and `mod+shift+g` for the Git branch. The workspace menu includes the
 current checkout, a new worktree, and the previous worktree when available.
 Use `mod+shift+l` to reuse the previous worktree directly.
 
-To change effort one step without opening the picker, bind
-**Composer: Increase Effort** and **Composer: Decrease Effort** in Shortcuts.
-Both are unbound by default. Increase wraps from the highest level to the
+Press **Ctrl+Shift+,** to decrease effort or **Ctrl+Shift+.** to increase it. Use Control on a Mac too.
+Increase wraps from the highest level to the
 lowest, and decrease wraps from the lowest level to the highest.
 
 In the model picker, press Left in an empty search field or Shift+Tab to reach
@@ -345,9 +344,11 @@ focus. See [Organizing threads](./thread-sidebar.md) for how pinned threads are 
 - `thread.stop` (`Escape`): Interrupts the running turn when no dialog, menu, Find bar, or text input (except an empty composer) has focus.
 - `thread.popout` (desktop only) opens the thread in its own window or returns it to the main window. Enable **Settings → Labs → Thread pop-out windows** and assign a shortcut to use it.
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
+- `thread.toggleRead` (unbound by default): Marks the focused thread's latest result read or unread.
 - `chat.citeSelection`: Cites the text selected in an assistant message, like clicking **Cite** (unbound by default).
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
 - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
+- `thread.recent.next` / `thread.recent.previous`: Switch between recently used threads in this window. They have no default shortcut, because `ctrl+tab` and `ctrl+shift+tab` move between side-panel tabs. Assign one in **Settings → Shortcuts**. With a Ctrl shortcut, a quick press returns to the previous thread; hold Ctrl to see the list, press the shortcut or Tab to move, and release to open (Escape cancels). A shortcut without Ctrl switches straight to the previous thread.
 - `chat.new` / `chat.newLocal` / `chat.newWithoutProject` (`mod+alt+n`): Start new threads using your [new-thread defaults](./thread-sidebar.md#start-a-new-thread) or [without a project](./thread-sidebar.md#threads-without-a-project).
 
 ## Find in the current thread

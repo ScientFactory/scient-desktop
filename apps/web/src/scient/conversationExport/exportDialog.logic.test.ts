@@ -1,4 +1,5 @@
 import { MessageId, ThreadId, type ScientConversationExportPreparation } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -46,10 +47,10 @@ const registrations = registeredConversationExportFormats();
 
 describe("export dialog", () => {
   it("marks a format the server does not advertise as unavailable with its reason", () => {
-    expect(exportFormatAvailability("markdown", preparation, registrations)).toEqual({
+    expect(exportFormatAvailability("markdown", preparation, registrations, mSource)).toEqual({
       available: true,
     });
-    expect(exportFormatAvailability("scic", preparation, registrations)).toEqual({
+    expect(exportFormatAvailability("scic", preparation, registrations, mSource)).toEqual({
       available: false,
       reason: "Not available on this Scient.",
     });
@@ -67,6 +68,7 @@ describe("export dialog", () => {
           ],
         },
         registrations,
+        mSource,
       ),
     ).toEqual({ available: false, reason: "A connected Scient desktop is required." });
   });
@@ -84,14 +86,17 @@ describe("export dialog", () => {
       saveLabel: "Save PDF",
       clientAvailability: () => ({ available: false, reason: "Needs the desktop app." }),
     };
-    expect(exportFormatAvailability("pdf", withPdf, [pdf])).toEqual({
+    expect(exportFormatAvailability("pdf", withPdf, [pdf], mSource)).toEqual({
       available: false,
       reason: "Needs the desktop app.",
     });
     expect(
-      exportFormatAvailability("pdf", withPdf, [
-        { ...pdf, clientAvailability: () => ({ available: true }) },
-      ]),
+      exportFormatAvailability(
+        "pdf",
+        withPdf,
+        [{ ...pdf, clientAvailability: () => ({ available: true }) }],
+        mSource,
+      ),
     ).toEqual({ available: true });
   });
 
@@ -105,8 +110,8 @@ describe("export dialog", () => {
   });
 
   it("reports a running turn without changing the include choices", () => {
-    expect(exportDialogWarnings(preparation)).toEqual([]);
-    expect(exportDialogWarnings({ ...preparation, runningTurnOmitted: true })).toEqual([
+    expect(exportDialogWarnings(preparation, mSource)).toEqual([]);
+    expect(exportDialogWarnings({ ...preparation, runningTurnOmitted: true }, mSource)).toEqual([
       RUNNING_TURN_WARNING,
     ]);
   });

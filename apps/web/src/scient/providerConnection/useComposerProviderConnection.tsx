@@ -1,4 +1,4 @@
-import { msg, useGT } from "gt-react";
+import { msg } from "gt-react";
 import type {
   EnvironmentId,
   ModelSelection,
@@ -17,7 +17,6 @@ import { ComposerProviderUpdateFooter } from "./ComposerProviderUpdateFooter";
 import { ProviderLifecycleSetupSurface } from "./ProviderOnboardingPicker";
 import { scientAgentSignedOutAccount } from "./scientAgentAccountList";
 import {
-  activeProviderRuntimeUpdateOperation,
   composerNamesProviderToReconnect,
   shouldShowProviderLifecycleSetupInComposer,
 } from "./providerConnectionPresentation";
@@ -25,30 +24,23 @@ import {
   currentOptimisticProviderValue,
   type OptimisticProviderValue,
 } from "./optimisticProviderValue";
-import { m, type MessageResolver } from "~/i18n/messages";
-
-type ModelDisabledReason = (instanceId: ProviderInstanceId, model: string) => string | null;
+import type { MessageResolver } from "~/i18n/messages";
 
 /**
  * The composer's view of the selected provider's managed runtime: an update
- * the user just started (held optimistically until the snapshot catches up),
- * whether sends must wait for it, and whether the provider needs connecting
- * before it can run a turn.
+ * the user just started, and whether the provider needs connecting. An update
+ * never holds a message back: the server switches runtimes once idle.
  */
 export function useComposerProviderRuntimeUpdate(input: {
   readonly environmentId: EnvironmentId;
   readonly selectedProviderEntry: ProviderInstanceEntry | undefined;
-  readonly selectedInstanceId: ProviderInstanceId;
   readonly selectedModel: string;
   readonly lockedProvider: ProviderDriverKind | null;
   /** The instance the draft, thread or project chose, before any automatic pick. */
   readonly requestedInstanceId: ProviderInstanceId | null | undefined;
-  readonly getModelDisabledReason: ModelDisabledReason;
 }) {
-  const { selectedProviderEntry, selectedInstanceId, lockedProvider, getModelDisabledReason } =
-    input;
+  const { selectedProviderEntry, lockedProvider } = input;
   useObserveProviderPick(input.environmentId, selectedProviderEntry);
-  const gt = useGT();
   const [localRuntimeUpdate, setLocalRuntimeUpdate] =
     useState<OptimisticProviderValue<ProviderRuntimeSummary> | null>(null);
   const [preparingRuntimeUpdateInstanceId, setPreparingRuntimeUpdateInstanceId] =
@@ -58,23 +50,6 @@ export function useComposerProviderRuntimeUpdate(input: {
     : null;
   const selectedProviderRuntime =
     optimisticRuntimeUpdate ?? selectedProviderEntry?.snapshot.connection?.runtime;
-  const activeSelectedProviderRuntimeUpdate =
-    activeProviderRuntimeUpdateOperation(selectedProviderRuntime);
-  const selectedProviderIsUpdating =
-    preparingRuntimeUpdateInstanceId === selectedInstanceId ||
-    activeSelectedProviderRuntimeUpdate !== null;
-  const selectedProviderUpdateLabel = selectedProviderEntry
-    ? gt`Updating ${{ provider: selectedProviderEntry.displayName }}…`
-    : gt`Updating provider…`;
-  const providerRuntimeUpdateSendDisabledReason = selectedProviderIsUpdating
-    ? selectedProviderEntry
-      ? gt`${{ provider: selectedProviderEntry.displayName }} is updating.`
-      : gt`Provider is updating.`
-    : null;
-  const getComposerModelDisabledReason = (instanceId: ProviderInstanceId, model: string) =>
-    instanceId === selectedInstanceId && providerRuntimeUpdateSendDisabledReason
-      ? providerRuntimeUpdateSendDisabledReason
-      : getModelDisabledReason(instanceId, model);
   // One Scient Agent holds many model accounts; the selected model's own may have signed out.
   const reconnectAccount = scientAgentSignedOutAccount(
     selectedProviderEntry?.snapshot,
@@ -101,20 +76,9 @@ export function useComposerProviderRuntimeUpdate(input: {
     setLocalRuntimeUpdate,
     preparingRuntimeUpdateInstanceId,
     setPreparingRuntimeUpdateInstanceId,
-    providerRuntimeUpdateSendDisabledReason,
-    getComposerModelDisabledReason,
     selectedProviderNeedsConnection,
     reconnectProviderEntry,
     reconnectAccount,
-    /** Model picker trigger props while the selected provider updates. */
-    modelPickerUpdateStatusProps: selectedProviderIsUpdating
-      ? {
-          statusLabel: selectedProviderUpdateLabel,
-          triggerAriaLabel: selectedProviderEntry
-            ? gt`${{ provider: selectedProviderEntry.displayName }} update in progress`
-            : gt`Provider update in progress`,
-        }
-      : {},
   };
 }
 
@@ -202,10 +166,9 @@ export function createComposerProviderUpdateFooter(input: {
     | "setLocalRuntimeUpdate"
   >;
   /** Components pass `useMessages()`. */
-  readonly resolve?: MessageResolver;
+  readonly resolve: MessageResolver;
 }) {
-  const { environmentId, environmentUnavailable } = input;
-  const resolve = input.resolve ?? m;
+  const { environmentId, environmentUnavailable, resolve } = input;
   const {
     preparingRuntimeUpdateInstanceId,
     setPreparingRuntimeUpdateInstanceId,

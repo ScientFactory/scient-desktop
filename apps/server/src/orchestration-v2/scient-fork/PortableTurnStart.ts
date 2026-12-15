@@ -17,9 +17,9 @@ import type { EventSinkV2Shape } from "../EventSink.ts";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { ProjectionStoreV2Shape, ProjectionStoreV2Error } from "../ProjectionStore.ts";
 import type {
-  ProviderAdapterV2Error,
-  ProviderAdapterV2RuntimePolicy,
-  ProviderAdapterV2SessionRuntime,
+  ProviderAdapterError,
+  ProviderAdapterRuntimePolicy,
+  ProviderAdapterSessionRuntime,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderTurnStartError } from "../ProviderTurnStartService.ts";
 import type { ContextHandoffItem } from "./ContextHistoryCandidates.ts";
@@ -77,15 +77,15 @@ export const startFrozenConversationFork = Effect.fn(
   "PortableTurnStart.startFrozenConversationFork",
 )(function* <ELoad, RLoad, EHistory, RHistory, EStarting, RStarting>(input: {
   readonly nativeForkTransfer: OrchestrationV2ContextTransfer;
-  readonly session: ProviderAdapterV2SessionRuntime;
+  readonly session: ProviderAdapterSessionRuntime;
   readonly threadId: ThreadId;
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly run: OrchestrationV2Run;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly providerSessionId: ProviderSessionId;
-  readonly resolvedRuntimePolicy: ProviderAdapterV2RuntimePolicy;
+  readonly resolvedRuntimePolicy: ProviderAdapterRuntimePolicy;
   readonly loadFromProvider: (
-    load: Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>,
+    load: Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterError>,
   ) => Effect.Effect<OrchestrationV2ProviderThread | undefined, ELoad, RLoad>;
   readonly prepareHistoryBeforeStart: () => Effect.Effect<
     ReadonlyArray<ContextHandoffItem> | undefined,
@@ -95,7 +95,7 @@ export const startFrozenConversationFork = Effect.fn(
   readonly startError: (cause: string) => ProviderTurnStartError;
   readonly stillStarting: Effect.Effect<boolean, EStarting, RStarting>;
   /** The redacted failure text the fallback notice shows. */
-  readonly nativeForkFailureMessage: (failure: ProviderAdapterV2Error) => string;
+  readonly nativeForkFailureMessage: (failure: ProviderAdapterError) => string;
   readonly rootNodeId: NodeId;
   readonly noticeOrdinal: number;
   readonly projectionStore: ProjectionStoreV2Shape;

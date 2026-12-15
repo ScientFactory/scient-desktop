@@ -1,6 +1,5 @@
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
 import { validateCustomMath, type CustomMathCommand } from "./customMath";
 import { surfaceCommands, scopesOverlap, type KeyboardScope } from "./catalog";
 import {
@@ -280,6 +279,9 @@ export function importKeyboardPreferences(
   }
   return validateKeyboardPreferences({ ...DEFAULT_KEYBOARD_PREFERENCES, overrides }, mac);
 }
+/** Stored as its `msg()` string in the snapshot's `error`; settings resolve it where it shows. */
+export const KEYBOARD_PREFERENCES_UNREADABLE = msg("Keyboard preferences could not be read.");
+
 function readPreferences(): KeyboardPreferencesSnapshot {
   try {
     persisted = localStorage.getItem(KEYBOARD_PREFERENCES_KEY);
@@ -297,8 +299,7 @@ function readPreferences(): KeyboardPreferencesSnapshot {
   } catch (error) {
     return {
       preferences: DEFAULT_KEYBOARD_PREFERENCES,
-      error:
-        error instanceof Error ? error.message : m(msg("Keyboard preferences could not be read.")),
+      error: error instanceof Error ? error.message : KEYBOARD_PREFERENCES_UNREADABLE,
       migrated: false,
     };
   }

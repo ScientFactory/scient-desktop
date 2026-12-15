@@ -17,13 +17,13 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { createAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import { ServerConfig } from "../config.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapters from "./ProviderAdapterRegistry.ts";
 import { ProviderAdapterOpenSessionError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -60,7 +60,7 @@ const withQueuedRun = <A, E, R>(
         {
           instanceId,
           driver,
-          getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+          getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
           planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
           openSession: (input) =>
             Effect.fail(

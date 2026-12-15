@@ -18,7 +18,7 @@ import {
 } from "react";
 
 import { Button } from "~/components/ui/button";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { Input } from "~/components/ui/input";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
 import { settleAfter } from "~/scient/sources/settleAfter";
@@ -55,7 +55,7 @@ type CurrentReview =
       readonly contents?: never;
     });
 
-function renameFailureMessage(cause: unknown, resolve: MessageResolver = m): string {
+function renameFailureMessage(cause: unknown, resolve: MessageResolver): string {
   const failure = failureCode(cause);
   return failure === "path_exists"
     ? resolve(msg("A file already exists at that path."))
@@ -208,7 +208,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
         setMetadataReady(true);
       },
       (cause: unknown) => {
-        if (metadataOwner.current === owner) setError(renameFailureMessage(cause));
+        if (metadataOwner.current === owner) setError(renameFailureMessage(cause, messages));
       },
     );
   });
@@ -455,7 +455,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
               else setError(renameFailureMessage(outcome.cause, messages));
             }
           } catch (cause) {
-            if (metadataOwner.current === owner) setError(renameFailureMessage(cause));
+            if (metadataOwner.current === owner) setError(renameFailureMessage(cause, messages));
           }
         },
         () => {
@@ -593,7 +593,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
             setAttention({ kind, cause, destination: destinationRelativePath });
             return;
           }
-          setError(renameFailureMessage(cause));
+          setError(renameFailureMessage(cause, messages));
         } catch (cause) {
           await journal.rejectRename(intent, cause);
           props.onMutationFailure?.(cause, mutationId);

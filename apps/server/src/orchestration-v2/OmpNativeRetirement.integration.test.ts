@@ -21,7 +21,7 @@ import {
   waitForThread,
   waitForEffects,
   withNative,
-} from "./testkit/OmpNativeConjunctions.ts";
+} from "../../testkit/OmpNativeConjunctions.ts";
 
 it.live.each(
   (["stop-first", "cancel-restart"] as const).map((mode) => {
@@ -73,7 +73,7 @@ it.live.each(
         (t) => t.id === turn.providerThreadId,
       )!.providerSessionId!;
       const owner = Option.getOrThrow(yield* sessions.get(ownerId));
-      const subscription = yield* owner.subscribeEvents!;
+      const subscription = yield* owner.subscribeEvents!();
       const finalPrefix = yield* subscription.events.pipe(Stream.runCollect, Effect.forkScoped);
       const originalToken = yield* f.fs.readFileString(f.lock());
       const originalMessage = active.messages.find((m) => m.id === f.messageId)!;

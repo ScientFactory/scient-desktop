@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { mSource } from "gt-react";
 import {
   EnvironmentId,
   ProviderDriverKind,
@@ -249,12 +250,15 @@ describe("managed runtime one-click updates", () => {
   it("reads the started operation's terminal state", () => {
     const base = managedCodex();
     const resolve = (snapshot: ServerProvider | undefined, observed = true) =>
-      resolveManagedRuntimeUpdateOutcome({
-        provider: snapshot,
-        operationId: "op-1",
-        observed,
-        expectedVersion: "0.157.1",
-      });
+      resolveManagedRuntimeUpdateOutcome(
+        {
+          provider: snapshot,
+          operationId: "op-1",
+          observed,
+          expectedVersion: "0.157.1",
+        },
+        mSource,
+      );
     expect(resolve(withOperation(base, {}))).toEqual({ status: "pending" });
     expect(resolve(withOperation(base, { status: "succeeded" }, "0.157.1"))).toEqual({
       status: "succeeded",
@@ -268,12 +272,15 @@ describe("managed runtime one-click updates", () => {
   it("waits for a lagging snapshot, then settles a vanished operation by version", () => {
     const base = managedCodex();
     const resolve = (snapshot: ServerProvider, observed: boolean) =>
-      resolveManagedRuntimeUpdateOutcome({
-        provider: snapshot,
-        operationId: "op-1",
-        observed,
-        expectedVersion: "0.157.1",
-      });
+      resolveManagedRuntimeUpdateOutcome(
+        {
+          provider: snapshot,
+          operationId: "op-1",
+          observed,
+          expectedVersion: "0.157.1",
+        },
+        mSource,
+      );
     expect(resolve(base, false)).toEqual({ status: "pending" });
     expect(resolve(withOperation(base, { operationId: "other" }, "0.157.1"), true)).toEqual({
       status: "succeeded",
@@ -293,11 +300,13 @@ describe("managed runtime one-click updates", () => {
     const [inFlight] = settleManagedRuntimeUpdateRuns(
       [run],
       [{ environmentId: macos, providers: [withOperation(managedCodex(), {})] }],
+      mSource,
     );
     expect(inFlight).toMatchObject({ observed: true, outcome: { status: "pending" } });
     const [lagging] = settleManagedRuntimeUpdateRuns(
       [run],
       [{ environmentId: macos, providers: [managedCodex()] }],
+      mSource,
     );
     expect(lagging).toMatchObject({ observed: false, outcome: { status: "pending" } });
     const failedStart: ManagedRuntimeUpdateRun = {
@@ -305,42 +314,54 @@ describe("managed runtime one-click updates", () => {
       operationId: null,
       outcome: { status: "failed", message: "x" },
     };
-    expect(settleManagedRuntimeUpdateRuns([failedStart], [])).toEqual([failedStart]);
+    expect(settleManagedRuntimeUpdateRuns([failedStart], [], mSource)).toEqual([failedStart]);
   });
 
   it("does not call an update successful while the system runtime is still in use", () => {
     const standingIn = managedCodex({ source: "system" });
     expect(
-      resolveManagedRuntimeUpdateOutcome({
-        provider: withOperation(standingIn, { status: "succeeded" }, "0.157.1"),
-        operationId: "op-1",
-        observed: true,
-        expectedVersion: "0.157.1",
-      }),
+      resolveManagedRuntimeUpdateOutcome(
+        {
+          provider: withOperation(standingIn, { status: "succeeded" }, "0.157.1"),
+          operationId: "op-1",
+          observed: true,
+          expectedVersion: "0.157.1",
+        },
+        mSource,
+      ),
     ).toMatchObject({ status: "failed" });
   });
 
   it("reports a lost environment instead of waiting forever", () => {
     expect(
-      resolveManagedRuntimeUpdateOutcome({
-        provider: undefined,
-        operationId: "op-1",
-        observed: false,
-        expectedVersion: "0.157.1",
-      }),
+      resolveManagedRuntimeUpdateOutcome(
+        {
+          provider: undefined,
+          operationId: "op-1",
+          observed: false,
+          expectedVersion: "0.157.1",
+        },
+        mSource,
+      ),
     ).toMatchObject({ status: "failed", message: expect.stringContaining("lost contact") });
   });
 
   it("stays quiet when the user cancels every update", () => {
-    const cancelled = resolveManagedRuntimeUpdateOutcome({
-      provider: withOperation(managedCodex(), { status: "cancelled" }),
-      operationId: "op-1",
-      observed: true,
-      expectedVersion: "0.157.1",
-    });
+    const cancelled = resolveManagedRuntimeUpdateOutcome(
+      {
+        provider: withOperation(managedCodex(), { status: "cancelled" }),
+        operationId: "op-1",
+        observed: true,
+        expectedVersion: "0.157.1",
+      },
+      mSource,
+    );
     expect(cancelled).toEqual({ status: "cancelled" });
     expect(
-      getManagedRuntimeUpdateResultToastView([{ target, outcome: { status: "cancelled" } }]),
+      getManagedRuntimeUpdateResultToastView(
+        [{ target, outcome: { status: "cancelled" } }],
+        mSource,
+      ),
     ).toBeNull();
   });
 });

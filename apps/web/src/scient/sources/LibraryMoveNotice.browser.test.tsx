@@ -61,6 +61,7 @@ function Harness() {
     <>
       <LibraryMoveNotice move={move} />
       <SourcesHeaderMenu
+        hasSublibraries={false}
         environmentId={environmentId}
         root="/project"
         totalCount={0}

@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -24,7 +25,7 @@ describe("inline workspace image resolution", () => {
       relativePath,
       workspaceRoot: "/workspace/project",
     });
-    expect(inlineImageFormatLabel(image?.fileName ?? "")).toBe(format);
+    expect(inlineImageFormatLabel(image?.fileName ?? "", mSource)).toBe(format);
   });
 
   it("supports encoded spaces and falls back to the filename for empty alternative text", () => {

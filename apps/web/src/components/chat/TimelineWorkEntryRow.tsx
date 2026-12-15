@@ -14,10 +14,8 @@ import { isComputeRunTool } from "~/scient/compute/computeToolRunProjection";
 // SCIENT-FORK:END
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
-  getQuestionAnswerPreview,
-  getQuestionAnswerText,
+  getQuestionAnswerHistory,
   getQuestionTextPreview,
-  hasQuestionAnswer,
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
@@ -72,7 +70,6 @@ import { Button, InlineButton } from "../ui/button";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
-// SCIENT-FORK: the quiet shell skips streaming ticks.
 import { useQuietThreadShell } from "../../state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -135,7 +132,6 @@ export function useThreadReadTarget(
     (environment) => environment?.connection.phase ?? null,
   );
   const connected = connectionPhase === "connected";
-  // SCIENT-FORK: the quiet shell skips streaming ticks.
   const shell = useQuietThreadShell(canNavigate ? ref : null);
   const titles = useEnvironmentQuerySelector(
     canNavigate && ref && shell === null && (!remote || connected)
@@ -503,7 +499,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         icon={
           <ToolActivityIconView
             icon={workEntry.toolIcon ?? workEntry.toolSource?.icon}
-            fallbackName={workEntryIconName(workEntry)}
+            fallbackName={workEntryIconName(workEntry, m)}
             className="size-4 text-muted-foreground"
             muted
           />
@@ -640,18 +636,20 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     showFailedIndicator &&
     (workEntrySignalsSevereFailure(workEntry) || !workLogEntryIsToolLike(workEntry));
   const entryIconName =
-    showWarningIndicator || showDestructiveRowStyle ? "circle-alert" : workEntryIconName(workEntry);
+    showWarningIndicator || showDestructiveRowStyle
+      ? "circle-alert"
+      : workEntryIconName(workEntry, m);
   const entryToolIcon =
     showWarningIndicator || showDestructiveRowStyle
       ? undefined
       : (workEntry.toolIcon ?? workEntry.toolSource?.icon ?? serverIcon);
-  const answerPreview =
-    workEntry.questionAnswer && hasQuestionAnswer(workEntry.questionAnswer)
-      ? getQuestionAnswerPreview(
-          workEntry.questionAnswer,
-          userInputRequestQuestions(workEntry.structuredPayload),
-        )
-      : null;
+  const answerPreview = workEntry.questionAnswer
+    ? getQuestionAnswerHistory(
+        workEntry.questionAnswer,
+        userInputRequestQuestions(workEntry.structuredPayload),
+        m,
+      ).preview
+    : null;
   const viewedImagePath = workEntryViewedImagePath(workEntry);
   const payload = workEntry.structuredPayload;
   // SCIENT-FORK: a connector lookup or check offers that connector's own recovery.
@@ -921,11 +919,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               <span
                 className={cn(
                   "min-w-0 truncate",
-                  !expanded &&
-                    workEntry.questionAnswer &&
-                    hasQuestionAnswer(workEntry.questionAnswer)
-                    ? "text-foreground"
-                    : "text-muted-foreground",
+                  expanded ? "text-muted-foreground" : "text-foreground",
                 )}
               >
                 {answerPreview}
@@ -1092,6 +1086,7 @@ function QuestionAnswerHistory({
   questions: ReturnType<typeof userInputRequestQuestions>;
 }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
+  const { entries } = getQuestionAnswerHistory(answer, questions, useMessages());
   const attachments = Object.values(answer.attachmentsByQuestionId).flat();
   const resources = attachments.map((attachment) => ({
     _tag: "attachment" as const,
@@ -1100,29 +1095,19 @@ function QuestionAnswerHistory({
   const urls = useAssetUrls(activeThreadEnvironmentId, resources);
   return (
     <div className="ms-7.5 mt-2 space-y-2" onClick={stopRowToggle}>
-      {[
-        ...new Set([
-          ...Object.keys(answer.questionTextById ?? {}),
-          ...Object.keys(answer.answers),
-          ...Object.keys(answer.attachmentsByQuestionId),
-        ]),
-      ].map((questionId) => {
-        const answerText = getQuestionAnswerText(
-          answer.answers[questionId],
-          questions?.find((question) => question.id === questionId),
-        );
+      {entries.map((entry) => {
         return (
-          <div key={questionId} className="space-y-1">
-            {answer.questionTextById?.[questionId] ? (
+          <div key={entry.id} className="space-y-1">
+            {answer.questionTextById?.[entry.id] ? (
               <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-                {answer.questionTextById[questionId]}
+                {answer.questionTextById[entry.id]}
               </p>
             ) : null}
-            {answerText ? (
-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{answerText}</p>
+            {entry.text ? (
+              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
             ) : null}
             <div className="flex flex-wrap gap-2">
-              {(answer.attachmentsByQuestionId[questionId] ?? []).map((attachment) => {
+              {entry.attachments.map((attachment) => {
                 const url = urls[attachments.indexOf(attachment)];
                 return (
                   <a

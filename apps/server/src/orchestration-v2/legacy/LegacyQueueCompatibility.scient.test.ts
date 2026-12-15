@@ -22,15 +22,15 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { layerFromPath, layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
-import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "../CommandReceiptStore.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import { ProjectionStoreV2 } from "../ProjectionStore.ts";
 import { layerFromAdapters as makeLayer } from "../ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../ThreadManagementService.ts";
-import { conversationForkOf } from "../testkit/ConversationForkCommand.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../testkit/ProviderReplayHarness.ts";
+import { conversationForkOf } from "../../../testkit/ConversationForkCommand.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
 import { makeLegacyQueueCompatibility } from "./LegacyQueueCompatibility.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -51,7 +51,7 @@ const makeTestLayer = (
       {
         instanceId,
         driver: ProviderDriverKind.make("codex"),
-        getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+        getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
         planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
         openSession: () => Effect.die("Legacy queue compatibility reads never open a provider"),
       },

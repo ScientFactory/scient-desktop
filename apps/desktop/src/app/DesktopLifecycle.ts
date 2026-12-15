@@ -24,6 +24,7 @@ import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 // SCIENT-FORK:START — Scient keeps running in the background.
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import type * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
 import { backgroundRunningInEffect } from "../scient/backgroundRunning/backgroundRunningInEffect.ts";
 
@@ -63,16 +64,22 @@ type DesktopLifecycleRegistrationServices =
   | DesktopLifecycleRuntimeServices
   | ElectronWindow.ElectronWindow
   // SCIENT-FORK: Scient keeps running in the background.
-  | DesktopAppSettings.DesktopAppSettings;
+  | DesktopAppSettings.DesktopAppSettings
+  | DesktopBackgroundDefault.DesktopBackgroundDefault;
 
 /**
- * @effect-expect-leaking DesktopAppSettings | DesktopEnvironment | DesktopShutdown | DesktopState | DesktopWindow | ElectronApp | ElectronTheme | ElectronWindow
+ * @effect-expect-leaking DesktopAppSettings | DesktopBackgroundDefault | DesktopEnvironment | DesktopShutdown | DesktopState | DesktopWindow | ElectronApp | ElectronTheme | ElectronWindow
  */
 export class DesktopLifecycle extends Context.Service<
   DesktopLifecycle,
   {
     readonly relaunch: (
       reason: string,
+      channelSwitch?: {
+        readonly execPath: string;
+        /** Shown before exiting when the switch cannot finish; the user reopens the target. */
+        readonly reportFailure: Effect.Effect<void>;
+      },
     ) => Effect.Effect<void, never, DesktopLifecycleRuntimeServices>;
     readonly register: Effect.Effect<
       void,
@@ -192,19 +199,39 @@ function handleBeforeQuit(
   void runEffect(
     Effect.gen(function* () {
       const state = yield* DesktopState.DesktopState;
-      if (yield* Ref.get(state.quitting)) return true;
+      const onQuit = yield* Ref.get(state.updateOnQuit);
+      // An idle save can already hold the quit lock. Skip just the initial work prompt:
+      // taking over that save can still require confirmation about new work or unsaved edits.
+      const alreadyQuitting = yield* Ref.get(state.quitting);
       // Only running with no window needs the count read at Quit; otherwise the app reports it.
       const source = (yield* backgroundRunningInEffect) ? "read" : "reported";
       // The windowless period as Quit began: a window shown during the check must not hide it.
       const facts = yield* Effect.serviceOption(DesktopBackgroundFacts.DesktopBackgroundFacts);
       const snapshot = Option.isSome(facts) ? yield* facts.value.quitStarted : undefined;
-      const prompt = yield* Effect.promise(() => confirmQuitStopsRunningWork(source));
-      if (Option.isSome(facts) && snapshot) yield* facts.value.quitDecided(snapshot, prompt);
-      return prompt !== "cancelled";
+      let prompt = alreadyQuitting
+        ? ("none" as const)
+        : yield* Effect.promise(() => confirmQuitStopsRunningWork(source));
+      let decision =
+        prompt === "cancelled" ? ("cancel" as const) : yield* onQuit(prompt === "confirmed");
+      if (decision === "confirm") {
+        prompt = yield* Effect.promise(() => confirmQuitStopsRunningWork("update"));
+        decision = prompt === "confirmed" ? yield* onQuit(true) : "cancel";
+      }
+      if (decision === "unsaved") {
+        // Never discard edits based on permission to stop jobs alone.
+        const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
+        prompt = yield* Effect.promise(() => confirmQuitStopsRunningWork("unsaved", platform));
+        decision = prompt === "confirmed" ? "proceed" : "cancel";
+      }
+      if (Option.isSome(facts) && snapshot && (!alreadyQuitting || prompt !== "none"))
+        yield* facts.value.quitDecided(snapshot, prompt);
+      return decision;
     }),
   ).then(
     (proceed) => {
-      if (proceed) {
+      // A native installer owns the next quit. Never undo its synchronous "allowed" transition.
+      if (proceed === "handled" || quit.phase === "allowed") return;
+      if (proceed === "proceed") {
         shutDownForQuit(runEffect, quit);
         return;
       }
@@ -296,7 +323,7 @@ function quitFromSignal(
 
 /** @public */
 export const make = DesktopLifecycle.of({
-  relaunch: Effect.fn("desktop.lifecycle.relaunch")(function* (reason) {
+  relaunch: Effect.fn("desktop.lifecycle.relaunch")(function* (reason, channelSwitch) {
     const electronApp = yield* ElectronApp.ElectronApp;
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const state = yield* DesktopState.DesktopState;
@@ -304,8 +331,9 @@ export const make = DesktopLifecycle.of({
     yield* Effect.gen(function* () {
       yield* Effect.yieldNow;
       yield* Ref.set(state.quitting, true);
-      yield* requestDesktopShutdownAndWait();
-      if (environment.isDevelopment) {
+      const shutdown = requestDesktopShutdownAndWait();
+      yield* channelSwitch ? shutdown.pipe(Effect.timeout(SHUTDOWN_STALL_THRESHOLD)) : shutdown;
+      if (environment.isDevelopment && !channelSwitch) {
         yield* electronApp.exit(75);
         return;
       }
@@ -313,14 +341,22 @@ export const make = DesktopLifecycle.of({
       const appLinkPrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}:`;
       const args = yield* HostProcess.Arguments;
       yield* electronApp.relaunch({
-        execPath: yield* HostProcess.ExecutablePath,
-        args: args.slice(1).filter((arg) => !arg.toLowerCase().startsWith(appLinkPrefix)),
+        execPath: channelSwitch?.execPath ?? (yield* HostProcess.ExecutablePath),
+        args: channelSwitch
+          ? []
+          : args.slice(1).filter((arg) => !arg.toLowerCase().startsWith(appLinkPrefix)),
       });
       yield* electronApp.exit(0);
     }).pipe(
       Effect.catchCause((cause) => {
         const error = new DesktopLifecycleRelaunchError({ reason, cause });
-        return logLifecycleError(error.message, { error });
+        const logged = logLifecycleError(error.message, { error });
+        if (!channelSwitch) return logged;
+        // Teardown may already have stopped the backend. Release the profile even if the dialog fails.
+        return logged.pipe(
+          Effect.andThen(channelSwitch.reportFailure),
+          Effect.ensuring(electronApp.exit(1)),
+        );
       }),
       Effect.forkDetach,
       Effect.asVoid,

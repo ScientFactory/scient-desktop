@@ -14,15 +14,15 @@ import * as EventStore from "./EventStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import { layerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
-import { awaitThreadProjection } from "./testkit/awaitThreadProjection.testkit.ts";
+import { layerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
+import { awaitThreadProjection } from "../../testkit/awaitThreadProjection.testkit.ts";
 import {
   emptyState,
   makeProviderAdapter,
   makeProviderThread,
   modelSelection,
   runtimePolicy,
-} from "./testkit/ProviderSessionManagerTestHarness.ts";
+} from "../../testkit/ProviderSessionManagerTestHarness.ts";
 
 it.effect(
   "completes a second turn in a pooled thread whose workspace differs from the process cwd",

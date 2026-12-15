@@ -5,11 +5,15 @@
  */
 import { useEffect, useSyncExternalStore } from "react";
 
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { toastManager } from "../../components/ui/toast";
-import { m } from "~/i18n/messages";
-import { isSignInPageBlocked, openProviderAuthorizationPage } from "./providerSignInPage";
+import { onboardingForRequest } from "./onboardingSignIn";
+import {
+  isChromeProfileUnavailable,
+  isSignInPageBlocked,
+  openProviderAuthorizationPage,
+} from "./providerSignInPage";
 import {
   notifyProviderSignIn,
   type ProviderSignInKey,
@@ -32,7 +36,7 @@ const MAX_RETAINED_OPENINGS = 64;
 
 const openings = new Map<string, ProviderSignInOpening>();
 const surfaces = new Map<string, number>();
-let openPage: (url: string) => Promise<void> = openProviderAuthorizationPage;
+let openPage: typeof openProviderAuthorizationPage = openProviderAuthorizationPage;
 
 const openingKeyOf = (key: ProviderSignInKey, operationId: string) =>
   `${signInKeyOf(key)}\u0000${operationId}`;
@@ -54,15 +58,19 @@ export async function openProviderSignInPage(input: {
   readonly key: ProviderSignInKey;
   readonly operationId: string;
   readonly url: string;
+  readonly signInRequestId?: string | undefined;
+  readonly chromeProfile?: string | null | undefined;
   readonly providerName: string;
 }): Promise<void> {
   const id = openingKeyOf(input.key, input.operationId);
   setOpening(id, { status: "opening", error: null });
   try {
-    await openPage(input.url);
+    if (input.chromeProfile !== undefined) await openPage(input.url, input.chromeProfile);
+    else await openPage(input.url);
     setOpening(id, { status: "opened", error: null });
   } catch (error) {
     // The native error can name the link or local paths; users see fixed guidance.
+    const m = await getMessages();
     const blocked = isSignInPageBlocked(error);
     setOpening(id, {
       status: "failed",
@@ -70,14 +78,27 @@ export async function openProviderSignInPage(input: {
       ...(blocked ? { blocked } : {}),
     });
     if (hasProviderSignInSurface(input.key)) return;
+    const offerDefaultBrowser =
+      isChromeProfileUnavailable(error) && !onboardingForRequest(input.signInRequestId);
     toastManager.add({
       type: blocked ? "warning" : "error",
       title: blocked
         ? m(msg`${{ provider: input.providerName }} sign-in page blocked`)
         : m(msg`${{ provider: input.providerName }} sign-in didn’t open`),
       actionProps: {
-        children: m(msg({ context: "verb, opens the sign-in page" })`Open`),
-        onClick: () => void openProviderSignInPage(input),
+        children: offerDefaultBrowser
+          ? m(msg("Open in default browser"))
+          : m(msg({ context: "verb, opens the sign-in page" })`Open`),
+        onClick: () => {
+          const current = onboardingForRequest(input.signInRequestId);
+          void openProviderSignInPage(
+            offerDefaultBrowser
+              ? { ...input, chromeProfile: undefined }
+              : current
+                ? { ...input, chromeProfile: current.chromeProfile }
+                : input,
+          );
+        },
       },
     });
   }

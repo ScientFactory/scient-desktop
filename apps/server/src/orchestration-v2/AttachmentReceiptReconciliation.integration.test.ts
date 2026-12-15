@@ -59,7 +59,7 @@ import {
   type ThreadManagementServiceShape,
 } from "./ThreadManagementService.ts";
 import { dispatchCommand } from "./ThreadMessageIntake.ts";
-import { makeReplayServerConfig } from "./testkit/ProviderReplayHarness.ts";
+import { makeReplayServerConfig } from "../../testkit/ProviderReplayHarness.ts";
 
 // The intake reads the pending question first; these questions answer by form.
 const noPendingRuntimeRequests = () =>

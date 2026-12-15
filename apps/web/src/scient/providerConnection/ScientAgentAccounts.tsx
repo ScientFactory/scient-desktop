@@ -1,4 +1,4 @@
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import type {
   EnvironmentId,
   ProviderConnectionAccount,
@@ -19,7 +19,9 @@ import {
   XIcon,
 } from "lucide-react";
 import * as Schema from "effect/Schema";
-import { useState } from "react";
+import { useContext, useState } from "react";
+import { useEnvironmentIsOnThisDevice } from "./environmentLocality";
+import { OnboardingSignInContext } from "./onboardingSignIn";
 
 import { Button } from "../../components/ui/button";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -31,6 +33,7 @@ import {
   providerLifecycleFailureMessage,
 } from "./providerConnectionPresentation";
 import { ProviderSignInFailureText, ProviderSignInReportButton } from "./ProviderSignInReport";
+import { watchDesktopReturn } from "./providerSignInRequests";
 import { startProviderSignIn } from "./providerSignInFlow";
 import { useProviderSignInBrowser } from "./useProviderSignInBrowser";
 import {
@@ -41,7 +44,6 @@ import {
   scientAgentAnswerFor,
   scientAgentAnswerInput,
 } from "./scientAgentAccountList";
-import { m } from "~/i18n/messages";
 
 const ACCOUNT_METHOD = "scient_agent_account";
 
@@ -77,6 +79,9 @@ export function ScientAgentAccounts(props: {
   const disconnect = useAtomCommand(serverEnvironment.disconnectProvider, {
     reportFailure: false,
   });
+  const onThisDevice = useEnvironmentIsOnThisDevice(props.environmentId);
+  const onboarding = useContext(OnboardingSignInContext);
+  const m = useMessages();
   const [query, setQuery] = useState("");
   // What was typed belongs to the sign-in and question it was typed for.
   // Another client can replace that sign-in with one for a different account,
@@ -143,12 +148,26 @@ export function ScientAgentAccounts(props: {
     // the server rejected the start.
     const failure = await startProviderSignIn({
       key: signInKey,
+      chromeProfile: onboarding?.chromeProfile,
+      onStartResult: onboarding?.beginLaunch?.(props.provider, "accountOperation"),
       providerName,
       previousOperationId: operation?.operationId ?? null,
       start: async (signInRequestId) => {
+        const desktopReturn =
+          onThisDevice && account.kind !== "key"
+            ? await window.desktopBridge?.prepareProviderReturn?.().catch(() => null)
+            : null;
+        if (desktopReturn) watchDesktopReturn(signInKey, signInRequestId, desktopReturn);
+        onboarding?.requested(signInKey, signInRequestId, !!desktopReturn);
         const result = await startConnection({
           environmentId: props.environmentId,
-          input: { instanceId, method: ACCOUNT_METHOD, account: account.id, signInRequestId },
+          input: {
+            instanceId,
+            method: ACCOUNT_METHOD,
+            account: account.id,
+            signInRequestId,
+            ...(desktopReturn ? { desktopReturn } : {}),
+          },
         });
         if (result._tag === "Success") return result.value;
         throw isAtomCommandInterrupted(result)

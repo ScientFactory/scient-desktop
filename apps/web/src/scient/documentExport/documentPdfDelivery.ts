@@ -13,10 +13,10 @@ import type {
 } from "@t3tools/contracts";
 
 import type { useNavigate } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { ensureLocalApi } from "~/localApi";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -74,11 +74,12 @@ export async function deliverDocumentPdf(
   suggestedFileName: string,
 ): Promise<DocumentPdfDelivery> {
   const saved = await dependencies.saveCopy(published, suggestedFileName);
+  const m = await getMessages();
   switch (saved._tag) {
     case "cancelled":
       return { _tag: "cancelled" };
     case "failed":
-      throw new Error(saveFailureMessage(saved));
+      throw new Error(saveFailureMessage(saved, m));
     case "saved":
       return {
         _tag: "delivered",
@@ -129,8 +130,9 @@ export function documentPdfSavedNotice(input: {
   readonly published: ScientDocumentPdfPublished;
   readonly threadRef: ScopedThreadRef;
   readonly navigate: ReturnType<typeof useNavigate>;
+  readonly m: MessageResolver;
 }) {
-  const { delivery, published, threadRef, navigate } = input;
+  const { delivery, published, threadRef, navigate, m } = input;
   const actionProps = {
     children: m(msg({ context: "verb, opens the exported PDF" })`Open`),
     onClick: () =>

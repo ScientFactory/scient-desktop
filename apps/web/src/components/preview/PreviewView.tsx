@@ -1,6 +1,6 @@
 import { isElectron } from "~/env";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
@@ -131,6 +131,7 @@ import { ProfileSwitcher } from "~/scient/accounts/ProfileSwitcher";
 // SCIENT-FORK:START — Scient Accounts: a university sign-in's publisher step is covered.
 import {
   UniversitySignInCover,
+  useUniversityCover,
   useUniversityRestart,
 } from "~/scient/accounts/UniversitySignInCover";
 // SCIENT-FORK:END
@@ -316,6 +317,10 @@ export function PreviewView({
   const layoutZoomFactor = useBrowserLayoutZoomFactor(desktopOverlay?.zoomFactor ?? 1);
   const navStatus = previewNavStatus(snapshot, desktopOverlay);
   const url = navStatus._tag === "Idle" ? "" : navStatus.url;
+  // SCIENT-FORK:START — Hiding the native surface keeps it from painting over the sign-in cover.
+  const universityCover = useUniversityCover(threadRef, tabId, url);
+  const showPage = visible && !universityCover;
+  // SCIENT-FORK:END
   const clientPdfUrl =
     navStatus._tag === "Success" ? previewPdfAssetUrl(url, environmentHttpBaseUrl) : null;
   const loading = desktopOverlay?.loading ?? navStatus._tag === "Loading";
@@ -434,7 +439,7 @@ export function PreviewView({
         title: gt`Could not open this address`,
         description: isPreviewUrlNormalizationError(error)
           ? gt`Enter an http or https URL.`
-          : (thrownErrorMessage(error, m) ?? gt`An error occurred.`),
+          : (thrownErrorMessage(error, messages) ?? gt`An error occurred.`),
       });
     }
   };
@@ -456,7 +461,7 @@ export function PreviewView({
         title: gt`Could not open this address`,
         description: isPreviewUrlNormalizationError(error)
           ? gt`Enter an http or https URL.`
-          : (thrownErrorMessage(error, m) ?? gt`An error occurred.`),
+          : (thrownErrorMessage(error, messages) ?? gt`An error occurred.`),
       });
     }
   };
@@ -482,7 +487,7 @@ export function PreviewView({
       toastManager.add({
         type: "error",
         title: gt`Unable to change the browser tab`,
-        description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+        description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
       });
       return;
     }
@@ -611,7 +616,7 @@ export function PreviewView({
       toastManager.add({
         type: "error",
         title: gt`Unable to move the browser tab`,
-        description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+        description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
       });
       return;
     }
@@ -682,7 +687,7 @@ export function PreviewView({
       toastManager.add({
         type: "error",
         title: gt`Unable to update popped-out preview`,
-        description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+        description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
       });
     });
   };
@@ -720,7 +725,7 @@ export function PreviewView({
       if (artifact.blob === undefined || artifact.sizeBytes > maxBytes) {
         return "error" in limit
           ? limit.error
-          : fileAttachmentTooLargeMessage(name, artifact.blob ? maxBytes : readableBytes, m);
+          : fileAttachmentTooLargeMessage(name, artifact.blob ? maxBytes : readableBytes, messages);
       }
       if (composerRef?.current?.getAttachmentTargetKey() !== draftKey) return wrongChat;
       file = new File([artifact.blob], name, { type: artifact.mimeType });
@@ -786,7 +791,7 @@ export function PreviewView({
       renderCaptureToast();
     };
     const failureDescription = (error: unknown) =>
-      thrownErrorMessage(error, m) ?? gt`An error occurred.`;
+      thrownErrorMessage(error, messages) ?? gt`An error occurred.`;
 
     function attachToChat() {
       if (attaching) return;
@@ -849,7 +854,7 @@ export function PreviewView({
           toastManager.add({
             type: "error",
             title: gt`Unable to stop recording`,
-            description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+            description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
           });
         },
       );
@@ -857,7 +862,7 @@ export function PreviewView({
     }
     if (record) {
       void startBrowserRecording(runtimeTabId, threadRef, tabId).catch((error) => {
-        const description = thrownErrorMessage(error, m) ?? gt`An error occurred.`;
+        const description = thrownErrorMessage(error, messages) ?? gt`An error occurred.`;
         if (isBrowserRecordingStartCancelledError(error)) return;
         toastManager.add({
           type: "error",
@@ -873,7 +878,7 @@ export function PreviewView({
         toastManager.add({
           type: "error",
           title: gt`Unable to capture screenshot`,
-          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
         });
       },
     );
@@ -1089,9 +1094,6 @@ export function PreviewView({
           onClose={closeFind}
         />
       ) : null}
-      {/* SCIENT-FORK:START — Scient Accounts: a university sign-in's publisher step is covered. */}
-      {tabId ? <UniversitySignInCover threadRef={threadRef} tabId={tabId} url={url} /> : null}
-      {/* SCIENT-FORK:END */}
       {/* SCIENT-FORK:START — Scient Browser: Google sign-in is stopped and explained. */}
       {signInBlocked &&
       runtimeTabId &&
@@ -1306,7 +1308,7 @@ export function PreviewView({
                 threadId={threadRef.threadId}
                 tabId={snapshot.tabId}
                 pdfUrl={clientPdfUrl}
-                visible={visible}
+                visible={showPage}
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
                 onControl={(control) =>
@@ -1323,7 +1325,7 @@ export function PreviewView({
             <BrowserSurfaceSlot
               key={runtimeTabId}
               tabId={runtimeTabId}
-              visible={visible && !isUnreachable}
+              visible={showPage && !isUnreachable}
               className="absolute inset-0 h-full w-full"
             >
               {pageOverlays}
@@ -1336,6 +1338,9 @@ export function PreviewView({
             </div>
           )
         ) : null}
+        {/* SCIENT-FORK:START — Keep the sign-in cover outside the hidden browser surface. */}
+        {universityCover ? <UniversitySignInCover name={universityCover} /> : null}
+        {/* SCIENT-FORK:END */}
         {showEmptyState ? (
           <PreviewEmptyState
             threadRef={threadRef}

@@ -9,6 +9,7 @@ import {
   creatorDisplayName,
   resolveSourceIdentifier,
   titlesAgree,
+  verifiableSourceIdentifier,
   type ResolveSourceIdentifier,
   type SourceIdentifierResolution,
 } from "./SourceIdentifierResolver.ts";
@@ -60,6 +61,7 @@ import {
   type ScientSourceStoreLocation,
 } from "@scientfactory/scient-sources/library-root";
 import { withScientLibraryWatchNotices } from "@scientfactory/scient-sources/library-notice-watch";
+import { libraryDocumentsRoot } from "@scientfactory/scient-sources/project-files";
 import { readScientProjectPins } from "@scientfactory/scient-sources/project-pins";
 import {
   bulkUpdateScientSources,
@@ -364,7 +366,7 @@ export async function updateScientSource(
   // Find the documents before the key changes, so a scan failure leaves the old key in place.
   const scan =
     previousKey && previousKey !== input.metadata.citationKey
-      ? await scanCitationKeyRenameDocuments(input.root)
+      ? await scanCitationKeyRenameDocuments(input.root, "rename", previousKey)
       : undefined;
   const result = await updateScientSourceMetadata(input);
   const nextKey = result.record.citationKey;
@@ -673,12 +675,25 @@ export async function detachSourcePdf(input: Parameters<typeof detachScientSourc
   return detachScientSourcePdf(input);
 }
 
-function candidateEvidenceFields(candidate: ScientSourceCandidate): ReadonlySet<string> {
-  return new Set(
-    candidate.fieldProvenance.map((entry) =>
-      entry.field.startsWith("identifiers.") ? "identifiers" : entry.field,
-    ),
-  );
+// Add-time guesses and later corrections share a provenance shape. Only edits
+// replace an entire field (including identifiers), never an identifiers.N entry.
+async function correctedFields(root: ScientSourceStoreLocation, record: ScientSourceRecord) {
+  const edits = new Set<string>();
+  if (record.revision === 1) return edits;
+  for (const { field, origin, sourceField } of record.fieldProvenance) {
+    if (sourceField === null && (origin === "user" || origin === "agent") && !field.includes("."))
+      edits.add(field);
+  }
+  if (!edits.size) return edits;
+  const history = await listScientSourceRevisions(root, record.sourceId);
+  // When the original revision has expired, err on the side of preserving edits.
+  if (history?.at(-1)?.revision === 1) {
+    const changed = new Set(history.flatMap((revision) => revision.changes));
+    for (const field of edits) if (!changed.has(field)) edits.delete(field);
+  }
+  if (edits.has("issuedRaw") || edits.has("issuedYear")) edits.add("issuedRaw").add("issuedYear");
+  if (edits.has("type") || edits.has("customType")) edits.add("type").add("customType");
+  return edits;
 }
 
 function proposedMetadataValue<A>(input: {
@@ -714,6 +729,7 @@ function mergeRefreshedFieldProvenance(input: {
 }
 
 function proposeRefreshedSourceUpdate(input: {
+  readonly edits: ReadonlySet<string>;
   readonly record: ScientSourceRecord;
   readonly candidate: ScientSourceCandidate;
 }): {
@@ -722,7 +738,10 @@ function proposeRefreshedSourceUpdate(input: {
 } {
   const current = editableMetadataFromRecord(input.record);
   const candidate = input.candidate;
-  const evidence = candidateEvidenceFields(candidate);
+  const evidence = new Set(
+    candidate.fieldProvenance.map((entry) => provenanceEditableField(entry.field)),
+  );
+  for (const field of input.edits) evidence.delete(field);
   const takenFields = new Set<ScientSourceEditableField>();
   const customTypeEvidence = evidence.has("type") ? new Set(["customType"]) : evidence;
   const hasIssuedEvidence = evidence.has("issuedRaw") || evidence.has("issuedYear");
@@ -856,6 +875,7 @@ function proposeRefreshedSourceUpdate(input: {
 }
 
 export async function applyRefreshedSourceMetadata(input: {
+  readonly edits?: ReadonlySet<string>;
   readonly root: ScientSourceStoreLocation;
   readonly record: ScientSourceRecord;
   readonly candidate: ScientSourceCandidate;
@@ -863,6 +883,7 @@ export async function applyRefreshedSourceMetadata(input: {
 }) {
   const currentMetadata = editableMetadataFromRecord(input.record);
   const proposed = proposeRefreshedSourceUpdate({
+    edits: input.edits ?? (await correctedFields(input.root, input.record)),
     record: input.record,
     candidate: input.candidate,
   });
@@ -965,9 +986,7 @@ export async function refreshAndCheckSourceMetadata(input: {
 
   const materialSelection = selectScientSourceMaterial({ materials: record.attachments });
   const pdf = materialSelection._tag === "Selected" ? materialSelection.material : null;
-  const hasResolvableIdentifier = record.identifiers.some((identifier) =>
-    ["doi", "pmid", "arxiv"].includes(identifier.scheme.trim().toLowerCase()),
-  );
+  const hasResolvableIdentifier = verifiableSourceIdentifier(record.identifiers);
   if (!pdf && !hasResolvableIdentifier) {
     return unchecked({
       outcome: "unavailable" as const,
@@ -976,18 +995,28 @@ export async function refreshAndCheckSourceMetadata(input: {
       message:
         materialSelection._tag === "SeveralMaterials"
           ? "This source has several PDFs. Metadata refresh needs an explicit material choice."
-          : "Add a PDF, DOI, PMID or arXiv ID before refreshing this source's metadata.",
+          : "Add a PDF or a supported identifier before refreshing this source's metadata.",
     });
   }
 
-  // The same registry lookup as the check below, so the two agree on what the work is.
+  // Reuse the evidence only for this refresh and only if the checked identifier is unchanged.
+  let last: SourceIdentifierResolution | null = null;
+  const resolve: ResolveSourceIdentifier = async (identifiers) => {
+    const id = verifiableSourceIdentifier(identifiers);
+    if (last && id && last.identifier.scheme === id.scheme && last.identifier.value === id.value)
+      return last;
+    last = await (input.resolveIdentifier ?? resolveSourceIdentifier)(identifiers);
+    return last;
+  };
+  const edits = await correctedFields(root, record);
   const candidate = await refreshExistingSourceCandidate(
     {
+      edits,
       record,
       pdfMaterial: pdf,
       pdfPath: pdf ? sourceAttachmentAbsolutePath(root, pdf) : null,
     },
-    input.resolveIdentifier,
+    resolve,
   );
   const latest = await readScientSourceRecord(root, input.sourceId);
   if (!latest) throw new Error("The source was removed while its metadata was being checked.");
@@ -1000,6 +1029,7 @@ export async function refreshAndCheckSourceMetadata(input: {
     });
   }
   const refreshed = await applyRefreshedSourceMetadata({
+    edits,
     root,
     record: latest,
     candidate,
@@ -1016,9 +1046,30 @@ export async function refreshAndCheckSourceMetadata(input: {
     root,
     sourceId: input.sourceId,
     actor: input.actor,
-    ...(input.resolveIdentifier ? { resolveIdentifier: input.resolveIdentifier } : {}),
+    resolveIdentifier: resolve,
   }).catch(() => null);
   const registry = checked?.registry ?? null;
+  if (
+    refreshed.outcome === "unchanged" &&
+    hasResolvableIdentifier &&
+    registry !== "found" &&
+    checked?.outcome !== "stale"
+  ) {
+    return {
+      registry,
+      refresh: {
+        ...refreshed,
+        record: checked?.record ?? refreshed.record,
+        outcome: checked?.outcome === "updated" ? ("refreshed" as const) : ("unavailable" as const),
+        message:
+          registry === "mismatch"
+            ? "The registry title differs from this source. Check the identifier. The details were kept."
+            : registry === "not-found"
+              ? "The registry could not find this identifier. The details were kept."
+              : "The registry could not verify this source. Try again later.",
+      },
+    };
+  }
   if (checked?.outcome !== "updated") return { refresh: refreshed, registry };
   return {
     refresh: {
@@ -2136,7 +2187,9 @@ export async function syncManagedBibliographyWithImports(
   let imported = 0;
   for (const name of importEdited) {
     if (before.files.find((file) => file.name === name)?.state !== "edited") continue;
-    const file = await resolveProjectBibliographyFile(input.root, name);
+    const folder = library ? await libraryDocumentsRoot(input.root) : input.root;
+    if (!folder) throw new Error("This library does not manage a bibliography.");
+    const file = await resolveProjectBibliographyFile(folder, name);
     const result = await importBibliographyFile(
       {
         root: library ?? input.root,

@@ -18,13 +18,27 @@ vi.mock("~/state/server", async (original) => {
     },
   };
 });
+vi.mock("~/state/presentation", async (original) => {
+  const actual = await original<typeof import("~/state/presentation")>();
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      connectionPhaseAtom: () => "image-phase",
+    },
+  };
+});
 vi.mock("@effect/atom-react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@effect/atom-react")>();
   const { AsyncResult } = await import("effect/reactivity");
   return {
     ...actual,
     useAtomValue: (atom: unknown) =>
-      atom === "render-server-config" ? null : AsyncResult.initial(),
+      atom === "image-phase"
+        ? "connected"
+        : atom === "render-server-config"
+          ? null
+          : AsyncResult.initial(),
     useAtomRefresh: () => vi.fn(),
   };
 });

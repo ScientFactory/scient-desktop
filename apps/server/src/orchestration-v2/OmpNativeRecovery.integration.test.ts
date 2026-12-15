@@ -13,9 +13,9 @@ import { EffectOutboxV2 } from "./EffectOutbox.ts";
 import { EventStoreV2 } from "./EventStore.ts";
 import { OrchestrationEffectWorkerV2, runDaemon } from "./EffectWorker.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
-import type { ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
-import { waitForThread, waitForEffects, withNative } from "./testkit/OmpNativeConjunctions.ts";
+import { waitForThread, waitForEffects, withNative } from "../../testkit/OmpNativeConjunctions.ts";
 
 it.live.each(
   [false, true].map((startup) => ({
@@ -55,9 +55,9 @@ it.live.each(
       const oldSession = before.providerSessions[0];
       const oldOwner = oldSession ? Option.getOrNull(yield* sessions.get(oldSession.id)) : null;
       assert.equal(oldOwner === null, startup);
-      const prefixEvents: Array<ProviderAdapterV2Event> = [];
+      const prefixEvents: Array<ProviderAdapterEvent> = [];
       const prefix = oldOwner
-        ? yield* (yield* oldOwner.subscribeEvents!).events.pipe(
+        ? yield* (yield* oldOwner.subscribeEvents!()).events.pipe(
             Stream.tap((event) =>
               Effect.sync(() => {
                 prefixEvents.push(event);

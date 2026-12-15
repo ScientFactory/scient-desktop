@@ -12,11 +12,16 @@ import {
   resolveReviewedCodexArtifact,
   type ManagedRuntimeArtifact,
 } from "@scientfactory/provider-runtime";
-import type {
-  CodexSettings,
-  ProviderManagedRuntimeAction,
-  ProviderRuntimeSummary,
+import {
+  ProviderDriverKind,
+  type CodexSettings,
+  type ProviderManagedRuntimeAction,
+  type ProviderRuntimeSummary,
 } from "@t3tools/contracts";
+import {
+  makeManualOnlyProviderMaintenanceCapabilities,
+  type ProviderMaintenanceCapabilitiesResolver,
+} from "@t3tools/provider-core/server/maintenanceResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -231,6 +236,23 @@ export function isStandInForManagedCodex(
     (summary.actions.includes("repair") || summary.actions.includes("update"))
   );
 }
+
+/**
+ * Maintenance for PATH Codex while it stands in for the private copy. It offers
+ * no update of its own, but names the resolved PATH launcher as its
+ * installation: another instance configured to the same executable can update
+ * it, and that update must drain and hold this one too.
+ */
+export const codexStandInMaintenanceResolver: ProviderMaintenanceCapabilitiesResolver = {
+  resolve: (context) =>
+    Effect.succeed(
+      makeManualOnlyProviderMaintenanceCapabilities({
+        provider: ProviderDriverKind.make("codex"),
+        packageName: null,
+        ...(context ? { installPath: context.resolvedCommandPath } : {}),
+      }),
+    ),
+};
 
 export function resolveCodexRuntimeHomePath(input: {
   readonly effectiveHomePath: string | undefined;

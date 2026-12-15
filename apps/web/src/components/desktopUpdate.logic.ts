@@ -10,9 +10,9 @@ import {
   scientReleaseRepository,
 } from "@t3tools/shared/scientRelease";
 import { isWindowsPlatform } from "~/lib/utils";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 export type DesktopUpdateButtonAction = "download" | "install" | "none";
 
@@ -120,7 +120,7 @@ export function isBackgroundDesktopUpdate(
 
 export function getDesktopUpdateBackgroundTooltip(
   state: DesktopUpdateState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const version = state.availableVersion || null;
   if (state.status !== "downloading") {
@@ -146,7 +146,7 @@ export function getDesktopUpdateBackgroundTooltip(
 /** Scient's compact footer copy; action admission remains owned by the updater. */
 export function getScientDesktopUpdateLabel(
   state: DesktopUpdateState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (state.status === "downloading") {
     const percent = state.downloadPercent;
@@ -168,7 +168,7 @@ export function isDesktopUpdateButtonDisabled(state: DesktopUpdateState | null):
 
 export function getArm64IntelBuildWarningDescription(
   state: DesktopUpdateState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (!shouldShowArm64IntelBuildWarning(state)) {
     return resolve(msg("This install is using the correct architecture."));
@@ -196,9 +196,14 @@ export function getArm64IntelBuildWarningDescription(
   );
 }
 
+// SCIENT-FORK: Scient ships no .deb.
+export const manualUpdateGuidance = msg(
+  "This copy can’t install updates. Run the AppImage directly.",
+);
+
 export function getDesktopUpdateButtonTooltip(
   state: DesktopUpdateState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (state.status === "preparing") {
     return state.message ?? resolve(msg("Preparing update… You can keep working."));
@@ -237,6 +242,8 @@ export function getDesktopUpdateButtonTooltip(
         msg`Install failed for ${{ version: state.downloadedVersion }}. Click to retry.`,
       );
     }
+    // SCIENT-FORK: preserve localized failure guidance above a native handoff notice.
+    if (state.errorContext === null && state.message) return state.message;
     // SCIENT-FORK: the click opens the restart card.
     const version = state.downloadedVersion ?? state.availableVersion;
     return version === null
@@ -262,6 +269,7 @@ export function getDesktopUpdateButtonTooltip(
     }
     return state.message ?? resolve(msg("Update failed"));
   }
+  if (state.status === "manual") return resolve(msg("Manual update required"));
   const disabledReason = getDesktopUpdateDisabledReason(state, undefined, resolve);
   if (disabledReason) {
     return disabledReason;
@@ -274,21 +282,23 @@ export function getDesktopUpdateButtonTooltip(
 /** The hover card prints the version on its own line, so the plain titles leave it out. */
 export function getDesktopUpdateCardTitle(
   state: DesktopUpdateState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (
     state.errorContext === null &&
     state.notAppliedVersion !== getDesktopUpdateDownloadedVersion(state)
   ) {
     if (state.status === "available") return resolve(msg("Update ready to download"));
-    if (state.status === "downloaded") return resolve(msg("Update ready to install"));
+    // SCIENT-FORK: show the same native handoff status as About.
+    if (state.status === "downloaded")
+      return state.message ?? resolve(msg("Update ready to install"));
   }
   return getDesktopUpdateButtonTooltip(state, resolve);
 }
 
 export function getDesktopUpdateInstallConfirmationMessage(
   state: Pick<DesktopUpdateState, "availableVersion" | "downloadedVersion">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const version = state.downloadedVersion ?? state.availableVersion;
   const platform = typeof navigator === "undefined" ? "" : navigator.platform;
@@ -315,8 +325,17 @@ Any running tasks will be interrupted. Make sure you're ready before continuing.
     : `${confirmation}\n\n${windowsInstallWarning}`;
 }
 
-export function getDesktopUpdateActionError(result: DesktopUpdateActionResult): string | null {
-  if (!result.accepted || result.completed) return null;
+export function getDesktopUpdateActionError(
+  result: DesktopUpdateActionResult,
+  expectedVersion?: string,
+  resolve: MessageResolver = mSource,
+): string | null {
+  if (!result.accepted) {
+    return expectedVersion !== undefined && result.state.downloadedVersion !== expectedVersion
+      ? getDesktopUpdateButtonTooltip(result.state, resolve)
+      : null;
+  }
+  if (result.completed) return null;
   // SCIENT-FORK: still preparing means the installer took over; every failure leaves preparing.
   if (result.state.status === "preparing") return null;
   if (typeof result.state.message !== "string") return null;
@@ -352,12 +371,8 @@ export async function installDesktopUpdate(
   }
 }
 
-export function shouldToastDesktopUpdateActionResult(result: DesktopUpdateActionResult): boolean {
-  return getDesktopUpdateActionError(result) !== null;
-}
-
 export function canCheckForUpdate(state: DesktopUpdateState | null): boolean {
-  if (!state || !state.enabled) return false;
+  if (!state) return false;
   return (
     state.status !== "checking" &&
     state.status !== "downloading" &&
@@ -370,10 +385,10 @@ export function canCheckForUpdate(state: DesktopUpdateState | null): boolean {
 export function getDesktopUpdateDisabledReason(
   state: Pick<DesktopUpdateState, "enabled" | "status" | "message"> | null,
   managedDenial?: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (managedDenial !== undefined) return managedDenial;
-  if (!state || (state.enabled && state.status !== "disabled")) return null;
+  if (!state || state.status !== "disabled") return null;
   return (
     state.message?.trim() || resolve(msg("Automatic updates are not available in this build."))
   );
@@ -382,7 +397,7 @@ export function getDesktopUpdateDisabledReason(
 export function getDesktopUpdateIdleTooltip(
   state: DesktopUpdateState | null,
   managedDenial?: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const disabledReason = getDesktopUpdateDisabledReason(state, managedDenial, resolve);
   if (disabledReason) {

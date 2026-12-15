@@ -27,6 +27,7 @@ function fixture(scient: AccountsSnapshot["stores"]["scient"], environment = "sy
         onConnect={() => {}}
         snapshot={
           {
+            accountsProtocol: 6,
             stores: {
               scient,
               keychain: { platform: "macos", available: scient.protection === "keychain" },
@@ -92,6 +93,11 @@ it("distinguishes checking a private file, moving it, and silently probing Keych
       developmentIdentity: true,
     } as const;
     await using screen = await render(fixture(file));
+    // The standard move still uses the current server protocol, without restarting.
+    test.read.mockClear().mockResolvedValueOnce({ ok: true });
+    await button("Move protection to keychain").click();
+    expect(test.read).toHaveBeenCalledWith({});
+    expect(move).not.toHaveBeenCalled();
     await button("Manage").click();
     await expect.element(button("Open Keychain Access")).not.toBeInTheDocument();
     test.read.mockResolvedValueOnce({
@@ -101,7 +107,7 @@ it("distinguishes checking a private file, moving it, and silently probing Keych
     await button("Check open vault").click();
     await expect.element(page.getByText("Verified access to the open vault.")).toBeVisible();
     expect(move).not.toHaveBeenCalled();
-    await button("Move to Keychain").click();
+    await button("Use Scient Credentials").click();
     expect(move).toHaveBeenCalledTimes(1);
     await screen.rerender(fixture(native));
     await button("Manage").click();
@@ -111,9 +117,15 @@ it("distinguishes checking a private file, moving it, and silently probing Keych
     });
     await button("Check Keychain").click();
     await expect.element(page.getByText(/needs approval for a new session/)).toBeVisible();
-    await screen.rerender(fixture(file, "remote"));
+    await screen.rerender(fixture({ ...file, protection: "keychain" }));
+    await expect.element(button("Move protection to keychain")).not.toBeInTheDocument();
     await button("Manage").click();
-    await expect.element(button("Move to Keychain")).not.toBeInTheDocument();
+    await expect.element(button("Use Scient Credentials")).toBeVisible();
+    await expect.element(page.getByText(/Older versions and the CLI/)).toBeVisible();
+    await screen.rerender(fixture(file, "remote"));
+    await expect.element(button("Move protection to keychain")).not.toBeInTheDocument();
+    await button("Manage").click();
+    await expect.element(button("Use Scient Credentials")).not.toBeInTheDocument();
   } finally {
     platform.mockRestore();
     vi.unstubAllGlobals();

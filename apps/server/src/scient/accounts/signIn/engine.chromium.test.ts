@@ -65,7 +65,7 @@ beforeAll(async () => {
 afterAll(() => browser.close());
 
 /** The server browser's operations on one real tab, as `ServerBrowser` runs them; no close works. */
-const tabBroker = (page: Page, cdp: CDPSession) => {
+const tabBroker = (page: Page, cdp: CDPSession, waitForRedraw = false) => {
   const status = (): PreviewAutomationStatus => ({
     available: true,
     visible: true,
@@ -90,12 +90,23 @@ const tabBroker = (page: Page, cdp: CDPSession) => {
       case "accountType":
         return typeAccountValue(page, cdp, input);
       case "accountWaitForLoad":
-        return waitForAccountPage(page, input, timeoutMs);
+        // Our local form exposes its exact redraw boundary. Keep the real navigation wait,
+        // but don't spend the live site's settling delay on each read. A modal dialog
+        // blocks page evaluation, so the stalled-typing case keeps the real wait.
+        if (!waitForRedraw) return waitForAccountPage(page, input, timeoutMs);
+        await waitForAccountPage(page, { ...(input as object), settleMs: 0 }, timeoutMs);
+        await page.evaluate("window.redrawDone");
+        return {};
       case "accountHistory":
         return accountHistory(page, cdp, input);
       case "click":
       case "press":
-        return accountsWorldDispatch(page, cdp, input) ?? null;
+        return (
+          accountsWorldDispatch(page, cdp, input) ??
+          (operation === "click"
+            ? page.locator((input as { selector: string }).selector).click()
+            : page.keyboard.press((input as { key: string }).key))
+        );
       default:
         throw new Error(`No ${operation} here.`);
     }
@@ -160,7 +171,7 @@ const tapKeyIn = (
 ${script}
 document.getElementById("verify").addEventListener("submit", (event) => {
   event.preventDefault();
-  fetch("/verify", { method: "POST" }).then(() => {
+  window.redrawDone = fetch("/verify", { method: "POST" }).then(() => {
     const code = document.getElementById("code");
     ${redraw}
     document.querySelector("#verify p").remove();
@@ -196,7 +207,7 @@ document.getElementById("verify").addEventListener("submit", (event) => {
             Effect.andThen(id.startsWith("held:") ? Queue.offer(released, undefined) : Effect.void),
           ),
     });
-    const { broker, status, operate } = tabBroker(page, cdp);
+    const { broker, status, operate } = tabBroker(page, cdp, !dialogs);
     const invocation = {
       ...scope,
       environmentId: EnvironmentId.make("env-fixture"),
@@ -265,6 +276,84 @@ document.getElementById("verify").addEventListener("submit", (event) => {
       agentMayRead,
     };
   });
+
+it.live(
+  "university correction clears only Scient's unchanged password and keeps the same form editable",
+  () =>
+    Effect.gen(function* () {
+      const page = yield* Effect.promise(() => browser.newPage());
+      const cdp = yield* Effect.promise(() => page.context().newCDPSession(page));
+      yield* Effect.promise(async () => {
+        await page.route("**/*", (route) =>
+          route.fulfill({
+            contentType: "text/html",
+            body: `
+        <main><form><input id="name" autocomplete="username"><input id="pw" type="password">
+        <button>Sign in</button><p role="alert"></p></form></main>
+        <script>let presses=0;
+        document.querySelector("form").onsubmit = event => {
+          event.preventDefault();
+          document.querySelector("p").textContent = ++presses === 1 ? "Incorrect username or password." : "Repeated";
+        };</script>`,
+          }),
+        );
+        await page.goto("https://example.com/login");
+      });
+      const { broker } = tabBroker(page, cdp);
+      const fake = fakeAccounts({ profiles: [defaultBrowserProfileRecord(profileId)] });
+      const service = AccountsService.of({
+        ...fake.service,
+        setHandoff: (card) =>
+          Effect.gen(function* () {
+            expect(card.refused).toBe("password");
+            yield* Effect.promise(async () => {
+              expect(await page.locator("#pw").inputValue()).toBe("");
+              expect(await page.locator("#name").inputValue()).toBe("fixture-user");
+              await page.locator("#pw").fill("local-edit");
+              expect(await page.locator("p").textContent()).toBe("Incorrect username or password.");
+            });
+            yield* fake.service.cancelHandoff(card.handoffId);
+          }),
+      });
+      const result = yield* signIn(
+        scope,
+        {
+          ...account,
+          details: {
+            kind: "website",
+            sites: ["example.com", "https://example.com"],
+            username: "fixture-user",
+            institution: {
+              name: "Example",
+              domain: "example.com",
+              entityId: "https://example.com/idp",
+            },
+          },
+        },
+        { password: Redacted.make("synthetic-password") },
+        "tab-fixture",
+        {
+          userRun: true,
+          personTab: true,
+          person: { waitMs: 8_000, lookGapMs: 200, learnOrigins: true },
+        },
+      ).pipe(
+        Effect.provideService(AccountsService, service),
+        Effect.provideService(PreviewAutomationBroker, broker),
+        Effect.provideService(AgentInvocationContext, {
+          ...scope,
+          environmentId: EnvironmentId.make("env-fixture"),
+          providerSessionId: "session-fixture",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          capabilities: new Set(["preview", "accounts"] as const),
+          issuedAt: 0,
+        }),
+      );
+      expect(result).toMatchObject({ ended: "cancelled" });
+      expect(yield* Effect.promise(() => page.locator("#pw").inputValue())).toBe("local-edit");
+      yield* Effect.promise(() => page.close());
+    }),
+);
 
 it.live(
   "the authenticator code tapped into the person's tab is cleared, the tab private until it is",

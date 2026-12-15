@@ -63,6 +63,7 @@ import {
   ChatGptHandoffState,
 } from "./providerSetup.ts";
 import * as Schema from "effect/Schema";
+import { TextGenerationError } from "./git.ts";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import {
@@ -76,6 +77,9 @@ import {
   NonNegativeInt,
   ProjectId,
   ThreadId,
+  // SCIENT-FORK:START — literal folder paths.
+  NonBlankString,
+  // SCIENT-FORK:END
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
@@ -234,7 +238,7 @@ import {
   ProviderMcpSignInStartInput,
   ProviderMcpSignInStartResult,
   McpGatewayServerInput,
-  McpGatewaySignOutInput, // SCIENT-FORK
+  McpGatewaySignOutInput,
   McpGatewayServers,
   McpServerIcons,
   McpGatewaySignInCompleteInput,
@@ -261,6 +265,8 @@ import {
   IssueReactionInput,
   IssueScopeRef,
   IssueSetStateInput,
+  IssueSummariesInput,
+  IssueSummary,
   IssueTemplateList,
   IssueTrackerBindProjectInput,
   IssueTrackerConnectInput,
@@ -386,6 +392,11 @@ import {
   ProjectSearchEntriesResult,
   ProjectWriteFileError,
   ProjectWriteFileInput,
+  ProjectPodcastTextInput,
+  ProjectPodcastJobInput,
+  PodcastJobState,
+  PodcastJobEvent,
+  ProjectSubscribePodcastJobsInput,
   ProjectWriteFileResult,
 } from "./project.ts";
 import {
@@ -679,6 +690,7 @@ import {
   WsAccountsRemoveRpc,
   WsAccountsRestoreRpc,
   WsAccountsSaveRpc,
+  WsAccountsMoveVaultToKeychainRpc,
   WsAccountsSetAgentAccessRpc,
   WsAccountsSetControlsRpc,
   WsAccountsSetRenewAutomaticallyRpc,
@@ -750,6 +762,7 @@ import {
   WsWhatsAppStartLinkRpc,
   WsWhatsAppStatusRpc,
   WsWhatsAppSubscribeStatusRpc,
+  WsWhatsAppTalkRpc,
   WsWhatsAppUnlinkRpc,
 } from "./scient/whatsapp.ts";
 // SCIENT-FORK:END
@@ -796,6 +809,8 @@ import {
   WsVoiceDictationWaitRpc,
   WsVoiceCloudChoicesRpc,
   WsVoiceChooseCloudRpc,
+  WsVoiceNarrateRpc,
+  PodcastNarrationError,
   WsVoiceConfigureCloudRpc,
   WsVoiceSavedKeysRpc,
 } from "./scient/chatGptDictation.ts";
@@ -844,6 +859,9 @@ export const WS_METHODS = {
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
+  projectsSubscribePodcastJobs: "projects.subscribePodcastJobs",
+  projectsPodcastText: "projects.podcastText",
+  projectsPodcastJob: "projects.podcastJob",
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
@@ -1013,6 +1031,9 @@ export const WS_METHODS = {
   // SCIENT-FORK:START — Scient custom model methods.
   ...SCIENT_CUSTOM_MODEL_WS_METHODS,
   // SCIENT-FORK:END
+  // SCIENT-FORK:START — online history optimization.
+  serverOptimizeHistory: "server.optimizeHistory",
+  // SCIENT-FORK:END
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   peerLinksList: "peerLinks.list",
   peerLinksNames: "peerLinks.names",
@@ -1127,6 +1148,7 @@ export const WS_METHODS = {
   // Issue tracking methods
   issuesList: "issues.list",
   issuesDetail: "issues.detail",
+  issuesSummaries: "issues.summaries",
   issuesComments: "issues.comments",
   issuesTemplates: "issues.templates",
   issuesCandidates: "issues.candidates",
@@ -1470,6 +1492,13 @@ const WsThreadHandoffAdoptRpc = Rpc.make(WS_METHODS.threadHandoffAdopt, {
   success: Schema.Struct({}),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
+
+// SCIENT-FORK:START — online history optimization.
+const WsServerOptimizeHistoryRpc = Rpc.make(WS_METHODS.serverOptimizeHistory, {
+  payload: Schema.Struct({ action: Schema.Literals(["pause", "optimize"]) }),
+  error: Schema.Union([DatabaseReclaimError, EnvironmentAuthorizationError]),
+});
+// SCIENT-FORK:END
 
 const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabaseSpace, {
   payload: Schema.Struct({}),
@@ -1993,6 +2022,12 @@ const WsIssuesListRpc = Rpc.make(WS_METHODS.issuesList, {
   error: IssueRpcError,
 });
 
+const WsIssuesSummariesRpc = Rpc.make(WS_METHODS.issuesSummaries, {
+  payload: IssueSummariesInput,
+  success: Schema.Array(IssueSummary),
+  error: IssueRpcError,
+});
+
 const WsIssuesDetailRpc = Rpc.make(WS_METHODS.issuesDetail, {
   payload: IssueDetailInput,
   success: IssueDetail,
@@ -2226,6 +2261,25 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsSubscribePodcastJobsRpc = Rpc.make(WS_METHODS.projectsSubscribePodcastJobs, {
+  payload: ProjectSubscribePodcastJobsInput,
+  success: PodcastJobEvent,
+  error: Schema.Union([PodcastNarrationError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsProjectsPodcastTextRpc = Rpc.make(WS_METHODS.projectsPodcastText, {
+  payload: ProjectPodcastTextInput,
+  success: Schema.Struct({ reply: Schema.String }),
+  error: Schema.Union([TextGenerationError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsPodcastJobRpc = Rpc.make(WS_METHODS.projectsPodcastJob, {
+  payload: ProjectPodcastJobInput,
+  success: Schema.NullOr(PodcastJobState),
+  error: Schema.Union([PodcastNarrationError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsRenameFileRpc = Rpc.make(WS_METHODS.projectsRenameFile, {
   payload: ProjectRenameFileInput,
   success: ProjectRenameFileResult,
@@ -2289,7 +2343,9 @@ const WsProjectsCreateFromThreadRpc = Rpc.make(WS_METHODS.projectsCreateFromThre
 export const ThreadWorkspaceDestination = Schema.Union([
   Schema.Struct({ type: Schema.Literal("project"), projectId: ProjectId }),
   Schema.Struct({ type: Schema.Literal("scratch") }),
-  Schema.Struct({ type: Schema.Literal("directory"), path: TrimmedNonEmptyString }),
+  // SCIENT-FORK:START — a picked folder moves the thread to that exact folder.
+  Schema.Struct({ type: Schema.Literal("directory"), path: NonBlankString }),
+  // SCIENT-FORK:END
   Schema.Struct({ type: Schema.Literal("project-directory"), path: TrimmedNonEmptyString }),
 ]);
 export type ThreadWorkspaceDestination = typeof ThreadWorkspaceDestination.Type;
@@ -2299,7 +2355,9 @@ const WsThreadsMoveWorkspaceRpc = Rpc.make(WS_METHODS.threadsMoveWorkspace, {
     threadId: ThreadId,
     target: ThreadWorkspaceDestination,
   }),
-  success: Schema.Struct({ projectId: ProjectId, cwd: TrimmedNonEmptyString }),
+  // SCIENT-FORK:START — report the folder the thread now works in, as is.
+  success: Schema.Struct({ projectId: ProjectId, cwd: NonBlankString }),
+  // SCIENT-FORK:END
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
@@ -2472,7 +2530,7 @@ const WsMcpGatewaySignInCompleteRpc = Rpc.make(WS_METHODS.mcpGatewaySignInComple
 });
 
 const WsMcpGatewaySignOutRpc = Rpc.make(WS_METHODS.mcpGatewaySignOut, {
-  payload: McpGatewaySignOutInput, // SCIENT-FORK
+  payload: McpGatewaySignOutInput,
   success: Schema.Void,
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
 });
@@ -3313,6 +3371,9 @@ export const WsServerManagementRpcGroup = RpcGroup.make(
   WsServerRemoveCustomModelRpc,
   WsServerTestCustomModelRpc,
   WsServerGetSettingsRpc,
+  // SCIENT-FORK:START — online history optimization.
+  WsServerOptimizeHistoryRpc,
+  // SCIENT-FORK:END
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
   WsPeerLinksListRpc,
@@ -3365,6 +3426,7 @@ export const WsServerManagementRpcGroup = RpcGroup.make(
 
 export const WsRepositoryRpcGroup = RpcGroup.make(
   WsIssuesListRpc,
+  WsIssuesSummariesRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,
   WsIssuesTemplatesRpc,
@@ -3444,6 +3506,9 @@ export const WsRepositoryRpcGroup = RpcGroup.make(
   WsProjectsCreateFromThreadRpc,
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
+  WsProjectsSubscribePodcastJobsRpc,
+  WsProjectsPodcastTextRpc,
+  WsProjectsPodcastJobRpc,
   WsProjectsRenameFileRpc,
   WsProjectsDeleteFileRpc,
   WsProjectsListFileVersionsRpc,
@@ -3485,6 +3550,7 @@ export const WsWorkspaceRpcGroup = RpcGroup.make(
   WsVoiceDictationWaitRpc,
   WsVoiceCloudChoicesRpc,
   WsVoiceChooseCloudRpc,
+  WsVoiceNarrateRpc,
   WsVoiceConfigureCloudRpc,
   WsVoiceSavedKeysRpc,
   // SCIENT-FORK:END
@@ -3567,6 +3633,7 @@ export const WsInteractiveRpcGroup = RpcGroup.make(
   WsWhatsAppSubscribeStatusRpc,
   WsWhatsAppStartLinkRpc,
   WsWhatsAppCancelLinkRpc,
+  WsWhatsAppTalkRpc,
   WsWhatsAppUnlinkRpc,
   // SCIENT-FORK:END
   WsSubscribePreviewEventsRpc,
@@ -3682,6 +3749,7 @@ export const WsAccountsRpcGroup = RpcGroup.make(
   WsAccountsRemoveRpc,
   WsAccountsRestoreRpc,
   WsAccountsSaveRpc,
+  WsAccountsMoveVaultToKeychainRpc,
   WsAccountsSetAgentAccessRpc,
   WsAccountsSetControlsRpc,
   WsAccountsSetRenewAutomaticallyRpc,

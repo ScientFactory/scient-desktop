@@ -1,7 +1,7 @@
 // The built-in scratch project's stored title is English; its group label follows the interface language
 // unless the user renamed the project.
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { mFallback, type M } from "gt-i18n";
+import { mSource, type M } from "gt-i18n";
 import { expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
@@ -27,7 +27,7 @@ function scratchProject(overrides: Partial<EnvironmentProject> = {}): Environmen
 
 /** Stands in for the Hebrew catalog: translates the one message under test. */
 const hebrew: M = (encodedMsg, options) => {
-  const english = mFallback(encodedMsg, options);
+  const english = mSource(encodedMsg, options);
   return (english === "No project" ? "ללא פרויקט" : english) as typeof english;
 };
 

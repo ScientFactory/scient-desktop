@@ -7,6 +7,7 @@ import {
   encodeOmpModelSlug,
   ompModelThinkingLevels,
   ompModelToServerModel,
+  ompReportedThinkingLevel,
   ompThinkingLevel,
 } from "./OmpModel.ts";
 
@@ -45,6 +46,11 @@ describe("Oh My Pi model slugs", () => {
 
   it("keeps only known thinking levels and exposes them as a reasoning option", () => {
     expect(ompThinkingLevel("xhigh")).toBe("xhigh");
+    // A person cannot select `persistent`, but the agent can report running at it, and a change rolls back to it.
+    expect(ompThinkingLevel("persistent")).toBeUndefined();
+    expect(ompReportedThinkingLevel("persistent")).toBe("persistent");
+    expect(ompReportedThinkingLevel("high")).toBe("high");
+    expect(ompReportedThinkingLevel("turbo")).toBeUndefined();
     expect(ompThinkingLevel("turbo")).toBeUndefined();
     const model = ompModelToServerModel({
       provider: "anthropic",

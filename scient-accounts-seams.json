@@ -226,6 +226,11 @@
       "purpose": "Pass the owning environment, thread, runtime tab and profile to preview account controls, show the profile switcher in place of the profile-name badge, and cover a university sign-in's publisher step."
     },
     {
+      "path": "apps/web/src/routes/__root.tsx",
+      "anchor": "<BackgroundBrowserHost />",
+      "purpose": "Show the original verification tab for a background sign-in or paper request on any route."
+    },
+    {
       "path": "apps/web/src/routeTree.gen.ts",
       "anchor": "import { Route as ChatSettingsAccountsRouteImport }",
       "purpose": "Generated registration for Settings Accounts; regenerated from routes without hand edits or fork markers."
@@ -591,6 +596,21 @@
       "path": "apps/server/src/provider/ScientAwareness.ts",
       "anchor": "scient_account_request",
       "purpose": "Guide agents to use existing access for the same account and target before asking the user to sign in."
+    },
+    {
+      "path": "apps/server/src/mcp/toolkits/podcasts/tools.ts",
+      "anchor": "import { accountSessionScope } from \"../../../scient/accounts/agent/scope.ts\";",
+      "purpose": "Forward the agent's account authorization when starting podcast narration."
+    },
+    {
+      "path": "apps/server/src/scient/podcast/PodcastJobs.ts",
+      "anchor": "actor: AccountSessionScope",
+      "purpose": "Scope narration jobs to the agent's authorized project account access."
+    },
+    {
+      "path": "apps/server/src/scient/podcast/narratePodcastPassage.ts",
+      "anchor": "agent?: AccountSessionScope",
+      "purpose": "Pass account authorization through to the selected cloud narrator."
     },
     {
       "path": "apps/server/src/scient/extensions/ScientThreadMcpStatusBridge.ts",

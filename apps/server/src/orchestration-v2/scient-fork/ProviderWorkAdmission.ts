@@ -13,7 +13,7 @@ import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import type { OrchestratorDispatchError } from "../Orchestrator.ts";
-import type { ProviderAdapterV2SessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderSessionManagerV2Shape } from "../ProviderSessionManager.ts";
 
 type ProviderWorkAdmitCommand = Extract<
@@ -43,12 +43,12 @@ export const classifyProviderWorkAdmission = ({
     OrchestrationV2ThreadProjection,
     "thread" | "providerThreads" | "providerSessions" | "runs"
   >;
-  readonly session: Option.Option<ProviderAdapterV2SessionRuntime>;
+  readonly session: Option.Option<ProviderAdapterSessionRuntime>;
   readonly path: Pick<Path.Path, "isAbsolute">;
 }):
   | { readonly type: "refused"; readonly cause: string }
   | { readonly type: "deferred" }
-  | { readonly type: "admitted"; readonly owner: ProviderAdapterV2SessionRuntime } => {
+  | { readonly type: "admitted"; readonly owner: ProviderAdapterSessionRuntime } => {
   const nativeThread = projection.providerThreads.find(
     (row) => row.id === command.providerThreadId,
   );
@@ -136,7 +136,7 @@ export const commitProviderWorkAdmission = Effect.fn(
   readonly DispatchError: typeof OrchestratorDispatchError;
   readonly providerSessions: Pick<ProviderSessionManagerV2Shape, "withProviderWorkAdmission">;
   readonly command: ProviderWorkAdmitCommand;
-  readonly owner: ProviderAdapterV2SessionRuntime | undefined;
+  readonly owner: ProviderAdapterSessionRuntime | undefined;
   readonly commit: Effect.Effect<A, E, R>;
 }) {
   if (owner === undefined)

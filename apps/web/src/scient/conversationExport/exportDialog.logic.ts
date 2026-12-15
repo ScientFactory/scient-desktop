@@ -8,7 +8,7 @@ import type {
 
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import type { ConversationExportFormatRegistration } from "./formatRegistry";
 
 /** Shown briefly above the Include switch the user just enabled. */
@@ -34,7 +34,7 @@ export function exportFormatAvailability(
   format: ConversationExportFormat,
   preparation: ScientConversationExportPreparation,
   registrations: ReadonlyArray<ConversationExportFormatRegistration>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ExportFormatAvailability {
   const registration = registrations.find((entry) => entry.format === format);
   const capability = preparation.formats.find((entry) => entry.format === format);
@@ -80,7 +80,7 @@ export function offeredVariant(
 
 export function exportDialogWarnings(
   preparation: ScientConversationExportPreparation,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReadonlyArray<string> {
   return preparation.runningTurnOmitted ? [resolve(RUNNING_TURN_WARNING)] : [];
 }
@@ -90,7 +90,7 @@ export function exportSaveLabel(
   state: ExportDialogState,
   preparation: ScientConversationExportPreparation,
   registrations: ReadonlyArray<ConversationExportFormatRegistration>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const registration = selectedRegistration(state, registrations);
   const variant = offeredVariant(state, preparation, registrations);

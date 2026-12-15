@@ -11,24 +11,7 @@
     " ist verfügbar. Sie enthält möglicherweise eine Korrektur."
   ],
   "72dea87608e4858d": ["Auf ", ["version"], " aktualisieren"],
-  "2a437b0baca05cc7": [
-    ["version"],
-    " wird heruntergeladen. Scient startet neu, wenn der Download abgeschlossen ist."
-  ],
-  "7b602981faf16d75": [
-    ["version"],
-    " wird heruntergeladen (",
-    ["percent"],
-    " %). Scient startet neu, wenn der Download abgeschlossen ist."
-  ],
   "3805a962e42f625b": ["Installiere ", ["version"], ". Scient startet danach neu."],
-  "bf2b26aeee1552f1": [
-    "Version ",
-    ["version"],
-    " lief auf diesem Computer korrekt. Lade sie herunter und installiere sie, um zurückzuwechseln."
-  ],
-  "518893f91e445430": [["version"], " herunterladen"],
-  "60372d4553a730fd": "Hol dir eine andere Version von der Release-Seite.",
   "c53bda742e62e95f": "Releases öffnen",
   "a6971a3309e3a4da": "Die verwaltete Richtlinie deiner Organisation hat den Start von Scient verhindert. Sende die folgenden Details an deine IT-Administration.",
   "35a56e9d556a56de": "Scient konnte nicht starten",
@@ -117,6 +100,7 @@
   "5fc83e63e028cfed": "Browservorschau",
   "9a977b37cce7d9ea": "Unbenannter Passkey",
   "8cfcc2b2943aae3e": "Passkey auswählen",
+  "aa767c13bd9b77d7": "Falls du ein AppImage entpackt hast, ändere das Ziel deiner Verknüpfung auf die ursprüngliche AppImage-Datei. Bei einer Installation über einen Paketmanager nutze diesen für Updates.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stable",
   "401d077e95c45668": "Du bist auf dem neuesten Stand!",
@@ -220,10 +204,34 @@
   "7b82ecc522028dbb": "Bild kopieren",
   "a99041bf11de0677": "Desktop-Konfiguration",
   "4188ef53a7b02ef1": "Bilder",
+  "c38ec1ad5100c82e": "Manuelles Update erforderlich",
+  "a7d49c095609febd": "Diese Kopie kann keine Updates installieren. Starte das AppImage direkt.",
+  "9836bb67559ddebc": "Downloads öffnen",
   "e7526290d42a763c": [["appName"], " öffnen"],
   "083c10d521789185": "Vollständig beenden",
   "3dc72d36f773ee32": "Verlassen",
   "21da1557b49dac2b": "Bleiben",
   "91e43e48467582a4": "Diese Seite verlassen?",
-  "024cc23f99870bbd": "Deine Änderungen werden möglicherweise nicht gespeichert."
+  "024cc23f99870bbd": "Deine Änderungen werden möglicherweise nicht gespeichert.",
+  "a296e790f9a214aa": ["Zu ", ["requestedApp"], " wechseln?"],
+  "0ce4afa127b42905": [
+    "Beim Wechsel wird ",
+    ["runningApp"],
+    " geschlossen. Befehle in lokalen Terminals werden beendet, und laufende Agenten können unterbrochen werden."
+  ],
+  "ca6445ddae9080f7": ["Zu ", ["requestedApp"], " wechseln"],
+  "a1f25b9eb19f653d": ["Wechsel zu ", ["requestedApp"], " nicht möglich"],
+  "e596d72661bcd5cc": "Prüfe, ob die App noch installiert ist und du sie öffnen darfst.",
+  "bc6141a0927f0417": [
+    "Nach dieser Meldung wird ",
+    ["runningApp"],
+    " geschlossen. Öffne ",
+    ["requestedApp"],
+    " selbst, um fortzufahren."
+  ],
+  "542df728e6d87def": "Auf der Releases-Seite findest du Updates.",
+  "4b99117c06a10209": ["Version ", ["version"], ". Logs: ", ["logDir"]],
+  "6c3f08d4b41e1e24": "Diese Version von Scient unterstützt den Migrationsverlauf der Datenbank nicht. Verwende den Build, der zuletzt in die Datenbank geschrieben hat, oder installiere ein kompatibles Update.",
+  "6c20f0e321c37953": [["version"], " wird heruntergeladen."],
+  "c94fd55a1205c79a": [["version"], " wird heruntergeladen (", ["percent"], " %)."]
 }

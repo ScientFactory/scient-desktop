@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The library location is a folder beside the Promise-based Sources store.
+import { nestedLocation, scientProjectRootFor } from "@scientfactory/scient-sources/project-files";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -119,6 +120,38 @@ export const resolveScientSourcesStoreFor = Effect.fn("ScientSourcesBackend.reso
   /** Background work waits for a running move; a request waits its bound (`ScientLibraryMoveWait`). */
   wait: "bounded" | "until-done" = "bounded",
 ) {
+  const nested = nestedLocation(project.root);
+  if (nested) {
+    const [target, owner] = yield* Effect.tryPromise({
+      try: () =>
+        Promise.all([scientProjectRootFor(project.root), readScientProjectIdentity(nested.owner)]),
+      catch: (cause) =>
+        new ScientLibraryRecoveryError({
+          message: "This library is unavailable. Refresh the project and check its libraries.",
+          cause,
+        }),
+    });
+    const store = yield* resolveOwnerStore(
+      { root: nested.owner, projectId: owner.projectId },
+      access,
+      actor,
+      wait,
+    );
+    if (store.kind !== "library")
+      return yield* new ScientLibraryRecoveryError({
+        message: "Nested libraries require the personal Library.",
+        cause: null,
+      });
+    return { ...store, root: target.root };
+  }
+  return yield* resolveOwnerStore(project, access, actor, wait);
+});
+const resolveOwnerStore = Effect.fn("ScientSourcesBackend.owner")(function* (
+  project: ScientSourcesProject,
+  access: ScientSourcesAccess,
+  actor: ScientSourceActor,
+  wait: "bounded" | "until-done",
+) {
   const backend = yield* ScientSourcesBackend;
   if (backend === "project") return projectStore(project);
   // Read optionally, so the project backend adds no service requirement to any caller.
@@ -186,7 +219,7 @@ export const resolveScientLibraryStoreAt = Effect.fn("ScientSourcesBackend.resol
   ) {
     if ((yield* ScientSourcesBackend) === "project") return null;
     const { projectId } = yield* Effect.tryPromise({
-      try: () => readScientProjectIdentity(root),
+      try: () => scientProjectRootFor(root),
       catch: () =>
         new ScientLibraryProjectError({ message: "This folder is not a Scient project." }),
     });

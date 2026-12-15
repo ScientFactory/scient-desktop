@@ -39,10 +39,10 @@ import {
 import { accountsState } from "./accountsState";
 import { useAccountCommand, useAccounts } from "./useAccounts";
 import { useSignIn } from "./useSignIn";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /** "10:14", "yesterday 18:40", or a date: times on these lines are labels only. */
-function when(iso: string, now = new Date(), resolve: MessageResolver = m) {
+function when(iso: string, now = new Date(), resolve: MessageResolver) {
   const at = new Date(iso);
   const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const day = (date: Date) => date.toDateString();
@@ -53,7 +53,7 @@ function when(iso: string, now = new Date(), resolve: MessageResolver = m) {
   return `${at.toLocaleDateString()} ${time}`;
 }
 
-function stateText(state: RemoteState, now: Date, resolve: MessageResolver = m) {
+function stateText(state: RemoteState, now: Date, resolve: MessageResolver) {
   switch (state.kind) {
     case "sharing-off":
       return resolve(msg("doesn't get your sign-ins: sending them is off"));
@@ -88,12 +88,7 @@ function stateText(state: RemoteState, now: Date, resolve: MessageResolver = m) 
   }
 }
 
-function remoteText(
-  label: string,
-  view: RemoteView,
-  now = new Date(),
-  resolve: MessageResolver = m,
-) {
+function remoteText(label: string, view: RemoteView, now = new Date(), resolve: MessageResolver) {
   const { needsYou } = view;
   return [
     `${label} · ${stateText(view.state, now, resolve)}`,

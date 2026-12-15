@@ -1,6 +1,5 @@
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 
-import { m } from "~/i18n/messages";
 import type {
   EnvironmentId,
   ScientSourceRestoreResult,
@@ -13,6 +12,7 @@ import { Button } from "../../components/ui/button";
 import { Popover, PopoverPopup, PopoverTitle } from "../../components/ui/popover";
 import { ScrollArea } from "../../components/ui/scroll-area";
 import { toastManager } from "../../components/ui/toast";
+import type { MessageResolver } from "~/i18n/messages";
 import {
   deleteScientSourcesPermanently,
   readScientSourceTrash,
@@ -31,12 +31,13 @@ async function restoreSourceFromTrash(input: {
   readonly environmentId: EnvironmentId;
   readonly root: string;
   readonly sourceId: string;
+  readonly m: MessageResolver;
 }): Promise<ScientSourceRestoreResult> {
   const result = await restoreScientSource(input.environmentId, {
     root: input.root,
     sourceId: input.sourceId,
   });
-  const problem = restoreProblem(result);
+  const problem = restoreProblem(result, input.m);
   if (problem) throw new Error(problem);
   return result;
 }
@@ -49,9 +50,11 @@ export function announceSourceMovedToTrash(input: {
   readonly title: string | null;
   /** On a personal Library: how many other projects have the source. */
   readonly alsoPinnedIn?: number;
+  readonly m: MessageResolver;
   readonly onRestored: () => Promise<unknown>;
 }) {
-  const elsewhere = alsoInOtherProjectsLabel(input.alsoPinnedIn);
+  const { m } = input;
+  const elsewhere = alsoInOtherProjectsLabel(input.alsoPinnedIn, m);
   const id = toastManager.add({
     type: "success",
     title: m(msg("Moved to Trash")),
@@ -70,7 +73,7 @@ export function announceSourceMovedToTrash(input: {
             toastManager.add({
               type: "error",
               title: m(msg("Source could not be restored")),
-              description: sourcesErrorMessage(cause),
+              description: sourcesErrorMessage(cause, m),
             }),
           );
       },
@@ -87,6 +90,7 @@ export function SourceTrashPopover(props: {
   readonly onChanged: () => Promise<unknown>;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [listing, setListing] = useState<ScientSourceTrashListing | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [confirmingEmpty, setConfirmingEmpty] = useState(false);
@@ -97,7 +101,7 @@ export function SourceTrashPopover(props: {
     try {
       setListing(await readScientSourceTrash(props.environmentId, { root: props.root }));
     } catch (cause) {
-      setProblem(sourcesErrorMessage(cause));
+      setProblem(sourcesErrorMessage(cause, m));
     }
   };
 
@@ -109,7 +113,7 @@ export function SourceTrashPopover(props: {
         try {
           await work();
         } catch (cause) {
-          setProblem(sourcesErrorMessage(cause));
+          setProblem(sourcesErrorMessage(cause, m));
           return;
         }
         // Each list is read on its own: the Library's failing leaves the Trash's to show.
@@ -239,6 +243,7 @@ export function SourceTrashPopover(props: {
                         environmentId: props.environmentId,
                         root: props.root,
                         sourceId: entry.sourceId,
+                        m,
                       }),
                     )
                   }

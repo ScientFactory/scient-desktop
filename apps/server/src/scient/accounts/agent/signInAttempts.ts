@@ -1,3 +1,4 @@
+import * as Queue from "effect/Queue";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -19,7 +20,14 @@ export interface Pending {
   readonly attemptId: string;
   readonly accountId: AccountId;
   readonly invocation: Invocation;
+  readonly version?: string;
   readonly tabId: PreviewTabId;
+  /** The pre-login comparison for a code step, bound to this exact saved login. */
+  readonly sessionStart?: {
+    readonly digests: readonly string[];
+    readonly passwordVersion: string;
+    readonly updatedAt: string;
+  };
   readonly submissions: ReadonlyArray<SignInSubmission>;
   readonly submittedAt?: number | undefined;
 }
@@ -133,6 +141,8 @@ export class SignInAttempts extends Context.Service<
       string,
       { readonly invocation: Invocation; readonly tabId: PreviewTabId; readonly origin: string }
     >;
+    /** Browser sign-ins completed outside the paper worker, consumed after activation. */
+    readonly browserSignIns?: Queue.Queue<AccountId>;
     /** By tab: the person's tabs whose history may still show a code Scient typed. */
     readonly privateHistory: Map<PreviewTabId, PrivateHistory>;
     /** By account: when its sign-in attempts of the last hour began. */
@@ -215,6 +225,8 @@ export const layer = Layer.effect(
   SignInAttempts,
   Effect.gen(function* () {
     const attempts = makeSignInAttempts();
+    const browserSignIns = yield* Queue.unbounded<AccountId>();
+    yield* Effect.addFinalizer(() => Queue.shutdown(browserSignIns));
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         attempts.typed.clear();
@@ -222,6 +234,6 @@ export const layer = Layer.effect(
         attempts.privateHistory.clear();
       }),
     );
-    return attempts;
+    return { ...attempts, browserSignIns };
   }),
 );

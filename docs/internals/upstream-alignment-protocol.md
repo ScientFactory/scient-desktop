@@ -213,7 +213,7 @@ or replace `lastRefreshMerge` with an owned-main merge.
 ### Compose reviewed owned implementation branches
 
 Every merge parent the alignment introduces must be official T3 history or a commit already in
-owned `main`; the provenance checker admits nothing else. Land an independently reviewed Scient
+owned `main`; the provenance checker admits nothing else. Land a reviewed Scient
 implementation lane through its own pull request first, then carry it into the alignment with the
 ordinary owned-main catch-up above. Composing unlanded lanes directly into the alignment, and
 especially through octopus merges, produces history the required check rejects.
@@ -397,8 +397,8 @@ upstream source text, count imports/files/lines or assert a relocated call's spe
 obsolete source-text/wiring guards rather than repin them to an extracted module. Keep genuine
 behavior coverage and use source/locator review only as bounded structural evidence.
 
-Hand back each completed family with its immutable commit/tree, scoped qualification and a completed
-independent review by a different reviewer. Preserve failed attempts and limits alongside the handback.
+Hand back each completed family with its immutable commit/tree, scoped qualification and
+[review results](../../AGENTS.md#verification). Preserve failed attempts and limits alongside the handback.
 One integrator owns the receiving tree, index, final qualification and authorized app delivery;
 isolated authors own only their reserved source or documentation paths. A draft or review in progress
 is not an accepted input, and source acceptance does not advance the qualified upstream cursor.
@@ -563,6 +563,14 @@ Run additional focused gates required by the range, including mobile native chec
 provenance, migration, and provider seam tests where applicable. User-facing desktop behavior also
 requires an isolated synthetic-state app from the exact candidate head and a proportional visual and
 interaction review. Automated checks do not establish visual acceptance.
+
+### Visual acceptance
+
+For routine upstream alignments and their related fixes, the owner accepts the agent's visual
+review of the running app. Record this acceptance and the review evidence in each affected PR.
+Proceed without separate visual sign-off unless a major visual or product design decision needs
+the owner's judgment. In that case, leave the affected change unmerged and explain the decision
+in the report. Required checks, [review guidance](../../AGENTS.md#verification) and merge authorization still apply.
 
 ## 6. Record and review
 

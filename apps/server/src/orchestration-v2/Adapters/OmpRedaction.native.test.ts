@@ -19,7 +19,7 @@ import { makeOmpScriptedWire } from "../../provider/omp/OmpCaptureReplay.testFix
 import { makeOmpRedaction } from "../../provider/omp/OmpRpcProcess.ts";
 import { ompTarget } from "../../provider/omp/OmpTarget.ts";
 import { nativeOmpSession } from "../../provider/testUtils/nativeOmpSession.ts";
-import type { ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 const toJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 /** A custom-model key only the process knows: the adapter never sees it. */
 const KEY = "customlivekey-0123456789abcdef";
@@ -225,8 +225,8 @@ describe("native OMP process redaction", () => {
                 };
               }),
           });
-          const events: Array<ProviderAdapterV2Event> = [];
-          const queue = yield* Queue.unbounded<ProviderAdapterV2Event>();
+          const events: Array<ProviderAdapterEvent> = [];
+          const queue = yield* Queue.unbounded<ProviderAdapterEvent>();
           yield* session.events.pipe(
             Stream.runForEach((event) =>
               Effect.sync(() => events.push(event)).pipe(Effect.andThen(Queue.offer(queue, event))),

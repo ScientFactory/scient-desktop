@@ -2,24 +2,32 @@ import "~/index.css";
 import "./accounts.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { EnvironmentId, type AccountsSnapshot } from "@t3tools/contracts";
+import {
+  AccountId,
+  defaultAccountControls,
+  EnvironmentId,
+  type AccountSummary,
+  type AccountsSnapshot,
+} from "@t3tools/contracts";
 import { render, stubGlobal } from "../../../test/render";
 import { AccountDialog } from "./AccountDialog";
 
+const emptySnapshot: AccountsSnapshot = {
+  agentAccess: true,
+  accounts: [],
+  profiles: [],
+  stores: {
+    scient: { protection: "keychain" },
+    keychain: { available: false, platform: "linux" },
+    onePassword: { state: "not-connected" },
+  },
+  approvals: [],
+  recentActivity: [],
+  customModelKeys: [],
+};
+
 it("opens the add-account picker outside the Extensions page", async () => {
-  const snapshot: AccountsSnapshot = {
-    agentAccess: true,
-    accounts: [],
-    profiles: [],
-    stores: {
-      scient: { protection: "keychain" },
-      keychain: { available: false, platform: "linux" },
-      onePassword: { state: "not-connected" },
-    },
-    approvals: [],
-    recentActivity: [],
-    customModelKeys: [],
-  };
+  const snapshot = emptySnapshot;
   await using _screen = await render(
     <AccountDialog
       environmentId={EnvironmentId.make("synthetic")}
@@ -59,6 +67,51 @@ vi.mock("./useAccounts", async (original) => ({
     return { ok: true, value: { accountId: "acc_synthetic_added" } };
   },
 }));
+
+it("keeps a script secret private and sends its chosen access on the first save", async () => {
+  const dialog = (accountsProtocol: number) => (
+    <AccountDialog
+      environmentId={EnvironmentId.make("synthetic")}
+      snapshot={{ ...emptySnapshot, accountsProtocol }}
+      account={null}
+      canWrite
+      onClose={() => undefined}
+    />
+  );
+  await using screen = await render(dialog(6));
+  await expect.element(page.getByText("Secret", { exact: true })).not.toBeInTheDocument();
+  await screen.rerender(dialog(7));
+  await page.getByRole("searchbox").fill("unrelated query");
+  await page.getByText("Secret", { exact: true }).click();
+  const secret = page.getByLabelText("Secret value", { exact: true });
+  await expect.element(secret).toHaveAttribute("type", "password");
+  await secret.fill("synthetic-only");
+  const access = page.getByRole("combobox", { name: "Agent access" });
+  await expect.element(access).toHaveValue("allowed");
+  await access.selectOptions("off");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByText("Secret", { exact: true }).click();
+  await expect.element(secret).toHaveValue("");
+  await expect.element(access).toHaveValue("allowed");
+  const name = page.getByRole("textbox", { name: "Name", exact: true });
+  await expect.element(name).toHaveValue("");
+  await name.fill("Lab script");
+  await secret.fill("synthetic-only");
+  await access.selectOptions("off");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(browser.saved.at(-1)).toMatchObject({
+      name: "Lab script",
+      controls: { access: "off" },
+      details: {
+        kind: "cli-login",
+        simpleSecret: {},
+        variables: [{ name: "SCIENT_SECRET", secret: true }],
+      },
+      secrets: { SCIENT_SECRET: { type: "scient", value: "synthetic-only" } },
+    }),
+  );
+});
 
 it("routes pasted keys out of search and into the matching private field", async () => {
   const snapshot: AccountsSnapshot = {
@@ -157,4 +210,43 @@ it("signs in to a signed-in suggestion through Scient, in its profile, only wher
     }),
   );
   expect(closed).toHaveBeenCalledOnce();
+});
+
+it("keeps a university password finding in the editor beside the password", async () => {
+  const account: AccountSummary = {
+    accountId: AccountId.make("acc_synthetic01"),
+    name: "Example library",
+    details: {
+      kind: "website",
+      username: "reader",
+      sites: ["example.edu"],
+      institution: {
+        name: "Example",
+        domain: "example.edu",
+        entityId: "https://idp.example.edu/sso",
+      },
+    },
+    secrets: { password: { source: { type: "scient" } } },
+    controls: defaultAccountControls("website"),
+    status: "ready",
+    createdAt: "2026-10-26T00:00:00.000Z",
+    updatedAt: "2026-10-26T00:00:00.000Z",
+  };
+  await using _screen = await render(
+    <AccountDialog
+      environmentId={EnvironmentId.make("synthetic")}
+      snapshot={{
+        ...emptySnapshot,
+        accounts: [account],
+        passwordHealth: [{ accountId: account.accountId, finding: "leaked" }],
+      }}
+      account={account}
+      canWrite
+      onClose={() => undefined}
+    />,
+  );
+  await expect.element(page.getByText("Password · Leaked")).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Fix", exact: true }))
+    .not.toBeInTheDocument();
 });

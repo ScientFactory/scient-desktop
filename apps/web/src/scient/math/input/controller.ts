@@ -1,6 +1,5 @@
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
 import { customMathEdit } from "../../keyboard/customMath";
 import {
   commandEdit,
@@ -38,11 +37,17 @@ export interface MathInputAdapter {
   /** Compare against the source snapshot and dispatch one host-editor transaction. */
   apply(expected: MathInputSnapshot, edit: MathEdit, display: boolean): boolean;
   focus(): void;
+  /**
+   * Selects again the text the open palette works on, where edits since it opened moved it.
+   * "lost" once an edit changed that text; null when the host does not follow it.
+   */
+  retarget?(): "selected" | "lost" | null;
 }
 interface PanelState {
   readonly open: boolean;
   readonly query: string;
-  readonly notice: string;
+  /** A `msg()` message, resolved where the palette shows it; "" for none. */
+  readonly notice: string | Msg;
   readonly sequenceHint?: string;
   readonly version: number;
 }
@@ -93,10 +98,8 @@ export class MathInputController {
       this.update({
         open: true,
         query,
-        notice: m(
-          msg(
-            "Place the caret in editable prose or a supported equation. Code, comments, and ambiguous source are not rewritten.",
-          ),
+        notice: msg(
+          "Place the caret in editable prose or a supported equation. Code, comments, and ambiguous source are not rewritten.",
         ),
       });
   }
@@ -125,6 +128,18 @@ export class MathInputController {
     this.contextCache = { source: snapshot.source, from, to, format: snapshot.format, region };
     return region === null ? null : { snapshot, region };
   }
+  /**
+   * A palette whose text the host follows works on that text where it is now. False once an
+   * edit changed that text: the command must not run, and the snapshot stays as it was.
+   */
+  private retarget(): boolean {
+    if (!this.panel.open || !this.paletteSnapshot || !this.adapter.retarget) return true;
+    const result = this.adapter.retarget();
+    if (result === "lost") return false;
+    if (result === "selected")
+      this.paletteSnapshot = this.context()?.snapshot ?? this.paletteSnapshot;
+    return true;
+  }
   private commit(edit: MathEdit, display: boolean): boolean {
     const current = this.context();
     if (!current) return false;
@@ -138,7 +153,7 @@ export class MathInputController {
         captured.selection.to !== current.snapshot.selection.to)
     ) {
       this.update({
-        notice: m(msg("The document or selection changed. Close and reopen the math palette.")),
+        notice: msg("The document or selection changed. Close and reopen the math palette."),
       });
       return false;
     }
@@ -149,7 +164,7 @@ export class MathInputController {
     );
     if (!applied) {
       this.update({
-        notice: m(msg("The equation changed. Place the caret again before inserting.")),
+        notice: msg("The equation changed. Place the caret again before inserting."),
       });
       return false;
     }
@@ -166,13 +181,12 @@ export class MathInputController {
     if (packages === null || packages.includes(name)) return true;
     this.update({
       open: true,
-      notice: m(
-        msg`This command requires ${{ name }}. Add ${{ command: `\\usepackage{${name}}` }} to the LaTeX preamble in Source, then insert it here.`,
-      ),
+      notice: msg`This command requires ${{ name }}. Add ${{ command: `\\usepackage{${name}}` }} to the LaTeX preamble in Source, then insert it here.`,
     });
     return false;
   }
   execute(id: string): boolean {
+    if (!this.retarget()) return false;
     const current = this.context();
     if (!current) return false;
     if (id === "math.palette") {
@@ -255,6 +269,7 @@ export class MathInputController {
     );
   }
   matrix(environment: MatrixEnvironment, rows: number, columns: number): boolean {
+    if (!this.retarget()) return false;
     const current = this.context();
     if (!current) return false;
     if (
@@ -339,7 +354,7 @@ export class MathInputController {
         if (!applied && !this.panel.notice)
           this.update({
             open: true,
-            notice: m(msg("This math command is unavailable. The source was not changed.")),
+            notice: msg("This math command is unavailable. The source was not changed."),
           });
         return applied;
       })

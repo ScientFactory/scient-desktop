@@ -88,6 +88,7 @@
         "src/claudeHistoryWorker.ts!",
         "src/claude-history-worker.ts!",
         "scripts/cli.ts",
+        "scripts/connector-skills-pilot.ts",
         "scripts/compute-recipes.ts",
         "scripts/publish-compute-recipe.ts",
         "scripts/agy-stream-mock.ts",
@@ -118,8 +119,14 @@
       ],
       // Example programs in skills: agents copy them into connector folders; nothing imports them.
       "ignore": ["src/scient/skills/built-ins/*/templates/**"],
-      // The generated operations export every selection's class.
-      "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
+      "ignoreIssues": {
+        // The generated operations export every selection's class.
+        "**/*.graphql.ts": ["exports", "types", "namespaceMembers"],
+        // Upstream's macOS launcher-copy directory. Scient's launch agent already runs a fixed
+        // program (the service's Node with runtime/service-launcher.mjs), so its boot service
+        // never copies a launcher; the helper stays as upstream ships it so upstream changes merge.
+        "src/serviceLauncher.ts": ["exports"],
+      },
       // Keep the transitive Effect runtime pinned for standalone npm installs.
       // Native msgpack acceleration and the Vite+ web build prerequisite.
       // PDF.js resolves the packaged native canvas through createRequire.

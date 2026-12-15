@@ -18,24 +18,59 @@ const invocationWith = (capabilities: ReadonlyArray<"accounts" | "sources:write"
 
 it.effect("files an agent's paper in the Library only with the Sources write grant", () =>
   Effect.gen(function* () {
-    const paper = { doi: "10.1/x", addToLibrary: true };
+    const paper = { doi: "10.1/x" };
+    const allowed = invocationWith(["accounts", "sources:write"]);
+    const restricted = invocationWith(["accounts"]);
+    for (const input of [paper, { ...paper, addToLibrary: true }]) {
+      expect(
+        yield* askedForLibrary("/project", input).pipe(
+          Effect.provideService(AgentInvocationContext, restricted),
+        ),
+      ).toEqual({
+        asked: paper,
+        note: "This conversation may save PDFs in papers/ but cannot change the Library.",
+      });
+      expect(
+        yield* askedForLibrary("/project", input).pipe(
+          Effect.provideService(AgentInvocationContext, allowed),
+        ),
+      ).toEqual({ asked: { ...paper, library: true } });
+    }
     expect(
-      yield* askedForLibrary("/project", paper).pipe(
-        Effect.provideService(AgentInvocationContext, invocationWith(["accounts"])),
+      yield* askedForLibrary("/project", { ...paper, addToLibrary: false }).pipe(
+        Effect.provideService(AgentInvocationContext, allowed),
       ),
-    ).toEqual({
-      asked: { doi: "10.1/x" },
-      note: "This conversation may not change the Library, so the PDF was only saved.",
-    });
-    expect(
-      yield* askedForLibrary("/project", paper).pipe(
+    ).toEqual({ asked: paper });
+  }),
+);
+
+it.effect("files a requested paper only in a live sublibrary with write access", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "scient-paper-get-" });
+    yield* Effect.promise(() => initializeScientProject({ root }));
+    const { updateNestedLibrary } = yield* Effect.promise(
+      () => import("@scientfactory/scient-sources/project-pins"),
+    );
+    const change = { name: "Course", parent: "." };
+    const libraryId = yield* Effect.promise(() => updateNestedLibrary(root, change));
+    const ask = (write: boolean) =>
+      askedForLibrary(root, { doi: "10.1/x", libraryId }).pipe(
         Effect.provideService(
           AgentInvocationContext,
-          invocationWith(["accounts", "sources:write"]),
+          invocationWith(write ? ["accounts", "sources:write"] : ["accounts"]),
         ),
-      ),
-    ).toEqual({ asked: { doi: "10.1/x", library: true } });
-  }),
+        Effect.provideService(ScientSourcesBackend, "library"),
+      );
+    expect(yield* ask(true)).toEqual({ asked: { doi: "10.1/x", libraryId, library: true } });
+    expect((yield* ask(false)).asked).toEqual({ doi: "10.1/x" });
+    yield* Effect.promise(() =>
+      updateNestedLibrary(root, { ...change, id: libraryId, remove: true }),
+    );
+    expect(yield* ask(true).pipe(Effect.flip)).toMatchObject({
+      message: expect.stringContaining("existing sublibrary"),
+    });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("attaches to a named source at its current revision, or says it is missing", () =>
@@ -73,8 +108,8 @@ it.effect("attaches to a named source at its current revision, or says it is mis
         },
       }),
     );
-    const ask = (sourceId: string) =>
-      askedForLibrary(root, { doi: "10.1/x", sourceId }).pipe(
+    const ask = (sourceId: string, addToLibrary?: boolean) =>
+      askedForLibrary(root, { doi: "10.1/x", sourceId, addToLibrary }).pipe(
         Effect.provideService(
           AgentInvocationContext,
           invocationWith(["accounts", "sources:write"]),
@@ -84,6 +119,7 @@ it.effect("attaches to a named source at its current revision, or says it is mis
     expect(yield* ask(record!.sourceId)).toEqual({
       asked: { doi: "10.1/x", source: { sourceId: record!.sourceId, expectedRevision: 1 } },
     });
+    expect(yield* ask(record!.sourceId, false)).toEqual({ asked: { doi: "10.1/x" } });
     expect(yield* ask("source_missing")).toEqual({
       missing: "There is no source source_missing in this project's Library.",
     });

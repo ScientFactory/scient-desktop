@@ -32,7 +32,7 @@ const guardTurnItemPositionRepairs = Effect.fn("EventSink.guardTurnItemPositionR
     }
     const rows = yield* sql<{ payload_json: string; ordinal: number }>`
       SELECT items.payload_json, positions.ordinal
-      FROM orchestration_v2_projection_turn_items AS items
+      FROM scient_read_turn_items AS items
       JOIN orchestration_v2_turn_item_positions AS positions
         ON positions.thread_id = items.thread_id AND positions.turn_item_id = items.turn_item_id
       WHERE items.thread_id = ${event.threadId} AND items.turn_item_id = ${event.payload.id}`;

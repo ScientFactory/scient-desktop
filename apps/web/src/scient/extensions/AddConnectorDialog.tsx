@@ -6,6 +6,7 @@ import {
   type CredentialStrategy,
   type DiscoverEntry,
   type EnvironmentId,
+  type ProjectId,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
 import { connectorKeyFits } from "@t3tools/shared/scientConnectorKeys";
@@ -27,13 +28,15 @@ import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { NativeSelect } from "../../components/ui/select";
 import { toastManager } from "../../components/ui/toast";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { useEnvironmentQuery } from "../../state/query";
 import { ApiKeyAccountPicker, keyOptions } from "../accounts/ApiKeyAccountPicker";
 import { accountsState } from "../accounts/accountsState";
 import { useAccountsExternalIdentities } from "../accounts/useAccountsExternalIdentities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { AddLocalConnectorDialog } from "./AddLocalConnectorDialog";
+import { addOptions, anotherAccountRemote } from "./connectorAccounts";
+import { AccountNameField, AvailableInField, useAddProjects } from "./ConnectorAddOptions";
 import { addConnector, startConnectorSignIn } from "./extensionsState";
 import { GitHubConnect, type SourceControlLogin } from "./GitHubConnect";
 import {
@@ -63,6 +66,7 @@ const STRATEGY_LABELS: Readonly<Record<CredentialStrategy, string>> = {
 };
 
 interface AddConnectorErrors {
+  accountLabel?: string;
   url?: string;
   remote?: string;
   clientId?: string;
@@ -83,13 +87,28 @@ interface Draft {
   readonly headerName: string;
   readonly value: string;
   readonly accountId: string;
+  /** Another account of a connected service: tells it apart from the others. */
+  readonly accountLabel: string;
+  /** The one project it is for; null for every project. */
+  readonly projectId: ProjectId | null;
 }
 
-function emptyDraft(entry: DiscoverEntry | null, initialUrl = ""): Draft {
+function emptyDraft(
+  entry: DiscoverEntry | null,
+  initialUrl = "",
+  anotherAccountOf?: ConnectorSummary,
+): Draft {
   return {
-    url: initialUrl,
-    remoteUrl: entry?.address ? "" : entry ? (installableRemotes(entry)[0]?.url ?? "") : "",
-    displayName: entry?.title ?? "",
+    url: anotherAccountOf && entry === null ? anotherAccountOf.url : initialUrl,
+    // Another account starts on the address the first one uses; nothing else carries over.
+    remoteUrl: anotherAccountOf
+      ? anotherAccountRemote(entry, anotherAccountOf)
+      : entry?.address
+        ? ""
+        : entry
+          ? (installableRemotes(entry)[0]?.url ?? "")
+          : "",
+    displayName: anotherAccountOf?.displayName ?? entry?.title ?? "",
     authMode: entryNeedsToken(entry) || entry?.apiKey ? "api-key" : "automatic",
     showAdvanced: entry?.oauthClientRequired === true,
     clientId: "",
@@ -98,6 +117,8 @@ function emptyDraft(entry: DiscoverEntry | null, initialUrl = ""): Draft {
     headerName: entry?.apiKey?.headerName ?? "",
     value: "",
     accountId: "",
+    accountLabel: "",
+    projectId: null,
   };
 }
 
@@ -105,9 +126,14 @@ function validateAddConnectorDraft(
   draft: Draft,
   entry: DiscoverEntry | null,
   accounts: ReadonlyArray<AccountSummary>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
+  anotherAccount = false,
 ): AddConnectorErrors {
   const errors: AddConnectorErrors = {};
+  // The server refuses a second connection to an address without a name for it.
+  if (anotherAccount && draft.accountLabel.trim().length === 0) {
+    errors.accountLabel = resolve(msg("Enter an account name."));
+  }
   if (entry === null) {
     const url = validateConnectorUrl(draft.url, resolve);
     if (url !== null) errors.url = url;
@@ -161,6 +187,7 @@ function toAddInput(
     ...(displayName ? { displayName } : {}),
     ...(description ? { description } : {}),
     ...(agents === undefined ? {} : { agents }),
+    ...addOptions({ projectId: draft.projectId, accountLabel: draft.accountLabel }),
     ...(draft.authMode === "automatic" && clientId
       ? { oauthClient: { clientId, ...(clientSecret ? { clientSecret } : {}) } }
       : {}),
@@ -183,6 +210,7 @@ function toAddInput(
 
 /** Fields in visual order; the first invalid one takes focus after a failed submit. */
 const FIELD_IDS: ReadonlyArray<readonly [keyof AddConnectorErrors, string]> = [
+  ["accountLabel", "connector-account-label"],
   ["url", "connector-url"],
   ["remote", "connector-remote"],
   ["clientId", "connector-client-id"],
@@ -223,9 +251,15 @@ interface AddConnectorDialogProps {
   readonly onBack?: () => void;
   /** The agents chosen when it was added from Discover; absent gives it to every agent. */
   readonly agents?: ReadonlyArray<ProviderInstanceId> | undefined;
+  /**
+   * Adds another account of this connected service, on the same address. Nothing of its sign-in,
+   * key or client carries over.
+   */
+  readonly anotherAccountOf?: ConnectorSummary | undefined;
+  /** The connection it added, once the form closes; for going to its page. */
+  readonly onAdded?: ((connector: ConnectorSummary) => void) | undefined;
 }
 
-/** A registry entry that only runs locally gets the local form. */
 /** After a few seconds of adding, the person hears that the server is still waking up. */
 const STILL_CONNECTING_AFTER_MS = 4_000;
 
@@ -243,8 +277,9 @@ function useStillConnecting(submitting: boolean): boolean {
   return submitting && slow;
 }
 
+/** A registry entry that only runs locally gets the local form; another account is always hosted. */
 export function AddConnectorDialog(props: AddConnectorDialogProps) {
-  return props.entry?.localPackage === undefined ? (
+  return props.entry?.localPackage === undefined || props.anotherAccountOf !== undefined ? (
     <RemoteConnectorDialog {...props} />
   ) : (
     <AddLocalConnectorDialog
@@ -253,6 +288,7 @@ export function AddConnectorDialog(props: AddConnectorDialogProps) {
       environmentId={props.environmentId}
       entry={props.entry}
       agents={props.agents}
+      onAdded={props.onAdded}
     />
   );
 }
@@ -266,14 +302,18 @@ function RemoteConnectorDialog({
   initialUrl,
   onBack,
   agents,
+  anotherAccountOf,
+  onAdded,
 }: AddConnectorDialogProps) {
   const gt = useGT();
   const messages = useMessages();
+  const anotherAccount = anotherAccountOf !== undefined;
+  const projects = useAddProjects(environmentId);
   const github = entryNeedsToken(entry) === true;
   const [githubToken, setGithubToken] = useState(false);
   const add = useAtomCommand(addConnector, { reportFailure: false });
   const startSignIn = useAtomCommand(startConnectorSignIn, { reportFailure: true });
-  const [draft, setDraft] = useState(() => emptyDraft(entry, initialUrl));
+  const [draft, setDraft] = useState(() => emptyDraft(entry, initialUrl, anotherAccountOf));
   const [attempted, setAttempted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -286,14 +326,19 @@ function RemoteConnectorDialog({
   const [blockedSignInUrl, setBlockedSignInUrl] = useState<string | null>(null);
   const accountsQuery = useEnvironmentQuery(accountsState.snapshot({ environmentId, input: {} }));
   const externalIdentitiesQuery = useAccountsExternalIdentities(environmentId, open && github);
+  // Another account never offers the key the first one already uses.
+  const usedAccountId =
+    anotherAccountOf?.auth.type === "credential" ? anotherAccountOf.auth.accountId : undefined;
   const matchingAccounts = accountsQuery.isSuccess
-    ? (accountsQuery.data?.accounts.filter((account) =>
-        connectorKeyFits(account, {
-          connectorId: "",
-          url: entry ? draft.remoteUrl : draft.url.trim(),
-          strategy: draft.strategy,
-          headerName: draft.headerName.trim() || undefined,
-        }),
+    ? (accountsQuery.data?.accounts.filter(
+        (account) =>
+          account.accountId !== usedAccountId &&
+          connectorKeyFits(account, {
+            connectorId: "",
+            url: entry ? draft.remoteUrl : draft.url.trim(),
+            strategy: draft.strategy,
+            headerName: draft.headerName.trim() || undefined,
+          }),
       ) ?? [])
     : [];
   const managedElsewhereRows =
@@ -304,15 +349,57 @@ function RemoteConnectorDialog({
         ? [{ login: row.name, via: row.via }]
         : [],
     ) ?? [];
-  const errors = validateAddConnectorDraft(draft, entry, matchingAccounts, messages);
+  const errors = validateAddConnectorDraft(
+    draft,
+    entry,
+    matchingAccounts,
+    messages,
+    anotherAccount,
+  );
   const shownErrors = attempted ? errors : {};
   const remotes = entry ? installableRemotes(entry) : [];
 
   const patch = (next: Partial<Draft>) => setDraft((current) => ({ ...current, ...next }));
+  const accountHint =
+    draft.projectId === null
+      ? gt`Check which account you sign in to. Both accounts can be available in the same project.`
+      : gt`Check which account you sign in to. This project will use the new account instead of the others.`;
+  const accountNameField = anotherAccount ? (
+    <AccountNameField
+      id="connector-account-label"
+      value={draft.accountLabel}
+      error={shownErrors.accountLabel}
+      onChange={(accountLabel) => patch({ accountLabel })}
+    />
+  ) : null;
+  const availableInField = (
+    <AvailableInField
+      id="connector-project"
+      projects={projects}
+      value={draft.projectId}
+      disabled={submitting}
+      onChange={(projectId) => patch({ projectId })}
+    />
+  );
   const close = () => onOpenChange(false);
+  /** Closes the form; once a connection was added, its page is next. */
+  const finish = (connector: ConnectorSummary) => {
+    close();
+    onAdded?.(connector);
+  };
+  /** The success line names the account when there are several. */
+  const connectedTitle = (connector: ConnectorSummary) =>
+    connector.accountLabel
+      ? gt`${{ name: connector.displayName }} connected as ${{ account: connector.accountLabel }}`
+      : gt`${{ name: connector.displayName }} connected`;
 
   const connectWithSourceControl = async (account: string) => {
     if (submitting) return;
+    if (errors.accountLabel !== undefined) {
+      setAttempted(true);
+      document.getElementById("connector-account-label")?.focus();
+      return;
+    }
     setSubmitting(true);
     setServerError(null);
     const result = await add({
@@ -324,14 +411,14 @@ function RemoteConnectorDialog({
     });
     setSubmitting(false);
     if (result._tag === "Failure") {
-      setServerError(commandFailureMessage(result));
+      setServerError(commandFailureMessage(result, messages));
       return;
     }
     toastManager.add({
       type: "success",
       title: gt`${{ name: result.value.connector.displayName }} connected as ${{ account }}`,
     });
-    close();
+    finish(result.value.connector);
   };
 
   const submit = async () => {
@@ -353,7 +440,7 @@ function RemoteConnectorDialog({
     const result = await add({ environmentId, input });
     setSubmitting(false);
     if (result._tag === "Failure") {
-      const message = commandFailureMessage(result);
+      const message = commandFailureMessage(result, messages);
       if (message === null) return;
       setMovedTo(entry ? null : commandFailureMove(result));
       // Only where sending the key again could help.
@@ -368,11 +455,8 @@ function RemoteConnectorDialog({
       setNeedsSignIn(result.value.connector);
       return;
     }
-    toastManager.add({
-      type: "success",
-      title: gt`${{ name: result.value.connector.displayName }} connected`,
-    });
-    close();
+    toastManager.add({ type: "success", title: connectedTitle(result.value.connector) });
+    finish(result.value.connector);
   };
 
   const signIn = async (connector: ConnectorSummary) => {
@@ -385,10 +469,10 @@ function RemoteConnectorDialog({
         environmentId,
         input: { connectorId: connector.connectorId, callbackOrigin },
       });
-      setSignInError(commandFailureMessage(result));
+      setSignInError(commandFailureMessage(result, messages));
       return result._tag === "Success" ? result.value.authorizationUrl : null;
     }).finally(() => setSigningIn(false));
-    if (opening.outcome === "opened") close();
+    if (opening.outcome === "opened") finish(connector);
     else if (opening.outcome === "blocked") setBlockedSignInUrl(opening.url);
   };
 
@@ -396,8 +480,10 @@ function RemoteConnectorDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) close();
-        else onOpenChange(true);
+        if (!next) {
+          if (needsSignIn) finish(needsSignIn);
+          else close();
+        } else onOpenChange(true);
       }}
     >
       <DialogPopup className="max-w-md">
@@ -420,7 +506,7 @@ function RemoteConnectorDialog({
               </div>
             </DialogPanel>
             <DialogFooter variant="bare">
-              <Button variant="outline" onClick={close}>
+              <Button variant="outline" onClick={() => finish(needsSignIn)}>
                 <T>Later</T>
               </Button>
               <Button
@@ -434,15 +520,17 @@ function RemoteConnectorDialog({
         ) : github && !githubToken ? (
           <>
             <DialogHeader>
-              <DialogTitle>
-                <T>Add GitHub</T>
-              </DialogTitle>
+              <DialogTitle>{anotherAccount ? gt`Add another account` : gt`Add GitHub`}</DialogTitle>
               <DialogDescription>
-                <T>Connect GitHub to work with your repositories, issues and pull requests.</T>
+                {anotherAccount
+                  ? accountHint
+                  : gt`Connect GitHub to work with your repositories, issues and pull requests.`}
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
               <div className="grid gap-3">
+                {accountNameField}
+                {availableInField}
                 <GitHubConnect
                   environmentId={environmentId}
                   logins={githubLogins}
@@ -471,14 +559,18 @@ function RemoteConnectorDialog({
           <>
             <DialogHeader>
               <DialogTitle>
-                {entry
-                  ? gt`Add ${{ name: entry.title ?? entry.name }}`
-                  : gt`Add from a web address`}
+                {anotherAccount
+                  ? gt`Add another account`
+                  : entry
+                    ? gt`Add ${{ name: entry.title ?? entry.name }}`
+                    : gt`Add from a web address`}
               </DialogTitle>
               <DialogDescription>
-                {github
-                  ? gt`Connect GitHub to work with your repositories, issues and pull requests.`
-                  : gt`A remote MCP server. Scient keeps its sign-in; agents never receive it.`}
+                {anotherAccount
+                  ? accountHint
+                  : github
+                    ? gt`Connect GitHub to work with your repositories, issues and pull requests.`
+                    : gt`A remote MCP server. Scient keeps its sign-in; agents never receive it.`}
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
@@ -490,7 +582,8 @@ function RemoteConnectorDialog({
                   void submit();
                 }}
               >
-                {entry?.address ? (
+                {accountNameField}
+                {anotherAccount ? null : entry?.address ? (
                   <div className="grid gap-1.5">
                     <Label htmlFor="connector-remote">{entry.address.fieldLabel}</Label>
                     <Input
@@ -537,7 +630,7 @@ function RemoteConnectorDialog({
                     <FieldError id="connector-url-error" message={shownErrors.url} />
                   </div>
                 )}
-                {!github ? (
+                {!github && !anotherAccount ? (
                   <div className="grid gap-1.5">
                     <Label htmlFor="connector-name">
                       <T>Name (optional)</T>
@@ -550,6 +643,7 @@ function RemoteConnectorDialog({
                     />
                   </div>
                 ) : null}
+                {availableInField}
                 {github ? (
                   <p className="text-sm text-muted-foreground">
                     <T>
@@ -796,7 +890,11 @@ function RemoteConnectorDialog({
                 {onBack ? gt`Back` : gt`Cancel`}
               </Button>
               <Button disabled={submitting} onClick={() => void submit()}>
-                {submitting ? gt`Adding…` : gt({ context: "verb, adds an extension" })`Add`}
+                {submitting
+                  ? gt`Adding…`
+                  : anotherAccount
+                    ? gt`Add account`
+                    : gt({ context: "verb, adds an extension" })`Add`}
               </Button>
             </DialogFooter>
           </>

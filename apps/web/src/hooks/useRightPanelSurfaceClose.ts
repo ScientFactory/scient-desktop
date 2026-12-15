@@ -10,7 +10,8 @@ import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.
 import { useClosedViewStore } from "../closedViewStore";
 import { closePreviewSession } from "../components/preview/closePreviewSession";
 import { useThreadTerminalActions } from "../components/terminal/useThreadTerminalActions";
-import { m } from "../i18n/messages";
+import { useMessages } from "gt-react";
+
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
 import { focusPanelTerminalAfterClose } from "../lib/terminalFocus";
@@ -22,6 +23,10 @@ import {
   useRightPanelStore,
   type RightPanelSurface,
 } from "../rightPanelStore";
+import {
+  deleteThreadPodcast,
+  hasUnfinishedThreadPodcast,
+} from "../scient/podcast/threadPodcastDraft";
 import { readThreadShell, waitForThreadShellRemoval } from "../state/entities";
 import { previewEnvironment } from "../state/preview";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
@@ -46,6 +51,7 @@ export function useRightPanelSurfaceClose(input: {
   readonly prepareClose?: (surfaces: readonly RightPanelSurface[]) => Promise<boolean>;
   // SCIENT-FORK:END
 }) {
+  const m = useMessages();
   const { threadRef, terminalLabelsById, prepareClose } = input;
   const view = useOwnerWindow();
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
@@ -99,6 +105,8 @@ export function useRightPanelSurfaceClose(input: {
       readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
     ) {
       const sideChatRef = scopeThreadRef(ref.environmentId, surface.threadId);
+      // Podcast drafts and writers have no chat message the server can use as a keep signal.
+      if (hasUnfinishedThreadPodcast(sideChatRef)) return;
       // The server keeps a side chat with a run or message. Reopen cannot tell one it deleted from
       // an idle subagent the shell leaves out, so forget the tab once the server has removed it.
       void deleteThread({
@@ -106,6 +114,7 @@ export function useRightPanelSurfaceClose(input: {
         input: { threadId: surface.threadId, onlyIfUnused: true },
       }).then(async (result) => {
         if (result._tag !== "Success" || !(await waitForThreadShellRemoval(sideChatRef))) return;
+        deleteThreadPodcast(sideChatRef);
         useClosedViewStore.getState().forget({ kind: "panel-tab", threadRef: ref, surface });
       });
     }
@@ -114,7 +123,11 @@ export function useRightPanelSurfaceClose(input: {
     toClose: readonly RightPanelSurface[],
     closeSurfaces: () => void,
   ) => {
-    const message = agentControlledBrowserCloseConfirmation(toClose, previewState.desktopByTabId);
+    const message = agentControlledBrowserCloseConfirmation(
+      toClose,
+      previewState.desktopByTabId,
+      m,
+    );
     if (!message) {
       closeSurfaces();
       return;

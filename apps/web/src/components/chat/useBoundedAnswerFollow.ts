@@ -23,6 +23,11 @@ const ESTIMATED_ROW_SIZE = 90;
 const REVEAL_PACE = { maxPxPerMs: 1.2, easeMs: 90 };
 /** How long after the reader's last scroll input the follow keeps yielding. */
 const READER_INPUT_GRACE_MS = 250;
+/**
+ * How long after the timeline's viewport changes size (a side panel or drawer opening or closing)
+ * the list may still be moving the scroll position while it re-measures rewrapped rows.
+ */
+const LAYOUT_SETTLE_MS = 150;
 /** The gap the timeline keeps between its last row and the composer at the end. */
 export const END_GAP = 16;
 /** A followed response's drift: a calm top speed, gentle acceleration and braking. */
@@ -268,6 +273,9 @@ export function useBoundedAnswerFollow({
     let previousFrameTime = motionClock.now();
     // The highest position the reveal (or the reader scrolling down) reached.
     let revealTop = viewport.scrollTop;
+    // Until when a resize of the viewport may still move the scroll position on its own.
+    let layoutSettleUntil = 0;
+    let viewportSize = { width: viewport.clientWidth, height: viewport.clientHeight };
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const tick = () => {
       frame = null;
@@ -473,7 +481,10 @@ export function useBoundedAnswerFollow({
       // At the very end, a lower position is the end itself moving up (a
       // busy indicator or a collapsed row went away), not the reader.
       const atEnd = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 1;
-      if (followResponse && atEnd) revealTop = viewport.scrollTop;
+      // Rows rewrapped by a resized viewport are re-measured, and the list moves the scroll
+      // position as they settle: that is layout, not the reader.
+      const layoutSettling = motionClock.now() < layoutSettleUntil;
+      if ((followResponse && atEnd) || layoutSettling) revealTop = viewport.scrollTop;
       else if (viewport.scrollTop < revealTop - 2) {
         cancel();
         timelineViewport?.navigate({ releasesFollow: true });
@@ -484,9 +495,17 @@ export function useBoundedAnswerFollow({
     viewport.ownerDocument.addEventListener("selectionchange", schedule);
     // A followed response can grow anywhere (a tool's output expanding in place).
     const content = viewport.firstElementChild;
+    const onResize = () => {
+      const { clientWidth: width, clientHeight: height } = viewport;
+      if (width !== viewportSize.width || height !== viewportSize.height) {
+        viewportSize = { width, height };
+        layoutSettleUntil = motionClock.now() + LAYOUT_SETTLE_MS;
+      }
+      schedule();
+    };
     const stopResize = observeResize(
       followResponse && content ? [viewport, content] : viewport,
-      schedule,
+      onResize,
     );
     // An answer appearing line by line moves the end without resizing the
     // list, and the follow can end only once its reveal has.

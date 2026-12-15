@@ -20,6 +20,7 @@ import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 // SCIENT-FORK:START — Scient background running.
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 // SCIENT-FORK:END
 
 function layerElectronApp(
@@ -45,7 +46,7 @@ function layerElectronApp(
     systemLocale: Effect.succeed("en-US"),
     preferredSystemLanguages: Effect.succeed(["en-US"]),
     whenReady: Effect.void,
-    requestSingleInstanceLock: Effect.succeed(true),
+    requestSingleInstanceLock: () => Effect.succeed(true),
     quit,
     exit,
     relaunch,
@@ -147,8 +148,10 @@ describe("DesktopLifecycle", () => {
         Layer.provideMerge(layerEnvironment),
         Layer.provideMerge(DesktopShutdown.layer),
         Layer.provideMerge(DesktopState.layer),
-        // SCIENT-FORK: Scient background running.
+        // SCIENT-FORK:START — Scient background running.
         Layer.provideMerge(DesktopAppSettings.layerTest()),
+        Layer.provideMerge(DesktopBackgroundDefault.layerTest(true)),
+        // SCIENT-FORK:END
       );
 
       return Effect.scoped(
@@ -221,8 +224,10 @@ describe("DesktopLifecycle", () => {
         Layer.provideMerge(layerEnvironment),
         Layer.provideMerge(layerDesktopShutdown),
         Layer.provideMerge(DesktopState.layer),
-        // SCIENT-FORK: Scient background running.
+        // SCIENT-FORK:START — Scient background running.
         Layer.provideMerge(DesktopAppSettings.layerTest()),
+        Layer.provideMerge(DesktopBackgroundDefault.layerTest(true)),
+        // SCIENT-FORK:END
       );
 
       yield* Effect.scoped(
@@ -267,8 +272,10 @@ describe("DesktopLifecycle", () => {
         Layer.provideMerge(layerEnvironment),
         Layer.provideMerge(DesktopShutdown.layer),
         Layer.provideMerge(DesktopState.layer),
-        // SCIENT-FORK: Scient background running.
+        // SCIENT-FORK:START — Scient background running.
         Layer.provideMerge(DesktopAppSettings.layerTest()),
+        Layer.provideMerge(DesktopBackgroundDefault.layerTest(false)),
+        // SCIENT-FORK:END
       );
 
       const options = yield* Effect.gen(function* () {
@@ -314,8 +321,10 @@ describe("DesktopLifecycle", () => {
         // Nothing marks this shutdown complete, so it stays pending.
         Layer.provideMerge(DesktopShutdown.layer),
         Layer.provideMerge(DesktopState.layer),
-        // SCIENT-FORK: Scient background running.
+        // SCIENT-FORK:START — Scient background running.
         Layer.provideMerge(DesktopAppSettings.layerTest()),
+        Layer.provideMerge(DesktopBackgroundDefault.layerTest(true)),
+        // SCIENT-FORK:END
       );
 
       yield* Effect.scoped(

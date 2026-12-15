@@ -10,17 +10,60 @@ import {
   RunId,
   ThreadId,
   ProviderInstanceId,
-  type OrchestrationV2DomainEvent,
+  OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+
+const createThread = (threadId: ThreadId, now: DateTime.Utc) =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const instanceId = ProviderInstanceId.make("fixture");
+    yield* projections.apply({
+      id: EventId.make(`event:workspace-binding:thread:${threadId}`),
+      type: "thread.created",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: threadId,
+        projectId: ProjectId.make("project:workspace-binding"),
+        title: "Workspace roots",
+        providerInstanceId: instanceId,
+        modelSelection: { instanceId, model: "fixture" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+        createdBy: "user",
+        creationSource: "web",
+      },
+    });
+  });
+
+const testLayer = () =>
+  Layer.mergeAll(
+    checkpointLayer,
+    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+    ProjectionStore.layer.pipe(Layer.provide(SqlitePersistenceMemory)),
+  );
 
 const checkpointLayer = CheckpointService.layer.pipe(
   Layer.provide(
@@ -46,36 +89,7 @@ it.live(
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const now = yield* DateTime.now;
       const threadId = ThreadId.make("thread:workspace-binding:with-colons");
-      const instanceId = ProviderInstanceId.make("fixture");
-      yield* projections.apply({
-        id: EventId.make("event:workspace-binding:thread"),
-        type: "thread.created",
-        threadId,
-        occurredAt: now,
-        payload: {
-          id: threadId,
-          projectId: ProjectId.make("project:workspace-binding"),
-          title: "Workspace roots",
-          providerInstanceId: instanceId,
-          modelSelection: { instanceId, model: "fixture" },
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: null,
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-          createdBy: "user",
-          creationSource: "web",
-        },
-      });
+      yield* createThread(threadId, now);
       const input = {
         threadId,
         runId: RunId.make("run:first"),
@@ -185,13 +199,59 @@ it.live(
         final.checkpointScopes.find((scope) => scope.id === first.id),
         anotherA,
       );
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          checkpointLayer,
-          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
-          ProjectionStore.layer.pipe(Layer.provide(SqlitePersistenceMemory)),
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(testLayer())),
+);
+
+// Sessions imported from `/repo/feature ` keep that folder; trimming it would rebind the scope.
+it.live("keeps a workspace-bound root valid when the worktree ends in whitespace", () =>
+  Effect.gen(function* () {
+    const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:workspace-binding:edge-whitespace");
+    yield* createThread(threadId, now);
+    const cwd = "/captured/feature ";
+    const prepare = (run: string, folder = cwd) =>
+      checkpoints.prepareRootRunScope({
+        threadId,
+        runId: RunId.make(`run:${run}`),
+        rootNodeId: NodeId.make(`node:${run}`),
+        providerThreadId: ProviderThreadId.make("provider-thread:edge"),
+        cwd: folder,
+        createdAt: now,
+      });
+    const first = yield* prepare("first");
+    const second = yield* prepare("second");
+    assert.equal(first.id, second.id);
+    assert.notEqual(first.id, (yield* prepare("sibling", "/captured/feature")).id);
+
+    const event = (payload: typeof first, sequence: number) =>
+      ({
+        id: EventId.make(`event:edge-whitespace:${sequence}`),
+        type: "checkpoint-scope.created",
+        threadId,
+        occurredAt: now,
+        payload,
+      }) as const;
+    yield* projections.apply(event(first, 1));
+    // The second run reads the first binding back from SQLite before accepting its own.
+    yield* projections.apply(event(second, 2));
+    const projection = yield* projections.getThreadProjection(threadId);
+    assert.equal(projection.checkpointScopes.find((scope) => scope.id === first.id)?.cwd, cwd);
+    // Stored events come back through the domain-event JSON codec with the binding intact.
+    const codec = Schema.toCodecJson(OrchestrationV2DomainEvent);
+    const replayed = yield* Schema.decodeEffect(codec)(
+      yield* Schema.encodeEffect(codec)(event(first, 1)),
+    );
+    assert.isTrue(
+      replayed.type === "checkpoint-scope.created" &&
+        CheckpointService.rootScopeWorkspaceMatches(replayed.payload),
+    );
+    // The workspace check still refuses to move the binding to the sibling.
+    assert.equal(
+      (yield* Effect.result(projections.apply(event({ ...second, cwd: "/captured/feature" }, 3))))
+        ._tag,
+      "Failure",
+    );
+  }).pipe(Effect.provide(testLayer())),
 );

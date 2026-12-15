@@ -458,7 +458,11 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
         ),
       );
     const startup = yield* Effect.gen(function* () {
-      const attemptResult = yield* actions.start(input.method, input.account).pipe(
+      const attemptResult = yield* (
+        input.desktopReturn && input.method === "scient_agent_account"
+          ? actions.start(input.method, input.account, input.desktopReturn)
+          : actions.start(input.method, input.account)
+      ).pipe(
         Effect.provideService(Scope.Scope, scope),
         Effect.result,
         Effect.catchCause(() =>

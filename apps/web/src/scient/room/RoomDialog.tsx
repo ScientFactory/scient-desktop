@@ -44,7 +44,6 @@ import {
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useNowMinute } from "~/hooks/useNowMinute";
-import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useQuietThreadProjection } from "~/state/entities";
@@ -158,7 +157,7 @@ function ShareDialog({
     setCreating(false);
     if (result._tag === "Success") copyToClipboard(result.value.url);
     else if (!isAtomCommandInterrupted(result))
-      setError(failureMessage(result, m(msg("Could not create an invite."))));
+      setError(failureMessage(result, messages(msg("Could not create an invite."))));
   };
 
   return (

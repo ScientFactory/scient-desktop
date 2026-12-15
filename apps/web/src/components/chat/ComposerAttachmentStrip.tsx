@@ -7,6 +7,7 @@ import type {
   SnapShotSource,
 } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
@@ -28,6 +29,7 @@ import {
   composerFileNeedsReattach,
 } from "../../composerDraftStore";
 import { retryAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
+import { textDirection } from "../../textDirection";
 import {
   attachmentUploadFailureText,
   type AttachmentUploadState,
@@ -44,11 +46,13 @@ import { cn } from "~/lib/utils";
 import { getRestingComposerImagePreviewCounts } from "../composerFooterLayout";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { AttachmentFilePreview } from "../files/AttachmentFilePreview";
+import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
+import { isQueuedFileAttachment } from "./queuedMessageEdit";
 import { fileFitsUploadLimit } from "./composerAttachmentFiles";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import type { PreparingComposerImage } from "./preparingComposerImages";
@@ -513,6 +517,7 @@ export function ComposerAttachmentFileList({
             <button
               type="button"
               disabled={needsReattach}
+              dir={textDirection(file.name)}
               className="min-w-0 flex-1 truncate text-start hover:underline focus-visible:outline-2"
               onClick={() => onPreviewFile(file.id)}
             >
@@ -741,8 +746,12 @@ export function ComposerRestingImagePreviews({
 /** Attachments of the queued message being edited; they are already uploaded. */
 export function ComposerQueuedAttachmentRow({
   attachments,
+  environmentId,
+  onOpen,
   onRemove,
 }: {
+  readonly environmentId: EnvironmentId;
+  readonly onOpen: (file: ChatFileAttachment) => void;
   readonly attachments: ReadonlyArray<{
     readonly attachment: ChatAttachment;
     readonly url: string | null;
@@ -752,29 +761,53 @@ export function ComposerQueuedAttachmentRow({
   const gt = useGT();
   return (
     <div className="mb-3 flex flex-wrap gap-2">
-      {attachments.map(({ attachment, url }) => (
-        <div
-          key={attachment.id}
-          className="relative h-16 w-16 overflow-hidden rounded-lg border border-border/80 bg-background"
-        >
-          {attachment.type === "image" && url ? (
-            <img src={url} alt={attachment.name} className="h-full w-full object-cover" />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center px-1 text-center text-3xs text-secondary-label">
-              {attachment.name}
-            </div>
-          )}
-          <Button
-            variant="media-close"
-            size="icon-xs"
-            className="absolute end-1 top-1"
-            onClick={() => onRemove(attachment.id)}
-            aria-label={gt`Remove ${{ name: attachment.name }}`}
+      {attachments.map(({ attachment, url }) => {
+        if (isQueuedFileAttachment(attachment)) {
+          const duration = voiceMessageDuration(attachment);
+          if (duration !== null) {
+            return (
+              <InlineAudioPreview
+                key={attachment.id}
+                name={attachment.name}
+                voiceDuration={duration}
+                environmentId={environmentId}
+                resource={{
+                  _tag: "attachment",
+                  attachmentId: attachment.id,
+                  fileName: attachment.name,
+                  mimeType: attachment.mimeType,
+                  disposition: "inline",
+                }}
+                onOpen={() => onOpen(attachment)}
+                onRemove={() => onRemove(attachment.id)}
+              />
+            );
+          }
+        }
+        return (
+          <div
+            key={attachment.id}
+            className="relative h-16 w-16 overflow-hidden rounded-lg border border-border/80 bg-background"
           >
-            <XIcon />
-          </Button>
-        </div>
-      ))}
+            {attachment.type === "image" && url ? (
+              <img src={url} alt={attachment.name} className="h-full w-full object-cover" />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center px-1 text-center text-3xs text-secondary-label">
+                {attachment.name}
+              </div>
+            )}
+            <Button
+              variant="media-close"
+              size="icon-xs"
+              className="absolute end-1 top-1"
+              onClick={() => onRemove(attachment.id)}
+              aria-label={gt`Remove ${{ name: attachment.name }}`}
+            >
+              <XIcon />
+            </Button>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -806,8 +839,10 @@ export function ComposerAttachInput({
 export function ComposerAttachButton({
   onOpenPicker,
   onPickFolder,
+  disabled,
 }: {
   readonly onOpenPicker: () => void;
+  readonly disabled?: boolean;
   /** Present when a folder can be attached; the button then opens a Files / Folder menu. */
   readonly onPickFolder?: (() => void) | undefined;
 }) {
@@ -824,6 +859,7 @@ export function ComposerAttachButton({
             size="icon-sm"
             onPointerDown={(event) => event.preventDefault()}
             onClick={onOpenPicker}
+            disabled={disabled}
             aria-label={gt`Attach files`}
           />
         }
@@ -848,6 +884,7 @@ export function ComposerAttachButton({
                 variant="ghost"
                 size="icon-sm"
                 aria-label={gt`Attach files or a folder`}
+                disabled={disabled}
               />
             }
           />

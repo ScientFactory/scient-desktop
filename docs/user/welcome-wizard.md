@@ -1,8 +1,9 @@
 # Import projects and conversations
 
-Choose **Import projects and conversations** on the final **Start working** step of onboarding.
-It is optional: **Add project** continues to work as before. Import checks the primary machine
-only after you open it.
+Choose **Import previous work** when you first start in Scient or later in
+**Settings → General → Import projects and conversations**. To choose a
+different connected computer, use **Settings → Projects** for that machine.
+Scient checks the selected computer only when you open the importer.
 
 Scient finds directories that Claude Code, Codex or Pi has used. The default
 selection includes git repositories active within the last 30 days with at least three conversations. Select **Choose**

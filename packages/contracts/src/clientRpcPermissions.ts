@@ -30,7 +30,11 @@ import { AuthFilesystemReadScope, AuthFilesystemWriteScope } from "./auth.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [WS_METHODS.projectsSubscribePodcastJobs]: AuthFilesystemReadScope,
+  [WS_METHODS.projectsPodcastText]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectsPodcastJob]: AuthFilesystemWriteScope,
   // SCIENT-FORK:START — transferring a project reads source files and creates a destination.
+  [WS_METHODS.projectsChangeEntries]: AuthFilesystemWriteScope,
   [WS_METHODS.projectsFolderCopyRead]: AuthFilesystemReadScope,
   [WS_METHODS.projectsFolderCopyWrite]: AuthFilesystemWriteScope,
   // SCIENT-FORK:END
@@ -43,6 +47,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.voiceCloudChoices]: AuthSettingsWriteScope,
   [WS_METHODS.voiceSavedKeys]: AuthAccessWriteScope,
   [WS_METHODS.voiceConfigureCloud]: AuthSettingsWriteScope,
+  [WS_METHODS.voiceNarrate]: AuthSettingsWriteScope,
   [WS_METHODS.voiceChooseCloud]: AuthSettingsWriteScope,
   [WS_METHODS.voiceReadWords]: AuthOrchestrationOperateScope,
   [WS_METHODS.computeResultsRerun]: AuthOrchestrationOperateScope,
@@ -101,6 +106,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.accountsUnlinkKey]: AuthSettingsWriteScope,
   [WS_METHODS.accountsRestoreKeptKeys]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSetControls]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsMoveVaultToKeychain]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSetAgentAccess]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSetRenewAutomatically]: AuthSettingsWriteScope,
   [WS_METHODS.accountsProfileUpdate]: AuthSettingsWriteScope,
@@ -172,6 +178,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
+  // SCIENT-FORK: online history maintenance never restarts the server.
+  [WS_METHODS.serverOptimizeHistory]: AuthEnvironmentMaintainScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverCheckOtlpEndpoint]: AuthSettingsWriteScope,
@@ -276,12 +284,35 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  // SCIENT-FORK: remote chat both changes settings and operates conversations.
+  if (method === WS_METHODS.whatsappTalk)
+    return [AuthSettingsWriteScope, AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.projectsFolderCopyWrite)
     return [AuthFilesystemWriteScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.voiceSavedKeys)
     return [AuthAccessWriteScope, AuthSettingsWriteScope, AuthProvidersManageScope];
   if (method === WS_METHODS.voiceConfigureCloud)
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  if (
+    method === WS_METHODS.projectsPodcastJob &&
+    input &&
+    typeof input === "object" &&
+    "action" in input
+  ) {
+    if (input.action === "status") return [AuthFilesystemReadScope];
+    if (
+      input.action === "publish-local" ||
+      input.action === "upload-local" ||
+      input.action === "publish-upload"
+    )
+      return [AuthFilesystemReadScope, AuthFilesystemWriteScope];
+    // Publishing audio already staged sends nothing to a narrator.
+    if (input.action === "start")
+      return "narrator" in input
+        ? [AuthFilesystemReadScope, AuthFilesystemWriteScope, AuthSettingsWriteScope]
+        : [AuthFilesystemReadScope, AuthFilesystemWriteScope];
+    return [AuthFilesystemWriteScope];
+  }
   if (method === WS_METHODS.documentsExportServerBrowserPdf)
     return [AuthPreviewOperateScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {

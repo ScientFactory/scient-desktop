@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { GapCursor } from "prosemirror-gapcursor";
 import { DOMParser, DOMSerializer } from "prosemirror-model";
 import { EditorState, NodeSelection, TextSelection, type Transaction } from "prosemirror-state";
@@ -135,6 +136,7 @@ describe("inline GFM table keyboard behavior", () => {
   function mount(_fixture: _Fixture, source = `Before\n\n${TABLE}\nAfter\n`) {
     const onUserSourceChange = vi.fn();
     const controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source,
       revision: "r0",
       mode: "write",
@@ -497,6 +499,7 @@ describe("whole Markdown table selection", () => {
   ) {
     const onUserSourceChange = vi.fn();
     const controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source,
       revision: "r0",
       mode: "write",

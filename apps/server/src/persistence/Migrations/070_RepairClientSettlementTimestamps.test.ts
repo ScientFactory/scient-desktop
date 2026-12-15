@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
-import * as ProjectionReplay from "../../orchestration-v2/testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { runScientMigrations } from "../../orchestration-v2/scient-fork/scientMigrator.ts";
 import { runMigrations } from "../Migrations.ts";
@@ -363,6 +363,7 @@ layer("070_RepairClientSettlementTimestamps", (it) => {
       yield* Migration0070;
       assert.deepEqual(yield* snapshot, repaired);
 
+      // A rebuild always runs on the full schema; the current projector writes later tables.
       yield* runMigrations();
       yield* runScientMigrations(sql);
       const maintenance = yield* ProjectionReplay.ProjectionReplay;

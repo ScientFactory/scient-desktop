@@ -53,7 +53,7 @@ import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import ACCOUNT_ICONS from "./accountIcons.json";
 import { activeProfiles } from "./activeProfiles";
 import { type KeyUseSources, referencedKeyUses } from "./keyUses";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /** A site's saved accounts that sign in with this profile (no profile means the new-tab one). */
 export function profileAccounts(
@@ -239,7 +239,7 @@ const cookieCount = (count: number, resolve: MessageResolver) =>
   );
 
 /** How many cookies a browser profile holds, when its browser lets Scient count them. */
-export function cookiesLabel(count: number | undefined, resolve: MessageResolver = m) {
+export function cookiesLabel(count: number | undefined, resolve: MessageResolver) {
   if (count === undefined) return undefined;
   return count === 0 ? resolve(msg("no cookies")) : cookieCount(count, resolve);
 }
@@ -248,7 +248,7 @@ export function cookiesLabel(count: number | undefined, resolve: MessageResolver
 export function importedLabel(
   cookies: number,
   sites: number | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ) {
   if (cookies === 0) return resolve(msg("nothing to import"));
   if (!sites) return cookieCount(cookies, resolve);
@@ -662,7 +662,7 @@ const FOLDED_NOTICE_MS = 7 * 24 * 60 * 60 * 1000;
 export function foldedNotice(
   snapshot: Pick<AccountsSnapshot, "profiles">,
   now: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ) {
   const merged = snapshot.profiles.flatMap((record) =>
     record.retired && now - Date.parse(record.retired.at) <= FOLDED_NOTICE_MS
@@ -1142,7 +1142,7 @@ export function automaticSignInReason(
   account: AccountSummary,
   snapshot: Pick<AccountsSnapshot, "accounts" | "renewAutomatically" | "signInHours">,
   nowMs: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
   clock: (iso: string) => string = (iso) => iso,
 ) {
   if (account.details.kind !== "website" || account.secrets.password === undefined) return;
@@ -1172,7 +1172,7 @@ export function accountStatusLabel(
     readonly details?: AccountSummary["details"];
   },
   relativeTime: (iso: string) => string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
   interrupted = false,
   /** Scient can sign this university in by itself when a paper needs it (`readyToSignIn`). */
   ready = false,
@@ -1198,6 +1198,7 @@ export function accountStatusLabel(
   }
   switch (signIn.state) {
     case "signed-in": {
+      if (university) return resolve(msg("Signed in"));
       const who = account.details?.kind === "website" ? account.details.username : undefined;
       const time = relativeTime(signIn.at);
       return who
@@ -1270,7 +1271,7 @@ const SIGN_IN_OUTCOME_LABELS: Readonly<
 function activityLine(
   entry: AccountActivityEntry,
   where: string | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ) {
   const what = resolve(
     entry.keptTyped === "kept"
@@ -1342,8 +1343,38 @@ export type ApiKeyRow = {
   | { readonly stored: "files"; readonly file: string }
 );
 
+/** Search only metadata shown in Accounts. Never search free-form notes, files or secret fields. */
+export function matchesAccount({ name, details }: AccountSummary, query: string) {
+  const text = query.trim().toLowerCase();
+  return (
+    !text ||
+    [
+      name,
+      ...("sites" in details ? details.sites : []),
+      details.kind === "website" ? details.username : undefined,
+      details.kind === "database" ? details.host : undefined,
+      details.kind === "cli-login"
+        ? details.simpleSecret
+          ? details.simpleSecret.identifier
+          : details.tool
+        : undefined,
+    ].some((value) => value?.toLowerCase().includes(text))
+  );
+}
+
+export function matchesKey(row: ApiKeyRow, query: string) {
+  const text = query.trim().toLowerCase();
+  return (
+    !text ||
+    (row.stored === "accounts" && matchesAccount(row.account, text)) ||
+    [row.name, row.service, ...row.uses.flatMap((use) => [use.label, use.consumerName])].some(
+      (value) => value?.toLowerCase().includes(text),
+    )
+  );
+}
+
 /** Where a key not kept in Accounts lives, or nothing when it is kept. */
-export function onlyIn(row: ApiKeyRow, resolve: MessageResolver = m) {
+export function onlyIn(row: ApiKeyRow, resolve: MessageResolver) {
   if (row.stored === "agent")
     return resolve(msg`Only in ${{ agent: row.uses[0]?.label ?? "" }} settings`);
   return row.stored === "files" ? resolve(msg`Only in ${{ file: row.file }}`) : undefined;
@@ -1378,9 +1409,9 @@ export function apiKeyRows(input: {
     | undefined;
   readonly plainKeys: ReadonlyArray<AccountPlainKey>;
   readonly driverName: (driver: string) => string;
-  readonly resolve?: MessageResolver;
+  readonly resolve: MessageResolver;
 }): ReadonlyArray<ApiKeyRow> {
-  const resolve = input.resolve ?? m;
+  const { resolve } = input;
   const uses = new Map<string, KeyUse[]>();
   const keys = input.accounts.filter((account) => account.details.kind === "api-key");
   const used = (accountId: string, use: KeyUse) =>
@@ -1546,7 +1577,7 @@ export function activityWithChanges(
 export function activityItemLine(
   item: ActivityItem,
   where: string | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ) {
   if (!("change" in item)) return activityLine(item, where, resolve);
   const what = item.detail

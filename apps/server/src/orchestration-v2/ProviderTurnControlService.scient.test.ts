@@ -36,7 +36,7 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import { BUILT_IN_SKILL_RELEASES } from "../scient/skills/BuiltInSkillReleases.ts";
 import * as ScientSkillSession from "../scient/skills/ScientSkillSession.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -134,7 +134,7 @@ const makeSteerFixture = Effect.fnUntraced(function* (input: {
   const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
   const publishedScope = registry.resolve(token).pipe(Effect.map((scope) => scope?.skillScope));
 
-  const makeRuntime = (): ProviderAdapter.ProviderAdapterV2SessionRuntime => ({
+  const makeRuntime = (): ProviderAdapter.ProviderAdapterSessionRuntime => ({
     instanceId: providerInstanceId,
     driver,
     providerSessionId,
@@ -146,7 +146,7 @@ const makeSteerFixture = Effect.fnUntraced(function* (input: {
       status: "running",
       cwd: "/workspace",
       model: modelSelection.model,
-      capabilities: CodexProviderCapabilitiesV2,
+      capabilities: CodexProviderCapabilities,
       createdAt: now,
       updatedAt: now,
       lastError: null,

@@ -1,7 +1,7 @@
 import type { ContextMenuItem } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import type { ScientRichFenceContextMenuAction } from "~/scient/presentation/RichFenceSourceActions";
 
@@ -16,6 +16,7 @@ export function showScientRichFenceContextMenu(
     items: readonly ContextMenuItem<ScientRichFenceContextMenuAction>[],
     position: { readonly x: number; readonly y: number },
   ) => Promise<ScientRichFenceContextMenuAction | null>,
+  m: MessageResolver,
 ): Promise<ScientRichFenceContextMenuAction | null> {
   return showContextMenu(
     RICH_FENCE_CONTEXT_MENU_ITEMS.map((item) => ({ ...item, label: m(item.label) })),

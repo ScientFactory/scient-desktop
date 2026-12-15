@@ -166,9 +166,9 @@ contains a copied Codex setup. Use a fresh shadow directory and sign in again.
 
 ## Sign in to an MCP server
 
-When an MCP server you added to Codex needs you to sign in, the thread's plug button at the top
-shows it as needing attention: open it and choose **Sign in** beside the server. On mobile, a card
-above the composer offers **Sign in**. Nothing is added to the conversation. Approve access on the
+When an MCP server needs a sign-in, open **Settings** and select the MCP warning.
+Choose **Sign in** beside the server. You can also use the plug button in the thread
+or the card above the composer on mobile. Approve access on the
 page it opens. In the Scient desktop
 app on the computer that runs Codex, Codex receives the approval itself and the dialog closes with
 **Signed in**. Otherwise your browser goes to a page that may not load: copy that page's address,
@@ -192,6 +192,12 @@ refers to your computer. Forward the remote page's port or use a URL reachable
 from your computer before repeating the task. Connecting to Scient through a
 relay or tunnel does not by itself expose that page. Scient's built-in browser
 preview uses its own browser session.
+
+## Let Codex work longer
+
+Choose **Persistent** under **Reasoning** in the model picker to let Codex work
+longer on a task. This can use up your limits faster. Choose another level to
+turn it off. Only models and accounts that offer Persistent show it.
 
 ## Use Daybreak
 

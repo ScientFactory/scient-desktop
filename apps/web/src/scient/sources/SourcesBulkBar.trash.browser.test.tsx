@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { announceSourcesMovedToTrash } from "./SourcesBulkBar";
@@ -32,6 +33,7 @@ it("says why removals failed, and Undo restores a few at a time and says which d
     notRemoved: 0,
     failed: { count: 2, reason: "The Library is busy." },
     onRestored,
+    m: mSource,
   });
   expect(mocks.toast).toHaveBeenCalledWith(
     expect.objectContaining({

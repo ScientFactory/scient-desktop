@@ -3,13 +3,20 @@ import { ExtensionContentDialog } from "./ExtensionContentDialog";
 import { ConnectorToolsList } from "./ConnectorToolsList";
 import { DialogFooter } from "../../components/ui/dialog";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../components/ui/collapsible";
-import { MCP_SERVER_STATUS_TEXT } from "./extensionsView";
-import { scientSkillsInventory } from "../skills/scientSkillsState";
+import { useProviderServerActions } from "./extensionActions";
+import { MCP_SERVER_STATUS_TEXT, providerLabel } from "./extensionsView";
+import { AddLocalConnectorDialog } from "./AddLocalConnectorDialog";
+import { commandFailureMessage } from "./ExtensionsFeedback";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { toastManager } from "../../components/ui/toast";
+import { inspectPersonalSkills, scientSkillsInventory } from "../skills/scientSkillsState";
 import {
+  type PersonalSkillInspection,
   type ExtensionPluginContents,
   type ExtensionPluginContentsInput,
   type ExtensionPluginSkill,
   type ServerProvider,
+  type ServerProviderMcpServer,
 } from "@t3tools/contracts";
 import { nativePluginSkill } from "./pluginSkillInvocation";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
@@ -23,7 +30,7 @@ import { SkillCard } from "../skills/SkillCard";
 import { useTryComposerSkill } from "../skills/composerSkills";
 import { CardRow, DetailSection, GroupsCard } from "./ExtensionDetailPages";
 import { ExtensionIcon } from "./ExtensionRow";
-import { ProviderAppConnect } from "./ExtensionItems";
+import { ActionFeedback, ProviderAppConnect } from "./ExtensionItems";
 import { accountServiceForApp } from "./accountServices";
 import { ServiceAgents } from "./ServiceAgents";
 import { useExtensionsEnvironment, MutedLine } from "./ExtensionsPage";
@@ -51,7 +58,13 @@ function PluginSkillCard({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const { environmentId, providers } = useExtensionsEnvironment();
+  const messages = useMessages();
+  const { environmentId, providers, canWrite } = useExtensionsEnvironment();
+  const inspect = useAtomCommand(inspectPersonalSkills, { reportFailure: false });
+  const [inspection, setInspection] = useState<Extract<
+    PersonalSkillInspection,
+    { kind: "skills" }
+  > | null>(null);
   const managed = useEnvironmentQuery(
     skill.releaseKey ? scientSkillsInventory({ environmentId, input: {} }) : null,
   );
@@ -79,19 +92,48 @@ function PluginSkillCard({
     native?.name ?? skill.name,
     input.cwd,
   );
+  // A personal copy uses the normal review step. Never install plugin hooks or copy its sign-in.
+  const path = provider?.driver === "antigravity" && canWrite ? skill.path : undefined;
+  const reviewCopy = async (file: string) => {
+    const result = await inspect({
+      environmentId,
+      input: { source: { type: "path", path: file } },
+    });
+    if (result._tag === "Success" && result.value.kind === "skills") {
+      setInspection(result.value);
+    } else {
+      toastManager.add({
+        type: "error",
+        title:
+          result._tag === "Success"
+            ? gt`That is no longer a skill.`
+            : commandFailureMessage(result, messages),
+      });
+    }
+  };
+  if (inspection)
+    return (
+      <AddLocalConnectorDialog
+        open
+        entry={null}
+        kind="skills"
+        environmentId={environmentId}
+        inspectedSkill={inspection}
+        onOpenChange={(open) => {
+          if (!open) onClose();
+        }}
+      />
+    );
   return (
     <SkillCard
+      onImport={path ? () => void reviewCopy(path) : undefined}
       iconUrl={iconUrl}
       name={skill.name}
       displayName={skill.displayName}
       description={skill.description}
       environmentId={environmentId}
       instructions={document.data?.instructions ?? null}
-      error={
-        skill.documentAvailable
-          ? document.error
-          : gt`Install this plugin to read its skill document.`
-      }
+      error={skill.documentAvailable ? document.error : gt`The skill document is unavailable here.`}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
@@ -100,7 +142,31 @@ function PluginSkillCard({
   );
 }
 
+function PluginServerSignIn({
+  provider,
+  server,
+}: {
+  readonly provider: ServerProvider;
+  readonly server: ServerProviderMcpServer;
+}) {
+  const actions = useProviderServerActions(provider, providerLabel(provider), server);
+  return (
+    <>
+      <Button
+        variant="ghost-primary"
+        size="sm"
+        disabled={actions.locked}
+        onClick={() => void actions.signIn()}
+      >
+        <T>Sign in</T>
+      </Button>
+      <ActionFeedback feedback={actions.feedback} />
+    </>
+  );
+}
+
 function PluginContentsView({
+  liveServers,
   contents,
   provider,
   pluginId,
@@ -111,6 +177,7 @@ function PluginContentsView({
   iconUrl,
 }: {
   readonly contents: ExtensionPluginContents;
+  readonly liveServers: ReadonlyArray<ServerProviderMcpServer>;
   readonly provider?: ServerProvider | undefined;
   readonly pluginId: string;
   readonly onSkill: (skill: ExtensionPluginSkill) => void;
@@ -120,7 +187,7 @@ function PluginContentsView({
   readonly iconUrl?: string | undefined;
 }) {
   const gt = useGT();
-  const { environmentId } = useExtensionsEnvironment();
+  const { environmentId, canWrite } = useExtensionsEnvironment();
   const [appDialog, setAppDialog] = useState<ExtensionPluginContents["apps"][number] | null>(null);
   const toolCounts = appDialog?.toolCounts ?? {
     read: appDialog?.toolSummaries?.filter((tool) => tool.isReadOnly).length ?? 0,
@@ -197,18 +264,26 @@ function PluginContentsView({
       {contents.mcpServers.length ? (
         <DetailSection title={gt`MCP servers`} count={contents.mcpServers.length}>
           <div>
-            {contents.mcpServers.map((server) => (
-              <div
-                key={server.name}
-                className="flex min-h-14 items-center gap-3 rounded-lg px-3 py-3 hover:bg-muted/50"
-              >
-                <ServerIcon aria-hidden className="size-5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 text-sm">{server.name}</span>
-                {server.status ? (
-                  <span className="text-sm text-muted-foreground">{server.status}</span>
-                ) : null}
-              </div>
-            ))}
+            {contents.mcpServers.map((server) => {
+              const live = liveServers.find((item) => item.name === server.name);
+              return (
+                <div
+                  key={server.name}
+                  className="flex min-h-14 items-center gap-3 rounded-lg px-3 py-3 hover:bg-muted/50"
+                >
+                  <ServerIcon aria-hidden className="size-5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 text-sm">{server.name}</span>
+                  {provider &&
+                  live?.status === "needs-auth" &&
+                  canWrite &&
+                  (live.canStartSignIn || live.connectUrl) ? (
+                    <PluginServerSignIn provider={provider} server={live} />
+                  ) : server.status ? (
+                    <span className="text-sm text-muted-foreground">{server.status}</span>
+                  ) : null}
+                </div>
+              );
+            })}
           </div>
         </DetailSection>
       ) : null}
@@ -418,7 +493,13 @@ export function PluginContents({
 
   useWindowFocusRefresh(() => registry.refresh(atom));
   const [selected, setSelected] = useState<ExtensionPluginSkill | null>(null);
-  const knownServers = input.cwd ? [] : (provider?.mcpServers ?? []);
+  // The same server name can occur in a preview, a workspace or another plugin.
+  // Only an installed, machine-scoped plugin can use the provider's live actions.
+  const owner = input.pluginId ?? (canConnectApps ? input.entryId : undefined);
+  const knownServers =
+    !input.cwd && owner && provider && provider.instanceId === input.instanceId
+      ? (provider.mcpServers ?? []).filter((server) => server.pluginId === owner)
+      : [];
   if (!contents.data) return <MutedLine>{contents.error ?? gt`Loading contents…`}</MutedLine>;
   const value = {
     ...contents.data,
@@ -447,6 +528,7 @@ export function PluginContents({
       <PluginKeys input={input} provider={provider} pluginName={pluginName} />
       <PluginContentsView
         contents={value}
+        liveServers={knownServers}
         iconUrl={pluginIcon}
         canConnectApps={canConnectApps}
         provider={provider}

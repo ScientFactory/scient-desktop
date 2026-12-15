@@ -7,6 +7,7 @@ import type {
   ScientSystematicReviewList,
   ScientSystematicReviewResult,
 } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
 import { toastManager } from "../../components/ui/toast";
@@ -42,6 +43,7 @@ export function useSystematicReviews(input: {
   readonly environmentId: EnvironmentId;
   readonly root: string;
 }) {
+  const m = useMessages();
   const context = `${input.environmentId}\0${input.root}`;
   const [list, setList] = useState<ScientSystematicReviewList | null>(null);
   const [reviewId, setReviewId] = useState<string | null>(
@@ -63,11 +65,11 @@ export function useSystematicReviews(input: {
         setList(next);
         setError(null);
       })
-      .catch((cause: unknown) => setError(sourcesErrorMessage(cause)));
+      .catch((cause: unknown) => setError(sourcesErrorMessage(cause, m)));
   const reloadDetail = (id: string) =>
     readSystematicReview(input.environmentId, { root: input.root, reviewId: id })
       .then((next) => setResult(next))
-      .catch((cause: unknown) => setError(sourcesErrorMessage(cause)));
+      .catch((cause: unknown) => setError(sourcesErrorMessage(cause, m)));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the project's reviews, and the one left open, from the environment server when the view opens
   useEffect(() => {
@@ -78,7 +80,7 @@ export function useSystematicReviews(input: {
         if (current) setList(next);
       })
       .catch((cause: unknown) => {
-        if (current) setError(sourcesErrorMessage(cause));
+        if (current) setError(sourcesErrorMessage(cause, m));
       });
     if (openId) {
       void readSystematicReview(input.environmentId, { root: input.root, reviewId: openId })
@@ -90,7 +92,7 @@ export function useSystematicReviews(input: {
     return () => {
       current = false;
     };
-  }, [context, input.environmentId, input.root]);
+  }, [context, input.environmentId, input.root, m]);
 
   const change = async (
     action: ScientSystematicReviewAction,
@@ -106,7 +108,7 @@ export function useSystematicReviews(input: {
           toastManager.add({
             type: "error",
             title: failureTitle,
-            description: sourcesErrorMessage(cause),
+            description: sourcesErrorMessage(cause, m),
           });
           return null;
         });
@@ -138,7 +140,7 @@ export function useSystematicReviews(input: {
           toastManager.add({
             type: "error",
             title: failureTitle,
-            description: sourcesErrorMessage(cause),
+            description: sourcesErrorMessage(cause, m),
           });
           return null;
         });

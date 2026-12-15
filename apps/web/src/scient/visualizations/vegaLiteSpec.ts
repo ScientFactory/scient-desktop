@@ -1,4 +1,6 @@
-import { m, type MessageResolver } from "~/i18n/messages";
+import { mSource } from "gt-react";
+
+import type { MessageResolver } from "~/i18n/messages";
 import type { TopLevelSpec } from "vega-lite";
 
 import { isRecord, parseChartJson } from "./chartJson";
@@ -71,7 +73,8 @@ function inspectSpec(spec: Record<string, unknown>): {
 
 export function parseVegaLiteSource(
   source: string,
-  resolve: MessageResolver = m,
+  // Cards pass their resolver; a validity check alone reads the English source.
+  resolve: MessageResolver = mSource,
 ): ParsedVegaLiteSource {
   if (source.trim().length === 0) {
     throw new Error("The Vega-Lite source is empty.");

@@ -284,7 +284,7 @@
       "purpose": "Include the Scient Skills workspace manifest in the isolated release-smoke fixture used to validate release version updates and lockfile regeneration; release tooling owns this check."
     },
     {
-      "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.testkit.ts",
+      "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapter.testkit.ts",
       "anchor": "prepareScientSkillTurn(",
       "purpose": "Build Codex V2 replay prompts through Scient's skill preparation, including the complete empty skill scope marker."
     }
@@ -341,7 +341,7 @@
       "purpose": "Label managed Scient skill loads in V2 dynamic-tool work-log rows through the shared provider-prefix resolver (session-logic.test.ts)."
     },
     {
-      "path": "apps/server/src/orchestration-v2/testkit/OmpNativeConjunctions.ts",
+      "path": "apps/server/testkit/OmpNativeConjunctions.ts",
       "anchor": "selectedScientSkillNames: []",
       "purpose": "Dispatch controlled Oh My Pi conjunction fixtures with an explicit empty skill selection."
     },

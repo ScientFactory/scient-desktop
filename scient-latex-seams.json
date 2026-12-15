@@ -231,7 +231,7 @@
       "purpose": "Reuse the LaTeX select in the Markdown Document settings card so both editors' cards look and behave the same."
     },
     {
-      "path": "apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.scient.ts",
+      "path": "apps/server/testkit/ProviderReplayHarness.scient.ts",
       "anchor": "latexDir: path.join(stateDir, \"latex\")",
       "purpose": "Retain LaTeX state isolation when the shared native provider harness creates disposable server configuration."
     },

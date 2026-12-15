@@ -1,4 +1,5 @@
-// SCIENT-FORK: Scient's thread tools are named Scient threads (matching t3McpToolPresentation).
+// SCIENT-FORK: Scient's thread tools are named Scient threads and feedback carries no brand
+// (matching t3McpToolPresentation).
 import { msg, select, part, type Msg } from "gt-i18n";
 
 /**
@@ -1988,6 +1989,23 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
             declined: "Declined to send a message",
             stopped: "Stopped sending a message",
             other: "Sending a message",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Write\nWriting\nWrote\nfeedback",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Writing feedback",
+            completed: "Wrote feedback",
+            failed: "Failed to write feedback",
+            declined: "Declined to write feedback",
+            stopped: "Stopped writing feedback",
+            other: "Writing feedback",
           },
         )}`,
     },

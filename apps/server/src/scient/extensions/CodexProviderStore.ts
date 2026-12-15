@@ -5,6 +5,7 @@ import type {
   ServerProviderMcpServer,
   ServerProviderPlugin,
 } from "@t3tools/contracts";
+import { codexPicks } from "./StorePicks.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import { storeCategories } from "@t3tools/contracts";
@@ -30,7 +31,7 @@ import {
 } from "./LocalPluginContents.ts";
 import { sharedPluginDisplayName } from "./SharedPluginStore.ts";
 import { tryLocalPluginRead } from "./LocalPluginFiles.ts";
-import { resolveBrandIcon } from "./BrandIcons.ts";
+import { resolveBrandIcon, resolveCodexPluginIcon } from "./BrandIcons.ts";
 import { makeCodexStoreIcons } from "./CodexStoreIcons.ts";
 import { categoriesForClient } from "./discover/clientCategories.ts";
 
@@ -137,6 +138,34 @@ function lookup(index: Index, id: string) {
   return item && remoteKey(item) === id ? item : undefined;
 }
 
+// Resolve the short list through the existing index. No second full catalog or
+// whole-directory sort on each keystroke. Picks and the remainder share a cursor.
+function* browsePlugins(index: Index, featured: readonly Summary[], preview: boolean) {
+  const promoted = new Set<CachedPlugin>();
+  for (const [name, remoteId] of preview ? codexPicks : []) {
+    const id = name + "@openai-curated-remote";
+    const item = lookup(index, "codex:" + encodeURIComponent(remoteId) + ":" + id);
+    if (
+      !item ||
+      item.marketplace !== "openai-curated-remote" ||
+      item.plugin.remotePluginId !== remoteId ||
+      item.disabledReason ||
+      item.installed
+    )
+      continue;
+    promoted.add(item);
+  }
+  for (const listing of featured) {
+    const item = lookup(index, remoteKey(listing));
+    // The installed copy may have claimed the native ID since the directory read.
+    if (item?.plugin === listing.plugin && !item.disabledReason) promoted.add(item);
+  }
+  yield* promoted;
+  if (!preview) {
+    for (const item of index.values()) if (!promoted.has(item)) yield item;
+  }
+}
+
 const encodeKey = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const pluginVersionKey = (item: CachedPlugin) =>
   encodeKey([
@@ -229,7 +258,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         readonly at: number;
         readonly catalog: readonly Summary[];
         readonly index: Index;
-        readonly featured: ReadonlySet<string>;
+        readonly featured: readonly Summary[];
         readonly installedAt: number;
         readonly complete: boolean;
       }
@@ -466,9 +495,17 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
           if (response?.marketplaceLoadErrors?.length)
             return yield* fail("Codex could not read all its marketplaces.");
           const catalog: Summary[] = [];
+          // Preserve Codex's order. A native ID shared by several publishers
+          // does not say which listing Codex featured.
+          const highlights = new Map<string, Summary | null | undefined>();
+          for (const id of response?.featuredPluginIds ?? []) highlights.set(id, undefined);
           for (const market of response?.marketplaces ?? []) {
-            for (const plugin of market.plugins)
-              catalog.push(compactPlugin(plugin, market.name, market.path, account.planType));
+            for (const plugin of market.plugins) {
+              const listing = compactPlugin(plugin, market.name, market.path, account.planType);
+              catalog.push(listing);
+              if (highlights.has(plugin.id))
+                highlights.set(plugin.id, highlights.get(plugin.id) === undefined ? listing : null);
+            }
           }
           store = {
             key,
@@ -477,7 +514,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
             at: now,
             catalog,
             index: new Map(),
-            featured: new Set(response?.featuredPluginIds ?? []),
+            featured: [...highlights.values()].filter((listing) => listing != null),
             installedAt: -Infinity,
             complete: !localOnly,
           };
@@ -548,16 +585,20 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
   });
   const project = Effect.fn("CodexProviderStore.project")(function* (
     item: CachedPlugin,
-    includeIcon = true,
+    fetchIcon = true,
   ) {
     const plugin = item.plugin;
     const info = plugin.interface;
     const root = plugin.source.type === "local" ? plugin.source.path : undefined;
-    const bundledIcon = includeIcon
-      ? (resolveBrandIcon(info?.displayName ?? "") ?? resolveBrandIcon(plugin.name))
-      : undefined;
+    // The timeout fallback skips I/O but still has every bundled tile.
+    const bundledIcon =
+      (item.marketplace === "openai-curated-remote" && plugin.remotePluginId
+        ? resolveCodexPluginIcon(plugin.remotePluginId)
+        : undefined) ??
+      resolveBrandIcon(info?.displayName ?? "") ??
+      resolveBrandIcon(plugin.name);
     const localIcon =
-      !bundledIcon && root && (info?.logo || info?.composerIcon) && includeIcon
+      !bundledIcon && root && (info?.logo || info?.composerIcon) && fetchIcon
         ? yield* tryLocalPluginRead(() =>
             readContainedPluginIcon(root, (info?.logo || info?.composerIcon)!),
           ).pipe(Effect.orElseSucceed(() => undefined))
@@ -565,7 +606,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
     const iconUrl =
       bundledIcon ??
       localIcon ??
-      (includeIcon
+      (fetchIcon
         ? yield* icon(info?.logoUrl).pipe(
             Effect.timeoutOption("1 second"),
             Effect.map(Option.getOrUndefined),
@@ -610,10 +651,12 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         const limit = Math.min(input.limit ?? 30, 50);
         const page: CachedPlugin[] = [];
         let total = 0;
-        for (const item of current.index.values()) {
+        const listings = query
+          ? current.index.values()
+          : browsePlugins(current.index, current.featured, input.preview === true);
+        for (const item of listings) {
           const { plugin } = item;
-          if (input.preview && (item.installed || (!query && !current.featured.has(plugin.id))))
-            continue;
+          if (input.preview && item.installed) continue;
           if (
             input.category &&
             !shown(storeCategories(plugin.name, plugin.interface?.category ?? undefined)).some(

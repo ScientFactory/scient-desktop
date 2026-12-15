@@ -57,7 +57,7 @@ NodeTest.test(
     NodeAssert.equal(
       needsWindowsOverleaf([
         "apps/web/src/components/ChatView.tsx",
-        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
         "apps/server/src/mcp/McpHttpServer.ts",
         "apps/mobile/src/App.tsx",
         "apps/marketing/src/pages/index.astro",

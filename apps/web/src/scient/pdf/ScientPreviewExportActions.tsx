@@ -1,4 +1,4 @@
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import type { Dispatch, SetStateAction, RefObject } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Download, FileText } from "lucide-react";
@@ -6,7 +6,7 @@ import { useRef, useState } from "react";
 
 import { MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { readHtmlPdfRelation } from "../documentExport/htmlPdfSourceStore";
 import { useBrowserPdfExport } from "../documentExport/useBrowserPdfExport";
@@ -23,6 +23,7 @@ export function ScientPreviewExportActions(props: {
   readonly threadRef: ScopedThreadRef;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const exportBrowserPdf = useBrowserPdfExport();
   const savePdfCopy = usePdfSaveCopy(props.threadRef.environmentId);
   const [exporting, setExporting] = useState(false);
@@ -35,6 +36,7 @@ export function ScientPreviewExportActions(props: {
       savePdfCopy,
       exportPendingRef,
       setExporting,
+      m,
     })(action);
 
   return (
@@ -69,12 +71,14 @@ function createPreviewPdfExport({
   savePdfCopy,
   exportPendingRef,
   setExporting,
+  m,
 }: {
   props: Parameters<typeof ScientPreviewExportActions>[0];
   exportBrowserPdf: ReturnType<typeof useBrowserPdfExport>;
   savePdfCopy: ReturnType<typeof usePdfSaveCopy>;
   exportPendingRef: RefObject<boolean>;
   setExporting: Dispatch<SetStateAction<boolean>>;
+  m: MessageResolver;
 }) {
   return async (action: PdfExportAction) => {
     if (props.disabled || !props.runtimeTabId || !props.pageUrl || exportPendingRef.current) return;
@@ -92,7 +96,7 @@ function createPreviewPdfExport({
       });
       if (action === "save") {
         const saveResult = await savePdfCopy(result.source);
-        announcePdfSaveCopyResult(saveResult, { warnings: result.receipt.warnings });
+        announcePdfSaveCopyResult(saveResult, m, { warnings: result.receipt.warnings });
       } else if (result.receipt.warnings.length > 0) {
         toastManager.add({
           type: "warning",

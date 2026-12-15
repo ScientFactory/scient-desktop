@@ -12,13 +12,12 @@ import type {
   ScopedProjectRef,
 } from "@t3tools/contracts";
 import { ProjectWriteFileInput } from "@t3tools/contracts";
-import { msg, plural, part, type Msg } from "gt-react";
+import { type M, getMessages, msg, plural, part, type Msg } from "gt-react";
 import { create } from "zustand";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import * as Schema from "effect/Schema";
 
-import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
 import { environmentProjectClonesAtom } from "../state/projectClones";
@@ -79,7 +78,7 @@ export interface AddProjectToMachineInput {
   readonly files: ReadonlyArray<string>;
 }
 
-function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]): string {
+function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0], m: M): string {
   const error = squashAtomCommandFailure(result);
   return thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
 }
@@ -172,7 +171,9 @@ export async function addProjectToMachine(
       ))
   ) {
     throw new Error(
-      m(msg("Files to copy must stay inside the selected workspace and repository.")),
+      (await getMessages())(
+        msg("Files to copy must stay inside the selected workspace and repository."),
+      ),
     );
   }
   // Read first, so the copy reflects the files as they were when the user asked.
@@ -186,7 +187,9 @@ export async function addProjectToMachine(
         }),
         { label: "Read file to copy", reportFailure: false, refresh: true },
       );
-      if (result._tag === "Failure") throw new Error(`${relativePath}: ${failureMessage(result)}`);
+      const m = await getMessages();
+      if (result._tag === "Failure")
+        throw new Error(`${relativePath}: ${failureMessage(result, m)}`);
       if (result.value.exists === false)
         throw new Error(m(msg`${{ path: relativePath }}: File no longer exists.`));
       if (result.value.outsideWorkspace)
@@ -240,7 +243,7 @@ export async function addProjectToMachine(
   );
   if (started._tag === "Failure") {
     setFileCopy(requestedKey, null);
-    throw new Error(failureMessage(started));
+    throw new Error(failureMessage(started, await getMessages()));
   }
   // The server clones for the existing project when one already owns the empty destination.
   const { projectId } = started.value;
@@ -265,7 +268,8 @@ export async function addProjectToMachine(
     );
     if (clone?.phase !== "done") {
       setFileCopy(copyKey, null);
-      if (options) throw new Error(clone?.error ?? m(msg("Could not start the clone.")));
+      if (options)
+        throw new Error(clone?.error ?? (await getMessages())(msg("Could not start the clone.")));
       return;
     }
     const failed: Array<string> = [];
@@ -286,7 +290,7 @@ export async function addProjectToMachine(
         { label: "Copy file to machine", reportFailure: false },
       );
       if (written._tag === "Failure")
-        failed.push(`${read.relativePath}: ${failureMessage(written)}`);
+        failed.push(`${read.relativePath}: ${failureMessage(written, await getMessages())}`);
     }
     setFileCopy(
       copyKey,
@@ -308,7 +312,8 @@ export async function addProjectToMachine(
   };
   if (options) await finish();
   else
-    void finish().catch(() => {
+    void finish().catch(async () => {
+      const m = await getMessages();
       setFileCopy(copyKey, {
         phase: "failed",
         title: msg`Could not finish copying files to ${{ target: input.target.label }}`,

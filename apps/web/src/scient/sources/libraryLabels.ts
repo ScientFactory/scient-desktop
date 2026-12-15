@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import { msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /**
  * Words the panel shows only on a personal Library. A source is "in this project", never pinned.
@@ -70,7 +70,7 @@ export function libraryCopyLabel(
     readonly reason: "contradicted" | "ambiguous";
     readonly candidates: ReadonlyArray<unknown>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   if (match.reason === "ambiguous") {
     return resolve(msg("Several copies in your Library match."));
@@ -82,7 +82,7 @@ export function libraryCopyLabel(
 
 export function libraryCopyProblemLabel(
   problem: ScientSourceIdentityProblem | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return problem
     ? resolve(COPY_PROBLEM_WORDS[problem])
@@ -92,7 +92,7 @@ export function libraryCopyProblemLabel(
 /** The empty list's title. `listed` is absent on a server without a personal Library. */
 export function emptySourcesLabel(
   listed: ScientSourcesScope | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   if (listed === "library") return resolve(msg("No sources in My Library"));
   return listed === "project"
@@ -101,43 +101,43 @@ export function emptySourcesLabel(
 }
 
 /** Under the panel's title when the Library shown is another computer's, named as the app names it. */
-export function libraryElsewhereLabel(computer: string, resolve: MessageResolver = m): string {
+export function libraryElsewhereLabel(computer: string, resolve: MessageResolver): string {
   return resolve(msg({ context: "the computer a Library is on" })`On ${{ computer }}`);
 }
 
 /** An import or add started from My Library brings sources into the Library only. */
-export function inLibraryNotProjectLabel(count: number, resolve: MessageResolver = m): string {
+export function inLibraryNotProjectLabel(count: number, resolve: MessageResolver): string {
   return count === 1
     ? resolve(msg("It is in your Library, not in this project."))
     : resolve(msg("They are in your Library, not in this project."));
 }
 
-export function addedToProjectLabel(count: number, resolve: MessageResolver = m): string {
+export function addedToProjectLabel(count: number, resolve: MessageResolver): string {
   return resolve(
     msg`${plural({ count }, { one: part`Added ${{ count }} source to this project`, other: part`Added ${{ count }} sources to this project` })}`,
   );
 }
 
-export function removedFromProjectLabel(count: number, resolve: MessageResolver = m): string {
+export function removedFromProjectLabel(count: number, resolve: MessageResolver): string {
   return resolve(
     msg`${plural({ count }, { one: part`Removed ${{ count }} source from this project`, other: part`Removed ${{ count }} sources from this project` })}`,
   );
 }
 
-export function removeSnapshotsLabel(count: number, resolve: MessageResolver = m): string {
+export function removeSnapshotsLabel(count: number, resolve: MessageResolver): string {
   return count === 1
     ? resolve(LIBRARY_LABELS.removeSnapshot)
     : resolve(msg`Remove ${{ count }} sources this Library does not have?`);
 }
 
-export function removeSnapshotsHelp(count: number, resolve: MessageResolver = m): string {
+export function removeSnapshotsHelp(count: number, resolve: MessageResolver): string {
   return count === 1
     ? resolve(LIBRARY_LABELS.removeSnapshotHelp)
     : resolve(msg("They cannot be added back from this computer."));
 }
 
 /** Toast line when removed sources were only kept for this project; any others stay in the Library. */
-export function goneFromComputerLabel(count: number, resolve: MessageResolver = m): string {
+export function goneFromComputerLabel(count: number, resolve: MessageResolver): string {
   return count === 1
     ? resolve(msg("It is gone from this computer: this Library does not have it."))
     : resolve(
@@ -148,7 +148,7 @@ export function goneFromComputerLabel(count: number, resolve: MessageResolver = 
 /** After a move to Trash: the Trash is the Library's, so other projects lose the source too. */
 export function alsoInOtherProjectsLabel(
   projects: number | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   if (!projects) return null;
   return resolve(
@@ -158,7 +158,7 @@ export function alsoInOtherProjectsLabel(
 
 export function someAlsoInOtherProjectsLabel(
   sourceCount: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return resolve(
     msg`${plural({ count: sourceCount }, { "=1": "1 of them is also in other projects.", other: part`${{ count: sourceCount }} of them are also in other projects.` })}`,
@@ -189,6 +189,7 @@ export function matchesReadingFilter(
 export function readingResultLabel(
   change: ReadingStateChange,
   result: ScientSourcesReadingStateResult,
+  m: MessageResolver,
 ): { readonly title: string; readonly description?: string } {
   const missing = result.sources.filter((entry) => entry.outcome === "not-found").length;
   const changed = result.sources.length - missing;

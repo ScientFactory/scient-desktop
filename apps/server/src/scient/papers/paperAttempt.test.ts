@@ -15,7 +15,7 @@ const university = {
 const universities = [university];
 const missed = (
   route: "publisher" | "university",
-  reason: "sign-in" | "bot-check" | "terms" | "paywall",
+  reason: "sign-in" | "bot-check" | "terms" | "paywall" | "unclear" | "preview",
 ) => ({
   route,
   ...(route === "university" ? { account: university } : {}),
@@ -45,19 +45,17 @@ const tried = (
 
 beforeEach(() => clearHolds());
 
-it("asks for a sign-in once, so every paper behind it waits on the same request", () => {
+it("asks for the specific login that needs attention", () => {
   const first = nextMove(
     paper,
-    tried("a.org", { missed: [missed("university", "sign-in")], universities }),
+    tried("a.org", {
+      missed: [{ ...missed("university", "sign-in"), signInTo: university }],
+      universities,
+    }),
   );
   expect(first).toMatchObject({
     state: "needs-you",
     needed: { kind: "sign-in", site: "Hebrew University", accountId: university.accountId },
-  });
-  // The next paper tried no route at all: the first one's request covers it.
-  expect(nextMove(paper, tried("b.org", { missed: [], universities }))).toMatchObject({
-    state: "needs-you",
-    needed: { kind: "sign-in", accountId: university.accountId },
   });
 });
 
@@ -113,4 +111,14 @@ it("pauses a publisher after refusals in a row, doubling up to a limit", () => {
   expect(lane.pausedUntil).toBe(30 * 60 * 1000);
   for (let time = 0; time < 8; time += 1) noteRefusal(lane, 0);
   expect(lane.pausedUntil).toBe(4 * 60 * 60 * 1000);
+});
+
+it("only a paywall or preview justifies mentioning a subscription", () => {
+  for (const reason of ["paywall", "preview", "unclear"] as const) {
+    const result = nextMove(
+      paper,
+      tried("a.org", { missed: [missed("university", reason)], universities }),
+    );
+    expect(result.message.includes("subscription")).toBe(reason !== "unclear");
+  }
 });

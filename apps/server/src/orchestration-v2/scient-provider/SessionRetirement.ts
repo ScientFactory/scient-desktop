@@ -11,12 +11,12 @@ import type { ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import {
   ProviderAdapterInterruptError,
   ProviderAdapterInterruptTimeoutError,
-  type ProviderAdapterV2SessionRuntime,
-  type ProviderAdapterV2InterruptInput,
+  type ProviderAdapterSessionRuntime,
+  type ProviderAdapterInterruptInput,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 
 type PumpOwner = {
-  readonly runtime: ProviderAdapterV2SessionRuntime;
+  readonly runtime: ProviderAdapterSessionRuntime;
   readonly eventPump: {
     readonly fiber: Fiber.Fiber<void, never> | undefined;
     readonly ended: boolean;
@@ -35,8 +35,8 @@ export const disposeRetiredEventConsumer = Effect.fn(
 /** Join this exact sealed pump only after native interruption has released its permits. */
 export const interruptAndJoinRetirement = Effect.fn("SessionRetirement.interruptAndJoinRetirement")(
   function* <E, R>(input: {
-    readonly runtime: ProviderAdapterV2SessionRuntime;
-    readonly request: ProviderAdapterV2InterruptInput;
+    readonly runtime: ProviderAdapterSessionRuntime;
+    readonly request: ProviderAdapterInterruptInput;
     readonly readEntry: Effect.Effect<PumpOwner | undefined>;
     readonly closeTimeoutMs: number;
     /** Bounds the native interrupt alone; the pump/close join keeps its own bound. */
@@ -82,7 +82,7 @@ export const retireUnusableOwner = Effect.fn("SessionRetirement.retireUnusableOw
   E,
   R,
 >(
-  runtime: ProviderAdapterV2SessionRuntime,
+  runtime: ProviderAdapterSessionRuntime,
   retire: (reason: "runtime_error" | "manual_shutdown") => Effect.Effect<void, E, R>,
 ) {
   const status = runtime.providerSession.status;
@@ -95,7 +95,7 @@ export const retireUnusableOwner = Effect.fn("SessionRetirement.retireUnusableOw
 export const makeSessionRetirement = <
   Entry extends PumpOwner & {
     readonly scope: Scope.Closeable;
-    readonly idleFiber: Fiber.Fiber<void, never> | null;
+    readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
     readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
     readonly requestEventPermit: Semaphore.Semaphore;
   },
@@ -113,7 +113,7 @@ export const makeSessionRetirement = <
   readonly closeTimeoutMs: number;
   readonly reclaimCredential: (threadId: ThreadId, credentialId: string) => Effect.Effect<void, E>;
   readonly closeScope: (scope: Scope.Closeable) => Effect.Effect<void, E>;
-  readonly cancelIdle: (fiber: Fiber.Fiber<void, never> | null) => Effect.Effect<void, E>;
+  readonly cancelIdle: (fiber: Fiber.Fiber<unknown, unknown> | null) => Effect.Effect<void, E>;
   /** Ended and failed subscribers run the released-work cleanup after they drain. */
   readonly endSubscribers: (
     entry: Entry,

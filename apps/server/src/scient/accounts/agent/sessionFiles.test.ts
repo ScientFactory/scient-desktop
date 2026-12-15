@@ -47,6 +47,23 @@ const account: AccountSummary = {
   updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
+it("exposes only the simple value to a script, with no note or identifier in the file", () => {
+  const content = credentialContents(
+    {
+      ...account,
+      details: {
+        kind: "cli-login",
+        tool: "other",
+        variables: [{ name: "SCIENT_SECRET", secret: true }],
+        simpleSecret: { identifier: "Lab", note: "Monthly" },
+      },
+    },
+    { SCIENT_SECRET: Redacted.make("synthetic-value") },
+    "/synthetic",
+  );
+  expect(content.files).toEqual({ "acc_fixture1.env": "export SCIENT_SECRET='synthetic-value'\n" });
+});
+
 it.effect(
   "writes private atomic files, isolates threads, replaces symlinks, and removes expired material",
   () =>

@@ -16,20 +16,20 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "../../Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../../Adapters/CodexAdapter.ts";
 import * as EventSink from "../../EventSink.ts";
 import * as Orchestrator from "../../Orchestrator.ts";
 import { ProjectionStoreV2 } from "../../ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../../testkit/ProviderReplayHarness.ts";
 import Migration030 from "./030_ConversationForkRecords.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "test-model" };
-const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("No provider runs in a migration test"),
 };

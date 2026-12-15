@@ -132,6 +132,7 @@ export class AccountVault extends Context.Service<
   AccountVault,
   {
     readonly protection: Effect.Effect<"keychain" | "file", AccountsError>;
+    readonly moveToKeychain: Effect.Effect<void, AccountsError>;
     readonly credentialsHelper: boolean;
     readonly usesHelper: () => boolean;
     readonly probe?: Effect.Effect<KeychainCheck | undefined>;
@@ -169,7 +170,11 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
 ) {
   const account = NodeCrypto.createHash("sha256").update(stateDirectory).digest("hex");
   const lock = yield* Semaphore.make(1);
-  type Opened = VaultCipher & { native?: boolean; protection: "keychain" | "file" };
+  type Opened = VaultCipher &
+    (
+      | { native: true; protection: "keychain" }
+      | { native: false; protection: "file" | "keychain"; key: Redacted.Redacted<Uint8Array> }
+    );
   let loaded: Opened | undefined;
   // Losing a transport does not change the vault format shown in Settings.
   let helperVault = false;
@@ -177,6 +182,8 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
     key: Redacted.Redacted<Uint8Array>,
     protection: Opened["protection"],
   ): Opened => ({
+    native: false,
+    key,
     protection,
     encrypt: (name, value) => encryptBlob(key, name, value),
     decrypt: (name, value) => decryptBlob(key, name, value),
@@ -223,7 +230,7 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
     }
   });
   const pending = store.directory !== undefined && movePending(store.directory);
-  const load = lock.withPermits(1)(
+  const open = lock.withPermits(1)(
     Effect.gen(function* () {
       if (pending) return yield* unavailable();
       if (loaded) return loaded;
@@ -307,10 +314,13 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
           .create(SENTINEL, Uint8Array.from([selected === "file" ? 0 : 1, ...check]))
           .pipe(Effect.mapError(unavailable));
       }
-      loaded = localCipher(hidden, selected);
+      // Until the file key is retired, a standard move can still be resumed.
+      loaded = localCipher(hidden, Option.isSome(file) ? "file" : selected);
       return loaded;
     }),
   );
+  // A standard move keeps the same key and never blocks an already open session.
+  const load = Effect.suspend(() => (loaded ? Effect.succeed(loaded) : open));
   // This can reopen only an existing store, without UI. Always authenticate
   // its sentinel before using the key, including after launchd retires XPC.
   const resumeNative = Effect.fn("AccountVault.resumeNative")(function* (sentinel: Uint8Array) {
@@ -360,7 +370,10 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
                 if (key.length !== 32) return yield* unavailable();
                 const hidden = Redacted.make(key);
                 yield* decryptBlob(hidden, SENTINEL, sentinel.value.subarray(1));
-                loaded = localCipher(hidden, protection);
+                const leftover =
+                  protection === "keychain" &&
+                  Option.isSome(yield* store.get(KEY_FILE).pipe(Effect.mapError(unavailable)));
+                loaded = localCipher(hidden, leftover ? "file" : protection);
                 return true;
               }),
             )
@@ -394,7 +407,52 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
       ),
     );
   });
+  const moveToKeychain = Effect.gen(function* () {
+    yield* load;
+    yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        if (!loaded || loaded.protection === "keychain") return;
+        if (keychain.unattendedWaitsForPerson && !(yield* personCanAnswer))
+          return yield* new AccountsError({
+            reason: "unavailable",
+            message: ACCOUNTS_AWAIT_PERSON,
+          });
+        const sentinel = yield* store.get(SENTINEL).pipe(Effect.mapError(unavailable));
+        if (Option.isNone(sentinel) || (sentinel.value[0] !== 0 && sentinel.value[0] !== 1))
+          return yield* unavailable();
+        const key = loaded.key;
+        yield* decryptBlob(key, SENTINEL, sentinel.value.subarray(1));
+        const encoded = Buffer.from(Redacted.value(key)).toString("base64");
+        const file = yield* store.get(KEY_FILE).pipe(Effect.mapError(unavailable));
+        if (Option.isSome(file) && !Buffer.from(file.value).equals(Redacted.value(key)))
+          return yield* unavailable();
+        const existing = yield* keychain.read(account);
+        if (existing === null) {
+          if (Option.isNone(file)) return yield* unavailable();
+          yield* keychain.write(account, Redacted.make(encoded));
+        } else if (Redacted.value(existing) !== encoded) {
+          return yield* new AccountsError({
+            reason: "conflict",
+            message:
+              "A different Accounts key already exists in the keychain. No key was replaced.",
+          });
+        }
+        const verified = yield* keychain.read(account);
+        if (!verified || Redacted.value(verified) !== encoded) return yield* unavailable();
+        const next = Uint8Array.from(sentinel.value);
+        next[0] = 1;
+        // The old file stays until the verified keychain entry is authoritative on restart.
+        yield* store.set(SENTINEL, next).pipe(Effect.mapError(unavailable));
+        const saved = yield* store.get(SENTINEL).pipe(Effect.mapError(unavailable));
+        if (Option.isNone(saved) || !Buffer.from(saved.value).equals(next))
+          return yield* unavailable();
+        if (Option.isSome(file)) yield* store.remove(KEY_FILE).pipe(Effect.mapError(unavailable));
+        loaded = localCipher(key, "keychain");
+      }),
+    );
+  });
   return AccountVault.of({
+    moveToKeychain,
     protection: load.pipe(Effect.map((value) => value.protection)),
     ...info,
     credentialsHelper: keychain.openNative !== undefined,

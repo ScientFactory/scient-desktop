@@ -153,9 +153,22 @@ export function makeDroidCredentialRedactor(input: {
  * "Internal error: " in the message itself.
  */
 export function droidRequestFailureDetail(error: EffectAcpErrors.AcpRequestError): string {
-  return typeof error.data === "string" && error.data.trim()
-    ? error.data.trim()
-    : error.errorMessage.replace(/^Internal error:\s*/u, "").trim();
+  const detail =
+    typeof error.data === "string" && error.data.trim()
+      ? error.data.trim()
+      : error.errorMessage.replace(/^Internal error:\s*/u, "").trim();
+  // Droid 1.33 repeats our broker's network error, then appends generic BYOK advice.
+  // Preserve other provider errors, including any distinct upstream explanation.
+  const [first, upstream, tips] = detail.split(/\r?\n\r?\n/u);
+  const prefix = "BYOK Error: 400 ";
+  if (
+    first?.startsWith(prefix + "Scient could not connect to ") &&
+    upstream === "Upstream error: " + first.slice(prefix.length) &&
+    tips?.startsWith("Troubleshooting tips for custom models:")
+  ) {
+    return first.slice("BYOK Error: ".length);
+  }
+  return detail;
 }
 
 /** `unconfirmed`: a policy may disable the guard, or Droid did not show it runs. */
@@ -728,6 +741,10 @@ export function resolveDroidAutonomyModeId(runtimeMode: RuntimeMode): string {
   }
 }
 
+const isRejectedModel = Schema.is(
+  Schema.Struct({ configId: Schema.Literal("model"), value: Schema.String }),
+);
+
 // ── Live discovery over a started runtime ───────────────────────────────
 
 /**
@@ -737,6 +754,7 @@ export function resolveDroidAutonomyModeId(runtimeMode: RuntimeMode): string {
  */
 export const discoverDroidModels = Effect.fn("DroidAcpSupport.discoverDroidModels")(function* (
   runtime: DroidModelEffortRuntime,
+  onRefusal?: (slug: string) => void,
 ): Effect.fn.Return<ReadonlyArray<DroidDiscoveredModel>, EffectAcpErrors.AcpError> {
   const configOptions = yield* runtime.getConfigOptions;
   const initialModels = buildDroidModelsFromConfigOptions(configOptions);
@@ -761,10 +779,29 @@ export const discoverDroidModels = Effect.fn("DroidAcpSupport.discoverDroidModel
 
   const observeLadder = Effect.fn("DroidAcpSupport.observeLadder")(function* (
     model: DroidDiscoveredModel,
-  ): Effect.fn.Return<DroidDiscoveredModel, EffectAcpErrors.AcpError> {
+  ): Effect.fn.Return<DroidDiscoveredModel | undefined, EffectAcpErrors.AcpError> {
     // Droid's runtime-level setModel contract returns only after the
     // authoritative config_option_update reflects this selection.
-    yield* runtime.setModel(model.slug);
+    // The catalog can include models gated by organization policy. Only skip the
+    // exact selection Droid refused. Never recover a failed restore or user selection.
+    const selected = yield* runtime.setModel(model.slug).pipe(
+      Effect.as(true),
+      Effect.catchIf(
+        (error) =>
+          isAcpRequestError(error) &&
+          error.code === -32602 &&
+          /^(?:Invalid params:\s*)?Requires explicit organization opt-in\b/iu.test(
+            error.errorMessage,
+          ) &&
+          isRejectedModel(error.data) &&
+          error.data.value === model.slug,
+        () => Effect.succeed(false),
+      ),
+    );
+    if (!selected) {
+      onRefusal?.(model.slug);
+      return undefined;
+    }
     // A level Droid will not run at all is the thread's error to report.
     const replacedDefault =
       runtime.getReasoningMetadata?.(model.slug) == null
@@ -791,6 +828,7 @@ export const discoverDroidModels = Effect.fn("DroidAcpSupport.discoverDroidModel
     // Restore on every exit, including interruption. A failed restore fails discovery so callers
     // fall back to unknown ladders rather than reporting incorrect model/effort evidence.
     Effect.onExit(() => restore),
+    Effect.map((models) => models.filter((model) => model !== undefined)),
   );
 });
 

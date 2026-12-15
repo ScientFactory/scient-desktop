@@ -1,4 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { forwardPort, PortForwardSameMachineError } from "./portForwards";
 
@@ -16,10 +17,10 @@ it("recognizes only the desktop's top-level same-machine error", async () => {
   vi.stubGlobal("window", { desktopBridge: { preview: { forwardPort: start } } });
   const environmentId = EnvironmentId.make("env");
 
-  await expect(forwardPort(environmentId, 3000)).rejects.toBeInstanceOf(
+  await expect(forwardPort(environmentId, 3000, mSource)).rejects.toBeInstanceOf(
     PortForwardSameMachineError,
   );
-  await expect(forwardPort(environmentId, 3000)).rejects.not.toBeInstanceOf(
+  await expect(forwardPort(environmentId, 3000, mSource)).rejects.not.toBeInstanceOf(
     PortForwardSameMachineError,
   );
 });

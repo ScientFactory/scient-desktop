@@ -28,7 +28,7 @@ import {
 } from "~/components/ui/select";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { ExtensionsSection } from "~/scient/extensions/ExtensionsPage";
 import {
@@ -455,7 +455,7 @@ function FoundInstallations({
   );
 }
 
-export function foundCountLabel(count: number, resolve: MessageResolver = m): string {
+export function foundCountLabel(count: number, resolve: MessageResolver): string {
   return count === 0 ? resolve(msg({ context: "nothing found" })`None`) : String(count);
 }
 

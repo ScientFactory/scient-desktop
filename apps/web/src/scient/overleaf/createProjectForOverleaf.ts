@@ -8,10 +8,10 @@ import {
   type EnvironmentId,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import {
   findProjectByPath,
   inferProjectTitleFromPath,
@@ -37,7 +37,7 @@ export interface ProjectForOverleaf {
   readonly ready: boolean;
 }
 
-function message(error: unknown): string {
+function message(error: unknown, m: MessageResolver): string {
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
     : m(msg("An error occurred."));
@@ -53,6 +53,7 @@ export async function createProjectForOverleaf(input: {
   readonly root: string;
 }): Promise<ProjectForOverleaf> {
   const { environmentId } = input;
+  const m = await getMessages();
   const prepared = readPreparedConnection(environmentId);
   if (prepared === null) throw new Error(m(msg("This environment is not connected.")));
   // The server resolves `~` and symbolic links; its answer is the root from here on.
@@ -92,7 +93,7 @@ export async function createProjectForOverleaf(input: {
     },
     { label: "Add Overleaf project", reportFailure: false },
   );
-  if (created._tag === "Failure") throw new Error(message(squashAtomCommandFailure(created)));
+  if (created._tag === "Failure") throw new Error(message(squashAtomCommandFailure(created), m));
 
   // Scient's own files (AGENTS.md, PROJECT.md, .scient/) sit at the project's
   // top, outside the paper's folder; setup finishes before the link is made.
@@ -103,7 +104,7 @@ export async function createProjectForOverleaf(input: {
         toastManager.add({
           type: "warning",
           title: m(msg("Project made without Scient setup")),
-          description: message(error),
+          description: message(error, m),
         });
       },
     );

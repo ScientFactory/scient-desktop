@@ -19,13 +19,14 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type MouseEvent,
   type ReactElement,
 } from "react";
 import { T, msg, useGT, useMessages } from "gt-react";
 import { useStore } from "zustand";
 
 import ChatMarkdown from "~/components/ChatMarkdown";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { Button } from "~/components/ui/button";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -42,6 +43,7 @@ import { resultTime } from "~/scient/results/resultState";
 import type { NotebookCaret, NotebookCellActivity, NotebookController } from "./notebookController";
 import { NOTEBOOK_MARKDOWN, NotebookCellOutputs, type NotebookPlace } from "./NotebookOutputs";
 import { NotebookCodeHeader, NotebookCodeSource, notebookCodeCardSurface } from "./NotebookCode";
+import "../markdownEditor/scient-markdown-editor.css";
 
 type Cell = NotebookCellView;
 
@@ -87,11 +89,13 @@ function CellEditor(props: {
     props.onChange(code);
   });
   const onEscape = useStableCallback(() => props.onEscape());
+  const messages = useMessages();
   const initial = useRef({
     code: props.cell.source,
     language: props.language,
     wrapped: props.wrapped,
     lineNumbers: props.lineNumbers,
+    ariaLabel: messages(msg("Notebook cell")),
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the CodeMirror editor into its DOM node for this cell's lifetime.
   useLayoutEffect(() => {
@@ -103,7 +107,7 @@ function CellEditor(props: {
       language: initial.current.language,
       wordWrap: initial.current.wrapped,
       lineNumbers: initial.current.lineNumbers,
-      ariaLabel: m(msg("Notebook cell")),
+      ariaLabel: initial.current.ariaLabel,
       onUserCodeChange: onChange,
       onEscape,
     });
@@ -188,15 +192,24 @@ function selectingText(): boolean {
   return window.getSelection()?.isCollapsed === false;
 }
 
+/**
+ * A click on a control in the text (Copy table, a link) or in its menu, which React passes up
+ * from the menu's portal: the control acts, the cell is not edited.
+ */
+function onControl(event: MouseEvent<HTMLElement>): boolean {
+  const target = event.target;
+  if (!(target instanceof Element) || !event.currentTarget.contains(target)) return true;
+  const control = target.closest(
+    "a[href], button, input:enabled, select, textarea, summary, [role='button'], [role^='menuitem']",
+  );
+  return control !== null && event.currentTarget.contains(control);
+}
+
 function formatRunTime(ms: number): string {
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
 
-function runLabel(
-  cell: Cell,
-  stale: NotebookStaleness | null,
-  resolve: MessageResolver = m,
-): string {
+function runLabel(cell: Cell, stale: NotebookStaleness | null, resolve: MessageResolver): string {
   if (stale === "edited") return resolve(msg("Run · edited since it ran"));
   if (stale === "upstream") return resolve(msg("Run · output may be out of date"));
   if (cell.run === null) return resolve(msg({ context: "verb, runs a notebook cell" })`Run`);
@@ -432,6 +445,8 @@ function RenderedText(props: { readonly source: string; readonly live: boolean }
       cwd={undefined}
       parseRawHtml={false}
       extensions={NOTEBOOK_MARKDOWN}
+      // Reads as the document editor does, so the cell keeps its size when clicked into.
+      className="scient-document-prose"
     />
   ) : (
     <p className="text-sm whitespace-pre-wrap">{props.source}</p>
@@ -620,7 +635,7 @@ export function NotebookCell(props: {
             <div
               className="min-h-8 cursor-text px-3 py-1"
               onClick={(event) => {
-                if (!selectingText()) {
+                if (!selectingText() && !onControl(event)) {
                   handlers.edit(cellId, { x: event.clientX, y: event.clientY });
                 }
               }}

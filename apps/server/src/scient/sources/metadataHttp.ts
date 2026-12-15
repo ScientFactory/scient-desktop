@@ -3,6 +3,7 @@ import * as NodeHttps from "node:https";
 
 import packageJson from "../../../package.json" with { type: "json" };
 
+import { createSerialRequestLane } from "./NcbiRequestLane.ts";
 import {
   readBoundedNodeResponse,
   withRequestDeadline,
@@ -13,6 +14,7 @@ const METADATA_TIMEOUT_MS = 5_000;
 const METADATA_DEADLINE_MS = 30_000;
 const MAX_METADATA_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_METADATA_REDIRECTS = 4;
+const runWithCrossrefLimit = createSerialRequestLane({ minimumStartIntervalMs: 110 });
 
 export const METADATA_USER_AGENT = `Scient/${packageJson.version} (https://github.com/ScientFactory/scient-desktop; source metadata resolution)`;
 
@@ -111,10 +113,48 @@ async function requestFollowing(
   if (redirects > MAX_METADATA_REDIRECTS) {
     return Promise.reject(new Error("The metadata service redirected too many times."));
   }
-  const { promise, resolve, reject } = Promise.withResolvers<MetadataResponse>();
+  // Share one lane across Works requests, abstract enrichment and DOI redirects.
+  // Release it after each response so a redirect can safely re-enter the lane.
+  const load = () => requestHop(url, headers, limits, send, signal);
+  const reply =
+    url.hostname === "api.crossref.org" ? await crossrefHop(load, signal) : await load();
+  if (!reply.location) return reply;
+  const next = new URL(reply.location, url);
+  return requestFollowing(
+    next,
+    next.origin === url.origin ? headers : publicHeaders(headers),
+    redirects + 1,
+    limits,
+    send,
+    signal,
+  );
+}
+
+async function crossrefHop<A>(load: () => Promise<A>, signal: AbortSignal): Promise<A> {
+  signal.throwIfAborted();
+  const expired = Promise.withResolvers<never>();
+  const abort = () => expired.reject(signal.reason);
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    return await Promise.race([runWithCrossrefLimit(load), expired.promise]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+type MetadataHop = MetadataResponse & { readonly location?: string };
+function requestHop(
+  url: URL,
+  headers: Readonly<Record<string, string>>,
+  limits: MetadataRequestLimits,
+  send: NodeHttpRequest,
+  signal: AbortSignal,
+): Promise<MetadataHop> {
+  signal.throwIfAborted();
+  const { promise, resolve, reject } = Promise.withResolvers<MetadataHop>();
   const hop = contactedRegistryRequest(url, headers);
   const request = send(hop.url, { method: "GET", headers: hop.headers, signal }, (response) => {
-    const receive = async (): Promise<MetadataResponse> => {
+    const receive = async (): Promise<MetadataHop> => {
       const status = response.statusCode ?? 0;
       const body = await readBoundedNodeResponse(response, {
         maxBytes: limits.maxBytes ?? MAX_METADATA_RESPONSE_BYTES,
@@ -122,15 +162,7 @@ async function requestFollowing(
         discardBody: status < 200 || status >= 300,
       });
       if (status >= 300 && status < 400 && response.headers.location) {
-        const next = new URL(response.headers.location, url);
-        return requestFollowing(
-          next,
-          next.origin === url.origin ? headers : publicHeaders(headers),
-          redirects + 1,
-          limits,
-          send,
-          signal,
-        );
+        return { status, body: "", url, location: response.headers.location };
       }
       return { status, body: body.toString("utf8"), url };
     };

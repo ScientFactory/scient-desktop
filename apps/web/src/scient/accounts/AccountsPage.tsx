@@ -83,7 +83,6 @@ import "./accounts.css";
 import { NeedsYouBand } from "./NeedsYouBand";
 import { RemovedBand } from "./RemovedBand";
 import { ProfileChangesBand } from "./ProfileChangesBand";
-import { StoreKeyFileNotice } from "./StoreKeyFileNotice";
 import { activityConversation } from "./activityConversation";
 import { ApiKeyAccountPicker, keyOptions } from "./ApiKeyAccountPicker";
 import { variableKeyFits } from "./VariableAccountKey";
@@ -110,6 +109,8 @@ import {
   type ActivityItem,
   type ApiKeyRow,
   apiKeyRows,
+  matchesAccount,
+  matchesKey,
   type GitHubIdentity,
   githubIdentities,
   signedOutAgents,
@@ -122,8 +123,15 @@ import {
   signedIntoUniversity,
 } from "./accountsView";
 import { UniversityIcon, UniversityRowMenu, useRemoveUniversity } from "./University";
-import { groupOf } from "@t3tools/shared/scientUniversityGroups";
-import { holdEnds, readyToSignIn, shownUniversities } from "./universityView";
+import { groupOf, manualUniversityLogin } from "@t3tools/shared/scientUniversityGroups";
+import {
+  UNIVERSITY_STATUS_LABELS,
+  universityHandoff,
+  holdEnds,
+  readyToSignIn,
+  shownUniversities,
+  signInRow,
+} from "./universityView";
 import { useNowPast } from "./useNowPast";
 import { AccountStoreMenuItems } from "./AccountStoreMenuItems";
 import { AccountsStatusLine } from "./AccountsStatusLine";
@@ -151,7 +159,6 @@ import {
   type CredentialRepairPrompt,
 } from "../analytics/accountBrowserAnalytics";
 import { useWebsiteSessions } from "./useWebsiteSessions";
-import { m } from "~/i18n/messages";
 
 /** Provider rows last read per environment, so a refresh doesn't empty "Apps and connectors". */
 const providerRowsCache: ProviderRowsCache = new Map();
@@ -224,16 +231,27 @@ function AccountRow({
   const site = details.kind === "website" ? details.sites[0] : undefined;
   const check = useAccountCommand(accountsState.check, environmentId);
   const snapshot = useAccounts(environmentId).data;
+  const inProgress = snapshot?.attempts?.some(
+    (item) => item.accountId === account.accountId && item.state === "person",
+  );
   const interrupted = snapshot ? signInInterrupted(account, snapshot) : false;
   const university = universityDetails(details);
   const nowMs = useNowPast(university ? holdEnds(snapshot) : []);
-  const statusLabel = accountStatusLabel(
-    account,
-    (iso) => formatRelativeTimeLabel(iso, undefined, messages),
-    messages,
-    interrupted,
-    snapshot ? readyToSignIn(account, snapshot, nowMs) : false,
-  );
+  const continuing = university ? universityHandoff(account.accountId, snapshot) : inProgress;
+  const working = university && inProgress && !continuing;
+  const statusLabel = working
+    ? messages(UNIVERSITY_STATUS_LABELS["signing-in"])
+    : accountStatusLabel(
+        account,
+        (iso) => formatRelativeTimeLabel(iso, undefined, messages),
+        messages,
+        interrupted,
+        snapshot ? readyToSignIn(account, snapshot, nowMs) : false,
+      );
+  const lastSeen =
+    university && account.signIn?.state === "signed-in"
+      ? formatRelativeTimeLabel(account.signIn.at, undefined, messages)
+      : undefined;
   const signInAsPerson = useSignIn(environmentId);
   const signIn = (accountId: AccountId) => {
     const prompt = accountRepairPrompt(account, "accounts");
@@ -264,9 +282,9 @@ function AccountRow({
     if (!site) return;
     await openBrowser(site, details.kind === "website" ? details.profileId : undefined);
   };
-  const finding = snapshot?.passwordHealth?.find(
-    (entry) => entry.accountId === account.accountId,
-  )?.finding;
+  const finding = university
+    ? undefined
+    : snapshot?.passwordHealth?.find((entry) => entry.accountId === account.accountId)?.finding;
   // Fix fills the change page itself, which needs this desktop's own browser tabs, and a server
   // that holds the new password from before its fill (`reserve`).
   const canFix =
@@ -319,7 +337,7 @@ function AccountRow({
                 (details.kind === "website" && (university || !account.secrets.password)
                   ? [
                       university
-                        ? (university.institution?.domain ?? details.username ?? details.sites[0])
+                        ? details.username || university.institution?.domain || details.sites[0]
                         : (details.username ?? gt`Browser sign-in`),
                       profiles.find(
                         (profile) =>
@@ -340,12 +358,16 @@ function AccountRow({
                     : [
                         keptFor
                           ? gt`Only for ${{ use: keptFor.name }}`
-                          : messages(KIND_LABELS[details.kind]),
+                          : details.kind === "cli-login" && details.simpleSecret
+                            ? gt`Secret`
+                            : messages(KIND_LABELS[details.kind]),
                         "sites" in details
                           ? details.sites.join(", ")
                           : details.kind === "database"
                             ? details.host
-                            : details.tool,
+                            : details.simpleSecret
+                              ? details.simpleSecret.identifier
+                              : details.tool,
                       ]
                         .filter(Boolean)
                         .join(" · "))}
@@ -356,9 +378,9 @@ function AccountRow({
               <TooltipTrigger render={<span className="shrink-0 text-xs text-muted-foreground" />}>
                 {statusLabel}
               </TooltipTrigger>
-              {waiting || account.signIn?.detail ? (
+              {waiting || account.signIn?.detail || lastSeen ? (
                 <TooltipPopup>
-                  {[waiting, account.signIn?.detail].filter(Boolean).join(". ")}
+                  {[waiting, account.signIn?.detail, lastSeen].filter(Boolean).join(". ")}
                 </TooltipPopup>
               ) : null}
             </Tooltip>
@@ -386,7 +408,7 @@ function AccountRow({
       }
       control={
         <div className="flex items-center gap-2">
-          {(university && !signedIntoUniversity(account)) ||
+          {(university && !working && (continuing || !signedIntoUniversity(account))) ||
           (!university &&
             (held || waiting !== undefined) &&
             signInAnyRow &&
@@ -400,7 +422,13 @@ function AccountRow({
                 void signIn(account.accountId);
               }}
             >
-              <T>Sign in</T>
+              {continuing ? (
+                <T>Continue sign-in</T>
+              ) : manualUniversityLogin(account) ? (
+                <T>Sign in manually</T>
+              ) : (
+                <T>Sign in</T>
+              )}
             </Button>
           ) : null}
           {finding && site && canFix ? (
@@ -426,7 +454,12 @@ function AccountRow({
               {...(login
                 ? {
                     copies: login.copies.map(
-                      (copy) => ({ type: "account", accountId: copy.accountId }) as const,
+                      (copy) =>
+                        ({
+                          type: "account",
+                          accountId: copy.accountId,
+                          updatedAt: copy.updatedAt,
+                        }) as const,
                     ),
                   }
                 : {})}
@@ -461,10 +494,10 @@ function AccountRow({
                   if (result.ok)
                     toastManager.add(
                       result.value.result === "works"
-                        ? { type: "success", title: m(msg("Works")) }
+                        ? { type: "success", title: messages(msg("Works")) }
                         : result.value.result === "refused"
-                          ? { type: "error", title: m(msg("Key refused")) }
-                          : { type: "info", title: m(msg("Value readable")) },
+                          ? { type: "error", title: messages(msg("Key refused")) }
+                          : { type: "info", title: messages(msg("Value readable")) },
                     );
                 }
                 setBusy(false);
@@ -735,6 +768,7 @@ function managedHost(value: string | undefined) {
 
 export function SavedPasswordsDialog({
   site,
+  initialQuery = "",
   accounts,
   environmentId,
   canWrite,
@@ -746,6 +780,7 @@ export function SavedPasswordsDialog({
 }: {
   /** A key's Edit in Accounts: this site's logins, found and opened. */
   site?: string | undefined;
+  initialQuery?: string;
   accounts: ReadonlyArray<AccountSummary>;
   environmentId: EnvironmentId;
   canWrite: boolean;
@@ -760,7 +795,7 @@ export function SavedPasswordsDialog({
   // until the person searches for something else.
   const atPage = site?.startsWith("https://") ? URL.parse(site) : null;
   const pageQuery = atPage?.host ?? site ?? "";
-  const [query, setQuery] = useState(pageQuery);
+  const [query, setQuery] = useState(site ? pageQuery : initialQuery);
   // Logins opened in place; a key's Edit in Accounts opens every login of its site.
   const [open, setOpen] = useState<ReadonlySet<string> | "site">(site ? "site" : new Set());
   const isOpen = (accountId: string) => open === "site" || open.has(accountId);
@@ -777,24 +812,20 @@ export function SavedPasswordsDialog({
     useClientSettings((settings) => settings.browserProfiles),
   );
   const text = query.trim().toLowerCase();
+  const logins = grouped
+    ? savedLogins(accounts)
+    : accounts.map((account): SavedLogin => ({
+        account,
+        copies: [account],
+        profileIds: [account.details.kind === "website" ? (account.details.profileId ?? "") : ""],
+        access: account.controls.access,
+      }));
   const shown = orderSavedLogins(
-    (grouped
-      ? savedLogins(accounts)
-      : accounts.map((account): SavedLogin => ({
-          account,
-          copies: [account],
-          profileIds: [account.details.kind === "website" ? (account.details.profileId ?? "") : ""],
-          access: account.controls.access,
-        }))
-    ).filter(({ copies }) =>
+    logins.filter(({ copies }) =>
       copies.some((account) =>
         atPage && query === pageQuery
           ? "sites" in account.details && anySiteMatches(account.details.sites, atPage)
-          : [
-              account.name,
-              ...("sites" in account.details ? account.details.sites : []),
-              account.details.kind === "website" ? (account.details.username ?? "") : "",
-            ].some((value) => value.toLowerCase().includes(text)),
+          : matchesAccount(account, text),
       ),
     ),
   );
@@ -817,7 +848,7 @@ export function SavedPasswordsDialog({
             <Input
               type="search"
               aria-label={gt`Find a saved password`}
-              placeholder={gt`Search ${plural({ count: accounts.length }, { one: part`${{ count: accounts.length }} site`, other: part`${{ count: accounts.length }} sites` })}`}
+              placeholder={gt`Search ${plural({ count: logins.length }, { one: part`${{ count: logins.length }} site`, other: part`${{ count: logins.length }} sites` })}`}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -991,15 +1022,19 @@ export function MainSiteChoice({
     if (outcome === "copied" || outcome === "same")
       toastManager.add({
         type: "success",
-        title: m(msg`Copied ${{ from }}'s Google sign-in into Main`),
+        title: messages(msg`Copied ${{ from }}'s Google sign-in into Main`),
       });
     else if (outcome === "conflict")
       toastManager.add({
         type: "info",
-        title: m(msg("Main already holds a Google sign-in")),
-        description: m(msg("Sign out of Google in Main, then copy again.")),
+        title: messages(msg("Main already holds a Google sign-in")),
+        description: messages(msg("Sign out of Google in Main, then copy again.")),
       });
-    else toastManager.add({ type: "error", title: m(msg("Couldn't copy the sign-in into Main")) });
+    else
+      toastManager.add({
+        type: "error",
+        title: messages(msg("Couldn't copy the sign-in into Main")),
+      });
   };
   return (
     <span className="flex items-center gap-1">
@@ -1096,6 +1131,14 @@ function ListRow({
   );
 }
 
+function EmptySearch({ children }: { children: ReactNode }) {
+  return (
+    <div role="status" className="px-3 py-4 text-center text-sm text-muted-foreground">
+      {children}
+    </div>
+  );
+}
+
 function ListDialog({
   title,
   onClose,
@@ -1130,6 +1173,7 @@ const keyDetail = (row: ApiKeyRow) =>
 
 /** Every key, wherever it is stored. Keeping one in Accounts makes it the copy its users follow. */
 function ApiKeysDialog({
+  initialQuery,
   rows,
   roots,
   environmentId,
@@ -1141,6 +1185,7 @@ function ApiKeysDialog({
   onKept,
   onClose,
 }: {
+  initialQuery: string;
   rows: ReadonlyArray<ApiKeyRow>;
   roots: ReadonlyArray<string>;
   environmentId: EnvironmentId;
@@ -1153,6 +1198,8 @@ function ApiKeysDialog({
   onClose: () => void;
 }) {
   const navigate = useNavigate();
+  const [query, setQuery] = useState(initialQuery);
+  const shownKeys = rows.filter((row) => matchesKey(row, query));
   const keeping = useRef(new Set<string>());
   const link = useAccountCommand(accountsState.linkKey, environmentId);
   const unlink = useAccountCommand(accountsState.unlinkKey, environmentId);
@@ -1192,12 +1239,27 @@ function ApiKeysDialog({
     if (row.stored === "files") onKept(row.file, row.name);
     toastManager.add({
       type: "success",
-      title: m(msg`Kept ${{ name: row.name }} in Accounts`),
+      title: messages(msg`Kept ${{ name: row.name }} in Accounts`),
     });
   };
   return (
     <ListDialog title={gt`API keys`} onClose={onClose} agentAccess={agentAccess}>
-      {rows.map((row) =>
+      <div className="p-2">
+        <Input
+          autoComplete="off"
+          type="search"
+          aria-label={gt`Search API keys`}
+          placeholder={gt`Search API keys`}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
+      {query.trim() && !shownKeys.length ? (
+        <EmptySearch>
+          <T>No matches</T>
+        </EmptySearch>
+      ) : null}
+      {shownKeys.map((row) =>
         row.stored === "accounts" ? (
           <AccountRow
             key={row.id}
@@ -1229,7 +1291,9 @@ function ApiKeysDialog({
                   <span className="block whitespace-normal text-destructive-foreground">
                     {gt`Refused by ${{
                       uses: new Intl.ListFormat(undefined, { type: "conjunction" }).format(
-                        row.uses.filter((use) => use.refused).map((use) => keyUseLabel(use)),
+                        row.uses
+                          .filter((use) => use.refused)
+                          .map((use) => keyUseLabel(use, messages)),
                       ),
                     }}`}
                   </span>
@@ -1655,6 +1719,8 @@ function AccountsContent({
   >(linkedDialog);
   const [editing, setEditing] = useState<AccountSummary | null>(linked);
   // A new link on the open page opens its item, as following it from elsewhere does.
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase();
   const [shownLink, setShownLink] = useState(link);
   if (
     shownLink.account !== link.account ||
@@ -1662,6 +1728,7 @@ function AccountsContent({
     shownLink.site !== link.site
   ) {
     setShownLink(link);
+    setSearch("");
     setDialog(linkedDialog);
     setEditing(linked);
   }
@@ -1701,7 +1768,8 @@ function AccountsContent({
       PROVIDER_DISPLAY_NAMES[driver as keyof typeof PROVIDER_DISPLAY_NAMES] ?? driver,
     resolve: messages,
   });
-  const keysToKeep = keys.filter((row) => onlyIn(row, messages) !== undefined).length;
+  const matchingKeys = query ? keys.filter((row) => matchesKey(row, query)) : keys;
+  const keysToKeep = matchingKeys.filter((row) => onlyIn(row, messages) !== undefined).length;
   const checkAll = useAccountCommand(accountsState.check, environmentId);
   const profiles = mergeProfiles(
     useClientSettings((settings) => settings.browserProfiles),
@@ -1732,7 +1800,28 @@ function AccountsContent({
   const savedPasswords = snapshot.accounts.filter(isSavedPassword);
   const universities = shownUniversities(snapshot);
   const removeUniversity = useRemoveUniversity(environmentId);
-  const needYou = savedPasswords.filter(({ signIn }) => signIn?.state === "needs-you").length;
+  const listedAccounts = snapshot.accounts.filter((account) => {
+    if (isSavedPassword(account) || isBrowserSignIn(account) || account.details.kind === "api-key")
+      return false;
+    const group = groupOf(universities, account.accountId);
+    if (!group) return matchesAccount(account, query);
+    return (
+      group.key === account.accountId &&
+      (!query ||
+        group.name.toLowerCase().includes(query) ||
+        group.rows.some((row) => matchesAccount(row, query)))
+    );
+  });
+  const grouped = (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_2;
+  const logins = grouped
+    ? savedLogins(savedPasswords).map((login) => login.copies)
+    : savedPasswords.map((password) => [password]);
+  const matchingLogins = query
+    ? logins.filter((copies) => copies.some((row) => matchesAccount(row, query)))
+    : logins;
+  const needYou = matchingLogins.filter((copies) =>
+    copies.some(({ signIn }) => signIn?.state === "needs-you"),
+  ).length;
   const importingPasswords = useImportingPasswords();
   const externalIdentitiesQuery = useAccountsExternalIdentities(environmentId);
   const managedElsewhereWithExternal = [
@@ -1812,6 +1901,18 @@ function AccountsContent({
         ]
       : []),
   ];
+  const appsMatch =
+    Boolean(managedRows.length || githubRows.length || signedOut.length) &&
+    (!query ||
+      gt`Apps and connectors`.toLowerCase().includes(query) ||
+      githubRows.some(
+        ({ login, host }) =>
+          login.toLowerCase().includes(query) || host.toLowerCase().includes(query),
+      ) ||
+      managedRows.some(({ name }) => name.toLowerCase().includes(query)) ||
+      signedOut.some(({ displayName, instanceId }) =>
+        (displayName ?? instanceId).toLowerCase().includes(query),
+      ));
   return (
     <div className="scient-accounts-settings grid gap-8" data-agent-access={snapshot.agentAccess}>
       <NeedsYouBand
@@ -1822,10 +1923,6 @@ function AccountsContent({
       />
       <RemovedBand environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
       <ProfileChangesBand environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
-      <StoreKeyFileNotice
-        protection={snapshot.stores.scient.protection}
-        developmentIdentity={snapshot.stores.scient.developmentIdentity}
-      />
       <SettingsSection
         id="accounts-list"
         title={gt`Accounts`}
@@ -1843,16 +1940,16 @@ function AccountsContent({
                 toastManager.add({
                   type: "success",
                   title: result.value.alreadyRunning
-                    ? m(msg("Already checking your accounts"))
+                    ? messages(msg("Already checking your accounts"))
                     : result.value.checked
                       ? result.value.skipped
-                        ? m(
+                        ? messages(
                             msg`${plural({ count: result.value.checked }, { one: part`Checked ${{ count: result.value.checked }} sign-in`, other: part`Checked ${{ count: result.value.checked }} sign-ins` })} · skipped ${{ skipped: result.value.skipped }}`,
                           )
-                        : m(
+                        : messages(
                             msg`${plural({ count: result.value.checked }, { one: part`Checked ${{ count: result.value.checked }} sign-in`, other: part`Checked ${{ count: result.value.checked }} sign-ins` })}`,
                           )
-                      : m(msg("No sign-ins to check yet")),
+                      : messages(msg("No sign-ins to check yet")),
                 });
             }}
           >
@@ -1926,56 +2023,76 @@ function AccountsContent({
             }
           />
         ) : null}
-        {snapshot.accounts
-          .filter(
-            (account) =>
-              !isSavedPassword(account) &&
-              !isBrowserSignIn(account) &&
-              account.details.kind !== "api-key" &&
-              // One row per university: the rest of its rows are in its menu.
-              (groupOf(universities, account.accountId)?.key ?? account.accountId) ===
-                account.accountId,
-          )
-          .map((account) => {
-            const university = groupOf(universities, account.accountId);
-            return (
-              <AccountRow
-                key={account.accountId}
-                account={university ? { ...account, name: university.name } : account}
-                environmentId={environmentId}
-                canWrite={canWrite}
-                onEdit={() => setEditing(account)}
-                onActivity={setActivity}
-                {...(university
-                  ? {
-                      menu: (
-                        <UniversityRowMenu
-                          environmentId={environmentId}
-                          group={university}
-                          onEdit={setEditing}
-                        />
-                      ),
-                    }
-                  : {})}
-                {...(university && university.rows.length > 1
-                  ? {
-                      onRemove: () => removeUniversity(university),
-                    }
-                  : {})}
-              />
-            );
-          })}
-        {savedPasswords.length || importingPasswords ? (
+        {search || listedAccounts.length || logins.length || keys.length || appsMatch ? (
+          <div className="px-3 py-2">
+            <Input
+              autoComplete="off"
+              type="search"
+              aria-label={gt`Search saved accounts, keys and secrets`}
+              placeholder={gt`Search`}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+        ) : null}
+        {query &&
+        !listedAccounts.length &&
+        !matchingLogins.length &&
+        !matchingKeys.length &&
+        !appsMatch ? (
+          <EmptySearch>
+            <T>No matching saved accounts, keys or secrets</T>
+          </EmptySearch>
+        ) : null}
+        {listedAccounts.map((account) => {
+          const university = groupOf(universities, account.accountId);
+          const selected = university
+            ? (university.rows.find((row) =>
+                snapshot.attempts?.some(
+                  (item) => item.accountId === row.accountId && item.state === "person",
+                ),
+              ) ??
+              university.rows.find((row) => signedIntoUniversity(row)) ??
+              signInRow(university))
+            : account;
+          return (
+            <AccountRow
+              key={account.accountId}
+              account={university ? { ...selected, name: university.name } : account}
+              environmentId={environmentId}
+              canWrite={canWrite}
+              onEdit={() => setEditing(selected)}
+              onActivity={setActivity}
+              {...(university
+                ? {
+                    menu: (
+                      <UniversityRowMenu
+                        environmentId={environmentId}
+                        group={university}
+                        onEdit={setEditing}
+                      />
+                    ),
+                  }
+                : {})}
+              {...(university && university.rows.length > 1
+                ? {
+                    onRemove: () => removeUniversity(university),
+                  }
+                : {})}
+            />
+          );
+        })}
+        {matchingLogins.length || (importingPasswords && !query) ? (
           <ListRow
             id="accounts-saved-passwords"
             icon={<KeyRoundIcon />}
             title={gt`Saved passwords`}
             openLabel={gt`Show saved passwords`}
             detail={
-              importingPasswords
-                ? gt`Importing… ${plural({ count: savedPasswords.length }, { one: part`${{ count: savedPasswords.length }} site`, other: part`${{ count: savedPasswords.length }} sites` })}`
+              importingPasswords && !query
+                ? gt`Importing… ${plural({ count: matchingLogins.length }, { one: part`${{ count: matchingLogins.length }} site`, other: part`${{ count: matchingLogins.length }} sites` })}`
                 : [
-                    gt`${plural({ count: savedPasswords.length }, { one: part`${{ count: savedPasswords.length }} site`, other: part`${{ count: savedPasswords.length }} sites` })}`,
+                    gt`${plural({ count: matchingLogins.length }, { one: part`${{ count: matchingLogins.length }} site`, other: part`${{ count: matchingLogins.length }} sites` })}`,
                     needYou
                       ? gt`${plural({ count: needYou }, { one: part`${{ count: needYou }} needs you`, other: part`${{ count: needYou }} need you` })}`
                       : undefined,
@@ -1986,7 +2103,7 @@ function AccountsContent({
             onOpen={() => setDialog("passwords")}
           />
         ) : null}
-        {snapshot.detachedKeyLinks?.length ? (
+        {!query && snapshot.detachedKeyLinks?.length ? (
           <SettingsRow
             title={snapshot.detachedKeyLinks
               .map(({ instanceId, variable }) => instanceId + " · " + variable)
@@ -1994,14 +2111,14 @@ function AccountsContent({
             description={gt`No longer linked`}
           />
         ) : null}
-        {keys.length ? (
+        {matchingKeys.length ? (
           <ListRow
             id="accounts-api-keys"
             icon={<KeyRoundIcon />}
             title={gt`API keys`}
             openLabel={gt`Show api keys`}
             detail={[
-              gt`${plural({ count: keys.length }, { one: part`${{ count: keys.length }} key`, other: part`${{ count: keys.length }} keys` })}`,
+              gt`${plural({ count: matchingKeys.length }, { one: part`${{ count: matchingKeys.length }} key`, other: part`${{ count: matchingKeys.length }} keys` })}`,
               keysToKeep ? gt`${{ count: keysToKeep }} not in Accounts` : undefined,
             ]
               .filter(Boolean)
@@ -2009,11 +2126,12 @@ function AccountsContent({
             onOpen={() => setDialog("api-keys")}
           />
         ) : null}
-        {snapshot.codeSourcesHost ||
-        snapshot.connectedCodeSources?.length ||
-        // A server older than protocol 2 doesn't say where it runs; a Mac viewer is the best guess.
-        ((snapshot.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_2 &&
-          isMacPlatform(navigator.platform)) ? (
+        {!query &&
+        (snapshot.codeSourcesHost ||
+          snapshot.connectedCodeSources?.length ||
+          // A server older than protocol 2 doesn't say where it runs; a Mac viewer is the best guess.
+          ((snapshot.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_2 &&
+            isMacPlatform(navigator.platform))) ? (
           <ListRow
             id="accounts-sign-in-codes"
             icon={<MessageSquareIcon />}
@@ -2023,7 +2141,7 @@ function AccountsContent({
             onOpen={() => setDialog("sign-in-codes")}
           />
         ) : null}
-        {managedRows.length || githubRows.length || signedOut.length ? (
+        {appsMatch ? (
           <ListRow
             icon={<LinkIcon />}
             title={gt`Apps and connectors`}
@@ -2118,12 +2236,13 @@ function AccountsContent({
       {dialog === "passwords" ? (
         <SavedPasswordsDialog
           key={link.site ?? ""}
-          site={link.show === "passwords" ? link.site : undefined}
+          initialQuery={search}
+          site={!query && link.show === "passwords" ? link.site : undefined}
           accounts={savedPasswords}
           environmentId={environmentId}
           canWrite={canWrite}
           agentAccess={snapshot.agentAccess}
-          grouped={(snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_2}
+          grouped={grouped}
           onEdit={setEditing}
           onActivity={setActivity}
           onClose={() => setDialog(null)}
@@ -2131,6 +2250,7 @@ function AccountsContent({
       ) : null}
       {dialog === "api-keys" ? (
         <ApiKeysDialog
+          initialQuery={search}
           rows={keys}
           roots={projectRoots}
           environmentId={environmentId}

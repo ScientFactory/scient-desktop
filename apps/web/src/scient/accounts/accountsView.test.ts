@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 import {
   BROWSER_PROFILE_NAME_MAX_LENGTH,
@@ -27,6 +28,8 @@ import {
   signedOutOfGoogle,
   sitesToKeep,
   apiKeyRows,
+  matchesAccount,
+  matchesKey,
   onlyIn,
   keptAgentKeys,
   agentMayUse,
@@ -74,6 +77,34 @@ function website(profileId?: string): AccountSummary {
 }
 
 describe("Accounts decisions", () => {
+  it("finds saved accounts and key uses without searching notes or paths", () => {
+    const secret: AccountSummary = {
+      ...website(),
+      name: "Lab",
+      details: {
+        kind: "cli-login",
+        tool: "other",
+        simpleSecret: { identifier: "Microscope", note: "confidential" },
+        variables: [{ name: "SCIENT_SECRET", secret: true }],
+      },
+    };
+    expect(matchesAccount(secret, " SCOPE ")).toBe(true);
+    expect(matchesAccount(secret, "confidential")).toBe(false);
+    expect(matchesAccount(secret, "SCIENT_SECRET")).toBe(false);
+    expect(matchesAccount(website(), "example.com")).toBe(true);
+    const key = {
+      id: "id",
+      name: "Research",
+      service: "service",
+      stored: "files" as const,
+      file: "/private/lab-data",
+      uses: [{ label: "Voice", href: "/settings/voice" as const, consumerName: "Dictation" }],
+    };
+    expect(matchesKey(key, "Voice")).toBe(true);
+    expect(matchesKey(key, "dictation")).toBe(true);
+    expect(matchesKey(key, "lab-data")).toBe(false);
+  });
+
   it("matches only secure origins and domain boundaries", () => {
     expect(siteMatchesUrl("example.com", "https://login.example.com/sign-in")).toBe(true);
     expect(siteMatchesUrl("example.com", "https://notexample.com")).toBe(false);
@@ -396,9 +427,11 @@ describe("a profile merged into Main", () => {
       accounts: [website("research")],
     };
     const now = Date.parse(at);
-    expect(foldedNotice(snapshot, now)?.text).toBe("Merged into Main: Personal, Research.");
-    expect(foldedNotice(snapshot, now + 8 * 24 * 60 * 60 * 1000)).toBeUndefined();
-    expect(foldedNotice({ profiles: [] }, now)).toBeUndefined();
+    expect(foldedNotice(snapshot, now, mSource)?.text).toBe(
+      "Merged into Main: Personal, Research.",
+    );
+    expect(foldedNotice(snapshot, now + 8 * 24 * 60 * 60 * 1000, mSource)).toBeUndefined();
+    expect(foldedNotice({ profiles: [] }, now, mSource)).toBeUndefined();
     // Still in this client's list while the merge finishes: hidden all the same.
     const listed = mergeProfiles(
       [{ id: "personal", name: "Personal", kind: "persistent" }],
@@ -768,7 +801,7 @@ describe("account status", () => {
       AccountsSnapshot["handoffs"]
     >[number];
     const label = (snapshot: Parameters<typeof signInInterrupted>[1]) =>
-      accountStatusLabel(row, relative, undefined, signInInterrupted(row, snapshot));
+      accountStatusLabel(row, relative, mSource, signInInterrupted(row, snapshot));
     expect(label({ handoffs: [handoff] })).toBe("Needs you");
     expect(label({ handoffs: [], needsYou: [] })).toBe("Interrupted");
   });
@@ -781,17 +814,20 @@ describe("account status", () => {
         institution: { name: "HUJI", entityId: "https://idp.huji.ac.il/openathens" },
       },
     } as unknown as Pick<AccountSummary, "details">;
+    expect(
+      accountStatusLabel({ ...university, signIn: { state: "signed-in", at } }, relative, mSource),
+    ).toBe("Signed in");
     const ended = { ...university, signIn: { state: "signed-out" as const, at } };
-    expect(accountStatusLabel(ended, relative)).toBe("Sign in needed");
-    expect(accountStatusLabel(ended, relative, undefined, false, true)).toBe("Ready · Signed out");
+    expect(accountStatusLabel(ended, relative, mSource)).toBe("Sign in needed");
+    expect(accountStatusLabel(ended, relative, mSource, false, true)).toBe("Ready · Signed out");
     const unknown = { ...university, signIn: { state: "unknown" as const, at } };
-    expect(accountStatusLabel(unknown, relative, undefined, false, true)).toBe(
+    expect(accountStatusLabel(unknown, relative, mSource, false, true)).toBe(
       "Ready · Couldn't check",
     );
     // A failure holds it a while; once Scient can sign in again, the failure is the detail.
     const failed = { ...university, signIn: { state: "failed" as const, at } };
-    expect(accountStatusLabel(failed, relative)).toBe("Sign-in failed · 2h ago");
-    expect(accountStatusLabel(failed, relative, undefined, false, true)).toBe(
+    expect(accountStatusLabel(failed, relative, mSource)).toBe("Sign-in failed · 2h ago");
+    expect(accountStatusLabel(failed, relative, mSource, false, true)).toBe(
       "Ready · Sign-in failed · 2h ago",
     );
   });
@@ -809,7 +845,7 @@ describe("why Scient won't sign a row in by itself", () => {
       ...patch,
     }) as never as AccountSummary;
   const reason = (account: AccountSummary, renewAutomatically?: boolean) =>
-    automaticSignInReason(account, { accounts: [account], renewAutomatically }, nowMs);
+    automaticSignInReason(account, { accounts: [account], renewAutomatically }, nowMs, mSource);
 
   it("names the hold beside Sign in, and nothing Scient will sign in itself", () => {
     expect(reason(login())).toBeUndefined();
@@ -842,7 +878,7 @@ describe("why Scient won't sign a row in by itself", () => {
         account,
         { accounts: [account], signInHours: [{ accountId: account.accountId, block, until }] },
         nowMs,
-        undefined,
+        mSource,
         (iso) => `clock(${iso})`,
       );
     expect(hour("site-failed", "2026-12-08T12:20:00.000Z")).toBe(
@@ -932,10 +968,13 @@ describe("API keys", () => {
       { file: "/p/.env", name: "OPENAI_API_KEY", kept: true },
     ],
     driverName: () => "Codex",
+    resolve: mSource,
   });
 
   it("shows each key once, with what uses it, and where a key not kept here lives", () => {
-    expect(rows.map((row) => [row.name, row.uses.map((use) => use.label), onlyIn(row)])).toEqual([
+    expect(
+      rows.map((row) => [row.name, row.uses.map((use) => use.label), onlyIn(row, mSource)]),
+    ).toEqual([
       // Custom models keep their keys in Accounts' sealed store: kept, even without an account.
       ["Groq", ["Custom models"], undefined],
       ["Local", ["Custom models"], undefined],
@@ -1200,7 +1239,7 @@ describe("an account's Activity with agents' changes", () => {
       "2026-11-26T10:00:00.000Z",
       "2026-11-26T09:00:00.000Z",
     ]);
-    expect(activityItemLine(items[0]!, "Lab chat")).toBe("Removed by an agent · Lab chat");
+    expect(activityItemLine(items[0]!, "Lab chat", mSource)).toBe("Removed by an agent · Lab chat");
   });
 
   it("names the page a failed sign-in ended on and what it said", () => {
@@ -1215,10 +1254,10 @@ describe("an account's Activity with agents' changes", () => {
       detail: "https://idp.example.edu",
       lastPage: { refused: false, said: "Your session expired." },
     } as const;
-    expect(activityItemLine(failed, undefined)).toBe(
+    expect(activityItemLine(failed, undefined, mSource)).toBe(
       "Password rejected · idp.example.edu · “Your session expired.”",
     );
-    expect(activityItemLine({ ...failed, lastPage: { refused: true } }, "Lab chat")).toBe(
+    expect(activityItemLine({ ...failed, lastPage: { refused: true } }, "Lab chat", mSource)).toBe(
       "Password rejected · idp.example.edu · Lab chat",
     );
   });

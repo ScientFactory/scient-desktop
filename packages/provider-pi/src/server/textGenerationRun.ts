@@ -9,6 +9,7 @@ import {
 } from "@t3tools/provider-core/server/compatibility";
 import {
   investigationUnsupported,
+  jsonForTextGenerationReply,
   type Operation,
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import type { PiSettings } from "@t3tools/provider-pi/settings";
@@ -16,7 +17,6 @@ import {
   getModelSelectionStringOptionValue,
   MODEL_TOKEN_LIMIT_MESSAGE,
 } from "@t3tools/shared/model";
-import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -85,6 +85,7 @@ export const makePiRunJson = (run: {
     cwd: string;
     prompt: string;
     outputSchema: S;
+    plainTextReply?: true;
     modelSelection: ModelSelection;
   }): Effect.Effect<S["Type"], TextGenerationError, S["DecodingServices"]> =>
     Effect.scoped(
@@ -319,7 +320,7 @@ export const makePiRunJson = (run: {
           });
         // oxlint-disable-next-line t3code/no-inline-schema-compile -- The caller supplies a distinct output schema per generation request.
         return yield* Schema.decodeEffect(Schema.fromJsonString(input.outputSchema))(
-          extractJsonObject(raw),
+          jsonForTextGenerationReply(raw, input.plainTextReply),
         );
       }).pipe(
         Effect.mapError((cause) =>

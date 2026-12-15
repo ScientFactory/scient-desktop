@@ -6,7 +6,7 @@ import {
   type PDFPageProxy,
 } from "pdfjs-dist/legacy/build/pdf.mjs";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import type { ScientPdfRuntime } from "../pdfRuntime";
 import { createIndexedDbPdfOcrCache, createMemoryPdfOcrCache } from "./pdfOcrCache";
@@ -176,7 +176,12 @@ export interface PdfOcrBinding {
  * pages being read, redraws a page's text layer once it has been read, except under a
  * selection, which is left alone until it moves, and adds the reading to its find results.
  */
-export function attachPdfOcr(runtime: ScientPdfRuntime, session: PdfOcrSession): PdfOcrBinding {
+export function attachPdfOcr(
+  runtime: ScientPdfRuntime,
+  session: PdfOcrSession,
+  /** The reader's current resolver, read when a page label is drawn. */
+  messages: () => MessageResolver,
+): PdfOcrBinding {
   const viewer = runtime.viewer;
   const owner = {};
   const deferred = new Set<number>();
@@ -196,7 +201,7 @@ export function attachPdfOcr(runtime: ScientPdfRuntime, session: PdfOcrSession):
     const label = pageView.div.ownerDocument.createElement("div");
     label.className = "scient-pdf-ocr-badge";
     label.setAttribute("aria-hidden", "true");
-    label.textContent = m(msg("Reading text…"));
+    label.textContent = messages()(msg("Reading text…"));
     pageView.div.append(label);
   };
 

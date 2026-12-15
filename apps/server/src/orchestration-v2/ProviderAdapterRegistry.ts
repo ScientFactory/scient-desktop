@@ -13,6 +13,9 @@ import * as Scope from "effect/Scope";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import { brokenRuntimeError } from "../provider/providerCompatibility.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+// SCIENT-FORK:START — a lookup waits for a runtime switch that is rebuilding the instance.
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+// SCIENT-FORK:END
 import { ProviderAdapterDriverCreateError } from "@t3tools/provider-core/server/adapterDriver";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -44,11 +47,11 @@ export type ProviderAdapterRegistryV2Error = typeof ProviderAdapterRegistryV2Err
 export interface ProviderAdapterRegistryV2Shape {
   readonly get: (
     instanceId: ProviderInstanceId,
-  ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2["Service"], ProviderAdapterRegistryV2Error>;
+  ) => Effect.Effect<ProviderAdapter.ProviderAdapter["Service"], ProviderAdapterRegistryV2Error>;
   readonly list: () => Effect.Effect<ReadonlyArray<ProviderInstanceId>>;
   readonly getMetadata?: (instanceId: ProviderInstanceId) => Effect.Effect<
     {
-      readonly driver: ProviderAdapter.ProviderAdapterV2["Service"]["driver"];
+      readonly driver: ProviderAdapter.ProviderAdapter["Service"]["driver"];
       readonly continuationKey: string;
       readonly enabled: boolean;
       readonly capabilities: OrchestrationV2ProviderCapabilities;
@@ -71,9 +74,19 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
   Effect.gen(function* () {
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const manifest = yield* ModelManifest.ModelManifest;
+    // SCIENT-FORK:START — a runtime switch removes an instance while it rebuilds it. A lookup
+    // that misses waits for the switch, so a message sent meanwhile finds the replacement.
+    const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
+    const findInstance = Effect.fnUntraced(function* (instanceId: ProviderInstanceId) {
+      const instance = yield* instances.getInstance(instanceId);
+      return (
+        instance ?? (yield* installationGate.execute(instanceId, instances.getInstance(instanceId)))
+      );
+    });
+    // SCIENT-FORK:END
     return ProviderAdapterRegistryV2.of({
       get: Effect.fn("ProviderAdapterRegistryV2.get")(function (instanceId) {
-        return instances.getInstance(instanceId).pipe(
+        return findInstance(instanceId).pipe(
           Effect.flatMap((instance) => {
             if (instance === undefined)
               return new ProviderAdapterRegistryLookupError({ instanceId });
@@ -124,8 +137,8 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
                       });
                   }
                   let admitted: Effect.Effect<
-                    ProviderAdapter.ProviderAdapterV2SessionRuntime,
-                    ProviderAdapter.ProviderAdapterV2Error | ProviderSetupError,
+                    ProviderAdapter.ProviderAdapterSessionRuntime,
+                    ProviderAdapter.ProviderAdapterError | ProviderSetupError,
                     Scope.Scope
                   > = adapter.openSession(input);
                   // Shared credential changes must interrupt a peer's startup too.
@@ -146,7 +159,7 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
                   ),
                 );
               },
-            } satisfies ProviderAdapter.ProviderAdapterV2["Service"]);
+            } satisfies ProviderAdapter.ProviderAdapter["Service"]);
           }),
         );
       }),
@@ -156,7 +169,7 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
         );
       }),
       getMetadata: Effect.fn("ProviderAdapterRegistry.getMetadata")(function* (instanceId) {
-        const instance = yield* instances.getInstance(instanceId);
+        const instance = yield* findInstance(instanceId);
         if (instance === undefined) {
           return yield* new ProviderAdapterRegistryLookupError({ instanceId });
         }
@@ -176,10 +189,13 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
       }),
     });
   }),
+).pipe(
+  // SCIENT-FORK: the server's one gate; layer memoization shares it with the runtime switch.
+  Layer.provide(ProviderInstallationGate.layer),
 );
 
 function makeRegistry(
-  adapters: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>,
+  adapters: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>,
   continuationKeys?: Readonly<Record<string, string>>,
 ): ProviderAdapterRegistryV2Shape {
   const get = Effect.fn("ProviderAdapterRegistry.get")(function* (instanceId: ProviderInstanceId) {
@@ -216,7 +232,7 @@ function makeRegistry(
 }
 
 export function layerFromAdapters(
-  adapters: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>,
+  adapters: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>,
   options?: { readonly continuationKeys?: Readonly<Record<string, string>> },
 ): Layer.Layer<ProviderAdapterRegistryV2> {
   return Layer.succeed(
@@ -226,7 +242,7 @@ export function layerFromAdapters(
 }
 
 export function layerFromAdaptersEffect<R, E>(
-  adapters: Effect.Effect<ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>, E, R>,
+  adapters: Effect.Effect<ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>, E, R>,
 ): Layer.Layer<ProviderAdapterRegistryV2, E, Exclude<R, Scope.Scope>> {
   return Layer.effect(
     ProviderAdapterRegistryV2,
@@ -235,7 +251,7 @@ export function layerFromAdaptersEffect<R, E>(
 }
 
 export function layerSingle(
-  adapter: ProviderAdapter.ProviderAdapterV2["Service"],
+  adapter: ProviderAdapter.ProviderAdapter["Service"],
 ): Layer.Layer<ProviderAdapterRegistryV2> {
   return layerFromAdapters([adapter]);
 }

@@ -19,7 +19,7 @@ describe("resolveStartupRecoveryOffer while an update installs", () => {
     expect(
       resolveStartupRecoveryOffer(
         updateState({ status: "preparing", downloadedVersion: "0.1.4" }),
-        "0.1.2",
+        "incompatible-database",
       ),
     ).toEqual({ _tag: "Installing", version: "0.1.4" });
   });

@@ -91,8 +91,12 @@ export async function addPaperToLibrary(
     readonly actor: ScientSourceActor;
     readonly retrieval?: ScientSourceAttachmentRetrieval;
     readonly resolveIdentifier?: ResolveSourceIdentifier;
-    /** What the paper lookup knew, kept only when no registry answers. */
-    readonly fallback?: { readonly title?: string; readonly year?: number };
+    /** Bibliographic evidence already available from the paper lookup. */
+    readonly fallback?: {
+      readonly title?: string;
+      readonly year?: number;
+      readonly pageRange?: string;
+    };
     /** Look up a missing abstract after the registry. */
     readonly enrich?: boolean;
   },
@@ -125,7 +129,7 @@ export async function addPaperToLibrary(
     publisher: null,
     volume: null,
     issue: null,
-    pages: null,
+    pages: input.fallback?.pageRange ?? null,
     language: null,
     url: null,
     tags: [],
@@ -136,6 +140,15 @@ export async function addPaperToLibrary(
         origin: input.actor,
         sourceField: null,
       })),
+      ...(input.fallback?.pageRange
+        ? [
+            {
+              field: "pages",
+              origin: "openalex" as const,
+              sourceField: "biblio.first_page/last_page",
+            },
+          ]
+        : []),
       ...(input.fallback?.title
         ? [{ field: "title", origin: "openalex" as const, sourceField: "title" }]
         : []),

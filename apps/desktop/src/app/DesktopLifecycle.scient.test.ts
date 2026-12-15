@@ -16,23 +16,31 @@ import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
 import { backgroundRunningInEffect } from "../scient/backgroundRunning/backgroundRunningInEffect.ts";
 import { vi } from "vite-plus/test";
 
 const quitGuard = vi.hoisted(() => ({
   prompt: "none" as "none" | "confirmed" | "cancelled",
-  sources: [] as Array<"reported" | "read">,
+  sources: [] as Array<"reported" | "read" | "update" | "unsaved">,
+  second: "cancelled" as "confirmed" | "cancelled",
   /** While set, the check waits on it, as a person deciding in the dialog. */
   gate: undefined as Promise<void> | undefined,
 }));
 vi.mock("../scient/quitGuard/quitGuard.ts", () => ({
-  confirmQuitStopsRunningWork: async (source: "reported" | "read") => {
+  confirmQuitStopsRunningWork: async (source: "reported" | "read" | "update" | "unsaved") => {
     quitGuard.sources.push(source);
     await quitGuard.gate;
-    return quitGuard.prompt;
+    return source === "update" || source === "unsaved" ? quitGuard.second : quitGuard.prompt;
   },
 }));
+
+/** This computer's background default; a Linux desktop has a tray area only when told so. */
+const layerBackgroundDefault = (platform: NodeJS.Platform, linuxTrayHost = false) =>
+  DesktopBackgroundDefault.layerTest(
+    DesktopBackgroundDefault.enabledByDefault(platform, linuxTrayHost),
+  );
 
 /** Background facts the lifecycle records, kept in memory. */
 function layerBackgroundFacts(
@@ -44,6 +52,7 @@ function layerBackgroundFacts(
     DesktopBackgroundFacts.DesktopBackgroundFacts,
     DesktopBackgroundFacts.make({
       platform,
+      enabledByDefault: DesktopBackgroundDefault.enabledByDefault(platform, false),
       record: (_name, properties) =>
         Effect.sync(() => void recorded.push(properties)).pipe(Effect.andThen(onRecord)),
     }),
@@ -73,7 +82,7 @@ function layerElectronApp(
     systemLocale: Effect.succeed("en-US"),
     preferredSystemLanguages: Effect.succeed(["en-US"]),
     whenReady: Effect.void,
-    requestSingleInstanceLock: Effect.succeed(true),
+    requestSingleInstanceLock: () => Effect.succeed(true),
     quit,
     exit,
     relaunch,
@@ -156,6 +165,7 @@ describe("Scient DesktopLifecycle background running", () => {
     platform: NodeJS.Platform,
     keepRunningInBackground: boolean | null,
     expectQuit: boolean,
+    linuxTrayHost = false,
   ) {
     const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
     const quitRequested = yield* Deferred.make<void>();
@@ -184,6 +194,7 @@ describe("Scient DesktopLifecycle background running", () => {
           keepRunningInBackground,
         }),
       ),
+      Layer.provideMerge(layerBackgroundDefault(platform, linuxTrayHost)),
     );
     return yield* Effect.scoped(
       Effect.gen(function* () {
@@ -212,61 +223,107 @@ describe("Scient DesktopLifecycle background running", () => {
   );
 
   it.effect.each([
-    { platform: "win32", keepRunningInBackground: null, source: "reported" },
+    { platform: "win32", keepRunningInBackground: null, source: "read" },
     { platform: "linux", keepRunningInBackground: null, source: "reported" },
+    { platform: "linux", keepRunningInBackground: null, linuxTrayHost: true, source: "read" },
     { platform: "win32", keepRunningInBackground: false, source: "reported" },
     { platform: "linux", keepRunningInBackground: true, source: "read" },
     { platform: "darwin", keepRunningInBackground: null, source: "read" },
+    { platform: "darwin", keepRunningInBackground: false, source: "reported", confirmed: true },
+    { platform: "darwin", keepRunningInBackground: false, source: "reported", second: "confirmed" },
+    { platform: "darwin", keepRunningInBackground: false, source: "reported", second: "cancelled" },
+    {
+      platform: "darwin",
+      keepRunningInBackground: false,
+      source: "reported",
+      second: "confirmed",
+      duringSave: "update",
+    },
+    {
+      platform: "darwin",
+      keepRunningInBackground: false,
+      source: "reported",
+      second: "cancelled",
+      duringSave: "unsaved",
+    },
   ] satisfies ReadonlyArray<{
     platform: NodeJS.Platform;
     keepRunningInBackground: boolean | null;
+    linuxTrayHost?: boolean;
     source: "reported" | "read";
-  }>)(
-    "Quit reads running work only while background running is in effect: %o",
-    ({ platform, keepRunningInBackground, source }) =>
-      Effect.gen(function* () {
-        const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
-        const layer = DesktopLifecycle.layer.pipe(
-          Layer.provideMerge(layerElectronApp(appListeners)),
-          Layer.provideMerge(layerElectronTheme),
-          Layer.provideMerge(layerElectronWindow(Effect.void, Effect.succeedSome({} as never))),
-          Layer.provideMerge(layerDesktopWindow()),
-          Layer.provideMerge(
-            Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
-              platform,
-              isDevelopment: false,
-              appImagePath: Option.none(),
-            } as DesktopEnvironment.DesktopEnvironment["Service"]),
-          ),
-          Layer.provideMerge(DesktopShutdown.layer),
-          Layer.provideMerge(DesktopState.layer),
-          Layer.provideMerge(
-            DesktopAppSettings.layerTest({
-              ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-              keepRunningInBackground,
-            }),
-          ),
-        );
-        quitGuard.prompt = "cancelled";
-        quitGuard.sources.length = 0;
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
-            appListeners.get("before-quit")?.({ preventDefault: () => {} } as Electron.Event);
-            const settled = Promise.withResolvers<void>();
-            setImmediate(settled.resolve);
-            yield* Effect.promise(() => settled.promise);
+    confirmed?: boolean;
+    second?: "confirmed" | "cancelled";
+    duringSave?: "update" | "unsaved";
+  }>)("Quit reads running work only while background running is in effect: %o", (scenario) =>
+    Effect.gen(function* () {
+      const { platform, keepRunningInBackground, source } = scenario;
+      const linuxTrayHost = "linuxTrayHost" in scenario && scenario.linuxTrayHost;
+      const confirmed = "confirmed" in scenario && scenario.confirmed;
+      const hooks: boolean[] = [];
+      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+      const layer = DesktopLifecycle.layer.pipe(
+        Layer.provideMerge(layerElectronApp(appListeners)),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronWindow(Effect.void, Effect.succeedSome({} as never))),
+        Layer.provideMerge(layerDesktopWindow()),
+        Layer.provideMerge(
+          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+            platform,
+            isDevelopment: false,
+            appImagePath: Option.none(),
+          } as DesktopEnvironment.DesktopEnvironment["Service"]),
+        ),
+        Layer.provideMerge(DesktopShutdown.layer),
+        Layer.provideMerge(DesktopState.layer),
+        Layer.provideMerge(
+          DesktopAppSettings.layerTest({
+            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+            keepRunningInBackground,
           }),
-        ).pipe(
-          Effect.provide(layer),
-          Effect.ensuring(Effect.sync(() => (quitGuard.prompt = "none"))),
-        );
-        assert.deepEqual(quitGuard.sources, [source]);
-      }),
+        ),
+        Layer.provideMerge(layerBackgroundDefault(platform, linuxTrayHost)),
+      );
+      const second = "second" in scenario ? scenario.second : undefined;
+      const duringSave = "duringSave" in scenario ? scenario.duringSave : undefined;
+      quitGuard.second = second ?? "cancelled";
+      quitGuard.prompt = second ? "none" : confirmed ? "confirmed" : "cancelled";
+      quitGuard.sources.length = 0;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
+          const desktop = yield* DesktopState.DesktopState;
+          if (duringSave) yield* Ref.set(desktop.quitting, true);
+          yield* Ref.set(desktop.updateOnQuit, (choice) =>
+            Effect.sync(() => {
+              hooks.push(choice);
+              if (duringSave === "unsaved") return "unsaved" as const;
+              if (second && !choice) return "confirm" as const;
+              return "cancel" as const;
+            }),
+          );
+          appListeners.get("before-quit")?.({ preventDefault: () => {} } as Electron.Event);
+          const settled = Promise.withResolvers<void>();
+          setImmediate(settled.resolve);
+          yield* Effect.promise(() => settled.promise);
+        }),
+      ).pipe(
+        Effect.provide(layer),
+        Effect.ensuring(Effect.sync(() => (quitGuard.prompt = "none"))),
+      );
+      assert.deepEqual(
+        quitGuard.sources,
+        duringSave ? [duringSave] : second ? [source, "update"] : [source],
+      );
+      assert.deepEqual(
+        hooks,
+        second ? (second === "confirmed" ? [false, true] : [false]) : confirmed ? [true] : [],
+      );
+    }),
   );
 
   it.effect.each([
-    { platform: "win32", atStart: null, changedTo: true, windowless: false },
+    { platform: "linux", atStart: null, changedTo: true, windowless: false },
+    { platform: "win32", atStart: null, changedTo: false, windowless: true },
     { platform: "linux", atStart: true, changedTo: false, windowless: true },
   ] satisfies ReadonlyArray<{
     platform: NodeJS.Platform;
@@ -304,6 +361,7 @@ describe("Scient DesktopLifecycle background running", () => {
               keepRunningInBackground: atStart,
             }),
           ),
+          Layer.provideMerge(layerBackgroundDefault(platform)),
         );
         const result = yield* Effect.scoped(
           Effect.gen(function* () {
@@ -326,16 +384,25 @@ describe("Scient DesktopLifecycle background running", () => {
       }),
   );
 
-  // Nothing stored: what loading an absent settings file yields.
-  it.effect.each(["win32", "linux"] satisfies ReadonlyArray<NodeJS.Platform>)(
-    "quits after the last window closes on %s when the person never chose",
-    (platform) =>
+  // Nothing stored: what loading an absent settings file yields. Linux keeps running only where a
+  // tray area can show the way back.
+  it.effect.each([
+    { platform: "win32", linuxTrayHost: false, keepsRunning: true },
+    { platform: "linux", linuxTrayHost: true, keepsRunning: true },
+    { platform: "linux", linuxTrayHost: false, keepsRunning: false },
+  ] satisfies ReadonlyArray<{
+    platform: NodeJS.Platform;
+    linuxTrayHost: boolean;
+    keepsRunning: boolean;
+  }>)(
+    "after the last window closes with no choice made: %o",
+    ({ platform, linuxTrayHost, keepsRunning }) =>
       Effect.gen(function* () {
         const { keepRunningInBackground } = DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS;
-        assert.deepEqual(yield* closeLastWindow(platform, keepRunningInBackground, true), {
-          background: false,
-          quit: true,
-        });
+        assert.deepEqual(
+          yield* closeLastWindow(platform, keepRunningInBackground, !keepsRunning, linuxTrayHost),
+          { background: keepsRunning, quit: !keepsRunning },
+        );
       }),
   );
 
@@ -390,6 +457,7 @@ describe("Scient DesktopLifecycle background running", () => {
           Layer.provideMerge(DesktopShutdown.layer),
           Layer.provideMerge(DesktopState.layer),
           Layer.provideMerge(DesktopAppSettings.layerTest()),
+          Layer.provideMerge(layerBackgroundDefault(platform)),
           Layer.provideMerge(
             layerBackgroundFacts(
               platform,

@@ -7,7 +7,6 @@ import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -45,12 +44,12 @@ export function ThreadRoomMessage(props: {
               environmentId: threadRef.environmentId,
               input: { threadId: threadRef.threadId, action: { type: "delete", itemId: item.id } },
             });
-      roomCommandSucceeded(result);
+      roomCommandSucceeded(result, messages);
     };
     await perform().catch((error: unknown) => {
       Dialog.alert(
-        m(msg("Room action failed")),
-        error instanceof Error ? error.message : m(msg("Try again.")),
+        messages(msg("Room action failed")),
+        error instanceof Error ? error.message : messages(msg("Try again.")),
       );
     });
     inFlight.current = false;
@@ -89,9 +88,9 @@ export function ThreadRoomMessage(props: {
             disabled={busy}
             onPress={() =>
               Dialog.confirm({
-                title: m(msg("Delete this message?")),
-                message: m(msg("The message text and files will be removed for everyone.")),
-                confirmText: m(msg({ context: "verb, deletes the message" })`Delete`),
+                title: messages(msg("Delete this message?")),
+                message: messages(msg("The message text and files will be removed for everyone.")),
+                confirmText: messages(msg({ context: "verb, deletes the message" })`Delete`),
                 destructive: true,
                 onConfirm: () => void run("delete"),
               })

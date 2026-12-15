@@ -14,7 +14,7 @@ import {
   type ForkOptions,
   type RunId,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import {
@@ -23,7 +23,7 @@ import {
   type PersistedComposerImageAttachment,
   useComposerDraftStore,
 } from "~/composerDraftStore";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { newThreadId } from "~/lib/utils";
 import { isImageAttachment, type ChatAttachment } from "~/types";
 import { threadEnvironment } from "../../state/threads";
@@ -148,7 +148,7 @@ type NavigateToThread = (input: {
   };
 }) => Promise<void>;
 
-function userFacingForkError(error: unknown, resolve: MessageResolver = m): string {
+function userFacingForkError(error: unknown, resolve: MessageResolver): string {
   const message = error instanceof Error ? error.message : String(error);
   if (message.includes("not a supported image attachment")) {
     return resolve(
@@ -327,6 +327,7 @@ export function useScientThreadFork({
   /** The server takes Scient's fork options on T3's fork command. */
   readonly supported: boolean;
 }) {
+  const m = useMessages();
   const forkConversation = useAtomCommand(threadEnvironment.fork, { reportFailure: false });
   const awaitFork = useAtomCommand(threadEnvironment.awaitFork, { reportFailure: false });
   const getForkOptions = useAtomCommand(threadEnvironment.getForkOptions, { reportFailure: false });
@@ -442,7 +443,7 @@ export function useScientThreadFork({
     } catch (error) {
       if (current()) {
         setPreview({ key, options: null, checking: false, locked: false });
-        cardError(key, userFacingForkError(error));
+        cardError(key, userFacingForkError(error, m));
       }
     }
   };
@@ -649,7 +650,7 @@ export function useScientThreadFork({
                       ),
                     )
                   : [
-                      userFacingForkError(cause),
+                      userFacingForkError(cause, m),
                       ...(pending
                         ? [m(msg("Retry to resume this same fork; your draft is saved."))]
                         : []),
@@ -672,7 +673,7 @@ export function useScientThreadFork({
                     ),
                   )
                 : [
-                    userFacingForkError(cause),
+                    userFacingForkError(cause, m),
                     ...(pending
                       ? [
                           m(

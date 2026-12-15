@@ -4,13 +4,20 @@ import {
   type ProviderRuntimeOperation,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  providerSettingsLifecyclePresentation,
+  providerSettingsLifecyclePresentation as presentLifecycle,
   managedVersionAdvisory,
   type ProviderSettingsVersionAdvisory,
 } from "./providerSettingsLifecyclePresentation";
+
+const providerSettingsLifecyclePresentation = (
+  snapshot: ServerProvider | undefined,
+  displayName: string,
+  options: { readonly startingHere?: boolean } = {},
+) => presentLifecycle(snapshot, displayName, { ...options, resolve: mSource });
 
 describe("provider settings version action ownership", () => {
   const advisory: ProviderSettingsVersionAdvisory = {

@@ -58,7 +58,7 @@ import { writeLegacySourceEvents } from "./LegacySourceReconciliation.ts";
 import * as NodeUtil from "node:util";
 
 const IMPORT_EVENT_PREFIX = "migration:v1";
-const TRANSCRIPT_EVENT_BATCH_SIZE = 100;
+const TRANSCRIPT_MESSAGE_BATCH_SIZE = 50;
 
 interface LegacyThreadRow {
   readonly thread_id: string;
@@ -105,6 +105,9 @@ interface LegacyMessageRow {
   readonly updated_at: string;
   readonly ordinal: number;
 }
+
+type MessageCursor = Pick<LegacyMessageRow, "created_at" | "message_id">;
+type TranscriptRow = Omit<LegacyMessageRow, "ordinal"> & { readonly imported: 0 | 1 };
 
 interface LegacyImportRow {
   readonly thread_id: string;
@@ -449,41 +452,40 @@ function messageEvents(
   ];
 }
 
-function chunks<A>(items: ReadonlyArray<A>, size: number): Array<ReadonlyArray<A>> {
-  const result: Array<ReadonlyArray<A>> = [];
-  for (let index = 0; index < items.length; index += size) {
-    result.push(items.slice(index, index + size));
-  }
-  return result;
-}
-
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const eventSink = yield* EventSink.EventSinkV2;
   const { listForkLineageRows } = makeForkLineageQueries(sql);
   const transcriptImports = yield* KeyedLock.make<ThreadId>();
 
-  const listMessages = (threadId: ThreadId) =>
-    sql<LegacyMessageRow>`
+  // The sink commits the message and turn item together. A reservation can survive a
+  // failed batch, and pruning can remove the message event before we mark the import.
+  const listMessageBatch = (threadId: ThreadId, after: MessageCursor | undefined) =>
+    sql<TranscriptRow>`
       SELECT
-        message_id,
-        turn_id,
-        thread_id,
-        role,
-        text,
-        attachments_json,
-        context_json,
-        is_streaming,
-        created_at,
-        updated_at,
-        ROW_NUMBER() OVER (
-          PARTITION BY thread_id
-          ORDER BY created_at ASC, message_id ASC
-        ) AS ordinal
-      FROM projection_thread_messages
-      WHERE thread_id = ${threadId}
-        AND role IN ('user', 'assistant')
-      ORDER BY created_at ASC, message_id ASC
+        message.message_id, message.turn_id,
+        message.thread_id,
+        message.role,
+        message.text,
+        message.attachments_json,
+        message.context_json,
+        message.is_streaming,
+        message.created_at,
+        message.updated_at,
+        item.turn_item_id IS NOT NULL AS imported
+      FROM projection_thread_messages AS message
+      LEFT JOIN scient_read_turn_items AS item
+        ON item.turn_item_id = ${`${IMPORT_EVENT_PREFIX}:turn-item:`} || message.message_id
+       AND item.thread_id = message.thread_id
+      WHERE message.thread_id = ${threadId}
+        AND message.role IN ('user', 'assistant')
+        ${
+          after === undefined
+            ? sql``
+            : sql`AND (message.created_at, message.message_id) > (${after.created_at}, ${after.message_id})`
+        }
+      ORDER BY message.created_at, message.message_id
+      LIMIT ${TRANSCRIPT_MESSAGE_BATCH_SIZE}
     `.pipe(NodeSqliteClient.readOnly);
 
   const listShellMessages = Effect.fn("LegacyV1ThreadImporter.listShellMessages")(function* (
@@ -559,8 +561,8 @@ const make = Effect.gen(function* () {
   });
 
   const repairLegacyCitations = Effect.fn("LegacyV1ThreadImporter.repairLegacyCitations")(
-    function* (threadId: ThreadId) {
-      const messages = (yield* listMessages(threadId)).filter(
+    function* (threadId: ThreadId, batch: ReadonlyArray<LegacyMessageRow>) {
+      const messages = batch.filter(
         (message) =>
           message.role === "assistant" && message.text.includes(CODEX_CITATION_MARKER_PREFIX),
       );
@@ -588,8 +590,8 @@ const make = Effect.gen(function* () {
           id: EventId.make(`migration:v1:history:citation:${event.id}`),
         }));
       });
-      for (const batch of chunks(events, TRANSCRIPT_EVENT_BATCH_SIZE)) {
-        yield* eventSink.write({ events: batch, guardLegacyCitationRepairs: true });
+      if (events.length) {
+        yield* eventSink.write({ events, guardLegacyCitationRepairs: true });
         yield* Effect.yieldNow;
       }
     },
@@ -625,11 +627,13 @@ const make = Effect.gen(function* () {
         thread.active_order_key,
         thread.deleted_at,
         projection.payload_json
-      FROM orchestration_v2_legacy_imports AS legacy_import
-      INNER JOIN projection_threads AS thread
-        ON thread.thread_id = legacy_import.thread_id
-      INNER JOIN orchestration_v2_projection_threads AS projection
+      -- Read markers in import order to keep V2 lookups near each other. CROSS JOIN
+      -- checks only imported shells and reads V1 metadata only for repairs.
+      FROM orchestration_v2_legacy_imports AS legacy_import NOT INDEXED
+      CROSS JOIN orchestration_v2_projection_threads AS projection
         ON projection.thread_id = legacy_import.thread_id
+      CROSS JOIN projection_threads AS thread
+        ON thread.thread_id = legacy_import.thread_id
       WHERE json_type(projection.payload_json, '$.pinnedAt') IS NULL
          OR json_type(projection.payload_json, '$.autoSettleDisabledAt') IS NULL
          OR json_type(projection.payload_json, '$.pinOrderKey') IS NULL
@@ -1039,7 +1043,16 @@ const make = Effect.gen(function* () {
         const history = yield* sql.withTransaction(prepareLegacyHistory(sql, threadId, true));
         yield* importLegacyHistory(sql, eventSink, threadId, history, revision);
         if (imported.transcript_imported_at !== null) {
-          yield* repairLegacyCitations(threadId);
+          let cursor: MessageCursor | undefined;
+          let ordinal = 0;
+          do {
+            const rows = yield* listMessageBatch(threadId, cursor);
+            yield* repairLegacyCitations(
+              threadId,
+              rows.map((row) => ({ ...row, ordinal: ++ordinal })),
+            );
+            cursor = rows.length === TRANSCRIPT_MESSAGE_BATCH_SIZE ? rows.at(-1) : undefined;
+          } while (cursor !== undefined);
           // Every guarded batch has committed before acknowledging this
           // generation. Retain the original transcript completion timestamp.
           yield* sql`UPDATE orchestration_v2_legacy_imports
@@ -1049,29 +1062,22 @@ const make = Effect.gen(function* () {
           return { importedThreadCount: 0, importedMessageCount: 0 };
         }
         const importedAt = yield* DateTime.now;
-        const messages = yield* listMessages(threadId);
-        // Hint the index to skip V1 events without scanning their payloads.
-        const existingRows = yield* sql<{ readonly event_id: string }>`
-          SELECT event_id
-          FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
-          WHERE application_event_version = 2
-            AND aggregate_kind = 'thread'
-            AND stream_id = ${threadId}
-            AND event_id LIKE ${`${IMPORT_EVENT_PREFIX}:message:%`}
-        `.pipe(NodeSqliteClient.readOnly);
-        const existing = new Set(existingRows.map((row) => row.event_id));
-        const missing =
-          revision > 0
-            ? messages
-            : messages.filter(
-                (message) => !existing.has(`${IMPORT_EVENT_PREFIX}:message:${message.message_id}`),
-              );
+        let cursor: MessageCursor | undefined;
+        let messageCount = 0;
         let importedMessageCount = 0;
-        for (const batch of chunks(missing, TRANSCRIPT_EVENT_BATCH_SIZE / 2)) {
-          yield* Effect.forEach(
-            batch,
-            (message) =>
-              sql`
+        do {
+          const rows = yield* listMessageBatch(threadId, cursor);
+          cursor = rows.length === TRANSCRIPT_MESSAGE_BATCH_SIZE ? rows.at(-1) : undefined;
+          const messages = rows.map((row) => ({ ...row, ordinal: ++messageCount }));
+          const batch: Array<LegacyMessageRow> = [];
+          for (const message of messages) {
+            if (revision > 0 || message.imported === 0) batch.push(message);
+          }
+          if (batch.length > 0) {
+            yield* Effect.forEach(
+              batch,
+              (message) =>
+                sql`
                 INSERT INTO orchestration_v2_turn_item_positions (
                   thread_id,
                   turn_item_id,
@@ -1084,14 +1090,14 @@ const make = Effect.gen(function* () {
                 )
                 ON CONFLICT(thread_id, turn_item_id) DO NOTHING
               `,
-            { discard: true },
-          );
-          const expected = new Map<string, OrchestrationV2DomainEvent>();
-          if (revision > 0) {
-            const beforeRows = yield* sql<{
-              row_key: string;
-              before_json: string;
-            }>`SELECT row_key, before_json FROM (
+              { discard: true },
+            );
+            const expected = new Map<string, OrchestrationV2DomainEvent>();
+            if (revision > 0) {
+              const beforeRows = yield* sql<{
+                row_key: string;
+                before_json: string;
+              }>`SELECT row_key, before_json FROM (
               SELECT row_key, before_json,
                 row_number() OVER (PARTITION BY row_key ORDER BY revision) AS baseline_order
               FROM scient_legacy_reconciliation_changes
@@ -1099,85 +1105,82 @@ const make = Effect.gen(function* () {
                 AND row_key IN ${sql.in(batch.map((message) => encodeMessageKey([message.message_id])))}
                 AND resolved = 0 AND before_json IS NOT NULL
             ) WHERE baseline_order = 1`;
-            const beforeByKey = new Map(beforeRows.map((row) => [row.row_key, row.before_json]));
-            for (const message of batch) {
-              const before = beforeByKey.get(encodeMessageKey([message.message_id]));
-              if (before === undefined) continue;
-              const baseline = yield* decodeMessageBefore(before);
-              for (const event of messageEvents(
-                { ...baseline, ordinal: message.ordinal },
-                importedAt,
-              ))
-                expected.set(event.id, event);
+              const beforeByKey = new Map(beforeRows.map((row) => [row.row_key, row.before_json]));
+              for (const message of batch) {
+                const before = beforeByKey.get(encodeMessageKey([message.message_id]));
+                if (before === undefined) continue;
+                const baseline = yield* decodeMessageBefore(before);
+                for (const event of messageEvents(
+                  { ...baseline, ordinal: message.ordinal },
+                  importedAt,
+                ))
+                  expected.set(event.id, event);
+              }
             }
-          }
-          importedMessageCount += yield* writeLegacySourceEvents(
-            sql,
-            eventSink,
-            batch.flatMap((message) => messageEvents(message, importedAt)),
-            revision,
-            expected,
-          );
-          yield* Effect.yieldNow;
-        }
-        // SCIENT-FORK:START legacy attachment repair
-        // Only revision-zero retries need the earlier missing-attachment repair.
-        // Source reconciliation already decides attachments against the V2
-        // baseline inside EventSink; repairing afterward would overwrite edits.
-        for (const batch of chunks(messages, TRANSCRIPT_EVENT_BATCH_SIZE / 2)) {
-          const repairRows: LegacyScientAttachmentRepairRow[] = batch.flatMap((message) => {
-            if (
-              revision > 0 ||
-              !existing.has(`${IMPORT_EVENT_PREFIX}:message:${message.message_id}`)
-            )
-              return [];
-            const { attachments, invalid } = attachmentsFor(message);
-            return invalid
-              ? []
-              : [
-                  {
-                    messageId: MessageId.make(message.message_id),
-                    role: message.role,
-                    attachments,
-                    updatedAt: dateTimeOr(
-                      message.updated_at,
-                      dateTimeOr(message.created_at, importedAt),
-                    ),
-                  },
-                ];
-          });
-          if (repairRows.length > 0) {
-            yield* repairLegacyImportedAttachments({
+            importedMessageCount += yield* writeLegacySourceEvents(
               sql,
               eventSink,
-              threadId,
-              messages: repairRows,
-            }).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new LegacyV1ThreadImportError({
-                    operation: "repair imported message attachments for",
-                    threadId,
-                    cause,
-                  }),
-              ),
+              batch.flatMap((message) => messageEvents(message, importedAt)),
+              revision,
+              expected,
             );
+            yield* Effect.yieldNow;
           }
-        }
-        // SCIENT-FORK:END
-        // Retain valid siblings and the raw source, but never acknowledge or
-        // continue a transcript whose attachment conversion is incomplete.
-        const invalidMessage = messages.find((message) => attachmentsFor(message).invalid);
-        if (invalidMessage !== undefined) {
-          return yield* new LegacyV1ThreadImportError({
-            operation: "restore message attachments for",
-            threadId,
-            cause: new Error(
-              `Malformed attachments in legacy message ${invalidMessage.message_id}; original data is preserved.`,
-            ),
-          });
-        }
-        yield* repairLegacyCitations(threadId);
+          // SCIENT-FORK:START legacy attachment repair
+          // Only revision-zero retries need the earlier missing-attachment repair.
+          // Source reconciliation already decides attachments against the V2
+          // baseline inside EventSink; repairing afterward would overwrite edits.
+          if (revision === 0) {
+            const repairRows: LegacyScientAttachmentRepairRow[] = messages.flatMap((message) => {
+              if (message.imported === 0) return [];
+              const { attachments, invalid } = attachmentsFor(message);
+              return invalid
+                ? []
+                : [
+                    {
+                      messageId: MessageId.make(message.message_id),
+                      role: message.role,
+                      attachments,
+                      updatedAt: dateTimeOr(
+                        message.updated_at,
+                        dateTimeOr(message.created_at, importedAt),
+                      ),
+                    },
+                  ];
+            });
+            if (repairRows.length > 0) {
+              yield* repairLegacyImportedAttachments({
+                sql,
+                eventSink,
+                threadId,
+                messages: repairRows,
+              }).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new LegacyV1ThreadImportError({
+                      operation: "repair imported message attachments for",
+                      threadId,
+                      cause,
+                    }),
+                ),
+              );
+            }
+          }
+          // SCIENT-FORK:END
+          // Retain valid siblings and the raw source, but never acknowledge or
+          // continue a transcript whose attachment conversion is incomplete.
+          const invalidMessage = messages.find((message) => attachmentsFor(message).invalid);
+          if (invalidMessage !== undefined) {
+            return yield* new LegacyV1ThreadImportError({
+              operation: "restore message attachments for",
+              threadId,
+              cause: new Error(
+                `Malformed attachments in legacy message ${invalidMessage.message_id}; original data is preserved.`,
+              ),
+            });
+          }
+          yield* repairLegacyCitations(threadId, messages);
+        } while (cursor !== undefined);
         if (revision > 0) yield* reconcileSourceMetadata(threadId, revision);
         const now = DateTime.formatIso(yield* DateTime.now);
         yield* sql.withTransaction(
@@ -1187,7 +1190,7 @@ const make = Effect.gen(function* () {
           SET
             transcript_imported_at = ${now},
             history_repair_version = ${LEGACY_HISTORY_REPAIR_VERSION},
-            imported_message_count = ${messages.length},
+            imported_message_count = ${messageCount},
             last_error = NULL
           WHERE thread_id = ${threadId}
         `;

@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { BrowserProfileId, type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 
 import { openUrlInPreview } from "~/browser/openFileInPreview";
@@ -7,10 +7,10 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { previewEnvironment } from "~/state/preview";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useScratchThread } from "./useScratchThread";
-import { m } from "~/i18n/messages";
 
 /** Opens a site in a Scient browser tab, beside a conversation or in a new one. */
 export function useAccountBrowser(environmentId: EnvironmentId) {
+  const m = useMessages();
   const scratchThread = useScratchThread(environmentId);
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
 

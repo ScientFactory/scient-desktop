@@ -7,12 +7,12 @@ import type { ReactNode } from "react";
  * `vi.mock("gt-react", async (o) => (await import(…)).englishGTReact(await o()))`.
  */
 export function englishGTReact(actual: typeof GTReact): typeof GTReact {
-  const { mFallback, msg } = actual;
+  const { mSource, msg } = actual;
   type Tag = (strings: TemplateStringsArray, ...holes: never[]) => string | GTReact.Msg;
   const english =
     (tag: Tag) =>
     (strings: TemplateStringsArray, ...holes: never[]) =>
-      mFallback(tag(strings, ...holes));
+      mSource(tag(strings, ...holes));
   // v12's gt is a tag, gt`…`, or takes options first, gt({ context })`…`; both render English here.
   const gt = ((first: unknown, ...holes: never[]) =>
     Array.isArray(first)
@@ -24,7 +24,7 @@ export function englishGTReact(actual: typeof GTReact): typeof GTReact {
   return {
     ...actual,
     useGT: () => gt,
-    useMessages: () => mFallback as ReturnType<typeof GTReact.useMessages>,
+    useMessages: () => mSource as ReturnType<typeof GTReact.useMessages>,
     useLocale: () => "en",
     T: passThrough as typeof GTReact.T,
     Var: passThrough as typeof GTReact.Var,

@@ -155,7 +155,7 @@ export type PersonalSkillExport = typeof PersonalSkillExport.Type;
 
 /** A skill another agent on this computer has, which Scient can copy in. */
 export const ImportableSkill = Schema.Struct({
-  app: Schema.Literals(["claude", "codex", "cursor", "agents"]),
+  app: Schema.Literals(["claude", "codex", "cursor", "antigravity", "agents"]),
   appLabel: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
   description: Schema.optional(TrimmedNonEmptyString),

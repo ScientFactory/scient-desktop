@@ -12,6 +12,7 @@ export type ScientMcpToolSummaryAction =
   | "scient-custom-models"
   | "scient-compute"
   | "scient-transcription"
+  | "scient-podcasts"
   | "scient-whatsapp";
 
 function tool(
@@ -26,7 +27,7 @@ function tool(
  * Scient's MCP server, so one table names them for every provider. Keys use
  * the shared resolver's canonical `t3_` prefix; agents call them `scient_*`.
  */
-export const SCIENT_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
+export const SCIENT_MCP_TOOLS = {
   // SCIENT-FORK:START — Scient Accounts: name account tools without exposing values.
   t3_accounts_list: tool(["List", "Listing", "Listed", "accounts"], "scient-accounts"),
   t3_account_sign_in: tool(
@@ -286,6 +287,13 @@ export const SCIENT_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["List", "Listing", "Listed", "transcriptions"],
     "scient-transcription",
   ),
+  t3_podcast_create: tool(["Create", "Creating", "Created", "a podcast"], "scient-podcasts"),
+  t3_podcast_list: tool(["List", "Listing", "Listed", "podcasts"], "scient-podcasts"),
+  t3_podcast_read: tool(["Read", "Reading", "Read", "a podcast"], "scient-podcasts"),
+  t3_podcast_edit: tool(["Edit", "Editing", "Edited", "a podcast script"], "scient-podcasts"),
+  t3_podcast_start: tool(["Start", "Starting", "Started", "podcast narration"], "scient-podcasts"),
+  t3_podcast_cancel: tool(["Stop", "Stopping", "Stopped", "podcast narration"], "scient-podcasts"),
+  t3_podcast_status: tool(["Check", "Checking", "Checked", "podcast narration"], "scient-podcasts"),
   t3_compute_variables: tool(["Read", "Reading", "Read", "session variables"], "scient-compute"),
   t3_compute_control: tool(["Control", "Controlling", "Controlled", "a session"], "scient-compute"),
   t3_compute_setup: tool(["Set up", "Setting up", "Set up", "Scientific Python"], "scient-compute"),
@@ -297,10 +305,11 @@ export const SCIENT_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Read", "Reading", "Read", "a saved handoff summary"],
     "thread-read",
   ),
+  t3_project_inbox: tool(["Set up", "Setting up", "Set up", "a project Inbox"], "project-update"),
   // T3's deferred-tool loader, which Scient's server also lists.
   tool_search: tool(["Load", "Loading", "Loaded", "more tools"], "capabilities"),
   tool_call: tool(["Run", "Running", "Ran", "an MCP tool"], "capabilities"),
-};
+} satisfies Record<string, T3McpToolDefinition>;
 
 /** A skill's reader-facing name from a skill tool's input: `latex-authoring` → `Latex Authoring`. */
 export function scientSkillDisplayName(input: Record<string, unknown> | null): string | null {

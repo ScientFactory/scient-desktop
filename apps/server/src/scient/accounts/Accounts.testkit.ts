@@ -480,6 +480,7 @@ export function fakeAccounts(
           };
       }),
     setControls: () => unsupported,
+    moveVaultToKeychain: unsupported,
     setAgentAccess: () => unsupported,
     setRenewAutomatically: () => unsupported,
     renewAutomatically: Effect.succeed(true),

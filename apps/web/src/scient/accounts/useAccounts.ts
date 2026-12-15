@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { AccountsError, AuthSettingsWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import type { AtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -11,7 +11,6 @@ import { useEnvironmentScope } from "~/state/session";
 import { toastManager } from "~/components/ui/toast";
 import { accountsState } from "./accountsState";
 import { type SavedAccount, withSavedAccounts } from "./accountsView";
-import { m } from "~/i18n/messages";
 
 const isAccountsError = Schema.is(AccountsError);
 const NOTHING_SAVED = Atom.make<ReadonlyArray<SavedAccount>>([]);
@@ -39,11 +38,16 @@ export function useAccountCommand<A, E, I>(
   environmentId: EnvironmentId,
 ) {
   const run = useAtomCommand(command, { reportFailure: false, reportDefect: false });
-  return async (input: I): Promise<{ ok: true; value: A } | { ok: false }> => {
+  const m = useMessages();
+  return async (
+    input: I,
+    options?: { quiet?: boolean },
+  ): Promise<{ ok: true; value: A } | { ok: false; conflict?: boolean }> => {
     const result = await run({ environmentId, input });
     if (result._tag === "Success") {
       const value = result.value;
       if (
+        !options?.quiet &&
         value &&
         typeof value === "object" &&
         "warnings" in value &&
@@ -56,11 +60,12 @@ export function useAccountCommand<A, E, I>(
     }
     // Account errors are written for the user; anything else stays generic.
     const error = Cause.squash(result.cause);
-    toastManager.add({
-      type: "error",
-      title: isAccountsError(error) ? error.message : m(msg("Account action failed")),
-    });
-    return { ok: false };
+    if (!options?.quiet)
+      toastManager.add({
+        type: "error",
+        title: isAccountsError(error) ? error.message : m(msg("Account action failed")),
+      });
+    return { ok: false, conflict: isAccountsError(error) && error.reason === "conflict" };
   };
 }
 

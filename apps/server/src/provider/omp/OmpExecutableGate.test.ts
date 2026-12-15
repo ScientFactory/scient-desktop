@@ -77,6 +77,62 @@ describe("OmpExecutableGate", () => {
     }),
   );
 
+  it.effect(
+    "tells a lease holder once an activation waits for its lease, then for the next one",
+    () =>
+      Effect.gen(function* () {
+        const gate = yield* makeOmpExecutableGate();
+        const lease = yield* hold(
+          gate.acquireProcess(IDENTITY, { target: ompTarget, kind: "one-shot" }),
+        );
+        const firstRequest = yield* gate.activationRequested(IDENTITY).pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+        expect(firstRequest.pollUnsafe()).toBeUndefined();
+
+        // The holder hears of the activation while it still drains, before the lease is gone.
+        const activating = yield* hold(
+          gate.acquireActivation(IDENTITY, { target: ompTarget }),
+        ).pipe(Effect.forkChild);
+        yield* Fiber.join(firstRequest);
+        yield* gate.activationRequested(IDENTITY);
+        yield* lease.release;
+        yield* (yield* Fiber.join(activating)).release;
+
+        // A finished activation does not answer for the next one.
+        const secondRequest = yield* gate.activationRequested(IDENTITY).pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+        expect(secondRequest.pollUnsafe()).toBeUndefined();
+        yield* Effect.scoped(gate.acquireActivation(IDENTITY, { target: ompTarget }));
+        yield* Fiber.join(secondRequest);
+      }),
+  );
+
+  it.effect("forgets a request once its last waiter leaves", () =>
+    Effect.gen(function* () {
+      type GateState = NonNullable<Parameters<typeof makeOmpExecutableGate>[0]>["state"] extends
+        | Ref.Ref<infer State>
+        | undefined
+        ? State
+        : never;
+      const state = yield* Ref.make<GateState>({ nextId: 1, identities: new Map() });
+      const gate = yield* makeOmpExecutableGate({ state });
+      const first = yield* gate.activationRequested(IDENTITY).pipe(Effect.forkChild);
+      const second = yield* gate.activationRequested(IDENTITY).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(first);
+      expect((yield* Ref.get(state)).identities.has(IDENTITY)).toBe(true);
+      yield* Fiber.interrupt(second);
+      expect((yield* Ref.get(state)).identities.has(IDENTITY)).toBe(false);
+
+      const later = yield* gate.activationRequested(IDENTITY).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      expect(later.pollUnsafe()).toBeUndefined();
+      yield* Effect.scoped(gate.acquireActivation(IDENTITY, { target: ompTarget }));
+      yield* Fiber.join(later);
+      expect((yield* Ref.get(state)).identities.has(IDENTITY)).toBe(false);
+    }),
+  );
+
   it.effect("reserves atomically under concurrency", () =>
     Effect.gen(function* () {
       const gate = yield* makeOmpExecutableGate();

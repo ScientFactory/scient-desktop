@@ -1,6 +1,5 @@
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 import type { ScientPdfEditSaveResult } from "@t3tools/contracts";
 import {
@@ -123,7 +122,10 @@ export class PdfEditSession {
         await operation();
       } catch (error) {
         this.update({
-          error: error instanceof Error ? error.message : m(msg("The PDF operation failed.")),
+          error:
+            error instanceof Error
+              ? error.message
+              : (await getMessages())(msg("The PDF operation failed.")),
         });
       } finally {
         this.update({ busy: false });

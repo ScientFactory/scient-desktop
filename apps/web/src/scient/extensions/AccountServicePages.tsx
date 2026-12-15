@@ -1,16 +1,28 @@
+import { useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { ExternalLinkIcon, PlusIcon } from "lucide-react";
+import { ChevronRightIcon, ExternalLinkIcon, PlusIcon } from "lucide-react";
 
 import { Button } from "../../components/ui/button";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../components/ui/collapsible";
+import type { MessageResolver } from "../../i18n/messages";
 import {
   ACCOUNT_SERVICES,
   type AccountService,
+  type AccountServiceAlternativeLink,
+  accountServiceAlternatives,
   accountServicesFrom,
   accountServiceTagline,
   isAccountRoute,
 } from "./accountServices";
-import { AboutCard, DetailLayout, DetailHeader, DetailSection } from "./ExtensionDetailPages";
+import {
+  AboutCard,
+  DetailLayout,
+  DetailHeader,
+  DetailSection,
+  RELATED_EXTENSION_LINK_CLASS,
+  RelatedExtension,
+} from "./ExtensionDetailPages";
 import { ExtensionRow } from "./ExtensionRow";
 import { ExtensionsPage, MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
 import { AddServicePlugin, ServiceAgents, useAccountService } from "./ServiceAgents";
@@ -64,8 +76,8 @@ function AgentAccountServiceItem({ service }: { readonly service: AccountService
 /** The services in `category` whose name or description matches `query`. */
 export function accountServicesFor(
   category: string | undefined,
-  query = "",
-  resolve: MessageResolver = m,
+  query: string,
+  resolve: MessageResolver,
 ): AccountService[] {
   const needle = query.trim().toLowerCase();
   return ACCOUNT_SERVICES.filter(
@@ -81,12 +93,13 @@ export function accountServicesFor(
 function AgentAccountServiceSetup({ service }: { readonly service: AccountService }) {
   const gt = useGT();
   const { routes, open } = useAccountService(service);
+  if (service.id === "telegram" && routes.length === 0) return null;
   const accountRoutes = routes.filter(isAccountRoute);
   const chatgptPage = accountRoutes.find((route) => route.family === "chatgpt")?.page;
   const claudePage = accountRoutes.find((route) => route.family === "claude")?.page;
   return (
     <DetailSection title={gt`Your agents`}>
-      <ServiceAgents service={service} />
+      <ServiceAgents service={service} showPluginLink />
       <div className="flex flex-wrap gap-2">
         {chatgptPage ? (
           <Button variant="ghost-muted" size="sm" onClick={() => open(chatgptPage)}>
@@ -100,6 +113,98 @@ function AgentAccountServiceSetup({ service }: { readonly service: AccountServic
             <T>Manage on claude.ai</T>
           </Button>
         ) : null}
+      </div>
+    </DetailSection>
+  );
+}
+
+/** An alternative's link, styled as a related extension's, with the service's own icon. */
+function AlternativeLink({
+  link,
+  iconName,
+}: {
+  readonly link: AccountServiceAlternativeLink;
+  readonly iconName: string;
+}) {
+  const messages = useMessages();
+  const content = <RelatedExtension name={messages(link.label)} iconName={iconName} />;
+  switch (link.kind) {
+    case "server":
+      return (
+        <Link
+          to="/settings/extensions/item/server/$"
+          params={{ _splat: link.name }}
+          className={RELATED_EXTENSION_LINK_CLASS}
+        >
+          {content}
+        </Link>
+      );
+    case "store":
+      return (
+        <Link
+          to="/settings/extensions/item/store/$instanceId/$entryId"
+          params={{ instanceId: link.instanceId, entryId: link.entryId }}
+          className={RELATED_EXTENSION_LINK_CLASS}
+        >
+          {content}
+        </Link>
+      );
+    case "provider-plugin":
+      return (
+        <Link
+          to="/settings/extensions/item/provider/$instanceId/plugin/$pluginId"
+          params={{ instanceId: link.instanceId, pluginId: link.pluginId }}
+          className={RELATED_EXTENSION_LINK_CLASS}
+        >
+          {content}
+        </Link>
+      );
+  }
+}
+
+/** Telegram works through a bot the person makes first, whichever option they choose. */
+function TelegramBotSetup() {
+  return (
+    <Collapsible>
+      <CollapsibleTrigger className="group flex w-fit items-center gap-1.5 text-start text-sm text-muted-foreground transition-colors hover:text-foreground">
+        <T>Set up a bot</T>
+        <ChevronRightIcon
+          aria-hidden
+          className="size-4 transition-transform group-data-[panel-open]:rotate-90 rtl:-scale-x-100 rtl:group-data-[panel-open]:scale-x-100"
+        />
+      </CollapsibleTrigger>
+      <CollapsiblePanel>
+        <p className="pt-1.5 text-sm text-muted-foreground">
+          <T>
+            In Telegram, open @BotFather and send /newbot. Enter the token in the setup form for the
+            option you choose.
+          </T>
+        </p>
+      </CollapsiblePanel>
+    </Collapsible>
+  );
+}
+
+/** Other extensions for the same service, each its own page; absent when none applies here. */
+function MoreOptions({ service }: { readonly service: AccountService }) {
+  const gt = useGT();
+  const { providerInventory, providers } = useExtensionsEnvironment();
+  const links = accountServiceAlternatives(
+    service,
+    providerInventory.providers.length > 0 ? providerInventory.providers : providers,
+  );
+  if (links.length === 0) return null;
+  return (
+    <DetailSection title={gt`More options`}>
+      <div className="grid gap-1">
+        {links.map((link) => (
+          <AlternativeLink
+            key={link.kind === "server" ? link.name : `${link.kind}:${link.instanceId}`}
+            link={link}
+            iconName={service.name}
+          />
+        ))}
+        {service.id === "telegram" ? <TelegramBotSetup /> : null}
       </div>
     </DetailSection>
   );
@@ -121,6 +226,7 @@ function AccountServiceDetail({ service }: { readonly service: AccountService })
       description={messages(service.description)}
     >
       <AgentAccountServiceSetup service={service} />
+      <MoreOptions service={service} />
       {service.websiteUrl ? (
         <AboutCard rows={[[gt`Website`, service.websiteUrl.replace(/^https:\/\//, "")]]} />
       ) : null}
@@ -129,7 +235,13 @@ function AccountServiceDetail({ service }: { readonly service: AccountService })
 }
 
 /** Gmail and the like by their own id, any other ChatGPT app once the agents report it. */
-function AccountServiceDetailContent({ serviceId }: { readonly serviceId: string }) {
+function AccountServiceDetailContent({
+  serviceId,
+  retry,
+}: {
+  readonly serviceId: string;
+  readonly retry: () => void;
+}) {
   const gt = useGT();
   const { providerInventory, providers } = useExtensionsEnvironment();
   const service = accountServicesFrom(
@@ -141,22 +253,33 @@ function AccountServiceDetailContent({ serviceId }: { readonly serviceId: string
     ) : (
       <AccountServiceDetail service={service} />
     );
+  if (providerInventory.readDenied) return <MutedLine>{providerInventory.errors[0]}</MutedLine>;
+  if (providerInventory.phase === "partial" || providerInventory.phase === "error")
+    return (
+      <div className="flex items-center gap-2">
+        <MutedLine>
+          <T>Unavailable</T>
+        </MutedLine>
+        <Button size="xs" variant="ghost-muted" onClick={retry}>
+          <T>Check again</T>
+        </Button>
+      </div>
+    );
   return (
     <MutedLine>
-      {["ready", "partial", "error"].includes(providerInventory.phase)
-        ? gt`Not found.`
-        : gt`Reading your agents…`}
+      {providerInventory.phase === "ready" ? gt`Not found.` : gt`Reading your agents…`}
     </MutedLine>
   );
 }
 
 export function AccountServiceDetailPage({ serviceId }: { readonly serviceId: string }) {
+  const [attempt, setAttempt] = useState(0);
   const hasScientSetup = ACCOUNT_SERVICES.some(
     (service) => service.id === serviceId && service.scientSetup !== undefined,
   );
   return (
-    <ExtensionsPage loadProviderInventory={!hasScientSetup}>
-      <AccountServiceDetailContent serviceId={serviceId} />
+    <ExtensionsPage key={attempt} loadProviderInventory={!hasScientSetup}>
+      <AccountServiceDetailContent serviceId={serviceId} retry={() => setAttempt((n) => n + 1)} />
     </ExtensionsPage>
   );
 }

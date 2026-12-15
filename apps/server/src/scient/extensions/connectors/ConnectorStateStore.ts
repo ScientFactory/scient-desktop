@@ -8,6 +8,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import {
+  ConnectorAccountLabel,
   ConnectorId,
   ConnectorServerName,
   ConnectorSource,
@@ -103,6 +104,8 @@ export const ConnectorRecord = Schema.Struct({
   connectorId: ConnectorId,
   serverName: ConnectorServerName,
   displayName: TrimmedNonEmptyString,
+  /** An intentional extra connection to its `url` (see `ConnectorAddInput.accountLabel`). */
+  accountLabel: Schema.optional(ConnectorAccountLabel),
   description: Schema.optional(TrimmedNonEmptyString),
   url: TrimmedNonEmptyString,
   source: ConnectorSource,
@@ -141,15 +144,38 @@ export const RemovedConnectorRecord = Schema.Struct({
 });
 export type RemovedConnectorRecord = typeof RemovedConnectorRecord.Type;
 
+/**
+ * A project's chosen connection for a service: other connections to the same address never reach
+ * the project. Kept while the chosen one is off, signed out or removed, so nothing falls back.
+ */
+export const ConnectorProjectChoice = Schema.Struct({
+  projectId: ProjectId,
+  connectorId: ConnectorId,
+  /** Also cover new paths after a move, even after the removed connector expires. */
+  url: TrimmedNonEmptyString,
+  movedTo: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+});
+export type ConnectorProjectChoice = typeof ConnectorProjectChoice.Type;
+
 const STATE_FORMAT_VERSION = 2;
+/** Agents chosen per connector; older builds that would deliver to every agent refuse the file. */
+const AGENTS_FORMAT_VERSION = 3;
+/** Account labels or project choices; older builds that would deliver every account refuse it. */
+const ACCOUNTS_FORMAT_VERSION = 4;
 
 const PersistedFile = Schema.Struct({
-  formatVersion: Schema.Literals([STATE_FORMAT_VERSION, 3]),
+  formatVersion: Schema.Literals([
+    STATE_FORMAT_VERSION,
+    AGENTS_FORMAT_VERSION,
+    ACCOUNTS_FORMAT_VERSION,
+  ]),
   connectors: Schema.Array(Schema.Unknown),
   /** The user removed GitHub, so Source Control's account is not connected again on its own. */
   githubFromSourceControlDeclined: Schema.optionalKey(Schema.Boolean),
   /** Older builds ignore it, so the removed connectors' credentials stay until this build sweeps. */
   removed: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  /** Read strictly: a choice that can't be read could let a project reach the wrong account. */
+  projectChoices: Schema.optionalKey(Schema.Array(ConnectorProjectChoice)),
 });
 /** Format 1: `projectPolicy` on each connector plus per-project selection records. */
 const PersistedFileV1 = Schema.Struct({
@@ -211,6 +237,8 @@ export interface ConnectorStateData {
   readonly githubFromSourceControlDeclined: boolean;
   /** Removed connectors within their Undo window; a transform that omits it keeps the current list. */
   readonly removed?: ReadonlyArray<RemovedConnectorRecord>;
+  /** Projects' chosen connections; a transform that omits it keeps the current list. */
+  readonly projectChoices?: ReadonlyArray<ConnectorProjectChoice>;
 }
 
 export interface ConnectorStateSnapshot extends ConnectorStateData {
@@ -221,6 +249,7 @@ export interface ConnectorStateSnapshot extends ConnectorStateData {
 
 interface LoadedState extends ConnectorStateSnapshot {
   readonly removed: ReadonlyArray<RemovedConnectorRecord>;
+  readonly projectChoices: ReadonlyArray<ConnectorProjectChoice>;
   readonly unreadableConnectors: ReadonlyArray<unknown>;
   /** Removed entries this build cannot read, kept verbatim. */
   readonly unreadableRemoved: ReadonlyArray<unknown>;
@@ -247,6 +276,7 @@ const unloadable = (message: string): LoadedState => ({
   connectors: [],
   githubFromSourceControlDeclined: false,
   removed: [],
+  projectChoices: [],
   unreadableConnectors: [],
   unreadableRemoved: [],
   migrated: false,
@@ -264,6 +294,7 @@ const loadState = async (statePath: string): Promise<LoadedState> => {
         connectors: [],
         githubFromSourceControlDeclined: false,
         removed: [],
+        projectChoices: [],
         unreadableConnectors: [],
         unreadableRemoved: [],
         migrated: false,
@@ -321,6 +352,7 @@ const loadState = async (statePath: string): Promise<LoadedState> => {
     githubFromSourceControlDeclined:
       decoded.value.formatVersion !== 1 && decoded.value.githubFromSourceControlDeclined === true,
     removed,
+    projectChoices: decoded.value.formatVersion === 1 ? [] : (decoded.value.projectChoices ?? []),
     unreadableConnectors,
     unreadableRemoved,
     migrated,
@@ -343,26 +375,39 @@ const preservedConnectorId = (entry: unknown): unknown =>
     ? entry.connectorId
     : undefined;
 
+const hasField = (record: unknown, field: string) =>
+  typeof record === "object" && record !== null && Reflect.get(record, field) !== undefined;
+
+/** The oldest format that keeps what `state` holds; older builds refuse anything newer. */
+const formatVersionOf = (state: LoadedState) => {
+  const records = [
+    ...state.connectors,
+    ...state.unreadableConnectors,
+    ...state.removed.map((entry) => entry.record),
+    ...state.unreadableRemoved,
+  ];
+  if (state.projectChoices.length > 0 || records.some((record) => hasField(record, "accountLabel")))
+    return ACCOUNTS_FORMAT_VERSION;
+  return [...state.connectors, ...state.unreadableConnectors].some((record) =>
+    hasField(record, "agents"),
+  )
+    ? AGENTS_FORMAT_VERSION
+    : STATE_FORMAT_VERSION;
+};
+
 /** Durably replaces the file: data and directory entry are synced before success. */
 
 /** The complete file text for `state`, preserved entries included. */
 const encodeState = (state: LoadedState): string =>
   `${JSON.stringify(
     {
-      formatVersion: [...state.connectors, ...state.unreadableConnectors].some(
-        (record) =>
-          typeof record === "object" &&
-          record !== null &&
-          "agents" in record &&
-          record.agents !== undefined,
-      )
-        ? 3
-        : STATE_FORMAT_VERSION,
+      formatVersion: formatVersionOf(state),
       connectors: [
         ...state.connectors.map((record) => encodeRecord(record)),
         ...state.unreadableConnectors,
       ],
       ...(state.githubFromSourceControlDeclined ? { githubFromSourceControlDeclined: true } : {}),
+      ...(state.projectChoices.length === 0 ? {} : { projectChoices: state.projectChoices }),
       ...(state.removed.length + state.unreadableRemoved.length === 0
         ? {}
         : {
@@ -494,6 +539,7 @@ export const makeConnectorStateStore = Effect.fn("ConnectorStateStore.make")(fun
             connectors: next.connectors,
             githubFromSourceControlDeclined: next.githubFromSourceControlDeclined,
             removed: next.removed ?? current.removed,
+            projectChoices: next.projectChoices ?? current.projectChoices,
             unreadableConnectors: current.unreadableConnectors.filter(
               (entry) => !removed.has(String(preservedConnectorId(entry))),
             ),

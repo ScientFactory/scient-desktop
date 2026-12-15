@@ -16,10 +16,8 @@ import type { Paper } from "./paperLookup.ts";
 const MOST_UNIVERSITIES = 2;
 
 /**
- * Whether a paper may go on to a route through another login page than those it tried: the one
- * fallback of the login the paper's first route signs in with, shared with password and code
- * fallbacks (`AccountsService.takeFallback`, once a day). A first route with no university
- * charges nothing.
+ * A second sign-in challenge shares the first login's daily retry with password and
+ * code fallbacks. A route that can simply read the article never calls this.
  */
 export const takeFallback = Effect.fn("Papers.takeFallback")(function* (original: RouteStep) {
   if (!original.account) return true;

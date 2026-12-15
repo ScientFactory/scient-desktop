@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { getLocale, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { clickableAccountRow } from "./clickableAccountRow";
 import { useEnvironment, usePrimaryEnvironmentId } from "~/state/environments";
 import * as DateTime from "effect/DateTime";
@@ -11,6 +11,7 @@ import {
   BrowserProfileId,
   GOOGLE_SITE,
   isBuiltInBrowserProfileId,
+  verificationCheckboxEnabled,
   type AccountsSnapshot,
   type AccountSummary,
   type EnvironmentId,
@@ -74,7 +75,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { randomUUID } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { toastManager } from "~/components/ui/toast";
-import { getActiveLocale, m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { accountsState } from "./accountsState";
@@ -85,6 +86,7 @@ import { useProfileOperations } from "./profileOperations";
 import { recordImportedSessions } from "./importedSessions";
 import { protectedNotice } from "./importSummary";
 import { copySignInIntoMain } from "./mainFill";
+import { ChromeProfiles } from "./ChromeProfiles";
 import { useChromeSignIn } from "./ChromeSignIn";
 import {
   BrowserConnectStep,
@@ -120,7 +122,7 @@ const RUNNING_BROWSER_COPY = msg("open, quit to import");
 
 /** "Chrome and Edge" in the UI language, for toasts outside React. */
 const andList = (items: Iterable<string>) =>
-  new Intl.ListFormat(getActiveLocale(), { type: "conjunction" }).format([...items]);
+  new Intl.ListFormat(getLocale(), { type: "conjunction" }).format([...items]);
 
 const decodeProfileUpdate = Schema.decodeOption(BrowserProfileRecordUpdateInput);
 
@@ -167,8 +169,8 @@ export function useImportingPasswords() {
   );
 }
 
-function profileError() {
-  toastManager.add({ type: "error", title: m(msg("Browser profile action failed")) });
+function profileError(messages: MessageResolver) {
+  toastManager.add({ type: "error", title: messages(msg("Browser profile action failed")) });
 }
 
 type RenderSignIn = (account: AccountSummary, menu: ReactNode) => ReactNode;
@@ -263,6 +265,7 @@ function SignedInSitesDialog({
   onClose: () => void;
 }) {
   const { sites, remote, reload } = useProfileSites(profile.id, environmentId);
+  const messages = useMessages();
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const gt = useGT();
@@ -272,7 +275,7 @@ function SignedInSitesDialog({
   const signOut = async (site: string) => {
     setBusy(site);
     const done = await siteSignOut.signOut(profile.id, site, false, profile.name);
-    if (!done) profileError();
+    if (!done) profileError(messages);
     // Every count and list of this profile reads again, this one too.
     else window.dispatchEvent(new Event("scient-accounts-session-changed"));
     if (!done) await reload();
@@ -391,6 +394,7 @@ export function BrowserImportDialog({
   snapshot: AccountsSnapshot;
   onClose: () => void;
 }) {
+  const messages = useMessages();
   const [sources, setSources] = useState<ReturnType<typeof mergeSourceProfiles>>([]);
   const [passwords, setPasswords] = useState(true);
   // Only the local desktop can read another browser's saved passwords.
@@ -405,7 +409,10 @@ export function BrowserImportDialog({
   // Closing never stops an import: it finishes in the background and reports in a toast.
   const close = () => {
     if (busy)
-      toastManager.add({ type: "info", title: m(msg("The import continues in the background")) });
+      toastManager.add({
+        type: "info",
+        title: messages(msg("The import continues in the background")),
+      });
     onClose();
   };
   const updateRecord = useAccountCommand(accountsState.updateProfile, environmentId);
@@ -424,7 +431,6 @@ export function BrowserImportDialog({
   const passwordsImporting = useImportingPasswords();
   const chromeSignIn = useChromeSignIn(environmentId);
   const gt = useGT();
-  const messages = useMessages();
   // The browser a sign-in window would open in, by its own name; null when there is none.
   const [windowBrowser, setWindowBrowser] = useState<string | null>(null);
   const windowAction =
@@ -495,7 +501,10 @@ export function BrowserImportDialog({
   const runImport = async (loaded = sources, ready = connectReady) => {
     if (!canWrite || !previewBridge) return;
     if (importRunning) {
-      toastManager.add({ type: "info", title: m(msg("A browser import is already running")) });
+      toastManager.add({
+        type: "info",
+        title: messages(msg("A browser import is already running")),
+      });
       return;
     }
     const running = loaded.find(
@@ -566,7 +575,7 @@ export function BrowserImportDialog({
             if (outcome.kind === "blocked") {
               toastManager.add({
                 type: "error",
-                title: browserImportFailureMessage(outcome.reason, m),
+                title: browserImportFailureMessage(outcome.reason, messages),
               });
               if (isConnectable(source) && outcome.reason.startsWith("connection"))
                 refused.add(source.id);
@@ -581,10 +590,10 @@ export function BrowserImportDialog({
             // Before the passwords: an interrupted import still leaves a complete profile.
             const record = sourceRecord(profileId, source.id, profile);
             if (Option.isSome(record)) await updateRecord(record.value);
-            else profileError();
-            const label = importedLabel(outcome.imported, outcome.importedSites);
+            else profileError(messages);
+            const label = importedLabel(outcome.imported, outcome.importedSites, messages);
             setBrought((current) => new Map(current).set(key, label));
-            const notice = protectedNotice(outcome.protectedSkipped);
+            const notice = protectedNotice(outcome.protectedSkipped, messages);
             if (notice)
               toastManager.add({
                 type: "info",
@@ -619,31 +628,34 @@ export function BrowserImportDialog({
       for (const { profileId, from, filled } of sessionsFrom)
         await recordImportedSessions(environmentId, profileId, from, { fillMain: filled });
       if (passwordTotals.failed)
-        toastManager.add({ type: "error", title: m(msg("Could not import saved passwords")) });
+        toastManager.add({
+          type: "error",
+          title: messages(msg("Could not import saved passwords")),
+        });
       else if (passwordTotals.imported || passwordTotals.skipped)
         toastManager.add({
           type: "success",
           title: passwordTotals.skipped
-            ? m(
+            ? messages(
                 msg`Imported ${{ imported: passwordTotals.imported }} passwords, ${{ skipped: passwordTotals.skipped }} skipped`,
               )
-            : m(msg`Imported ${{ imported: passwordTotals.imported }} passwords`),
+            : messages(msg`Imported ${{ imported: passwordTotals.imported }} passwords`),
         });
       for (const source of connected.values())
         toastManager.add({
           type: "info",
-          title: m(msg`Remote debugging is still on in ${{ browser: source.name }}`),
-          description: m(
+          title: messages(msg`Remote debugging is still on in ${{ browser: source.name }}`),
+          description: messages(
             msg`To turn it off, open ${{ url: source.connection.settingsUrl }} in ${{ browser: source.name }}.`,
           ),
           actionProps: {
-            children: m(msg("Copy address")),
+            children: messages(msg("Copy address")),
             onClick: () => void writeTextToClipboard(source.connection.settingsUrl),
           },
         });
       setSelected((current) => new Set([...current].filter((key) => !done.has(key))));
     } catch {
-      profileError();
+      profileError(messages);
     }
     setAsking(null);
     setImportingPasswords(false);
@@ -964,7 +976,7 @@ function googleRecovery(
     readonly copyFrom?: { readonly name: string; readonly run: () => void } | undefined;
     readonly chromeWindow?: (() => void) | undefined;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ) {
   const copyAgain = source
     ? {
@@ -1121,7 +1133,7 @@ export function BrowserProfiles({
     try {
       await persistClientSettingsUpdate(update);
     } catch {
-      profileError();
+      profileError(messages);
     }
   };
   const clear = async (profileId: string) => {
@@ -1165,10 +1177,10 @@ export function BrowserProfiles({
           if (outcome === "copied" || outcome === "same") {
             toastManager.add({
               type: "success",
-              title: m(msg`Copied ${{ from: from.name }}'s Google sign-in into Main`),
+              title: messages(msg`Copied ${{ from: from.name }}'s Google sign-in into Main`),
             });
             window.dispatchEvent(new Event("scient-accounts-session-changed"));
-          } else profileError();
+          } else profileError(messages);
         }),
     };
   };
@@ -1178,7 +1190,7 @@ export function BrowserProfiles({
     try {
       await operation();
     } catch {
-      profileError();
+      profileError(messages);
     }
     setBusy(false);
   };
@@ -1209,7 +1221,10 @@ export function BrowserProfiles({
   const refresh = async (targets: ReadonlyArray<{ id: string; record: BrowserProfileRecord }>) => {
     if (!previewBridge) return;
     if (importRunning) {
-      toastManager.add({ type: "info", title: m(msg("A browser import is already running")) });
+      toastManager.add({
+        type: "info",
+        title: messages(msg("A browser import is already running")),
+      });
       return;
     }
     const sources = await loadSourceProfiles();
@@ -1225,8 +1240,8 @@ export function BrowserProfiles({
     const notConnected = new Map<string, { source: ConnectableSource; reason: string }>();
     const told = new Set<string>();
     const turnOnToRefresh = (source: ConnectableSource) =>
-      m(
-        msg`Turn on “${{ setting: m(REMOTE_DEBUGGING_SETTING) }}” at ${{ url: source.connection.settingsUrl }}, then Refresh.`,
+      messages(
+        msg`Turn on “${{ setting: messages(REMOTE_DEBUGGING_SETTING) }}” at ${{ url: source.connection.settingsUrl }}, then Refresh.`,
       );
     for (const { id, record } of targets) {
       let refreshed = false;
@@ -1263,8 +1278,8 @@ export function BrowserProfiles({
           told.add(source.id);
           toastManager.add({
             type: "info",
-            title: m(
-              msg`${{ browser: source.name }} asks “${{ question: m(REMOTE_DEBUGGING_QUESTION) }}”: click Allow in ${{ browser: source.name }}`,
+            title: messages(
+              msg`${{ browser: source.name }} asks “${{ question: messages(REMOTE_DEBUGGING_QUESTION) }}”: click Allow in ${{ browser: source.name }}`,
             ),
           });
         }
@@ -1295,7 +1310,7 @@ export function BrowserProfiles({
             reason:
               result.reason === "connectionOff"
                 ? turnOnToRefresh(source)
-                : browserImportFailureMessage(result.reason, m),
+                : browserImportFailureMessage(result.reason, messages),
           });
         else if (result.kind === "blocked") failed = true;
         else refreshed = true;
@@ -1327,24 +1342,24 @@ export function BrowserProfiles({
     await followSourceNames(renames);
     // Google and every row look again at what the refresh brought.
     window.dispatchEvent(new Event("scient-accounts-session-changed"));
-    if (failed) profileError();
+    if (failed) profileError(messages);
     else if (notConnected.size)
       for (const { source, reason } of notConnected.values())
         toastManager.add({
           type: "error",
-          title: m(msg`Couldn't refresh sign-ins from ${{ browser: source.name }}`),
+          title: messages(msg`Couldn't refresh sign-ins from ${{ browser: source.name }}`),
           description: reason,
         });
     else if (protectedOnly.size)
       toastManager.add({
         type: "error",
-        title: m(msg`Couldn't refresh sign-ins from ${{ browser: andList(protectedOnly) }}`),
-        description: browserImportFailureMessage("appBoundEncryption", m),
+        title: messages(msg`Couldn't refresh sign-ins from ${{ browser: andList(protectedOnly) }}`),
+        description: browserImportFailureMessage("appBoundEncryption", messages),
       });
     else if (stillOut.length)
       toastManager.add({
         type: "info",
-        title: m(
+        title: messages(
           msg`Sign in to Google in ${{ browser: andList(new Set(stillOut.map(({ browser }) => browser))) }}, then Refresh`,
         ),
         description: stillOut.map(({ name }) => name).join(", "),
@@ -1352,14 +1367,14 @@ export function BrowserProfiles({
     else if (running.size)
       toastManager.add({
         type: "info",
-        title: m(msg`Quit ${{ browser: andList(running) }} to refresh sign-ins too`),
-        description: m(msg("Passwords, pictures and names are up to date.")),
+        title: messages(msg`Quit ${{ browser: andList(running) }} to refresh sign-ins too`),
+        description: messages(msg("Passwords, pictures and names are up to date.")),
       });
     else {
-      const notice = protectedNotice(protectedSkipped);
+      const notice = protectedNotice(protectedSkipped, messages);
       toastManager.add({
         type: notice ? "info" : "success",
-        title: m(msg("Browser profiles refreshed")),
+        title: messages(msg("Browser profiles refreshed")),
         ...(notice ? { description: notice } : {}),
       });
     }
@@ -1591,6 +1606,20 @@ export function BrowserProfiles({
                 >
                   <T>Share with scripts</T>
                 </MenuCheckboxItem>
+                {snapshot.supportsVerificationCheckbox && !profile.record.received ? (
+                  <MenuCheckboxItem
+                    variant="switch"
+                    checked={verificationCheckboxEnabled(profile.record)}
+                    onCheckedChange={(verificationCheckbox) =>
+                      void setControls({
+                        target: { type: "profile", profileId: profile.id },
+                        verificationCheckbox,
+                      })
+                    }
+                  >
+                    <T>Let agents click verification checkboxes</T>
+                  </MenuCheckboxItem>
+                ) : null}
                 {window.desktopBridge?.accounts ? (
                   <MenuItem onClick={() => setViewingSites(profile.id)}>
                     <T>Signed-in sites</T>
@@ -1660,7 +1689,7 @@ export function BrowserProfiles({
                           if (forgot)
                             toastManager.add({
                               type: "success",
-                              title: m(msg("Forgot the sign-in window")),
+                              title: messages(msg("Forgot the sign-in window")),
                             });
                         })
                         .catch(() => undefined)
@@ -1695,7 +1724,7 @@ export function BrowserProfiles({
                       await clear(profile.id);
                       toastManager.add({
                         type: "success",
-                        title: m(msg("Cookies and cache cleared")),
+                        title: messages(msg("Cookies and cache cleared")),
                       });
                     })
                   }
@@ -1754,7 +1783,7 @@ export function BrowserProfiles({
                         forgetBrowsing(profile.id);
                         toastManager.add({
                           type: "success",
-                          title: m(msg`Removed ${{ name: profile.name }}`),
+                          title: messages(msg`Removed ${{ name: profile.name }}`),
                         });
                       })
                     }
@@ -1767,6 +1796,11 @@ export function BrowserProfiles({
           }
         />
       ))}
+      <ChromeProfiles
+        environmentId={environmentId}
+        disabled={disabled}
+        records={snapshot.profiles}
+      />
       {viewingSites && profiles.some((profile) => profile.id === viewingSites) ? (
         <SignedInSitesDialog
           profile={profiles.find((profile) => profile.id === viewingSites)!}

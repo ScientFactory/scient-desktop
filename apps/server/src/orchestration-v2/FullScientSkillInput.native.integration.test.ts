@@ -1,3 +1,4 @@
+import * as ServerSettings from "../serverSettings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DocumentText from "../provider/DocumentText.ts";
 // Native and issued-token evidence uses digests, never bearer values.
@@ -28,7 +29,6 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -64,18 +64,20 @@ import * as ScientSkillRegistry from "../scient/skills/ScientSkillRegistry.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
-import { makeCodexAdapterV2 } from "./Adapters/CodexAdapterV2.ts";
+import { makeCodexAdapter } from "./Adapters/CodexAdapter.ts";
+import * as CodexSampleUsage from "../usage/CodexSampleUsage.ts";
 import {
   IdAllocatorV2,
   layer as idAllocatorLayer,
 } from "@t3tools/provider-core/server/IdAllocator";
+import { awaitThreadProjection } from "../../testkit/awaitThreadProjection.testkit.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { ProjectStoreV2 } from "./ProjectStore.ts";
 import { layerFromAdapters as makeLayer } from "./ProviderAdapterRegistry.ts";
 import {
   layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry,
   makeReplayServerConfig,
-} from "./testkit/ProviderReplayHarness.ts";
+} from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
 const jsonSchema = Schema.fromJsonString(Schema.Unknown);
@@ -289,7 +291,7 @@ const runConjunction = () =>
       const settings = yield* decodeSettings({
         binaryPath: process.execPath,
       });
-      const adapter = yield* makeCodexAdapterV2({
+      const adapter = yield* makeCodexAdapter({
         instanceId,
         settings,
         environment: {},
@@ -297,6 +299,10 @@ const runConjunction = () =>
         path,
         idAllocator: allocator,
         serverConfig: config,
+        sampleUsage: yield* CodexSampleUsage.CodexSampleUsage.pipe(
+          Effect.provide(CodexSampleUsage.layer),
+          Effect.provideService(ServerConfig.ServerConfig, config),
+        ),
         digest: yield* Digest.Digest,
         clientFactory: {
           open: () =>
@@ -309,7 +315,10 @@ const runConjunction = () =>
               }),
             ),
         },
-      }).pipe(Effect.provideService(McpProviderSessions.McpProviderSessions, mcpSessions));
+      }).pipe(
+        Effect.provide(ServerSettings.layerTest().pipe(Layer.orDie)),
+        Effect.provideService(McpProviderSessions.McpProviderSessions, mcpSessions),
+      );
       const citationData = {
         version: 1 as const,
         environmentId: EnvironmentId.make("source-env"),
@@ -470,27 +479,8 @@ const runConjunction = () =>
           createdBy: "user",
           creationSource: "web",
         });
-        const waitFor = Effect.fnUntraced(function* (
-          predicate: (projection: OrchestrationV2ThreadProjection) => boolean,
-        ) {
-          const cursor = yield* orchestrator.getThreadEventSequence(threadId);
-          const pull = yield* Stream.toPull(
-            orchestrator.streamStoredEventsFrom({
-              threadId,
-              afterSequence: cursor,
-            }),
-          );
-          const found = yield* Stream.concat(
-            Stream.fromEffect(orchestrator.getThreadProjection(threadId)),
-            Stream.fromPull(Effect.succeed(pull)).pipe(
-              Stream.mapEffect(() => orchestrator.getThreadProjection(threadId)),
-            ),
-          ).pipe(Stream.filter(predicate), Stream.runHead, Effect.timeout("15 seconds"));
-          assert.isTrue(Option.isSome(found));
-          if (Option.isNone(found))
-            return yield* Effect.die("Canonical native state did not converge");
-          return found.value;
-        });
+        const waitFor = (predicate: (projection: OrchestrationV2ThreadProjection) => boolean) =>
+          awaitThreadProjection(threadId, predicate).pipe(Effect.timeout("15 seconds"));
         const finish = Effect.fnUntraced(function* (turnId: string, ordinal: number) {
           yield* Queue.offer(
             peerInput,

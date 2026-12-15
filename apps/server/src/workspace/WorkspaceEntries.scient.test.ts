@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFSP from "node:fs/promises";
+import { initializeScientProject } from "@scientfactory/project-init";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -73,6 +74,38 @@ const git = (cwd: string, args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) 
 
 it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries (Scient)", (it) => {
   describe("listDirectory", () => {
+    it.effect(
+      "tracks an Inbox by project identity across renames and counts top-level materials only",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTempDir();
+          const path = yield* Path.Path;
+          const service = yield* WorkspaceEntries.WorkspaceEntries;
+          const list = (relativeDirectory = "") =>
+            service.listDirectory({ cwd, relativeDirectory, view: "ordinary" });
+          yield* Effect.promise(() => initializeScientProject({ root: cwd, title: "Demo" }));
+          expect((yield* list()).entries.find((e) => e.name === "Inbox - Demo")?.inboxCount).toBe(
+            0,
+          );
+          yield* Effect.promise(() =>
+            NodeFSP.rename(path.join(cwd, "Inbox - Demo"), path.join(cwd, "Intake")),
+          );
+          yield* writeTextFile(cwd, "Inbox - Demo/.scient-inbox", "some other project");
+          yield* writeTextFile(cwd, "Intake/AGENTS.md", "My rules");
+          yield* writeTextFile(cwd, "Intake/.DS_Store");
+          yield* writeTextFile(cwd, "Intake/Slides/part1");
+          yield* writeTextFile(cwd, "Intake/Slides/part2");
+          yield* writeTextFile(cwd, "Intake/Notes.pdf");
+          expect((yield* list()).entries.filter((e) => e.inboxCount !== undefined)).toMatchObject([
+            { name: "Intake", inboxCount: 2 },
+          ]);
+          expect((yield* list("Intake")).entries.map((e) => e.name)).toEqual([
+            "Slides",
+            "AGENTS.md",
+            "Notes.pdf",
+          ]);
+        }),
+    );
     // Windows cannot hold a folder name that ends in a space.
     it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       "lists the folder a path names when a sibling differs only by a trailing space",

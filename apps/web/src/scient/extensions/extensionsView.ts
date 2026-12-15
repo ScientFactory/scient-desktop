@@ -16,27 +16,16 @@ import {
   type ExtensionDeliverySkipReason,
   type ProviderInstanceId,
   type ProviderStoreEntry,
-  type ScientPluginSummary,
   type ServerProvider,
   type ServerProviderMcpServer,
   type ServerProviderMcpServerStatus,
   type ServerProviderPlugin,
 } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-react";
-import {
-  BookOpenIcon,
-  CpuIcon,
-  LeafIcon,
-  FileTextIcon,
-  type LucideIcon,
-  MonitorSmartphoneIcon,
-  PlugIcon,
-} from "lucide-react";
 
 import { AVAILABLE_PROVIDER_OPTIONS } from "../../components/chat/providerIconUtils";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { normalizeSearchText } from "../../lib/utils";
-import { PullRequestGlyph } from "../../components/pullRequest/pullRequestIcons";
 import { settingsServerReachesDriver } from "@t3tools/shared/settingsServerDelivery";
 import { parseUrl } from "@t3tools/shared/url";
 
@@ -85,7 +74,7 @@ export const TEST_OUTCOME_LABELS: Readonly<Record<ConnectorTestResult["outcome"]
 /** A turned-off connector says so first; otherwise its health. */
 export function connectorStatusText(
   connector: Pick<ConnectorSummary, "status" | "enabled" | "lastError" | "local">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ) {
   if (!connector.enabled) return resolve(msg({ context: "connector status, turned off" })`Off`);
   if (connector.local?.problem !== undefined) return resolve(msg("Can't read its folder"));
@@ -119,7 +108,7 @@ export function connectorActions(connector: Pick<ConnectorSummary, "status">) {
 
 export function connectorAuthLabel(
   auth: ConnectorSummary["auth"],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   switch (auth.type) {
     case "none":
@@ -156,7 +145,7 @@ export function connectorSourceLabel(
   source: ConnectorSummary["source"],
   curated: boolean,
   pluginName: string | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   switch (source.type) {
     case "registry":
@@ -177,7 +166,7 @@ export function connectorSourceLabel(
   }
 }
 
-export function entrySourceLabel(entry: DiscoverEntry, resolve: MessageResolver = m): string {
+export function entrySourceLabel(entry: DiscoverEntry, resolve: MessageResolver): string {
   return isCatalogOnlyEntry(entry) || entry.categories.length > 0
     ? resolve(msg("Scient catalog"))
     : // oxlint-disable-next-line t3code/no-untranslated-copy -- MCP Registry is the registry's name
@@ -187,23 +176,6 @@ export function entrySourceLabel(entry: DiscoverEntry, resolve: MessageResolver 
 /** `example.com` from `https://www.example.com/path`; null for anything unparsable. */
 export function urlHost(url: string): string | null {
   return parseUrl(url)?.hostname.replace(/^www\./u, "") ?? null;
-}
-
-const BUILT_IN_PLUGIN_GLYPHS: Readonly<Record<string, LucideIcon>> = {
-  "scient.sources": BookOpenIcon,
-  "scient.documents": FileTextIcon,
-  "scient.compute": CpuIcon,
-  "scient.overleaf": LeafIcon,
-  "scient.browser-devices": MonitorSmartphoneIcon,
-  "scient.pull-requests": PullRequestGlyph.pullRequest,
-};
-
-/** Built-in features are drawn with a symbol; bundles keep their letter tile. */
-export function pluginGlyph(
-  plugin: Pick<ScientPluginSummary, "pluginId" | "origin">,
-): LucideIcon | undefined {
-  if (plugin.origin !== "built-in") return undefined;
-  return BUILT_IN_PLUGIN_GLYPHS[plugin.pluginId] ?? PlugIcon;
 }
 
 export function isExtensionCategory(value: string): value is ExtensionCategory {
@@ -394,7 +366,7 @@ export function workspaceLabel(cwd: string): string {
  * An http or https address. Which hosts may use plain http is the environment server's call: it
  * resolves names where they run and allows local and private addresses the user typed.
  */
-export function validateConnectorUrl(raw: string, resolve: MessageResolver = m): string | null {
+export function validateConnectorUrl(raw: string, resolve: MessageResolver): string | null {
   const value = raw.trim();
   if (value.length === 0) return resolve(msg("Enter the server URL."));
   let url: URL;
@@ -409,7 +381,7 @@ export function validateConnectorUrl(raw: string, resolve: MessageResolver = m):
 
 const HTTP_HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
-export function validateHeaderName(raw: string, resolve: MessageResolver = m): string | null {
+export function validateHeaderName(raw: string, resolve: MessageResolver): string | null {
   const value = raw.trim();
   if (value.length === 0) return resolve(msg("Enter the header name."));
   if (!HTTP_HEADER_NAME.test(value))
@@ -628,7 +600,7 @@ export function audienceReaches(audience: ExtensionAudience, provider: ServerPro
 }
 
 /** "Codex", "Codex and Claude", "Codex, Claude and Scient Agent". */
-export function listLabels(labels: ReadonlyArray<string>, resolve: MessageResolver = m): string {
+export function listLabels(labels: ReadonlyArray<string>, resolve: MessageResolver): string {
   return labels.length <= 1
     ? (labels[0] ?? "")
     : resolve(
@@ -639,7 +611,7 @@ export function listLabels(labels: ReadonlyArray<string>, resolve: MessageResolv
 }
 
 /** Who can use it, as the value beside a "Works with" label: "All your agents", "Codex only". */
-export function audienceNames(audience: ExtensionAudience, resolve: MessageResolver = m): string {
+export function audienceNames(audience: ExtensionAudience, resolve: MessageResolver): string {
   switch (audience.layer) {
     case "scient":
       return resolve(
@@ -663,7 +635,7 @@ export function audienceNames(audience: ExtensionAudience, resolve: MessageResol
 }
 
 /** The same as a sentence of its own: "Works with all your agents", "Codex only". */
-export function audienceLabel(audience: ExtensionAudience, resolve: MessageResolver = m): string {
+export function audienceLabel(audience: ExtensionAudience, resolve: MessageResolver): string {
   switch (audience.layer) {
     case "scient":
       return resolve(
@@ -688,7 +660,7 @@ export function audienceSupport(
   audience: ExtensionAudience,
   providers: ReadonlyArray<ServerProvider>,
   connectorSupport: ReadonlyArray<ConnectorProviderSupport>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReadonlyArray<ConnectorProviderSupport> {
   return providers.map((provider) => {
     const supported = audienceReaches(audience, provider);
@@ -754,7 +726,7 @@ export function worksWithCardAgents(
 /** The action that opens an agent's account page for this server, or none. */
 export function providerServerConnectLabel(
   server: Pick<ServerProviderMcpServer, "connectUrl" | "scope" | "status">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | undefined {
   if (!server.connectUrl) return undefined;
   if (server.scope === "chatgpt") return resolve(msg("Open in ChatGPT"));
@@ -809,7 +781,7 @@ const ACCESS_FACT = msg({ context: "what a connector needs to be used" })`Access
 
 export function entryFacts(
   entry: DiscoverEntry | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReadonlyArray<readonly [string, string]> {
   if (!entry) return [];
   const access = resolve(ACCESS_FACT);
@@ -851,7 +823,7 @@ function connectorHost(
 export function connectorFacts(
   entry: DiscoverEntry | undefined,
   connector: Pick<ConnectorSummary, "status" | "auth" | "url"> & { readonly local?: unknown },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReadonlyArray<readonly [string, string]> {
   const signedIn = connector.status === "connected" && connector.auth.type !== "none";
   // Without a sign-in, the Connection card already says so.
@@ -875,7 +847,7 @@ export function connectorFacts(
 export function validateCuratedAddress(
   value: string,
   template: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   return matchesExtensionAddressTemplate(value, template)
     ? null
@@ -959,7 +931,7 @@ export function serverTransportText(transport: McpServerTransport): string {
 export function editedServerTransport(
   transport: McpServerTransport,
   text: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): McpServerTransport | string {
   const typed = text.trim();
   if (transport.type === "http") {

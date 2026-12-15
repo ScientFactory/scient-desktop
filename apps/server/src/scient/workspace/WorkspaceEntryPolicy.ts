@@ -15,6 +15,7 @@ const internal = (reasonCode: string) =>
   ({ visibility: "internal", mutation: "owner", reasonCode }) satisfies WorkspaceEntryDisposition;
 
 const INTERNAL_SEGMENTS = new Map<string, string>([
+  [".scient-inbox", "scient.inbox-marker"],
   [".git", "tool.git"],
   [".svn", "tool.svn"],
   [".hg", "tool.hg"],
@@ -100,7 +101,10 @@ export function workspaceEntryDisposition(relativePath: string): WorkspaceEntryD
     return ordinary("scient.annotations-durable-data", "owner");
   }
 
+  if (segments[1] === "podcasts") return internal("scient.podcast-jobs");
+
   const scientPath = segments.join("/");
+  if (scientPath === ".scient/inbox.json") return internal("scient.inbox-location");
   if (scientPath === ".scient/project.json") {
     return ordinary("scient.project-identity", "owner");
   }

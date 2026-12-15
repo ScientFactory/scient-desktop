@@ -6,7 +6,7 @@ import * as Scope from "effect/Scope";
 
 import {
   ProviderAdapterProtocolError,
-  type ProviderAdapterV2SessionRuntime,
+  type ProviderAdapterSessionRuntime,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 
 /**
@@ -40,7 +40,7 @@ export const makePiSessionFileLeases = (input: {
     });
   const claimPiFile = (
     scope: Scope.Closeable,
-    driver: ProviderAdapterV2SessionRuntime["driver"],
+    driver: ProviderAdapterSessionRuntime["driver"],
     nativeId?: string | null,
   ) =>
     driver !== "pi" || nativeId == null

@@ -4,8 +4,11 @@ import {
   type ProjectReadFileResult,
 } from "@t3tools/contracts";
 import type { MarkdownSaveIntent } from "@scientfactory/scient-markdown";
+import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
 import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
+import { mSource, type Msg } from "gt-react";
+import type * as GTReact from "gt-react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { WorkspaceFileSessionRegistry } from "~/components/files/workspaceFileSessionRegistry";
@@ -16,6 +19,19 @@ import type { MarkdownPersistenceTransport } from "../markdownEditor/persistence
 vi.mock("../markdownEditor/persistence/markdownPersistenceTransport", () => ({
   createMarkdownPersistenceTransport: vi.fn(),
 }));
+
+/** The reader's catalog, which a test can set; English by default. */
+const messages = vi.hoisted(() => ({
+  resolve: null as ((message: string | Msg) => string) | null,
+}));
+vi.mock("gt-react", async (importOriginal) => {
+  const actual = await importOriginal<typeof GTReact>();
+  return {
+    ...actual,
+    getMessages: async () => (message: string | Msg) =>
+      (messages.resolve ?? actual.mSource)(message),
+  };
+});
 
 import {
   MarkdownPersistenceRegistry,
@@ -142,6 +158,22 @@ function windowWith() {
     lease.change("B");
     return lease;
   };
+  /** A file editor whose rename to `relativePath` has begun and not finished. */
+  const openRenamingFile = async (target: MarkdownPersistenceTarget, relativePath: string) => {
+    const lease = sessions.acquire({
+      key: projectFileOperationKey(target),
+      target,
+      debounceMs: 60_000,
+      initialRevision: "rA",
+      initialSource: "A",
+      journalStore: createTestCheckpointStore(),
+      revisionFromResult: (result) => result.revision,
+      persist: async () => AsyncResult.success({ revision: "rB" }),
+    });
+    leases.push(lease);
+    expect(await lease.beginRename(target, { ...target, relativePath })).not.toBeNull();
+    return lease;
+  };
   /** A LaTeX Visual editor of `target` whose document's root is `root`. */
   const openVisual = (
     target: MarkdownPersistenceTarget,
@@ -172,6 +204,7 @@ function windowWith() {
     openDocument,
     openCleanDocument,
     openFile,
+    openRenamingFile,
     openVisual,
     dispose: () => {
       for (const lease of leases) lease.release();
@@ -191,6 +224,7 @@ describe("flushFolderEditors", () => {
   afterEach(() => {
     window.dispose();
     vi.useRealTimers();
+    messages.resolve = null;
   });
 
   it("saves the editors the server places in the folder, under any spelling, and nothing else", async () => {
@@ -401,6 +435,29 @@ describe("flushFolderEditors", () => {
         "This file has unsaved text, and the server could not tell whether it is in the folder.",
     });
     expect(answer.saved).toContain("paper/a.md");
+  });
+
+  it("reports its own messages in the reader's language and reported text as it is", async () => {
+    // A reader whose catalog would change any text it renders.
+    messages.resolve = (message) => `[de] ${mSource(message)}`;
+    await window.openRenamingFile(at("paper/notes.txt"), "paper/renamed.txt");
+    const visual = window.openDocument(at("paper/visual.md"));
+    // Text reported by a save or an editor, like an OS error, is not a catalog message.
+    const reported = "EACCES: permission denied, open '{paper}/visual.md'";
+    expect(visual.retainPendingInput({ message: reported, payload: {} })).toBe(true);
+
+    const answer = await flushFolderEditors(environmentId, window.editors, locate);
+
+    expect(answer.failures).toEqual(
+      expect.arrayContaining([
+        {
+          path: "paper/notes.txt",
+          reason: "save-failed",
+          message: "[de] A rename of this file has not finished.",
+        },
+        { path: "paper/visual.md", reason: "unconverted-input", message: reported },
+      ]),
+    );
   });
 
   it("fails a file that is edited again during every save", async () => {

@@ -24,14 +24,14 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
@@ -44,14 +44,14 @@ it.effect.each(["user", "notification"] as const)(
       Effect.gen(function* () {
         const name = `steer-input-limit-${sender}`;
         const cwd = yield* checkpointWorkspace(name);
-        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-        const started: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+        const started: ProviderAdapter.ProviderAdapterTurnInput[] = [];
         const steered: string[] = [];
         const capabilities = {
-          ...CodexProviderCapabilitiesV2,
-          turns: { ...CodexProviderCapabilitiesV2.turns, supportsActiveSteering: true },
+          ...CodexProviderCapabilities,
+          turns: { ...CodexProviderCapabilities.turns, supportsActiveSteering: true },
         };
-        const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+        const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
           instanceId,
           driver,
           getCapabilities: () => Effect.succeed(capabilities),
@@ -59,7 +59,7 @@ it.effect.each(["user", "notification"] as const)(
           openSession: (input) =>
             Effect.gen(function* () {
               const now = yield* DateTime.now;
-              const startTurn = (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+              const startTurn = (turn: ProviderAdapter.ProviderAdapterTurnInput) =>
                 Effect.gen(function* () {
                   started.push(turn);
                   yield* Queue.offer(events, {

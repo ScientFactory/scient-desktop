@@ -230,6 +230,7 @@ export function ReviewVersionsLine(props: {
   readonly reviewId: string;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [open, setOpen] = useState(false);
   const [versions, setVersions] = useState<ScientSystematicReviewConflictsResult | null>(null);
   const [differences, setDifferences] = useState<
@@ -248,7 +249,7 @@ export function ReviewVersionsLine(props: {
     setDifferences(new Map());
     const next = await props.reviews.readConflicts(props.reviewId).catch((cause: unknown) => {
       if (read === latestRead.current) {
-        setError(sourcesErrorMessage(cause));
+        setError(sourcesErrorMessage(cause, m));
       }
       return null;
     });

@@ -1,5 +1,4 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { m } from "~/i18n/messages";
 import type {
   EnvironmentId,
   ScientSourceDetailResult,
@@ -12,7 +11,7 @@ import type {
   ZoteroConnection,
   ZoteroImportScope,
 } from "@t3tools/contracts";
-import { msg, plural, part } from "gt-react";
+import { msg, plural, part, useMessages } from "gt-react";
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 
 import { randomUUID } from "../../lib/utils";
@@ -76,6 +75,7 @@ export function useScientSources(input: {
   /** The scope listed until one is chosen; "library" where no project is open. */
   readonly defaultScope?: ScientSourcesScope;
 }) {
+  const m = useMessages();
   const [state, dispatch] = useReducer(sourcesWorkflowReducer, initialSourcesWorkflowState);
   const mounted = useRef(true);
   const stagedLocalKeys = useRef<ReadonlyArray<string>>([]);
@@ -203,7 +203,7 @@ export function useScientSources(input: {
       },
       (cause: unknown) => {
         if (isCurrentContext())
-          dispatch({ type: "overviewFailed", request, error: sourcesErrorMessage(cause) });
+          dispatch({ type: "overviewFailed", request, error: sourcesErrorMessage(cause, m) });
         throw cause;
       },
     );
@@ -270,7 +270,8 @@ export function useScientSources(input: {
       }
       return detail;
     } catch (cause) {
-      if (isCurrentContext()) dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause) });
+      if (isCurrentContext())
+        dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause, m) });
       throw cause;
     }
   };
@@ -308,7 +309,7 @@ export function useScientSources(input: {
       return result;
     })()
       .catch(async (cause) => {
-        const safeMessage = sourcesErrorMessage(cause);
+        const safeMessage = sourcesErrorMessage(cause, m);
         if (isCurrentContext()) dispatch({ type: "errorArrived", error: safeMessage });
         throw new Error(safeMessage, { cause });
       })
@@ -377,7 +378,7 @@ export function useScientSources(input: {
     })()
       .catch(async (cause) => {
         if (isCurrentContext()) {
-          dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause) });
+          dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause, m) });
           if (showRetryFeedback) {
             dispatch({
               type: "zoteroCheckFeedbackChanged",
@@ -425,7 +426,7 @@ export function useScientSources(input: {
         if (isCurrentContext() && zoteroRequestRef.current === request) {
           dispatch({
             type: "errorArrived",
-            error: sourcesErrorMessage(cause),
+            error: sourcesErrorMessage(cause, m),
             retry: () => searchZotero(query, start, scope, connection, groupId),
           });
         }
@@ -455,7 +456,7 @@ export function useScientSources(input: {
       if (isCurrentContext() && zoteroLibraryRef.current === libraryRequest) {
         dispatch({
           type: "errorArrived",
-          error: sourcesErrorMessage(cause),
+          error: sourcesErrorMessage(cause, m),
           retry: () => showZoteroLibrary(connection, groupId),
         });
       }
@@ -595,7 +596,7 @@ export function useScientSources(input: {
         if (isCurrentRequest(request)) {
           dispatch({
             type: "errorArrived",
-            error: sourcesErrorMessage(cause),
+            error: sourcesErrorMessage(cause, m),
             retry: () => zoteroScopeImport(preparation, begin, shown),
           });
         }
@@ -712,7 +713,7 @@ export function useScientSources(input: {
     })()
       .catch(async (cause) => {
         if (isCurrentRequest(request))
-          dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause) });
+          dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause, m) });
         return null;
       })
       .finally(() => {
@@ -883,7 +884,7 @@ export function useScientSources(input: {
         if (isCurrentRequest(request)) {
           dispatch({
             type: "errorArrived",
-            error: sourcesErrorMessage(cause),
+            error: sourcesErrorMessage(cause, m),
             retry: () => previewImport(itemKeys),
           });
         }
@@ -945,7 +946,7 @@ export function useScientSources(input: {
           });
           items.push(result.item);
         } catch (cause) {
-          failedFiles.push({ name: file.name, reason: sourcesErrorMessage(cause) });
+          failedFiles.push({ name: file.name, reason: sourcesErrorMessage(cause, m) });
         }
       }
       if (failedFiles.length > 0 && isCurrentRequest(request)) {
@@ -982,7 +983,7 @@ export function useScientSources(input: {
           }).catch(() => undefined);
         }
         if (isCurrentRequest(request))
-          dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause) });
+          dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause, m) });
         return null;
       })
       .finally(() => {
@@ -1024,7 +1025,7 @@ export function useScientSources(input: {
     })()
       .catch(async (cause) => {
         if (isCurrentRequest(request))
-          dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause) });
+          dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause, m) });
         return null;
       })
       .finally(() => {
@@ -1061,7 +1062,7 @@ export function useScientSources(input: {
     })()
       .catch(async (cause) => {
         if (isCurrentRequest(request))
-          dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause) });
+          dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause, m) });
       })
       .finally(() => {
         if (isCurrentRequest(request)) dispatch({ type: "busyChanged", busy: false });
@@ -1111,7 +1112,7 @@ export function useScientSources(input: {
     })()
       .catch(async (cause) => {
         if (isCurrentContext())
-          dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause) });
+          dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause, m) });
       })
       .finally(() => {
         if (isCurrentContext()) {
@@ -1160,7 +1161,7 @@ export function useScientSources(input: {
     })()
       .catch(async (cause) => {
         if (isCurrentRequest(request))
-          dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause) });
+          dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause, m) });
       })
       .finally(() => {
         if (isCurrentRequest(request)) dispatch({ type: "busyChanged", busy: false });
@@ -1270,7 +1271,7 @@ export function useScientSources(input: {
           itemKeys: current.items.map((item) => item.candidate.sourceKey),
         }).catch((cause) => {
           if (isCurrentContext())
-            dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause) });
+            dispatch({ type: "errorArrived", error: sourcesErrorMessage(cause, m) });
         });
       }
     },

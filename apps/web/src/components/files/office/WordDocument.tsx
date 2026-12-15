@@ -1,8 +1,7 @@
 /* oxlint-disable react/no-array-index-key -- Text spans retain their order within an immutable page. */
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
-import { msg, plural, part } from "gt-react";
-import { Fragment, useEffect, useRef, useState } from "react";
-import { m } from "~/i18n/messages";
+import { useMessages, msg, plural, part } from "gt-react";
+import { useEffectEvent, Fragment, useEffect, useRef, useState } from "react";
 import { FileSurfaceLoading } from "../fileSurfaceChrome";
 import type { PaintPage } from "./OfficePages";
 // SCIENT-FORK:START
@@ -165,6 +164,8 @@ export default function WordDocument(props: {
   // SCIENT-FORK: where the opened document is kept between visits.
   session?: OfficeSessionSlot | undefined;
 }) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const { onError, bytes, onDetails, onLimited, session: slot } = props;
   const [opened, setOpened] = useState<Opened>();
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
@@ -185,10 +186,10 @@ export default function WordDocument(props: {
         const { pages, complete } = state.opened;
         onDetails(
           complete
-            ? m(
+            ? readMessages()(
                 msg`${plural({ count: pages.length }, { one: part`${{ count: pages.length }} page`, other: part`${{ count: pages.length }} pages` })}`,
               )
-            : m(msg`${{ count: String(pages.length) }}+ pages`),
+            : readMessages()(msg`${{ count: String(pages.length) }}+ pages`),
         );
       }
     };

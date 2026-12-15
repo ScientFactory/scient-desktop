@@ -47,11 +47,11 @@ import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ThreadCommandExecutor, layer as commandsLayer } from "./ThreadCommandExecutor.ts";
-import { makeReplayServerConfig } from "./testkit/ProviderReplayHarness.ts";
-import { recordConversationFork } from "./testkit/ConversationForkCommand.ts";
+import { makeReplayServerConfig } from "../../testkit/ProviderReplayHarness.ts";
+import { recordConversationFork } from "../../testkit/ConversationForkCommand.ts";
 
 const now = DateTime.makeUnsafe("2026-10-05T00:00:00Z");
 const threadId = ThreadId.make("prune-owner");
@@ -420,15 +420,20 @@ it.live("retains files and enqueues no prune when the rollback projection transa
               Layer.provide(
                 Layer.succeed(ProjectionStore.ProjectionStoreV2, {
                   ...store,
-                  apply: (entry) =>
-                    entry.threadId === missing
-                      ? Effect.fail(
+                  applyStoredEvents: (events) => {
+                    const failure = events.findIndex(({ event }) => event.threadId === missing);
+                    if (failure < 0) return store.applyStoredEvents(events);
+                    return store.applyStoredEvents(events.slice(0, failure)).pipe(
+                      Effect.andThen(
+                        Effect.fail(
                           new ProjectionStore.ProjectionStoreApplyEventError({
-                            eventType: entry.type,
+                            eventType: events[failure]!.event.type,
                             cause: "Injected projector failure after rollback run update",
                           }),
-                        )
-                      : store.apply(entry),
+                        ),
+                      ),
+                    );
+                  },
                 }),
               ),
             ),

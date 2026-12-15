@@ -1,3 +1,4 @@
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { assert, it } from "@effect/vitest";
@@ -25,7 +26,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import { layerProviderRuntimeTestServices } from "../orchestration-v2/testkit/ProviderRuntimeTestServices.ts";
+import { layerProviderRuntimeTestServices } from "../../testkit/ProviderRuntimeTestServices.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderEventIngestor from "../orchestration-v2/ProviderEventIngestor.ts";
@@ -68,6 +69,7 @@ const testLayer = Layer.mergeAll(
   mcpLayer,
   IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
+  ThreadViewers.layer,
   ThreadCommandExecutor.layer,
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
   Layer.mock(SecretResolver.SecretResolver)({}),

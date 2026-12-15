@@ -1,6 +1,6 @@
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import {
   MAX_SOURCE_IDENTIFIER_BATCH,
   parseSourceIdentifierList,
@@ -47,7 +47,7 @@ function reason(item: ScientSourceIdentifierAddItem, resolve: MessageResolver): 
 export function identifierAddResult(
   results: ReadonlyArray<ScientSourceIdentifierAddItem>,
   options: { readonly detail?: string; readonly actions?: ReactNode } = {},
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): SourcesResultContent | null {
   const added = results.filter((item) => item.outcome === "imported").length;
   if (added === 0) return null;
@@ -127,7 +127,7 @@ export function AddByIdentifier(props: {
               .join("\n"),
           );
         } catch (cause) {
-          setError(sourcesErrorMessage(cause));
+          setError(sourcesErrorMessage(cause, resolve));
         }
       },
       () => setAdding(false),

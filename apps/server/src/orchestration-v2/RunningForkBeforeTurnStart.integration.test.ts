@@ -12,29 +12,28 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
-import { CodexOrchestratorReplayHarness } from "./Adapters/CodexAdapterV2.testkit.ts";
+import { CodexOrchestratorReplayHarness } from "./Adapters/CodexAdapter.testkit.ts";
+import { awaitThreadProjection } from "../../testkit/awaitThreadProjection.testkit.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
 import { EventSinkV2 } from "./EventSink.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import {
   materializeReplayTranscriptWorkspace,
   readProviderReplayTranscript,
 } from "@t3tools/provider-testing/replayTranscript";
-import { PROPOSED_PLAN_PROMPT } from "./testkit/fixtures/shared.ts";
-import { forkConversation, conversationForkOf } from "./testkit/ConversationForkCommand.ts";
-import { materializeCodexThreadSetup } from "./testkit/CodexReplayThreadSetup.ts";
+import { PROPOSED_PLAN_PROMPT } from "../../testkit/fixtures/shared.ts";
+import { forkConversation, conversationForkOf } from "../../testkit/ConversationForkCommand.ts";
+import { materializeCodexThreadSetup } from "../../testkit/CodexReplayThreadSetup.ts";
 
 it.live("forks a running Codex turn before Codex reports the turn started", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("fork-before-turn-start");
       const recorded = yield* readProviderReplayTranscript(
-        new URL("./testkit/fixtures/proposed_plan/codex_transcript.ndjson", import.meta.url),
+        new URL("../../testkit/fixtures/proposed_plan/codex_transcript.ndjson", import.meta.url),
       );
       // Codex can take many seconds to answer turn/start: hold its answer there.
       const gated = {
@@ -119,23 +118,8 @@ it.live("forks a running Codex turn before Codex reports the turn started", () =
           createdBy: "user",
           creationSource: "web",
         });
-        const waitFor = Effect.fnUntraced(function* (
-          predicate: (projection: OrchestrationV2ThreadProjection) => boolean,
-        ) {
-          const cursor = yield* orchestrator.getThreadEventSequence(threadId);
-          const pull = yield* Stream.toPull(
-            orchestrator.streamStoredEventsFrom({ threadId, afterSequence: cursor }),
-          );
-          const initial = yield* orchestrator.getThreadProjection(threadId);
-          const found = yield* Stream.concat(
-            Stream.succeed(initial),
-            Stream.fromPull(Effect.succeed(pull)).pipe(
-              Stream.mapEffect(() => orchestrator.getThreadProjection(threadId)),
-            ),
-          ).pipe(Stream.filter(predicate), Stream.runHead, Effect.timeout("15 seconds"));
-          assert.ok(Option.isSome(found));
-          return found.value;
-        });
+        const waitFor = (predicate: (projection: OrchestrationV2ThreadProjection) => boolean) =>
+          awaitThreadProjection(threadId, predicate).pipe(Effect.timeout("15 seconds"));
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("fork-before-turn-start-prompt"),

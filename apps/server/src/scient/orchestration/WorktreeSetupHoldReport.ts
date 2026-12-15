@@ -1,4 +1,4 @@
-import type { RunId, ScheduledTaskId } from "@t3tools/contracts";
+import type { MessageId, RunId, ScheduledTaskId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
@@ -14,41 +14,45 @@ type Threads = Pick<
 >;
 
 /**
- * T3's wait for a run, except that it answers `null` once the run is stuck behind failed
- * worktree setup. Nothing then starts a queued run until someone retries or picks a
- * workspace, so the plain wait would last its whole timeout. A run queued behind active
- * work is checked again when that work ends, since its setup can still fail.
+ * Report failed setup while the scheduler watches for a start or a move to another run.
+ * Only those events (or the scheduler's timeout) should win the race. If setup is still
+ * running, check for a hold again when it ends.
  */
-export const waitForRunOrWorktreeSetupHold = Effect.fn("ScientWorktreeSetupHold.wait")(function* (
+export const reportWorktreeSetupHold = Effect.fn("ScientWorktreeSetupHold.report")(function* (
   threads: Threads,
+  sql: SqlClient.SqlClient,
   input: ThreadManagement.ThreadManagementWaitInput & { readonly runId: RunId },
+  task: {
+    readonly taskId: ScheduledTaskId;
+    readonly startedAtIso: string;
+    readonly messageId: MessageId;
+  },
+  onRecorded: Effect.Effect<void>,
 ) {
   while (true) {
     const records = yield* threads.getProjectThreadRecords(input, ["runs"]);
     const run = records.runs.find((candidate) => candidate.id === input.runId);
-    if (run?.status !== "queued") return yield* threads.waitForThread(input);
+    if (run?.status !== "queued") return yield* Effect.never;
     const ahead = records.runs.find(
       (candidate) =>
         candidate.status !== "queued" && !ThreadManagement.isTerminalRunStatus(candidate.status),
     );
-    if (ahead === undefined)
-      return worktreeSetupPending(records) ? null : yield* threads.waitForThread(input);
+    if (ahead === undefined) {
+      if (!worktreeSetupPending(records)) return yield* Effect.never;
+      break;
+    }
     const waited = yield* threads.waitForThread({ ...input, runId: ahead.id });
-    if (waited.timedOut) return { threadId: input.threadId, run, timedOut: true };
+    if (waited.timedOut) return yield* Effect.never;
   }
-});
 
-/** Marks the run that started at `startedAtIso` failed, if it is still recorded as dispatched. */
-export const recordWorktreeSetupHold = Effect.fn("ScientWorktreeSetupHold.record")(function* (
-  sql: SqlClient.SqlClient,
-  input: { readonly taskId: ScheduledTaskId; readonly startedAtIso: string },
-) {
   const updated = yield* sql`
     UPDATE scheduled_tasks
     SET last_run_status = 'failed', last_run_error = ${WORKTREE_SETUP_HOLD_ERROR}
-    WHERE task_id = ${input.taskId} AND last_run_at = ${input.startedAtIso}
+    WHERE task_id = ${task.taskId} AND last_run_at = ${task.startedAtIso}
+      AND pending_outcome_message_id = ${task.messageId}
       AND last_run_status = 'succeeded'
     RETURNING task_id
   `;
-  return updated.length > 0;
+  if (updated.length > 0) yield* onRecorded;
+  return yield* Effect.never;
 });

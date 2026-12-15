@@ -70,6 +70,8 @@ export interface EligibleConnector {
   readonly connectorId: ConnectorId;
   readonly serverName: string;
   readonly displayName: string;
+  /** An intentional extra connection's label (`ConnectorAddInput.accountLabel`). */
+  readonly accountLabel?: string;
   /** Credential generation: reconnect bumps it so providers refresh stale empty tool catalogs. */
   readonly authRevision?: number;
   /** Proves which endpoint and account it reaches (see `ConnectorIdentity.ts`); absent when unproven. */

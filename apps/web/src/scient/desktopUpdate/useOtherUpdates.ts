@@ -8,6 +8,7 @@ import {
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import * as Equal from "effect/Equal";
 import { Atom } from "effect/reactivity";
+import { useMessages } from "gt-react";
 import { useEffect } from "react";
 
 import { getProviderUpdateRunToastView } from "~/components/ProviderUpdateLaunchNotification.logic";
@@ -194,6 +195,7 @@ export function useOtherUpdates(
   /** Every server as it is now, to rebuild the target of a pass's row restored after a relaunch. */
   current: ReadonlyArray<UpdateEverythingMachine>,
 ) {
+  const m = useMessages();
   const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProviders();
   const run = useUpdateEverythingRun();
@@ -285,15 +287,18 @@ export function useOtherUpdates(
           input: { provider: item.driver, instanceId: item.instanceId },
         });
         track(item, providerUpdateFailure(result, item.instanceId));
-        const view = getProviderUpdateRunToastView([
-          {
-            environmentId: item.environmentId,
-            machineLabel: labels.get(item.environmentId) ?? item.environmentId,
-            driver: item.driver,
-            instanceId: item.instanceId,
-            result,
-          },
-        ]);
+        const view = getProviderUpdateRunToastView(
+          [
+            {
+              environmentId: item.environmentId,
+              machineLabel: labels.get(item.environmentId) ?? item.environmentId,
+              driver: item.driver,
+              instanceId: item.instanceId,
+              result,
+            },
+          ],
+          m,
+        );
         if (view) toastManager.add(stackedThreadToast(view));
         return;
       }

@@ -179,6 +179,11 @@
       "purpose": "Provide analysis, compute, and execution services to the shared server layer."
     },
     {
+      "path": "apps/server/src/project/ThreadWorkspaceService.ts",
+      "anchor": "withoutComputeWorkspaceOwners",
+      "purpose": "Keep Scratch in place while a Compute session owns it or a nested folder during project conversion."
+    },
+    {
       "path": "apps/server/src/storageCleanup.ts",
       "anchor": "withoutComputeWorkspaceOwners",
       "purpose": "Keep automatic worktree cleanup from removing a workspace while Compute still owns a runtime rooted there."
@@ -365,7 +370,7 @@
     },
     {
       "path": "apps/web/src/components/files/PreviewImageContent.tsx",
-      "anchor": "mediaFailureCopy(\"image\", messages)",
+      "anchor": "mediaFailureCopy(\"image\", m)",
       "purpose": "The shared image preview uses Scient failure copy and chrome while retaining the inherited image rendering and zoom owner. A TIFF draws the plane Scient's TIFF preview decoded and shows its value range and plane stepper."
     },
     {

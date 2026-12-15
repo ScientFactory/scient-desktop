@@ -13,11 +13,10 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { AlertTriangle, Download, Globe, LoaderCircle, Music2 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { getMessages, msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
-import { m } from "~/i18n/messages";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
 import { PreviewImageSurface } from "~/components/preview/PreviewImageSurface";
@@ -153,12 +152,14 @@ function useEnvironmentTextAsset(input: {
           truncated,
         });
       })
-      .catch((cause: unknown) => {
+      .catch(async (cause: unknown) => {
         if (controller.signal.aborted) return;
-        setState({
-          _tag: "Failure",
-          message: cause instanceof Error ? cause.message : m(msg("Unable to read this file.")),
-        });
+        const message =
+          cause instanceof Error
+            ? cause.message
+            : (await getMessages())(msg("Unable to read this file."));
+        if (controller.signal.aborted) return;
+        setState({ _tag: "Failure", message });
       });
     return () => controller.abort();
   }, [
@@ -565,6 +566,7 @@ export default function EnvironmentFilePreview(props: {
     path: props.surface.path,
   });
   const gt = useGT();
+  const messages = useMessages();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const httpBaseUrl = useEnvironmentHttpBaseUrl(props.environmentId);
   const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, { reportFailure: false });
@@ -593,16 +595,18 @@ export default function EnvironmentFilePreview(props: {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: m(msg("Unable to open HTML")),
-            description: cause instanceof Error ? cause.message : m(msg("An error occurred.")),
+            title: messages(msg("Unable to open HTML")),
+            description:
+              cause instanceof Error ? cause.message : messages(msg("An error occurred.")),
           }),
         );
       } catch (cause) {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: m(msg("Unable to open HTML")),
-            description: cause instanceof Error ? cause.message : m(msg("An error occurred.")),
+            title: messages(msg("Unable to open HTML")),
+            description:
+              cause instanceof Error ? cause.message : messages(msg("An error occurred.")),
           }),
         );
       }
@@ -620,6 +624,7 @@ export default function EnvironmentFilePreview(props: {
           httpBaseUrl,
           createAssetUrl: createCopyUrl,
         }),
+        messages,
       );
       if (notice) toastManager.add(stackedThreadToast(notice));
     })();

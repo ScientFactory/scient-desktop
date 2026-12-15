@@ -15,7 +15,6 @@ import { Share, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
 import { Menu } from "../../components/ui/Menu";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -90,8 +89,8 @@ function RoomBar({
     setBusy(true);
     await operation().catch((error: unknown) => {
       Dialog.alert(
-        m(msg("Room action failed")),
-        error instanceof Error ? error.message : m(msg("Try again.")),
+        messages(msg("Room action failed")),
+        error instanceof Error ? error.message : messages(msg("Try again.")),
       );
     });
     inFlight.current = false;
@@ -104,6 +103,7 @@ function RoomBar({
           environmentId: threadRef.environmentId,
           input: { threadId: threadRef.threadId, action: roomAction },
         }),
+        messages,
       );
     });
   const shareInvite = (role: RoomRole, duration: RoomAccessDuration) =>
@@ -112,7 +112,7 @@ function RoomBar({
         environmentId: threadRef.environmentId,
         input: { threadId: threadRef.threadId, role, duration },
       });
-      if (roomCommandSucceeded(result)) {
+      if (roomCommandSucceeded(result, messages)) {
         setExpanded(true);
         await Share.share({ message: result.value.url });
       }
@@ -123,17 +123,17 @@ function RoomBar({
         environmentId: threadRef.environmentId,
         input: { threadId: threadRef.threadId, participantId: participant.id },
       });
-      if (!roomCommandSucceeded(result)) return;
+      if (!roomCommandSucceeded(result, messages)) return;
       if (copy) await Clipboard.setStringAsync(result.value.url);
       else await Share.share({ message: result.value.url });
     });
   const remove = (participant: RoomParticipant) =>
     Dialog.confirm({
-      title: m(msg("Remove this person?")),
+      title: messages(msg("Remove this person?")),
       message: participant.name
-        ? m(msg`${{ name: participant.name }} will lose access to the room.`)
-        : m(msg("This invited person will lose access to the room.")),
-      confirmText: m(msg({ context: "verb, removes the person from the room" })`Remove`),
+        ? messages(msg`${{ name: participant.name }} will lose access to the room.`)
+        : messages(msg("This invited person will lose access to the room.")),
+      confirmText: messages(msg({ context: "verb, removes the person from the room" })`Remove`),
       destructive: true,
       onConfirm: () => void mutate({ type: "remove", participantId: participant.id }),
     });
@@ -197,9 +197,9 @@ function RoomBar({
             disabled={disabled}
             onPress={() =>
               Dialog.confirm({
-                title: m(msg("Stop sharing this room?")),
-                message: m(msg("Everyone loses access. All invite links stop working.")),
-                confirmText: m(msg("Stop sharing")),
+                title: messages(msg("Stop sharing this room?")),
+                message: messages(msg("Everyone loses access. All invite links stop working.")),
+                confirmText: messages(msg("Stop sharing")),
                 destructive: true,
                 onConfirm: () => void mutate({ type: "close" }),
               })

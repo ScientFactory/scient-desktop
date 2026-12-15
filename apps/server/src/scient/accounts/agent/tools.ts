@@ -30,7 +30,7 @@ import { ScientOperation, type OperationDefinition } from "../../../mcp/ScientOp
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 
 import { AGENT_CONNECTOR_STATUSES } from "../../extensions/connectors/agentStatus.ts";
-import { ProfileResult } from "./profileClassification.ts";
+import { MAX_PROFILE_CHECKS, ProfileResult } from "./profileClassification.ts";
 
 const ResultFiles = Schema.Struct({ paths: Schema.Array(Schema.String), usage: Schema.String });
 const accountOperation = (id: string): OperationDefinition => ({
@@ -244,9 +244,16 @@ const check = metadata(
 const findProfile = metadata(
   Tool.make("scient_account_find_profile", {
     ...common,
-    description:
-      "Find an Allowed browser profile that can open a sign-in or gated URL, then continue with preview_open in the best profile. Skips profiles requiring approval.",
-    parameters: Schema.Struct({ url: Schema.String.check(Schema.isMaxLength(2048)) }),
+    description: `Try up to ${MAX_PROFILE_CHECKS} Allowed profiles. Optional ordered IDs in scient_accounts_list.`,
+    parameters: Schema.Struct({
+      url: Schema.String.check(Schema.isMaxLength(2048)),
+      profileIds: Schema.optional(
+        Schema.Array(BrowserProfileId).check(
+          Schema.isMinLength(1),
+          Schema.isMaxLength(MAX_PROFILE_CHECKS),
+        ),
+      ),
+    }),
     success: Schema.Struct({
       profiles: Schema.Array(
         Schema.Struct({
@@ -254,10 +261,14 @@ const findProfile = metadata(
           name: Schema.String,
           email: Schema.optional(Schema.String),
           result: ProfileResult,
+          desktopMissed: Schema.optional(Schema.Boolean),
         }),
       ),
       best: Schema.optional(BrowserProfileId),
+      next: Schema.optional(Schema.String),
       skipped: Schema.optional(Schema.Array(Schema.String)),
+      profileWarning: Schema.optional(Schema.String),
+      uncheckedProfileIds: Schema.optional(Schema.Array(BrowserProfileId)),
     }),
   }),
   "find-profile",
@@ -358,7 +369,7 @@ const connectorSetup = metadata(
       SecretRequests,
     ],
     description:
-      "Configure a connector that needs setup. Local: saves settings from chat and asks for missing keys in a private card (or links a saved key); then retry its tool. replaceKeys re-asks for a rejected key. Hosted: reports what it needs and who provides it.",
+      "Local setup saves plain settings and privately asks for keys or links saved ones. replaceKeys retries rejected keys. Then retry the tool. Hosted setup reports what is missing and who provides it.",
     parameters: Schema.Struct({
       connector: TrimmedNonEmptyString.annotate({ description: "Its MCP server name." }),
       settings: Schema.optional(
@@ -401,7 +412,7 @@ const connectorList = metadata(
     failure: AccountsError,
     dependencies: common.dependencies,
     description:
-      "List installed connectors (hosted/local): status, last error, missing setup; host sees traffic. With query, also search connectors Scient can add (prefer Official). Gmail/Outlook come via the agent's own account. Add with scient_connector_add before making one.",
+      "List connections, account labels and setup issues. The here flag means project access and on means enabled. Use the exact connector value. Pass query to find services. Prefer official ones. Gmail and Outlook use the agent's account. Hosts see traffic.",
     parameters: Schema.Struct({
       query: Schema.optional(Schema.String.check(Schema.isMaxLength(200))).annotate({
         description: "e.g. slack.",
@@ -412,8 +423,11 @@ const connectorList = metadata(
         Schema.Struct({
           connector: Schema.String,
           name: Schema.String,
+          account: Schema.optional(Schema.String),
           kind: Schema.Literals(["hosted", "local"]),
           host: Schema.optional(Schema.String),
+          scope: Schema.Literals(["all-projects", "projects"]),
+          here: Schema.Boolean,
           on: Schema.Boolean,
           status: ConnectorStatus,
           lastError: Schema.optional(Schema.String),
@@ -446,9 +460,16 @@ const connectorAdd = metadata(
     failure: AccountsError,
     dependencies: [...connectorDependencies, OrchestratorMcpService, SecretRequests],
     description:
-      "Add a connector as the Extensions page does, on for every project: from = a name from scient_connector_list, an MCP address, or a .mcpb/.zip file. A key or the user's own sign-in app is asked in a private card; never ask for one in chat. needs-setup: scient_connector_setup. needs-sign-in: scient_connector_control sign-in.",
+      "Add by catalog name, MCP URL or .mcpb/.zip path. This tool requests keys and sign-in app details privately. Never ask in chat. Use scient_connector_setup for missing settings and scient_connector_control for sign-in.",
     parameters: Schema.Struct({
       from: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+      scope: Schema.optional(Schema.Literals(["project", "all"])).annotate({
+        description: "This project or all (default).",
+      }),
+      accountLabel: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
+        description:
+          "Give a second hosted connection a distinct label. With project scope this project switches to it. With all, both accounts may be available together.",
+      }),
     }),
     success: Schema.Struct({
       connector: Schema.String,
@@ -467,7 +488,7 @@ const connectorControl = metadata(
     // A restart starts the connector once, with only what the chat's project may use.
     dependencies: connectorDependencies,
     description:
-      "Turn a connector on/off, restart a local one, sign in, or remove it (restorable for 30 days). A hosted connector's sign-in opens in this chat's browser in the user's tab, unseen by your preview tools, for them to finish.",
+      "Turn on/off, restart a local connector, sign in or remove (30-day undo). Hosted sign-in opens in the user’s browser tab, hidden from preview tools.",
     parameters: Schema.Struct({
       connector: TrimmedNonEmptyString.check(Schema.isMaxLength(120)).annotate({
         description: "Its MCP server name.",
@@ -489,7 +510,7 @@ const connectorCopy = metadata(
     failure: AccountsError,
     dependencies: connectorDependencies,
     description:
-      "Make or fix a local connector (load the connector-authoring skill first). name: writes the template to connectors/<name>/ in this chat's folder. connector: copies that installed connector there, with its status, last error and error output; an npm or PyPI package's code comes too (source says where). Then scient_connector_check, then scient_connector_save.",
+      "Load connector-authoring first. name creates a template in connectors/<name>/ here. connector copies an installed local connector there with status, errors and any npm or PyPI code. Then scient_connector_check and scient_connector_save.",
     parameters: Schema.Struct({
       connector: Schema.optional(ConnectorName).annotate({
         description: "Its MCP server name.",
@@ -589,7 +610,7 @@ const paperDependencies = [
 ];
 const AddToLibrary = Schema.Boolean.annotate({
   description:
-    "For the user's Library: file the PDF on the Source with its DOI, adding a missing Source from its registry record, credited to you.",
+    "Defaults to true. File the PDF in the Library. Set false for a file only, even if sourceId is supplied.",
 });
 const LibrarySourceId = TrimmedNonEmptyString.annotate({
   description: "Attach the PDF to this Library source instead of finding one by DOI.",
@@ -599,10 +620,11 @@ const paperGet = metadata(
     failure: AccountsError,
     dependencies: paperDependencies,
     description:
-      "Fetch a paper's PDF by DOI or link (find a DOI/link for a title first) and save it in the project from open access or the user's university access, preferring the published version. Returns its path or why it can't arrive yet. Set addToLibrary for the Library; use scient_papers_queue for many papers.",
+      "Save a PDF by DOI/link (look up titles first) via open or university access, preferring published. Returns project path or reason. Adds to the Library by default when permitted. For citations pass the libraryId managing the document's references.bib. Batch: scient_papers_queue.",
     parameters: Schema.Struct({
       doi: Schema.optional(Schema.String.check(Schema.isMaxLength(300))),
       url: Schema.optional(Schema.String.check(Schema.isMaxLength(2048))),
+      libraryId: PaperAsked.fields.libraryId,
       addToLibrary: Schema.optional(AddToLibrary),
       sourceId: Schema.optional(LibrarySourceId),
     }),
@@ -643,12 +665,13 @@ const paperQueue = metadata(
     failure: AccountsError,
     dependencies: paperDependencies,
     description:
-      "Queue any number of papers, each by DOI or link, and keep working. Scient fetches them in the background into the project's papers folder, one at a time per publisher, and they continue after this turn. If a sign-in is needed Scient asks the user once and every paper waiting continues. Read results with scient_papers_status.",
+      "Queue any number of papers, each by DOI or link, and keep working. Scient saves PDFs in papers/ and adds them to the Library by default when permitted. Downloads continue in the background, one at a time per publisher. If a sign-in is needed Scient asks the user once and every paper waiting continues. Read results with scient_papers_status.",
     parameters: Schema.Struct({
       papers: Schema.Array(
         Schema.Struct({
           doi: PaperAsked.fields.doi,
           url: PaperAsked.fields.url,
+          libraryId: PaperAsked.fields.libraryId,
           addToLibrary: Schema.optional(AddToLibrary),
           sourceId: Schema.optional(LibrarySourceId),
         }),

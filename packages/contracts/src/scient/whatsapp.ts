@@ -6,6 +6,7 @@
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 
+import { ThreadId, MessageId } from "../baseSchemas.ts";
 import { EnvironmentAuthorizationError } from "../auth.ts";
 
 const NonEmptyText = Schema.String.check(Schema.isNonEmpty());
@@ -156,6 +157,7 @@ export const SCIENT_WHATSAPP_WS_METHODS = {
   whatsappSubscribeStatus: "whatsapp.subscribeStatus",
   whatsappStartLink: "whatsapp.startLink",
   whatsappCancelLink: "whatsapp.cancelLink",
+  whatsappTalk: "whatsapp.talk",
   whatsappUnlink: "whatsapp.unlink",
 } as const;
 
@@ -188,5 +190,124 @@ export const WsWhatsAppCancelLinkRpc = Rpc.make(SCIENT_WHATSAPP_WS_METHODS.whats
 export const WsWhatsAppUnlinkRpc = Rpc.make(SCIENT_WHATSAPP_WS_METHODS.whatsappUnlink, {
   payload: Schema.Struct({}),
   success: WhatsAppStatus,
+  error: WhatsAppRpcError,
+});
+
+/** Only the server knows the linked identity and the outstanding challenge. */
+export const WhatsAppReplySpeed = Schema.Literals(["balanced", "fast", "default"]);
+export type WhatsAppReplySpeed = typeof WhatsAppReplySpeed.Type;
+
+export const WhatsAppTalkCommand = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("inspect") }),
+  Schema.Struct({ action: Schema.Literal("setup") }),
+  Schema.Struct({ action: Schema.Literal("groups") }),
+  Schema.Struct({
+    action: Schema.Literal("share"),
+    chat: NonEmptyText,
+    threadId: ThreadId,
+    messageId: MessageId,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("turnOffOption"),
+    option: Schema.Literals(["anywhere", "notify"]),
+    chat: NonEmptyText,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("search"),
+    projectId: NonEmptyText,
+    query: Schema.String.check(Schema.isMaxLength(200)),
+    offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("test"),
+    chat: NonEmptyText,
+    anywhere: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("enable"),
+    anywhere: Schema.optionalKey(Schema.Boolean),
+    chat: NonEmptyText,
+    code: NonEmptyText.check(Schema.isMaxLength(6)),
+    memory: Schema.optionalKey(Schema.Boolean),
+    maintenance: Schema.optionalKey(Schema.Boolean),
+    assistant: Schema.optionalKey(
+      // Older clients promised approval prompts. Require the mode shown at verification.
+      Schema.Struct({
+        // Null requests the server-owned WhatsApp project for this linked account.
+        projectId: Schema.NullOr(NonEmptyText),
+        speed: Schema.optionalKey(WhatsAppReplySpeed),
+        agentId: NonEmptyText,
+        model: NonEmptyText,
+        runtimeMode: Schema.Literal("full-access"),
+      }),
+    ),
+    threadIds: Schema.Array(NonEmptyText).check(Schema.isMaxLength(24)),
+    reviews: Schema.Array(NonEmptyText).check(Schema.isMaxLength(24)),
+    notify: Schema.Boolean,
+  }),
+  Schema.Struct({ action: Schema.Literal("disable") }),
+]);
+export type WhatsAppTalkCommand = typeof WhatsAppTalkCommand.Type;
+
+export const WhatsAppTalkStatus = Schema.Struct({
+  conversations: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        threadId: ThreadId,
+        name: Schema.String,
+        kind: Schema.Literals(["group", "direct", "home"]),
+        chat: NonEmptyText,
+      }),
+    ),
+  ),
+  memory: Schema.optionalKey(Schema.Boolean),
+  maintenance: Schema.optionalKey(Schema.Boolean),
+  suggestedThreadId: Schema.optionalKey(NonEmptyText),
+  homeProjectId: Schema.optionalKey(NonEmptyText),
+  anywhere: Schema.optionalKey(Schema.Boolean),
+  enabled: Schema.Boolean,
+  projects: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: NonEmptyText,
+        name: Schema.String,
+        defaultAgent: Schema.optionalKey(NonEmptyText),
+        defaultModel: Schema.optionalKey(NonEmptyText),
+      }),
+    ),
+  ),
+  agents: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: NonEmptyText,
+        name: Schema.String,
+        model: NonEmptyText,
+        fast: Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
+  ),
+  more: Schema.optionalKey(Schema.Boolean),
+  chat: Schema.optional(NonEmptyText),
+  threadIds: Schema.Array(NonEmptyText),
+  notify: Schema.Boolean,
+  threads: Schema.Array(
+    Schema.Struct({
+      id: NonEmptyText,
+      title: Schema.String,
+      project: Schema.String,
+      projectId: NonEmptyText,
+      review: NonEmptyText,
+      agent: Schema.String,
+      permissions: Schema.String,
+    }),
+  ),
+  chats: Schema.Array(Schema.Struct({ id: NonEmptyText, name: Schema.String })),
+  problem: Schema.optional(Schema.String),
+});
+export type WhatsAppTalkStatus = typeof WhatsAppTalkStatus.Type;
+
+export const WsWhatsAppTalkRpc = Rpc.make(SCIENT_WHATSAPP_WS_METHODS.whatsappTalk, {
+  payload: WhatsAppTalkCommand,
+  success: WhatsAppTalkStatus,
   error: WhatsAppRpcError,
 });

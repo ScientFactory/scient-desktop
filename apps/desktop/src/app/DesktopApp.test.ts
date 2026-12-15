@@ -80,6 +80,8 @@ import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
+// SCIENT-FORK: automatic update idle detector.
+import { ElectronPowerMonitor } from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as MacPermissions from "../permissions/MacPermissions.ts";
 import * as LoopbackTunnel from "../preview/LoopbackTunnel.ts";
@@ -87,6 +89,7 @@ import * as PreviewManager from "../preview/Manager.ts";
 // SCIENT-FORK:START — services Scient's desktop program adds.
 import * as DesktopKeepAwake from "../scient/keepAwake/DesktopKeepAwake.ts";
 import * as DesktopBackgroundRunning from "../scient/backgroundRunning/DesktopBackgroundRunning.ts";
+import * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 // SCIENT-FORK:END
 import * as AppleSpeech from "../speech/AppleSpeech.ts";
 
@@ -156,7 +159,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           relaunch: () => Effect.void,
         }),
         Effect.provideService(DesktopClerk.DesktopClerk, {
-          configure: Effect.void,
+          configure: () => Effect.void,
         } as unknown as DesktopClerk.DesktopClerk["Service"]),
         Effect.provideService(ElectronSafeStorage.ElectronSafeStorage, {
           selectedStorageBackend: Effect.succeedNone,
@@ -252,11 +255,14 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(ElectronMenu.ElectronMenu, {}),
           Layer.mock(ElectronShell.ElectronShell, {}),
           Layer.mock(ElectronTheme.ElectronTheme, {}),
+          // SCIENT-FORK: automatic update idle detector.
+          Layer.mock(ElectronPowerMonitor, {}),
           Layer.mock(ElectronWindow.ElectronWindow, {}),
           Layer.mock(MacPermissions.MacPermissions, {}),
           // SCIENT-FORK:START — services Scient's desktop program adds.
           Layer.mock(DesktopKeepAwake.DesktopKeepAwake, {}),
           Layer.mock(DesktopBackgroundRunning.DesktopBackgroundRunning, { start: Effect.void }),
+          DesktopBackgroundDefault.layerTest(false),
           // SCIENT-FORK:END
           Layer.mock(AppleSpeech.AppleSpeech, {}),
           Layer.mock(LoopbackTunnel.LoopbackTunnel, {}),

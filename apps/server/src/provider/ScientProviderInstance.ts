@@ -29,6 +29,13 @@ import type {
 import type { openCodexAppServerConnection } from "./CodexProvider.ts";
 
 export interface ScientProviderInstance extends ProviderInstance {
+  /** Automatic requests always address one expiring credit and share its retry key. */
+  readonly consumeExpiringReset?: (
+    attempt: import("./expiringReset.ts").ResetAttempt,
+  ) => Effect.Effect<
+    import("@t3tools/contracts").ProviderConsumeResetCreditOutcome,
+    ProviderDriverError
+  >;
   readonly connectionActions?: ProviderConnectionActions | undefined;
   readonly managedRuntimeActions?: ProviderManagedRuntimeActions | undefined;
   readonly skillActions?: ProviderSkillActions | undefined;
@@ -49,6 +56,16 @@ export interface ScientProviderInstance extends ProviderInstance {
     Effect.Error<ReturnType<typeof openCodexAppServerConnection>>,
     Scope.Scope
   >;
+  readonly narratePodcast?: (
+    text: string,
+    speaker: "first" | "second",
+    voice?: import("@t3tools/contracts").PhononPodcastVoice,
+  ) => Effect.Effect<Uint8Array, import("@t3tools/contracts").PodcastNarrationError>;
+  /** Narrates with the agent's Grok sign-in; MP3. */
+  readonly narrateGrok?: (
+    text: string,
+    speaker: "first" | "second",
+  ) => Effect.Effect<Uint8Array, import("@t3tools/contracts").PodcastNarrationError>;
   readonly voiceDictation?: ProviderVoiceDictation | undefined;
   readonly liveVoiceHost?: ProviderLiveVoiceHost | undefined;
 }

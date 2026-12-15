@@ -1,7 +1,7 @@
 import type { ScientLatexToolchainReport } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { isActiveLatexInstall, latexSetupCardModel } from "../latex/latexToolchainSetupModel";
 
@@ -32,7 +32,7 @@ export function latexInstallationView(
     readonly error: string | null;
     readonly installError?: string | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): LatexInstallationView {
   const { report, requesting, error, installError = null } = input;
   if (error !== null || report === null) {

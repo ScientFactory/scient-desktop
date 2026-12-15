@@ -24,10 +24,10 @@ import * as Stream from "effect/Stream";
 import {
   ProviderTextSnapshotError,
   type CapturedProviderText,
-  type ProviderAdapterV2Error,
-  type ProviderAdapterV2Event,
+  type ProviderAdapterError,
+  type ProviderAdapterEvent,
   type ProviderAdapterV2InternalEvent,
-  type ProviderAdapterV2SessionRuntime,
+  type ProviderAdapterSessionRuntime,
   type ProviderTextSnapshotBatch,
   type ProviderTextSnapshotConsumer,
   type ProviderTextSnapshotConsumerOwner,
@@ -39,7 +39,7 @@ import type { ProviderTextDeltaCoalescer } from "../Adapters/ProviderTextDeltaCo
 const isProviderTextSnapshotError = Schema.is(ProviderTextSnapshotError);
 
 type SnapshotSessionEntry = {
-  readonly runtime: ProviderAdapterV2SessionRuntime;
+  readonly runtime: ProviderAdapterSessionRuntime;
   readonly scope: Scope.Closeable;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
 };
@@ -64,10 +64,10 @@ export interface ProviderTextSnapshotManagerShape {
 /** Run events without the internal running-fork text batches. */
 export const withoutTextSnapshots = <E, R>(
   events: Stream.Stream<ProviderAdapterV2InternalEvent, E, R>,
-): Stream.Stream<ProviderAdapterV2Event, E, R> =>
+): Stream.Stream<ProviderAdapterEvent, E, R> =>
   events.pipe(
     Stream.filter(
-      (event): event is ProviderAdapterV2Event => event.type !== "internal.text_snapshot",
+      (event): event is ProviderAdapterEvent => event.type !== "internal.text_snapshot",
     ),
   );
 
@@ -82,14 +82,14 @@ export const makeProviderTextSnapshots = Effect.fn(
 )(function* <Entry extends SnapshotSessionEntry>(input: {
   readonly sessions: Ref.Ref<Map<string, Entry>>;
   readonly sessionKey: (providerSessionId: ProviderSessionId) => string;
-  readonly releasingRuntimes: WeakSet<ProviderAdapterV2SessionRuntime>;
+  readonly releasingRuntimes: WeakSet<ProviderAdapterSessionRuntime>;
 }) {
   const { sessions, sessionKey, releasingRuntimes } = input;
   const textSnapshotPermit = yield* Semaphore.make(1);
   const textSnapshotConsumers = new Map<
     number,
     {
-      readonly runtime: ProviderAdapterV2SessionRuntime;
+      readonly runtime: ProviderAdapterSessionRuntime;
       readonly owner: ProviderTextSnapshotConsumerOwner;
       readonly queue: SnapshotConsumerQueue;
     }
@@ -117,7 +117,7 @@ export const makeProviderTextSnapshots = Effect.fn(
     consumer.providerSessionId === owner.providerSessionId &&
     consumer.providerInstanceId === owner.providerInstanceId &&
     consumer.driver === owner.driver;
-  const retireTextSnapshots = (runtime: ProviderAdapterV2SessionRuntime, threadId?: ThreadId) =>
+  const retireTextSnapshots = (runtime: ProviderAdapterSessionRuntime, threadId?: ThreadId) =>
     Effect.forEach(
       Array.from(textSnapshots.values()).filter(
         (pending) =>
@@ -136,7 +136,7 @@ export const makeProviderTextSnapshots = Effect.fn(
    * result. A runtime without snapshots runs the mutation unchanged.
    */
   const mutateAndRetire = <A, E, R>(
-    runtime: ProviderAdapterV2SessionRuntime | undefined,
+    runtime: ProviderAdapterSessionRuntime | undefined,
     mutation: Effect.Effect<A, E, R>,
     options: { readonly threadId?: ThreadId; readonly retires: (result: A) => boolean },
   ): Effect.Effect<A, E, R> =>
@@ -273,7 +273,7 @@ export const makeProviderTextSnapshots = Effect.fn(
 
   const consumer = (
     subscriberId: number,
-    runtime: ProviderAdapterV2SessionRuntime,
+    runtime: ProviderAdapterSessionRuntime,
     queue: SnapshotConsumerQueue,
   ): ProviderTextSnapshotConsumer => ({
     bind: (owner) =>
@@ -337,9 +337,9 @@ export const makeProviderTextSnapshots = Effect.fn(
   /** A run subscription: its plain events, its snapshot stream and its own text consumer. */
   const subscription = (input: {
     readonly subscriberId: number;
-    readonly runtime: ProviderAdapterV2SessionRuntime;
+    readonly runtime: ProviderAdapterSessionRuntime;
     readonly queue: SnapshotConsumerQueue;
-    readonly events: Stream.Stream<ProviderAdapterV2InternalEvent, ProviderAdapterV2Error>;
+    readonly events: Stream.Stream<ProviderAdapterV2InternalEvent, ProviderAdapterError>;
     readonly close: Effect.Effect<void>;
   }): ProviderTextSnapshotSubscription => ({
     events: withoutTextSnapshots(input.events),
@@ -350,7 +350,7 @@ export const makeProviderTextSnapshots = Effect.fn(
 
   /** Routes a native snapshot batch from the session pump to its exact run consumer. */
   const route = Effect.fn("ProviderTextSnapshots.route")(function* (
-    runtime: ProviderAdapterV2SessionRuntime,
+    runtime: ProviderAdapterSessionRuntime,
     event: ProviderTextSnapshotBatch,
   ) {
     const pending = textSnapshots.get(event.token);
@@ -402,9 +402,9 @@ type CodexSnapshotTurnContext = {
   };
 };
 
-type NodeUpdated = Extract<ProviderAdapterV2Event, { readonly type: "node.updated" }>;
-type MessageUpdated = Extract<ProviderAdapterV2Event, { readonly type: "message.updated" }>;
-type TurnItemUpdated = Extract<ProviderAdapterV2Event, { readonly type: "turn_item.updated" }>;
+type NodeUpdated = Extract<ProviderAdapterEvent, { readonly type: "node.updated" }>;
+type MessageUpdated = Extract<ProviderAdapterEvent, { readonly type: "message.updated" }>;
+type TurnItemUpdated = Extract<ProviderAdapterEvent, { readonly type: "turn_item.updated" }>;
 
 /** Running-fork text capture ends when this Codex app-server process terminates. */
 export const makeCodexGenerationEnd = () =>
@@ -434,7 +434,7 @@ export const makeCodexTextSnapshots = <Context extends CodexSnapshotTurnContext>
   readonly driver: ProviderDriverKind;
   readonly instanceId: ProviderInstanceId;
   readonly providerSessionId: ProviderSessionId;
-  readonly nativeEvents: Stream.Stream<ProviderAdapterV2InternalEvent, ProviderAdapterV2Error>;
+  readonly nativeEvents: Stream.Stream<ProviderAdapterV2InternalEvent, ProviderAdapterError>;
   readonly events: Queue.Enqueue<ProviderAdapterV2InternalEvent>;
   readonly generationEnded: Deferred.Deferred<never, ProviderTextSnapshotError>;
   readonly isGenerationEnded: () => boolean;
@@ -453,7 +453,7 @@ export const makeCodexTextSnapshots = <Context extends CodexSnapshotTurnContext>
     readonly message: MessageUpdated["message"];
     readonly turnItem: TurnItemUpdated["turnItem"];
   }>;
-}): NonNullable<ProviderAdapterV2SessionRuntime["textSnapshots"]> => {
+}): NonNullable<ProviderAdapterSessionRuntime["textSnapshots"]> => {
   const {
     activeTurns,
     agentMessageDeltas,
@@ -504,7 +504,7 @@ export const makeCodexTextSnapshots = <Context extends CodexSnapshotTurnContext>
           const context = yield* snapshotContext(owner);
           yield* agentMessageDeltas.withSnapshot(owner.nativeTurnId, (snapshot) =>
             Effect.gen(function* () {
-              const artifacts: ProviderAdapterV2Event[] = [];
+              const artifacts: ProviderAdapterEvent[] = [];
               const finalItems = (yield* Ref.get(finalAnswerItemIdsByTurn)).get(owner.nativeTurnId);
               const completedTexts = (yield* Ref.get(completedFinalAnswerTextsByTurn)).get(
                 owner.nativeTurnId,

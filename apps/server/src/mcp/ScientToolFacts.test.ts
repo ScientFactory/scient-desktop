@@ -20,8 +20,8 @@ import { FeedbackStore } from "../feedback/FeedbackStore.ts";
 import { GitManager } from "../git/GitManager.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { IssueService } from "../issue/IssueService.ts";
-import * as ClaudeAdapterV2 from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
-import * as CodexAdapterV2 from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as ClaudeAdapter from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import * as CodexAdapter from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import { LegacyV1ThreadImporter } from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { McpSignIn } from "../mcpApps/McpSignIn.ts";
@@ -33,7 +33,7 @@ import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts"
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
-import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
+import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.scient.testkit.ts";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
@@ -70,6 +70,7 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { SourceControlRepositoryService } from "../sourceControl/SourceControlRepositoryService.ts";
 import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import { TranscriptionJobs } from "../transcription/TranscriptionJobs.ts";
+import { PodcastJobs } from "../scient/podcast/PodcastJobs.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { Workflows } from "../workflows/Workflows.ts";
@@ -99,6 +100,7 @@ import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
 const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AnalyticsService)({}),
   Layer.mock(TranscriptionJobs)({}),
+  Layer.mock(PodcastJobs)({}),
   Layer.mock(AssetSigner)({}),
   Layer.mock(WorkspacePreviewRevisions)({}),
   Layer.mock(DeviceService)({}),
@@ -252,6 +254,7 @@ const BASELINE_CODEX_AUTO_PROMPT_TOOLS: ReadonlyArray<string> = [
   "scient_project_clone",
   "scient_project_create",
   "scient_project_delete",
+  "scient_project_inbox",
   "scient_project_update",
   "scient_queue",
   "scient_results_run",
@@ -302,7 +305,16 @@ const BASELINE_CODEX_AUTO_PROMPT_TOOLS: ReadonlyArray<string> = [
  * files or third parties; T3 marks force stop and thread grouping destructive.
  */
 const REVIEWED_CODEX_AUTO_PROMPT_DIFF = {
-  added: ["scient_thread_force_stop", "scient_thread_group"] as ReadonlyArray<string>,
+  // SCIENT-FORK: project podcasts. These write the project's episode files or send a script to a
+  // cloud voice, and ask like the transcription and other project-writing tools.
+  added: [
+    "scient_podcast_cancel",
+    "scient_podcast_create",
+    "scient_podcast_edit",
+    "scient_podcast_start",
+    "scient_thread_force_stop",
+    "scient_thread_group",
+  ] as ReadonlyArray<string>,
   removed: ["scient_thread_inspect", "task_status"] as ReadonlyArray<string>,
 };
 
@@ -467,7 +479,7 @@ it.layer(layerAllRegisteredTools)("ScientToolFacts", (it) => {
           .toSorted();
         expect([...SCIENT_PERSON_WAIT_TOOLS].toSorted()).toEqual(expectedPersonWait);
 
-        const codexParams = CodexAdapterV2.codexThreadRuntimeParams({
+        const codexParams = CodexAdapter.codexThreadRuntimeParams({
           backgroundCompaction: false,
           threadId: null,
           mcpSession: {
@@ -495,7 +507,7 @@ it.layer(layerAllRegisteredTools)("ScientToolFacts", (it) => {
         })
           .map((tool) => `mcp__scient__${tool.name}`)
           .toSorted();
-        expect([...ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS].toSorted()).toEqual(
+        expect([...ClaudeAdapter.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS].toSorted()).toEqual(
           expectedClaudeReadOnly,
         );
       }),

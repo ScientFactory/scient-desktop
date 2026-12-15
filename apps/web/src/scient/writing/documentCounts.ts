@@ -1,6 +1,6 @@
 import { msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /** Words in a piece of document text, for the footer's count. */
 export function countWords(text: string): number {
@@ -20,7 +20,7 @@ export interface DocumentWordCount {
  * "1,284 words", or "12 of 1,284 words" while text is selected. Components pass `useMessages()`
  * so the count follows a language switch.
  */
-export function formatWordCount(count: DocumentWordCount, resolve: MessageResolver = m): string {
+export function formatWordCount(count: DocumentWordCount, resolve: MessageResolver): string {
   const total = count.total.toLocaleString("en-US");
   return count.selected === null || count.selected === 0
     ? resolve(

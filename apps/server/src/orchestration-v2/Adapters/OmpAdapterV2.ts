@@ -105,6 +105,7 @@ import type { EventNdjsonLogger } from "@t3tools/provider-core/server/ProviderEv
 import {
   decodeOmpModelSlug,
   encodeOmpModelSlug,
+  ompReportedThinkingLevel,
   ompThinkingLevel,
   ompModelThinkingLevels,
 } from "../../provider/omp/OmpModel.ts";
@@ -152,7 +153,7 @@ import {
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 // SCIENT-FORK: Scient's wording for an account the agent signed out.
 import { scientAgentSignedOutNotice } from "../../provider/scient/ScientAgentSignedOut.ts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   makeNativeSessionAdapterV2,
   nativeSessionFailure,
@@ -273,43 +274,43 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
     defaultCwd: options.serverConfig.cwd,
     driver: target.driverKind,
     capabilities: {
-      ...AcpProviderCapabilitiesV2,
-      sessions: { ...AcpProviderCapabilitiesV2.sessions, supportsModelSwitchInSession: true },
-      threads: { ...AcpProviderCapabilitiesV2.threads, canRollbackThread: true },
+      ...AcpProviderCapabilities,
+      sessions: { ...AcpProviderCapabilities.sessions, supportsModelSwitchInSession: true },
+      threads: { ...AcpProviderCapabilities.threads, canRollbackThread: true },
       turns: {
-        ...AcpProviderCapabilitiesV2.turns,
+        ...AcpProviderCapabilities.turns,
         supportsActiveSteering: true,
         supportsQueuedMessages: true,
         // SCIENT-FORK: /goal drives Scient Agent's goal command.
         supportsNativeGoals: target.driverKind === "scient",
       },
       streaming: {
-        ...AcpProviderCapabilitiesV2.streaming,
+        ...AcpProviderCapabilities.streaming,
         streamsReasoning: true,
         streamsToolOutput: true,
       },
-      tools: { ...AcpProviderCapabilitiesV2.tools, supportsMcpTools: true },
+      tools: { ...AcpProviderCapabilities.tools, supportsMcpTools: true },
       // The agent runs with --approval-mode yolo, so it never asks before a command or file change.
       approvals: {
-        ...AcpProviderCapabilitiesV2.approvals,
+        ...AcpProviderCapabilities.approvals,
         supportsCommandApproval: false,
         supportsFileReadApproval: false,
         supportsFileChangeApproval: false,
       },
       planning: {
-        ...AcpProviderCapabilitiesV2.planning,
+        ...AcpProviderCapabilities.planning,
         emitsPlanUpdated: false,
         emitsTodoList: true,
         // SCIENT-FORK: /plan drives Scient Agent's plan mode.
         emitsProposedPlan: target.driverKind === "scient",
       },
       subagents: {
-        ...AcpProviderCapabilitiesV2.subagents,
+        ...AcpProviderCapabilities.subagents,
         supportsSubagents: true,
         emitsSubagentLifecycle: true,
       },
       checkpointing: {
-        ...AcpProviderCapabilitiesV2.checkpointing,
+        ...AcpProviderCapabilities.checkpointing,
         providerCanRollbackConversation: true,
         providerRollbackReturnsSnapshot: true,
       },
@@ -418,7 +419,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
         // The thread's folder list, which the extension reads at each agent start; rewritten
         // when a turn's folders change. Its name is one the crash cleanup above removes.
         const workspacePath = path.join(root, `scient-context-${extensionId}.txt`);
-        const workspaceText = (policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy) =>
+        const workspaceText = (policy: ProviderAdapter.ProviderAdapterRuntimePolicy) =>
           buildWorkspaceInstructions({ cwd: policy.cwd ?? cwd, workspace: policy.workspace });
         let writtenWorkspace = workspaceText(input.runtimePolicy);
         yield* Effect.acquireRelease(
@@ -1729,7 +1730,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
             : `This ${target.name} command changes provider configuration; use the provider settings instead.`;
         };
         const payload = Effect.fn("OmpAdapterV2.payload")(function* (
-          message: ProviderAdapter.ProviderAdapterV2TurnMessage,
+          message: ProviderAdapter.ProviderAdapterTurnMessage,
           selected?: { provider: string; id: string },
         ) {
           const refusal = commandRefusal(message.text);
@@ -2102,7 +2103,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 yield* client
                   .setModel(previous.model.provider, previous.model.id)
                   .pipe(Effect.ignore);
-                const oldLevel = ompThinkingLevel(previous.thinkingLevel);
+                const oldLevel = ompReportedThinkingLevel(previous.thinkingLevel);
                 if (oldLevel) yield* client.setThinkingLevel(oldLevel).pipe(Effect.ignore);
                 const actual = yield* client.getState();
                 const actualSlug =
@@ -2152,7 +2153,11 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                       candidate.provider === previous.model?.provider &&
                       candidate.id === previous.model.id,
                   )?.reasoning === true;
-                if (!unchanged && previousReasoning && !ompThinkingLevel(previous.thinkingLevel))
+                if (
+                  !unchanged &&
+                  previousReasoning &&
+                  !ompReportedThinkingLevel(previous.thinkingLevel)
+                )
                   return yield* new NativeSessionOperationError({
                     detail: `${target.name} did not report its current reasoning level; the selection was not changed.`,
                     breaksSession: false,
@@ -2175,7 +2180,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                   const desiredLevel =
                     level ??
                     (turnInput.modelSelection.model === "default"
-                      ? ompThinkingLevel(previous.thinkingLevel)
+                      ? ompReportedThinkingLevel(previous.thinkingLevel)
                       : undefined);
                   if (desiredLevel !== undefined && desiredLevel !== afterModel.thinkingLevel) {
                     mutated = true;

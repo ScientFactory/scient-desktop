@@ -421,7 +421,7 @@ export function DroidInlineSetup(props: {
   }
 
   if (isAuthenticated && isReady && updateOffer) {
-    const issue = providerUpdateIssue(props.provider, updateOffer, localError);
+    const issue = providerUpdateIssue(props.provider, updateOffer, localError, messages);
     return (
       <AssistedSetupFrame>
         <AssistedSetupUpdateStatus

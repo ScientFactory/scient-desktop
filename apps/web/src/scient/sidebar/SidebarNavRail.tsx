@@ -2,15 +2,14 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
-  AudioLinesIcon,
   ChartNoAxesColumnIcon,
   CloudIcon,
   createLucideIcon,
   HouseIcon,
   ImportIcon,
-  SettingsIcon,
+  LayoutGridIcon,
 } from "lucide-react";
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useRef, type ReactNode } from "react";
 
 import { isElectron } from "../../env";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
@@ -23,6 +22,10 @@ import {
   inspectScientProjectForOpening,
 } from "../../lib/scientProjectInitialization";
 import { useScratchProject } from "../../hooks/useScratchProject";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { APP_HOVER_DELAY_MS } from "../presentation/AppTooltipTiming";
+import { scientRecordingsSurface } from "../rightPanel/surfaces";
+import { openPodcastCollection } from "../podcast/threadPodcastDraft";
 import { openWholeLibrary } from "../sources/librarySourceRequest";
 import { readPreparedConnection } from "../../state/session";
 import { FeedbackIcon } from "../feedback/FeedbackCoordinator";
@@ -34,19 +37,16 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "../../components/ui/sidebar";
+import { Menu, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { toastManager } from "../../components/ui/toast";
 import { stackedThreadToast } from "../../components/ui/toastHelpers";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
+import { SidebarSettingsIcon } from "./SidebarSettingsIcon";
 import { useSidebarUtilityActions } from "./useSidebarUtilityActions";
 import "./sidebarNavRail.css";
 import { registerRailOtherUpdatesSlot } from "./railOtherUpdatesSlot";
 import { readCodeReviewPage } from "../codeReview/codeReviewPage";
-
-const LibrarySourceStackIcon = createLucideIcon("library-source-stack", [
-  ["path", { d: "M7.5 3h10A2.5 2.5 0 0 1 20 5.5v11", key: "back-sheet" }],
-  ["path", { d: "M4 7h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z", key: "front-sheet" }],
-  ["path", { d: "M8 12h4", key: "text" }],
-]);
+import { CollectionMenuItems } from "./CollectionMenuItems";
 
 const ScheduledTasksRailIcon = createLucideIcon("scheduled-tasks-rail", [
   ["circle", { cx: "12", cy: "12", r: "10", key: "face" }],
@@ -90,14 +90,23 @@ function railPageFor(pathname: string): RailPage | null {
   return null;
 }
 
+/** Every project's sessions in a full-width tab, as the Library and Podcasts open. */
+function openAllSessions(ref: ReturnType<typeof scopeThreadRef>) {
+  const panel = useRightPanelStore.getState();
+  panel.openScient(ref, scientRecordingsSurface());
+  panel.setMaximized(ref, true);
+}
+
 /**
- * Opens the whole personal Library beside a thread without a project. The Library lists through a
- * Scient project folder and opens PDFs beside a thread; the scratch project gives it both without
- * borrowing one of the person's projects, so its folder is set up as a Scient project first.
+ * Opens the Library, Sessions or Podcasts in a tab beside a new thread without a project. The
+ * Library lists through a Scient project folder and opens PDFs beside a thread; the scratch project
+ * gives it both without borrowing one of the person's projects, so its folder is set up as a Scient
+ * project first.
  */
-function useOpenWholeLibrary() {
+function useOpenCollection() {
   const gt = useGT();
   const router = useRouter();
+  const navigate = useNavigate();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { scratchEnvironmentId, openScratchProject } = useScratchProject();
   const handleNewThread = useNewThreadHandler();
@@ -105,50 +114,67 @@ function useOpenWholeLibrary() {
     router.state.location.state.__TSR_key ??
     router.state.location.state.key ??
     router.state.location.href;
-  return async () => {
-    // A navigation while the scratch folder is set up cancels the Library. Claiming the new-thread
+  return async (collection: "library" | "sessions" | "podcasts") => {
+    // A navigation while the scratch folder is set up cancels opening the collection. Claiming the new-thread
     // navigation only once setup is done leaves the page's own navigation alone if setup fails.
     const clickedAt = locationKey();
     const environmentId = scratchEnvironmentId(primaryEnvironmentId);
     const prepared = environmentId === null ? null : readPreparedConnection(environmentId);
     if (environmentId === null || prepared === null) {
+      // The Sessions page needs no scratch folder.
+      if (collection === "sessions") {
+        void navigate({ to: "/recordings" });
+        return;
+      }
       toastManager.add(
         stackedThreadToast({
           type: "info",
-          title: gt`The Library is not available yet`,
+          title:
+            collection === "library"
+              ? gt`The Library is not available yet`
+              : gt`Podcasts are not available yet`,
           description: gt`It opens once this computer's server is connected.`,
         }),
       );
       return;
     }
-    const project = await openScratchProject(environmentId, gt`Could not open the Library`);
+    const project = await openScratchProject(
+      environmentId,
+      collection === "library"
+        ? gt`Could not open the Library`
+        : collection === "sessions"
+          ? gt`Could not open recordings.`
+          : gt`Could not open Podcasts`,
+    );
     if (!project) return;
-    try {
-      const inspection = await inspectScientProjectForOpening(prepared, project.workspaceRoot);
-      if (inspection.state !== "initialized" && inspection.canInitialize) {
-        await initializeScientProjectForOpening({
-          prepared,
-          root: project.workspaceRoot,
-          title: project.title,
-        });
+    if (collection === "library") {
+      try {
+        const inspection = await inspectScientProjectForOpening(prepared, project.workspaceRoot);
+        if (inspection.state !== "initialized" && inspection.canInitialize) {
+          await initializeScientProjectForOpening({
+            prepared,
+            root: project.workspaceRoot,
+            title: project.title,
+          });
+        }
+      } catch (cause) {
+        // The Library still opens and offers its own setup.
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not set up the Library`,
+            description: cause instanceof Error ? cause.message : gt`Scient project setup failed.`,
+          }),
+        );
       }
-    } catch (cause) {
-      // The Library still opens and offers its own setup.
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not set up the Library`,
-          description: cause instanceof Error ? cause.message : gt`Scient project setup failed.`,
-        }),
-      );
     }
     if (locationKey() !== clickedAt) return;
     const started = await handleNewThread(scopeProjectRef(project.environmentId, project.id));
     if (!started) return;
-    openWholeLibrary({
-      threadRef: scopeThreadRef(project.environmentId, started.threadId),
-      root: project.workspaceRoot,
-    });
+    const threadRef = scopeThreadRef(project.environmentId, started.threadId);
+    if (collection === "library") openWholeLibrary({ threadRef, root: project.workspaceRoot });
+    else if (collection === "sessions") openAllSessions(threadRef);
+    else openPodcastCollection(threadRef, "all");
   };
 }
 
@@ -198,12 +224,16 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
   const [hiddenEntries] = useHiddenNavigationEntries();
   const showPullRequests = actions.pullRequestsSupported && !hiddenEntries.includes("pullRequests");
   const showIssues = actions.issuesSupported && !hiddenEntries.includes("issues");
-  const openLibrary = useOpenWholeLibrary();
-  const go =
-    (to: "/" | "/recordings" | "/settings/scheduled-tasks" | "/settings/extensions") => () => {
-      actions.closeMobileSidebar();
-      void navigate({ to });
-    };
+  const openCollection = useOpenCollection();
+  const pinned = useRef(false);
+  const pickCollection = (name: Parameters<typeof openCollection>[0]) => () => {
+    actions.closeMobileSidebar();
+    void openCollection(name);
+  };
+  const go = (to: "/" | "/settings/scheduled-tasks" | "/settings/extensions") => () => {
+    actions.closeMobileSidebar();
+    void navigate({ to });
+  };
 
   const nav = (
     <nav
@@ -222,20 +252,45 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
           onClick={go("/")}
           active={page === "home"}
         />
-        <RailItem
-          icon={<LibrarySourceStackIcon />}
-          label={gt`Library`}
-          onClick={() => {
-            actions.closeMobileSidebar();
-            void openLibrary();
-          }}
-        />
-        <RailItem
-          icon={<AudioLinesIcon />}
-          label={gt`Sessions`}
-          onClick={go("/recordings")}
-          active={page === "recordings"}
-        />
+        <SidebarMenuItem className="shrink-0">
+          <Menu
+            modal={false}
+            onOpenChange={(open, details) => {
+              // The first press pins a hover-opened menu, even after a long hover.
+              if (details.reason === "trigger-hover" && pinned.current) {
+                details.cancel();
+                return;
+              }
+              if (!open && details.reason === "trigger-press" && !pinned.current) {
+                details.cancel();
+                pinned.current = true;
+                return;
+              }
+              pinned.current = open && details.reason !== "trigger-hover";
+            }}
+          >
+            <MenuTrigger
+              openOnHover
+              delay={APP_HOVER_DELAY_MS}
+              render={
+                <SidebarMenuButton
+                  size="icon"
+                  aria-label={gt`Collections`}
+                  isActive={page === "recordings"}
+                />
+              }
+            >
+              <LayoutGridIcon />
+            </MenuTrigger>
+            <MenuPopup side="inline-end" align="start" className="min-w-40">
+              <CollectionMenuItems
+                onLibrary={pickCollection("library")}
+                onPodcasts={pickCollection("podcasts")}
+                onSessions={pickCollection("sessions")}
+              />
+            </MenuPopup>
+          </Menu>
+        </SidebarMenuItem>
         <RailItem
           icon={<ScheduledTasksRailIcon />}
           label={gt`Scheduled tasks`}
@@ -279,7 +334,7 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
           ref={registerRailOtherUpdatesSlot}
         />
         <RailItem
-          icon={<SettingsIcon />}
+          icon={<SidebarSettingsIcon />}
           label={gt`Settings`}
           onClick={actions.handleSettingsClick}
           active={page === "settings"}

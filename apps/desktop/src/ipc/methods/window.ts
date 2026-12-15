@@ -270,7 +270,9 @@ export const getPreferredSystemLanguages = DesktopIpc.makeSyncIpcMethod({
 export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL,
   result: Schema.Array(DesktopEnvironmentBootstrapSchema),
-  handler: Effect.fn("desktop.ipc.window.getLocalEnvironmentBootstraps")(function* () {
+  // The renderer polls this even while idle. Skip tracing the call and its backend reads.
+  trace: false,
+  handler: Effect.fnUntraced(function* () {
     const pool = yield* DesktopBackendPool.DesktopBackendPool;
     const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
     const instances = yield* pool.list;
@@ -446,6 +448,31 @@ export const toLocalBackendPath = DesktopIpc.makeIpcMethod({
     return Option.getOrNull(yield* windowsPathToWsl(runningDistro, path));
   }),
 });
+
+// SCIENT-FORK:START — use the OS Downloads location, including relocated and localized folders.
+export const pickProjectZip = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PICK_PROJECT_ZIP,
+  payload: Schema.Undefined,
+  result: Schema.NullOr(Schema.String),
+  handler: Effect.fn("desktop.ipc.window.pickProjectZip")(function* () {
+    const settings = yield* (yield* DesktopAppSettings.DesktopAppSettings).get;
+    if (!settings.localEnvironmentEnabled) return null;
+    const dialog = yield* ElectronDialog.ElectronDialog;
+    const owner = yield* (yield* ElectronWindow.ElectronWindow).focusedMainOrFirst;
+    const defaultPath = yield* Effect.try({
+      try: () => Electron.app.getPath("downloads"),
+      catch: () => "downloads-unavailable" as const,
+    }).pipe(Effect.option);
+    const paths = yield* dialog.pickFiles({
+      owner,
+      defaultPath,
+      multiple: false,
+      filters: [{ name: "ZIP", extensions: ["zip"] }],
+    });
+    return paths[0] ?? null;
+  }),
+});
+// SCIENT-FORK:END
 
 export const pickProjectFavicon = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PICK_PROJECT_FAVICON_CHANNEL,

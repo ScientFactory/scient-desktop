@@ -1,6 +1,6 @@
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /**
  * Provider status lines the server writes in English, keyed by their exact text, so a status
@@ -18,7 +18,7 @@ const KNOWN_PROVIDER_MESSAGES: Readonly<Record<string, string>> = {
 };
 
 /** A provider's status line in the app's language when Scient knows it. */
-export function providerStatusMessageText(message: string, resolve: MessageResolver = m): string {
+export function providerStatusMessageText(message: string, resolve: MessageResolver): string {
   const known = Object.hasOwn(KNOWN_PROVIDER_MESSAGES, message)
     ? KNOWN_PROVIDER_MESSAGES[message]
     : undefined;

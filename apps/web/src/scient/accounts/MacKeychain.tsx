@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { AccountsSnapshot, EnvironmentId } from "@t3tools/contracts";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { SettingsRow } from "~/components/settings/settingsLayout";
 import { Button } from "~/components/ui/button";
@@ -13,7 +13,6 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { sameHostEnvironmentIdsAtom } from "~/scient/sameHost";
@@ -40,14 +39,14 @@ export function MacKeychain({
       <SettingsRow
         title={
           <StoreTitle
-            name={keychain ? storeName : gt`Scient vault`}
+            name={storeName}
             domain="apple.com"
             status={
               keychain
-                ? gt`Protects Scient Accounts`
-                : store.developmentIdentity
-                  ? gt`Development copy · private file`
-                  : gt`Vault uses a local file`
+                ? store.usesHelper
+                  ? "Scient Credentials"
+                  : gt`Protects Scient Accounts`
+                : undefined
             }
           />
         }
@@ -84,6 +83,7 @@ function KeychainDialog({
     useAtomValue(sameHostEnvironmentIdsAtom).has(environmentId) &&
     window.desktopBridge?.openExternal !== undefined &&
     isMacPlatform(navigator.platform);
+  const m = useMessages();
   const read = useAccountCommand(accountsState.readSnapshot, environmentId);
   const [test, setTest] = useState<"idle" | "checking" | "passed" | "failed">("idle");
   const keychain = store.protection === "keychain";
@@ -116,7 +116,7 @@ function KeychainDialog({
         if (!next) onClose();
       }}
     >
-      <DialogPopup data-accounts-dialog>
+      <DialogPopup data-accounts-dialog className="max-w-xl">
         <DialogHeader>
           <DialogTitle>{keychain ? storeName : <T>Scient vault</T>}</DialogTitle>
         </DialogHeader>
@@ -144,8 +144,8 @@ function KeychainDialog({
             {move && (
               <p>
                 <T>
-                  Restart to protect this vault with a new Keychain key. Older backups keep their
-                  original protection.
+                  Scient Credentials protects this vault with a new Keychain key. Switching restarts
+                  Scient. Older versions and the CLI can’t open the upgraded vault.
                 </T>
               </p>
             )}
@@ -197,7 +197,7 @@ function KeychainDialog({
             )}
           </div>
         </DialogPanel>
-        {(local || store.credentialsHelper !== undefined) && (
+        {((local && keychain) || store.credentialsHelper !== undefined) && (
           <DialogFooter>
             {local && keychain && (
               <Button
@@ -247,7 +247,7 @@ function KeychainDialog({
                   }
                 }}
               >
-                {keychain ? <T>Use Scient Credentials</T> : <T>Move to Keychain</T>}
+                <T>Use Scient Credentials</T>
               </Button>
             )}
           </DialogFooter>

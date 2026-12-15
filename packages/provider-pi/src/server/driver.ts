@@ -21,10 +21,10 @@ import { piUsageReader, type PiUsageReaderEnv } from "./usage.ts";
 import { PiMaintenanceResolver } from "./maintenance.ts";
 import { makePiTextGeneration } from "./textGeneration.ts";
 import {
-  makePiAdapterV2,
+  makePiAdapter,
   piContinuationRequestsIfProvided,
-  type PiAdapterV2Options,
-  type PiAdapterV2DriverEnv,
+  type PiAdapterOptions,
+  type PiAdapterDriverEnv,
 } from "./adapter.ts";
 import { makePiRpcClient } from "./rpcClient.ts";
 import { makePiRpcConnection } from "./rpc.ts";
@@ -63,7 +63,7 @@ export const piMaintenanceResolver = PiMaintenanceResolver;
 // SCIENT-FORK:END
 
 export type PiDriverEnv =
-  | PiAdapterV2DriverEnv
+  | PiAdapterDriverEnv
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
   | HttpClient.HttpClient
@@ -95,7 +95,7 @@ export interface PiRuntimeResolution<Requirements = never, Extension extends obj
   /** Optional app-owned prompt, canonical tool projection, and receipt behavior. */
   // SCIENT-FORK:START — keep host instruction copy optional and app supplied.
   readonly adapterOptions?: Pick<
-    PiAdapterV2Options,
+    PiAdapterOptions,
     "runtimeGuidance" | "toolNameMap" | "mapTurnStartError" | "orchestrationInstructions"
   >;
   // SCIENT-FORK:END
@@ -215,7 +215,7 @@ export function makePiDriver<Requirements = never, Extension extends object = {}
         ),
       );
       const continuationRequests = yield* piContinuationRequestsIfProvided;
-      const orchestrationAdapter = yield* makePiAdapterV2({
+      const orchestrationAdapter = yield* makePiAdapter({
         instanceId: input.instanceId,
         settings: effectiveConfig,
         environment: effectiveEnvironment,

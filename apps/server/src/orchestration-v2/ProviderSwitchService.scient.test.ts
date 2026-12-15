@@ -15,7 +15,7 @@ import {
   makeProviderAdapter,
   emptyState,
   modelSelection,
-} from "./testkit/ProviderSessionManagerTestHarness.ts";
+} from "../../testkit/ProviderSessionManagerTestHarness.ts";
 import * as DateTime from "effect/DateTime";
 import * as Ref from "effect/Ref";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -29,7 +29,7 @@ import {
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 
 it.effect.each([
   { name: "per-thread workspace", multiple: true, perThread: true, transition: "reuse" },
@@ -127,9 +127,9 @@ const currentInstanceId = ProviderInstanceId.make("codex_primary");
 const currentSessionId = ProviderSessionId.make("session_primary");
 const recordedAt = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const capabilitiesWithoutModelSwitch = {
-  ...CodexProviderCapabilitiesV2,
+  ...CodexProviderCapabilities,
   sessions: {
-    ...CodexProviderCapabilitiesV2.sessions,
+    ...CodexProviderCapabilities.sessions,
     supportsModelSwitchInSession: false,
   },
 };
@@ -159,13 +159,11 @@ function aliasProjection(): OrchestrationV2ThreadProjection {
 
 function layerAliasTest(
   metadata: Readonly<Record<string, { continuationKey: string }>>,
-  planSelectionTransition: ProviderAdapter.ProviderAdapterV2["Service"]["planSelectionTransition"] = () =>
+  planSelectionTransition: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"] = () =>
     Effect.succeed({ type: "restart_session" }),
   realPath?: FileSystem.FileSystem["realPath"],
 ) {
-  const adapter = (
-    instanceId: ProviderInstanceId,
-  ): ProviderAdapter.ProviderAdapterV2["Service"] => ({
+  const adapter = (instanceId: ProviderInstanceId): ProviderAdapter.ProviderAdapter["Service"] => ({
     instanceId,
     driver,
     getCapabilities: () => Effect.succeed(capabilitiesWithoutModelSwitch),

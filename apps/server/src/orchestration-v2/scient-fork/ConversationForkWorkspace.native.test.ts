@@ -30,7 +30,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import { CheckpointServiceV2 } from "../CheckpointService.ts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   makeNativeSessionAdapterV2,
   NativeSessionOperationError,
@@ -41,9 +41,9 @@ import * as GitManager from "../../git/GitManager.ts";
 import * as GitVcs from "../../vcs/GitVcsDriver.ts";
 import * as VcsRegistry from "../../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
-import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
 import { layerFromAdapters as makeLayer } from "../ProviderAdapterRegistry.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
 import { OrchestrationEffectWorkerV2 } from "../EffectWorker.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
@@ -52,7 +52,7 @@ import { ConversationForkService } from "./ConversationForkService.ts";
 import { observeCheckpointOwnership } from "./checkpointOwnershipCompletion.testkit.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import { layerFromPath as makeSqlitePersistenceLive } from "../../persistence/Sqlite.ts";
-import { forkConversation, conversationForkOf } from "../testkit/ConversationForkCommand.ts";
+import { forkConversation, conversationForkOf } from "../../../testkit/ConversationForkCommand.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "fixture" };
@@ -90,7 +90,7 @@ const makeRuntime = (
       {
         instanceId,
         driver: ProviderDriverKind.make("codex"),
-        getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+        getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
         planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
         openSession: () => Effect.die("A workspace fork must not execute a provider"),
       },
@@ -521,7 +521,7 @@ it.live(
             const adapter = makeNativeSessionAdapterV2({
               instanceId,
               driver: ProviderDriverKind.make("codex"),
-              capabilities: AcpProviderCapabilitiesV2,
+              capabilities: AcpProviderCapabilities,
               defaultCwd: process.cwd(),
               idAllocator: yield* IdAllocator.IdAllocatorV2,
               mcpSessionInjection: false,

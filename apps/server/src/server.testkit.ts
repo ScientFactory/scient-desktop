@@ -72,6 +72,7 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 // SCIENT-FORK: Scient WhatsApp link.
+import { WhatsAppTalk } from "./scient/whatsapp/WhatsAppTalk.ts";
 import { WhatsAppService } from "./scient/whatsapp/WhatsAppService.ts";
 import { HTTP_ROUTER_CONFIG, layerMakeRoutes } from "./server.ts";
 import { ScientExtensionsLayerLive } from "./scient/extensions/ExtensionsLayers.ts";
@@ -118,14 +119,14 @@ import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import {
   threadCreated as transferV2ThreadCreated,
   THREAD_ID as transferV2ThreadId,
-} from "../integration/TransferBudgetV2Fixture.integration.ts";
+} from "../benchmarks/TransferBudgetV2Fixture.integration.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import { layer as orchestrationEventStoreLayer } from "./persistence/OrchestrationEventStore.ts";
 import { OrchestrationEventStore } from "./persistence/OrchestrationEventStore.ts";
 import { type ProviderVoiceTranscriptCorrection } from "./provider/ScientProviderInstanceSeams.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
-import { CodexProviderCapabilitiesV2 } from "./orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapter.ts";
 import { makeNativeSessionAdapterV2 } from "./orchestration-v2/Adapters/NativeSessionAdapterV2.ts";
 import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ModelManifest from "./provider/ModelManifest.ts";
@@ -262,7 +263,7 @@ export const nativeAdmissionInstance: ProviderInstance = {
   orchestrationAdapter: {
     instanceId: defaultModelSelection.instanceId,
     driver: ProviderDriverKind.make("codex"),
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: () => Effect.die("This route fixture must not open a provider session"),
   },
@@ -835,6 +836,7 @@ export const buildAppUnderTest = (options?: {
             }),
             Layer.mock(UsageLimitSources.UsageLimitSources)({
               current: Effect.succeed([]),
+              resetActivity: Stream.make([]), // SCIENT-FORK
               streamChanges: Stream.make([]),
               refresh: Effect.void,
               ...options?.layers?.usageLimitSources,
@@ -955,7 +957,8 @@ export const buildAppUnderTest = (options?: {
               sessionsForThread: () => Effect.succeed([]),
             }),
             // SCIENT-FORK: no WhatsApp link in server tests.
-            Layer.mock(WhatsAppService)({}),
+            Layer.mock(WhatsAppService)({ talk: undefined }),
+            Layer.mock(WhatsAppTalk)({ disable: Effect.void }),
           ),
         ),
         Layer.provide(serverSettingsLayer),
@@ -1928,7 +1931,7 @@ export const makeNativeArchiveFixture = Effect.fn("makeNativeArchiveFixture")(fu
     driver: ProviderDriverKind.make("codex"),
     idAllocator: app.v2.idAllocator,
     defaultCwd: app.cwd,
-    capabilities: CodexProviderCapabilitiesV2,
+    capabilities: CodexProviderCapabilities,
     continuations: { offer: () => Effect.void },
     open: () =>
       Effect.succeed({

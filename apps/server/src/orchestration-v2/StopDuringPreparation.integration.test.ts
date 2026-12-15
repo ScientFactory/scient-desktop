@@ -17,19 +17,19 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { CodexOrchestratorReplayHarness } from "./Adapters/CodexAdapterV2.testkit.ts";
+import { CodexOrchestratorReplayHarness } from "./Adapters/CodexAdapter.testkit.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
-import { layerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import {
   materializeReplayTranscriptWorkspace,
   readProviderReplayTranscript,
 } from "@t3tools/provider-testing/replayTranscript";
-import { PROPOSED_PLAN_PROMPT } from "./testkit/fixtures/shared.ts";
+import { PROPOSED_PLAN_PROMPT } from "../../testkit/fixtures/shared.ts";
 
 it.live.each(["run.interrupt", "thread.stop"] as const)(
   "public %s cancels a blocked Git baseline before any native message offer",
@@ -74,7 +74,7 @@ it.live.each(["run.interrupt", "thread.stop"] as const)(
         })),
       ).pipe(Layer.provide(VcsProcess.layer), Layer.provide(NodeServices.layer));
       const recorded = yield* readProviderReplayTranscript(
-        new URL("./testkit/fixtures/proposed_plan/codex_transcript.ndjson", import.meta.url),
+        new URL("../../testkit/fixtures/proposed_plan/codex_transcript.ndjson", import.meta.url),
       );
       const transcript = yield* CodexOrchestratorReplayHarness.decodeTranscript(
         materializeReplayTranscriptWorkspace(recorded, cwd),

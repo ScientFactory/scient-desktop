@@ -320,3 +320,44 @@ it.effect("only the rerouted tab's own article confirms the way in, never anothe
     expect(again.navigated[0]).toContain(encodeURIComponent("https://idp.two.edu/shibboleth"));
   }),
 );
+
+it.effect(
+  "a proxied article confirms the rewrite without treating raw links as authenticated",
+  () =>
+    Effect.gen(function* () {
+      const library = university({ proxyUrl: "https://login.ezproxy.example.edu/login?url={url}" });
+      const article = "https://journal.fixture.org/article/1";
+      const proxied = "https://journal-fixture-org.ezproxy.example.edu/article/1";
+      expect(yield* open(article, [library], tab(article))).toEqual({ routed: true });
+      expect(yield* open(proxied, [library], tab(proxied))).toEqual({ routed: false });
+      yield* TestClock.adjust("3 minutes");
+      const next = article + "2";
+      expect(yield* open(next, [library], tab(next))).toEqual({ routed: true });
+    }),
+);
+
+it.effect("Back before a proxy responds never establishes a raw journal session", () =>
+  Effect.gen(function* () {
+    const library = university({ proxyUrl: "https://login.ezproxy.example.edu/login?url={url}" });
+    const article = "https://back.fixture.org/article/1";
+    expect(yield* open(article, [library], tab(article))).toEqual({ routed: true });
+    expect(yield* open(article, [library], tab(article))).toEqual({ routed: false });
+    const next = article + "2";
+    expect(yield* open(next, [library], tab(next))).toEqual({ routed: true });
+  }),
+);
+
+it.effect("proxy returns can rewrite hyphens and article paths without losing the route", () =>
+  Effect.gen(function* () {
+    const library = university({ proxyUrl: "https://login.ezproxy.example.edu/login?url={url}" });
+    for (const host of ["www-thieme--connect-de", "www.thieme-connect.de"]) {
+      const article = "https://www.thieme-connect.de/products/abstract";
+      const proxied = "https://" + host + ".ezproxy.example.edu/products/full";
+      expect(yield* open(article, [library], tab(article))).toEqual({ routed: true });
+      expect(yield* open(proxied, [library], tab(proxied))).toEqual({ routed: false });
+      yield* TestClock.adjust("3 minutes");
+    }
+    const next = "https://www.thieme-connect.de/products/another";
+    expect(yield* open(next, [library], tab(next))).toEqual({ routed: true });
+  }),
+);

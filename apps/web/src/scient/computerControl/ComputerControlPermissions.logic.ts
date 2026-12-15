@@ -1,7 +1,7 @@
 import type { ToolHostPermission } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export const COMPUTER_CONTROL_PERMISSIONS: ReadonlyArray<ToolHostPermission> = [
   "screen-recording",
@@ -36,7 +36,7 @@ const SCREEN_STILL_OFF = msg(
 export const computerControlPermissionDescription = (
   permission: ToolHostPermission,
   state: { readonly granted: boolean; readonly requested: boolean },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string => {
   const base = resolve(COMPUTER_CONTROL_PERMISSION_COPY[permission].description);
   if (state.granted || permission !== "screen-recording") return base;

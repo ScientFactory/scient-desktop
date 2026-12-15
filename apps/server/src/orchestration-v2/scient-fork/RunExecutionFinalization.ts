@@ -15,7 +15,7 @@ import * as Schema from "effect/Schema";
 import type * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
   ProviderAdapterTurnStartError,
-  type ProviderAdapterV2SessionRuntime,
+  type ProviderAdapterSessionRuntime,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { RunExecutionServiceV2StartRootRunInput } from "../RunExecutionService.ts";
 
@@ -32,7 +32,7 @@ export const makeOwnedRunFinalizer = Effect.fnUntraced(function* <
   R,
 >(
   input: {
-    readonly session: Pick<ProviderAdapterV2SessionRuntime, "driver" | "droidSteerTerminalHeld">;
+    readonly session: Pick<ProviderAdapterSessionRuntime, "driver" | "droidSteerTerminalHeld">;
     readonly attempt: { readonly id: RunAttemptId };
     readonly run: { readonly threadId: ThreadId };
   },

@@ -1,12 +1,18 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
+import { deadlineAfter } from "@t3tools/client-runtime/clock";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "../env";
-import { NoProjectsHero } from "../components/NoProjectsHero";
+// SCIENT-FORK:START — wait for project discovery before preparing a projectless draft.
+import { useAtomValue } from "@effect/atom-react";
+import { draftEnvironmentsSettledAtom } from "~/scient/drafts/draftEnvironmentsSettled";
+import { EmptyWorkspaceStart } from "~/scient/onboarding/EmptyWorkspaceStart";
+// SCIENT-FORK:END
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
 import { HostedEmptyState } from "../components/HostedEmptyState";
@@ -16,6 +22,7 @@ import { HostedLanding } from "~/scient/hosted/HostedLanding";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
   readProject,
@@ -23,9 +30,16 @@ import {
   useProjects,
   useVisibleThreadShells,
 } from "../state/entities";
-import { useEnvironments } from "../state/environments";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironments,
+  usePrimaryEnvironment,
+} from "../state/environments";
+import { expectsPrimaryEnvironment, useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ScientGettingStartedGate } from "~/scient/onboarding/ScientGettingStartedGate";
 import { ChatLoadingState } from "../components/ChatLoadingState";
+
+const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
 
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
@@ -48,6 +62,9 @@ function IndexDraftLanding() {
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
+  const primary = usePrimaryEnvironment();
+  const primaryHasSnapshot = useEnvironmentShellHasSnapshot(primary?.environmentId ?? null);
+  const connected = useConnectedEnvironmentIds();
   const handleNewThread = useNewThreadHandler();
   const router = useRouter();
   // Read at effect time; this page can stay mounted while the router is already navigating away.
@@ -55,18 +72,57 @@ function IndexDraftLanding() {
   const startedAttemptRef = useRef<number | null>(null);
   const [startState, setStartState] = useState({ failed: false, retryRequest: 0 });
 
+  // A linked machine's cache can beat primary discovery. Bound the wait in case
+  // discovery fails before the primary even has a connection state.
+  const [deadline] = useState(() => deadlineAfter(PRIMARY_STARTUP_TIMEOUT_MS));
+  const phase = primary?.connection.phase ?? "available";
+  const starting = phase === "available" || phase === "connecting";
+  const waitingForPrimary =
+    !bootstrapped &&
+    !primaryHasSnapshot &&
+    (starting || phase === "connected") &&
+    expectsPrimaryEnvironment();
+  const timedOut = useDeadlinePassed(waitingForPrimary ? deadline : null);
+
+  const recentProjects = sortScopedProjectsForSidebar(
+    projects.filter((project) => project.archivedAt == null),
+    threads,
+    "updated_at",
+  );
+  // Keep the primary's cached projects usable while it connects. If every
+  // machine is offline, preserve the existing recency order.
+  const availableProject = recentProjects.find(
+    (project) =>
+      connected.includes(project.environmentId) ||
+      (starting && project.environmentId === primary?.environmentId),
+  );
   const mostRecentProject =
-    sortScopedProjectsForSidebar(
-      projects.filter((project) => project.archivedAt == null),
-      threads,
-      "updated_at",
-    )[0] ?? null;
+    waitingForPrimary && !timedOut ? null : (availableProject ?? recentProjects[0] ?? null);
+  // SCIENT-FORK:START — the internal Scratch project alone is still an empty workspace.
+  const projectsSettled = useAtomValue(draftEnvironmentsSettledAtom);
+  const emptyStart =
+    threads.length === 0 &&
+    recentProjects.length === 1 &&
+    mostRecentProject !== null &&
+    isScratchProject(
+      mostRecentProject,
+      mostRecentProject.environmentId === primary?.environmentId
+        ? primary.serverConfig?.scratchWorkspaceRoot
+        : null,
+    );
+  // SCIENT-FORK:END
+  const waitingForProjects = (mostRecentProject === null || emptyStart) && !projectsSettled;
   const attempt = startState.retryRequest;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
   useEffect(() => {
     // Starting a draft after the user has left would replace the page they picked.
-    if (mostRecentProject === null || startedAttemptRef.current === attempt || !isStillOnIndex()) {
+    if (
+      waitingForProjects ||
+      mostRecentProject === null ||
+      startedAttemptRef.current === attempt ||
+      !isStillOnIndex()
+    ) {
       return;
     }
     const projectRef = scopeProjectRef(mostRecentProject.environmentId, mostRecentProject.id);
@@ -75,7 +131,11 @@ function IndexDraftLanding() {
     }
     startedAttemptRef.current = attempt;
     // SCIENT-FORK:START — an automatic claim yields to any explicit navigation.
-    void handleNewThread(projectRef, { replace: true, navigationKind: "automatic" })
+    void handleNewThread(projectRef, {
+      replace: true,
+      navigationKind: "automatic",
+      ...(emptyStart ? { showStartCards: true } : {}),
+    })
       // SCIENT-FORK:END
       .then((opened) => {
         // SCIENT-FORK:START — a superseded automatic claim also resolves null; retrying it
@@ -89,11 +149,10 @@ function IndexDraftLanding() {
       .catch(() => {
         setStartState((state) => ({ ...state, failed: true }));
       });
-  }, [attempt, handleNewThread, mostRecentProject]);
+  }, [attempt, emptyStart, handleNewThread, mostRecentProject, waitingForProjects]);
 
-  if (!bootstrapped) {
-    return <ChatLoadingState />;
-  }
+  if (waitingForProjects) return <ChatLoadingState />;
+
   if (mostRecentProject !== null) {
     return startState.failed ? (
       <DraftStartError
@@ -108,8 +167,11 @@ function IndexDraftLanding() {
       <ChatLoadingState />
     );
   }
+  if (!bootstrapped) {
+    return <ChatLoadingState />;
+  }
   // ScientGettingStartedGate owns the optional local setup before this fallback.
-  return <NoProjectsHero />;
+  return <EmptyWorkspaceStart />;
 }
 
 function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {

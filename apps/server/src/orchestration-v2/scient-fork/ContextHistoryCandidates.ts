@@ -106,7 +106,7 @@ export const readContextHistoryCandidates = Effect.fn("ContextHistory.readCandid
       SELECT COALESCE(frozen.item_json, item.payload_json) AS body,
         history.position AS ordinal, 0 AS cohort, history.source_thread_id <> ${threadId} AS inherited,
         history.position AS fork_position
-      FROM scient_fork_history AS history
+      FROM scient_read_fork_history AS history
       LEFT JOIN scient_fork_frozen_items AS frozen ON frozen.thread_id = history.thread_id AND frozen.position = history.position
       LEFT JOIN orchestration_v2_projection_turn_items AS item ON item.turn_item_id = history.source_item_id
       WHERE history.thread_id = ${threadId} AND ${runIds === undefined || runIds.includes(null) ? 1 : 0} = 1
@@ -114,7 +114,7 @@ export const readContextHistoryCandidates = Effect.fn("ContextHistory.readCandid
       SELECT payload_json, ordinal, 1, 0, NULL FROM orchestration_v2_projection_turn_items AS item
       WHERE item.thread_id = ${threadId}
         ${runIds === undefined ? sql`` : sql`AND (run_id IN (SELECT value FROM json_each(${encodeRuns(runIds)})) OR (${runIds.includes(null) ? 1 : 0} = 1 AND run_id IS NULL))`}
-        AND NOT EXISTS (SELECT 1 FROM scient_fork_history WHERE thread_id = ${threadId} AND source_item_id = item.turn_item_id)
+        AND NOT EXISTS (SELECT 1 FROM scient_read_fork_history WHERE thread_id = ${threadId} AND source_item_id = item.turn_item_id)
     )
     SELECT fork_position, json_extract(body, '$.id') AS id, json_extract(body, '$.type') AS type,
       CASE WHEN inherited THEN NULL ELSE json_extract(body, '$.runId') END AS run_id,

@@ -31,7 +31,6 @@ import {
 } from "./providerConnectionPresentation";
 import { useProviderEnableAction } from "./useProviderEnableAction";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
-import { m } from "~/i18n/messages";
 
 const DEVICE_METHOD = "muse_device";
 const KEY_METHOD = "muse_key";
@@ -114,9 +113,9 @@ function MuseAccountSetup(props: {
     if (!deviceCode || !startedHere.current || openedInteraction.current === deviceCode.id) return;
     openedInteraction.current = deviceCode.id;
     openAuthorizationPage(deviceCode.url).catch(() => {
-      setError(m(msg("Couldn’t open Meta’s sign-in page. Use Reopen sign-in page.")));
+      setError(messages(msg("Couldn’t open Meta’s sign-in page. Use Reopen sign-in page.")));
     });
-  }, [deviceCode, openAuthorizationPage]);
+  }, [deviceCode, messages, openAuthorizationPage]);
 
   async function run(
     action: PendingAction,
@@ -140,7 +139,7 @@ function MuseAccountSetup(props: {
             setError(
               failure instanceof Error
                 ? failure.message
-                : m(msg("Muse sign-in failed. Try again.")),
+                : messages(msg("Muse sign-in failed. Try again.")),
             );
           }
           {
@@ -148,7 +147,7 @@ function MuseAccountSetup(props: {
             break finishAction;
           }
         } catch {
-          setError(m(msg("Muse sign-in failed. Try again.")));
+          setError(messages(msg("Muse sign-in failed. Try again.")));
           {
             actionResult = false;
             break finishAction;
@@ -251,7 +250,7 @@ function MuseAccountSetup(props: {
                 disabled={props.readOnly}
                 onClick={() =>
                   void openAuthorizationPage(deviceCode.url).catch(() => {
-                    setError(m(msg("Couldn’t open Meta’s sign-in page.")));
+                    setError(messages(msg("Couldn’t open Meta’s sign-in page.")));
                   })
                 }
                 size="sm"
@@ -287,7 +286,7 @@ function MuseAccountSetup(props: {
             onClick={() =>
               void ensureLocalApi()
                 .dialogs.confirm(
-                  m(
+                  messages(
                     msg`Sign out of ${{ provider: props.displayName }} on ${{ computer: providerRuntimeComputerLabel(provider, messages) }}? This stops running threads that share this sign-in. Thread history is kept.`,
                   ),
                 )

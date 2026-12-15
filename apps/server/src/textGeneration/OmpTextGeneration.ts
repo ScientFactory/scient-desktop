@@ -1,5 +1,7 @@
 import {
   investigationUnsupported,
+  jsonForTextGenerationReply,
+  podcastTextRequest,
   timeoutResponse,
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import { TextGenerationError, type ModelSelection } from "@t3tools/contracts";
@@ -8,7 +10,6 @@ import {
   getModelSelectionStringOptionValue,
   MODEL_TOKEN_LIMIT_MESSAGE,
 } from "@t3tools/shared/model";
-import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -132,10 +133,12 @@ export const makeOmpTextGeneration = Effect.fn("makeOmpTextGeneration")(function
       | "generateCommitMessage"
       | "generatePrContent"
       | "generateBranchName"
+      | "generatePodcastText"
       | "generateThreadTitle";
     readonly cwd: string;
     readonly prompt: string;
     readonly outputSchema: S;
+    readonly plainTextReply?: true;
     readonly modelSelection: ModelSelection;
   }): Effect.Effect<S["Type"], TextGenerationError, S["DecodingServices"]> =>
     Effect.scoped(
@@ -343,7 +346,7 @@ export const makeOmpTextGeneration = Effect.fn("makeOmpTextGeneration")(function
         }
         // oxlint-disable-next-line t3code/no-inline-schema-compile -- The caller supplies a distinct output schema per generation request.
         return yield* Schema.decodeEffect(Schema.fromJsonString(input.outputSchema))(
-          extractJsonObject(raw),
+          jsonForTextGenerationReply(raw, input.plainTextReply),
         );
       }).pipe(
         Effect.mapError((cause) =>
@@ -368,6 +371,9 @@ export const makeOmpTextGeneration = Effect.fn("makeOmpTextGeneration")(function
     );
 
   return {
+    generatePodcastText: Effect.fn("OmpTextGeneration.generatePodcastText")(function (input) {
+      return runJson(podcastTextRequest(input));
+    }),
     generateCommitMessage: (input) => {
       const built = buildCommitMessagePrompt({
         branch: input.branch,

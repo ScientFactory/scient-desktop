@@ -1,9 +1,8 @@
 import {
-  ANTIGRAVITY_ACP_TARGETS,
   compareManagedRuntimeVersions,
   MANAGED_RUNTIME_POLICY,
   resolveAntigravityAcpCatalogAsset,
-  resolveReviewedAntigravityArtifact,
+  resolveAntigravityCliPolicy,
 } from "@scientfactory/provider-runtime";
 import {
   parseAntigravityCliRelease,
@@ -124,14 +123,15 @@ export function resolveAntigravityCliCatalogAsset(
   arch: string,
   musl = false,
 ): AntigravityCliCatalogAsset | undefined {
-  const acpTarget = ANTIGRAVITY_ACP_TARGETS.find(
-    (target) => target.platform === platform && target.arch === arch,
-  );
-  if (!acpTarget) return undefined;
-  const policy = resolveReviewedAntigravityArtifact({
-    platform: acpTarget.platform,
-    arch: acpTarget.arch,
-    ...(acpTarget.platform === "linux" ? { libc: musl ? "musl" : "glibc" } : {}),
+  if (
+    (platform !== "darwin" && platform !== "linux" && platform !== "win32") ||
+    (arch !== "arm64" && arch !== "x64")
+  )
+    return undefined;
+  const policy = resolveAntigravityCliPolicy({
+    platform,
+    arch,
+    ...(platform === "linux" ? { libc: musl ? "musl" : "glibc" } : {}),
   });
   const artifact = policy
     ? resolveManagedRuntimeCatalogArtifact({

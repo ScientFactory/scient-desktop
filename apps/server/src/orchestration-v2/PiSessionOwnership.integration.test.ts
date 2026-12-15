@@ -1,3 +1,4 @@
+import * as ThreadViewers from "./ThreadViewers.ts";
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 /** Native Pi JSONL and the actual manager; only the peer and publication gate are controlled. */
@@ -16,7 +17,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
-import type { ProviderAdapterV2SessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -31,7 +32,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as Config from "../config.ts";
 import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts";
-import * as ScientTestProviderHost from "./testkit/ScientTestProviderHost.ts";
+import * as ScientTestProviderHost from "../../testkit/ScientTestProviderHost.ts";
 import * as McpRegistry from "../mcp/McpSessionRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { makeProviderRegistryMock } from "../provider/testUtils/providerRegistryMock.ts";
@@ -47,7 +48,7 @@ import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.
 import { layerSingle as makeSingleLayer } from "./ProviderAdapterRegistry.ts";
 import { ProviderSessionManagerV2, layerWithOptions } from "./ProviderSessionManager.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { layerProviderRuntimeTestServices } from "./testkit/ProviderRuntimeTestServices.ts";
+import { layerProviderRuntimeTestServices } from "../../testkit/ProviderRuntimeTestServices.ts";
 
 function processIsLive(pid: number): boolean {
   try {
@@ -72,6 +73,7 @@ const fixtureServices = Layer.mergeAll(
   Layer.merge(NodeServices.layer, ThreadCommandExecutor.layer),
   IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
+  ThreadViewers.layer,
   Config.layerTest(process.cwd(), { prefix: "pi-native-owner-" }).pipe(
     Layer.provide(Layer.merge(NodeServices.layer, ThreadCommandExecutor.layer)),
   ),
@@ -79,7 +81,7 @@ const fixtureServices = Layer.mergeAll(
 const outer = ScientTestProviderHost.layer.pipe(Layer.provideMerge(fixtureServices));
 
 /** Attaches a thread and runs one prompt; `/handoff <file>` moves the fake Pi to that file. */
-const promptTurn = (session: ProviderAdapterV2SessionRuntime, thread: string, text: string) =>
+const promptTurn = (session: ProviderAdapterSessionRuntime, thread: string, text: string) =>
   Effect.gen(function* () {
     const threadId = ThreadId.make(thread);
     const providerThread: OrchestrationV2ProviderThread = yield* session.ensureThread({
@@ -88,7 +90,7 @@ const promptTurn = (session: ProviderAdapterV2SessionRuntime, thread: string, te
       runtimePolicy: policy,
     });
     // Subscribe before the prompt so no event of the turn is missed.
-    const subscription = yield* session.subscribeEvents!;
+    const subscription = yield* session.subscribeEvents!();
     yield* session.startTurn({
       appThread: {
         id: threadId,

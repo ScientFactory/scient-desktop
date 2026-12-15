@@ -6,8 +6,10 @@ import type {
   EnvironmentId,
 } from "@t3tools/contracts";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { getMessages } from "gt-react";
 
 import type {
+  TranslatableMessage,
   WorkspaceFileSessionProblem,
   WorkspaceFileSessionRegistry,
 } from "~/components/files/workspaceFileSessionRegistry";
@@ -74,6 +76,7 @@ export async function flushFolderEditors(
   editors: WindowEditors,
   locate: LocateFiles,
 ): Promise<FlushAnswer> {
+  const m = await getMessages();
   const locations = new Map<string, EditorFlushFileLocation>();
   const inventory = () => {
     const found = new Map<string, MarkdownPersistenceTarget>();
@@ -117,15 +120,18 @@ export async function flushFolderEditors(
     const fail = (
       target: MarkdownPersistenceTarget,
       reason: EditorFlushFailureReason,
-      message?: string,
+      message?: string | TranslatableMessage,
     ) => {
       const path = nameOf(target);
       if (failures.has(path)) return;
-      failures.set(path, {
-        path,
-        reason,
-        message: (message ?? MESSAGES[reason]).slice(0, MAX_MESSAGE),
-      });
+      // A reported message is plain text; only Scient's own message is the reader's to translate.
+      const text =
+        message === undefined
+          ? MESSAGES[reason]
+          : typeof message === "string"
+            ? message
+            : m(message.translate);
+      failures.set(path, { path, reason, message: text.slice(0, MAX_MESSAGE) });
     };
 
     // Visual input first: committing it puts it into the documents saved below.
@@ -206,7 +212,7 @@ function documentIsSettled(snapshot: ReturnType<MarkdownPersistenceLease["getSna
 
 function problemFailure(
   problem: WorkspaceFileSessionProblem,
-): [EditorFlushFailureReason, string | undefined] {
+): [EditorFlushFailureReason, string | TranslatableMessage | undefined] {
   return problem.kind === "conflict" ? ["conflict", undefined] : ["save-failed", problem.message];
 }
 
@@ -217,12 +223,12 @@ function unsavedNow(
 ): ReadonlyArray<{
   readonly target: MarkdownPersistenceTarget;
   readonly reason: EditorFlushFailureReason;
-  readonly message?: string;
+  readonly message?: string | TranslatableMessage;
 }> {
   const found: Array<{
     target: MarkdownPersistenceTarget;
     reason: EditorFlushFailureReason;
-    message?: string;
+    message?: string | TranslatableMessage;
   }> = [];
   for (const target of editors.compositions.composingWhere(select))
     found.push({ target, reason: "composing" });

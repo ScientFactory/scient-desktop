@@ -50,4 +50,47 @@ describe("rehypeScientBidi upstream assertion conservation", () => {
       expect(block!.properties.dir, `dir=${JSON.stringify(authored)}`).toBe(expected);
     }
   });
+
+  it("keeps prose direction separate from inline math", () => {
+    const math = (letter: string) =>
+      element("span", [text(`${letter}_{max} + ${letter}_{min}`)], {
+        dir: "ltr",
+        dataMarkdownMath: "inline",
+      });
+    const [paragraph, list] = directed(
+      element("p", [text("المتغيرات "), math("a"), text("، "), math("b"), text("، "), math("c")]),
+      element("ul", [
+        element("li", [text("المتغيرات: "), math("a"), text("، "), math("b")]),
+        element("li", [text("القيم: "), math("x"), text("، "), math("y")]),
+      ]),
+    );
+    expect(paragraph!.properties.dir).toBe("rtl");
+    expect(list!.properties.dir).toBe("rtl");
+  });
+
+  it("gives a block whose letters are all in inline math the formula's direction", () => {
+    // Scient's KaTeX source code and Words' own math, in a right-to-left message.
+    const katex = (source: string) =>
+      element("code", [text(source)], { className: ["language-math", "math-inline"] });
+    const words = (source: string) =>
+      element("span", [text(source)], { dir: "ltr", dataMarkdownMath: "inline" });
+    const blocks = [
+      element("p", [text("10 - "), katex("x"), text(" = 7?")]),
+      element("p", [text("١٠ - "), words("𝑥"), text(" = ٧؟")]),
+      element("ul", [element("li", [katex("a")]), element("li", [katex("b")])]),
+      element("p", [text("המשתנה "), katex("x"), text(" גדול מ־7")]),
+      element("p", [text("١٢٣")]),
+    ];
+    rehypeScientBidi({ direction: "rtl", requestedDirection: "auto" })({
+      type: "root",
+      children: blocks,
+    });
+    expect(blocks.map((block) => block.properties.dir)).toEqual([
+      "ltr",
+      "ltr",
+      "ltr",
+      "rtl",
+      "rtl",
+    ]);
+  });
 });

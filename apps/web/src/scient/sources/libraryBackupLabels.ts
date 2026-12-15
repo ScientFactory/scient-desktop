@@ -5,7 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import { msg, plural, part, select } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { dayLabel } from "./dayLabel";
 
 export const BACKUP_LABELS = {
@@ -23,7 +23,7 @@ const count = (value: number) => value.toLocaleString();
 /** The one line shown while a backup runs. */
 export function backupRunningLabel(
   status: ScientSourcesBackupStatus,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   if (status.state !== "running") return null;
   return status.total > 0
@@ -35,7 +35,7 @@ export function backupRunningLabel(
 
 export function backupDoneLabel(
   status: Extract<ScientSourcesBackupStatus, { state: "done" }>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const megabytes = Math.max(1, Math.round(status.bytes / (1024 * 1024)));
   const notes = [
@@ -67,7 +67,7 @@ export const RESTORE_LABELS = {
 /** The line shown while a backup is checked and copied, and while its copy waits. */
 export function restoreLine(
   status: ScientSourcesRestoreStatus,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   if (status.state === "preparing") {
     return status.total > 0
@@ -104,7 +104,7 @@ export function restoreLine(
 /** A later request failed while an earlier copy still waits: both facts in one message. */
 export function restoreRefusedLabel(
   status: Extract<ScientSourcesRestoreStatus, { state: "ready" }>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   if (!status.refused) return null;
   return status.putBack
@@ -118,7 +118,7 @@ export function restoreRefusedLabel(
 
 export function restoredLabel(
   status: Extract<ScientSourcesRestoreStatus, { state: "restored" }>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const kept = status.kept
     ? resolve(
@@ -147,7 +147,7 @@ export const JOIN_LABELS = {
 /** The one line shown while sources are added. */
 export function joinRunningLabel(
   status: ScientSourcesJoinStatus,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   if (status.state !== "running") return null;
   // Before the first source is added the two Libraries are compared, which can take a while.
@@ -161,7 +161,7 @@ export function joinRunningLabel(
 /** What a join did, and what it left alone, in the order a person cares about. */
 export function joinDoneLabel(
   status: Extract<ScientSourcesJoinStatus, { state: "done" }>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const unplaced = status.unplacedIn.slice(0, 3).join(", ");
   const lines = [
@@ -208,7 +208,7 @@ export function joinDoneLabel(
 /** What to say when adding stopped with an error after some sources had arrived. */
 export function joinStoppedLabel(
   status: Extract<ScientSourcesJoinStatus, { state: "failed" }>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return resolve(
     msg`${plural({ count: status.added }, { one: part`${{ shown: count(status.added) }} source was added before it stopped: ${{ reason: status.reason }} Recent changes lists what was added, with Undo; adding again brings the rest.`, other: part`${{ shown: count(status.added) }} sources were added before it stopped: ${{ reason: status.reason }} Recent changes lists what was added, with Undo; adding again brings the rest.` })}`,

@@ -15,7 +15,6 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -23,23 +22,24 @@ import { ServerConfig } from "../config.ts";
 import { layerFromPath as makeSqlitePersistenceLive } from "../persistence/Sqlite.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { CodexOrchestratorReplayHarness } from "./Adapters/CodexAdapterV2.testkit.ts";
+import { CodexOrchestratorReplayHarness } from "./Adapters/CodexAdapter.testkit.ts";
+import { awaitThreadProjection } from "../../testkit/awaitThreadProjection.testkit.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import {
   layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry,
   makeReplayServerConfig,
-} from "./testkit/ProviderReplayHarness.ts";
+} from "../../testkit/ProviderReplayHarness.ts";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import {
   materializeReplayTranscriptWorkspace,
   readProviderReplayTranscript,
 } from "@t3tools/provider-testing/replayTranscript";
-import { WEB_SEARCH_PROMPT } from "./testkit/fixtures/shared.ts";
+import { WEB_SEARCH_PROMPT } from "../../testkit/fixtures/shared.ts";
 import { projectThreadProjectionForWire } from "./WireProjection.ts";
 import * as Snapshot from "../scient/conversationExport/ConversationSnapshotService.ts";
 import { prepareScicPackage, sha256Digest } from "../scient/conversationFile/ScicWriter.ts";
@@ -53,8 +53,8 @@ import {
   destination,
   principal,
 } from "../scient/conversationImport/conversationImport.test-fixtures.ts";
-import { forkConversation } from "./testkit/ConversationForkCommand.ts";
-import { materializeCodexThreadSetup } from "./testkit/CodexReplayThreadSetup.ts";
+import { forkConversation } from "../../testkit/ConversationForkCommand.ts";
+import { materializeCodexThreadSetup } from "../../testkit/CodexReplayThreadSetup.ts";
 
 const transcriptJson = Schema.fromJsonString(ProviderReplayTranscript);
 const encodeTranscriptJson = Schema.encodeEffect(transcriptJson);
@@ -142,7 +142,7 @@ it.live(
         const cwd = yield* checkpointWorkspace("citation-presentation");
         const config = yield* makeReplayServerConfig("citation-presentation");
         const recorded = yield* readProviderReplayTranscript(
-          new URL("./testkit/fixtures/web_search/codex_transcript.ndjson", import.meta.url),
+          new URL("../../testkit/fixtures/web_search/codex_transcript.ndjson", import.meta.url),
         );
         // Keep the recorded native request/acknowledgement and delivery protocol;
         // only the controlled answer and search result catalog are changed.
@@ -267,32 +267,17 @@ it.live(
               createdBy: "user",
               creationSource: "web",
             });
-            const waitFor = Effect.fnUntraced(function* (
+            const waitFor = (
               id: ThreadId,
               predicate: (p: OrchestrationV2ThreadProjection) => boolean,
-            ) {
-              const cursor = yield* orchestrator.getThreadEventSequence(id);
-              const pull = yield* Stream.toPull(
-                orchestrator.streamStoredEventsFrom({ threadId: id, afterSequence: cursor }),
-              );
-              const initial = yield* orchestrator.getThreadProjection(id);
-              const found = yield* Stream.concat(
-                Stream.succeed(initial),
-                Stream.fromPull(Effect.succeed(pull)).pipe(
-                  Stream.mapEffect(() => orchestrator.getThreadProjection(id)),
-                ),
-              ).pipe(
-                Stream.filter(predicate),
-                Stream.runHead,
+            ) =>
+              awaitThreadProjection(id, predicate).pipe(
                 Effect.timeout("15 seconds"),
                 Effect.catchTags({
                   TimeoutError: () =>
                     Effect.die(`Citation projection predicate did not settle: ${id}`),
                 }),
               );
-              assert.ok(Option.isSome(found));
-              return found.value;
-            });
             yield* orchestrator.dispatch({
               type: "message.dispatch",
               commandId: CommandId.make("citation-prompt"),

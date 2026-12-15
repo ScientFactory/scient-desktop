@@ -12,7 +12,8 @@ import {
   useNavigate,
   useRouter,
 } from "@tanstack/react-router";
-import { msg, T, useGT, Var } from "gt-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -44,6 +45,8 @@ import { OverleafNewProjectDialogHost } from "../scient/overleaf/OverleafNewProj
 // SCIENT-FORK:START — browser availability notices reuse the shared update owners.
 import { BrowserProviderUpdateNotification } from "../scient/providerConnection/BrowserProviderUpdateNotification";
 // SCIENT-FORK:END
+// SCIENT-FORK: a personal handoff can belong to a background browser.
+import { BackgroundBrowserHost } from "../scient/accounts/BackgroundBrowser";
 // SCIENT-FORK: thread rooms replace T3's single-guest dialog.
 import { RoomDialogHost } from "../scient/room/RoomDialog";
 // SCIENT-FORK:START — the Share link dialog.
@@ -283,6 +286,8 @@ function RootRouteBranch() {
       {/* SCIENT-FORK:END */}
       {/* SCIENT-FORK: the share commands open the room dialog in place of T3's guest link one. */}
       <RoomDialogHost />
+      {/* SCIENT-FORK: the original publisher or account tab. */}
+      <BackgroundBrowserHost />
       {/* SCIENT-FORK:START — the Share link dialog. */}
       <ShareLinkDialogHost />
       {/* SCIENT-FORK:END */}
@@ -364,7 +369,7 @@ function isTransientSessionError(error: unknown) {
 function RootRouteErrorView({ error }: ErrorComponentProps) {
   const router = useRouter();
   const gt = useGT();
-  const message = errorMessage(error) ?? gt`An unexpected router error occurred.`;
+  const message = errorMessage(error, useMessages()) ?? gt`An unexpected router error occurred.`;
   const reconnecting = isTransientSessionError(error);
   // Router pathname rather than window.location: desktop uses hash history, where the window path is always "/".
   const pathname = useLocation({ select: (location) => location.pathname });
@@ -481,10 +486,9 @@ function CopyErrorButton({ report }: { report: string }) {
   );
 }
 
-function errorMessage(error: unknown): string | null {
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message;
-  }
+function errorMessage(error: unknown, m: M): string | null {
+  const detail = errorDisplayMessage(error, m);
+  if (detail !== null) return detail;
 
   if (typeof error === "string" && error.trim().length > 0) {
     return error;

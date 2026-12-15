@@ -24,6 +24,8 @@ or **Android**, then scan the QR code with your phone or tablet. You can also op
 If you see **Use Scient on your phone** on the Welcome page, choose **Set up**
 for the download code and instructions for connecting to this computer.
 
+After setup, [choose which notifications you receive](mobile-notifications.md).
+
 ## First launch
 
 ### macOS
@@ -53,6 +55,10 @@ automatically if the selected copy can no longer start.
 Download the x64 AppImage, make it executable if your file manager did not do
 so, and open it. Keep the AppImage in a permanent location if you want Scient's
 built-in desktop updater to continue finding it.
+
+An extracted copy of the AppImage tells you when a new version is out but can't
+install it. Point your shortcut to the original AppImage to get updates in the
+app again.
 
 ## Use Scient from a terminal
 

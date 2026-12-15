@@ -26,28 +26,15 @@ import { observeLiveActivitySweep } from "./liveActivity";
 // SCIENT-FORK:END
 import { cn } from "~/lib/utils";
 import { TRACE_ICON_STROKE } from "~/scient/presentation/traceIcons";
-import { useNowSecond } from "~/hooks/useNowSecond";
+import { tickLiveDuration } from "~/lib/tickTextContent";
 import { WorkLogRow } from "./WorkLog";
 
 interface WorktreeSetupCardProps {
   snapshot: WorktreeSetupSnapshot;
+  projectRoot?: string | undefined;
   onCancel: (() => void) | null;
   onWorkLocally: (() => void) | null;
   onOpenTerminal: (() => void) | null;
-}
-
-function elapsedMs(startedAt: string | null, endMs: number): number | null {
-  if (!startedAt) return null;
-  const start = Date.parse(startedAt);
-  if (!Number.isFinite(start) || !Number.isFinite(endMs)) return null;
-  return Math.max(0, endMs - start);
-}
-
-/** Mounted only while setup runs, so finished setups never subscribe to the tick. */
-function LiveElapsed({ startedAt }: { startedAt: string }) {
-  const m = useMessages();
-  const elapsed = elapsedMs(startedAt, useNowSecond());
-  return elapsed === null ? null : <>{formatDuration(elapsed, m)}</>;
 }
 
 /** A finished duration, or a ticking one while setup is still running. */
@@ -61,12 +48,13 @@ function Elapsed({
   live: boolean;
 }) {
   const m = useMessages();
-  if (!startedAt) return null;
+  const start = Date.parse(startedAt ?? "");
+  if (!Number.isFinite(start)) return null;
   if (endedAt) {
-    const elapsed = elapsedMs(startedAt, Date.parse(endedAt));
-    return elapsed === null ? null : <>{formatDuration(elapsed, m)}</>;
+    const elapsed = Date.parse(endedAt) - start;
+    return Number.isFinite(elapsed) ? formatDuration(Math.max(0, elapsed), m) : null;
   }
-  return live ? <LiveElapsed startedAt={startedAt} /> : null;
+  return live ? <span ref={tickLiveDuration(start, m)} /> : null;
 }
 
 /**
@@ -277,9 +265,22 @@ function OutputTail({ lines, failed }: { lines: ReadonlyArray<string>; failed: b
   );
 }
 
-function SetupDetails({ snapshot }: { snapshot: WorktreeSetupSnapshot }) {
+function SetupDetails({
+  snapshot,
+  projectRoot,
+}: Pick<WorktreeSetupCardProps, "snapshot" | "projectRoot">) {
   return (
     <dl className="mt-1 mb-1.5 ms-8 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+      {projectRoot ? (
+        <>
+          <dt className="text-foreground/80">
+            <T>Project</T>
+          </dt>
+          <dd className="min-w-0 font-mono">
+            <MiddleTruncate value={projectRoot} className="flex" />
+          </dd>
+        </>
+      ) : null}
       {snapshot.branch ? (
         <>
           <dt className="text-foreground/80">
@@ -352,6 +353,7 @@ function CollapsedSummaryRow({ snapshot }: { snapshot: WorktreeSetupSnapshot }) 
 
 export function WorktreeSetupCard({
   snapshot,
+  projectRoot,
   onCancel,
   onWorkLocally,
   onOpenTerminal,
@@ -367,6 +369,9 @@ export function WorktreeSetupCard({
 }) {
   const gt = useGT();
   const running = snapshot.phase === "running";
+  const checkingProject = snapshot.stages.some(
+    (stage) => stage.id === "check-project" && stage.status === "running",
+  );
   // SCIENT-FORK:START — live activity: an async script can still run beside the agent-start stage.
   const sweepingStageId = snapshot.stages.findLast((stage) => stage.status === "running")?.id;
   // SCIENT-FORK:END
@@ -427,20 +432,22 @@ export function WorktreeSetupCard({
             <T>Open terminal</T>
           </Button>
         ) : null}
-        {onWorkLocally ? (
+        {onWorkLocally && !checkingProject ? (
           <Button type="button" size="xs" variant="ghost-muted" onClick={onWorkLocally}>
             <LaptopIcon aria-hidden />
             <T>Work locally</T>
           </Button>
         ) : null}
-        {onCancel && running ? (
+        {onCancel && running && !checkingProject ? (
           <Button type="button" size="xs" variant="ghost-muted" onClick={onCancel}>
             <XIcon aria-hidden />
             <T>Cancel</T>
           </Button>
         ) : null}
       </div>
-      {detailsOpen ? <SetupDetails snapshot={snapshot} /> : null}
+      {detailsOpen ? (
+        <SetupDetails snapshot={snapshot} projectRoot={checkingProject ? projectRoot : undefined} />
+      ) : null}
     </section>
   );
 }

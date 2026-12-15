@@ -1,6 +1,6 @@
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 const parse = (iso: string) => {
   const date = new Date(iso);
@@ -29,7 +29,7 @@ const calendarDay = (date: Date) =>
  * When something happened, in the one style every Library list uses: "Today, 9:31 PM",
  * "Yesterday, 9:31 PM", "Nov 25, 9:31 PM", and "Nov 25, 2025" in an earlier year.
  */
-export function whenLabel(iso: string, resolve: MessageResolver = m, now = new Date()): string {
+export function whenLabel(iso: string, resolve: MessageResolver, now = new Date()): string {
   const date = parse(iso);
   if (!date) return "";
   const daysAgo = calendarDay(now) - calendarDay(date);
@@ -45,7 +45,7 @@ export function whenLabel(iso: string, resolve: MessageResolver = m, now = new D
 export function byLine(
   by: "user" | "agent",
   iso: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
   now = new Date(),
 ): string {
   const when = whenLabel(iso, resolve, now);

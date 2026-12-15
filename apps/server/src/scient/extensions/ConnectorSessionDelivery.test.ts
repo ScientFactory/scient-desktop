@@ -127,6 +127,25 @@ describe("sameDeliveredConnectors", () => {
 });
 
 describe("ConnectorSessionDelivery.make", () => {
+  it.effect("skips delivery when the project lookup failed", () =>
+    Effect.gen(function* () {
+      const delivery = yield* ConnectorSessionDelivery.make;
+      const result = yield* delivery.plan({
+        driver: ProviderDriverKind.make("codex"),
+        mcpInjection: true,
+        projectId: Effect.succeed(null),
+        provider: Effect.undefined,
+      });
+      assert.deepEqual(result.delivered, []);
+    }).pipe(
+      Effect.provide(
+        Layer.mock(ConnectorRuntime)({
+          resolveDelivery: () => Effect.succeed({ eligible: [github], skipped: [] }),
+        }),
+      ),
+    ),
+  );
+
   it.effect("reserves configured names only on adapters that use them directly", () =>
     Effect.gen(function* () {
       const settingsServer: ResolvedMcpServer = {

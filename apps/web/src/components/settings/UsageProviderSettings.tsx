@@ -1,9 +1,10 @@
-import type { EnvironmentId, UnifiedSettings } from "@t3tools/contracts";
+import type { EnvironmentId, UnifiedSettings, ResetActivity } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { textDirection } from "../../textDirection";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -13,6 +14,7 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../ui/alert-dialog";
+import { Switch } from "../ui/switch"; // SCIENT-FORK
 import { Button } from "../ui/button";
 import { AddUsageLimitSourceDialog } from "./AddUsageLimitSourceDialog";
 import { AddUsageAccountingSourceDialog } from "./AddUsageAccountingSourceDialog";
@@ -27,12 +29,16 @@ export function UsageProviderSettings({
   environmentId,
   environmentLabel,
   sources,
+  resetActivity,
+  autoUseExpiringResets, // SCIENT-FORK
   accountingSources,
   readOnly,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly sources: UnifiedSettings["usageLimitSources"];
+  readonly resetActivity: ResetActivity | undefined;
+  readonly autoUseExpiringResets: boolean; // SCIENT-FORK
   readonly accountingSources: UnifiedSettings["usageAccountingSources"];
   readonly readOnly: boolean;
 }) {
@@ -62,6 +68,47 @@ export function UsageProviderSettings({
           ) : null
         }
       >
+        {/* SCIENT-FORK:START */}
+        <SettingsRow
+          settingKeys={["autoUseExpiringResets"]}
+          title={gt`Automatically use expiring resets`}
+          description={gt`Use a banked reset two minutes before it expires.`}
+          control={
+            <Switch
+              aria-label={gt`Automatically use expiring resets`}
+              checked={autoUseExpiringResets}
+              disabled={readOnly}
+              onCheckedChange={(checked) =>
+                updateSettings({ autoUseExpiringResets: Boolean(checked) })
+              }
+            />
+          }
+        />
+        {autoUseExpiringResets && resetActivity?.length ? (
+          <div role="status" className="space-y-1 px-3 py-2 text-xs text-muted-foreground sm:px-4">
+            {resetActivity.map((entry) => {
+              const status = {
+                scheduled: gt`Scheduled`,
+                reset: gt`Reset used`,
+                alreadyRedeemed: gt`Already used`,
+                noCredit: gt`Reset unavailable`,
+                pending: gt`Using reset…`,
+                unknown: gt`Reset unconfirmed`,
+                nothingToReset: gt`Nothing to reset`,
+              }[entry.outcome];
+              return (
+                <div key={`${entry.provider}:${entry.at}:${entry.outcome}`}>
+                  {entry.provider} · {status} ·{" "}
+                  {new Date(entry.at).toLocaleString(undefined, {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+        {/* SCIENT-FORK:END */}
         {entries.length === 0 ? (
           <SettingsRow title={gt`No usage sources configured.`} />
         ) : (
@@ -71,7 +118,9 @@ export function UsageProviderSettings({
             return (
               <SettingsRow
                 key={id}
-                title={label}
+                title={
+                  <span dir={label === source.url ? undefined : textDirection(label)}>{label}</span>
+                }
                 description={
                   <span className="break-all">
                     {source.enabled ? kindLabel : gt`${{ name: kindLabel }} · Disabled`}

@@ -1,4 +1,6 @@
 import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  AccountsError,
   ThreadId,
   type AccountId,
   type AccountSummary,
@@ -10,6 +12,7 @@ import {
   type PaperRequest,
   type ProjectId,
 } from "@t3tools/contracts";
+import { parseUrl } from "@t3tools/shared/url";
 import { publisherOf, universitiesOf, universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { groupOf, universityGroups } from "@t3tools/shared/scientUniversityGroups";
 import { signedOutOnPurpose } from "@t3tools/shared/scientAccountSignIn";
@@ -21,7 +24,9 @@ import * as Semaphore from "effect/Semaphore";
 import { AccountsService, type AccountSessionScope } from "../accounts/AccountsService.ts";
 import { defaultPaperProfile, fetchFromPage, type FetchResult } from "./paperFetch.ts";
 import {
+  additionalCopies,
   articleAddress,
+  registeredPdf,
   lookUpPaper,
   openAccessPdf,
   type Paper,
@@ -37,7 +42,7 @@ import {
   type RouteStep,
   type WorkedRoute,
 } from "./paperRoutes.ts";
-import { lookBeforeFetch } from "../accounts/checkAccounts.ts";
+import { checkAccounts, lookBeforeFetch } from "../accounts/checkAccounts.ts";
 import { throughUniversity } from "./universityFetches.ts";
 import { pdfVerdict, readPdfFacts } from "./pdfCheck.ts";
 import { readResearchKeys } from "../sources/researchKeys.ts";
@@ -53,15 +58,9 @@ const MOST_LOOKUPS = 4;
 const REFUSALS_BEFORE_PAUSE = 3;
 const FIRST_REFUSAL_PAUSE_MS = 15 * 60 * 1000;
 const LONGEST_REFUSAL_PAUSE_MS = 4 * 60 * 60 * 1000;
-/** How long a publisher stays known not to recognise this network. */
-const DIRECT_FAILURE_MEMORY_MS = 60 * 60 * 1000;
-
-/** How often a paper's success refreshes a university's "last seen". */
-const LAST_SEEN_GAP_MS = 60 * 60 * 1000;
-
 /**
- * Who asked for a paper. What it may use is decided as each attempt starts, never stored: a
- * change in Settings or an approval applies to papers already waiting.
+ * The requester retains the original browser permission ceiling. Profile and account
+ * controls are checked again for each attempt.
  */
 export interface PaperRequester {
   readonly environmentId: EnvironmentId;
@@ -101,10 +100,11 @@ interface Lane {
   lastFetch: number;
   refusals: number;
   pausedUntil: number;
-  directFailedAt: number;
   /** Human-only publisher gates, per browser profile: each profile keeps its own cookies. */
   readonly checks: Map<string, Needed>;
-  worked: WorkedRoute | undefined;
+  worked:
+    | (WorkedRoute & { session?: { profileId: string; environmentId: EnvironmentId } })
+    | undefined;
 }
 const lanes = new Map<string, Lane>();
 export const laneFor = (site: string) => {
@@ -115,7 +115,6 @@ export const laneFor = (site: string) => {
     lastFetch: 0,
     refusals: 0,
     pausedUntil: 0,
-    directFailedAt: 0,
     checks: new Map(),
     worked: undefined,
   };
@@ -149,8 +148,11 @@ export const clearHolds = (signedIn?: AccountId) => {
 export const releaseHolds = (needs: ReadonlyArray<Needed>) => {
   for (const need of needs)
     if (need.kind === "sign-in" && need.accountId) signInHolds.delete(need.accountId);
-    else if ((need.kind === "check" || need.kind === "terms") && need.site && need.profileId)
-      lanes.get(need.site)?.checks.delete(need.profileId);
+    else if ((need.kind === "check" || need.kind === "terms") && need.site && need.profileId) {
+      const checks = lanes.get(need.site)?.checks;
+      const held = checks?.get(need.profileId);
+      if (held?.kind === need.kind && held.tabId === need.tabId) checks?.delete(need.profileId);
+    }
 };
 
 export const PAPERS_THREAD = ThreadId.make("scient-paper-get");
@@ -252,53 +254,65 @@ export const noteRefusal = (lane: Lane, now: number) => {
     lane.pausedUntil = now + Math.min(FIRST_REFUSAL_PAUSE_MS * 2 ** over, LONGEST_REFUSAL_PAUSE_MS);
 };
 
-const firstPdf = Effect.fn("Papers.firstPdf")(function* (copies: Paper["openAccess"]) {
+const firstPdf = Effect.fn("Papers.firstPdf")(function* (
+  paper: Paper,
+  copies: Paper["openAccess"],
+) {
   for (const copy of copies) {
     const bytes = yield* openAccessPdf(copy);
-    if (bytes) return { bytes, version: copy.version };
+    if (bytes && (yield* verdict(paper, bytes)) === "the-paper")
+      return { bytes, version: copy.version };
   }
   return undefined;
 });
 
-const isThePaper = (paper: Paper, bytes: Uint8Array) =>
+const verdict = (paper: Paper, bytes: Uint8Array) =>
   readPdfFacts(bytes).pipe(
-    Effect.map((facts) => facts === undefined || pdfVerdict(paper, facts) === "the-paper"),
+    Effect.map((facts) =>
+      facts === undefined ? ("the-paper" as const) : pdfVerdict(paper, facts),
+    ),
   );
 
 interface Reached extends Omit<RouteStep, "url"> {
+  readonly signInTo?: AccountSummary;
   readonly result: Exclude<FetchResult, { status: "saved" }>;
 }
 
 const profileOf = (account: AccountSummary | undefined) =>
   account && universityDetails(account.details)?.profileId;
 
-/** A paper is real evidence of the session, so it keeps the account's status honest. */
-const noteSession = Effect.fn("Papers.noteSession")(function* (
-  account: AccountSummary | undefined,
-  state: "signed-in" | "signed-out",
-) {
-  if (!account) return;
-  const last = account.signIn;
-  const age = (yield* Clock.currentTimeMillis) - (last ? Date.parse(last.at) : 0);
-  if (last?.state === state && (state === "signed-out" || age < LAST_SEEN_GAP_MS)) return;
-  const accounts = yield* AccountsService;
-  yield* accounts.recordCheck(account.accountId, { state }).pipe(Effect.ignore);
-});
+/** A publisher form alone says nothing about the university session. */
+const signInTarget = (account: AccountSummary | undefined, result: Reached["result"]) => {
+  if (!account || signedOutOnPurpose(account.signIn) || result.signInBlock === "signed-out")
+    return undefined;
+  if (result.universityPrompt === account.accountId) return account;
+  // An identified login may have stopped before updating its last known state.
+  if (result.signInAccountId) {
+    if (result.signInBlock || !universityDetails(account.details)) return account;
+    const state = account.signIn?.state;
+    return state && state !== "unknown" && state !== "signed-in" ? account : undefined;
+  }
+  return account.signIn?.state === "signed-out" ? account : undefined;
+};
 
 /** Every route this request may use now, in the order most likely to work. */
 const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
   paper: Paper,
   requester: PaperRequester,
   resume?: Needed,
+  passive = false,
 ) {
   const accounts = yield* AccountsService;
   const { accounts: known } = yield* accounts.snapshot;
   const article = paper.articleUrl ?? paper.landingUrl;
-  const site = publisherOf(article);
+  const publisher = publisherOf(article);
+  // APA's DOI landing address redirects to the same site that serves its PDFs.
+  const site = publisher === "doi.apa.org" ? "psycnet.apa.org" : publisher;
   const lane = laneFor(site);
   const fallback = yield* defaultPaperProfile;
-  const resumeProfile = resume?.kind === "terms" ? resume.profileId : undefined;
-  const profileFor = (account: AccountSummary) => profileOf(account) ?? fallback;
+  const resumeProfile =
+    resume?.kind === "terms" || resume?.kind === "check" ? resume.profileId : undefined;
+  const profileFor = (account: AccountSummary) => profileOf(account) ?? DEFAULT_BROWSER_PROFILE_ID;
   const opens = (profileId: string) =>
     mayUse(requester, { type: "profile", profileId }, "open-profile");
   const usable = new Map<AccountId, boolean>();
@@ -338,9 +352,16 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
       return chosen;
     }
     let chosen: string | undefined;
-    for (const account of connected)
-      if (yield* opens(profileFor(account))) {
-        chosen = profileFor(account);
+    // Prefer the last successful university profile if it is still eligible for this request.
+    const last =
+      lane.worked?.session?.environmentId === requester.environmentId
+        ? lane.worked.session.profileId
+        : undefined;
+    const profiles = new Set(connected.map(profileFor));
+    if (last && profiles.has(last) && (yield* opens(last))) chosen = last;
+    for (const profile of profiles)
+      if (!chosen && (yield* opens(profile))) {
+        chosen = profile;
         break;
       }
     if (chosen === undefined && (yield* opens(fallback))) chosen = fallback;
@@ -354,14 +375,10 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
   let checked: Needed | undefined;
   const groups = universityGroups(known);
   const logins = new Set<string>();
+  const verified = new Set<AccountId>();
+  const retries = new Set<RouteStep>();
   let original: RouteStep | undefined;
   for (const step of steps) {
-    const now = yield* Clock.currentTimeMillis;
-    const skipDirect =
-      step.route === "publisher" &&
-      steps.length > 1 &&
-      now - lane.directFailedAt < DIRECT_FAILURE_MEMORY_MS;
-    if (skipDirect) continue;
     if (step.account && !(yield* through(step.account))) continue;
     const profileId = step.account ? profileFor(step.account) : yield* forPublisher;
     if (profileId === undefined) continue;
@@ -373,7 +390,7 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
     }
     // Routes reaching one login page in one profile are one try.
     const login = routeLogin(step, profileId);
-    if (login && logins.has(login)) continue;
+    if (login && logins.has(login) && !retries.has(step)) continue;
     // Checked again on its turn, which can come much later: another paper may have met a sign-in
     // or a check meanwhile, and the user may have changed what this conversation may use.
     const turn = yield* inLane(
@@ -397,37 +414,92 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
           );
         if (university && signedOutOnPurpose(university.signIn))
           return { withdrawn: true } as const;
-        // Only a route that will run now is a fallback: charged to the paper's first, once per
-        // login page, and a sign-in gets one in all.
-        if (login && !logins.has(login)) {
-          if (original && !(yield* takeFallback(original))) return { skipped: true } as const;
-          original ??= step;
-          logins.add(login);
-        }
+        // Opening an article with an existing session never spends a login retry.
+        // Only a second route actually asking for authentication takes the budget.
+        if (login) logins.add(login);
         const load = fetchFromPage({
           url: step.url,
           profileId,
           caller: { kind: "paper", scope: scopeOf(requester), requester },
-          accept: (bytes) => isThePaper(paper, bytes),
+          accept: (bytes) => verdict(paper, bytes),
+          ...(university
+            ? {
+                university,
+                admitSignIn: Effect.suspend(() => {
+                  if (original) return takeFallback(original);
+                  original = step;
+                  return Effect.succeed(true);
+                }),
+              }
+            : {}),
+          ...(retries.has(step) ? { verifiedRetry: true } : {}),
+          ...(passive || retries.has(step) ? { admitSignIn: Effect.succeed(false) } : {}),
           ...(resume?.kind === "terms" && resume.profileId === profileId && resume.tabId
             ? { termsTabId: resume.tabId }
             : {}),
-        }).pipe(Effect.timeoutOption(ROUTE_DEADLINE));
+        }).pipe(
+          Effect.catchIf(
+            (error) => error.reason === "unavailable",
+            () =>
+              Effect.succeed<FetchResult>({
+                status: "no-access",
+                reason: "unavailable" as const,
+                profileId,
+                openUrl: step.url,
+                message: "The page could not be opened. Try again later.",
+              }),
+          ),
+          Effect.timeoutOption(ROUTE_DEADLINE),
+        );
         // A Sign out stops a load through its university before it clears the sessions.
         const ran = step.account
           ? yield* throughUniversity(step.account.accountId, load)
           : Option.some(yield* load);
         if (Option.isNone(ran)) return { withdrawn: true } as const;
         const fetched = ran.value;
+        let signInTo: AccountSummary | undefined;
         // Held before the lane is let go, so the next paper doesn't meet the same wall.
         if (Option.isSome(fetched) && fetched.value.status !== "saved") {
           const met = fetched.value;
-          const signInTo =
-            step.account ?? known.find(({ accountId }) => accountId === met.signInAccountId);
-          if (met.reason === "sign-in" && signInTo)
+          const id = met.signInAccountId ?? step.account?.accountId;
+          if (met.reason === "sign-in" && id)
+            signInTo = signInTarget(
+              (yield* accounts.snapshot).accounts.find((row) => row.accountId === id),
+              met,
+            );
+          // A university picker can reappear with an active session. Check it once before
+          // pausing other papers, then repeat the route without allowing another password.
+          if (
+            !passive &&
+            signInTo &&
+            university &&
+            met.universityPrompt === university.accountId &&
+            signInTo.accountId === university.accountId &&
+            ["signed-in", "unknown"].includes(signInTo.signIn?.state ?? "unknown") &&
+            !verified.has(university.accountId)
+          ) {
+            const accountId = university.accountId;
+            const check = yield* throughUniversity(
+              accountId,
+              checkAccounts(
+                { accountId, glance: true, verifyUniversity: true },
+                requester.environmentId,
+              ).pipe(Effect.timeoutOption("20 seconds")),
+            );
+            if (Option.isNone(check)) return { withdrawn: true } as const;
+            if (Option.isSome(check.value) && check.value.value.verified === accountId) {
+              verified.add(accountId);
+              const retry = { ...step };
+              retries.add(retry);
+              steps.splice(steps.indexOf(step) + 1, 0, retry);
+              return { retry: true } as const;
+            }
+          }
+          if (signInTo)
             signInHolds.set(signInTo.accountId, {
               kind: "sign-in",
               site: signInTo.name,
+              profileId,
               accountId: signInTo.accountId,
             });
           if (met.reason === "bot-check" || met.reason === "terms")
@@ -439,14 +511,14 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
               ...(met.tabId ? { tabId: met.tabId } : {}),
             });
         }
-        return { fetched } as const;
+        return { fetched, signInTo } as const;
       }),
     );
     if ("held" in turn) {
       if (turn.held.kind === "check" || turn.held.kind === "terms") checked = turn.held;
       continue;
     }
-    if ("skipped" in turn) continue;
+    if ("retry" in turn) continue;
     if ("withdrawn" in turn) {
       if (step.account) usable.set(step.account.accountId, false);
       continue;
@@ -480,17 +552,20 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
       });
     if (result.status === "saved") {
       lane.refusals = 0;
-      if (step.route === "publisher") lane.directFailedAt = 0;
-      lane.worked = { route: step.route, accountId: step.account?.accountId };
-      yield* noteSession(step.account, "signed-in");
+      lane.worked = {
+        route: step.route,
+        accountId: step.account?.accountId,
+        ...(step.route === "publisher"
+          ? { session: { profileId, environmentId: requester.environmentId } }
+          : {}),
+      };
       const through = step.account && groupOf(groups, step.account.accountId);
       return { saved: result, route: step.route, ...(through ? { through: through.name } : {}) };
     }
-    if (result.reason === "timed-out") {
+    if (result.reason === "timed-out" || result.reason === "unavailable") {
       missed.push({ ...step, result });
       continue;
     }
-    if (result.reason === "sign-in") yield* noteSession(step.account, "signed-out");
     // A journal no rule knows still shows its own way in, and the university goes next.
     if (result.institutionUrl)
       steps.splice(
@@ -503,18 +578,7 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
         ),
       );
     if (result.reason === "refused") noteRefusal(lane, yield* Clock.currentTimeMillis);
-    else if (
-      step.route === "publisher" &&
-      result.reason !== "bot-check" &&
-      result.reason !== "terms"
-    )
-      lane.directFailedAt = yield* Clock.currentTimeMillis;
-    const signedInTo = known.find((account) => account.accountId === result.signInAccountId);
-    missed.push({
-      ...step,
-      ...(step.account || !signedInTo ? {} : { account: signedInTo }),
-      result,
-    });
+    missed.push({ ...step, ...(turn.signInTo ? { signInTo: turn.signInTo } : {}), result });
   }
   return {
     saved: undefined,
@@ -524,6 +588,7 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
       // One whose access was withdrawn while the paper waited is the access decision's.
       universities: connected.filter(({ accountId }) => usable.get(accountId) !== false),
       withheld: all.filter(({ accountId }) => usable.get(accountId) === false),
+      signedOut: all.find((row) => eligible.has(row.accountId) && signedOutOnPurpose(row.signIn)),
       checked,
       site,
       lane,
@@ -535,6 +600,7 @@ interface Tried {
   readonly missed: ReadonlyArray<Reached>;
   /** The universities this request could go through. */
   readonly universities: ReadonlyArray<AccountSummary>;
+  readonly signedOut?: AccountSummary | undefined;
   /** Connected universities this conversation may not use now. */
   readonly withheld: ReadonlyArray<AccountSummary>;
   /** A human-only gate another paper met in the profile this one would use. */
@@ -542,6 +608,29 @@ interface Tried {
   readonly site: string;
   readonly lane: Lane;
 }
+
+/** A missing link can be recovered. Leave checks and refusals to the publisher. */
+const canTryRegistered = ({ missed, checked }: Tried) => {
+  if (
+    checked ||
+    missed.some(
+      ({ result, signInTo }) =>
+        signInTo || ["terms", "bot-check", "refused"].includes(result.reason),
+    )
+  )
+    return false;
+  if (
+    missed.some(({ result }) => ["unclear", "not-a-paper", "institution"].includes(result.reason))
+  )
+    return true;
+  return (
+    missed.some(({ result }) => result.reason === "paywall") &&
+    !missed.some(
+      ({ account, result }) =>
+        account && (result.reason === "paywall" || result.reason === "preview"),
+    )
+  );
+};
 
 /** What the person is asked; it tells an agent the paper goes on by itself. */
 const waitsFor = (paper: Paper, needed: Needed, why: string) =>
@@ -555,7 +644,7 @@ const waitsFor = (paper: Paper, needed: Needed, why: string) =>
 /** Why no route reached the paper, as the one thing that could change that. */
 export const nextMove = (
   paper: Paper,
-  { missed, universities, withheld, checked, site, lane }: Tried,
+  { missed, universities, withheld, checked, site, lane, signedOut }: Tried,
 ): Exclude<PaperOutcome, { state: "saved" }> => {
   const terms = missed.find(({ result }) => result.reason === "terms");
   if (terms || checked?.kind === "terms") {
@@ -571,20 +660,25 @@ export const nextMove = (
     if (terms) lane.checks.set(terms.result.profileId, needed);
     return waitsFor(paper, needed, `${site} needs the user to review and accept its terms.`);
   }
-  const signIn = missed.find(({ account, result }) => account && result.reason === "sign-in");
+  const signIn = missed.find(({ signInTo }) => signInTo)?.signInTo;
   const held = universities.flatMap(({ accountId }) => signInHolds.get(accountId) ?? [])[0];
-  if (signIn?.account || held) {
+  if (signIn || held) {
     const needed: Needed = held ?? {
       kind: "sign-in",
-      site: signIn?.account?.name,
-      accountId: signIn?.account?.accountId,
+      site: signIn?.name,
+      accountId: signIn?.accountId,
     };
-    if (signIn?.account) signInHolds.set(signIn.account.accountId, needed);
     return waitsFor(paper, needed, `Waiting for the user to sign in to ${needed.site}.`);
   }
   const check = missed.find(({ result }) => result.reason === "bot-check");
   const needed: Needed | undefined = check
-    ? { kind: "check", site, openUrl: check.result.openUrl, profileId: check.result.profileId }
+    ? {
+        kind: "check",
+        site,
+        openUrl: check.result.openUrl,
+        profileId: check.result.profileId,
+        ...(check.result.tabId ? { tabId: check.result.tabId } : {}),
+      }
     : checked;
   if (needed) {
     if (check) lane.checks.set(check.result.profileId, needed);
@@ -597,6 +691,17 @@ export const nextMove = (
       message: `${site} took too long to answer. Try this paper again later.`,
     };
   if (universities.length === 0) {
+    if (signedOut)
+      return waitsFor(
+        paper,
+        {
+          kind: "sign-in",
+          accountId: signedOut.accountId,
+          site: signedOut.name,
+          profileId: profileOf(signedOut) ?? DEFAULT_BROWSER_PROFILE_ID,
+        },
+        `Signed out of ${signedOut.name}. Waiting for the user to sign in.`,
+      );
     const kept = withheld[0];
     return kept
       ? waitsFor(
@@ -610,13 +715,27 @@ export const nextMove = (
           "No free copy. Waiting for the user to connect their university.",
         );
   }
-  const reached = missed.find(({ account, result }) => account && result.reason !== "timed-out");
+  if (missed.some(({ account, result }) => account && result.reason === "sign-in"))
+    return {
+      state: "no-access",
+      paper,
+      message: "A sign-in page appeared. Couldn't verify access to this article.",
+    };
+  const reached = missed.find(
+    ({ account, result }) =>
+      account && (result.reason === "paywall" || result.reason === "preview"),
+  );
+  const issue = missed.find(
+    ({ account, result }) => account && result.reason !== "paywall" && result.reason !== "preview",
+  );
   return {
     state: "no-access" as const,
     paper,
     message: reached?.account
-      ? `${reached.account.name} doesn't seem to subscribe to this journal.`
-      : (missed[0]?.result.message ?? `${site} gave no PDF for this paper.`),
+      ? `${reached.account.name} could not provide this PDF. Journal access varies by article and subscription.`
+      : (issue?.result.message ??
+        missed[0]?.result.message ??
+        `${site} gave no PDF for this paper.`),
   };
 };
 
@@ -631,10 +750,15 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
     paper: Paper,
   ) => Effect.Effect<{ readonly path: string; readonly version: PaperVersion } | undefined>,
 ) {
+  const keys = yield* readResearchKeys().pipe(lookups.withPermits(1));
   const found = yield* Effect.gen(function* () {
-    const paper = yield* lookUpPaper(asked, yield* readResearchKeys());
-    if (!paper?.doi || asked.url) return paper;
+    const paper = yield* lookUpPaper(asked, keys);
+    // Library records and agent links often supply the resolver itself, which is
+    // neither the article for the proxy nor the publisher to pace.
+    const host = asked.url && parseUrl(asked.url)?.hostname;
+    if (!paper?.doi || (asked.url && host !== "doi.org" && host !== "dx.doi.org")) return paper;
     const articleUrl = yield* articleAddress(paper.doi);
+    if (articleUrl === null) return { ...paper, unregistered: true };
     return articleUrl ? { ...paper, articleUrl } : paper;
   }).pipe(lookups.withPermits(1));
   if (!found?.landingUrl)
@@ -653,9 +777,20 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
       published: before.version === "published",
       version: before.version,
     } satisfies PaperOutcome;
-  const free = yield* firstPdf(
-    paper.openAccess.filter((copy) => copy.version === "published"),
-  ).pipe(lookups.withPermits(1));
+  const { free, otherCopies } = yield* Effect.gen(function* () {
+    const published = (copies: Paper["openAccess"]) =>
+      firstPdf(
+        paper,
+        copies.filter((copy) => copy.version === "published"),
+      );
+    const listed = yield* published(paper.openAccess);
+    if (listed) return { free: listed, otherCopies: [] };
+    const more = yield* additionalCopies(paper, keys);
+    return {
+      free: yield* published(more),
+      otherCopies: [...paper.openAccess, ...more].filter((copy) => copy.version !== "published"),
+    };
+  }).pipe(lookups.withPermits(1));
   if (free)
     return {
       state: "saved" as const,
@@ -665,7 +800,33 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
       published: true,
       version: "published",
     } satisfies PaperOutcome;
-  const reached = requester.browser ? yield* tryRoutes(paper, requester, asked.needed) : undefined;
+  const primary =
+    requester.browser && !("unregistered" in found)
+      ? yield* tryRoutes(paper, requester, asked.needed)
+      : undefined;
+  let reached = primary;
+  if (primary?.tried && paper.doi && canTryRegistered(primary.tried)) {
+    const pdf = yield* registeredPdf(paper.doi, paper.articleUrl ?? paper.landingUrl).pipe(
+      lookups.withPermits(1),
+    );
+    if (pdf) {
+      const alternate = yield* tryRoutes(
+        { ...paper, articleUrl: pdf },
+        requester,
+        asked.needed,
+        true,
+      );
+      if (
+        alternate.saved ||
+        alternate.tried.checked ||
+        alternate.tried.missed.some(
+          ({ result, signInTo }) =>
+            signInTo || result.reason === "bot-check" || result.reason === "terms",
+        )
+      )
+        reached = alternate;
+    }
+  }
   if (reached?.saved)
     return {
       state: "saved" as const,
@@ -676,9 +837,7 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
       version: "published",
       ...("through" in reached && reached.through ? { through: reached.through } : {}),
     } satisfies PaperOutcome;
-  const other = yield* firstPdf(
-    paper.openAccess.filter((copy) => copy.version !== "published"),
-  ).pipe(lookups.withPermits(1));
+  const other = yield* firstPdf(paper, otherCopies).pipe(lookups.withPermits(1));
   if (other)
     return {
       state: "saved" as const,
@@ -688,6 +847,22 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
       published: false,
       version: other.version,
     } satisfies PaperOutcome;
+  if ("unregistered" in found)
+    return {
+      state: "not-found" as const,
+      message: `DOI ${paper.doi} is not registered. Check the DOI and try again.`,
+      paper,
+    } satisfies PaperOutcome;
+  // Preserve the queue's bounded browser recovery after trying the other routes and free copies.
+  if (
+    reached &&
+    reached.tried.missed.length > 0 &&
+    reached.tried.missed.every(({ result }) => result.reason === "unavailable")
+  )
+    return yield* new AccountsError({
+      reason: "unavailable",
+      message: "The page could not be opened. Try again later.",
+    });
   return reached
     ? nextMove(paper, reached.tried)
     : ({

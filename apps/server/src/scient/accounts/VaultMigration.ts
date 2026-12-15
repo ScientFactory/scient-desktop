@@ -105,6 +105,14 @@ export const migrateVault = Effect.fn("Accounts.migrateVault")(function* (
   )
     return fail();
   yield* decryptBlob(source, "accounts-vault", before.subarray(1));
+  // A partially completed standard move can leave its file key behind.
+  // Never have native migration delete a different vault's key.
+  const previous = NodePath.join(dir, fileKey);
+  if (
+    NodeFS.lstatSync(previous, { throwIfNoEntry: false }) &&
+    !read(previous).equals(Redacted.value(source))
+  )
+    return fail();
   const generation = NodeCrypto.randomBytes(16);
   const target = yield* open(helperAccount(state, generation), true, false, true);
   NodeFS.mkdirSync(staged, { mode: 0o700 });

@@ -5,7 +5,7 @@ import { NodeSelection } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
 import { closeHistory, undo, redo } from "prosemirror-history";
 import { I18nProvider } from "~/i18n/I18nProvider";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { MathInputController } from "~/scient/math/input/controller";
 import { MathInputTools } from "~/scient/math/input/MathInputTools";
 import { isPlausibleScientSingleDollarTex } from "~/scient/math/scientSingleDollarMath";
@@ -45,7 +45,9 @@ class ScientMathNodeView implements NodeView {
     node: ProseMirrorNode,
     private readonly view: EditorView,
     private readonly getPos: () => number | undefined,
+    messages: () => MessageResolver,
   ) {
+    const m = messages();
     this.node = node;
     const display = this.isDisplay(node);
     // An authored \\[...\\] pair can be display-styled inside prose. Keep its
@@ -338,6 +340,7 @@ export function createScientMathNodeView(
   node: ProseMirrorNode,
   view: EditorView,
   getPos: () => number | undefined,
+  messages: () => MessageResolver,
 ): NodeView {
-  return new ScientMathNodeView(node, view, getPos);
+  return new ScientMathNodeView(node, view, getPos, messages);
 }

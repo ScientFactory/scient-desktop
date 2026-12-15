@@ -32,9 +32,9 @@ import { OrchestratorV2 } from "./Orchestrator.ts";
 import { layerSingle as makeSingleLayer } from "./ProviderAdapterRegistry.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProjectStoreV2 } from "./ProjectStore.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import * as ScientTestProviderHost from "./testkit/ScientTestProviderHost.ts";
+import * as ScientTestProviderHost from "../../testkit/ScientTestProviderHost.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 
 const fixtureServices = Layer.mergeAll(
@@ -394,7 +394,7 @@ rl.createInterface({ input: process.stdin }).on("close", () => shutDown("stdin_e
             const sourceOwner = yield* manager.get(session.id);
             assert.isTrue(Option.isSome(sourceOwner));
             if (Option.isNone(sourceOwner)) return yield* Effect.die("Source owner missing");
-            const subscription = yield* sourceOwner.value.subscribeEvents!;
+            const subscription = yield* sourceOwner.value.subscribeEvents!();
             yield* manager.shutdown;
             const subscriptionExit = yield* subscription.events.pipe(
               Stream.runCollect,

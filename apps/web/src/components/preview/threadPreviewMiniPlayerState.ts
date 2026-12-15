@@ -14,6 +14,7 @@ import {
   type PreviewMiniPlayerContent,
   type PreviewMiniPlayerSize,
   type PreviewMiniPlayerState,
+  previewMiniPlayerSourceThreadRef,
 } from "~/previewMiniPlayerStore";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
@@ -93,7 +94,7 @@ export function useThreadPreviewCanvasSource(
 ): ChatCanvasPreview | null {
   const content = miniPlayer?.content ?? null;
   const browser = useBrowserMiniPlayerSource(
-    threadRef,
+    threadRef && content ? previewMiniPlayerSourceThreadRef(threadRef, content) : threadRef,
     content?.kind === "browser" ? content : null,
   );
   const screen = useAtomValue(

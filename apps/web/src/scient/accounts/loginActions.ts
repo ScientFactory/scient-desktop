@@ -1,8 +1,7 @@
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { AccountId, type AccountSummary, type EnvironmentId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { accountEditorLink } from "./accountsLink";
 import { accountsState } from "./accountsState";
 import { useRemoveWithUndo } from "./removeWithUndo";
@@ -16,6 +15,7 @@ export function useLoginActions(environmentId: EnvironmentId) {
   const revealCommand = useAccountCommand(accountsState.reveal, environmentId);
   const navigate = useNavigate();
   const { undo, removeAccounts } = useRemoveWithUndo(environmentId);
+  const m = useMessages();
   const reveal = async (accountId: string) => {
     const shown = await revealCommand({ accountId: AccountId.make(accountId), field: "password" });
     return shown.ok ? shown.value.value : undefined;

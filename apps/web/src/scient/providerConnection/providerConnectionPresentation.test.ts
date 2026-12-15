@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 import {
   ProviderDriverKind,
@@ -47,39 +48,48 @@ const provider: ServerProvider = {
 
 describe("providerConnectionPresentation", () => {
   it("distinguishes disconnected, connecting, and connected states", () => {
-    expect(providerConnectionPresentation(provider).kind).toBe("not-connected");
+    expect(providerConnectionPresentation(provider, mSource).kind).toBe("not-connected");
     expect(
-      providerConnectionPresentation({
-        ...provider,
-        connection: {
-          ...provider.connection!,
-          operation: {
-            operationId: "connect-1",
-            method: "codex_browser",
-            status: "waiting_for_browser",
-            startedAt: "2026-08-09T00:00:00.000Z",
-            finishedAt: null,
-            message: "Waiting",
-            authorizationUrl: "https://auth.openai.com/",
+      providerConnectionPresentation(
+        {
+          ...provider,
+          connection: {
+            ...provider.connection!,
+            operation: {
+              operationId: "connect-1",
+              method: "codex_browser",
+              status: "waiting_for_browser",
+              startedAt: "2026-08-09T00:00:00.000Z",
+              finishedAt: null,
+              message: "Waiting",
+              authorizationUrl: "https://auth.openai.com/",
+            },
           },
         },
-      }).kind,
+        mSource,
+      ).kind,
     ).toBe("connecting");
     expect(
-      providerConnectionPresentation({
-        ...provider,
-        status: "ready",
-        auth: { status: "authenticated", required: true },
-      }).kind,
+      providerConnectionPresentation(
+        {
+          ...provider,
+          status: "ready",
+          auth: { status: "authenticated", required: true },
+        },
+        mSource,
+      ).kind,
     ).toBe("connected");
   });
 
   it("does not ask for sign-in when the provider declares it unnecessary", () => {
     expect(
-      providerConnectionPresentation({
-        ...provider,
-        auth: { status: "unauthenticated", required: false },
-      }).kind,
+      providerConnectionPresentation(
+        {
+          ...provider,
+          auth: { status: "unauthenticated", required: false },
+        },
+        mSource,
+      ).kind,
     ).toBe("not-required");
   });
 
@@ -102,28 +112,31 @@ describe("providerConnectionPresentation", () => {
         },
       },
     };
-    expect(providerConnectionPresentation(missing).kind).toBe("not-installed");
+    expect(providerConnectionPresentation(missing, mSource).kind).toBe("not-installed");
     expect(canManageProviderLifecycle(missing)).toBe(true);
     expect(
-      providerConnectionPresentation({
-        ...missing,
-        connection: {
-          ...missing.connection!,
-          runtime: {
-            ...missing.connection!.runtime!,
-            operation: {
-              operationId: "runtime-1",
-              action: "install",
-              status: "downloading",
-              startedAt: "2026-08-09T00:00:00.000Z",
-              finishedAt: null,
-              message: "Downloading",
-              downloadedBytes: 10,
-              totalBytes: 100,
+      providerConnectionPresentation(
+        {
+          ...missing,
+          connection: {
+            ...missing.connection!,
+            runtime: {
+              ...missing.connection!.runtime!,
+              operation: {
+                operationId: "runtime-1",
+                action: "install",
+                status: "downloading",
+                startedAt: "2026-08-09T00:00:00.000Z",
+                finishedAt: null,
+                message: "Downloading",
+                downloadedBytes: 10,
+                totalBytes: 100,
+              },
             },
           },
         },
-      }).kind,
+        mSource,
+      ).kind,
     ).toBe("setting-up");
   });
 
@@ -147,7 +160,9 @@ describe("providerConnectionPresentation", () => {
     };
 
     expect(isProviderRuntimePresentedAsInstalled(settledManagedRuntime)).toBe(true);
-    expect(providerConnectionPresentation(settledManagedRuntime).kind).toBe("not-connected");
+    expect(providerConnectionPresentation(settledManagedRuntime, mSource).kind).toBe(
+      "not-connected",
+    );
   });
 
   it("keeps runtime activity separate from the connected account state", () => {
@@ -176,10 +191,30 @@ describe("providerConnectionPresentation", () => {
       },
     };
 
-    expect(providerConnectionPresentation(repairing).kind).toBe("setting-up");
+    expect(providerConnectionPresentation(repairing, mSource).kind).toBe("setting-up");
     expect(hasActiveProviderRuntimeOperation(repairing)).toBe(true);
     expect(isProviderAccountConnected(repairing)).toBe(true);
     expect(isProviderAccountPresentedAsConnected(repairing)).toBe(true);
+
+    // A change that waits for running work has touched nothing yet.
+    const waiting: ServerProvider = {
+      ...repairing,
+      connection: {
+        ...repairing.connection!,
+        runtime: {
+          ...repairing.connection!.runtime!,
+          operation: {
+            ...repairing.connection!.runtime!.operation!,
+            action: "update",
+            status: "activating",
+            waitingForIdle: true,
+          },
+        },
+      },
+    };
+    expect(providerConnectionPresentation(waiting, mSource).kind).toBe("connected");
+    expect(hasActiveProviderRuntimeOperation(waiting)).toBe(false);
+    expect(isProviderAccountPresentedAsConnected(waiting)).toBe(true);
 
     const missingRuntime = {
       ...repairing,
@@ -223,7 +258,7 @@ describe("providerConnectionPresentation", () => {
       },
     };
 
-    expect(providerConnectionPresentation(updating).kind).toBe("setting-up");
+    expect(providerConnectionPresentation(updating, mSource).kind).toBe("setting-up");
     expect(activeProviderRuntimeUpdateOperation(updating.connection?.runtime)?.action).toBe(
       "update",
     );

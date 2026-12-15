@@ -403,6 +403,7 @@ const fixture = Effect.fn("fixture")(function* (
         updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
         // SCIENT-FORK: Scient settings also own the thread section catalog.
         withThreadSectionCatalog: () => Effect.die("unused in this fixture"),
+        hasLegacyAntigravityHistory: () => Effect.die("Unexpected Antigravity history read"),
         withSettingsSnapshot: (use) => Effect.flatMap(Ref.get(settings), use),
         start: Effect.void,
         ready: Effect.void,

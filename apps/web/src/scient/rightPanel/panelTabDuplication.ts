@@ -1,11 +1,10 @@
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { PreviewSessionSnapshot, ScopedThreadRef } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import type { OpenPreviewMutation } from "~/browser/openFileInPreview";
 import { addBrowserSurface } from "~/components/preview/addBrowserSurface";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import type { RightPanelSurface } from "~/rightPanelStore";
 
 /** Opens a second copy of a browser or terminal tab. */
@@ -29,8 +28,9 @@ export function duplicatePanelSurface<E>(input: {
     openPreview: input.openPreview,
     threadRef: input.threadRef,
     ...(session === undefined ? {} : { duplicateFrom: session }),
-  }).then((result) => {
+  }).then(async (result) => {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const m = await getMessages();
       toastManager.add({ type: "error", title: m(msg("The tab could not be duplicated.")) });
     }
   });

@@ -15,7 +15,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 const scientConnectHostStatus = createEnvironmentSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "environment-data:scient-connect:status",
@@ -53,7 +53,7 @@ export function useScientConnectHost(
 export function describeScientConnectHost(
   status: ScientConnectHostStatus,
   signedIn: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   if (status.off) return resolve(msg("Scient Connect is off on this computer."));
   switch (status.phase) {
@@ -108,3 +108,17 @@ export function describeScientConnectHost(
 /** Whether setup has finished and only reachability is left to confirm. */
 export const isScientConnectHostReady = (status: ScientConnectHostStatus): boolean =>
   !status.off && status.phase === "connected";
+
+/**
+ * What a signed-out window should know about this computer's Scient Connect. The window's own
+ * sign-in can lapse while the computer stays linked with its own credentials, so a connected
+ * computer says so rather than looking disconnected.
+ */
+export function describeScientConnectHostWhileSignedOut(
+  status: ScientConnectHostStatus,
+  resolve: MessageResolver,
+): string | null {
+  return isScientConnectHostReady(status)
+    ? resolve(msg("This computer is still on Scient Connect."))
+    : describeScientConnectHost(status, false, resolve);
+}

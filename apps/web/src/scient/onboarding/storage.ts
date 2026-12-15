@@ -40,7 +40,7 @@ export function useScientOnboardingStorage() {
     setState((current) => completeScientOnboarding(current, nowIso()));
   };
   const saveProfile = (
-    next: Pick<ScientPersonalizationProfile, "workKinds" | "fieldOrTopic" | "field" | "role">,
+    next: Pick<ScientPersonalizationProfile, "workKinds" | "fieldOrTopic" | "fields" | "roles">,
   ) => {
     const at = nowIso();
     setProfile({
@@ -48,8 +48,8 @@ export function useScientOnboardingStorage() {
       workKinds: next.workKinds,
       fieldOrTopic: next.fieldOrTopic.trim(),
       updatedAt: at,
-      ...(next.field === undefined ? {} : { field: next.field }),
-      ...(next.role === undefined ? {} : { role: next.role }),
+      fields: next.fields ?? [],
+      roles: next.roles ?? [],
       askedAt: at,
     });
   };

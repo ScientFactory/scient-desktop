@@ -217,6 +217,7 @@ export function useReadingBookkeepingFrame({
   restoringThreadPosition,
   anchoredEndSpace,
   disclosureToggleSettling,
+  openingAnchorHeld,
 }: {
   handleScroll: () => void;
   listRef: RefObject<LegendListRef | null>;
@@ -233,6 +234,8 @@ export function useReadingBookkeepingFrame({
   /** The anchored end space config, when a sent prompt holds one. */
   anchoredEndSpace: unknown;
   disclosureToggleSettling: boolean;
+  /** An opening at the last user message holds it in place (holdTimelineRowTarget). */
+  openingAnchorHeld: boolean;
 }): () => void {
   // Row size changes arrive many times per frame while an answer streams, and
   // new rows or state arrive on top of them. The position, unread and end
@@ -250,7 +253,8 @@ export function useReadingBookkeepingFrame({
     !citationPositioning &&
     !restoringThreadPosition &&
     !anchoredEndSpace &&
-    !disclosureToggleSettling;
+    !disclosureToggleSettling &&
+    !openingAnchorHeld;
   const keepReadingEndInView = useStableCallback(() => {
     const resting = restingAtReadingEndRef.current;
     const list = listRef.current;

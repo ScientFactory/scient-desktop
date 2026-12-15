@@ -6,9 +6,9 @@ import type {
   UsageAccountingSourceSummary,
   UsageSummary,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export const EMPTY_ACCOUNTING_METRICS: UsageAccountingMetrics = {
   requests: 0,
@@ -210,7 +210,7 @@ export function buildAccountingTrend(
     readonly group: AccountingChartGroup;
     readonly maxSeries?: number;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): AccountingTrend {
   const periods = [...new Set(input.rows.map((row) => row.day))].toSorted();
   const totals = new Map<string, number>();
