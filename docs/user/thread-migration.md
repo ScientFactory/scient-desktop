@@ -58,6 +58,23 @@ Before continuing a long or important thread, read the recent transcript and inc
 requirements the agent still needs in your next message. Starting a new thread and pasting a short
 handoff is also a good choice when the old conversation contains conflicting instructions.
 
+## Keeping history small
+
+Scient optimizes existing and new history in the background. You can keep working and leave
+old conversations archived. Scient compresses large tool results and handoff records, shares
+unchanged history between forks and removes verified duplicate import records. It keeps the
+original V1 database, recovered versions and conversations available.
+
+Open **Settings → Storage** to check progress for each environment. If you manage the environment,
+you can choose **Optimize now**, **Pause** or **Resume**. Pausing takes effect between batches and
+survives a restart. If disk space is low or another reader is holding up cleanup, Scient tries
+again automatically. Space marked **available for reuse** is already available to new history.
+The file can take longer to shrink. Some older databases need the separate restart action to
+return that space to the operating system.
+
+After upgrading, use a server that supports the new format. Pausing does not undo an upgrade.
+Keep a complete recovery copy before upgrading. Restoring an earlier copy would lose later work.
+
 ## Keeping a recovery copy
 
 Before a major server update, stop the server and copy its entire configured `userdata` directory
