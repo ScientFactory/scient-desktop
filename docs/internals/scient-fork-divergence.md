@@ -681,6 +681,15 @@ outcome retains that identity and the unsent draft; retry reads the durable comm
 provisioning status. Once the server is ready, retry resumes only client handoff/navigation.
 Leaving the conversation cannot cancel committed server work or let its completion steal navigation.
 
+### Deleting a fork
+
+Discovery walks from live threads, pending merge-backs and saved handoffs to their sources
+on a reader. Before each Scient delete batch the writer checks the same graph in reverse,
+starting at the single deleted thread. Scient migration 33 indexes the run fork, shared block
+and legacy handoff lookups. Keep the two traversals in sync when adding an ownership edge.
+Both paths check deletion, pending work and active delegation. A deleted intermediate fork
+can still connect a live thread to its source.
+
 ## Omitted-history recovery
 
 Migration 155 replaces the handoff reader and resets the handoff scan cursor. It leaves
