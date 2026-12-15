@@ -313,7 +313,7 @@ async function setup() {
             </button>
           </p>
         ) : null}
-        {file.readError?.failure === "binary_file" ? (
+        {refresh.previewBinary ? (
           <p>Couldn't open this file</p>
         ) : file.data !== null && editBase !== null ? (
           <EditableFileSurface
@@ -548,7 +548,8 @@ describe("a conflict whose requested read failed", () => {
 
   it("D1: choices stay disabled while the file is not text, and come back when its bytes do", async () => {
     await using fixture = await conflicted();
-    await fixture.outside(latin1);
+    // The disk changes after the last good read, before the watcher can report it.
+    await fixture.outside(latin1, false);
     await fixture.click("Use my edits");
     await fixture.click("Overwrite disk");
     await vi.waitFor(() => expect(fixture.visible(failedSave)).toBe(true));
@@ -559,11 +560,21 @@ describe("a conflict whose requested read failed", () => {
     expect(fixture.pending).toBe(true);
     // D4: leaving the file names the failed save, not the disabled choices.
     expect(filesWithNoticeWithoutChoice()).toHaveLength(1);
+    // The old bytes return. This time the watcher gets there before we confirm.
+    await fixture.outside(text("outside"));
+    await vi.waitFor(() => expect(fixture.enabled("Use my edits")).toBe(true));
+    await fixture.click("Use my edits");
+    await fixture.outside(latin1);
+    await vi.waitFor(() => expect(fixture.button("Overwrite disk")).toBeNull());
+    expect(fixture.enabled("Reload from disk")).toBe(false);
+    expect(fixture.visible("Couldn't open this file")).toBe(false);
+    await fixture.type(" kept");
+    expect(fixture.disk).toEqual(latin1);
     // The tester restored the file to the bytes it had before.
     await fixture.outside(text("outside"));
-    await vi.waitFor(() => expect(fixture.editorText).toBe("base mine"));
+    await vi.waitFor(() => expect(fixture.editorText).toBe("base mine kept"));
     expect(filesWithNoticeWithoutChoice()).toHaveLength(0);
-    await savesWithTwoClicks(fixture, "base mine");
+    await savesWithTwoClicks(fixture, "base mine kept");
     expect(fixture.visible(failedSave)).toBe(false);
   });
 

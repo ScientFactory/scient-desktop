@@ -241,13 +241,13 @@ export function useWorkspaceFileRefresh(input: {
   if (noticeSource !== file.authoritativeData) {
     const authoritative = file.authoritativeData;
     setNoticeSource(authoritative);
-    if (authoritative !== null)
+    if (authoritative !== null || keepDraft)
       setReloadNotice((current) =>
         current === null || current.relativePath !== input.relativePath
           ? current
           : current.kind === "confirm-overwrite" &&
               current.contents !== null &&
-              current.revision === authoritative.revision
+              current.revision === authoritative?.revision
             ? current
             : {
                 ...current,
@@ -255,8 +255,8 @@ export function useWorkspaceFileRefresh(input: {
                 ...(current.kind === "confirm-overwrite"
                   ? { kind: "external-change" as const }
                   : {}),
-                contents: authoritative.contents,
-                revision: authoritative.revision,
+                contents: authoritative?.contents ?? null,
+                revision: authoritative?.revision ?? "",
               },
       );
   }
@@ -498,6 +498,8 @@ export function useWorkspaceFileRefresh(input: {
     automaticRefreshUnavailable: fileChanges.unavailable && file.failureReason !== "not_found",
     cancelReloadNotice,
     editBase,
+    // A failed read can change the preview type, but must not hide editable unsaved text.
+    previewBinary: file.readError?.failure === "binary_file" && editBase === null,
     file: file.data === null && keepDraft && editBase !== null ? { ...file, data: editBase } : file,
     handleExternalConflict,
     handleSaveConfirmed,

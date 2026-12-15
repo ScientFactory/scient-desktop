@@ -2123,6 +2123,7 @@ function FilePreviewPanelContent({
     cancelReloadNotice,
     file: queriedFile,
     editBase,
+    previewBinary,
     handleSaveConfirmed,
     handleSaveFailure,
     handleSaveRefusalRestored,
@@ -2378,8 +2379,7 @@ function FilePreviewPanelContent({
     setRejectedCompiledReveal(revealRequestId);
   // SCIENT-FORK:END
   // Document and binary file previews render their own actions, including the rendered toggle.
-  const rendersDocumentPreview =
-    !isMedia && !renderBrowserFile && (isDocument || file.readError?.failure === "binary_file");
+  const rendersDocumentPreview = !isMedia && !renderBrowserFile && (isDocument || previewBinary);
   // SCIENT-FORK:START — a delimited data file's table is Scient's data grid, which the panel's
   // toggle swaps in like HTML's browser preview, so the panel keeps that toggle.
   const panelChoosesDocumentView =
@@ -3517,10 +3517,7 @@ function FilePreviewPanelContent({
               wordWrap={wordWrap}
               onQuoteSelection={(selection) => quoteReadOnlySelection(relativePath, selection)}
             />
-          ) : relativePath &&
-            absolutePath &&
-            documentAsset &&
-            (isDocument || file.readError?.failure === "binary_file") ? (
+          ) : relativePath && absolutePath && documentAsset && (isDocument || previewBinary) ? (
             // SCIENT-FORK: an Office reader quotes this file into the panel's conversation, and is
             // kept hidden for a while once left.
             <ShelfItem shelfKey={documentShelfKey}>
