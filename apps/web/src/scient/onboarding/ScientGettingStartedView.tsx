@@ -1,6 +1,6 @@
 import type { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
-import { msg, type Msg, T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, CheckIcon, LanguagesIcon, PlusIcon } from "lucide-react";
+import { msg, T, useGT } from "gt-react";
+import { ArrowLeftIcon, CheckIcon, LanguagesIcon } from "lucide-react";
 import { type ComponentType, type ReactNode, useContext, useId, useState } from "react";
 
 import type { DriverOption } from "../../components/settings/providerDriverMeta";
@@ -18,24 +18,13 @@ import { ProviderSetupFailureLine } from "../providerConnection/ProviderFailureI
 import { ProviderSettingsLifecycleAction } from "../providerConnection/ProviderSettingsLifecycleAction";
 import { ProviderConnectionDialog } from "../providerConnection/ProviderConnectionDialog";
 import { ProviderLifecycleSetupSurface } from "../providerConnection/ProviderOnboardingPicker";
-import type { ScientOnboardingStep } from "./policy";
-
-const ONBOARDING_STEP_LABELS: Readonly<Record<ScientOnboardingStep, string | Msg>> = {
-  agent: msg({ context: "onboarding step: connect an AI" })`Connect`,
-  start: msg({ context: "onboarding step: start working" })`Start`,
-};
 
 export function ScientGettingStartedShell(props: {
   readonly children: ReactNode;
-  readonly currentStep: ScientOnboardingStep;
-  readonly journey: ReadonlyArray<ScientOnboardingStep>;
   readonly canGoBack: boolean;
   readonly onBack: () => void;
   readonly onSkip: () => void;
 }) {
-  const gt = useGT();
-  const messages = useMessages();
-  const currentIndex = Math.max(0, props.journey.indexOf(props.currentStep));
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="scrollbar-gutter-both min-h-0 min-w-0 flex-1 overflow-y-auto bg-background">
@@ -50,42 +39,23 @@ export function ScientGettingStartedShell(props: {
             >
               <ScientSymbol className="pointer-events-none absolute end-6 top-16 z-0 size-48 opacity-[0.045] ltr:[mask-image:linear-gradient(to_right,black_0%,black_88%,transparent_100%)] rtl:[mask-image:linear-gradient(to_left,black_0%,black_88%,transparent_100%)] sm:end-12 sm:top-12 sm:size-60 dark:opacity-[0.065]" />
               <div className="relative z-10">
-                <p className="mx-auto w-fit text-center text-sm font-medium tracking-[-0.015em] text-foreground">
-                  <T>Getting started with Scient</T>
-                </p>
-                <div className="mt-1 grid min-h-7 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
-                  <Button
-                    className="-ms-2 justify-self-start"
-                    disabled={!props.canGoBack}
-                    onClick={props.onBack}
-                    size="xs"
-                    type="button"
-                    variant="ghost-muted"
-                  >
-                    <ArrowLeftIcon aria-hidden /> <T>Back</T>
-                  </Button>
-                  <ol
-                    aria-label={gt`Getting started steps`}
-                    className="flex w-fit items-center gap-4 text-[11px]"
-                  >
-                    {props.journey.map((step, index) => {
-                      const current = index === currentIndex;
-                      return (
-                        <li
-                          key={step}
-                          aria-current={current ? "step" : undefined}
-                          className={
-                            current
-                              ? "border-b border-primary/70 pb-1 font-medium text-foreground"
-                              : "border-b border-transparent pb-1 text-muted-foreground/75 transition-colors max-[460px]:sr-only"
-                          }
-                        >
-                          <span className="me-1 tabular-nums">{index + 1}</span>
-                          {messages(ONBOARDING_STEP_LABELS[step])}
-                        </li>
-                      );
-                    })}
-                  </ol>
+                <div className="grid min-h-7 grid-cols-[1fr_auto_1fr] items-center gap-2">
+                  {props.canGoBack ? (
+                    <Button
+                      className="-ms-2 justify-self-start"
+                      onClick={props.onBack}
+                      size="xs"
+                      type="button"
+                      variant="ghost-muted"
+                    >
+                      <ArrowLeftIcon aria-hidden /> <T>Back</T>
+                    </Button>
+                  ) : (
+                    <span />
+                  )}
+                  <p className="text-center text-sm font-medium tracking-[-0.015em] text-foreground">
+                    <T>Getting started with Scient</T>
+                  </p>
                   <Button
                     className="-me-2 justify-self-end"
                     onClick={props.onSkip}
@@ -371,26 +341,5 @@ function GettingStartedProviderIdentity(props: {
         {props.failure}
       </span>
     </>
-  );
-}
-
-export function GettingStartedStartStep(props: {
-  readonly onAddProject: () => void;
-  readonly importAction?: React.ReactNode;
-}) {
-  const gt = useGT();
-  return (
-    <div>
-      <GettingStartedStepHeading
-        description={gt`Add a project to give your tasks a workspace.`}
-        title={gt`Start working`}
-      />
-      <div className="mt-7 flex flex-wrap items-center gap-2">
-        <Button onClick={props.onAddProject} size="sm" type="button">
-          <PlusIcon aria-hidden /> <T>Add project</T>
-        </Button>
-        {props.importAction}
-      </div>
-    </div>
   );
 }

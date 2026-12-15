@@ -4,7 +4,6 @@ import {
   dismissScientOnboarding,
   EMPTY_SCIENT_ONBOARDING_STATE,
   EMPTY_SCIENT_PERSONALIZATION_PROFILE,
-  moveScientOnboarding,
   SCIENT_ONBOARDING_STORAGE_KEY,
   SCIENT_PERSONALIZATION_STORAGE_KEY,
   ScientOnboardingStateSchema,
@@ -21,11 +20,8 @@ export function useScientOnboardingStorage() {
     EMPTY_SCIENT_ONBOARDING_STATE,
     ScientOnboardingStateSchema,
   );
-  const start = (step: Parameters<typeof startScientOnboarding>[1]) => {
-    setState((current) => startScientOnboarding(current, step, nowIso()));
-  };
-  const move = (step: Parameters<typeof moveScientOnboarding>[1]) => {
-    setState((current) => moveScientOnboarding(current, step, nowIso()));
+  const start = () => {
+    setState((current) => startScientOnboarding(current, nowIso()));
   };
   const dismiss = () => {
     setState((current) => dismissScientOnboarding(current, nowIso()));
@@ -33,7 +29,7 @@ export function useScientOnboardingStorage() {
   const complete = () => {
     setState((current) => completeScientOnboarding(current, nowIso()));
   };
-  return { state, start, move, dismiss, complete };
+  return { state, start, dismiss, complete };
 }
 
 export function useScientWorkProfile() {

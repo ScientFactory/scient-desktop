@@ -6,23 +6,18 @@ compute system.
 
 ## Product contract
 
-The automatic flow has at most two steps:
+Getting Started has one card, **Choose an AI**. It reuses the provider registry,
+readiness projection, permissions and setup controls. On first run, a ready provider
+or existing work takes the user straight to Home. If sign-in finishes while the card
+is open, **Continue** finishes setup. **Skip** dismisses it. Both return to the normal
+workspace, which owns draft creation and the empty state. Setup never sends a message.
 
-1. **Choose an AI** appears only when no provider instance is canonically ready. It reuses the
-   provider registry, readiness projection, permissions, and lifecycle setup surfaces.
-2. **Start** opens a real Scratch draft when a provider and Scratch are available.
-   Opening the draft completes onboarding without sending a message. If opening fails
-   or Scratch is unavailable, the last card offers Add Project and import.
-
-Already-satisfied steps are omitted when the journey starts, then that short journey stays stable so
-Back remains predictable while readiness changes. **Skip** stays visible on every step, dismissal is
-durable, and existing users with a project or thread are completed silently rather than interrupted.
-Settings → General → Getting started replays Connect and Start without resetting provider or project
-state. Import stays available in General settings and in Projects for the selected machine.
+**Settings → General → Getting started** reopens the connection card without resetting
+providers or projects.
 
 Only **Settings → General → Your work** opens the optional work, field and role questions.
-Setup never reads or writes these answers. A saved `preferences` step from an older version
-resumes at Connect if needed or goes straight to Start.
+Setup never reads or writes these answers. Older `preferences` and `start` records
+remain readable. Provider readiness determines whether to show Connect.
 
 The hosted static environment-connection flow remains authoritative and runs before this gate. The
 getting-started flow begins only after the primary environment, entity shell, session permission,
@@ -34,9 +29,8 @@ getting-started page. Hosted clients retain upstream's connection wizard. An uns
 
 ## Optional project import
 
-The Start cards and Settings use `ScientProjectImportAction`, which lazily mounts the upstream
-`ProjectImportStep` only after an explicit click. Merely reaching the final onboarding step does
-not scan history. The Add Project menu is unchanged.
+Home and Settings use `ScientProjectImportAction`, which lazily mounts the upstream
+`ProjectImportStep` only after an explicit click. Opening Home does not scan history. The Add Project menu is unchanged.
 
 The import step is extracted from T3's wizard, not reimplemented: it uses the same scanner,
 project-creation commands, session importer, bounded reads, deduplication, and partial-failure
@@ -46,9 +40,6 @@ During an import the modal cannot be dismissed; losing permission unmounts the i
 prevents it from starting further work. An in-flight command may already have completed on the
 server. Existing project and history state remains authoritative.
 
-The fallback onboarding card stays mounted when an imported project arrives in the shell;
-it completes only after navigation succeeds or the user skips setup. Closing import without
-importing does not complete onboarding. On a later launch, existing work still bypasses setup.
 No provider is installed, signed in, or enabled by this import wrapper.
 
 The [user guide](../user/welcome-wizard.md) describes history bounds and omitted content.
@@ -73,8 +64,7 @@ storage as account authority.
 ## Extension boundary
 
 Future personalization may add optional profile fields or consume the saved preferences, but it
-should not lengthen the default first run unless evidence shows a clear benefit. New steps belong in
-the provider-neutral journey resolver and must remain skippable and capability-gated.
+should not lengthen the default first run unless evidence shows a clear benefit. Setup must remain skippable.
 
 Compute installation is intentionally absent. It should enter only after a real managed-compute
 capability exists, with its own truthful size, platform, cancellation, verification, and recovery

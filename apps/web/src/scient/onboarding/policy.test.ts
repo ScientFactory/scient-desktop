@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  resolveResumableScientOnboardingStep,
-  resolveScientOnboardingEntry,
-  resolveScientOnboardingJourney,
-  shouldDismissScientOnboardingOnManualExit,
-} from "./policy";
+import { resolveScientOnboardingEntry, shouldDismissScientOnboardingOnManualExit } from "./policy";
 
 describe("resolveScientOnboardingEntry", () => {
   const ready = {
@@ -14,6 +9,7 @@ describe("resolveScientOnboardingEntry", () => {
     primaryEnvironmentReady: true,
     operateAccess: "granted" as const,
     hasExistingActivity: false,
+    providerReady: false,
   };
 
   it("presents only on an empty, ready, writable environment", () => {
@@ -42,59 +38,12 @@ describe("resolveScientOnboardingEntry", () => {
     ).toBe("complete-silently");
   });
 
-  it("does not unmount an active import when its first project reaches the shell", () => {
-    const importing = {
-      ...ready,
-      status: "in-progress" as const,
-      hasExistingActivity: true,
-      presentationActive: true,
-    };
-    expect(resolveScientOnboardingEntry(importing)).toBe("present");
-    expect(resolveScientOnboardingEntry({ ...importing, status: "completed" })).toBe("bypass");
-    expect(resolveScientOnboardingEntry({ ...importing, status: "dismissed" })).toBe("bypass");
-    // A later app launch still recognizes existing work instead of reopening setup.
-    expect(resolveScientOnboardingEntry({ ...importing, presentationActive: false })).toBe(
-      "complete-silently",
+  it("skips Connect for an existing connection but leaves Continue available after sign-in", () => {
+    const connected = { ...ready, providerReady: true };
+    expect(resolveScientOnboardingEntry(connected)).toBe("complete-silently");
+    expect(resolveScientOnboardingEntry({ ...connected, presentationActive: true })).toBe(
+      "present",
     );
-  });
-});
-
-describe("resolveScientOnboardingJourney", () => {
-  it("goes directly from Connect to Start, including on manual replay", () => {
-    expect(resolveScientOnboardingJourney({ mode: "automatic", providerReady: false })).toEqual([
-      "agent",
-      "start",
-    ]);
-    expect(resolveScientOnboardingJourney({ mode: "manual", providerReady: true })).toEqual([
-      "agent",
-      "start",
-    ]);
-  });
-
-  it("starts immediately if an AI is already connected", () => {
-    expect(resolveScientOnboardingJourney({ mode: "automatic", providerReady: true })).toEqual([
-      "start",
-    ]);
-  });
-});
-
-describe("resolveResumableScientOnboardingStep", () => {
-  it("resumes valid steps and skips the retired profile question on upgrade", () => {
-    expect(
-      resolveResumableScientOnboardingStep({ journey: ["agent", "start"], lastStep: "start" }),
-    ).toBe("start");
-    expect(resolveResumableScientOnboardingStep({ journey: ["start"], lastStep: "agent" })).toBe(
-      "start",
-    );
-    expect(
-      resolveResumableScientOnboardingStep({ journey: ["start"], lastStep: "preferences" }),
-    ).toBe("start");
-    expect(
-      resolveResumableScientOnboardingStep({
-        journey: ["agent", "start"],
-        lastStep: "preferences",
-      }),
-    ).toBe("agent");
   });
 });
 

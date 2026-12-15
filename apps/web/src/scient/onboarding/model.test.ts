@@ -6,7 +6,6 @@ import {
   dismissScientOnboarding,
   EMPTY_SCIENT_ONBOARDING_STATE,
   hasSavedScientPreferences,
-  moveScientOnboarding,
   profileChoices,
   startScientOnboarding,
   ScientPersonalizationProfileSchema,
@@ -17,7 +16,7 @@ const decodePersonalizationProfile = Schema.decodeUnknownSync(ScientPersonalizat
 
 describe("Scient onboarding presentation state", () => {
   it("starts once and keeps the original presentation timestamp while resuming", () => {
-    const started = startScientOnboarding(EMPTY_SCIENT_ONBOARDING_STATE, "agent", now);
+    const started = startScientOnboarding(EMPTY_SCIENT_ONBOARDING_STATE, now);
     expect(started).toEqual({
       schemaVersion: 1,
       status: "in-progress",
@@ -27,9 +26,9 @@ describe("Scient onboarding presentation state", () => {
     });
 
     const later = "2026-08-23T10:01:00.000Z";
-    expect(moveScientOnboarding(started, "start", later)).toMatchObject({
+    expect(startScientOnboarding({ ...started, lastStep: "start" }, later)).toMatchObject({
       status: "in-progress",
-      lastStep: "start",
+      lastStep: "agent",
       firstPresentedAt: now,
       updatedAt: later,
     });

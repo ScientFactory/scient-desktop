@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import type { ScientOnboardingPresentationStatus, ScientOnboardingStep } from "./policy";
+import type { ScientOnboardingPresentationStatus } from "./policy";
 
 export const SCIENT_ONBOARDING_STORAGE_KEY = "scient:getting-started:v1";
 export const SCIENT_PERSONALIZATION_STORAGE_KEY = "scient:personalization:v1";
@@ -123,7 +123,7 @@ export function hasSavedScientPreferences(profile: ScientPersonalizationProfile)
 function updateState(
   state: ScientOnboardingState,
   status: ScientOnboardingPresentationStatus,
-  lastStep: ScientOnboardingStep | null,
+  lastStep: "agent" | null,
   now: string,
 ): ScientOnboardingState {
   return {
@@ -137,18 +137,9 @@ function updateState(
 
 export function startScientOnboarding(
   state: ScientOnboardingState,
-  step: ScientOnboardingStep,
   now: string,
 ): ScientOnboardingState {
-  return updateState(state, "in-progress", step, now);
-}
-
-export function moveScientOnboarding(
-  state: ScientOnboardingState,
-  step: ScientOnboardingStep,
-  now: string,
-): ScientOnboardingState {
-  return updateState(state, "in-progress", step, now);
+  return updateState(state, "in-progress", "agent", now);
 }
 
 export function dismissScientOnboarding(

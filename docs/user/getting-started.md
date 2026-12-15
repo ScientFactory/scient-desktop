@@ -49,7 +49,7 @@ later, use **Settings → General → Getting started**.
 You can add or edit your field, role and types of work in **Settings → General → Your work**.
 All answers are optional.
 
-You can also **Import projects and conversations** from the final setup step.
+To import projects and conversations, choose **Import previous work** on Home or in **Settings → General**.
 This optional action finds existing Claude Code and Codex projects; it does not
 replace **Add project**.
 See [Import projects and conversations](welcome-wizard.md) for selection and history limits.

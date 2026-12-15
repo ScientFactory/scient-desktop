@@ -6,8 +6,6 @@ export type ScientOnboardingPresentationStatus =
 
 export type ScientOnboardingEntryDecision = "wait" | "present" | "bypass" | "complete-silently";
 
-export type ScientOnboardingStep = "agent" | "start";
-
 /**
  * Resolve whether the automatic first-run surface belongs on the empty chat
  * route. The host route remains responsible for environment connection; this
@@ -19,35 +17,17 @@ export function resolveScientOnboardingEntry(input: {
   readonly primaryEnvironmentReady: boolean;
   readonly operateAccess: "granted" | "denied" | "pending";
   readonly hasExistingActivity: boolean;
-  /** Keep an open flow alive while its import creates the first project. */
+  readonly providerReady: boolean;
+  /** A connection finishing on this screen should leave Continue available. */
   readonly presentationActive?: boolean;
 }): ScientOnboardingEntryDecision {
   if (input.status === "dismissed" || input.status === "completed") return "bypass";
   if (!input.shellBootstrapped || !input.primaryEnvironmentReady) return "wait";
   if (input.operateAccess === "pending") return "wait";
   if (input.operateAccess === "denied") return "bypass";
-  if (input.hasExistingActivity && !input.presentationActive) return "complete-silently";
+  if ((input.hasExistingActivity || input.providerReady) && !input.presentationActive)
+    return "complete-silently";
   return "present";
-}
-
-/**
- * Keep the automatic journey short by omitting setup that is already true.
- * Manual replay intentionally includes every step so users can review or
- * change their setup from Settings without resetting anything first.
- */
-export function resolveScientOnboardingJourney(input: {
-  readonly mode: "automatic" | "manual";
-  readonly providerReady: boolean;
-}): ReadonlyArray<ScientOnboardingStep> {
-  return input.mode === "automatic" && input.providerReady ? ["start"] : ["agent", "start"];
-}
-
-export function resolveResumableScientOnboardingStep(input: {
-  readonly journey: ReadonlyArray<ScientOnboardingStep>;
-  readonly lastStep: ScientOnboardingStep | "preferences" | null;
-}): ScientOnboardingStep {
-  // Old installations may have stopped on the retired "preferences" step.
-  return input.journey.find((step) => step === input.lastStep) ?? input.journey[0] ?? "start";
 }
 
 export function shouldDismissScientOnboardingOnManualExit(

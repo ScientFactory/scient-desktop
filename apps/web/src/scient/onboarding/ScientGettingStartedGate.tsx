@@ -10,7 +10,11 @@ import {
 } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentSessionState } from "../../state/session";
-import { primaryServerConfigAtom } from "../../state/server";
+import {
+  deriveProviderInstanceEntries,
+  isProviderInstancePickerReady,
+} from "../../providerInstances";
+import { primaryServerConfigAtom, primaryServerProvidersAtom } from "../../state/server";
 import { ScientGettingStartedFlow } from "./ScientGettingStartedFlow";
 import { resolveScientOnboardingEntry } from "./policy";
 import { useScientOnboardingStorage } from "./storage";
@@ -26,6 +30,7 @@ export function ScientGettingStartedGate(props: { readonly fallback: ReactNode }
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryServerConfig = useAtomValue(primaryServerConfigAtom);
   const sessionState = useEnvironmentSessionState(primaryEnvironmentId);
+  const providers = useAtomValue(primaryServerProvidersAtom);
   const { state, complete } = useScientOnboardingStorage();
   const [presentationActive, setPresentationActive] = useState(false);
   const operateAccess = resolvePrimaryOperateAccess({
@@ -41,6 +46,7 @@ export function ScientGettingStartedGate(props: { readonly fallback: ReactNode }
     primaryEnvironmentReady: primaryEnvironmentId !== null && primaryServerConfig !== null,
     operateAccess,
     hasExistingActivity,
+    providerReady: deriveProviderInstanceEntries(providers).some(isProviderInstancePickerReady),
     presentationActive,
   });
 

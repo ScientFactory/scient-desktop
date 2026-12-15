@@ -185,10 +185,8 @@ in `apps/web/`, and their tests. PR #9, with navigation/failure fixes in #76,
 
 ### Compact getting-started flow — current
 
-The onboarding surface is intentionally short and skippable:
-
-1. Choose an AI if no provider is ready.
-2. Start a draft or add a project.
+Getting Started offers one skippable card to connect an AI. Home handles the
+first draft and project shortcuts.
 
 Onboarding uses canonical provider and project state and saves progress in
 `scient:getting-started:v1`. Settings → General → Your work separately saves
