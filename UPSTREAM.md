@@ -2951,9 +2951,11 @@ Scratch. Only Git's "no remote configured" refusal counts as no remote.
 
 A message sent into a thread whose worktree setup failed waits behind T3's `worktreeSetupPending`
 hold until someone retries setup, and T3's scheduled-task wait gave up only after a day. The
-marked wait in `ScheduledTaskService.recordRunFailure` calls
+marked wait in `ScheduledTaskService.recordRunOutcome` calls
 `scient/orchestration/WorktreeSetupHoldReport.ts`, which records that run as failed once it is
-stuck, including when the setup ahead of it fails later. `Orchestrator.ts` only re-exports the
+stuck, including when the setup ahead of it fails later. The scheduler keeps watching that
+message. Once it runs, the setup warning clears and the actual outcome counts. A completed
+one-time task is removed as usual. `Orchestrator.ts` only re-exports the
 predicate. Tested in `ThreadLaunchService.scient.test.ts` and `EmptyRepositoryWorkspace.test.ts`.
 T3 main has the same launch, save and wait code, so this is offered upstream; when T3 takes an
 equal change, use its version and delete the blocks, modules and tests.
