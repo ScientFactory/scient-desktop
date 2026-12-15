@@ -28,7 +28,12 @@ import {
   readContextHandoffSummary,
   isLegacyContextHistoryReadable,
 } from "./scient-fork/ContextHistorySource.ts";
-import { handoffMetadataSql, turnItemMetadataSql } from "./scient-fork/ContextHistorySql.ts";
+import {
+  handoffMetadataSql,
+  turnItemMetadataSql,
+  readTurnMetadataSql,
+  shownTurnMetadataSql,
+} from "./scient-fork/ContextHistorySql.ts";
 import { handoffHistoryRowsSql } from "./scient-fork/ForkHandoffRanges.ts";
 import {
   readNativeHistoryEstimates,
@@ -5840,7 +5845,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             ? Effect.succeed([])
             : window === undefined
               ? sql<PayloadRow>`
-                SELECT ${handoffMetadataSql(sql, sql`payload_json`, sql`'legacy-projection:' || context_handoff_id`)} AS payload_json FROM scient_read_context_handoffs
+                SELECT ${handoffMetadataSql(sql, sql`payload_json`, sql`'legacy-projection:' || context_handoff_id`, sql`header_json`)} AS payload_json FROM scient_read_context_handoffs
                 WHERE thread_id = ${threadId} ORDER BY rowid ASC
               `
               : sql<PayloadRow>`
@@ -6360,7 +6365,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               AND node_id IN (SELECT value FROM json_each(${named("nodeId", projection.nodes)}))
           `,
         sql<PayloadRow>`
-            SELECT ${handoffMetadataSql(sql, sql`payload_json`, sql`'legacy-projection:' || context_handoff_id`)} AS payload_json FROM scient_read_context_handoffs
+            SELECT ${handoffMetadataSql(sql, sql`payload_json`, sql`'legacy-projection:' || context_handoff_id`, sql`header_json`)} AS payload_json FROM scient_read_context_handoffs
             WHERE thread_id = ${threadId}
               AND context_handoff_id IN (
                 SELECT value FROM json_each(${named("contextHandoffId", projection.contextHandoffs)})
@@ -7137,9 +7142,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                         sql,
                         sql`payload_json`,
                         sql`'legacy-projection:' || context_handoff_id`,
+                        sql`header_json`,
                       )
                     : table.name === "turn_items"
-                      ? turnItemMetadataSql(sql, sql`payload_json`)
+                      ? readTurnMetadataSql(sql)
                       : sql`payload_json`
                 } AS payload_json
               FROM ${sql(table.name === "turn_items" || table.name === "context_handoffs" ? `scient_read_${table.name}` : `orchestration_v2_projection_${table.name}`)}
@@ -7337,7 +7343,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               WHERE thread_id = ${threadId} AND scope_id IN ${sql.in(nodes.flatMap((node) => (node.checkpointScopeId === null ? [] : [node.checkpointScopeId])))} ORDER BY ordinal_within_parent ASC, scope_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeCheckpointScopePayload, threadId)));
             const contextHandoffs = yield* sql<PayloadRow>`
-              SELECT ${handoffMetadataSql(sql, sql`payload_json`, sql`'legacy-projection:' || context_handoff_id`)} AS payload_json FROM scient_read_context_handoffs
+              SELECT ${handoffMetadataSql(sql, sql`payload_json`, sql`'legacy-projection:' || context_handoff_id`, sql`header_json`)} AS payload_json FROM scient_read_context_handoffs
               WHERE thread_id = ${threadId} ORDER BY rowid ASC
             `.pipe(Effect.flatMap(decodeRows(decodeContextHandoffPayload, threadId)));
             // The fork into this thread and the transfers its handoffs came from, not the thousands of delegated results.
@@ -9057,7 +9063,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const getTurnItem: ProjectionStoreV2Shape["getTurnItem"] = ({ threadId, itemId, ownOnly }) =>
       sql<{
         payload_json: string;
-      }>`SELECT ${turnItemMetadataSql(sql, sql`payload_json`)} AS payload_json
+      }>`SELECT ${readTurnMetadataSql(sql)} AS payload_json
         FROM scient_read_turn_items
         WHERE turn_item_id = ${itemId} AND thread_id = ${threadId}`.pipe(
         Effect.flatMap((rows) =>
@@ -9067,7 +9073,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ? Effect.succeed(null)
               : // SCIENT-FORK: an item a fork shows from its history, as it shows it.
                 sql<{ readonly position: number; readonly payload_json: string | null }>`
-                SELECT history.position, ${turnItemMetadataSql(sql, sql`COALESCE(frozen.item_json, item.payload_json)`)} AS payload_json
+                SELECT history.position, ${shownTurnMetadataSql(sql)} AS payload_json
                 FROM scient_read_fork_history AS history
                 LEFT JOIN scient_fork_frozen_items AS frozen
                   ON frozen.thread_id = history.thread_id AND frozen.position = history.position
@@ -9660,7 +9666,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         );
         const payloads = yield* sql<{ at: number; payload_json: string | null }>`
         SELECT json_extract(wanted.value, '$.at') AS at,
-          ${turnItemMetadataSql(sql, sql`COALESCE(frozen.item_json, item.payload_json)`)} AS payload_json
+          ${shownTurnMetadataSql(sql)} AS payload_json
         FROM json_each(${sources}) wanted
         LEFT JOIN scient_fork_frozen_items frozen
           ON frozen.thread_id = ${threadId}

@@ -729,7 +729,7 @@ export const readContextHandoffSummary = Effect.fn("ContextHistory.readHandoffSu
   consume?: (text: string) => Effect.Effect<void, E>,
 ) {
   const rows = yield* sql<{ readonly payload_json: string }>`
-          SELECT ${handoffMetadataSql(sql, sql`context.payload_json`, sql`'legacy-projection:' || context.context_handoff_id`)} AS payload_json
+          SELECT ${handoffMetadataSql(sql, sql`context.payload_json`, sql`'legacy-projection:' || context.context_handoff_id`, sql`context.header_json`)} AS payload_json
           FROM scient_read_context_handoffs AS context
           WHERE context.context_handoff_id = ${handoffId} AND (context.thread_id = ${threadId} OR EXISTS (
             SELECT 1 FROM scient_read_fork_history AS history

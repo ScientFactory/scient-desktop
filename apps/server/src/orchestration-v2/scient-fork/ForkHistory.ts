@@ -1,5 +1,5 @@
 import { writeMembership } from "./ForkBlocks.ts";
-import { turnItemMetadataSql } from "./ContextHistorySql.ts";
+import { shownTurnMetadataSql } from "./ContextHistorySql.ts";
 /**
  * Freeze membership and order at acceptance so source rollback, deletion, or new turns cannot
  * change the fork. Point directly to item owners for one-level reads; copy in-flight items and
@@ -261,7 +261,7 @@ export const readForkHistoryRows = Effect.fn("ForkHistory.readRows")(function* (
   const scattered = last - first + 1 !== index.length;
   const byPosition = new Map(
     (yield* sql<{ readonly position: number; readonly payload_json: string | null }>`
-      SELECT history.position, ${turnItemMetadataSql(sql, sql`COALESCE(frozen.item_json, item.payload_json)`)} AS payload_json
+      SELECT history.position, ${shownTurnMetadataSql(sql)} AS payload_json
       FROM scient_read_fork_history AS history
       LEFT JOIN scient_fork_frozen_items AS frozen
         ON frozen.thread_id = history.thread_id AND frozen.position = history.position
