@@ -40,11 +40,14 @@ For optional dictation in the desktop app, open **Settings → Voice & Transcrip
 speech model, and follow the download or permission step shown there. See
 [Voice dictation](voice-dictation.md).
 
-On a new, empty workspace, the Getting Started flow can connect a provider,
-save a few optional local preferences, and add your first project. It also
-offers the interface language, including **System default**; see
+In a new workspace, Getting Started takes you from connecting an AI straight
+to your first draft or project. You can also choose the interface language,
+including **System default**. See
 [Appearance](appearance.md#language). You can skip it at any time. To reopen it
 later, use **Settings → General → Getting started**.
+
+You can add or edit your field, role and types of work in **Settings → General → Your work**.
+All answers are optional.
 
 You can also **Import projects and conversations** from the final setup step.
 This optional action finds existing Claude Code and Codex projects; it does not

@@ -91,7 +91,7 @@ export const ScientPersonalizationProfileSchema = Schema.Struct({
   // Older profiles saved a single field and role.
   field: Schema.optionalKey(Schema.Literals(SCIENT_FIELD_VALUES)),
   role: Schema.optionalKey(Schema.Literals(SCIENT_ROLE_VALUES)),
-  /** When the question was answered or skipped, so it is asked once. */
+  // Older versions use this timestamp to suppress the one-time question.
   askedAt: Schema.optionalKey(Schema.String),
 });
 export type ScientPersonalizationProfile = typeof ScientPersonalizationProfileSchema.Type;

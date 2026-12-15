@@ -34,7 +34,7 @@ it("offers the language on the first onboarding screen, English by default, and 
     <ScientGettingStartedShell
       canGoBack={false}
       currentStep="agent"
-      journey={["agent", "preferences", "start"]}
+      journey={["agent", "start"]}
       onBack={() => undefined}
       onSkip={() => undefined}
     >

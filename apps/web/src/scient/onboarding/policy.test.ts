@@ -4,34 +4,8 @@ import {
   resolveResumableScientOnboardingStep,
   resolveScientOnboardingEntry,
   resolveScientOnboardingJourney,
-  shouldAskScientProfile,
   shouldDismissScientOnboardingOnManualExit,
 } from "./policy";
-
-describe("shouldAskScientProfile", () => {
-  const ready = {
-    status: "completed" as const,
-    asked: false,
-    answered: false,
-    shellBootstrapped: true,
-    primaryEnvironmentReady: true,
-    operateAccess: "granted" as const,
-  };
-
-  it("asks once of someone past onboarding who never answered", () => {
-    expect(shouldAskScientProfile(ready)).toBe(true);
-    expect(shouldAskScientProfile({ ...ready, status: "dismissed" })).toBe(true);
-    expect(shouldAskScientProfile({ ...ready, asked: true })).toBe(false);
-    expect(shouldAskScientProfile({ ...ready, answered: true })).toBe(false);
-  });
-
-  it("leaves first-run onboarding and unready environments alone", () => {
-    expect(shouldAskScientProfile({ ...ready, status: "unseen" })).toBe(false);
-    expect(shouldAskScientProfile({ ...ready, status: "in-progress" })).toBe(false);
-    expect(shouldAskScientProfile({ ...ready, shellBootstrapped: false })).toBe(false);
-    expect(shouldAskScientProfile({ ...ready, operateAccess: "pending" })).toBe(false);
-  });
-});
 
 describe("resolveScientOnboardingEntry", () => {
   const ready = {
@@ -86,55 +60,41 @@ describe("resolveScientOnboardingEntry", () => {
 });
 
 describe("resolveScientOnboardingJourney", () => {
-  it("uses three steps only for a completely fresh setup", () => {
-    expect(
-      resolveScientOnboardingJourney({
-        mode: "automatic",
-        providerReady: false,
-        preferencesSaved: false,
-      }),
-    ).toEqual(["agent", "preferences", "start"]);
+  it("goes directly from Connect to Start, including on manual replay", () => {
+    expect(resolveScientOnboardingJourney({ mode: "automatic", providerReady: false })).toEqual([
+      "agent",
+      "start",
+    ]);
+    expect(resolveScientOnboardingJourney({ mode: "manual", providerReady: true })).toEqual([
+      "agent",
+      "start",
+    ]);
   });
 
-  it("omits setup already completed in canonical state", () => {
-    expect(
-      resolveScientOnboardingJourney({
-        mode: "automatic",
-        providerReady: true,
-        preferencesSaved: false,
-      }),
-    ).toEqual(["preferences", "start"]);
-    expect(
-      resolveScientOnboardingJourney({
-        mode: "automatic",
-        providerReady: false,
-        preferencesSaved: true,
-      }),
-    ).toEqual(["agent", "start"]);
-    expect(
-      resolveScientOnboardingJourney({
-        mode: "automatic",
-        providerReady: true,
-        preferencesSaved: true,
-      }),
-    ).toEqual(["start"]);
+  it("starts immediately if an AI is already connected", () => {
+    expect(resolveScientOnboardingJourney({ mode: "automatic", providerReady: true })).toEqual([
+      "start",
+    ]);
   });
 });
 
 describe("resolveResumableScientOnboardingStep", () => {
-  it("resumes only when the stored step still belongs to the journey", () => {
+  it("resumes valid steps and skips the retired profile question on upgrade", () => {
+    expect(
+      resolveResumableScientOnboardingStep({ journey: ["agent", "start"], lastStep: "start" }),
+    ).toBe("start");
+    expect(resolveResumableScientOnboardingStep({ journey: ["start"], lastStep: "agent" })).toBe(
+      "start",
+    );
+    expect(
+      resolveResumableScientOnboardingStep({ journey: ["start"], lastStep: "preferences" }),
+    ).toBe("start");
     expect(
       resolveResumableScientOnboardingStep({
-        journey: ["preferences", "start"],
+        journey: ["agent", "start"],
         lastStep: "preferences",
       }),
-    ).toBe("preferences");
-    expect(
-      resolveResumableScientOnboardingStep({
-        journey: ["preferences", "start"],
-        lastStep: "agent",
-      }),
-    ).toBe("preferences");
+    ).toBe("agent");
   });
 });
 

@@ -27,9 +27,9 @@ describe("Scient onboarding presentation state", () => {
     });
 
     const later = "2026-08-23T10:01:00.000Z";
-    expect(moveScientOnboarding(started, "preferences", later)).toMatchObject({
+    expect(moveScientOnboarding(started, "start", later)).toMatchObject({
       status: "in-progress",
-      lastStep: "preferences",
+      lastStep: "start",
       firstPresentedAt: now,
       updatedAt: later,
     });

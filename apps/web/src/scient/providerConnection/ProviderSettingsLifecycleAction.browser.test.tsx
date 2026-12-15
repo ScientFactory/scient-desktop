@@ -178,7 +178,7 @@ function runtimeSurface(
     <ScientGettingStartedShell
       canGoBack={false}
       currentStep="agent"
-      journey={["agent", "preferences", "start"]}
+      journey={["agent", "start"]}
       onBack={() => undefined}
       onSkip={() => undefined}
     >
@@ -670,7 +670,7 @@ function providerList(providers: ServerProvider[], modelsReady = true) {
     <ScientGettingStartedShell
       canGoBack={false}
       currentStep="agent"
-      journey={["agent", "preferences", "start"]}
+      journey={["agent", "start"]}
       onBack={() => {}}
       onSkip={() => {}}
     >

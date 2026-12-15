@@ -1,28 +1,12 @@
 import type { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
 import { msg, type Msg, T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, CheckIcon, LanguagesIcon, PlusIcon } from "lucide-react";
-import {
-  type ComponentType,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type ComponentType, type ReactNode, useContext, useId, useState } from "react";
 
 import type { DriverOption } from "../../components/settings/providerDriverMeta";
 import type { MessageResolver } from "../../i18n/messages";
 import { LanguageSelect } from "../../components/settings/LanguageSelect";
 import { Button } from "../../components/ui/button";
-import { Checkbox } from "../../components/ui/checkbox";
-import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "../../components/ui/select";
 import { SidebarInset } from "../../components/ui/sidebar";
 import { ScientSymbol } from "../../components/ScientSymbol";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
@@ -34,21 +18,10 @@ import { ProviderSetupFailureLine } from "../providerConnection/ProviderFailureI
 import { ProviderSettingsLifecycleAction } from "../providerConnection/ProviderSettingsLifecycleAction";
 import { ProviderConnectionDialog } from "../providerConnection/ProviderConnectionDialog";
 import { ProviderLifecycleSetupSurface } from "../providerConnection/ProviderOnboardingPicker";
-import {
-  SCIENT_FIELD_LABELS,
-  SCIENT_FIELD_VALUES,
-  SCIENT_OTHER_WORK_MAX_LENGTH,
-  SCIENT_ROLE_LABELS,
-  SCIENT_ROLE_VALUES,
-  type ScientField,
-  type ScientRole,
-  type ScientWorkKind,
-} from "./model";
 import type { ScientOnboardingStep } from "./policy";
 
 const ONBOARDING_STEP_LABELS: Readonly<Record<ScientOnboardingStep, string | Msg>> = {
   agent: msg({ context: "onboarding step: connect an AI" })`Connect`,
-  preferences: msg("Your work"),
   start: msg({ context: "onboarding step: start working" })`Start`,
 };
 
@@ -398,187 +371,6 @@ function GettingStartedProviderIdentity(props: {
         {props.failure}
       </span>
     </>
-  );
-}
-
-const WORK_KIND_LABELS: ReadonlyArray<{
-  readonly value: ScientWorkKind;
-  readonly label: string;
-}> = [
-  { value: "scientific", label: msg("Research & science") },
-  { value: "code", label: msg("Coding & development") },
-  { value: "academic", label: msg("Academic work") },
-  { value: "general", label: msg("General work") },
-  { value: "clinical", label: msg("Clinical medicine") },
-  { value: "legal", label: msg("Legal work") },
-];
-
-const capitalizeInitialLowercase = (value: string) =>
-  value.replace(/^\p{Ll}/u, (letter) => letter.toLocaleUpperCase());
-
-export function GettingStartedPreferencesStep(props: {
-  readonly workKinds: ReadonlyArray<ScientWorkKind>;
-  readonly otherSelected: boolean;
-  readonly otherWork: string;
-  readonly fields: ReadonlyArray<ScientField>;
-  readonly roles: ReadonlyArray<ScientRole>;
-  readonly onFieldsChange: (fields: ReadonlyArray<ScientField>) => void;
-  readonly onRolesChange: (roles: ReadonlyArray<ScientRole>) => void;
-  readonly onToggleWorkKind: (kind: ScientWorkKind) => void;
-  readonly onOtherSelectedChange: (selected: boolean) => void;
-  readonly onOtherWorkChange: (value: string) => void;
-  readonly onContinue: () => void;
-}) {
-  const gt = useGT();
-  const messages = useMessages();
-  const otherInputRef = useRef<HTMLInputElement>(null);
-  const wasOtherSelectedRef = useRef(props.otherSelected);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the 'other' input DOM node when that option becomes selected
-  useEffect(() => {
-    const wasJustSelected = props.otherSelected && !wasOtherSelectedRef.current;
-    wasOtherSelectedRef.current = props.otherSelected;
-    if (wasJustSelected) otherInputRef.current?.focus();
-  }, [props.otherSelected]);
-
-  return (
-    <div>
-      <GettingStartedStepHeading
-        description={gt`Choose any that fit. You can change this later.`}
-        title={gt`How will you use Scient?`}
-      />
-      <div className="mx-auto mt-5 grid w-full gap-x-6 gap-y-3 sm:grid-cols-2">
-        <GettingStartedChoice
-          label={gt`Your field`}
-          labels={SCIENT_FIELD_LABELS}
-          onChange={props.onFieldsChange}
-          value={props.fields}
-          values={SCIENT_FIELD_VALUES}
-        />
-        <GettingStartedChoice
-          label={gt`Your role`}
-          labels={SCIENT_ROLE_LABELS}
-          onChange={props.onRolesChange}
-          value={props.roles}
-          values={SCIENT_ROLE_VALUES}
-        />
-      </div>
-      <fieldset className="mt-4 grid min-w-0 gap-x-6 sm:grid-cols-2">
-        <legend className="sr-only">
-          <T>Kinds of work</T>
-        </legend>
-        {WORK_KIND_LABELS.map((option) => {
-          const selected = props.workKinds.includes(option.value);
-          return (
-            <label
-              key={option.value}
-              className="flex min-h-11 cursor-pointer items-center gap-2.5 border-b border-border/40 py-2 text-sm text-foreground"
-            >
-              <Checkbox
-                checked={selected}
-                onCheckedChange={() => props.onToggleWorkKind(option.value)}
-              />
-              <span className={selected ? "text-primary dark:text-blue-400" : undefined}>
-                {messages(option.label)}
-              </span>
-            </label>
-          );
-        })}
-        <div className="flex min-h-11 min-w-0 items-center gap-2.5 py-2 text-sm text-foreground sm:col-span-2">
-          <label className="flex shrink-0 cursor-pointer items-center gap-2.5">
-            <Checkbox
-              checked={props.otherSelected}
-              onCheckedChange={(checked) => props.onOtherSelectedChange(checked === true)}
-            />
-            <span className={props.otherSelected ? "text-primary dark:text-blue-400" : undefined}>
-              <T context="another kind of work">Other</T>
-            </span>
-          </label>
-          {props.otherSelected ? (
-            <input
-              ref={otherInputRef}
-              aria-label={gt`Describe how you use Scient`}
-              autoCapitalize="sentences"
-              className="h-8.5 min-w-28 flex-1 rounded-none border-0 border-b border-border/60 bg-transparent px-0 leading-8.5 text-foreground outline-none placeholder:text-placeholder transition-colors focus:border-primary/75 sm:h-7.5 sm:leading-7.5"
-              maxLength={SCIENT_OTHER_WORK_MAX_LENGTH}
-              onChange={(event) =>
-                props.onOtherWorkChange(
-                  capitalizeInitialLowercase(event.currentTarget.value).slice(
-                    0,
-                    SCIENT_OTHER_WORK_MAX_LENGTH,
-                  ),
-                )
-              }
-              placeholder={gt`Tell us what you do`}
-              type="text"
-              value={props.otherWork}
-            />
-          ) : null}
-        </div>
-      </fieldset>
-      <div className="mt-7 flex justify-end">
-        <Button onClick={props.onContinue} size="sm" type="button">
-          <T>Continue</T>
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function GettingStartedChoice<Value extends string>(props: {
-  readonly label: string;
-  readonly values: ReadonlyArray<Value>;
-  readonly labels: Readonly<Record<Value, string>>;
-  readonly value: ReadonlyArray<Value>;
-  readonly onChange: (value: ReadonlyArray<Value>) => void;
-}) {
-  const messages = useMessages();
-  const labelId = useId();
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <span className="text-sm text-foreground" id={labelId}>
-        {props.label}
-      </span>
-      <Select<Value, true> multiple onValueChange={props.onChange} value={props.value}>
-        <SelectTrigger aria-labelledby={labelId} size="sm">
-          <SelectValue>
-            {props.value.length === 0 ? (
-              <span className="text-muted-foreground">
-                <T context="pick an option">Choose</T>
-              </span>
-            ) : (
-              <span className="flex min-w-0 items-center gap-1.5 text-primary dark:text-blue-400">
-                <span className="truncate">{messages(props.labels[props.value[0]!])}</span>
-                {props.value.length > 1 ? (
-                  <span dir="ltr" className="shrink-0 tabular-nums">
-                    +{props.value.length - 1}
-                  </span>
-                ) : null}
-              </span>
-            )}
-          </SelectValue>
-        </SelectTrigger>
-        <SelectPopup alignItemWithTrigger={false}>
-          {props.values.map((value) => {
-            const checked = props.value.includes(value);
-            return (
-              <SelectItem key={value} value={value}>
-                <span
-                  className={
-                    checked
-                      ? "flex items-center justify-between gap-2 text-primary dark:text-blue-400"
-                      : undefined
-                  }
-                >
-                  {messages(props.labels[value])}
-                  {checked ? <CheckIcon aria-hidden className="size-4 text-current" /> : null}
-                </span>
-              </SelectItem>
-            );
-          })}
-        </SelectPopup>
-      </Select>
-    </div>
   );
 }
 

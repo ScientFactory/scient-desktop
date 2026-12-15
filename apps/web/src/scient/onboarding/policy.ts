@@ -6,7 +6,7 @@ export type ScientOnboardingPresentationStatus =
 
 export type ScientOnboardingEntryDecision = "wait" | "present" | "bypass" | "complete-silently";
 
-export type ScientOnboardingStep = "agent" | "preferences" | "start";
+export type ScientOnboardingStep = "agent" | "start";
 
 /**
  * Resolve whether the automatic first-run surface belongs on the empty chat
@@ -38,46 +38,20 @@ export function resolveScientOnboardingEntry(input: {
 export function resolveScientOnboardingJourney(input: {
   readonly mode: "automatic" | "manual";
   readonly providerReady: boolean;
-  readonly preferencesSaved: boolean;
 }): ReadonlyArray<ScientOnboardingStep> {
-  if (input.mode === "manual") return ["agent", "preferences", "start"];
-  return [
-    ...(input.providerReady ? [] : (["agent"] as const)),
-    ...(input.preferencesSaved ? [] : (["preferences"] as const)),
-    "start" as const,
-  ];
+  return input.mode === "automatic" && input.providerReady ? ["start"] : ["agent", "start"];
 }
 
 export function resolveResumableScientOnboardingStep(input: {
   readonly journey: ReadonlyArray<ScientOnboardingStep>;
-  readonly lastStep: ScientOnboardingStep | null;
+  readonly lastStep: ScientOnboardingStep | "preferences" | null;
 }): ScientOnboardingStep {
-  if (input.lastStep && input.journey.includes(input.lastStep)) return input.lastStep;
-  return input.journey[0] ?? "start";
+  // Old installations may have stopped on the retired "preferences" step.
+  return input.journey.find((step) => step === input.lastStep) ?? input.journey[0] ?? "start";
 }
 
 export function shouldDismissScientOnboardingOnManualExit(
   status: ScientOnboardingPresentationStatus,
 ): boolean {
   return status === "unseen" || status === "in-progress";
-}
-
-/**
- * Ask "How will you use Scient?" once of someone who finished or skipped
- * onboarding without answering it, including people who updated from a
- * release that never asked about field and role.
- */
-export function shouldAskScientProfile(input: {
-  readonly status: ScientOnboardingPresentationStatus;
-  readonly asked: boolean;
-  readonly answered: boolean;
-  readonly shellBootstrapped: boolean;
-  readonly primaryEnvironmentReady: boolean;
-  readonly operateAccess: "granted" | "denied" | "pending";
-}): boolean {
-  if (input.status !== "completed" && input.status !== "dismissed") return false;
-  if (input.asked || input.answered) return false;
-  return (
-    input.shellBootstrapped && input.primaryEnvironmentReady && input.operateAccess === "granted"
-  );
 }

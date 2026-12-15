@@ -19,10 +19,8 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import {
-  EMPTY_SCIENT_PERSONALIZATION_PROFILE,
   EMPTY_SCIENT_ONBOARDING_STATE,
   SCIENT_ONBOARDING_STORAGE_KEY,
-  SCIENT_PERSONALIZATION_STORAGE_KEY,
 } from "~/scient/onboarding/model";
 import { environmentShell } from "~/state/shell";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -62,20 +60,15 @@ async function expectProjectAboveComposer(label: string) {
 }
 
 it("waits for the live project list before opening a draft", async () => {
-  for (const [key, value] of [
-    [
-      SCIENT_PERSONALIZATION_STORAGE_KEY,
-      { ...EMPTY_SCIENT_PERSONALIZATION_PROFILE, askedAt: "2026-01-01T00:00:00.000Z" },
-    ],
-    [SCIENT_ONBOARDING_STORAGE_KEY, { ...EMPTY_SCIENT_ONBOARDING_STATE, status: "dismissed" }],
-  ] as const) {
-    const previous = localStorage.getItem(key);
-    localStorage.setItem(key, JSON.stringify(value));
-    onTestFinished(() => {
-      if (previous === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, previous);
-    });
-  }
+  const previous = localStorage.getItem(SCIENT_ONBOARDING_STORAGE_KEY);
+  localStorage.setItem(
+    SCIENT_ONBOARDING_STORAGE_KEY,
+    JSON.stringify({ ...EMPTY_SCIENT_ONBOARDING_STATE, status: "dismissed" }),
+  );
+  onTestFinished(() => {
+    if (previous === null) localStorage.removeItem(SCIENT_ONBOARDING_STORAGE_KEY);
+    else localStorage.setItem(SCIENT_ONBOARDING_STORAGE_KEY, previous);
+  });
   using _environment = installFakeEnvironment([], {
     scratchWorkspaceRoot: "/workspace/scratch",
     scientProjectsRoot: "/Users/Alex/Scient Projects",

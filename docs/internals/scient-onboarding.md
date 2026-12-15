@@ -6,20 +6,23 @@ compute system.
 
 ## Product contract
 
-The automatic flow has at most three steps:
+The automatic flow has at most two steps:
 
 1. **Choose an AI** appears only when no provider instance is canonically ready. It reuses the
    provider registry, readiness projection, permissions, and lifecycle setup surfaces.
-2. **Your work** saves optional work kinds, fields and roles on this device.
-3. **Start** opens a real Scratch draft when a provider and Scratch are available.
+2. **Start** opens a real Scratch draft when a provider and Scratch are available.
    Opening the draft completes onboarding without sending a message. If opening fails
    or Scratch is unavailable, the last card offers Add Project and import.
 
 Already-satisfied steps are omitted when the journey starts, then that short journey stays stable so
 Back remains predictable while readiness changes. **Skip** stays visible on every step, dismissal is
 durable, and existing users with a project or thread are completed silently rather than interrupted.
-Settings → Getting Started provides a manual replay route without resetting provider or project
+Settings → General → Getting started replays Connect and Start without resetting provider or project
 state. Import stays available in General settings and in Projects for the selected machine.
+
+Only **Settings → General → Your work** opens the optional work, field and role questions.
+Setup never reads or writes these answers. A saved `preferences` step from an older version
+resumes at Connect if needed or goes straight to Start.
 
 The hosted static environment-connection flow remains authoritative and runs before this gate. The
 getting-started flow begins only after the primary environment, entity shell, session permission,

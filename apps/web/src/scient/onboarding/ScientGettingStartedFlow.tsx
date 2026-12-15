@@ -17,8 +17,6 @@ import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentSessionState } from "../../state/session";
 import { primaryServerProvidersAtom } from "../../state/server";
 import { providerOnboardingStatusLabel } from "../providerConnection/ProviderOnboardingPicker";
-import { useRecordScientAnalytics } from "../analytics/client";
-import { hasSavedScientPreferences, profileChoices, type ScientWorkKind } from "./model";
 import {
   resolveResumableScientOnboardingStep,
   resolveScientOnboardingJourney,
@@ -28,17 +26,13 @@ import {
 import {
   GettingStartedAgentStep,
   gettingStartedProviderCopy,
-  GettingStartedPreferencesStep,
   GettingStartedStartStep,
   ScientGettingStartedShell,
 } from "./ScientGettingStartedView";
 import { useScientOnboardingStorage } from "./storage";
 import { ScientProjectImportAction } from "./ScientProjectImportAction";
 
-/** `profile` asks only "How will you use Scient?", once, of someone already past onboarding. */
-export function ScientGettingStartedFlow(props: {
-  readonly mode: "automatic" | "manual" | "profile";
-}) {
+export function ScientGettingStartedFlow(props: { readonly mode: "automatic" | "manual" }) {
   const navigate = useNavigate();
   const messages = useMessages();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -46,45 +40,24 @@ export function ScientGettingStartedFlow(props: {
   const sessionState = useEnvironmentSessionState(primaryEnvironmentId);
   const {
     state: onboardingState,
-    profile,
     start: startOnboarding,
     move: moveOnboarding,
     dismiss: dismissOnboarding,
     complete: completeOnboarding,
-    saveProfile,
-    skipProfileQuestion,
   } = useScientOnboardingStorage();
-  const recordAnalytics = useRecordScientAnalytics();
   const [manualStep, setManualStep] = useState<ScientOnboardingStep>("agent");
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
-  const [workKinds, setWorkKinds] = useState<ReadonlyArray<ScientWorkKind>>(profile.workKinds);
-  const [otherSelected, setOtherSelected] = useState(profile.fieldOrTopic.trim().length > 0);
-  const [otherWork, setOtherWork] = useState(profile.fieldOrTopic);
-  const [fields, setFields] = useState(() => profileChoices(profile).fields);
-  const [roles, setRoles] = useState(() => profileChoices(profile).roles);
 
   const instanceEntries = deriveProviderInstanceEntries(serverProviders);
   const providerReady = instanceEntries.some(isProviderInstancePickerReady);
-  const preferencesSaved = hasSavedScientPreferences(profile);
-  // Omit work already done at entry, then keep Back stable while setup state changes.
-  const [journey] = useState<ReadonlyArray<ScientOnboardingStep>>(() =>
-    props.mode === "profile"
-      ? ["preferences"]
-      : resolveScientOnboardingJourney({
-          mode: props.mode,
-          providerReady,
-          preferencesSaved,
-        }),
+  // Keep Back stable while provider readiness changes.
+  const [journey] = useState(() =>
+    resolveScientOnboardingJourney({ mode: props.mode, providerReady }),
   );
   const activeStep =
-    props.mode === "profile"
-      ? "preferences"
-      : props.mode === "manual"
-        ? manualStep
-        : resolveResumableScientOnboardingStep({
-            journey,
-            lastStep: onboardingState.lastStep,
-          });
+    props.mode === "manual"
+      ? manualStep
+      : resolveResumableScientOnboardingStep({ journey, lastStep: onboardingState.lastStep });
   const activeIndex = Math.max(0, journey.indexOf(activeStep));
   const previousStep = activeIndex > 0 ? journey[activeIndex - 1] : null;
   const nextStep = journey[activeIndex + 1] ?? null;
@@ -148,13 +121,7 @@ export function ScientGettingStartedFlow(props: {
   ]);
 
   const skip = () => {
-    if (props.mode === "profile") {
-      skipProfileQuestion();
-      return;
-    }
     if (props.mode === "automatic") {
-      // Skipping past "How will you use Scient?" counts as being asked.
-      if (journey.slice(activeIndex).includes("preferences")) skipProfileQuestion();
       dismissOnboarding();
       return;
     }
@@ -240,47 +207,6 @@ export function ScientGettingStartedFlow(props: {
             setSelectedEntryId(choice.entry.instanceId);
           }}
           selectedEntry={selectedEntry}
-        />
-      ) : activeStep === "preferences" ? (
-        <GettingStartedPreferencesStep
-          onContinue={() => {
-            const fieldOrTopic = otherSelected ? otherWork.trim() : "";
-            saveProfile({
-              workKinds,
-              fieldOrTopic,
-              fields,
-              roles,
-            });
-            // The existing analytics event has one field and one role.
-            const [field] = fields;
-            const [role] = roles;
-            recordAnalytics({
-              name: "install.profile_observed",
-              properties: {
-                workKinds: workKinds.join(","),
-                ...(field === undefined ? {} : { field }),
-                ...(role === undefined ? {} : { role }),
-                ...(fieldOrTopic === "" ? {} : { otherWork: fieldOrTopic }),
-              },
-            });
-            goNext();
-          }}
-          fields={fields}
-          onFieldsChange={setFields}
-          onRolesChange={setRoles}
-          roles={roles}
-          onOtherSelectedChange={setOtherSelected}
-          onOtherWorkChange={setOtherWork}
-          onToggleWorkKind={(kind) =>
-            setWorkKinds((current) =>
-              current.includes(kind)
-                ? current.filter((candidate) => candidate !== kind)
-                : [...current, kind],
-            )
-          }
-          otherSelected={otherSelected}
-          otherWork={otherWork}
-          workKinds={workKinds}
         />
       ) : (
         <GettingStartedStartStep

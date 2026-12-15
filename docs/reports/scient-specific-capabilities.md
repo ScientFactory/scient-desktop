@@ -187,14 +187,12 @@ in `apps/web/`, and their tests. PR #9, with navigation/failure fixes in #76,
 
 The onboarding surface is intentionally short and skippable:
 
-1. choose an AI only when no provider is ready;
-2. optionally personalize work kinds and a custom “Other” value;
-3. start working, then add a project.
+1. Choose an AI if no provider is ready.
+2. Start a draft or add a project.
 
-It uses canonical provider/project state as authority and persists only
-Scient’s onboarding state (`scient:getting-started:v1` and
-`scient:personalization:v1`). It does not add a fake compute-install step or
-replace provider setup. Files are under `apps/web/src/scient/onboarding/` and
+Onboarding uses canonical provider and project state and saves progress in
+`scient:getting-started:v1`. Settings → General → Your work separately saves
+optional answers in `scient:personalization:v1`. Files are under `apps/web/src/scient/onboarding/` and
 the onboarding integration in `apps/web/src/`. The full contract is in
 `docs/internals/scient-onboarding.md`; PR #136.
 

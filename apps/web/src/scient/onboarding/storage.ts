@@ -21,12 +21,6 @@ export function useScientOnboardingStorage() {
     EMPTY_SCIENT_ONBOARDING_STATE,
     ScientOnboardingStateSchema,
   );
-  const [profile, setProfile] = useLocalStorage(
-    SCIENT_PERSONALIZATION_STORAGE_KEY,
-    EMPTY_SCIENT_PERSONALIZATION_PROFILE,
-    ScientPersonalizationProfileSchema,
-  );
-
   const start = (step: Parameters<typeof startScientOnboarding>[1]) => {
     setState((current) => startScientOnboarding(current, step, nowIso()));
   };
@@ -39,6 +33,16 @@ export function useScientOnboardingStorage() {
   const complete = () => {
     setState((current) => completeScientOnboarding(current, nowIso()));
   };
+  return { state, start, move, dismiss, complete };
+}
+
+export function useScientWorkProfile() {
+  const [profile, setProfile] = useLocalStorage(
+    SCIENT_PERSONALIZATION_STORAGE_KEY,
+    EMPTY_SCIENT_PERSONALIZATION_PROFILE,
+    ScientPersonalizationProfileSchema,
+  );
+
   const saveProfile = (
     next: Pick<ScientPersonalizationProfile, "workKinds" | "fieldOrTopic" | "fields" | "roles">,
   ) => {
@@ -53,9 +57,6 @@ export function useScientOnboardingStorage() {
       askedAt: at,
     });
   };
-  const skipProfileQuestion = () => {
-    setProfile((current) => ({ ...current, askedAt: nowIso() }));
-  };
 
-  return { state, profile, start, move, dismiss, complete, saveProfile, skipProfileQuestion };
+  return { profile, saveProfile };
 }
