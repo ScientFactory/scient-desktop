@@ -155,6 +155,15 @@ export const writeForkHistory = (
   entries.length === 0
     ? Effect.void
     : Effect.gen(function* () {
+        const [parent] = yield* sql<{ id: string; lastBase: number | null; frozen: number }>`
+          WITH parent AS (
+            SELECT json_extract(payload_json, '$.lineage.parentThreadId') AS id
+            FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+          )
+          SELECT id, (SELECT MAX(base) FROM scient_fork_spans WHERE thread_id = parent.id) AS lastBase,
+            EXISTS(SELECT 1 FROM scient_fork_frozen_items WHERE thread_id = parent.id) AS frozen
+          FROM parent WHERE id IS NOT NULL
+        `;
         yield* writeMembership(
           sql,
           threadId,
@@ -166,22 +175,37 @@ export const writeForkHistory = (
             entry.turnStart ? 1 : 0,
             entry.userTurn ? 1 : 0,
           ]),
+          parent,
         );
-        yield* sql`
+        // A changed block can move an item. Match by owner and item even on a mixed page.
+        // Index only frozen identities, then scan the child once. Expanding both histories
+        // lets SQLite join every frozen version with every item before testing identity.
+        if (parent?.frozen === 1)
+          yield* sql`
           INSERT OR IGNORE INTO scient_fork_frozen_items (thread_id, position, item_json, message_json)
+          WITH inherited AS MATERIALIZED (
+            SELECT p.source_thread_id, p.source_item_id, p.position
+            FROM scient_read_fork_history AS p
+            JOIN scient_fork_frozen_items AS k ON k.thread_id = p.thread_id AND k.position = p.position
+            WHERE p.thread_id = ${parent.id}
+          )
           SELECT fork.thread_id, fork.position, kept.item_json, kept.message_json
           FROM scient_read_fork_history AS fork
-          JOIN scient_read_fork_history AS parent
-            ON parent.source_thread_id = fork.source_thread_id
-            AND parent.source_item_id = fork.source_item_id
-          JOIN scient_fork_frozen_items AS kept
-            ON kept.thread_id = parent.thread_id AND kept.position = parent.position
+          CROSS JOIN inherited
+            ON inherited.source_thread_id = fork.source_thread_id
+            AND inherited.source_item_id = fork.source_item_id
+          CROSS JOIN scient_fork_frozen_items AS kept
+            ON kept.thread_id = ${parent.id} AND kept.position = inherited.position
           WHERE fork.thread_id = ${threadId}
-            AND parent.thread_id = (
-              SELECT json_extract(payload_json, '$.lineage.parentThreadId')
-              FROM orchestration_v2_projection_threads
-              WHERE thread_id = ${threadId}
-            )
+            -- One source item can appear twice with different snapshots. Only
+            -- inherit a moved version if the original slot has a different item.
+            AND (inherited.position = fork.position OR NOT EXISTS (
+              SELECT 1 FROM scient_read_fork_history AS same
+              WHERE same.thread_id = ${parent.id}
+                AND same.block_start = fork.position / 32 * 32 AND same.position = fork.position
+                AND same.source_thread_id = fork.source_thread_id
+                AND same.source_item_id = fork.source_item_id
+            ))
         `;
         // The shown history is frozen from here: its latest user times are fixed.
         yield* sql`

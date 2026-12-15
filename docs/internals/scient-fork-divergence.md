@@ -640,10 +640,12 @@ the history before it. Only a fork with nothing to show, or a real workspace los
 
 ## History by reference and request recovery
 
-A fork does not copy its history. `scient_fork_history` lists, in order, the items it shows: each
-item's owner, type, message and turn facts, written once in the admission transaction. Entries
-point at the item's owner, so a fork of a fork points straight at the original items, and at the
-parent's copies where it has them. The list is fixed.
+`scient_read_fork_history` lists the items a fork shows in order. Full 32-item blocks can
+be shared across forks. The tail and older rows live in `scient_fork_history`. Each member
+points straight at its owner. When a nested fork matches its parent's block at the same
+position, the writer can add a reference directly. It compares every member and the count
+with the retained plan before committing. The child keeps its own frozen versions, so
+changing the parent or releasing its block reference cannot change the child's history.
 
 The fork never changes afterwards. Before any event rewrites an item or message a fork shows,
 `EventSink` keeps the stored version for that fork in `scient_fork_frozen_items` (same
