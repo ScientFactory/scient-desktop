@@ -20,6 +20,8 @@ import {
   attemptKeys,
   automaticSignInBlocks,
   loginSignIn,
+  matchingSignIns,
+  pageIdentityMatches,
   signedOutOnPurpose,
   signInsForPage,
 } from "@t3tools/shared/scientAccountSignIn";
@@ -75,6 +77,8 @@ import {
 } from "../signInCodes.ts";
 import { SignInDetection, signInDetectionScript } from "../signIn/detection.ts";
 import { PROMPT_MOVED, signIn, type SignInOptions } from "../signIn/engine.ts";
+import type { PrivateSignIn } from "./PrivateSignIns.ts";
+import { accountReadBindings } from "./persistentOpen.ts";
 import { closeLeftovers, withSignInService } from "../signInTabs.ts";
 import { authorize } from "./accountUse.ts";
 import { previewInvoker } from "./broker.ts";
@@ -329,9 +333,15 @@ const keepCandidate = Effect.fn("AccountsAgent.keepCandidate")(function* (
     .pipe(Effect.ignore);
 });
 
-const browserOf = Effect.fn("AccountsAgent.browserOf")(function* (invocation: Invocation) {
+const browserOf = Effect.fn("AccountsAgent.browserOf")(function* (
+  invocation: Invocation,
+  persistentKey?: string,
+) {
   const broker = yield* PreviewAutomationBroker;
-  return previewInvoker(broker, invocation, { updateCurrentTab: false });
+  return previewInvoker(broker, invocation, {
+    updateCurrentTab: false,
+    ...(persistentKey ? { persistent: { scientPersistentKey: persistentKey } } : {}),
+  });
 });
 
 /** A kept attempt whose code the site may still be answering. */
@@ -366,7 +376,7 @@ export const settleKeptOnClose = (events: PubSub.Subscription<PreviewEvent>) =>
 const stillOpen = Effect.fn("AccountsAgent.stillOpen")(function* (key: string) {
   const kept = (yield* (yield* AccountsService).signInAttempts).pending.get(key);
   if (!kept) return false;
-  const invoke = yield* browserOf(kept.invocation);
+  const invoke = yield* browserOf(kept.invocation, kept.persistentKey);
   const status = yield* invoke<PreviewAutomationStatus>("status", {}, kept.tabId).pipe(
     Effect.option,
   );
@@ -382,7 +392,7 @@ const stillOpen = Effect.fn("AccountsAgent.stillOpen")(function* (key: string) {
 const expire = Effect.fn("AccountsAgent.expireKept")(function* (key: string, entry: Pending) {
   const { pending } = yield* (yield* AccountsService).signInAttempts;
   if (pending.get(key) !== entry) return;
-  const invoke = yield* browserOf(entry.invocation);
+  const invoke = yield* browserOf(entry.invocation, entry.persistentKey);
   yield* invoke("close", {}, entry.tabId).pipe(Effect.ignore);
   yield* stillOpen(key);
 });
@@ -394,7 +404,7 @@ const dropPending = Effect.fn("AccountsAgent.dropPending")(function* (key: strin
   if (!kept) return;
   pending.delete(key);
   yield* endAttempt(kept.attemptId);
-  const invoke = yield* browserOf(kept.invocation);
+  const invoke = yield* browserOf(kept.invocation, kept.persistentKey);
   yield* invoke("close", {}, kept.tabId).pipe(Effect.ignore);
 });
 
@@ -435,7 +445,7 @@ const resumable = Effect.fn("AccountsAgent.resumable")(function* (
     return undefined;
   // Never anyone's but the person's: a resume ends the attempt, and its tab's cover, as it fails.
   if (withSite(kept) && caller.kind !== "person") return undefined;
-  const invoke = yield* browserOf(kept.invocation);
+  const invoke = yield* browserOf(kept.invocation, kept.persistentKey);
   const status = yield* invoke<PreviewAutomationStatus>("status", {}, kept.tabId).pipe(
     Effect.option,
   );
@@ -574,12 +584,12 @@ const run = Effect.fn("AccountsAgent.guardedSignIn")(function* (
         : rows;
     // A paper may select its university only among the normal site/profile matches.
     const { expected } = request.signIn;
-    const matching = signInsForPage(
+    const fitting = signInsForPage(
       usable,
       request.signIn.find,
       request.profileId ?? DEFAULT_BROWSER_PROFILE_ID,
+      { expected, person: caller.kind === "check" },
     );
-    const fitting = expected ? matching.filter((row) => row.accountId === expected) : matching;
     if (fitting.length === 0) return { outcome: "none" } satisfies SignInResult;
     if (fitting.length > 1) return { outcome: "choose", accounts: fitting } satisfies SignInResult;
     account = fitting[0]!;
@@ -649,7 +659,7 @@ const REFUSED: Partial<
  * anything was sent is read from its closed `block`, and is no attempt.
  */
 const attempt = (
-  request: Pick<SignInRequest, "page" | "caller" | "onTab" | "code">,
+  request: SignInRequest,
   accountId: AccountId,
   fallback = false,
 ): Effect.Effect<SignInAttempt, AccountsError, Needs> =>
@@ -673,7 +683,7 @@ const attempt = (
   );
 
 const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
-  request: Pick<SignInRequest, "page" | "caller" | "onTab" | "code">,
+  request: SignInRequest,
   accountId: AccountId,
   /** This attempt is the login's one fallback: another copy's password, after a refusal. */
   fallback = false,
@@ -681,7 +691,12 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const { caller } = request;
   const accounts = yield* AccountsService;
   const origin = yield* AgentInvocationContext;
-  const { typed: typedIn, pending: pendingAttempts, keptFailures } = yield* accounts.signInAttempts;
+  const {
+    typed: typedIn,
+    pending: pendingAttempts,
+    keptFailures,
+    privateSignIns,
+  } = yield* accounts.signInAttempts;
   const { accounts: rows, agentAccess } = yield* accounts.snapshot;
   const account = rows.find((row) => row.accountId === accountId);
   if (!account)
@@ -860,13 +875,14 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   if (!resume) yield* dropPending(key);
   // The person's own sign-in is newer than a sign-out of this row still clearing: it stops there.
   if (caller.kind === "person") yield* accounts.supersedeSignOuts(account.accountId);
-  const session =
+  const session: AccountSessionScope =
     "scope" in caller
       ? caller.scope
       : {
           threadId: invocation.threadId,
           projectId: caller.kind === "person" ? caller.agent?.projectId : undefined,
           unattended: caller.kind !== "person",
+          ...(caller.kind === "renewal" && caller.task ? { scheduledTaskId: caller.task } : {}),
         };
   const attemptId = resume?.attemptId ?? NodeCrypto.randomUUID();
   const university = universityDetails(account.details);
@@ -885,6 +901,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     (yield* accounts.taskPins).some((pin) => pin.accountId === account.accountId)
       ? checkAddress(account)
       : undefined;
+  let persistentKey: string | undefined;
   const sessionBrowser = yield* browserOf(invocation);
   const readSession = Effect.fn("AccountsAgent.readPinnedSession")(function* (tabId: PreviewTabId) {
     if (
@@ -893,7 +910,14 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       tabProfile !== (account.details.profileId ?? DEFAULT_BROWSER_PROFILE_ID)
     )
       return undefined;
-    return yield* sessionBrowser<unknown>("accountCookies", { urls: [pinnedUrl] }, tabId).pipe(
+    return yield* sessionBrowser<unknown>(
+      "accountCookies",
+      {
+        urls: [pinnedUrl],
+        ...(persistentKey ? { scientPersistentKey: persistentKey } : {}),
+      },
+      tabId,
+    ).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(AccountCookies)),
       Effect.map((cookies) => pinnedSessionDigests(account, cookies)),
       Effect.timeoutOption("2 seconds"),
@@ -978,6 +1002,23 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   }
   const codes = yield* signInCodes(session, account, key);
   const gate = gatedBy(caller);
+  const job = gate && privateSignIns.job(session);
+  if (session.selfJob && !job)
+    return yield* new AccountsError({
+      reason: "denied",
+      message: "The WhatsApp request is no longer active.",
+    });
+  const bindings = request.page?.tabId?.startsWith("chrome:")
+    ? undefined
+    : yield* accountReadBindings(session);
+  let personal: PrivateSignIn | undefined;
+  const authorize = gate
+    ? accounts.authorizeUse(
+        gate.scope,
+        { type: "account", accountId: account.accountId },
+        { since: account, linked: gate.linked },
+      )
+    : Effect.void;
   let metCode = false;
   /** A code step no notice announced, explained the moment it appeared. */
   let noticed = false;
@@ -997,6 +1038,61 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     Effect.map((at) => void (delivered = { source: "code", at })),
   );
   const options: SignInOptions = {
+    ...(bindings?.keyed
+      ? {
+          persistentFor: (profileId: string) =>
+            bindings.forProfile(profileId).pipe(
+              Effect.tap((binding) =>
+                Effect.sync(() => {
+                  persistentKey = binding.scientPersistentKey;
+                }),
+              ),
+            ),
+        }
+      : {}),
+    ...(gate
+      ? {
+          strictProfile: true,
+          anotherLogin: (url, profileId) =>
+            matchingSignIns(rows, url, profileId).some(
+              (row) =>
+                row.accountId !== account.accountId &&
+                row.details.kind === "website" &&
+                (row.details.profileId === undefined || row.details.profileId === profileId) &&
+                !pageIdentityMatches(username, row.details.username),
+            ),
+        }
+      : {}),
+    ...(job && bindings?.keyed
+      ? {
+          privatePage: (tabId, profileId, profileName) => {
+            const allowed = Effect.gen(function* () {
+              if (!(yield* accounts.renewAutomatically) || (yield* endedBySignOut)) return false;
+              yield* authorize;
+              yield* accounts.authorizeUse(session, {
+                type: "profile",
+                profileId: BrowserProfileId.make(profileId),
+              });
+              return (yield* accounts.attempts).some(
+                (item) =>
+                  item.attemptId === attemptId &&
+                  item.accountId === account.accountId &&
+                  item.tabId === tabId &&
+                  item.threadId === invocation.threadId &&
+                  item.profileId === profileId,
+              );
+            }).pipe(Effect.orElseSucceed(() => false));
+            personal = privateSignIns.protect({
+              job,
+              threadId: invocation.threadId,
+              tabId,
+              profileName,
+              permitted: allowed,
+            });
+            return personal;
+          },
+        }
+      : {}),
     askCode: (asked) => codes.askCode(asked).pipe(Effect.tap(() => arrived)),
     // During a limit the person's sign-in is by hand: no code goes in without them.
     ...(limiting
@@ -1023,6 +1119,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       ? {
           // Asked before each value Scient types and each submit: the one place a send starts.
           stillAllowed: Effect.gen(function* () {
+            if (personal && !personal.active()) return "The sign-in request has ended.";
             if (yield* endedBySignOut)
               return `You signed out of ${account.name}, so Scient won't sign back in by itself.`;
             if (governed && !(yield* accounts.renewAutomatically)) return switchedOff;
@@ -1055,11 +1152,18 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       ? {}
       : {
           beforeType: (origin: string) =>
-            accounts.authorizeUse(
-              gate.scope,
-              { type: "account", accountId: account.accountId },
-              { since: account, origin, linked: gate.linked },
-            ),
+            personal && !personal.active()
+              ? Effect.fail(
+                  new AccountsError({
+                    reason: "denied",
+                    message: "The sign-in request has ended.",
+                  }),
+                )
+              : accounts.authorizeUse(
+                  gate.scope,
+                  { type: "account", accountId: account.accountId },
+                  { since: account, origin, linked: gate.linked },
+                ),
         }),
     ...(caller.kind === "person" && request.page?.tabId ? { personTab: true } : {}),
     ...(caller.kind === "agent" ? { handoffMs: yield* personTimeLeft } : {}),
@@ -1181,6 +1285,12 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   /** The publisher a person's university sign-in returned to, its tab closed there (traces). */
   let returnedTo: string | undefined;
   const result = yield* Effect.gen(function* () {
+    if (gate && permitted) yield* authorize;
+    if (job && !privateSignIns.job(session))
+      return yield* new AccountsError({
+        reason: "denied",
+        message: "The sign-in request has ended.",
+      });
     const version = yield* accounts.passwordVersion(account.accountId);
     const values =
       manual || handOver || resume || !permitted || limiting || offAtStart
@@ -1214,6 +1324,14 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
           true,
         ),
     }).pipe(Effect.provideService(AgentInvocationContext, invocation));
+    if (ran.outcome === "signed-in" && gate) {
+      if (personal && !personal.active())
+        return yield* new AccountsError({
+          reason: "denied",
+          message: "The sign-in request has ended.",
+        });
+      yield* authorize;
+    }
     if (
       beforeSession &&
       ran.outcome === "signed-in" &&
@@ -1238,13 +1356,19 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         yield* closeTab(invocation, ran.tabId);
       }
     }
-    const seen = yield* withEvidence(account, ran, invocation, tabProfile);
+    const seen = yield* withEvidence(account, ran, invocation, tabProfile, persistentKey);
+    if (seen.outcome === "signed-in" && personal && !personal.active())
+      return yield* new AccountsError({
+        reason: "denied",
+        message: "The sign-in request has ended.",
+      });
     // The person signed out while Scient was signing in by itself: their sign-out stands, and a
     // session the late answer left in the tab's jar goes with the tab.
     if (byItself(caller) && (yield* endedBySignOut)) {
       unrecorded = true;
-      if (account.details.kind === "website") {
-        const browser = yield* browserOf(invocation);
+      // Shared Chrome keeps the user's cookie jar and tab. It cannot perform a scoped cookie clear.
+      if (account.details.kind === "website" && !ran.tabId.startsWith("chrome:")) {
+        const browser = yield* browserOf(invocation, persistentKey);
         // The tab's jar is the one cleared, so its profile says which sessions are another's.
         const urls = lateSessionUrls(account, (yield* accounts.snapshot).accounts, tabProfile);
         const done = <A, E>(effect: Effect.Effect<A, E>) =>
@@ -1273,7 +1397,12 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
           close: ended,
           show: browser(
             "open",
-            { tabId: ran.tabId, reuseExistingTab: true, open: true },
+            {
+              tabId: ran.tabId,
+              reuseExistingTab: true,
+              open: true,
+              ...(persistentKey && { profileId: tabProfile }),
+            },
             ran.tabId,
           ).pipe(Effect.ignore),
         }).pipe(Effect.provideService(AccountsService, accounts));
@@ -1322,6 +1451,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
             .recordUse({ target, action: "sign-in", ...where, outcome: "error" }, undefined, true)
             .pipe(Effect.andThen(endAttempt(attemptId))),
     ),
+    Effect.ensuring(Effect.sync(() => personal?.finish())),
     // A locked store or a full browser says nothing about the sign-in, so no outcome is recorded.
     Effect.catch((error) =>
       endAttempt(attemptId).pipe(
@@ -1372,6 +1502,10 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   if (!("tabId" in result)) return result;
   const other =
     !(university && caller.kind === "person") &&
+    // A task chose one row in one profile. Retrying a different copy can cross that
+    // boundary even if the two rows belong to the same person.
+    gatedBy(caller) === undefined &&
+    !("find" in request.signIn && request.signIn.expected !== undefined) &&
     !fallback &&
     result.outcome === "password-rejected" &&
     permitted &&
@@ -1397,6 +1531,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       accountId: account.accountId,
       version: account.updatedAt,
       invocation,
+      ...(persistentKey ? { persistentKey } : {}),
       tabId: result.tabId,
       ...(beforeSession && submitted.passwordVersion
         ? {
@@ -1429,7 +1564,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       );
   }
   const ended = "ended" in result ? result.ended : undefined;
-  const finalUrl = yield* tabUrl(invocation, result.tabId);
+  const finalUrl = yield* tabUrl(invocation, result.tabId, persistentKey);
   const finalHost = returnedTo ?? finalUrl;
   // A check at submit or an unanswered code can stop before the first handoff.
   // Give the person the original live form, never the closed verification tab.
@@ -1579,7 +1714,13 @@ const withEvidence = Effect.fn("AccountsAgent.withEvidence")(function* <
     readonly learned?: ReadonlyArray<string>;
     readonly savedPasswordUsed?: true;
   },
->(account: AccountSummary, ran: A, invocation: Invocation, openedIn: string | undefined) {
+>(
+  account: AccountSummary,
+  ran: A,
+  invocation: Invocation,
+  openedIn: string | undefined,
+  persistentKey?: string,
+) {
   const university = universityDetails(account.details);
   if (ran.outcome !== "signed-in" || !university) return ran;
   // A fresh look at this route in the profile the sign-in opened in; a library link's typing on
@@ -1593,9 +1734,12 @@ const withEvidence = Effect.fn("AccountsAgent.withEvidence")(function* <
     },
   };
   // Its own answer, not the row: a look that couldn't tell leaves an older sign-in there.
-  const seen = yield* checkAccountNow(checked, invocation.environmentId).pipe(
-    Effect.orElseSucceed(() => "unknown" as const),
-  );
+  // A university session in Chrome cannot be proven in the internal browser's jar.
+  const seen = openedIn?.startsWith("chrome-")
+    ? "unknown"
+    : yield* checkAccountNow(checked, invocation.environmentId, persistentKey).pipe(
+        Effect.orElseSucceed(() => "unknown" as const),
+      );
   const confirmed =
     seen === "signed-in" ||
     (!university.institution && ((ran.learned?.length ?? 0) > 0 || ran.savedPasswordUsed === true));
@@ -1659,8 +1803,9 @@ const routeKind = (account: AccountSummary) => {
 const tabUrl = Effect.fn("AccountsAgent.tabUrl")(function* (
   invocation: Invocation,
   tabId: PreviewTabId,
+  persistentKey?: string,
 ) {
-  const invoke = yield* browserOf(invocation);
+  const invoke = yield* browserOf(invocation, persistentKey);
   const status = yield* invoke<PreviewAutomationStatus>("status", {}, tabId).pipe(Effect.option);
   const url = Option.getOrUndefined(status)?.tabs?.find((tab) => tab.tabId === tabId)?.url;
   return typeof url === "string" && URL.canParse(url) ? url : undefined;

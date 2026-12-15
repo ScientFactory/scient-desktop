@@ -11,6 +11,17 @@ import { keepPrivateUntil, showsTab } from "./keepPrivate.ts";
 /** How long a held page's hand-off says it waits; the hold itself ends only once the tab is clear. */
 const HELD_WAIT_MS = 10 * 60_000;
 
+// History can outlive the job. Keep its original binding even if a different run is now active.
+const historyInvoker = (
+  broker: PreviewAutomationBroker["Service"],
+  held: Pick<PrivateHistory, "invocation" | "persistent">,
+) =>
+  previewInvoker(broker, held.invocation, {
+    guardedSignIn: true,
+    updateCurrentTab: false,
+    persistent: held.persistent && { scientPersistentKey: held.persistent.scientPersistentKey },
+  });
+
 /**
  * The browser's `accountHistory`, which owns the tab's marks: its entry and main-frame document now
  * (null: unreadable), whether it is in a private place, and whether any is left.
@@ -35,9 +46,7 @@ const prove = Effect.fn("AccountsAgent.proveHistoryClear")(function* (
   here: boolean,
 ) {
   const { privateHistory } = yield* (yield* AccountsService).signInAttempts;
-  const invoke = previewInvoker(yield* PreviewAutomationBroker, held.invocation, {
-    updateCurrentTab: false,
-  });
+  const invoke = historyInvoker(yield* PreviewAutomationBroker, held);
   const read = (input: object) =>
     invoke<unknown>("accountHistory", input, tabId).pipe(
       Effect.option,
@@ -46,9 +55,19 @@ const prove = Effect.fn("AccountsAgent.proveHistoryClear")(function* (
   const forget = () => {
     if (privateHistory.get(tabId) === held) privateHistory.delete(tabId);
   };
+  const closed = invoke<PreviewAutomationStatus>("status", {}, tabId).pipe(
+    Effect.map((status) => !showsTab(status, tabId)),
+    Effect.tap((gone) =>
+      Effect.sync(() => {
+        if (gone) forget();
+      }),
+    ),
+    Effect.orElseSucceed(() => false),
+  );
   let before = yield* read(held.unsure ? { everywhere: true } : {});
   // A browser with no marks on a tab still held lost them (a reconnect): every page is private.
   if (before?.marked === false) before = yield* read({ everywhere: true });
+  if (held.persistent && !before) return yield* closed;
   if (before !== undefined) held.unsure = false;
   if (!here && before?.private === false) return true;
   for (const code of held.codes) {
@@ -56,18 +75,13 @@ const prove = Effect.fn("AccountsAgent.proveHistoryClear")(function* (
       Effect.as(true),
       Effect.orElseSucceed(() => false),
     );
-    if (cleared) continue;
-    const closed = yield* invoke<PreviewAutomationStatus>("status", {}, tabId).pipe(
-      Effect.map((status) => !showsTab(status, tabId)),
-      Effect.orElseSucceed(() => false),
-    );
-    if (closed) forget();
-    return closed;
+    if (!cleared) return yield* closed;
   }
   // Shown clear on the entry and in the document read before only if the tab is still on them.
   const after = yield* read({
     clean: { entry: before?.entry ?? null, document: before?.document ?? null },
   });
+  if (held.persistent && !after) return yield* closed;
   if (after?.marked === false) forget();
   return true;
 });
@@ -86,9 +100,7 @@ const holdUntilClear = Effect.fn("AccountsAgent.holdHistoryUntilClear")(function
   if (held.holding) return false;
   held.holding = true;
   const services = yield* Effect.context<AccountsService | PreviewAutomationBroker>();
-  const invoke = previewInvoker(yield* PreviewAutomationBroker, held.invocation, {
-    updateCurrentTab: false,
-  });
+  const invoke = historyInvoker(yield* PreviewAutomationBroker, held);
   return yield* keepPrivateUntil({
     tabId,
     threadId: held.invocation.threadId,
@@ -106,7 +118,16 @@ const holdUntilClear = Effect.fn("AccountsAgent.holdHistoryUntilClear")(function
       ),
       Effect.provideContext(services),
     ),
-    show: invoke("open", { tabId, reuseExistingTab: true, open: true }, tabId).pipe(Effect.ignore),
+    show: invoke(
+      "open",
+      {
+        tabId,
+        reuseExistingTab: true,
+        open: true,
+        ...(held.persistent ? { profileId: held.persistent.profileId } : {}),
+      },
+      tabId,
+    ).pipe(Effect.ignore),
   });
 });
 
@@ -126,10 +147,15 @@ export const holdTypedCodes = Effect.fn("AccountsAgent.holdTypedCodes")(function
   waitMs: number,
 ) {
   const { privateHistory } = yield* (yield* AccountsService).signInAttempts;
+  const prior = privateHistory.get(tabId);
+  if (
+    prior &&
+    (prior.persistent?.scientPersistentKey !== typed.persistent?.scientPersistentKey ||
+      prior.persistent?.profileId !== typed.persistent?.profileId)
+  )
+    return false;
   const entries = typed.entries.filter((entry) => entry !== null);
-  const marked = yield* previewInvoker(yield* PreviewAutomationBroker, typed.invocation, {
-    updateCurrentTab: false,
-  })(
+  const marked = yield* historyInvoker(yield* PreviewAutomationBroker, typed)(
     "accountHistory",
     {
       mark: { entries, documents: typed.documents },
@@ -142,6 +168,7 @@ export const holdTypedCodes = Effect.fn("AccountsAgent.holdTypedCodes")(function
   );
   const held = privateHistory.get(tabId) ?? {
     invocation: typed.invocation,
+    ...(typed.persistent ? { persistent: typed.persistent } : {}),
     accountId: typed.accountId,
     accountName: typed.accountName,
     codes: [],

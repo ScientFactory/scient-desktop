@@ -1,5 +1,6 @@
 import {
   INCOGNITO_BROWSER_PROFILE_ID,
+  type AccountsError,
   type BrowserProfileId,
   type PreviewAutomationStatus,
 } from "@t3tools/contracts";
@@ -12,6 +13,7 @@ import type { AgentInvocationContext } from "../../operations/AgentInvocationCon
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { withAccountUse } from "./accountUse.ts";
 import { previewInvoker } from "./broker.ts";
+import { accountReadBindings } from "./persistentOpen.ts";
 import {
   classifyProfilePage,
   MAX_PROFILE_CHECKS,
@@ -42,11 +44,16 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
     return yield* fail("invalid-input", "Choose an HTTPS URL without credentials.");
   const accounts = yield* AccountsService;
   const broker = yield* PreviewAutomationBroker;
-  const invoke = previewInvoker(broker, invocation, {
+  const bindings = yield* accountReadBindings(scope);
+  const background = {
     updateCurrentTab: false,
     mapError: () => fail("unavailable", "The profile could not be checked."),
-  });
-  const status = yield* invoke<PreviewAutomationStatus>("status", {});
+  };
+  const status = yield* previewInvoker<AccountsError>(
+    broker,
+    invocation,
+    background,
+  )<PreviewAutomationStatus>("status", {});
   const session = yield* accounts.forSession(
     scope,
     status.profiles?.map((profile) => profile.id),
@@ -88,6 +95,8 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
     }
     // A closed desktop can still have a working server session. Report where each check ran.
     let desktopMissed = false;
+    const persistent = yield* bindings.forProfile(profile.id);
+    const invoke = previewInvoker<AccountsError>(broker, invocation, { ...background, persistent });
     const result = yield* withAccountUse(
       // A grant changed to Ask during discovery must never prompt.
       { ...scope, unattended: true },

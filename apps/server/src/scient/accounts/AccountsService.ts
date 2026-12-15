@@ -198,6 +198,7 @@ import type {
   PasswordImportInput,
   PasswordImportResult,
   ProjectId,
+  RunId,
   ThreadId,
   VaultSecretRef,
   ConnectorId,
@@ -253,6 +254,10 @@ export type AccountKeyConsumer =
 /** Server-derived identity of the agent session using an account; never request-supplied. */
 export interface AccountSessionScope {
   readonly threadId: ThreadId;
+  /** Only a single, unambiguous live run can receive a link to a waiting sign-in. */
+  readonly runId?: RunId;
+  /** The host's fingerprint of the Message Yourself job that started a queued request. */
+  readonly selfJob?: string;
   readonly projectId: ProjectId | undefined;
   /** Scheduled runs and other unattended work cannot wait for an approval card. */
   readonly unattended: boolean;

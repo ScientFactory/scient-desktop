@@ -5,7 +5,7 @@ import type {
   AccountSummary,
   AutomaticSignInBlock,
 } from "@t3tools/contracts";
-import { loginGroups, loginUserKey } from "./scientLoginIdentity.ts";
+import { loginGroups, loginTenant, loginUserKey } from "./scientLoginIdentity.ts";
 import { anySiteMatches, siteMatchesUrl } from "./scientSiteMatch.ts";
 import { membershipKeys } from "./scientUniversityGroups.ts";
 import { parseUrl } from "./url.ts";
@@ -304,50 +304,74 @@ export function matchingSignIns<A extends SignInRow>(
     );
 }
 
-/** Of a page's rows, the profile's, else those of no profile, else another profile's sole one. */
-function forProfile<A extends SignInRow>(fitting: ReadonlyArray<A>, profileId: string) {
+/** Prefer this profile's sign-ins, then sign-ins with no profile. A person can use a sole other login. */
+function forProfile<A extends SignInRow>(
+  fitting: ReadonlyArray<A>,
+  profileId: string,
+  person: boolean,
+) {
+  if (person && fitting.length === 1) return fitting;
   const inProfile = (id: string | undefined) =>
     fitting.filter(
       ({ details }) => ("profileId" in details ? details.profileId : undefined) === id,
     );
   const own = inProfile(profileId);
-  if (own.length) return own;
-  const shared = inProfile(undefined);
-  if (shared.length) return shared;
-  return fitting.length === 1 ? fitting : [];
+  return own.length ? own : inProfile(undefined);
 }
 
-/**
- * The saved passwords Scient may type on a page in a profile: that profile's, else those of no
- * profile, else another profile's only when it is the only one for the site, so two people's
- * sign-ins never mix. More than one means the caller has to choose.
- */
+/** A site must name the saved login. Two absent names are never evidence of identity. */
+export const pageIdentityMatches = (expected: string | undefined, observed: string | undefined) =>
+  !!expected?.trim() && !!observed?.trim() && loginUserKey(expected) === loginUserKey(observed);
+
+/** Automatic sign-in never borrows another profile's password, even for a selected account. */
 export function signInsForPage<A extends SignInRow>(
   accounts: ReadonlyArray<A>,
   url: string,
   profileId: string,
+  {
+    expected,
+    pageUrl = url,
+    person = false,
+  }: {
+    readonly expected?: AccountSummary["accountId"] | undefined;
+    readonly pageUrl?: string;
+    readonly person?: boolean;
+  } = {},
 ) {
-  return forProfile(
-    matchingSignIns(accounts, url, profileId).filter((row) => row.secrets.password !== undefined),
+  const choices = forProfile(
+    matchingSignIns(accounts, url, profileId).filter(
+      (row) =>
+        row.secrets.password !== undefined &&
+        (expected === undefined || row.accountId === expected),
+    ),
     profileId,
+    person && expected === undefined,
   );
+  // An SSO redirect can change the path. A different saved tenant's exact sign-in path, though,
+  // is evidence against typing here, even when the account was found by the original URL.
+  const origin = parseUrl(pageUrl)?.origin;
+  const tenant = loginTenant(pageUrl);
+  const loginHere = ({ details }: A) =>
+    details.kind === "website" && details.loginUrl && parseUrl(details.loginUrl)?.origin === origin
+      ? loginTenant(details.loginUrl)
+      : undefined;
+  if (tenant === "/" || !accounts.some((row) => loginHere(row) === tenant)) return choices;
+  return choices.filter((choice) => (loginHere(choice) ?? tenant) === tenant);
 }
 
-/** What the person may sign in with on a tab, by the same profile rule: rows with something to type. */
+/** A person choosing a sign-in on a tab can also use a sole login kept in another profile. */
 export function signInsForTab<A extends SignInRow>(
   accounts: ReadonlyArray<A>,
   url: string,
   profileId: string,
 ) {
-  return forProfile(
-    matchingSignIns(accounts, url, profileId).filter(
-      ({ details, secrets }) =>
-        details.kind === "website" &&
-        (secrets.password !== undefined ||
-          (details.username !== undefined && details.origin !== "browser-session")),
-    ),
-    profileId,
+  const fitting = matchingSignIns(accounts, url, profileId).filter(
+    ({ details, secrets }) =>
+      details.kind === "website" &&
+      (secrets.password !== undefined ||
+        (details.username !== undefined && details.origin !== "browser-session")),
   );
+  return forProfile(fitting, profileId, true);
 }
 
 /** Each choice's label: its username, with where it signs in when two choices share one. */

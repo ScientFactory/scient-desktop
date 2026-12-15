@@ -5,6 +5,7 @@ import type {
   PreviewAutomationInvokeInput,
 } from "../../../mcp/PreviewAutomationBroker.ts";
 import { fail } from "../AccountsService.ts";
+import type { PersistentOpen } from "./persistentOpen.ts";
 
 type Invoke<E> = <A>(
   operation: PreviewAutomationInvokeInput["operation"],
@@ -13,6 +14,10 @@ type Invoke<E> = <A>(
 ) => Effect.Effect<A, E>;
 
 interface InvokeOptions {
+  /** Keep later inspections and writes in the store selected at open. */
+  readonly persistent?: PersistentOpen | undefined;
+  /** The guarded engine is the only caller allowed to submit a saved credential in Chrome. */
+  readonly guardedSignIn?: true;
   /** False for reads in the background, which must not change the agent's current tab. */
   readonly updateCurrentTab?: boolean;
   /** Longer than the broker's default, for an operation that waits on the site. */
@@ -20,6 +25,11 @@ interface InvokeOptions {
 }
 
 /** Calls the preview browser for one invocation, optionally turning its errors into `E`. */
+export function previewInvoker<E>(
+  broker: PreviewAutomationBroker["Service"],
+  scope: PreviewAutomationInvokeInput["scope"],
+  options: InvokeOptions & { readonly mapError: (error: PreviewAutomationError) => E },
+): Invoke<E>;
 export function previewInvoker(
   broker: PreviewAutomationBroker["Service"],
   scope: PreviewAutomationInvokeInput["scope"],
@@ -28,13 +38,9 @@ export function previewInvoker(
 export function previewInvoker<E>(
   broker: PreviewAutomationBroker["Service"],
   scope: PreviewAutomationInvokeInput["scope"],
-  options: InvokeOptions & { readonly mapError: (error: PreviewAutomationError) => E },
-): Invoke<E>;
-export function previewInvoker<E>(
-  broker: PreviewAutomationBroker["Service"],
-  scope: PreviewAutomationInvokeInput["scope"],
   {
     mapError,
+    persistent,
     ...request
   }: InvokeOptions & { readonly mapError?: (error: PreviewAutomationError) => E } = {},
 ): Invoke<E | PreviewAutomationError> {
@@ -46,7 +52,7 @@ export function previewInvoker<E>(
     const call = broker.invoke<A>({
       scope,
       operation,
-      input,
+      input: persistent?.scientPersistentKey ? { ...(input as object), ...persistent } : input,
       ...(tabId === undefined ? {} : { tabId }),
       ...request,
     });

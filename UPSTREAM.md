@@ -6,6 +6,14 @@ so Electron and the installed Chrome adapter keep one implementation. Run both
 Desktop's CdpRelay tests and the server's ChromeTabs tests. Keep external tab
 selection explicit and outside the broker's default thread assignment.
 
+Keep Scient's account checks at the preview boundary. The broker sends a
+keyed request only to ServerBrowser. Manager creates those tabs headless,
+and ServerBrowserContexts checks the profile generation and store identity
+on the host. Preserve the private sign-in and human control checks in
+ServerBrowser, ServerBrowserPage and SessionControl when updating T3's
+input, recording or capture paths. Run the persistent context, Chrome sign-in,
+human control and ServerBrowser tests with the relay tests above.
+
 Scient owns subscription-model policy in `packages/shared/src/scientModel.ts` and quota
 fallback in `packages/shared/src/scientAgentModelFallback.ts` and `packages/shared/src/usageLimits.ts`,
 mounted in `ChatView.tsx`.

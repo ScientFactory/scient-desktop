@@ -75,7 +75,7 @@ const run = (
         } as A;
       }),
   });
-  return fillField(scope, account, { field }).pipe(
+  return fillField(scope, account, { field }, {}).pipe(
     Effect.map((result) => ({ result, typed, asked })),
     Effect.provideService(AccountsService, {
       ...fakeAccounts({ profiles: [defaultBrowserProfileRecord(BrowserProfileId.make("default"))] })

@@ -161,6 +161,7 @@ export const authorizePreviewTab = Effect.fn("AccountsAgent.authorizePreviewTab"
       message:
         "The user signed in on this tab with an account you may not use. Use another tab for this site.",
     });
+  return tab;
 });
 
 export const filterPreviewProfiles = Effect.fn("AccountsAgent.filterPreviewProfiles")(function* (

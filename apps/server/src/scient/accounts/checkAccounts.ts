@@ -1,4 +1,4 @@
-import { UNKNOWN_RUN } from "./taskPinRules.ts";
+import { pinBinds, profileOf, UNKNOWN_RUN } from "./taskPinRules.ts";
 import {
   AccountsError,
   DEFAULT_BROWSER_PROFILE_ID,
@@ -23,7 +23,7 @@ import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
 import { isGoogleSessionRow, signedOutOnPurpose } from "./AccountDecisions.ts";
-import { AccountsService } from "./AccountsService.ts";
+import { AccountsService, fail, type AccountSessionScope } from "./AccountsService.ts";
 import { browserFailure, previewInvoker } from "./agent/broker.ts";
 import { isIdentityPage, isLoginPlace } from "@t3tools/shared/scientSignInPage";
 import {
@@ -38,6 +38,7 @@ import { AccountCookies, pinnedSessionDigests } from "./agent/cookies.ts";
 import { personRunSession } from "./agent/browserOperations.ts";
 import { classifyProfilePage } from "./agent/profileClassification.ts";
 import { ProfileDetection, profileDetectionScript } from "./agent/profileDetection.ts";
+import { persistentOpen } from "./agent/persistentOpen.ts";
 import { guardedSignIn } from "./agent/guardedSignIn.ts";
 import { mayAskCode, personActive } from "./signInCodes.ts";
 import { nameAfterInstitution } from "./universityNames.ts";
@@ -214,6 +215,7 @@ const navigationFailed = (error: PreviewAutomationError) =>
  */
 interface Visit {
   unreachable: boolean;
+  agent?: AccountSessionScope;
   loaded?: boolean;
   renewed?: boolean;
   unverified?: boolean;
@@ -231,6 +233,7 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
   visit: Visit = { unreachable: false },
   /** The pinned scheduled task a `task` look is for. */
   taskId?: string,
+  persistentKey?: string,
 ) {
   const accounts = yield* AccountsService;
   // A run can take minutes, and an agent's result since then decides whether to sign in.
@@ -242,12 +245,16 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
   if (!forSignIn && signedOutOnPurpose(account.signIn)) return "signed-out" as const;
   const broker = yield* PreviewAutomationBroker;
   const scope = yield* AgentInvocationContext;
-  const invoke = previewInvoker(broker, scope, {
+  const background = {
     updateCurrentTab: false,
     mapError: browserFailure("The browser could not open this site."),
-  });
+  };
   // A tab without a profile is a throwaway session, so name the one the account lives in.
-  const browser = yield* invoke<PreviewAutomationStatus>("status", {});
+  const browser = yield* previewInvoker<AccountsError>(
+    broker,
+    scope,
+    background,
+  )<PreviewAutomationStatus>("status", {});
   // Read again right before opening it: a Sign out may have come while the browser answered.
   const now = (yield* accounts.snapshot).accounts.find(
     (item) => item.accountId === account.accountId,
@@ -264,18 +271,56 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
     return "unknown" as const;
   });
   // A page the network couldn't reach fails the open itself: that row is unreachable, not signed out.
+  const profileId =
+    ("profileId" in account.details ? account.details.profileId : undefined) ??
+    (persistentKey || universityDetails(account.details) || after === "renewal" || after === "task"
+      ? undefined
+      : browser.defaultProfileId) ??
+    DEFAULT_BROWSER_PROFILE_ID;
+  if (persistentKey && profileId !== profileOf(listed))
+    return yield* fail("denied", "This account's browser profile changed. Check it again.");
+  let verifyPin = after === "task";
+  if (visit.agent) {
+    // A Check never prompts. Peek alone doesn't enforce a scheduled task's account pin.
+    yield* accounts.authorizeUse(
+      visit.agent,
+      { type: "account", accountId: listed.accountId },
+      { since: listed },
+    );
+    yield* accounts.authorizeUse(visit.agent, { type: "profile", profileId });
+    const pin =
+      visit.agent.scheduledTaskId && (yield* accounts.taskPinOf(visit.agent.scheduledTaskId));
+    if (pin && pin !== "unreadable" && pinBinds(pin, visit.agent.projectId)) {
+      if (pin.environmentId !== scope.environmentId)
+        return yield* fail("denied", "This task is pinned to a sign-in on another computer.");
+      verifyPin = true;
+    }
+  }
+  const binding = taskId
+    ? yield* persistentOpen(
+        {
+          threadId: scope.threadId,
+          projectId: undefined,
+          unattended: true,
+          scheduledTaskId: taskId,
+        },
+        profileId,
+      )
+    : persistentKey
+      ? { scientPersistentKey: persistentKey }
+      : {};
+  const invoke = previewInvoker<AccountsError>(broker, scope, {
+    ...background,
+    persistent: binding,
+  });
   const opened = yield* previewInvoker(broker, scope, {
     updateCurrentTab: false,
+    persistent: binding,
   })<PreviewAutomationStatus>("open", {
     url,
     // A university with no profile of its own lives in Main, where its sign-in opens too; renewal
     // looks where its sign-out check looked: the row's profile, else Main.
-    profileId:
-      ("profileId" in account.details ? account.details.profileId : undefined) ??
-      (universityDetails(account.details) || after === "renewal" || after === "task"
-        ? undefined
-        : browser.defaultProfileId) ??
-      DEFAULT_BROWSER_PROFILE_ID,
+    profileId,
     open: false,
     reuseExistingTab: false,
   }).pipe(
@@ -322,11 +367,16 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
       page ??= yield* look;
       const cookies = yield* invoke<unknown>(
         "accountCookies",
-        { urls: [after === "task" ? url : page.finalUrl] },
+        { urls: [verifyPin ? url : page.finalUrl] },
         tabId,
       ).pipe(
         Effect.flatMap(decodeCookies),
-        Effect.orElseSucceed(() => []),
+        // A failed read may be the server rejecting a binding cleared since the page loaded.
+        Effect.catch(() =>
+          "scientPersistentKey" in binding
+            ? Effect.fail(fail("unavailable", "The browser session could not be verified."))
+            : Effect.succeed([]),
+        ),
       );
       return {
         state: sessionState(
@@ -337,7 +387,7 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
         ),
         identity: page.identity,
         digest:
-          after === "task" &&
+          verifyPin &&
           !page.identity &&
           new URL(url).origin ===
             (URL.canParse(page.finalUrl) ? new URL(page.finalUrl).origin : undefined)
@@ -358,7 +408,11 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
       : yield* readPage;
     // Identity is a property of this task's check. Don't turn a working profile into a
     // signed-out account or wake other tasks just because this pin couldn't be verified.
-    if (after === "task" && state === "signed-in" && listed.details.kind === "website") {
+    if (
+      state === "signed-in" &&
+      listed.details.kind === "website" &&
+      (verifyPin || (visit.agent && persistentKey && identity && listed.details.username))
+    ) {
       const matches = identity
         ? loginUserKey(identity) === loginUserKey(listed.details.username)
         : digest &&
@@ -434,8 +488,9 @@ const checkOne = (
   lookOnly = false,
   visit?: Visit,
   taskId?: string,
+  persistentKey?: string,
 ) =>
-  lookOnce(account, url, after, forSignIn, lookOnly, visit, taskId).pipe(
+  lookOnce(account, url, after, forSignIn, lookOnly, visit, taskId, persistentKey).pipe(
     // What this look, or the sign-in it starts, changes on the row is this caller's.
     withAccountSignal(
       account.accountId,
@@ -449,10 +504,14 @@ const checkOne = (
       state === "unknown"
         ? Effect.void
         : Clock.currentTimeMillis.pipe(
-            Effect.map((now) => void lookedAt.set(glanceKey(account), now)),
+            Effect.map((now) => void lookedAt.set(lookKey(account, persistentKey, taskId), now)),
           ),
     ),
   );
+
+// Server stores and Electron partitions can have different sign-ins for the same profile.
+const lookKey = (account: AccountSummary, persistentKey?: string, taskId?: string) =>
+  JSON.stringify([glanceKey(account), persistentKey ?? taskId]);
 
 /**
  * Opening a university's menu: reads its page and never signs in. A university this server looked
@@ -461,6 +520,7 @@ const checkOne = (
 const runGlance = Effect.fn("AccountsCheck.glance")(function* (
   accountId: AccountId,
   verify = false,
+  persistentKey?: string,
 ) {
   const accounts = yield* AccountsService;
   const snapshot = yield* accounts.snapshot;
@@ -472,9 +532,18 @@ const runGlance = Effect.fn("AccountsCheck.glance")(function* (
     return { checked: 0 };
   yield* nameAfterInstitution(account);
   const now = yield* Clock.currentTimeMillis;
-  const last = lookedAt.get(glanceKey(account));
+  const last = lookedAt.get(lookKey(account, persistentKey));
   if (!verify && last !== undefined && now - last < GLANCE_FRESH_MS) return { checked: 0 };
-  return yield* checkOne(account, url, "look").pipe(
+  return yield* checkOne(
+    account,
+    url,
+    "look",
+    false,
+    false,
+    undefined,
+    undefined,
+    persistentKey,
+  ).pipe(
     Effect.flatMap((state) =>
       Effect.gen(function* () {
         if (verify && state === "signed-in") {
@@ -549,11 +618,15 @@ const runCheck = Effect.fn("AccountsCheck.run")(function* (input: AccountsCheckI
  * One account looked at now, in a hidden tab, for a sign-in that just finished: what the look
  * found, and nothing more. It never signs in, so it can run inside that sign-in's own attempt.
  */
-export const checkAccountNow = (account: AccountSummary, environmentId: EnvironmentId) => {
+export const checkAccountNow = (
+  account: AccountSummary,
+  environmentId: EnvironmentId,
+  persistentKey?: string,
+) => {
   const url = checkAddress(account);
   return url === undefined
     ? Effect.succeed<AccountSignInState>("unknown")
-    : checkOne(account, url, "look", true).pipe(
+    : checkOne(account, url, "look", true, false, undefined, undefined, persistentKey).pipe(
         Effect.provideService(
           AgentInvocationContext,
           userRunInvocation(CHECK_THREAD, environmentId),
@@ -566,10 +639,14 @@ export const checkAccountNow = (account: AccountSummary, environmentId: Environm
  * OpenAthens university answers on its keep-alive visit instead. Skipped when one was just taken,
  * or while a check holds the browser, so a paper never waits on it.
  */
-export const lookBeforeFetch = (account: AccountSummary, environmentId: EnvironmentId) => {
+export const lookBeforeFetch = (
+  account: AccountSummary,
+  environmentId: EnvironmentId,
+  persistentKey?: string,
+) => {
   const university = universityDetails(account.details);
   if (!university || openAthensUniversity(university)) return Effect.void;
-  return runGlance(account.accountId).pipe(
+  return runGlance(account.accountId, false, persistentKey).pipe(
     Effect.provideService(AgentInvocationContext, userRunInvocation(CHECK_THREAD, environmentId)),
     run.withPermitsIfAvailable(1),
     Effect.asVoid,
@@ -657,13 +734,25 @@ export const lookBeforeRun = (
  * An agent's Check: one look at a website in its own profile, which never signs in, as that
  * agent (its browser access applies), queued with the person's checks.
  */
-export const lookAtAccount = (account: AccountSummary) => {
+export const lookAtAccount = Effect.fn("AccountsCheck.agent")(function* (
+  account: AccountSummary,
+  agent: AccountSessionScope,
+  persistentKey?: string,
+) {
   const url = checkAddress(account);
   // Google answers for its own rows; a generic look at its pages would misread them.
-  return url === undefined || isGoogleSessionRow(account)
-    ? Effect.void
-    : checkOne(account, url, "look").pipe(Effect.asVoid, run.withPermits(1));
-};
+  if (url === undefined || isGoogleSessionRow(account)) return undefined;
+  return yield* checkOne(
+    account,
+    url,
+    "look",
+    false,
+    false,
+    { unreachable: false, agent },
+    undefined,
+    persistentKey,
+  ).pipe(run.withPermits(1));
+});
 
 type CheckResult = {
   readonly restored?: ReadonlyArray<AccountId>;
@@ -679,13 +768,17 @@ type CheckResult = {
  * account. A signed-out account with a saved password gets one unattended sign-in; one the site
  * already rejected gets none. Runs only when the user asks; a glance only looks.
  */
-export const checkAccounts = (input: AccountsCheckInput, environmentId: EnvironmentId) => {
+export const checkAccounts = (
+  input: AccountsCheckInput,
+  environmentId: EnvironmentId,
+  persistentKey?: string,
+) => {
   const invocation = userRunInvocation(CHECK_THREAD, environmentId);
   // A glance waits its turn, so every university gets one; its freshness is read once it runs.
   if (input.glance || input.verifyUniversity)
     return input.accountId === undefined
       ? Effect.succeed<CheckResult>({ checked: 0 })
-      : runGlance(input.accountId, input.verifyUniversity).pipe(
+      : runGlance(input.accountId, input.verifyUniversity, persistentKey).pipe(
           Effect.provideService(AgentInvocationContext, invocation),
           run.withPermits(1),
           Effect.map((glanced): CheckResult => glanced),

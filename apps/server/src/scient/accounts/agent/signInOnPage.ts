@@ -1,17 +1,86 @@
 import {
   DEFAULT_BROWSER_PROFILE_ID,
+  type EnvironmentId,
   type PreviewAutomationStatus,
   type PreviewTabId,
 } from "@t3tools/contracts";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
-import { signInsForPage } from "@t3tools/shared/scientAccountSignIn";
+import * as Schema from "effect/Schema";
+import { pageIdentityMatches, signInsForPage } from "@t3tools/shared/scientAccountSignIn";
+import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import { authorizationDecision } from "../AccountDecisions.ts";
 import { AccountsService, type AccountSessionScope } from "../AccountsService.ts";
+import { pinBinds, pinRefusal, UNKNOWN_RUN } from "../taskPinRules.ts";
 import { previewInvoker } from "./broker.ts";
 import { guardedSignIn } from "./guardedSignIn.ts";
+import { accountReadBindings, type PersistentOpen } from "./persistentOpen.ts";
+import { classifyProfilePage } from "./profileClassification.ts";
+import { ProfileDetection, profileDetectionScript } from "./profileDetection.ts";
+
+const decodePage = Schema.decodeUnknownEffect(ProfileDetection);
+
+interface SignInPage {
+  readonly requestedUrl: string;
+  readonly pageUrl: string;
+  readonly tabId: PreviewTabId;
+  readonly profileId: string | undefined;
+  readonly generation?: number | undefined;
+  readonly persistent?: PersistentOpen | undefined;
+}
+
+/** Navigation may have no open request. A supplied binding must still belong to this job and tab. */
+export const pageBinding = Effect.fn("AccountsAgent.pageBinding")(function* (
+  scope: AccountSessionScope,
+  { tabId, profileId, persistent }: Pick<SignInPage, "tabId" | "profileId" | "persistent">,
+) {
+  if (tabId.startsWith("chrome:")) return persistent?.scientPersistentKey ? null : {};
+  const bindings = yield* accountReadBindings(scope);
+  if (bindings.keyed && !profileId) return null;
+  const resolved = yield* bindings.forProfile(profileId ?? DEFAULT_BROWSER_PROFILE_ID);
+  return persistent && persistent.scientPersistentKey !== resolved.scientPersistentKey
+    ? null
+    : resolved;
+});
+
+/** A task pin or a login already filled in this tab binds the choice. A stale choice never falls back. */
+export const selectedPageLogin = Effect.fn("AccountsAgent.selectedPageLogin")(function* (
+  scope: AccountSessionScope,
+  input: SignInPage,
+  environmentId: EnvironmentId,
+) {
+  const accounts = yield* AccountsService;
+  if (scope.scheduledTaskId === UNKNOWN_RUN) return null;
+  const saved = scope.scheduledTaskId
+    ? yield* accounts.taskPinOf(scope.scheduledTaskId)
+    : undefined;
+  if (saved === "unreadable") return null;
+  const pin = saved && pinBinds(saved, scope.projectId) ? saved : undefined;
+  const filled = yield* accounts.filledTab(scope.threadId, input.tabId);
+  const chosen =
+    filled && URL.parse(filled.url)?.origin === URL.parse(input.pageUrl)?.origin
+      ? filled.accountId
+      : undefined;
+  const accountId = pin?.accountId ?? chosen;
+  if (!accountId) return undefined;
+  if (chosen && chosen !== accountId) return null;
+  const { accounts: rows } = yield* accounts.forSession(scope);
+  const row = rows.find((account) => account.accountId === accountId);
+  if (!row || row.details.kind !== "website") return null;
+  if (
+    pin &&
+    (pin.environmentId !== environmentId ||
+      pin.profileId !== input.profileId ||
+      pinRefusal(pin, { type: "account", accountId }, row))
+  )
+    return null;
+  return { accountId, pinned: !!pin, details: row.details };
+});
+
+export const unverifiedLogin = (pinned = false) =>
+  `Scient couldn't verify the ${pinned ? "pinned" : "selected"} sign-in on the requested page. Check the account before continuing.`;
 
 const siteOfPage = (url: string) => URL.parse(url)?.hostname.replace(/^www\./, "") ?? url;
 
@@ -33,18 +102,23 @@ export const refusedCopyNote = (
  */
 export const signInOnPage = Effect.fn("AccountsAgent.signInOnPage")(function* (
   scope: AccountSessionScope,
-  input: {
-    readonly requestedUrl: string;
-    readonly pageUrl: string;
-    readonly tabId: PreviewTabId;
-    readonly profileId: string | undefined;
-  },
+  input: SignInPage,
 ) {
   const accounts = yield* AccountsService;
   const session = yield* accounts.forSession(scope);
   if (!session.agentAccess) return undefined;
+  const invocation = yield* AgentInvocationContext;
+  const selected = yield* selectedPageLogin(scope, input, invocation.environmentId);
+  const unverified = unverifiedLogin(selected?.pinned);
+  if (selected === null) return { note: unverified };
+  const persistent = yield* pageBinding(scope, input);
+  if (!persistent) return { note: unverified };
+  const profileId = input.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
   const decided = (url: string, decision: "allowed" | "ask") =>
-    signInsForPage(session.accounts, url, input.profileId ?? DEFAULT_BROWSER_PROFILE_ID).filter(
+    signInsForPage(session.accounts, url, profileId, {
+      expected: selected?.accountId,
+      pageUrl: input.pageUrl,
+    }).filter(
       (account) => authorizationDecision(true, account.controls, scope).decision === decision,
     );
   const onPage = decided(input.pageUrl, "allowed");
@@ -62,14 +136,16 @@ export const signInOnPage = Effect.fn("AccountsAgent.signInOnPage")(function* (
       ? {
           note: `This page needs a sign-in. Call scient_account_sign_in with ${ask.accountId} (${ask.name}) to ask the user.`,
         }
-      : undefined;
+      : selected
+        ? { note: unverified }
+        : undefined;
   }
   const result = yield* guardedSignIn({
     page: { tabId: input.tabId },
     signIn: allowed,
     caller: { kind: "page", scope },
   });
-  if (result.outcome !== "signed-in" || !("tabId" in result))
+  if (result.outcome !== "signed-in" || !result.tabId)
     return {
       note: `This page needs a sign-in. ${result.message ?? "Signing in with the saved account did not finish."}${
         result.outcome === "needs-user"
@@ -77,19 +153,44 @@ export const signInOnPage = Effect.fn("AccountsAgent.signInOnPage")(function* (
           : ""
       }`,
     };
-  const { browserSignIns } = yield* accounts.signInAttempts;
-  if (browserSignIns) yield* Queue.offer(browserSignIns, allowed.accountId);
   const tabId = result.tabId;
   const broker = yield* PreviewAutomationBroker;
-  const invocation = yield* AgentInvocationContext;
-  const invoke = previewInvoker(broker, invocation, { updateCurrentTab: false });
+  const invoke = previewInvoker(broker, invocation, { updateCurrentTab: false, persistent });
   // A sign-in often ends on the site's home page, not on what the agent asked for.
-  const current = yield* invoke<PreviewAutomationStatus>("status", {}, tabId);
+  const current = yield* invoke<PreviewAutomationStatus>("status", {}, tabId).pipe(
+    Effect.orElseSucceed(() => undefined),
+  );
+  const sameTab = (status: PreviewAutomationStatus) =>
+    status.tabId === input.tabId &&
+    status.control?.owner !== "human" &&
+    (input.generation === undefined || input.generation === status.control?.generation) &&
+    status.tabs?.find((tab) => tab.tabId === input.tabId)?.profileId === profileId;
+  if (!current || !sameTab(current) || (selected && result.accountId !== selected.accountId))
+    return { note: unverified };
   const opened =
     current.url === input.requestedUrl
       ? current
       : yield* invoke<PreviewAutomationStatus>("navigate", { url: input.requestedUrl }, tabId).pipe(
-          Effect.orElseSucceed(() => current),
+          Effect.orElseSucceed(() => undefined),
         );
+  if (!opened || !sameTab(opened) || opened.loadError) return { status: current, note: unverified };
+  const page = yield* invoke("accountWaitForLoad", {}, tabId).pipe(
+    Effect.andThen(invoke<unknown>("evaluate", { expression: profileDetectionScript }, tabId)),
+    Effect.flatMap(decodePage),
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (
+    !page ||
+    page.limited ||
+    classifyProfilePage(input.requestedUrl, page) !== "opens" ||
+    URL.parse(page.finalUrl)?.href !== URL.parse(input.requestedUrl)?.href ||
+    allowed.details.kind !== "website" ||
+    !anySiteMatches(allowed.details.sites, page.finalUrl)
+  )
+    return { status: opened, note: unverified };
+  if (!pageIdentityMatches(allowed.details.username, page.identity))
+    return { status: opened, note: `The requested page opened. ${unverified}` };
+  const { browserSignIns } = yield* accounts.signInAttempts;
+  if (browserSignIns) yield* Queue.offer(browserSignIns, allowed.accountId);
   return { status: opened, note: `Signed in with ${allowed.name}.` };
 });

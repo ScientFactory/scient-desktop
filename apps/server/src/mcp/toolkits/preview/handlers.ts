@@ -10,6 +10,7 @@ import {
 import type { AccountsError } from "@t3tools/contracts";
 import { PreviewAccountCheckTimeoutError } from "../../../scient/accounts/agent/previewProfileAccess.ts";
 import { previewProfileFallback } from "../../../scient/accounts/agent/previewProfileFallback.ts";
+import { persistentOpen } from "../../../scient/accounts/agent/persistentOpen.ts";
 import { AccountsService } from "../../../scient/accounts/AccountsService.ts";
 import * as Clock from "effect/Clock";
 import {
@@ -120,7 +121,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   // SCIENT-FORK:END
   let targetTabId = tabId;
   // SCIENT-FORK:START — Scient Accounts: recheck existing-tab profile access before every action.
-  const request = (budgetMs = timeoutMs) =>
+  const request = (budgetMs = timeoutMs, persistent?: { readonly scientPersistentKey?: string }) =>
     broker.invoke<A>({
       ...(chromeLifetime ? { chromeLifetime } : {}),
       onTargetTab: (resolvedTabId) => {
@@ -128,10 +129,13 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
       },
       scope,
       operation,
-      input:
-        budgetMs !== undefined && OPERATIONS_WITH_INPUT_TIMEOUT.has(operation)
-          ? { ...(input as object), timeoutMs: budgetMs }
-          : input,
+      input: {
+        ...(input as object),
+        ...persistent,
+        ...(budgetMs !== undefined && OPERATIONS_WITH_INPUT_TIMEOUT.has(operation)
+          ? { timeoutMs: budgetMs }
+          : {}),
+      },
       ...(budgetMs === undefined ? {} : { timeoutMs: budgetMs }),
       ...(tabId === undefined ? {} : { tabId }),
     });
@@ -157,11 +161,12 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
             updateCurrentTab: false,
             ...(tabId === undefined ? {} : { tabId }),
           });
-          yield* authorizePreviewTab(accountScope, status, tabId);
+          const tab = yield* authorizePreviewTab(accountScope, status, tabId);
+          const persistent = yield* persistentOpen(accountScope, tab.profileId);
           const leftMs = yield* remainingMs;
           if (leftMs < 1) return yield* expired;
           // An omitted tab stays omitted, so the browser still resolves it the usual way.
-          return yield* request(leftMs);
+          return yield* request(leftMs, persistent);
         }),
       );
   // SCIENT-FORK:END
@@ -358,6 +363,10 @@ const handlers = {
           return yield* profileUnavailable();
         const accounts = yield* AccountsService;
         const chromeLifetime = newChromeLifetime(input);
+        const persistent =
+          chromeLifetime || input.tabId?.startsWith("chrome:")
+            ? {}
+            : yield* persistentOpen(scope, profile.profileId);
         // Counted as open while it opens: a Remove decided meanwhile waits for it, or refuses.
         const opened = yield* accounts.admitProfileTab(
           profile.profileId,
@@ -368,6 +377,7 @@ const handlers = {
             openThenTarget(
               {
                 ...input,
+                ...persistent,
                 profileId: profile.profileId,
                 ...(createChrome
                   ? { chromeListing: status.chromeListing!, reuseExistingTab: false }
@@ -378,13 +388,17 @@ const handlers = {
           ),
           chromeLifetime ? { scope, lifetime: chromeLifetime } : undefined,
         );
-        if (opened.tabId?.startsWith("chrome:")) return yield* filterPreviewProfiles(scope, opened);
+        // A loan by id only shows the existing tab. A requested page can use Accounts in either browser.
+        if (opened.tabId?.startsWith("chrome:") && !createChrome)
+          return yield* filterPreviewProfiles(scope, opened);
         const checked = yield* previewProfileFallback(scope, opened, {
           operation: "open",
+          persistent,
           requestedUrl: input.url,
           input: normalizePreviewOpenInput(input),
           profileId: profile.profileId,
           targetsExistingTab:
+            "scientPersistentKey" in persistent ||
             input.tabId !== undefined ||
             (input.reuseExistingTab !== false && status.tabId !== null),
         });
@@ -401,14 +415,13 @@ const handlers = {
         input,
         input.timeoutMs,
       );
-      if (status.tabId?.startsWith("chrome:")) return status;
       return yield* withPreviewAccounts(Effect.succeed(status), (scope) =>
         previewProfileFallback(scope, status, {
           operation: "navigate",
           requestedUrl: input.url ?? (input.target?.kind === "url" ? input.target.url : undefined),
           targetsExistingTab: true,
-        }),
-      ).pipe(Effect.orElseSucceed(() => status));
+        }).pipe(Effect.flatMap((checked) => filterPreviewProfiles(scope, checked))),
+      );
     }),
   ),
   // SCIENT-FORK:END

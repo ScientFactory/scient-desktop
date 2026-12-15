@@ -184,9 +184,10 @@ site that keeps its sign-in only in page storage asks you to sign in once in Mai
 **Which profile a tab opens in.** A site you switched to another profile in this conversation stays
 there. Otherwise the conversation's profile, then the project's (**Use … in this project** in the
 tab's profile menu), as long as it has a sign-in for the site; if it has none, Main. With neither,
-the profile for new tabs. The profile menu says why. If an agent's page then shows a sign-in,
-Scient signs in with the saved sign-in, or tries up to eight other Allowed profiles and moves the
-page to the first that gets in; if none does, the agent asks you.
+the profile for new tabs. The profile menu says why. If an agent reaches a
+sign-in page, Scient can use a matching saved login. On a new Scient tab
+without a chosen account or profile, it can also try up to eight other
+Allowed profiles. When you choose a profile, the agent stays there.
 
 To check a page in specific profiles, ask the agent to try them in order, for example
 “Check the journal in University, then Lab. Leave my other profiles alone.” The agent can
@@ -218,12 +219,21 @@ Agents can see titles and addresses of open web tabs in shared profiles, read
 and change pages, and transfer files using your sign-ins. Private windows and
 discarded tabs stay separate. The relay trusts processes on this computer.
 
-An agent can close a tab it created. Releasing a tab you had open leaves it open.
-To take back a tab, cancel debugging in Chrome. To stop sharing a profile, choose
+You can step in to click or type in Chrome or Scient. The agent pauses on
+that tab. Once you leave, or after five quiet seconds outside a text field,
+it can read the page again and continue. It leaves tabs you used open,
+even if it opened them.
+
+To take back a tab for good, cancel debugging in Chrome. To stop sharing a profile, choose
 **Connect Chrome → Manage in Chrome → Turn off access**. Sharing lasts until you
 turn it off. Share again to let an agent use a stopped tab.
 
 ## Staying signed in
+
+Scheduled work uses the saved browser profile on the computer running it.
+That computer can have a different sign-in from the one in your open desktop
+window. You may need to sign in there once. If the profile is unavailable,
+Scient pauses the work instead of trying another profile.
 
 You stay signed in across restarts and updates, on this computer and on remote ones. The server
 looks at one sign-in every ten minutes, each about once a day, in its own profile, and signs back in

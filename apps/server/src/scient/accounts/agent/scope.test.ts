@@ -19,6 +19,7 @@ it("derives unattended authority from the active run's initiating scheduled mess
   // The task it serves comes along, so that task's pin binds what the run signs in as.
   expect(deriveAccountSessionScope(threadId, projectId, [run], [scheduled, interactive])).toEqual({
     threadId,
+    runId: run.id,
     projectId,
     unattended: true,
     scheduledTaskId: "task-fixture",
@@ -43,4 +44,25 @@ it("derives unattended authority from the active run's initiating scheduled mess
     deriveAccountSessionScope(threadId, projectId, [{ ...run, status: "completed" }], [scheduled])
       .unattended,
   ).toBe(true);
+});
+
+it("binds a request to one active run with a known initiating message or to none", () => {
+  const thread = ThreadId.make("thread");
+  const message = { id: MessageId.make("owner-message") };
+  const first = {
+    id: RunId.make("owner-run"),
+    ordinal: 1,
+    userMessageId: message.id,
+    status: "waiting" as const,
+  };
+  const other = { ...first, ordinal: 2, id: RunId.make("other-run") };
+  expect(deriveAccountSessionScope(thread, undefined, [first], [message]).runId).toBe(first.id);
+  expect(
+    deriveAccountSessionScope(thread, undefined, [first, other], [message]).runId,
+  ).toBeUndefined();
+  expect(deriveAccountSessionScope(thread, undefined, [first], []).runId).toBeUndefined();
+  expect(
+    deriveAccountSessionScope(thread, undefined, [{ ...first, status: "completed" }], [message])
+      .runId,
+  ).toBeUndefined();
 });

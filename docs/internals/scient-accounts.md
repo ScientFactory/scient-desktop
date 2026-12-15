@@ -801,7 +801,29 @@ Ordinary preview calls stay in Scient. For a shared sign-in or live tab, use
 creates a tab in the selected profile. `preview_open(tabId)` borrows an existing
 tab. Both require current sharing, account authorization and exclusive ownership.
 `scient_preview_close` closes only a tab created on that connection and releases
-a borrowed tab in place.
+a borrowed tab in place. Once a person has used the tab, Desktop leaves it
+open even if it created it.
+
+A gesture interrupts the agent on that tab. In Chrome and Scient, wait for
+the person to leave or spend five quiet seconds outside editable fields.
+A page change starts a fresh quiet period. A successful new snapshot is
+required before the agent can act. An interrupted action is never queued
+for replay. An explicit takeover, Stop or revoked grant still wins.
+
+### Persistent jobs
+
+Account operations and preview opens for a scheduled task use the server's
+persistent Chromium profile on the task's computer. The server derives a
+key from the task and the resolved profile after checking access. Neither a
+model argument nor a window appearing on the desktop can select the store.
+A key grants no permissions. Read, fill and sign-in paths check the same
+profile, task pin and grants, including after a wait.
+
+The server records the profile generation and a random stamp in the profile
+directory before opening the first tab. A changed, quarantined or missing
+store fails the check. Explicit Clear or Undo removes that profile's scheduled
+bindings for future runs. Older tabs keep their old identity and cannot read
+the new store. An unreadable binding file blocks new keyed opens.
 
 If setup fails after creation, Desktop asks the same connection to close its
 new tab while it still has control. If the connection is lost, the page can
@@ -903,10 +925,11 @@ only the account name, host, challenge kind and optional match number reach the 
 Account approvals and hand-offs use the thread notification settings, with desktop notifications
 when the app is unfocused; clicking opens the requesting thread.
 
-`preview_open` and `preview_navigate` run this without an agent call. `previewProfileFallback` first
-looks for another Allowed profile that opens the page (new tabs only), then `signInOnPage` signs in
-with the Allowed website account matching the page or the requested address, on the same
-tab, and navigates back to the requested address. `accountsNote` carries the result. Ask accounts
+`preview_open` and `preview_navigate` can run this automatically. Only a
+new, unpinned internal tab with no explicit profile or account selection can
+try another Allowed profile. Chrome and keyed jobs stay in their selected
+profiles. `signInOnPage` checks the destination and current account choice
+on the same tab, then returns to the requested address after sign-in. `accountsNote` carries the result. Ask accounts
 get a note pointing at `scient_account_sign_in`, which asks; a sign-in state of
 `password-rejected` or `code-rejected` stops automatic attempts until the secret changes, since
 retries can lock an account. Login walls include a redirect to `/login`, `/sso` or a sign-in
@@ -1029,8 +1052,10 @@ attempt state (`signInStopped`), so the failure count survives them. Account con
 every resolve of a stored password or 2FA key: an agent through `authorize`, a page and an agent's
 paper request only when Allowed; Check, a person and the user's own paper request always (Off
 governs agents only); renewal unless Off.
-`find` picks the saved sign-in for a page with `signInsForPage` (this profile, else no profile,
-else another profile's only when it is the only one). An attempt stopped at a second factor keeps
+`signInsForPage` narrows the choice to the expected identity first. It
+prefers logins in this profile, then logins without a profile. Only a
+person choosing to sign in without a named account can use a sole match
+from a different profile. An attempt stopped at a second factor keeps
 its tab as the key's pending attempt, in memory, with its submissions; the next person press or
 attended agent call in that tab's thread resumes it (`SignInOptions.resume`) instead of typing
 again. Person mode opens a visible tab and hands whatever Scient can't do to the person for 15

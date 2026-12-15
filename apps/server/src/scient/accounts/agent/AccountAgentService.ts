@@ -3,6 +3,7 @@ import {
   AccountsError,
   type AccountId,
   type AccountKeyCheck,
+  type AccountSignInState,
   type AccountSummary,
   type AccountTarget,
   type BrowserProfileRecord,
@@ -47,6 +48,8 @@ import { accountGrant, profileGrant } from "../accessChanges.ts";
 import { AccountSessionFiles, credentialContents, shellQuote } from "./sessionFiles.ts";
 import { accountRequest } from "./request.ts";
 import { accountSessionScope } from "./scope.ts";
+import { profileOf } from "../taskPinRules.ts";
+import { accountReadBindings } from "./persistentOpen.ts";
 import { authorizePreviewProfile } from "./previewProfileAccess.ts";
 import { ScientAccountsToolkit } from "./tools.ts";
 import { accountUsage, authorize, withAccountUse } from "./accountUse.ts";
@@ -114,25 +117,36 @@ const checkOne = Effect.fn("AccountsAgent.check")(function* ({
 }) {
   const accounts = yield* AccountsService;
   const scope = yield* accountSessionScope();
+  const bindings = yield* accountReadBindings(scope);
   const session = yield* accounts.forSession(scope);
   const account = session.agentAccess
     ? session.accounts.find((item) => item.accountId === accountId)
     : undefined;
   if (!account) return yield* fail("not-found", "Use an account from scient_accounts_list.");
+  // A cached result may belong to the desktop's session in this same profile.
+  const websiteState = (row: AccountSummary, observed?: AccountSignInState) =>
+    (bindings.keyed ? observed : row.signIn?.state) ?? "unknown";
   // Only what this agent may use now, without asking: Off, Ask and its profile are not looked at.
   const access = yield* effectiveAccess(account, session, scope);
   if (access.effective !== "allowed")
     return {
-      state:
-        account.details.kind === "website" ? (account.signIn?.state ?? "unknown") : account.status,
+      state: account.details.kind === "website" ? websiteState(account) : account.status,
       reason: `${access.why}: not checked.`,
     };
   // A key's service is asked whether it accepts the key; a value that only reads isn't "works".
   let keyCheck: AccountKeyCheck | undefined;
+  let observed: AccountSignInState | undefined;
   const reason =
     account.details.kind === "website"
-      ? yield* lookAtAccount(account).pipe(
-          Effect.as(undefined),
+      ? yield* lookAtAccount(
+          account,
+          scope,
+          (yield* bindings.forProfile(profileOf(account))).scientPersistentKey,
+        ).pipe(
+          Effect.map((state) => {
+            observed = state;
+            return undefined;
+          }),
           Effect.catch((error) => Effect.succeed(error.message)),
         )
       : yield* checkKey(accountId, undefined, scope).pipe(
@@ -153,7 +167,7 @@ const checkOne = Effect.fn("AccountsAgent.check")(function* ({
     // A key's saved value can read fine while its service refuses it: a refusal is said.
     state:
       after.details.kind === "website"
-        ? (after.signIn?.state ?? "unknown")
+        ? websiteState(after, observed)
         : after.signIn?.state === "failed" || keyCheck === "refused"
           ? "refused"
           : after.status,
@@ -314,6 +328,7 @@ export const accountAgentOperations = {
     ...input
   }: ToolInput<"scient_account_fill">) {
     const scope = yield* accountSessionScope();
+    const bindings = yield* accountReadBindings(scope);
     return yield* withAccountUse(
       scope,
       { type: "account", accountId },
@@ -323,7 +338,12 @@ export const accountAgentOperations = {
           // An agent's fill is Scient typing by itself: the switch applies, as to its sign-ins.
           const off = yield* switchedOffFor(account.name);
           if (off !== undefined) return yield* fail("denied", off);
-          return yield* fillField(scope, account, input);
+          return yield* fillField(
+            scope,
+            account,
+            input,
+            yield* bindings.forProfile(profileOf(account)),
+          );
         }),
       ),
     );
@@ -472,6 +492,7 @@ export const accountAgentOperations = {
     const accounts = yield* AccountsService;
     const broker = yield* PreviewAutomationBroker;
     const files = yield* AccountSessionFiles;
+    const bindings = yield* accountReadBindings(scope);
     const account =
       input.accountId === undefined ? undefined : yield* getAccount(scope, input.accountId);
     if (
@@ -496,12 +517,17 @@ export const accountAgentOperations = {
       return yield* fail("denied", "The user is signing in to this site. Wait for the sign-in.");
     const profileId =
       input.profileId ??
-      (account && "profileId" in account.details ? account.details.profileId : undefined);
-    const invoke = previewInvoker(broker, invocation, {
+      (account?.details.kind === "website" ? account.details.profileId : undefined) ??
+      (account && bindings.keyed ? profileOf(account) : undefined);
+    const background = {
       updateCurrentTab: false,
       mapError: () => fail("unavailable", "The browser session could not be exported."),
-    });
-    const status = yield* invoke<PreviewAutomationStatus>("status", {});
+    };
+    const status = yield* previewInvoker<AccountsError>(
+      broker,
+      invocation,
+      background,
+    )<PreviewAutomationStatus>("status", {});
     const open = {
       ...(profileId === undefined ? {} : { profileId }),
       reuseExistingTab: false,
@@ -515,9 +541,17 @@ export const accountAgentOperations = {
     const grants = [profileGrant(profile.record), ...(granted ? [accountGrant(granted)] : [])];
     const target: AccountTarget = { type: "profile", profileId: profile.profileId };
     const operation = Effect.gen(function* () {
-      const existing = status.tabs?.find(
-        (tab) => tab.ownedByCaller && tab.profileId === profile.profileId,
-      );
+      if (bindings.keyed && granted && profileOf(granted) !== profile.profileId)
+        return yield* fail("denied", "This account's browser profile changed. Check it again.");
+      const persistent = yield* bindings.forProfile(profile.profileId);
+      const invoke = previewInvoker<AccountsError>(broker, invocation, {
+        ...background,
+        persistent,
+      });
+      // An owned desktop tab can have the same profile id and a different cookie jar.
+      const existing =
+        !bindings.keyed &&
+        status.tabs?.find((tab) => tab.ownedByCaller && tab.profileId === profile.profileId);
       const opened = existing
         ? { tabId: existing.tabId }
         : yield* accounts.admitProfileTab(
@@ -527,6 +561,9 @@ export const accountAgentOperations = {
           );
       if (!opened.tabId)
         return yield* fail("unavailable", "No browser tab is available for this profile.");
+      const tabId = opened.tabId;
+      if (bindings.keyed)
+        yield* Effect.addFinalizer(() => invoke("close", {}, tabId).pipe(Effect.ignore));
       // While a sign-in runs or waits in the profile, any of its sites may be that sign-in's by
       // now, through any tab: none of the profile's sessions leaves it until the sign-in ends.
       if (
@@ -538,7 +575,7 @@ export const accountAgentOperations = {
           "denied",
           "The user is signing in on this tab. Wait for scient_account_sign_in.",
         );
-      const raw = yield* invoke<unknown>("accountCookies", { urls: [input.url] }, opened.tabId);
+      const raw = yield* invoke<unknown>("accountCookies", { urls: [input.url] }, tabId);
       const cookies = yield* decodeCookies(raw).pipe(
         Effect.mapError(() => fail("unavailable", "The browser session could not be read.")),
       );
@@ -568,7 +605,7 @@ export const accountAgentOperations = {
         paths,
         usage: `curl --cookie ${shellQuote(jarPath)} ${shellQuote(new URL(input.url).origin)}; Python: import http.cookiejar, requests; jar = http.cookiejar.MozillaCookieJar(${shellQuote(jarPath)}); jar.load(ignore_discard=True); requests.get(${shellQuote(new URL(input.url).origin)}, cookies=jar)`,
       };
-    });
+    }).pipe(Effect.scoped);
     return yield* operation.pipe(
       Effect.onExit((exit) =>
         Effect.all(

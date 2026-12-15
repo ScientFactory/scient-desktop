@@ -8,6 +8,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { pageIdentityMatches } from "@t3tools/shared/scientAccountSignIn";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { requireThreadMcpCapability } from "../../../mcp/McpInvocationContext.ts";
@@ -19,10 +20,17 @@ import { isUniversitySignInService } from "../signInTabs.ts";
 import { withAccountUse } from "./accountUse.ts";
 import { previewInvoker } from "./broker.ts";
 import { findProfiles } from "./findProfiles.ts";
+import type { PersistentOpen } from "./persistentOpen.ts";
 import { classifyProfilePage, isAutomaticSignInPage } from "./profileClassification.ts";
 import { ProfileDetection, profileDetectionScript } from "./profileDetection.ts";
 import { profileOpenDecision } from "./profileOpenDecision.ts";
-import { refusedCopyNote, signInOnPage } from "./signInOnPage.ts";
+import {
+  pageBinding,
+  refusedCopyNote,
+  selectedPageLogin,
+  signInOnPage,
+  unverifiedLogin,
+} from "./signInOnPage.ts";
 import { markNeedsYou } from "../remoteSessions.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 
@@ -56,14 +64,12 @@ const otherGoogleAccounts = Effect.fn("AccountsAgent.otherGoogleAccounts")(funct
     .slice(0, 3);
 });
 
-/**
- * A page an agent opened shows a sign-out control: that profile's rows for the site are signed in,
- * as a look. It names who from the page's tag, and makes no rows, so browsing never grows Accounts.
- */
+/** A sign-out control proves a session. Only a unique match to the site's tag identifies a login. */
 const pageSignedIn = Effect.fn("AccountsAgent.pageSignedIn")(function* (
   profileId: BrowserProfileId,
   page: ProfileDetection,
 ) {
+  if (page.limited || page.passwordField || page.signInLink) return;
   const accounts = yield* AccountsService;
   const { accounts: rows } = yield* accounts.snapshot;
   if (isUniversitySignInService(rows, page.finalUrl)) return;
@@ -75,15 +81,25 @@ const pageSignedIn = Effect.fn("AccountsAgent.pageSignedIn")(function* (
       !isGoogleSessionRow(row) &&
       anySiteMatches(row.details.sites, page.finalUrl),
   );
-  yield* Effect.forEach(
-    matching,
-    (row) =>
-      accounts.recordCheck(row.accountId, {
-        state: "signed-in",
-        ...(page.identity ? { username: page.identity } : {}),
-      }),
-    { discard: true },
+  const named = matching.filter(
+    ({ details }) =>
+      details.kind === "website" && pageIdentityMatches(details.username, page.identity),
   );
+  // An unnamed, passwordless session may learn a name, but never guess among accounts or tenants.
+  const only = matching.length === 1 ? matching[0] : undefined;
+  const row =
+    named.length === 1
+      ? named[0]
+      : only?.details.kind === "website" &&
+          only.details.username === undefined &&
+          !only.secrets.password
+        ? only
+        : undefined;
+  if (row)
+    yield* accounts.recordCheck(row.accountId, {
+      state: "signed-in",
+      ...(page.identity ? { username: page.identity } : {}),
+    });
 });
 
 export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFallback")(function* (
@@ -94,12 +110,30 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     requestedUrl: string | undefined;
     input?: PreviewAutomationOpenInput;
     profileId?: BrowserProfileId;
+    persistent?: PersistentOpen | undefined;
     targetsExistingTab: boolean;
   },
 ) {
   const url = options.requestedUrl ?? status.url;
   const tabId = status.tabId;
-  if (!tabId || !url || !URL.canParse(url) || new URL(url).protocol !== "https:") return status;
+  const requested = url && URL.parse(url);
+  if (
+    !tabId ||
+    !url ||
+    !requested ||
+    requested.protocol !== "https:" ||
+    requested.username ||
+    requested.password
+  )
+    return status;
+  const chrome = tabId.startsWith("chrome:");
+  if (status.control?.owner === "human") return status;
+  // Borrowing or showing an existing Chrome tab is not a request to submit a form on it.
+  if (chrome && options.requestedUrl === undefined) return status;
+  const note = (message: string, current = status) => ({
+    ...current,
+    accountsNote: [status.accountsNote, message].filter(Boolean).join(" "),
+  });
   const skipped = (reason: string) =>
     Effect.logInfo("Accounts profile check skipped; the tab is returned as opened.", {
       operation: options.operation,
@@ -108,11 +142,24 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
   return yield* Effect.gen(function* () {
     const invocation = scientInvocationForMcp(yield* requireThreadMcpCapability("preview"));
     const broker = yield* PreviewAutomationBroker;
-    const invoke = previewInvoker(broker, invocation, { updateCurrentTab: false });
+    const tabProfile = status.tabs?.find((tab) => tab.tabId === tabId)?.profileId;
+    const profileId = tabProfile ?? options.profileId;
+    const persistent = yield* pageBinding(scope, {
+      tabId,
+      profileId,
+      persistent: options.persistent,
+    });
+    if (
+      !persistent ||
+      ((chrome || persistent.scientPersistentKey) &&
+        (!tabProfile || (options.profileId && options.profileId !== tabProfile)))
+    )
+      return note(unverifiedLogin());
+    const invoke = previewInvoker(broker, invocation, { updateCurrentTab: false, persistent });
     yield* broker.invoke({
       scope: invocation,
       operation: "accountWaitForLoad",
-      input: {},
+      input: persistent,
       tabId,
       timeoutMs: PROFILE_CHECK_LOAD_WAIT_MS,
       updateCurrentTab: false,
@@ -120,13 +167,32 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     const raw = yield* invoke<unknown>("evaluate", { expression: profileDetectionScript }, tabId);
     const page = yield* decodeDetection(raw);
     const result = classifyProfilePage(url, page);
-    const tabProfile = status.tabs?.find((tab) => tab.tabId === tabId)?.profileId;
-    const profileId = tabProfile ?? options.profileId;
+    const input = {
+      requestedUrl: url,
+      pageUrl: page.finalUrl,
+      tabId,
+      profileId,
+      persistent,
+      generation: status.control?.generation,
+    };
+    const selected = yield* selectedPageLogin(scope, input, invocation.environmentId);
+    if (selected === null) return note(unverifiedLogin());
+    const selectedNote = unverifiedLogin(selected?.pinned);
+    if (
+      selected &&
+      result !== "sign-in" &&
+      anySiteMatches(selected.details.sites, url) &&
+      (result !== "opens" ||
+        page.limited ||
+        URL.parse(page.finalUrl)?.href !== requested.href ||
+        !pageIdentityMatches(selected.details.username, page.identity))
+    )
+      return note(selectedNote);
     if (result === "opens" && page.signOutLink && profileId !== undefined)
       yield* pageSignedIn(profileId, page).pipe(Effect.ignore, Effect.forkDetach);
     // On a computer that received this profile's sign-ins: a refused copy needs the user here.
     const copiedFrom =
-      tabProfile && (result === "sign-in" || page.signOutLink)
+      !chrome && tabProfile && (result === "sign-in" || page.signOutLink)
         ? yield* markNeedsYou(
             tabProfile,
             url,
@@ -134,26 +200,46 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
             DateTime.formatIso(yield* DateTime.now),
           )
         : undefined;
+    const googleChoice =
+      anySiteMatches([GOOGLE_SITE], requested) &&
+      (requested.searchParams.has("authuser") || /\/u\/\d+(?:\/|$)/u.test(requested.pathname));
     const decision = profileOpenDecision(result, {
       operation: options.operation,
-      explicitProfile: options.input?.profileId !== undefined,
-      targetsExistingTab: options.targetsExistingTab,
+      explicitProfile:
+        chrome || !!selected || googleChoice || options.input?.profileId !== undefined,
+      targetsExistingTab: options.targetsExistingTab || !!persistent.scientPersistentKey,
     });
     if (decision.action === "nothing") return status;
+    // A person can take and return control while the page loads or another profile is checked.
+    const stillCurrent = Effect.gen(function* () {
+      if (status.control) {
+        const current = yield* invoke<PreviewAutomationStatus>("status", {}, tabId);
+        if (
+          current.tabId !== tabId ||
+          current.control?.generation !== status.control.generation ||
+          current.control.owner === "human"
+        )
+          return false;
+      }
+      const now = yield* selectedPageLogin(scope, input, invocation.environmentId);
+      return now !== null && now?.accountId === selected?.accountId;
+    });
+    const interrupted = note(
+      "Browser control or the selected login changed. Check the tab before continuing.",
+    );
+    if (!(yield* stillCurrent)) return interrupted;
     const profileName =
       status.profiles?.find((profile) => profile.id === profileId)?.name ??
       profileId ??
       "the current profile";
     // The saved sign-in for this page, once no signed-in profile can open it.
     const signInHere = Effect.gen(function* () {
-      if (result !== "sign-in" || !isAutomaticSignInPage(url, page)) return undefined;
-      const signedIn = yield* signInOnPage(scope, {
-        requestedUrl: url,
-        pageUrl: page.finalUrl,
-        tabId,
-        profileId,
-      }).pipe(Effect.provideService(AgentInvocationContext, invocation));
-      return signedIn && { ...(signedIn.status ?? status), accountsNote: signedIn.note };
+      if (result !== "sign-in" || !isAutomaticSignInPage(url, page) || page.limited || googleChoice)
+        return undefined;
+      const signedIn = yield* signInOnPage(scope, input).pipe(
+        Effect.provideService(AgentInvocationContext, invocation),
+      );
+      return signedIn && note(signedIn.note, signedIn.status ?? status);
     });
     const refusedCopy =
       result === "sign-in" && copiedFrom
@@ -162,14 +248,28 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
             accountsNote: refusedCopyNote({ requestedUrl: url, copiedFrom }, scope.unattended),
           }
         : undefined;
-    if (decision.action === "note")
+    if (decision.action === "note") {
+      const signedIn = yield* signInHere;
+      if (signedIn) return signedIn;
+      if (selected || googleChoice) return note(selectedNote);
+      if (chrome)
+        return note(
+          `This page shows ${decision.problem} in ${profileName}. Check the sign-in in Chrome on this computer.`,
+        );
+      if (persistent.scientPersistentKey)
+        return (
+          refusedCopy ??
+          note(
+            `This page shows ${decision.problem} in ${profileName}. Check access in this profile before continuing.`,
+          )
+        );
       return (
-        (yield* signInHere) ??
         refusedCopy ?? {
           ...status,
           accountsNote: `This page shows ${decision.problem} in ${profileName}. Call scient_account_find_profile with this URL to find a profile that can open it.`,
         }
       );
+    }
     // Without the original identity, discovery cannot safely exclude its profile.
     if (profileId === undefined) return status;
     const accounts = yield* AccountsService;
@@ -179,6 +279,7 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
         .pipe(Effect.ignore);
     // Google keeps several accounts in one profile: first try its others in this tab.
     for (const email of yield* otherGoogleAccounts(scope, url, profileId)) {
+      if (!(yield* stillCurrent)) return interrupted;
       const asked = new URL(url);
       asked.searchParams.set("authuser", email);
       yield* invoke("navigate", { url: asked.href }, tabId);
@@ -191,12 +292,18 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
       const current = yield* invoke<PreviewAutomationStatus>("status", {}, tabId).pipe(
         Effect.orElseSucceed(() => status),
       );
-      return { ...current, accountsNote: `Opened as ${email} in ${profileName}.` };
+      return note(
+        pageIdentityMatches(email, seen.identity)
+          ? `Opened as ${email} in ${profileName}.`
+          : `Opened in ${profileName}. Check which account is signed in before continuing.`,
+        current,
+      );
     }
     const found = yield* findProfiles(scope, invocation, url, {
       exclude: profileId,
       stopAtFirstOpen: true,
     });
+    if (!(yield* stillCurrent)) return interrupted;
     const best = found.profiles.find((profile) => profile.profileId === found.best);
     if (!best)
       return (
@@ -232,7 +339,8 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
       classifyProfilePage(url, there.value) === "opens"
     )
       yield* pageSignedIn(best.profileId, there.value).pipe(Effect.ignore, Effect.forkDetach);
-    yield* invoke("close", {}, tabId).pipe(Effect.orElseSucceed(() => undefined));
+    if (yield* stillCurrent)
+      yield* invoke("close", {}, tabId).pipe(Effect.orElseSucceed(() => undefined));
     const current = yield* invoke<PreviewAutomationStatus>("status", {}, opened.tabId).pipe(
       Effect.orElseSucceed(() => opened),
     );

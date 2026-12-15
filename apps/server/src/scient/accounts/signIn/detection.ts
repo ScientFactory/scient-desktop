@@ -88,6 +88,8 @@ export const SignInDetection = Schema.Struct({
     Schema.Array(Schema.Struct({ email: Schema.String, selector: Schema.String })),
   ),
   signedIn: Schema.Boolean,
+  /** A site's own account marker, used only inside Accounts. */
+  identity: Schema.optional(Schema.String),
   /** This page load's start (`performance.timeOrigin`): a new load is the site's answer. */
   document: Schema.optional(Schema.Number),
 });
@@ -574,6 +576,7 @@ export const signInDetectionScript = String.raw`(() => {
     challenge: captcha ? "captcha" : /use (a |your )?passkey|touch id|security key/i.test(text) ? "passkey" : push ? "push" : null,
     document: performance.timeOrigin,
     signedIn: !username && !password && !otp && Array.from(document.querySelectorAll("a, button")).some(element => visible(element) && /^(sign out|log out|logout)$/i.test(element.textContent?.trim() ?? "")),
+    identity: document.querySelector('meta[name="user-login"],meta[name="ol-usersEmail"]')?.getAttribute("content")?.trim().slice(0,256),
   };
 })()`;
 

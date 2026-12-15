@@ -14,9 +14,11 @@ import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import { signInRefused, siteLimiting } from "../AccountDecisions.ts";
 import { AccountsService, type AccountSessionScope } from "../AccountsService.ts";
+import { profileOf } from "../taskPinRules.ts";
 import { SignInDetection, signInDetectionScript } from "../signIn/detection.ts";
 import { accountOtp } from "../signIn/totp.ts";
 import { browserFailure, previewInvoker } from "./broker.ts";
+import type { PersistentOpen } from "./persistentOpen.ts";
 import { authorizePreviewTab } from "./previewProfileAccess.ts";
 
 /** Only the agent sees whether a password worked, so a refused one must not be able to repeat. */
@@ -40,11 +42,14 @@ export const fillField = Effect.fn("AccountsAgent.fillField")(function* (
     readonly selector?: string | undefined;
     readonly code?: string | undefined;
   },
+  persistent: PersistentOpen,
 ) {
   const { details } = account;
   if (details.kind !== "website")
     return yield* denied("Only website and library accounts fill a page.");
   const now = yield* Clock.currentTimeMillis;
+  if (persistent.scientPersistentKey && input.tabId?.startsWith("chrome:"))
+    return yield* denied("Choose a tab in this account's persistent browser profile.");
   if (signInRefused(account) || siteLimiting(account, now))
     return {
       filled: false,
@@ -54,13 +59,24 @@ export const fillField = Effect.fn("AccountsAgent.fillField")(function* (
   const broker = yield* PreviewAutomationBroker;
   const invocation = yield* AgentInvocationContext;
   const invoke = previewInvoker(broker, invocation, {
+    persistent,
     mapError: browserFailure("The browser could not fill this field."),
   });
   const status = yield* invoke<PreviewAutomationStatus>("status", {}, input.tabId);
   const tabId = input.tabId ?? status.tabId ?? undefined;
-  if (!status.tabs?.some((tab) => tab.tabId === tabId && tab.ownedByCaller))
-    return yield* denied("Fill only your own browser tab.");
+  const tab = status.tabs?.find((tab) => tab.tabId === tabId);
+  if (!tab?.ownedByCaller) return yield* denied("Fill only your own browser tab.");
+  const profileId = profileOf(account);
+  if (
+    persistent.scientPersistentKey &&
+    (tab.profileId !== profileId || tab.tabId.startsWith("chrome:"))
+  )
+    return yield* denied("Choose a tab in this account's persistent browser profile.");
   yield* authorizePreviewTab(scope, status, tabId);
+  const allowProfile = persistent.scientPersistentKey
+    ? accounts.authorizeUse(scope, { type: "profile", profileId })
+    : Effect.void;
+  yield* allowProfile;
   const page = yield* decodeDetection(
     yield* invoke<unknown>("evaluate", { expression: signInDetectionScript }, tabId),
   ).pipe(
@@ -104,6 +120,7 @@ export const fillField = Effect.fn("AccountsAgent.fillField")(function* (
     { type: "account", accountId: account.accountId },
     { since: account, origin: page.origin },
   );
+  yield* allowProfile;
   // Checked and set with nothing in between, so two fills at once can't both pass.
   const lastPassword = passwordFills.get(account.accountId);
   if (input.field === "password") {
