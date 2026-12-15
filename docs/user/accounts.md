@@ -574,7 +574,8 @@ this mode. Switching back to **Password** and saving removes the dedicated ID, P
 You can use HUJI codes without saving a regular password. Scient marks this method ready only
 after it has signed in with the saved ID, PIN and code. An open session alone cannot confirm
 the setup. If HUJI rejects the code, automatic attempts pause. Check the setup and choose
-**Sign in** to try again. Editing a regular password leaves the pause in place.
+**Sign in** to try again. Editing your email or regular password leaves the pause in place.
+For new or rejected HUJI codes, **Check** and **Check my accounts** only check the session.
 
 If the connection is unclear, **Check again** checks library access without submitting a password.
 A confirmed sign-in lets waiting papers continue. Your university may provide access to only some

@@ -20,6 +20,7 @@ import {
 import {
   attemptKeys,
   automaticSignInBlocks,
+  hujiSignInBlock,
   loginSignIn,
   signedOutOnPurpose,
   signInsForPage,
@@ -709,6 +710,15 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const key = attemptKeys(rows)(account);
   const username = account.details.kind === "website" ? account.details.username : undefined;
   const { newest, oneSession } = loginSignIn(rows, account);
+  // The setup may have changed while Check was looking at the site.
+  const checkBlock = caller.kind === "check" && hujiSignInBlock(account, newest);
+  if (checkBlock)
+    return {
+      outcome: "needs-user",
+      accountId,
+      message: "Choose Sign in to try the saved HUJI codes.",
+      block: checkBlock,
+    } satisfies SignInAttempt;
   const now = yield* Clock.currentTimeMillis;
   // During a limit Scient submits nothing; the person's own Sign in still opens the page by hand.
   const limiting = siteLimiting({ signIn: newest }, now);
@@ -1317,7 +1327,9 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
                 : {
                     signInOutcome:
                       huji && exit.value.outcome === "password-rejected"
-                        ? "code-rejected"
+                        ? "savedHujiUsed" in exit.value
+                          ? "code-rejected"
+                          : "failed"
                         : exit.value.outcome,
                   }),
               outcome: exit.value.outcome === "signed-in" ? "ok" : "error",

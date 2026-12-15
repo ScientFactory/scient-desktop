@@ -2245,6 +2245,9 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   Library readiness requires a complete setup, a successful submission and no additional
   challenge. A refusal holds automatic attempts across restarts and unrelated edits. A
   successful explicit retry clears the hold. Changing the setup requires fresh proof.
+  Check and unattended callers leave untested or refused codes to the person's Sign in.
+  A separate email or ordinary password edit leaves the key's status intact. Moving the
+  setup to a different profile or identity provider invalidates proof and keeps any refusal.
   An unchanged value does nothing. An uncertain match, a new origin or a secondary store
   keeps the choice bound to the login and revision. A different username never replaces it.
   An explicit verification skips the two-minute glance cache. Only a confirmed result continues

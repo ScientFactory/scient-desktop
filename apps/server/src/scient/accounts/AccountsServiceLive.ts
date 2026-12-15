@@ -2684,15 +2684,15 @@ export const layer = Layer.effect(
           );
       }
       const period = details.kind === "website" ? details.hujiOtp : undefined;
-      // The ID, PIN, key, interval and membership are one method. An unrelated
-      // password edit (including an update from a linked login) cannot reset it.
-      let hujiChanged =
-        oldWebsite?.hujiOtp !== period ||
-        (period !== undefined &&
-          details.kind === "website" &&
-          (oldWebsite?.username !== details.username ||
-            oldWebsite?.institution?.entityId !== details.institution?.entityId ||
-            oldWebsite?.profileId !== details.profileId));
+      // The email is independent of HUJI codes. Legacy rows can use a numeric
+      // username only while it is unchanged (checked below). Moving the setup
+      // needs fresh proof, but cannot lift a refusal of the same credentials.
+      let hujiChanged = oldWebsite?.hujiOtp !== period;
+      const movedHuji =
+        period !== undefined &&
+        details.kind === "website" &&
+        (oldWebsite?.institution?.entityId !== details.institution?.entityId ||
+          oldWebsite?.profileId !== details.profileId);
       if (period !== undefined) {
         const id = input.secrets.hujiId;
         // Older drafts used a numeric username. Keep them usable until the ID is saved separately.
@@ -2792,7 +2792,8 @@ export const layer = Layer.effect(
             Effect.map((value) => Redacted.value(value) === change.value),
             Effect.orElseSucceed(() => false),
           ));
-        if (!unchanged && HUJI_SIGN_IN_FIELDS.some((key) => key === field)) hujiChanged = true;
+        if (period && !unchanged && HUJI_SIGN_IN_FIELDS.some((key) => key === field))
+          hujiChanged = true;
         if (input.details.kind === "website" && field === "password" && !unchanged)
           previous =
             change.type === "clear"
@@ -2894,13 +2895,16 @@ export const layer = Layer.effect(
           });
         } else secrets[field] = { source: change };
       }
-      if (secrets.hujiKey) {
+      if (period && secrets.hujiKey) {
         // A save of the identical key also rewrites its summary. Retain the
         // evidence unless a part of the setup really changed.
         const priorKey = existing?.summary.secrets.hujiKey;
-        if (hujiChanged) {
+        if (hujiChanged || movedHuji) {
           const { verifiedAt: _verified, refusedAt: _refused, ...fresh } = secrets.hujiKey;
-          secrets.hujiKey = fresh;
+          secrets.hujiKey =
+            !hujiChanged && priorKey?.refusedAt
+              ? { ...fresh, refusedAt: priorKey.refusedAt }
+              : fresh;
         } else if (priorKey) secrets.hujiKey = priorKey;
       }
       const resetAttempt =
@@ -10116,19 +10120,16 @@ export const layer = Layer.effect(
                             ...summary,
                             lastUsedAt: at,
                             ...(entry.signInOutcome === "signed-in" && savedPasswordUsed
-                              ? { secrets: verifiedPassword(account.summary.secrets, at) }
+                              ? { secrets: verifiedPassword(summary.secrets, at) }
                               : silentReturns
                                 ? {
-                                    secrets: returnedPassword(
-                                      account.summary.secrets,
-                                      silentReturns,
-                                    ),
+                                    secrets: returnedPassword(summary.secrets, silentReturns),
                                   }
                                 : entry.signInOutcome === "password-rejected" && doubted
-                                  ? { secrets: doubtedPassword(account.summary.secrets, at) }
+                                  ? { secrets: doubtedPassword(summary.secrets, at) }
                                   : entry.signInOutcome === "password-rejected" &&
                                       used !== undefined
-                                    ? { secrets: refusedPassword(account.summary.secrets, at) }
+                                    ? { secrets: refusedPassword(summary.secrets, at) }
                                     : {}),
                           },
                           {

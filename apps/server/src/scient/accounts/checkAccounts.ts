@@ -25,7 +25,7 @@ import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts"
 import { isGoogleSessionRow, signedOutOnPurpose } from "./AccountDecisions.ts";
 import { AccountsService } from "./AccountsService.ts";
 import { browserFailure, previewInvoker } from "./agent/broker.ts";
-import { hasSavedSignIn } from "@t3tools/shared/scientAccountSignIn";
+import { hasSavedSignIn, hujiSignInBlock } from "@t3tools/shared/scientAccountSignIn";
 import { isIdentityPage, isLoginPlace } from "@t3tools/shared/scientSignInPage";
 import {
   OPEN_ATHENS_CHECK_PAGE,
@@ -381,13 +381,8 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
         (!(yield* accounts.renewAutomatically) ||
           (!(yield* personActive) &&
             mayAskCode((yield* accounts.signInFactors)[account.accountId]))));
-    // An existing session cannot prove a new HUJI setup. Test it on a person's press first.
-    const untested =
-      account.details.kind === "website" &&
-      account.details.hujiOtp &&
-      !account.secrets.hujiKey?.verifiedAt &&
-      after !== "check";
-    if (state !== "signed-out" || !hasSavedSignIn(account) || quiet || untested) {
+    // Check can cover every account. Only Sign in should test new or refused HUJI codes.
+    if (state !== "signed-out" || !hasSavedSignIn(account) || quiet || hujiSignInBlock(account)) {
       yield* accounts.recordCheck(account.accountId, {
         state,
         ...(state === "signed-in" && identity ? { username: identity } : {}),

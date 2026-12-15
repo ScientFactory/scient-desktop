@@ -35,6 +35,14 @@ export function hasSavedSignIn(row: AccountSummary) {
   );
 }
 
+/** Check and unattended work cannot be the first test or a retry of rejected HUJI codes. */
+export function hujiSignInBlock(account: SignInFields, newest = account.signIn) {
+  const key = account.secrets?.hujiKey;
+  if (!key) return;
+  if (key.refusedAt || newest?.state === "code-rejected") return "code-rejected" as const;
+  if (!key.verifiedAt) return "needs-you" as const;
+}
+
 /** What a sign-in attempt leaves besides `signed-in`. A look can also find a limit or `needs-you`. */
 const ATTEMPT_STATES: ReadonlySet<AccountSignInState> = new Set([
   "needs-you",
@@ -115,6 +123,10 @@ const retryable = (account: SignInFields) =>
  */
 export const signInHeld = (account: SignInFields, nowMs: number, attended = false) => {
   const { signIn } = account;
+  // A refusal from an ordinary password form says nothing about HUJI codes.
+  // A refusal attached to the key itself still takes precedence.
+  if (account.secrets?.hujiKey && signIn?.state === "password-rejected")
+    return account.secrets.hujiKey.refusedAt !== undefined;
   // A password the site refused waits for a new one, whatever its sessions show since.
   if (
     activePassword(account)?.refusedAt !== undefined ||
@@ -243,7 +255,17 @@ export function automaticSignInBlocks(input: {
   const { account, newest, caller, nowMs } = input;
   const login = asLogin(account, newest);
   const blocks: AutomaticSignInBlock[] = [];
-  if (loginHeld(account, newest, nowMs, caller !== "unattended"))
+  // Tab autofill submits the ordinary password even if the university uses codes.
+  const key = account.secrets?.hujiKey;
+  if (
+    caller === "tab" &&
+    key &&
+    (newest?.state === "password-rejected" || account.secrets?.password?.refusedAt)
+  )
+    blocks.push("password-rejected");
+  else if (caller === "tab" && key && account.secrets?.password?.silentReturns === 2)
+    blocks.push("needs-you");
+  else if (loginHeld(account, newest, nowMs, caller !== "unattended"))
     blocks.push(
       account.secrets?.hujiKey?.refusedAt
         ? "code-rejected"
@@ -257,6 +279,10 @@ export function automaticSignInBlocks(input: {
                 ? newest.state
                 : "failed",
     );
+  else if (caller === "unattended") {
+    const block = hujiSignInBlock(account, newest);
+    if (block) blocks.push(block);
+  }
   // Someone at the tab or in the chat may still be using the session another sign-in would end;
   // an agent there asks them itself.
   if (input.oneSession && caller !== "attended") blocks.push("one-session");

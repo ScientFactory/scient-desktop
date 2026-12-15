@@ -7556,6 +7556,9 @@ it.effect("HUJI readiness and refusal follow the tested setup through reload and
     expect(blocked(yield* current(again))).toContain("code-rejected");
     yield* again.recordCheck(accountId, { state: "signed-in" });
     yield* again.save({ ...login, accountId, secrets: { ...website().secrets, hujiPin: pin } });
+    expect(blocked(yield* current(again))).toContain("code-rejected");
+    const renamed = { ...login, details: { ...details, username: "new@example.org" } };
+    yield* again.save({ ...renamed, accountId, secrets: {} });
     const untouched = yield* current(again);
     expect(blocked(untouched)).toContain("code-rejected");
     // Completing the sign-in by hand does not vindicate the rejected setup.
@@ -7564,11 +7567,20 @@ it.effect("HUJI readiness and refusal follow the tested setup through reload and
     yield* result(again, untouched.updatedAt, "signed-in");
     expect(ready(yield* current(again))).toBe(true);
     yield* result(again, untouched.updatedAt, "code-rejected");
-    yield* again.save({ ...login, accountId, secrets: { hujiPin: field("another-test-pin") } });
+    const moved = {
+      ...renamed,
+      details: { ...renamed.details, profileId: BrowserProfileId.make("profile-work") },
+    };
+    yield* again.save({ ...moved, accountId, secrets: {} });
+    const movedRow = yield* current(again);
+    expect(movedRow.secrets.hujiKey?.verifiedAt).toBeUndefined();
+    expect(blocked(movedRow)).toContain("code-rejected");
+    yield* again.save({ ...moved, accountId, secrets: { hujiPin: field("another-test-pin") } });
     yield* result(again, untouched.updatedAt, "signed-in");
     yield* result(again, untouched.updatedAt, "code-rejected");
     const repaired = yield* current(again);
     expect(blocked(repaired)).not.toContain("code-rejected");
+    expect(blocked(repaired)).toContain("needs-you");
     expect(ready(repaired)).toBe(false);
     yield* result(again, repaired.updatedAt, "signed-in");
     expect(ready(yield* current(again))).toBe(true);
