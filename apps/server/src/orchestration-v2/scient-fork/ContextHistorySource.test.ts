@@ -1,6 +1,11 @@
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  NodeId,
+  ProviderSessionId,
   ComposerContextId,
   EnvironmentId,
   EventId,
@@ -221,6 +226,129 @@ it.effect(
         payload_json='{"startedAt":"2099-01-01T00:00:00.000Z"}' WHERE run_id=${owner}`;
       assert.deepEqual(yield* readForkBoundary(sql, threadId), expected);
     }).pipe(Effect.provide(TestLayer)),
+);
+
+it.effect("reads a framed accepted receipt through rollback, projections and summary paging", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { store, handoff } = yield* fixture([item(0, "A saved summary")]);
+    const delivery = {
+      nativeThreadId: "native",
+      status: "inline" as const,
+      runId: RunId.make("next"),
+      itemIds: [],
+      omittedItemIds: Array.from({ length: 4200 }, (_, i) =>
+        TurnItemId.make("omitted:" + i + ":" + "a".repeat(1024)),
+      ),
+    };
+    yield* store.apply({
+      id: EventId.make("delivered"),
+      type: "context-handoff.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...handoff, delivery },
+    });
+    const scopeId = CheckpointScopeId.make("root");
+    const checkpointId = CheckpointId.make("baseline");
+    const nodeId = NodeId.make("node");
+    const event = { threadId, occurredAt: now };
+    yield* store.apply({
+      ...event,
+      id: EventId.make("scope"),
+      type: "checkpoint-scope.created",
+      payload: {
+        id: scopeId,
+        threadId,
+        nodeId,
+        parentScopeId: null,
+        providerThreadId: target,
+        runId: null,
+        kind: "root_run",
+        ordinalWithinParent: 0,
+        advancesAppRunCount: true,
+        cwd: "/project",
+        createdAt: now,
+      },
+    });
+    yield* store.apply({
+      ...event,
+      id: EventId.make("checkpoint"),
+      type: "checkpoint.captured",
+      payload: {
+        id: checkpointId,
+        threadId,
+        scopeId,
+        nodeId,
+        parentCheckpointId: null,
+        runId: null,
+        ordinalWithinScope: 0,
+        appRunOrdinal: null,
+        ref: CheckpointRef.make("refs/t3/test/0"),
+        status: "ready",
+        files: [],
+        capturedAt: now,
+      },
+    });
+    yield* store.apply({
+      ...event,
+      id: EventId.make("provider"),
+      type: "provider-thread.updated",
+      payload: {
+        ...providerThread(handoff.id),
+        providerSessionId: ProviderSessionId.make("session"),
+      },
+    });
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json=json_set(payload_json,'$.activeProviderThreadId',${target}) WHERE thread_id=${threadId}`;
+    yield* store.apply({
+      ...event,
+      id: EventId.make("run"),
+      type: "run.created",
+      payload: {
+        id: delivery.runId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId: instance,
+        modelSelection: { instanceId: instance, model: "test" },
+        providerThreadId: target,
+        userMessageId: MessageId.make("message:0"),
+        rootNodeId: nodeId,
+        activeAttemptId: null,
+        status: "completed",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: now,
+        checkpointId: null,
+        contextHandoffId: handoff.id,
+      },
+    });
+    const read = Effect.gen(function* () {
+      const rollback = yield* store.getCheckpointRollbackContext(threadId, {
+        scopeId,
+        checkpointId,
+        providerThreadId: target,
+      });
+      const records = yield* store.getThreadRecords(threadId, ["contextHandoffs"]);
+      const projection = yield* store.getThreadProjection(threadId);
+      const page = yield* store.getContextHandoffSummaryPage(threadId, handoff.id, 0, 50);
+      return {
+        rollback: rollback.discardedInlineHandoffs?.[0]?.delivery,
+        records: records.contextHandoffs[0]?.delivery,
+        projection: projection.contextHandoffs[0]?.delivery,
+        page,
+      };
+    });
+    const before = yield* read;
+    assert.deepEqual(before.rollback, delivery);
+    assert.deepEqual(before.records, delivery);
+    assert.deepEqual(before.projection, delivery);
+    assert.isNotNull(before.page);
+    yield* packProjectionPage(sql, "context_handoffs");
+    assert.deepEqual(
+      yield* sql`SELECT hex(substr(scient_packed,1,1)) version FROM orchestration_v2_projection_context_handoffs`,
+      [{ version: "02" }],
+    );
+    assert.deepEqual(yield* read, before);
+  }).pipe(Effect.provide(TestLayer)),
 );
 
 it.effect("shares a nested block across a reset and quotes a packed command's context once", () =>

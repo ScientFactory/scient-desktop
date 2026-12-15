@@ -8768,11 +8768,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 : sql<PayloadRow>`SELECT payload_json FROM scient_read_context_handoffs
             WHERE thread_id = ${threadId}
               AND to_provider_thread_id = ${providerThread.id}
-              AND json_extract(payload_json, '$.delivery.status') = 'inline'
+              AND json_extract(header_json, '$.delivery.status') = 'inline'
               AND (
-                json_extract(payload_json, '$.delivery.runId') IN ${sql.in(revertedRunIds)}
+                json_extract(header_json, '$.delivery.runId') IN ${sql.in(revertedRunIds)}
                 OR (
-                  json_extract(payload_json, '$.delivery.runId') IS NULL
+                  json_extract(header_json, '$.delivery.runId') IS NULL
                   AND target_run_id IN ${sql.in(revertedRunIds)}
                 )
               )
