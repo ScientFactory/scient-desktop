@@ -366,6 +366,13 @@ state and action, so one page connects every agent:
   app. It opens that connector's own page. Where claude.ai names it differently
   (Outlook, Teams and SharePoint are part of Microsoft 365), the row says the
   name to look for. An app claude.ai does not have shows no Claude row.
+- **Add Capture** uses Codex with your ChatGPT account. You don’t need the
+  ChatGPT desktop app. Open **Extensions → Capture** and choose
+  **Install** if Codex is missing. Choose **Sign in with ChatGPT** or **Use
+  device code** if prompted, then **Add Capture**. If Codex uses an API key,
+  choose **Open Providers** and set up a separate Codex home to keep that
+  sign-in. If Codex doesn't confirm the installation, check **Installed**
+  before trying again.
 - **Add to Claude Code** or **Add to Codex** for a service an agent has no
   account app for, such as iMessage (Anthropic's iMessage plugin for Claude and
   Scient Agent, OpenAI's Messages plugin for Codex) and Telegram (Anthropic's

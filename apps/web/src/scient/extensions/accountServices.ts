@@ -13,6 +13,8 @@ import type { ProviderInventoryView } from "./providerInventory";
 import CLAUDE_CONNECTORS from "./claudeConnectors.json" with { type: "json" };
 import {
   audienceReaches,
+  CAPTURE_PLUGIN_ID,
+  captureReady,
   providerAvailable,
   providerLabel,
   providerStoreAudience,
@@ -285,7 +287,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
     categories: ["most-used", "code"],
     websiteUrl:
       "https://help.openai.com/en/articles/20001731-capturing-screenshots-and-videos-in-codex",
-    stores: { codex: "capture@openai-curated-remote" },
+    stores: { codex: CAPTURE_PLUGIN_ID },
   },
   {
     id: "zotero",
@@ -729,12 +731,16 @@ export function accountServiceRoutes(
   inventoryRead: (provider: ServerProvider, route: AccountServiceRoute) => boolean | "unavailable",
   resolve: MessageResolver,
 ): ReadonlyArray<AccountServiceRoute> {
-  return accountServiceRoutesFromInventory(service, providers, resolve).map((route) => {
+  const eligible =
+    service.stores?.codex === CAPTURE_PLUGIN_ID
+      ? providers.filter((provider) => provider.driver !== "codex" || captureReady(provider))
+      : providers;
+  return accountServiceRoutesFromInventory(service, eligible, resolve).map((route) => {
     const provider = providers.find((entry) => entry.instanceId === route.instanceId);
     if (!provider || (route.state !== "connect" && route.state !== "add")) return route;
     const owner =
       route.family === "codex-store" && provider.driver === "scient"
-        ? (storeInstallTarget(provider, "codex", providers) ?? provider)
+        ? (storeInstallTarget(provider, "codex", eligible) ?? provider)
         : provider;
     const read = inventoryRead(owner, route);
     if (read === "unavailable") return { ...route, state: "unavailable", reason: undefined };
@@ -998,6 +1004,13 @@ export function nextAccountServiceStep(
   return (
     pending.find((route) => route.family === "chatgpt") ??
     pending.find((route) => route.family === "claude-store") ??
+    // A Scient Agent reads Capture from Codex. Only Codex can install its own store entry.
+    pending.find(
+      (route) =>
+        route.driver === "codex" &&
+        route.family === "codex-store" &&
+        route.entry.id === CAPTURE_PLUGIN_ID,
+    ) ??
     pending[0]
   );
 }

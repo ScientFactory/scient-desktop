@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { ProviderStoreEntry, ServerProvider, ServerProviderPlugin } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
@@ -11,7 +12,12 @@ import { PrimaryAction } from "./ExtensionDetailPages";
 import { ActionFeedback } from "./ExtensionItems";
 import { MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
 import { actOnProviderPlugin } from "./extensionsState";
-import { providerAvailable, storeInstallTarget } from "./extensionsView";
+import {
+  CAPTURE_PLUGIN_ID,
+  captureReady,
+  providerAvailable,
+  storeInstallTarget,
+} from "./extensionsView";
 
 /**
  * The agents reading one store; Claude's marketplaces serve Claude and Scient Agent alike, while
@@ -88,7 +94,11 @@ export function useStoreInstall(
   refresh: () => void,
 ) {
   const { environmentId, providers } = useExtensionsEnvironment();
-  const target = storeInstallTarget(provider, entry.kind, providers) ?? provider;
+  const capture = entry.kind === "codex" && entry.id === CAPTURE_PLUGIN_ID;
+  const target = storeInstallTarget(provider, entry.kind, providers, entry.id) ?? provider;
+  const ready =
+    !capture ||
+    providers.some((item) => item.instanceId === target.instanceId && captureReady(item));
   const plugin = target.plugins?.find(
     (plugin) => plugin.id === entry.id || plugin.name === entry.id,
   );
@@ -96,31 +106,42 @@ export function useStoreInstall(
   const act = useAtomCommand(actOnProviderPlugin);
   const lock = useActionLock(JSON.stringify(["store", provider.instanceId, entry.id]));
   const notice = useThirdPartyNoticeText(entry.publisher);
+  const gt = useGT();
   return {
     target,
     plugin,
-    allowed,
+    allowed: allowed && ready,
     lock,
     install: () =>
       void (async () => {
+        if (!ready) return;
         if (isThirdPartyPlugin(entry) && !(await ensureLocalApi().dialogs.confirm(notice))) return;
-        await lock.run("install", async () => {
-          const result = await act({
-            environmentId,
-            input: {
-              instanceId: target.instanceId,
-              action: {
-                type: "install",
-                entryId: entry.id,
-                ...(target.instanceId !== provider.instanceId
-                  ? { sourceInstanceId: provider.instanceId }
-                  : {}),
+        // Codex allows 35s each for checking, installing and verifying, then 30s for
+        // inventory. Also bound the wait for a reply on an otherwise live connection.
+        const deadline = target.driver === "codex" ? AbortSignal.timeout(3 * 60_000) : undefined;
+        const outcome = await lock.run("install", async () => {
+          const result = await act(
+            {
+              environmentId,
+              input: {
+                instanceId: target.instanceId,
+                action: {
+                  type: "install",
+                  entryId: entry.id,
+                  ...(entry.kind === "shared" && target.instanceId !== provider.instanceId
+                    ? { sourceInstanceId: provider.instanceId }
+                    : {}),
+                },
               },
             },
-          });
+            { signal: deadline },
+          );
           refresh();
           return result;
         });
+        if (outcome && deadline?.aborted && isAtomCommandInterrupted(outcome)) {
+          lock.setError(gt`Codex didn’t confirm the install. Check Installed before trying again.`);
+        }
       })(),
   };
 }
@@ -161,13 +182,15 @@ export function StoreInstall({
             ? gt({ context: "verb, adds an extension" })`Add`
             : installed
               ? gt`Added`
-              : target.driver === "codex"
-                ? gt`Add to Codex`
-                : target.driver === "antigravity"
-                  ? gt`Add to Antigravity`
-                  : target.driver === "claudeAgent"
-                    ? gt`Add to Claude Code`
-                    : gt`Add to Scient Agent`}
+              : entry.id === CAPTURE_PLUGIN_ID
+                ? gt`Add Capture`
+                : target.driver === "codex"
+                  ? gt`Add to Codex`
+                  : target.driver === "antigravity"
+                    ? gt`Add to Antigravity`
+                    : target.driver === "claudeAgent"
+                      ? gt`Add to Claude Code`
+                      : gt`Add to Scient Agent`}
       </PrimaryAction>
       {installed ? (
         <MutedLine>

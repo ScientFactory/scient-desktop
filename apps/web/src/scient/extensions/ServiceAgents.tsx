@@ -49,7 +49,8 @@ import {
   extensionsProviderStoreEntry,
   extensionsProviderStorePage,
 } from "./extensionsState";
-import { areStoreTwins } from "./extensionsView";
+import { CaptureSetup } from "./CaptureSetup";
+import { areStoreTwins, CAPTURE_PLUGIN_ID } from "./extensionsView";
 import { openAuthorizationPage } from "./openAuthorizationPage";
 import {
   primaryServesRoute,
@@ -80,9 +81,17 @@ export function useAccountService(service: AccountService) {
   const [blocked, setBlocked] = useState<string | null>(null);
   // Each agent counts once its own inventory arrives; a slow one never holds the others back.
   const messages = useMessages();
+  // A retained scan can still describe the previous account after sign-in. Capture
+  // only needs machine plugins, which the live provider stream also publishes.
+  const current =
+    service.stores?.codex === CAPTURE_PLUGIN_ID
+      ? providers
+      : providerInventory.providers.length > 0
+        ? providerInventory.providers
+        : providers;
   const routes = accountServiceRoutes(
     service,
-    providerInventory.providers.length > 0 ? providerInventory.providers : providers,
+    current,
     serviceInventoryRead(providerInventory.phase),
     messages,
   );
@@ -118,7 +127,7 @@ export function useAccountService(service: AccountService) {
     step,
     environmentId,
     /** The agents as last read, for an inline sign-in or install. */
-    providers: providerInventory.providers.length > 0 ? providerInventory.providers : providers,
+    providers: current,
     /** A sign-in finishes in the browser; returning re-reads the agents. */
     expectReturn,
     blocked,
@@ -179,11 +188,13 @@ function StoreRouteAction({
       >
         {lock.busy
           ? gt`Adding…`
-          : target.driver === "codex"
-            ? gt`Add to Codex`
-            : target.driver === "claudeAgent"
-              ? gt`Add to Claude Code`
-              : gt`Add to Scient Agent`}
+          : route.entry.id === CAPTURE_PLUGIN_ID
+            ? gt`Add Capture`
+            : target.driver === "codex"
+              ? gt`Add to Codex`
+              : target.driver === "claudeAgent"
+                ? gt`Add to Claude Code`
+                : gt`Add to Scient Agent`}
       </Button>
       <ActionFeedback feedback={lock.feedback} />
     </>
@@ -222,7 +233,7 @@ function AgentRow({
         </span>
       </span>
       {action ? (
-        <span className="ms-auto flex shrink-0 flex-col items-end gap-1">{action}</span>
+        <span className="ms-auto flex max-w-full shrink-0 flex-col items-end gap-1">{action}</span>
       ) : null}
     </div>
   );
@@ -574,6 +585,7 @@ export function ServiceAgents({
     useAccountService(service);
   const [signingIn, setSigningIn] = useState<string | null>(null);
   const served = servedRouteIds(routes, providers, primary);
+  if (routes.length === 0 && service.stores?.codex === CAPTURE_PLUGIN_ID) return <CaptureSetup />;
   if (routes.length === 0)
     return (
       <MutedLine>
@@ -747,7 +759,7 @@ export function StoreEntryAgents({
       matches.findIndex(([other]) => other === kind) === index &&
       matches.every(([other, otherId]) => other !== kind || otherId === id),
   );
-  if (found.length === 0) return null;
+  if (found.length === 0 && entry.id !== CAPTURE_PLUGIN_ID) return null;
   const ids: Partial<Record<ProviderStoreEntry["kind"], string>> = Object.fromEntries([
     [entry.kind, entry.id],
     ...found,

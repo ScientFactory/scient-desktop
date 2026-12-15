@@ -22882,6 +22882,18 @@
   "57bd7375976b57bd": ["Lägg till ", ["name"], " för"],
   "cc1b3892082f8b56": "Välj en agent",
   "4a7408e1af35ccbf": ["Lägg till ", { "i": 1, "v": "v" }, " för"],
+  "cf9114802113acc7": [
+    "Kontrollera ",
+    ["provider"],
+    " under Leverantörer för att ansluta ditt ChatGPT-konto."
+  ],
+  "c0f48e6f9c8c377a": [
+    "Vill du byta till ChatGPT för ",
+    ["provider"],
+    "? Det kan ersätta den aktuella inloggningen i andra appar som använder samma hemkatalog för Codex."
+  ],
+  "fd7ffb1d00177ad7": "För att använda Capture behöver du logga in i Codex med ChatGPT. Skrivbordsappen för ChatGPT är valfri.",
+  "f6ce0f90b214fab8": "Öppna Leverantörer",
   "dfd494b9aac69602": ["Key for ", ["name"]],
   "007e16ea81119df2": "Choose a key",
   "0d2c1f03c81c5c84": "Det gick inte att starta inloggningen",
@@ -23255,6 +23267,7 @@
   "cb81967c0bc36f12": "Inloggning krävs",
   "e8af3b9401092388": "Av i Codex",
   "e30216308218f01e": "Uppdatering krävs",
+  "c7c8de4558ab8c9e": "Lägg till Capture",
   "8204d96024e333e5": "Lägg till i Codex",
   "683d8fa832ca887c": "Lägg till i Claude Code",
   "777c47dd1ed98e96": "Lägg till i Scient Agent",
@@ -23294,6 +23307,7 @@
     "."
   ],
   "ed196585be6aae93": "En tredjepartsutvecklare gör det här pluginet, inte Google. Det kan köra egen kod och ansluta till utvecklarens tjänster. Lägg bara till det om du litar på utvecklaren.",
+  "aff9a539bbe625d4": "Codex bekräftade inte installationen. Kontrollera Installerade innan du försöker igen.",
   "4cf9085934921654": "Lägg till i Antigravity",
   "a9739fecc1607772": "den här agenten",
   "14a61d8632aa2e28": "Ta bort från den här agenten",
@@ -26817,6 +26831,7 @@
   "813e75555f1a9c7c": "Codex kan inte kontrollera ditt konto",
   "70e4cc6b02cb68cc": "Kontrollera Codex igen",
   "c8fae39fcbd36a6d": "Scient kunde inte byta till hanterad Codex.",
+  "4137b2f48d3444d1": "När du loggar in byts kontot för den här Codex-instansen. Om du vill behålla din nuvarande inloggning kan du ställa in en separat hemkatalog för Codex under Leverantörer.",
   "6d6ec9f343bc7c2a": "Logga in med ditt befintliga ChatGPT-abonnemang. Scient ser aldrig ditt lösenord.",
   "8b8d226a2a46d601": "Inloggningen till Codex slutfördes inte",
   "3c72a303ec8d8c7a": "Använd enhetskod",

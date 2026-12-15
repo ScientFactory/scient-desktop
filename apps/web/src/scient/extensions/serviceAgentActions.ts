@@ -19,7 +19,7 @@ export function storeInstallKey(
   entry: Pick<ProviderStoreEntry, "kind" | "id">,
   providers: ReadonlyArray<ServerProvider>,
 ): StoreInstallKey {
-  const target = storeInstallTarget(provider, entry.kind, providers) ?? provider;
+  const target = storeInstallTarget(provider, entry.kind, providers, entry.id) ?? provider;
   return { instanceId: target.instanceId, kind: entry.kind, id: entry.id };
 }
 

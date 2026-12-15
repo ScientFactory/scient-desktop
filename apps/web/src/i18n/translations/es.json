@@ -23411,6 +23411,18 @@
   "57bd7375976b57bd": ["Añadir ", ["name"], " para"],
   "cc1b3892082f8b56": "Elige un agente",
   "4a7408e1af35ccbf": ["Añadir ", { "i": 1, "v": "v" }, " para"],
+  "cf9114802113acc7": [
+    "Revisa ",
+    ["provider"],
+    " en Proveedores para conectar tu cuenta de ChatGPT."
+  ],
+  "c0f48e6f9c8c377a": [
+    "¿Cambiar ",
+    ["provider"],
+    " a ChatGPT? Esto puede sustituir la sesión actual en otras aplicaciones que usen el mismo directorio de Codex."
+  ],
+  "fd7ffb1d00177ad7": "Para usar Capture, inicia sesión en Codex con ChatGPT. La aplicación de escritorio de ChatGPT es opcional.",
+  "f6ce0f90b214fab8": "Abrir Proveedores",
   "dfd494b9aac69602": ["Key for ", ["name"]],
   "007e16ea81119df2": "Choose a key",
   "0d2c1f03c81c5c84": "No se pudo iniciar sesión",
@@ -23783,6 +23795,7 @@
   "cb81967c0bc36f12": "Hay que iniciar sesión",
   "e8af3b9401092388": "Desactivado en Codex",
   "e30216308218f01e": "Requiere actualización",
+  "c7c8de4558ab8c9e": "Añadir Capture",
   "8204d96024e333e5": "Añadir a Codex",
   "683d8fa832ca887c": "Añadir a Claude Code",
   "777c47dd1ed98e96": "Añadir a Scient Agent",
@@ -23822,6 +23835,7 @@
     "."
   ],
   "ed196585be6aae93": "Un desarrollador externo crea este plugin, no Google. Puede ejecutar su propio código y conectarse a los servicios de ese desarrollador. Añádelo solo si confías en él.",
+  "aff9a539bbe625d4": "Codex no confirmó la instalación. Revisa «Instaladas» antes de volver a intentarlo.",
   "4cf9085934921654": "Añadir a Antigravity",
   "a9739fecc1607772": "este agente",
   "14a61d8632aa2e28": "Quitar de este agente",
@@ -27376,6 +27390,7 @@
   "813e75555f1a9c7c": "Codex no puede comprobar tu cuenta",
   "70e4cc6b02cb68cc": "Volver a comprobar Codex",
   "c8fae39fcbd36a6d": "Scient no pudo cambiar al Codex gestionado.",
+  "4137b2f48d3444d1": "Al iniciar sesión cambiarás la cuenta de esta instancia de Codex. Para conservar tu sesión actual, configura un directorio de Codex independiente en Proveedores.",
   "6d6ec9f343bc7c2a": "Inicia sesión con tu suscripción de ChatGPT actual. Scient nunca ve tu contraseña.",
   "8b8d226a2a46d601": "El inicio de sesión en Codex no terminó",
   "3c72a303ec8d8c7a": "Usar código de dispositivo",

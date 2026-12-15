@@ -23785,6 +23785,17 @@
   "57bd7375976b57bd": [["name"], " hinzufügen für"],
   "cc1b3892082f8b56": "Agenten wählen",
   "4a7408e1af35ccbf": [{ "i": 1, "v": "v" }, " hinzufügen für"],
+  "cf9114802113acc7": [
+    "Überprüfe ",
+    ["provider"],
+    " unter „Anbieter“, um dein ChatGPT-Konto zu verbinden."
+  ],
+  "c0f48e6f9c8c377a": [
+    ["provider"],
+    " auf ChatGPT umstellen? Das kann die aktuelle Anmeldung in anderen Apps ersetzen, die dasselbe Codex-Verzeichnis verwenden."
+  ],
+  "fd7ffb1d00177ad7": "Für Capture musst du bei Codex mit ChatGPT angemeldet sein. Die ChatGPT-Desktop-App ist optional.",
+  "f6ce0f90b214fab8": "Anbieter öffnen",
   "dfd494b9aac69602": ["Key for ", ["name"]],
   "007e16ea81119df2": "Choose a key",
   "0d2c1f03c81c5c84": "Anmeldung konnte nicht gestartet werden",
@@ -24153,6 +24164,7 @@
   "cb81967c0bc36f12": "Anmeldung erforderlich",
   "e8af3b9401092388": "In Codex deaktiviert",
   "e30216308218f01e": "Update erforderlich",
+  "c7c8de4558ab8c9e": "Capture hinzufügen",
   "8204d96024e333e5": "Zu Codex hinzufügen",
   "683d8fa832ca887c": "Zu Claude Code hinzufügen",
   "777c47dd1ed98e96": "Zu Scient Agent hinzufügen",
@@ -24192,6 +24204,7 @@
     " vertraust."
   ],
   "ed196585be6aae93": "Ein Drittanbieter entwickelt dieses Plugin, nicht Google. Es kann eigenen Code ausführen und sich mit Diensten dieses Anbieters verbinden. Füge es nur hinzu, wenn du ihm vertraust.",
+  "aff9a539bbe625d4": "Codex hat die Installation nicht bestätigt. Prüfe vor einem neuen Versuch den Bereich „Installiert“.",
   "4cf9085934921654": "Zu Antigravity hinzufügen",
   "a9739fecc1607772": "dieser Agent",
   "14a61d8632aa2e28": "Aus diesem Agenten entfernen",
@@ -27775,6 +27788,7 @@
   "813e75555f1a9c7c": "Codex kann dein Konto nicht prüfen",
   "70e4cc6b02cb68cc": "Codex erneut prüfen",
   "c8fae39fcbd36a6d": "Scient konnte nicht zum verwalteten Codex wechseln.",
+  "4137b2f48d3444d1": "Die Anmeldung wechselt das Konto dieser Codex-Instanz. Um die aktuelle Anmeldung zu behalten, richte unter „Anbieter“ ein separates Codex-Verzeichnis ein.",
   "6d6ec9f343bc7c2a": "Melde dich mit deinem vorhandenen ChatGPT-Abo an. Scient sieht dein Passwort nie.",
   "8b8d226a2a46d601": "Die Codex-Anmeldung wurde nicht abgeschlossen",
   "3c72a303ec8d8c7a": "Gerätecode verwenden",
