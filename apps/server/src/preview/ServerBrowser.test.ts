@@ -93,6 +93,15 @@ const fakeContextsLayer = Layer.succeed(ServerBrowser.ServerBrowserContextsProvi
         throw new Error("unused profile cookie lease");
       },
     }),
+    async bindingFor() {
+      throw new Error("unexpected persistent browser request");
+    },
+    async checkBinding() {
+      throw new Error("unexpected persistent browser request");
+    },
+    async boundContext() {
+      throw new Error("unexpected persistent browser request");
+    },
     async purgeProfile() {},
     quarantineProfile() {},
     quarantinedProfiles() {

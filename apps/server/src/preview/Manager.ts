@@ -36,6 +36,10 @@ export class PreviewManager extends Context.Service<
       input: PreviewOpenInput & {
         readonly automationOwner?: string;
         readonly openerTabId?: string;
+        // SCIENT-FORK:START — Scient Browser: a task's signed-in browsing stays in one persistent store.
+        /** A server tab that never runs in the desktop: headless from its first event. */
+        readonly headless?: boolean;
+        // SCIENT-FORK:END
         /** Runs before the `opened` event publishes, so subscribers find state keyed by the tab. */
         readonly beforePublish?: (snapshot: PreviewSessionSnapshot) => void;
       },
@@ -224,6 +228,9 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           : {}),
         ...(input.reveal === undefined ? {} : { reveal: input.reveal }),
         ...(input.openerTabId === undefined ? {} : { openerTabId: input.openerTabId }),
+        // SCIENT-FORK:START — Scient Browser: a task's signed-in browsing stays in one persistent store.
+        ...(runtime === "server" && input.headless === true ? { headless: true } : {}),
+        // SCIENT-FORK:END
         updatedAt,
       };
       yield* SynchronizedRef.modifyEffect(stateRef, (state) =>

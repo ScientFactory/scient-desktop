@@ -79,6 +79,36 @@ describe("typeAccountValue", () => {
       secret: true,
     });
 
+  it("checks control again after finding the Accounts world, before sending the value", async () => {
+    let changed = false;
+    const scripts: string[] = [];
+    const session = {
+      send: async (method: string, params?: { expression?: string }) => {
+        if (method === "Page.getFrameTree") changed = true;
+        if (params?.expression) scripts.push(params.expression);
+        return cdp.send(method as Parameters<CDPSession["send"]>[0], params as never);
+      },
+    } as unknown as CDPSession;
+    await expect(
+      typeAccountValue(
+        page,
+        session,
+        {
+          origin: "https://example.test",
+          selector: "#field",
+          text: "synthetic-value",
+          clear: true,
+        },
+        false,
+        () => null,
+        () => {
+          if (changed) throw new Error("Control changed");
+        },
+      ),
+    ).rejects.toThrow("Control changed");
+    expect(scripts.join(" ")).not.toContain("synthetic-value");
+  });
+
   it("types no secret while any setting of DEBUG turns on a Playwright log", async () => {
     for (const setting of ["pw*", "*protocol", "pw:prot*", "pw:server:channel", "x, *"]) {
       process.env.DEBUG = setting;

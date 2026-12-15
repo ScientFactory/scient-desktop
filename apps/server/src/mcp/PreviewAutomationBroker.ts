@@ -60,6 +60,8 @@ export interface PreviewAutomationInvokeInput {
   readonly scope: AgentInvocationContext.AgentInvocationScope;
   /** Server-only. Accounts can end a Chrome loan even when no request is active. */
   readonly chromeLifetime?: AbortController;
+  /** Only Accounts may drive a private sign-in. Never read from tool arguments. */
+  readonly guardedSignIn?: true;
   // SCIENT-FORK:END
   readonly operation: PreviewAutomationOperation;
   readonly input: unknown;
@@ -597,6 +599,14 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         }),
       );
       const assignmentKey = hostAssignmentKey(input.scope);
+      // SCIENT-FORK:START — Only the server browser knows how to verify a persistent store.
+      const bound =
+        typeof input.input === "object" &&
+        input.input !== null &&
+        "scientPersistentKey" in input.input;
+      const eligible = (host: ClientConnection) =>
+        !bound || (host.preferred && host.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID);
+      // SCIENT-FORK:END
       const assigned = assignments.get(assignmentKey);
       const assignedConnection = assigned ? current.clients.get(assigned.clientId) : undefined;
       const hasLiveAssignment = assignedConnection?.environmentId === input.scope.environmentId;
@@ -610,7 +620,10 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             (input.tabId === undefined || tab.tabId === input.tabId),
         );
       const connection =
-        hasLiveAssignment && supportsOperation(assignedConnection, input.operation)
+        // SCIENT-FORK: Never downgrade a host-bound request to a desktop connection.
+        hasLiveAssignment &&
+        eligible(assignedConnection) &&
+        supportsOperation(assignedConnection, input.operation)
           ? assignedConnection
           : hasLiveAssignment
             ? undefined
@@ -618,6 +631,8 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
                 .filter(
                   (host) =>
                     host.environmentId === input.scope.environmentId &&
+                    // SCIENT-FORK: The eligible runtime owns this environment's browser store.
+                    eligible(host) &&
                     supportsOperation(host, input.operation),
                 )
                 .sort(
@@ -721,6 +736,13 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             tabId: requestContext.tabId,
             tabIdExplicit: input.tabId !== undefined,
             agentSessionId: hostAssignmentKey(input.scope),
+            // SCIENT-FORK:START — Never derive this from a page or model-supplied input.
+            ...(input.guardedSignIn &&
+            connection.preferred &&
+            connection.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID
+              ? { scientSignIn: true as const }
+              : {}),
+            // SCIENT-FORK:END
             operation: input.operation,
             input: input.input,
             timeoutMs,

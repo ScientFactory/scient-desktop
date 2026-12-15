@@ -1364,6 +1364,31 @@ export const AccountSignInEnd = Schema.Struct({
 export type AccountSignInEnd = typeof AccountSignInEnd.Type;
 
 export const AccountHandoffCancelInput = Schema.Struct({ handoffId: TrimmedNonEmptyString });
+/** A locator identifies a challenge only. The host authorizes the connected device separately. */
+export const AccountHandoffAccessInput = Schema.Struct({
+  locator: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{43}$/)),
+  action: Schema.Literals(["inspect", "claim", "release"]),
+});
+export type AccountHandoffAccessInput = typeof AccountHandoffAccessInput.Type;
+
+const SignInSite = {
+  site: TrimmedNonEmptyString,
+  profileName: TrimmedNonEmptyString,
+  expiresAt: IsoDateTime,
+};
+export const AccountHandoffAccess = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("unavailable") }),
+  Schema.Struct({ state: Schema.Literals(["pending", "busy"]), ...SignInSite }),
+  Schema.Struct({
+    state: Schema.Literal("claimed"),
+    ...SignInSite,
+    /** Kept in this client only, presented as the first message on the private stream. */
+    viewerKey: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{43}$/)),
+    threadId: ThreadId,
+    tabId: PreviewTabId,
+  }),
+]);
+export type AccountHandoffAccess = typeof AccountHandoffAccess.Type;
 export const AccountHandoffUseSavedInput = Schema.Struct({
   handoffId: TrimmedNonEmptyString,
   /** The `useSavedRevision` of the card clicked. */

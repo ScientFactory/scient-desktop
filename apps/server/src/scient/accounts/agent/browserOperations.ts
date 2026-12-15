@@ -142,6 +142,7 @@ export async function evaluateInAccountsWorld(
   cdp: CDPSession,
   expression: string,
   timeoutMs: number,
+  assertCurrent?: () => void,
 ) {
   for (let attempt = 0; ; attempt++) {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -154,6 +155,8 @@ export async function evaluateInAccountsWorld(
     try {
       // A script dialog stalls the frame tree as well, so the deadline covers finding the world.
       const contextId = await Promise.race([accountsWorld(cdp, attempt > 0), expired]);
+      // Focus and browser ownership can change while looking up the isolated world.
+      assertCurrent?.();
       const result = await Promise.race([
         cdp.send("Runtime.evaluate", {
           expression,
@@ -178,11 +181,16 @@ export async function evaluateInAccountsWorld(
   }
 }
 
+/** Only this exact, read-only sign-in inspection can settle a private handoff. */
+export const isAccountsDetection = (input: unknown) => {
+  const { expression, world } = (input ?? {}) as { expression?: unknown; world?: unknown };
+  return world === "accounts" && expression === signInDetectionScript;
+};
+
 /** The sign-in detection in the accounts world, asked for with `world: "accounts"`; else undefined. */
 export const accountsWorldEvaluation = (cdp: CDPSession, input: unknown, timeoutMs: number) => {
-  const { expression, world } = (input ?? {}) as { expression?: unknown; world?: unknown };
-  return world === "accounts" && expression === signInDetectionScript
-    ? evaluateInAccountsWorld(cdp, expression, timeoutMs).then(async (read) => {
+  return isAccountsDetection(input)
+    ? evaluateInAccountsWorld(cdp, signInDetectionScript, timeoutMs).then(async (read) => {
         if (typeof read !== "object" || read === null) return read;
         let seen: Record<string, unknown> = { ...read };
         if (!("codeCue" in seen) && (await namedCue(cdp))) seen = { ...seen, codeCue: true };
@@ -333,17 +341,23 @@ export interface KeyDispatch {
  * container and button inspected, unfocused. A request it sent is waited for; a page that sends
  * and shows nothing may still have the code, so it is left as it is.
  */
-export const accountsWorldDispatch = (page: Page, cdp: CDPSession, input: unknown) => {
+export const accountsWorldDispatch = (
+  page: Page,
+  cdp: CDPSession,
+  input: unknown,
+  assertCurrent?: () => void,
+) => {
   const { world } = (input ?? {}) as { world?: unknown; instance?: unknown };
   if (world !== "accounts" || (input as { instance?: unknown }).instance === undefined)
     return undefined;
-  return dispatchKey(page, cdp, decodeDispatch(input));
+  return dispatchKey(page, cdp, decodeDispatch(input), assertCurrent);
 };
 
 async function dispatchKey(
   page: Page,
   cdp: CDPSession,
   input: typeof DispatchInput.Type,
+  assertCurrent?: () => void,
 ): Promise<KeyDispatch> {
   // Every request the page starts from just before the send, from any origin, its workers and
   // frames in other processes included, but the static files a page loads anyway: a stray one
@@ -395,6 +409,7 @@ async function dispatchKey(
       return "submitted";
     })(${JSON.stringify({ ...input, answerMs: undefined, responseMs: undefined })})`,
       10_000,
+      assertCurrent,
     );
     if (outcome !== "submitted")
       throw new Error(
@@ -709,6 +724,7 @@ export async function typeAccountValue(
   input: unknown,
   recording = false,
   dialog: DialogText = () => null,
+  assertCurrent?: () => void,
 ) {
   const decoded = decodeType(input);
   if (decoded.secret && decoded.text && browserDebugging())
@@ -794,6 +810,7 @@ export async function typeAccountValue(
       return true;
     })(${encodeType(values)}, ${JSON.stringify(unmasked)})`,
         10_000,
+        assertCurrent,
       );
     // A plain box: focused first, then Chromium's names read again, the classifier run again with
     // them, and only then the value set: a control focus reveals stops it.
@@ -812,6 +829,7 @@ export async function typeAccountValue(
     )
       filled = false;
   } catch {
+    assertCurrent?.();
     filled = false;
   }
   if (filled === "replaced" || filled === "changed")
@@ -991,6 +1009,8 @@ export interface PrivacyTab {
   readonly page: Page;
   readonly cdp: CDPSession;
   readonly closing?: boolean;
+  /** A claimed sign-in stays private even when its viewer reconnects. */
+  readonly privateSignIn?: () => boolean;
 }
 
 /**
@@ -998,13 +1018,16 @@ export interface PrivacyTab {
  * in one at any point from then on. A tab closed since shows nothing more.
  */
 const privateWatch = async (tab: PrivacyTab) => {
+  const privateSignIn = tab.privateSignIn;
   const before = markedPlaces(tab.page);
   const visits = privatePlaces.get(tab.page)?.visits ?? 0;
-  const now = before !== undefined && inPrivatePlace(before, await navigationHistory(tab.cdp));
+  const now =
+    privateSignIn?.() === true ||
+    (before !== undefined && inPrivatePlace(before, await navigationHistory(tab.cdp)));
   return {
     now,
     since: async () => {
-      if (now) return true;
+      if (now || privateSignIn !== tab.privateSignIn || tab.privateSignIn?.()) return true;
       const places = markedPlaces(tab.page);
       if (places === undefined) return false;
       if (places.visits !== visits) return true;
@@ -1054,6 +1077,7 @@ export async function statusOffPrivateHistory(
       ...rest,
       url: null,
       title: null,
+      ...(status.downloads === undefined ? {} : { downloads: [] }),
       ...(dialog === undefined
         ? {}
         : { dialog: dialog && { ...dialog, message: "", defaultValue: "" } }),
@@ -1063,7 +1087,11 @@ export async function statusOffPrivateHistory(
     ? shown
     : {
         ...shown,
-        tabs: status.tabs.map((row) => (withheld.has(row.tabId) ? { ...row, url: null } : row)),
+        tabs: status.tabs.map((row) => {
+          if (!withheld.has(row.tabId)) return row;
+          const { title: _privateTitle, ...rest } = row;
+          return { ...rest, url: null };
+        }),
       };
 }
 
@@ -1082,15 +1110,15 @@ export const accountsOwnRequest = (request: {
   const { operation, input, agentSessionId } = request;
   if (operation.startsWith("account")) return true;
   if (agentSessionId?.split("\u0000")[1]?.startsWith(personRunSession("")) === true) return true;
-  const { world, expression, instance } = (input ?? {}) as {
+  const { world, instance } = (input ?? {}) as {
     world?: unknown;
-    expression?: unknown;
     instance?: unknown;
   };
-  if (world !== "accounts") return false;
   return operation === "evaluate"
-    ? expression === signInDetectionScript
-    : (operation === "click" || operation === "press") && instance !== undefined;
+    ? isAccountsDetection(input)
+    : world === "accounts" &&
+        (operation === "click" || operation === "press") &&
+        instance !== undefined;
 };
 
 const sessionUrls = (input: unknown) => {

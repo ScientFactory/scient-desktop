@@ -25,6 +25,9 @@ import * as NodeNet from "node:net";
 
 import * as ServerConfig from "../config.ts";
 import { writeAllToFileDescriptor } from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
+// SCIENT-FORK:START — Correlate the guest's trusted input with Playwright dispatches.
+import type { BrowserActivity } from "../scient/browser/BrowserActivity.ts";
+// SCIENT-FORK:END
 
 const decodeEvent = Schema.decodeUnknownEffect(DesktopBrowserEvent);
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(DesktopBrowserCommand));
@@ -51,7 +54,12 @@ export class DesktopBrowserChannel extends Context.Service<
     readonly awaitShown: (key: DesktopTabKey, timeout: Duration.Input) => Effect.Effect<boolean>;
     /** A load failure the desktop saw, possibly before the server connected to the tab. */
     readonly loadFailure: (key: DesktopTabKey) => PreviewAutomationLoadError | undefined;
-    readonly endpoint: (key: DesktopTabKey) => Effect.Effect<string, never, Scope.Scope>;
+    // SCIENT-FORK:START
+    readonly endpoint: (
+      key: DesktopTabKey,
+      activity?: BrowserActivity,
+    ) => Effect.Effect<string, never, Scope.Scope>;
+    // SCIENT-FORK:END
     readonly pointer: (
       key: DesktopTabKey,
       pointer: { readonly phase: "move" | "click"; readonly x: number; readonly y: number },
@@ -76,6 +84,9 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
   const shownReports = yield* PubSub.unbounded<string>();
   const loadFailures = new Map<string, PreviewAutomationLoadError>();
   const inbound = new Map<string, Queue.Queue<string>>();
+  // SCIENT-FORK:START
+  const activities = new Map<string, BrowserActivity>();
+  // SCIENT-FORK:END
   const writeLock = yield* Semaphore.make(1);
 
   const command = (message: DesktopBrowserCommandType) =>
@@ -122,6 +133,9 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
         }
         case "shown":
           shownTabs.set(id, event.shown);
+          // SCIENT-FORK:START — A hidden guest can keep emulated DOM focus.
+          if (!event.shown) activities.get(id)?.leave();
+          // SCIENT-FORK:END
           return event.shown ? PubSub.publish(shownReports, id) : Effect.void;
       }
     }),
@@ -135,7 +149,12 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
     Effect.forkScoped,
   );
 
-  const endpoint = Effect.fn("DesktopBrowserChannel.endpoint")(function* (key: DesktopTabKey) {
+  // SCIENT-FORK:START
+  const endpoint = Effect.fn("DesktopBrowserChannel.endpoint")(function* (
+    key: DesktopTabKey,
+    activity?: BrowserActivity,
+  ) {
+    // SCIENT-FORK:END
     const id = keyOf(key);
     const secret = NodeCrypto.randomBytes(24).toString("base64url");
     const server = yield* NodeSocketServer.makeWebSocket({
@@ -150,8 +169,14 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
       inbound.delete(id);
       return yield* Effect.die("The desktop tab detached before the server connected.");
     }
+    // SCIENT-FORK:START
+    if (activity) activities.set(id, activity);
+    // SCIENT-FORK:END
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
+        // SCIENT-FORK:START
+        if (activities.get(id) === activity) activities.delete(id);
+        // SCIENT-FORK:END
         if (inbound.get(id) === queue) inbound.delete(id);
         yield* Queue.shutdown(queue);
         yield* command({ type: "release", ...key });
@@ -177,12 +202,15 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
             Effect.flatMap((frames) =>
               Effect.forEach(
                 frames,
-                (frame) =>
-                  command({
-                    type: "cdp",
-                    ...key,
-                    message: typeof frame === "string" ? frame : decoder.decode(frame),
-                  }),
+                // SCIENT-FORK:START — Refuse later keys from a revoked action at dispatch.
+                (frame) => {
+                  const message = typeof frame === "string" ? frame : decoder.decode(frame);
+                  const next = activity?.forward(message) ?? { message };
+                  return "rejected" in next
+                    ? Queue.offer(queue, next.rejected).pipe(Effect.asVoid)
+                    : command({ type: "cdp", ...key, message: next.message });
+                },
+                // SCIENT-FORK:END
                 { discard: true },
               ),
             ),

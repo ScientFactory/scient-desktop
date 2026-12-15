@@ -13,6 +13,7 @@ import {
   EnvironmentId,
   PreviewTabId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   type PreviewAutomationLoadError,
   type PreviewAutomationOperation,
@@ -36,10 +37,18 @@ import {
   minimalPdf,
 } from "../scient/documentExport/DocumentExportTestUtils.ts";
 import * as ServerConfig from "../config.ts";
+// SCIENT-FORK:START — Scient Browser: a task's signed-in browsing stays in one persistent store.
+import {
+  PersistentBindingStore,
+  persistentBindingRefused,
+} from "../scient/browser/PersistentBrowserBinding.ts";
+// SCIENT-FORK:END
 import { AccountsService } from "../scient/accounts/AccountsService.ts";
+import * as SignInAttempts from "../scient/accounts/agent/signInAttempts.ts";
 import { makeHarness } from "../scient/accounts/Accounts.testkit.ts";
 import { findProfiles } from "../scient/accounts/agent/findProfiles.ts";
 import { personRunSession } from "../scient/accounts/agent/browserOperations.ts";
+import { signInDetectionScript } from "../scient/accounts/signIn/detection.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Broker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
@@ -144,6 +153,23 @@ vi.mock("./ServerBrowserContexts.ts", () => ({
     contextGeneration() {
       return 0;
     }
+    // SCIENT-FORK:START — Scient Browser: each profile's server store, as the pool binds it.
+    async bindingFor(profileId: string) {
+      if (profileId === "incognito") throw persistentBindingRefused("unsupported");
+      const store = serverStores.get(profileId) ?? { generation: 0, storeId: `store-${profileId}` };
+      serverStores.set(profileId, store);
+      return { engine: "server" as const, profileId, ...store };
+    }
+    async checkBinding(binding: { profileId: string; generation: number; storeId: string }) {
+      const store = serverStores.get(binding.profileId);
+      if (store?.generation !== binding.generation || store.storeId !== binding.storeId)
+        throw persistentBindingRefused("cleared", binding.profileId);
+    }
+    async boundContext(binding: { profileId: string; generation: number; storeId: string }) {
+      await this.checkBinding(binding);
+      return this.contextFor(binding.profileId);
+    }
+    // SCIENT-FORK:END
     quarantineProfile(profileId: string) {
       quarantined.push(profileId);
     }
@@ -226,6 +252,8 @@ function makeSession(
         else pageCopy = keyCopy;
       }
       if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 7) {
+        if ((input as { expression?: string }).expression === signInDetectionScript)
+          return { result: { value: { origin: "https://example.test", codeCue: true } } };
         const value = frame ? frame.copy : pageCopy;
         if (frame) frame.copy = "";
         else pageCopy = "";
@@ -470,6 +498,9 @@ const contexts: ReturnType<typeof makeContext>[] = [];
 let encoderPageOverride: Page | undefined;
 let realContextOverride: BrowserContext | undefined;
 let serverProfiles: Map<string, BrowserContext> | undefined;
+// SCIENT-FORK:START — Scient Browser: each profile's server store (generation and stamp).
+const serverStores = new Map<string, { generation: number; storeId: string }>();
+// SCIENT-FORK:END
 const encoderStreams: Array<{ frameRate: number | undefined; bitsPerSecond: number }> = [];
 let decodeGate: PromiseWithResolvers<void> | null = null;
 const contextRequests: Array<{ profileId: string; isolated: boolean }> = [];
@@ -715,6 +746,7 @@ const viewerInput = (tabId: string, canOperate: boolean) => ({
 beforeEach(() => {
   contexts.length = 0;
   quarantined.length = 0;
+  serverStores.clear();
   onContextMade = null;
   closeWait = null;
   encoderPageOverride = undefined;
@@ -1087,6 +1119,338 @@ it.live("the agent that owns a tab still reads it while a person drives", () =>
     }),
   ).pipe(Effect.provide(layer)),
 );
+it.live(
+  "reserves an agent tab for the first streamed press and resumes only on an idle owner snapshot",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker, tabId } = yield* ready;
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+        const status = broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+        const snapshot = (caller = scope) =>
+          broker.invoke<PreviewAutomationSnapshot>({
+            scope: caller,
+            tabId,
+            operation: "snapshot",
+            input: {},
+          });
+        const write = broker.invoke<void>({
+          scope,
+          tabId,
+          operation: "evaluate",
+          input: { expression: "act()" },
+        });
+        using clock = vi.spyOn(performance, "now").mockReturnValue(0);
+        const generation = (yield* status).control!.generation;
+        yield* viewer.input({ type: "takeControl", temporary: true, generation: generation + 1 });
+        expect((yield* status).control?.owner).toBe("agent");
+        yield* viewer.input({ type: "takeControl", temporary: true, generation });
+        yield* viewer.input({
+          type: "mouse",
+          action: "down",
+          button: "left",
+          x: 22,
+          y: 21,
+          buttons: 1,
+        });
+        yield* viewer.input({
+          type: "mouse",
+          action: "up",
+          button: "left",
+          x: 22,
+          y: 21,
+          buttons: 0,
+        });
+        const delivered = contexts[0]!.sessions
+          .at(-1)!
+          .send.mock.calls.filter(([method]) => method === "Input.dispatchMouseEvent")
+          .map(([, params]) => (params as { type: string }).type);
+        expect(delivered).toEqual(["mousePressed", "mouseReleased"]);
+        expect(yield* write.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
+        yield* viewer.input({ type: "composition", active: true });
+        clock.mockReturnValue(6_000);
+        yield* snapshot();
+        expect((yield* status).control?.owner).toBe("human");
+        yield* viewer.input({ type: "composition", active: false });
+        clock.mockReturnValue(10_999);
+        yield* snapshot();
+        expect((yield* status).control?.owner).toBe("human");
+        clock.mockReturnValue(11_000);
+        yield* snapshot({ ...scope, providerSessionId: "other" });
+        expect((yield* status).control?.owner).toBe("human");
+        yield* snapshot();
+        expect((yield* status).control?.owner).toBe("agent");
+        yield* write;
+        yield* viewer.input({
+          type: "takeControl",
+          temporary: true,
+          generation: (yield* status).control!.generation,
+        });
+        yield* viewer.setPaused(true);
+        expect(yield* write.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
+        yield* snapshot();
+        yield* write;
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.live(
+  "native typing blocks navigation and close until the owner sees the page after leaving",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        desktopRendersNext = true;
+        const { broker, tabId } = yield* ready;
+        const context = desktopConnections[0]!.context;
+        const gesture = (kind: string) =>
+          context.sessions[0]!.emit("Runtime.bindingCalled", {
+            name: "__scientBrowserActivity",
+            payload: JSON.stringify([kind, 1, true, false]),
+          });
+        const snapshot = broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: {},
+        });
+        const navigate = broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "navigate",
+          input: { url: "https://example.test/done" },
+        });
+        gesture("keydown");
+        context.sessions[0]!.emit("Page.frameNavigated", { frame: { id: "main" } });
+        yield* snapshot;
+        expect(yield* navigate.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
+        expect(
+          yield* broker
+            .invoke<void>({ scope, tabId, operation: "close", input: {} })
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: "humanControl" });
+        gesture("leave");
+        expect(yield* navigate.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
+        expect(context.page.goto).not.toHaveBeenCalled();
+        yield* snapshot;
+        yield* navigate;
+        expect(context.page.url()).toBe("https://example.test/done");
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.live("a user-initiated paper or account check cannot type over the person's edits", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      yield* browserHostReady;
+      const owner = { ...scope, providerSessionId: personRunSession(scope.threadId) };
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: owner,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false },
+        guardedSignIn: true,
+      });
+      const tabId = PreviewTabId.make(opened.tabId!);
+      const context = desktopConnections[0]!.context;
+      context.sessions[0]!.emit("Runtime.bindingCalled", {
+        name: "__scientBrowserActivity",
+        payload: JSON.stringify(["keydown", 1, true, false]),
+      });
+      const fill = broker.invoke<void>({
+        scope: owner,
+        tabId,
+        operation: "accountType",
+        input: { text: "synthetic" },
+        guardedSignIn: true,
+      });
+      expect(yield* fill.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("protects the page as soon as the job begins sign-in, even before a phone connects", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      contexts[0]!.page.commit("https://example.test/private");
+      const { privateSignIns } = yield* SignInAttempts.SignInAttempts;
+      const job = {
+        threadId: scope.threadId,
+        runId: RunId.make("run"),
+        self: "owner",
+        storeId: "store",
+      };
+      privateSignIns.jobs([job]);
+      const status = broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      const snapshot = broker.invoke<PreviewAutomationSnapshot>({
+        scope,
+        tabId,
+        operation: "snapshot",
+        input: {},
+      });
+      expect((yield* status).url).toBe("https://example.test/private");
+      const encoder = makeEncoderPage();
+      encoderPageOverride = encoder as unknown as Page;
+      yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+      const signIn = privateSignIns.protect({
+        job,
+        threadId: scope.threadId,
+        tabId,
+        profileName: "Work",
+        permitted: Effect.succeed(true),
+      });
+      expect((yield* status).url).toBeNull();
+      expect(yield* snapshot.pipe(Effect.flip)).toBeDefined();
+      expect(
+        yield* broker
+          .invoke<PreviewAutomationStatus>({
+            scope,
+            tabId,
+            operation: "navigate",
+            input: { url: "https://example.test/overwrite" },
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: "humanControl" });
+      expect(contexts[0]!.page.goto).not.toHaveBeenCalled();
+      signIn.finish();
+      expect(encoder.close).toHaveBeenCalled();
+      expect(
+        yield* refusalOf(broker.invoke({ scope, tabId, operation: "recordingStop", input: {} })),
+      ).toContain("No recording is active");
+      expect((yield* status).url).toBe("https://example.test/private");
+    }),
+  ).pipe(Effect.provide(layer.pipe(Layer.provideMerge(SignInAttempts.layer)))),
+);
+
+// The real stream's permit is revoked by Accounts independently of the viewer's fiber.
+const viewerPermit = () => {
+  const controller = new AbortController();
+  return { signal: controller.signal, revoke: () => controller.abort() };
+};
+
+it.live("a private viewer permits only the engine's inspection and never an agent's snapshot", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const context = contexts[0]!;
+      context.page.commit("https://example.test/private");
+      let protectedPage = true;
+      const permit = viewerPermit();
+      const viewer = yield* browser.attachViewer({
+        ...viewerInput(tabId, true),
+        privateSignIn: () => protectedPage,
+        signal: permit.signal,
+      });
+      const status = broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      const snapshot = broker.invoke<PreviewAutomationSnapshot>({
+        scope,
+        tabId,
+        operation: "snapshot",
+        input: {},
+      });
+      const inspect = (trusted: boolean) =>
+        broker.invoke<{ origin: string }>({
+          scope,
+          tabId,
+          operation: "evaluate",
+          ...(trusted ? { guardedSignIn: true } : {}),
+          input: { world: "accounts", expression: signInDetectionScript, scientSignIn: true },
+        });
+      const write = (trusted: boolean) =>
+        broker.invoke<void>({
+          scope,
+          tabId,
+          operation: "evaluate",
+          ...(trusted ? { guardedSignIn: true } : {}),
+          input: { expression: "act()" },
+        });
+      using clock = vi.spyOn(performance, "now").mockReturnValue(0);
+      yield* viewer.input({
+        type: "takeControl",
+        temporary: true,
+        generation: (yield* status).control!.generation,
+      });
+      yield* viewer.input({ type: "text", text: "synthetic-human-input" });
+      yield* viewer.input({ type: "key", action: "down", key: "c", code: "KeyC", modifiers: 2 });
+      const commands = context.sessions.at(-1)!.send.mock.calls;
+      expect(commands.some(([method]) => method === "Input.insertText")).toBe(true);
+      expect(commands.some(([method]) => method === "Input.dispatchKeyEvent")).toBe(false);
+      expect((yield* status).url).toBeNull();
+      expect(yield* snapshot.pipe(Effect.flip)).toBeDefined();
+      expect(yield* inspect(false).pipe(Effect.flip)).toBeDefined();
+      yield* broker.invoke<void>({
+        scope,
+        tabId,
+        operation: "accountWaitForLoad",
+        input: {},
+        guardedSignIn: true,
+      });
+      expect((yield* inspect(true)).origin).toBe("https://example.test");
+      expect(yield* write(true).pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
+      clock.mockReturnValue(5_000);
+      expect(yield* snapshot.pipe(Effect.flip)).toBeDefined();
+      yield* inspect(true);
+      yield* write(true);
+      expect(yield* write(false).pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
+      expect(yield* snapshot.pipe(Effect.flip)).toBeDefined();
+      protectedPage = false;
+      permit.revoke();
+      expect((yield* snapshot).accessibilityTree).toBeDefined();
+      yield* write(false);
+      expect((yield* status).url).toBe("https://example.test/private");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live(
+  "revoking a viewer during a mouse target lookup prevents the press and any later text",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, tabId } = yield* ready;
+        const permit = viewerPermit();
+        const viewer = yield* browser.attachViewer({
+          ...viewerInput(tabId, true),
+          signal: permit.signal,
+        });
+        yield* viewer.input({ type: "takeControl" });
+        const session = contexts[0]!.sessions.at(-1)!;
+        const found = Promise.withResolvers<void>();
+        const finish = Promise.withResolvers<void>();
+        session.send.mockImplementationOnce(async () => {
+          found.resolve();
+          await finish.promise;
+          return { result: {} };
+        });
+        const pending = yield* viewer
+          .input({ type: "mouse", action: "down", button: "left", x: 1, y: 1 })
+          .pipe(Effect.forkChild);
+        yield* Effect.promise(() => found.promise);
+        permit.revoke();
+        finish.resolve();
+        yield* Fiber.join(pending);
+        yield* viewer.input({ type: "text", text: "late" });
+        expect(session.send.mock.calls.some(([method]) => method.startsWith("Input."))).toBe(false);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
 it.live("rejects a stale browser epoch before printing or publication", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1362,3 +1726,324 @@ it.live("checks the same URL in isolated server profiles and keeps the original 
     }),
   ).pipe(Effect.provide(layer)),
 );
+
+// SCIENT-FORK:START — Scient Browser: a task's signed-in browsing stays in one persistent store.
+const WORK_KEY = "papers:browser-test-environment:profile-work";
+const keyed = (input: Record<string, unknown>, key = WORK_KEY) => ({
+  ...input,
+  scientPersistentKey: key,
+});
+const refusalOf = <A, E>(effect: Effect.Effect<A, E>) =>
+  effect.pipe(
+    Effect.match({
+      onSuccess: () => "it succeeded",
+      onFailure: (error) => (error instanceof Error ? error.message : String(error)),
+    }),
+  );
+const reportWorkAndHome = (browser: ServerBrowser.ServerBrowser["Service"]) =>
+  Effect.gen(function* () {
+    const report = yield* browser.profileReporter;
+    yield* report({
+      profiles: [
+        { id: "profile-work", name: "Work", kind: "persistent" },
+        { id: "profile-home", name: "Home", kind: "persistent" },
+      ],
+      defaultProfileId: "profile-work",
+    });
+  });
+
+it.effect(
+  "keeps a keyed task in its server profile store even when a desktop window could take it",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const browser = yield* ServerBrowser.ServerBrowser;
+        const broker = yield* Broker.PreviewAutomationBroker;
+        yield* browserHostReady;
+        yield* reportWorkAndHome(browser);
+        const events: PreviewEvent[] = [];
+        onManagerEventHandled = (event) => Effect.sync(() => events.push(event));
+        // An ordinary open is unchanged: a desktop window that takes the tab renders it.
+        desktopRendersNext = true;
+        const interactive = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false, profileId: "profile-work" },
+        });
+        expect(desktopConnections).toHaveLength(1);
+        // regression: the keyed open went to the desktop's own store whenever a window was open.
+        desktopRendersNext = true;
+        const bound = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: keyed({ reuseExistingTab: false, show: false, profileId: "profile-work" }),
+        });
+        desktopRendersNext = false;
+        expect(desktopConnections).toHaveLength(1);
+        expect(contextRequests).toEqual([{ profileId: "profile-work", isolated: false }]);
+        // Headless from its first event, so no client tries to render it in the desktop meanwhile.
+        yield* Effect.promise(() =>
+          expect
+            .poll(() =>
+              events.find((event) => event.type === "opened" && event.tabId === bound.tabId),
+            )
+            .toBeTruthy(),
+        );
+        const opened = events.find(
+          (event) => event.type === "opened" && event.tabId === bound.tabId,
+        );
+        expect(opened?.type === "opened" && opened.snapshot.headless).toBe(true);
+        expect(bound.profileWarning).toBeUndefined();
+        // The key acts only in its own tab; the desktop-rendered one is another store.
+        const desktopTab = PreviewTabId.make(interactive.tabId!);
+        const boundTab = PreviewTabId.make(bound.tabId!);
+        expect(
+          yield* refusalOf(
+            broker.invoke({ scope, tabId: desktopTab, operation: "status", input: keyed({}) }),
+          ),
+        ).toContain("This tab isn't in");
+        expect(
+          (yield* broker.invoke<PreviewAutomationStatus>({
+            scope,
+            tabId: boundTab,
+            operation: "status",
+            input: keyed({}),
+          })).tabId,
+        ).toBe(boundTab);
+        expect(
+          yield* refusalOf(
+            broker.invoke({ scope, tabId: desktopTab, operation: "snapshot", input: keyed({}) }),
+          ),
+        ).toContain("This tab isn't in");
+        expect(
+          yield* refusalOf(
+            broker.invoke({
+              scope,
+              tabId: desktopTab,
+              operation: "open",
+              input: keyed({ profileId: "profile-work" }),
+            }),
+          ),
+        ).toContain("isn't in browser profile");
+        const reused = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId: boundTab,
+          operation: "open",
+          input: keyed({ profileId: "profile-work", show: false }),
+        });
+        expect(reused.tabId).toBe(bound.tabId);
+        expect(contextRequests).toHaveLength(1);
+        const snapshot = yield* broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId: boundTab,
+          operation: "snapshot",
+          input: keyed({}),
+        });
+        expect(snapshot).toBeTruthy();
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "refuses a keyed open whose store changed, or a profile or private tab it can't honor",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const browser = yield* ServerBrowser.ServerBrowser;
+        const broker = yield* Broker.PreviewAutomationBroker;
+        const manager = yield* Manager.PreviewManager;
+        yield* browserHostReady;
+        yield* reportWorkAndHome(browser);
+        const bound = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: keyed({ reuseExistingTab: false, show: false, profileId: "profile-work" }),
+        });
+        // The key's profile, asked for by another name for the store, is refused, never switched.
+        expect(
+          yield* refusalOf(
+            broker.invoke({
+              scope,
+              operation: "open",
+              input: keyed({ reuseExistingTab: false, show: false, profileId: "profile-home" }),
+            }),
+          ),
+        ).toContain('already uses browser profile "profile-work"');
+        expect(
+          yield* refusalOf(
+            broker.invoke({
+              scope,
+              operation: "open",
+              input: keyed(
+                { reuseExistingTab: false, show: false, profileId: "incognito" },
+                "papers:private",
+              ),
+            }),
+          ),
+        ).toContain("private or unprofiled");
+        const target = { scope, tabId: PreviewTabId.make(bound.tabId!), input: keyed({}) };
+        yield* broker.invoke({ ...target, operation: "recordingStart" });
+        const stop = broker.invoke({ ...target, operation: "recordingStop" });
+        // A different run cannot discard this run's recording.
+        expect(
+          yield* refusalOf(
+            broker.invoke({
+              ...target,
+              operation: "recordingStop",
+              input: keyed({}, "papers:other"),
+            }),
+          ),
+        ).toContain("Omit tabId");
+        // The profile's data was replaced (a Clear in another run or another way).
+        serverStores.set("profile-work", { generation: 1, storeId: "store-after-clear" });
+        expect(yield* refusalOf(stop)).toContain("changed since this task first used it");
+        expect(yield* refusalOf(stop)).toContain("No recording is active");
+        const before = (yield* manager.list({ threadId: scope.threadId })).sessions.length;
+        expect(
+          yield* refusalOf(
+            broker.invoke({
+              scope,
+              operation: "open",
+              input: keyed({ reuseExistingTab: false, show: false, profileId: "profile-work" }),
+            }),
+          ),
+        ).toContain("changed since this task first used it");
+        expect(
+          yield* refusalOf(
+            broker.invoke({
+              scope,
+              tabId: PreviewTabId.make(bound.tabId!),
+              operation: "snapshot",
+              input: keyed({}),
+            }),
+          ),
+        ).toContain("changed since this task first used it");
+        // Nothing was opened for it, in either store.
+        expect((yield* manager.list({ threadId: scope.threadId })).sessions).toHaveLength(before);
+        expect(contextRequests).toHaveLength(1);
+        expect(desktopConnections).toHaveLength(0);
+        // An ordinary open still goes where it always did.
+        yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false, profileId: "profile-home" },
+        });
+        expect(contextRequests.at(-1)).toEqual({ profileId: "profile-home", isolated: false });
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect("honors a binding an earlier server run recorded, and records its own for the next", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const config = yield* ServerConfig.ServerConfig;
+      yield* browserHostReady;
+      yield* reportWorkAndHome(browser);
+      const file = `${config.stateDir}/server-browser/persistent-bindings.json`;
+      // As the previous server process left it: one key on the current store, one on lost data.
+      serverStores.set("profile-work", { generation: 2, storeId: "store-kept" });
+      const earlier = new PersistentBindingStore(file);
+      const work = { engine: "server" as const, profileId: "profile-work", generation: 2 };
+      yield* Effect.promise(() =>
+        earlier.bind("scheduled:kept", async () => ({ ...work, storeId: "store-kept" })),
+      );
+      yield* Effect.promise(() =>
+        earlier.bind("scheduled:lost", async () => ({ ...work, generation: 1, storeId: "old" })),
+      );
+      desktopRendersNext = true;
+      const kept = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: keyed(
+          { reuseExistingTab: false, show: false, profileId: "profile-work" },
+          "scheduled:kept",
+        ),
+      });
+      desktopRendersNext = false;
+      expect(kept.tabId).toBeTruthy();
+      expect(desktopConnections).toHaveLength(0);
+      expect(contextRequests).toEqual([{ profileId: "profile-work", isolated: false }]);
+      expect(
+        yield* refusalOf(
+          broker.invoke({
+            scope,
+            operation: "open",
+            input: keyed(
+              { reuseExistingTab: false, show: false, profileId: "profile-work" },
+              "scheduled:lost",
+            ),
+          }),
+        ),
+      ).toContain("changed since this task first used it");
+      // A first use here is recorded before its tab opens, for the next server run to check.
+      yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: keyed({ reuseExistingTab: false, show: false, profileId: "profile-home" }, "new"),
+      });
+      const create = vi.fn(async () => ({ ...work, storeId: "never" }));
+      const next = yield* Effect.promise(() =>
+        new PersistentBindingStore(file).bind("new", create),
+      );
+      expect(next).toEqual({
+        engine: "server",
+        profileId: "profile-home",
+        generation: 0,
+        storeId: "store-profile-home",
+      });
+      expect(create).not.toHaveBeenCalled();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("closes a keyed tab on a Clear instead of reopening it in the new data", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      yield* browserHostReady;
+      yield* reportWorkAndHome(browser);
+      const ordinary = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false, profileId: "profile-work" },
+      });
+      const bound = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: keyed({ reuseExistingTab: false, show: false, profileId: "profile-work" }),
+      });
+      const scheduled = broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: keyed(
+          { reuseExistingTab: false, show: false, profileId: "profile-work" },
+          "task:work",
+        ),
+      });
+      const previous = yield* scheduled;
+      serverStores.set("profile-work", { generation: 2, storeId: "after-clearing" });
+      yield* browser.closeProfile!("profile-work");
+      const tabIds = (yield* manager.list({ threadId: scope.threadId })).sessions.map(
+        (session) => session.tabId,
+      );
+      expect(tabIds).toContain(ordinary.tabId);
+      expect(tabIds).not.toContain(bound.tabId);
+      expect(tabIds).not.toContain(previous.tabId);
+      expect((yield* scheduled).tabId).not.toBe(previous.tabId);
+      expect(
+        yield* refusalOf(
+          broker.invoke({
+            scope,
+            operation: "open",
+            input: keyed({ reuseExistingTab: false, show: false, profileId: "profile-work" }),
+          }),
+        ),
+      ).toContain("changed since this task first used it");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+// SCIENT-FORK:END

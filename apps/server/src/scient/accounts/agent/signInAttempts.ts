@@ -8,6 +8,7 @@ import type { AccountId, PreviewTabId } from "@t3tools/contracts";
 
 import type { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import type { SignInSubmission } from "../signIn/decision.ts";
+import { PrivateSignIns } from "./PrivateSignIns.ts";
 
 type Invocation = AgentInvocationContext["Service"];
 
@@ -21,6 +22,7 @@ export interface Pending {
   readonly accountId: AccountId;
   readonly invocation: Invocation;
   readonly version?: string;
+  readonly persistentKey?: string;
   readonly tabId: PreviewTabId;
   /** The pre-login comparison for a code step, bound to this exact saved login. */
   readonly sessionStart?: {
@@ -88,6 +90,8 @@ export interface HeldCode {
  */
 export interface PrivateHistory {
   readonly invocation: Invocation;
+  /** Keep cleanup and any later reveal in the same store that received the code. */
+  readonly persistent?: { readonly scientPersistentKey: string; readonly profileId: string };
   readonly accountId: AccountId;
   readonly accountName: string;
   readonly codes: Array<HeldCode>;
@@ -128,6 +132,7 @@ export class SignInAttempts extends Context.Service<
   SignInAttempts,
   {
     readonly pending: Map<string, Pending>;
+    readonly privateSignIns: PrivateSignIns;
     readonly typed: Map<string, Typed>;
     /** By registrable site: the sign-ins running now. Two at once can't tell whose a code is. */
     readonly codeWaits: Map<string, Set<string>>;
@@ -170,6 +175,7 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
   const attemptTimes = new Map<string, Array<number>>();
   const locks = new Map<string, { readonly lock: Semaphore.Semaphore; users: number }>();
   return SignInAttempts.of({
+    privateSignIns: new PrivateSignIns(),
     pending,
     typed,
     codeWaits,

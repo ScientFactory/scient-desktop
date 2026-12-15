@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Owns Playwright resources and their idle timer outside the Effect runtime.
 import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
 import { constVoid } from "effect/Function";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
@@ -11,6 +12,18 @@ import { sandboxDisabled } from "./PreviewBrowserHost.ts";
 // SCIENT-FORK:START — Scient Accounts: cookie copies hold a profile's context.
 import { ProfileContextLeases } from "../scient/accounts/profileContextLeases.ts";
 import { keepServerSessionCookies } from "../scient/accounts/keepServerSessionCookies.ts";
+// SCIENT-FORK:END
+// SCIENT-FORK:START — Scient Browser: a task's signed-in browsing stays in one persistent store.
+import {
+  bindableProfile,
+  type PersistentBrowserBinding,
+  persistentBindingRefused,
+} from "../scient/browser/PersistentBrowserBinding.ts";
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — Scient Browser: a task's signed-in browsing stays in one persistent store.
+/** In a profile folder's root, beside Chromium's own files; gone whenever the folder's data is. */
+const STORE_ID_FILE = "Scient Store Id";
 // SCIENT-FORK:END
 
 // Playwright needs its files on disk. createRequire also resolves it from a Node SEA executable.
@@ -392,7 +405,80 @@ export class ServerBrowserContexts {
   setGenerations(generations: ReadonlyMap<string, number>) {
     this.generations.clear();
     for (const [profileId, generation] of generations) this.generations.set(profileId, generation);
+    // SCIENT-FORK:START — Scient Browser: a task's signed-in browsing stays in one persistent store.
+    this.generationsKnown = true;
+    // SCIENT-FORK:END
   }
+
+  // SCIENT-FORK:START — Scient Browser: a task's signed-in browsing stays in one persistent store.
+  /** Until Accounts names each profile's generation, any folder chosen might be a cleared one. */
+  private generationsKnown = false;
+
+  private refuseUnbindable(profileId: string) {
+    if (!bindableProfile(profileId)) throw persistentBindingRefused("unsupported");
+    if (!this.generationsKnown) throw persistentBindingRefused("notReady", profileId);
+    if (this.held.has(profileId)) throw persistentBindingRefused("quarantined", profileId);
+  }
+
+  /**
+   * The binding to this profile's data as it is now: its current generation's folder, stamped
+   * with an id on first use. A Clear in place, a purge or a new generation leaves the id behind,
+   * across restarts too, so a binding can never quietly land in fresh or older data.
+   */
+  async bindingFor(profileId: string): Promise<PersistentBrowserBinding> {
+    this.refuseUnbindable(profileId);
+    const generation = this.generations.get(profileId) ?? 0;
+    // A clear in progress would delete the stamp with the folder.
+    await this.clearing.get(JSON.stringify([profileId, null]))?.catch(constVoid);
+    const directory = this.profileDirectory(profileId, generation);
+    await NodeFSP.mkdir(directory, { recursive: true });
+    await NodeFSP.chmod(directory, 0o700);
+    const path = NodePath.join(directory, STORE_ID_FILE);
+    const minted = NodeCrypto.randomUUID();
+    const storeId = await NodeFSP.writeFile(path, minted, { flag: "wx", mode: 0o600 }).then(
+      () => minted,
+      async (cause: NodeJS.ErrnoException) => {
+        if (cause.code !== "EEXIST") throw cause;
+        return (await NodeFSP.readFile(path, "utf8")).trim();
+      },
+    );
+    const binding = { engine: "server" as const, profileId, generation, storeId };
+    await this.checkBinding(binding);
+    return binding;
+  }
+
+  /** Refuses unless the binding still names this profile's data: same generation, same stamp. */
+  async checkBinding(binding: PersistentBrowserBinding) {
+    const { profileId, generation } = binding;
+    this.refuseUnbindable(profileId);
+    if (
+      generation !== (this.generations.get(profileId) ?? 0) ||
+      generation !== this.contextGeneration(profileId) ||
+      this.clearing.has(JSON.stringify([profileId, null]))
+    )
+      throw persistentBindingRefused("cleared", profileId);
+    const stampPath = NodePath.join(this.profileDirectory(profileId, generation), STORE_ID_FILE);
+    const stamped = await NodeFSP.readFile(stampPath, "utf8").then(
+      (contents) => contents.trim(),
+      (cause: NodeJS.ErrnoException) => {
+        if (cause.code === "ENOENT") return undefined;
+        throw cause;
+      },
+    );
+    if (stamped !== binding.storeId) throw persistentBindingRefused("cleared", profileId);
+  }
+
+  /** The bound profile's own persistent context, only while it still holds the bound data. */
+  async boundContext(binding: PersistentBrowserBinding): Promise<BrowserContext> {
+    await this.checkBinding(binding);
+    const context = await this.contextFor(binding.profileId);
+    // A Clear, purge or quarantine may have come while it opened.
+    await this.checkBinding(binding);
+    if (this.profileOf(context) !== binding.profileId)
+      throw persistentBindingRefused("otherStore", binding.profileId);
+    return context;
+  }
+  // SCIENT-FORK:END
 
   /** Closes the profile's open context, so its next tab opens in its current generation. */
   async closeProfile(profileId: string) {

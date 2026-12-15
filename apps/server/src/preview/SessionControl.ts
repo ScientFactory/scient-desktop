@@ -50,6 +50,16 @@ export class SessionControl {
     return this.epoch;
   }
 
+  // SCIENT-FORK:START — Native input cancels queued actions without claiming a streamed viewer.
+  interruptAgent() {
+    if (!this.closed && this.owner === null) this.changeOwner(null);
+  }
+
+  get isClosed() {
+    return this.closed;
+  }
+  // SCIENT-FORK:END
+
   private enqueue<A>(run: () => Promise<A>): Promise<A> {
     this.latestHuman = null;
     const result = this.tail.then(run);

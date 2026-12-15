@@ -657,6 +657,9 @@ export const PreviewAutomationHostFocus = Schema.Struct({
 export type PreviewAutomationHostFocus = typeof PreviewAutomationHostFocus.Type;
 
 export const PreviewAutomationRequest = Schema.Struct({
+  // SCIENT-FORK:START — Set by the server broker for the guarded Accounts engine only.
+  scientSignIn: Schema.optionalKey(Schema.Literal(true)),
+  // SCIENT-FORK:END
   requestId: TrimmedNonEmptyString,
   threadId: ThreadId,
   tabId: Schema.optional(PreviewTabId),
