@@ -7,6 +7,8 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import { retireImportPage } from "../orchestration-v2/scient-fork/RetireImportDuplicates.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import ReconciliationSchema from "../orchestration-v2/scient-fork/migrations/024_LegacySourceReconciliation.ts";
 
@@ -362,3 +364,62 @@ it.effect("treats an empty original V1 database like a missing one", () => {
     ),
   );
 });
+
+it.effect(
+  "retires a real resolved insertion and still stages a later edit from the retained copy",
+  () => {
+    const f = fixture();
+    f.source.exec(`
+    ALTER TABLE projection_threads ADD COLUMN updated_at TEXT;
+    CREATE TABLE orchestration_events(sequence INTEGER PRIMARY KEY, event_id TEXT);
+    INSERT INTO orchestration_events VALUES (5, 'baseline');
+    INSERT INTO projection_projects VALUES ('p', 'Project');
+    INSERT INTO projection_threads VALUES ('old', 'p', 'Original', NULL, '2026-01-01');
+    INSERT INTO projection_thread_messages VALUES ('m', 'old', 'First version');`);
+    f.destination.exec(`
+    ALTER TABLE projection_threads ADD COLUMN updated_at TEXT;
+    CREATE TABLE orchestration_events(sequence INTEGER PRIMARY KEY, event_id TEXT, aggregate_kind TEXT, application_event_version INTEGER);
+    INSERT INTO orchestration_events VALUES (5, 'baseline', 'thread', 1);
+    INSERT INTO projection_projects VALUES ('p', 'Project');
+    INSERT INTO projection_threads VALUES ('old', 'p', 'Original', NULL, '2026-01-01');
+    INSERT INTO orchestration_v2_projection_threads(thread_id,title) VALUES ('old','Edited in V2');
+    CREATE TABLE scient_storage_progress(job TEXT PRIMARY KEY,cursor INTEGER,converted INTEGER,saved_bytes INTEGER,skipped INTEGER);
+    CREATE TABLE scient_import_receipts(thread_id TEXT,revision INTEGER,removed INTEGER,digest BLOB,PRIMARY KEY(thread_id,revision));`);
+    return Effect.gen(function* () {
+      yield* f.initialize;
+      assert.equal(yield* refreshLegacyV1Snapshot(f.destinationPath), 1);
+      f.destination.exec(`INSERT INTO orchestration_v2_legacy_imports VALUES ('old','now',3,NULL);
+      UPDATE scient_legacy_reconciliation_changes SET resolved=1`);
+      yield* SqlClient.SqlClient.pipe(
+        Effect.flatMap(retireImportPage),
+        Effect.provide(NodeSqliteClient.layer({ filename: f.destinationPath })),
+      );
+      assert.equal(
+        f.destination.prepare("SELECT removed FROM scient_import_receipts").get()?.removed,
+        1,
+      );
+      assert.equal(yield* refreshLegacyV1Snapshot(f.destinationPath), 0);
+      f.source.exec(`UPDATE projection_thread_messages SET text='Changed';
+      INSERT INTO orchestration_events VALUES (6,'edit')`);
+      assert.equal(yield* refreshLegacyV1Snapshot(f.destinationPath), 1);
+      const changes = f.destination
+        .prepare(`SELECT json_extract(before_json,'$.text') AS original,
+      json_extract(after_json,'$.text') AS changed,resolved FROM scient_legacy_reconciliation_changes`)
+        .all();
+      assert.deepEqual(changes, [{ original: "First version", changed: "Changed", resolved: 0 }]);
+      assert.equal(
+        f.destination.prepare("SELECT title FROM orchestration_v2_projection_threads").get()?.title,
+        "Edited in V2",
+      );
+    }).pipe(
+      Effect.provide(NodeServices.layer),
+      Effect.ensuring(
+        Effect.sync(() => {
+          f.source.close();
+          f.destination.close();
+          NodeFS.rmSync(f.directory, { recursive: true, force: true });
+        }),
+      ),
+    );
+  },
+);

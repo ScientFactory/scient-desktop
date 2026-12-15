@@ -94,6 +94,13 @@ it.effect("keeps pending threads, divergent copies and previous versions through
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* seedImport(sql);
+    yield* sql`UPDATE scient_legacy_reconciliation_state SET source_token='[12,"source"]'`;
+    yield* retireImportPage(sql);
+    assert.deepEqual(yield* sql`SELECT count(*) AS n FROM scient_legacy_reconciliation_changes`, [
+      { n: 320 },
+    ]);
+    yield* sql`UPDATE scient_legacy_reconciliation_state SET source_token='[12,"source",1,null]'`;
+    yield* sql`UPDATE scient_storage_progress SET cursor=0`;
     yield* sql`UPDATE scient_legacy_reconciliation_changes SET resolved=0 WHERE rowid=1`;
     yield* retireImportPage(sql);
     assert.deepEqual(yield* sql`SELECT count(*) AS n FROM scient_legacy_reconciliation_changes`, [

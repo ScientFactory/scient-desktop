@@ -59,11 +59,15 @@ export const retireImportPage = Effect.fn("Storage.retireImportPage")(function* 
       const retired = yield* sql<Retired>`DELETE FROM scient_legacy_reconciliation_changes AS c
     WHERE c.rowid>${cursor} AND c.rowid<=${end} AND c.resolved=1
       AND c.before_json IS NULL AND octet_length(c.after_json) BETWEEN 1 AND 1048576
-      AND c.change_id=c.revision||':'||c.table_name||':'||c.row_key
+      -- node:sqlite binds JavaScript numbers as REAL. Older snapshots may have integer keys.
+      AND c.change_id IN (c.revision||':'||c.table_name||':'||c.row_key,
+        CAST(c.revision AS REAL)||':'||c.table_name||':'||c.row_key)
       AND EXISTS(SELECT 1 FROM scient_legacy_reconciliation_state s WHERE s.id=1
         AND c.revision BETWEEN 1 AND s.revision AND s.last_error IS NULL
         AND CASE WHEN json_valid(s.source_token) THEN json_type(s.source_token,'$[0]')='integer'
-          AND json_type(s.source_token,'$[1]')='text' END)
+          AND json_type(s.source_token,'$[1]')='text' AND length(json_extract(s.source_token,'$[1]'))>0
+          AND json_type(s.source_token,'$[2]')='integer' AND json_type(s.source_token,'$[3]') IN ('text','null')
+          AND json_array_length(s.source_token)=4 END)
       AND EXISTS(SELECT 1 FROM orchestration_v2_legacy_imports i WHERE i.thread_id=c.thread_id
         AND i.transcript_imported_at IS NOT NULL AND i.history_repair_version=3 AND i.last_error IS NULL)
       AND NOT EXISTS(SELECT 1 FROM scient_legacy_reconciliation_changes p
