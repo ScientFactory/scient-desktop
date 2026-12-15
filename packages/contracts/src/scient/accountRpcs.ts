@@ -228,6 +228,8 @@ export const WsAccountsSnapshotRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accounts
     defaultProfileId: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
     /** Updated clients fetch external GitHub identities on demand via accounts.externalIdentities. */
     omitExternalIdentities: Schema.optional(Schema.Boolean),
+    /** On demand only. Verify the open vault against its non-secret check record. */
+    verifyVault: Schema.optional(Schema.Boolean),
   }),
   success: AccountsSnapshot,
   error: AccountsRpcError,

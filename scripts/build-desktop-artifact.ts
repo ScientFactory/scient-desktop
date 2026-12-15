@@ -1268,6 +1268,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/browser-secret",
   "!apps/desktop/prod-resources/browser-secret/**/*",
+  "!apps/desktop/resources/credentials/**/*",
+  "!apps/desktop/prod-resources/credentials/**/*",
   "!apps/desktop/prod-resources/apple-speech",
   "!apps/desktop/prod-resources/apple-speech/**/*",
 
@@ -3468,8 +3470,23 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
-    ...(platform === "mac" && nativePreviewPath
-      ? { extraFiles: [{ from: nativePreviewPath, to: `PlugIns/${MAC_PREVIEW_BUNDLE}` }] }
+    ...(platform === "mac" && (signed || nativePreviewPath)
+      ? {
+          extraFiles: [
+            ...(signed
+              ? [
+                  {
+                    from: "apps/desktop/prod-resources/credentials/XPCServices",
+                    to: "XPCServices",
+                  },
+                  { from: "apps/desktop/prod-resources/credentials/Frameworks", to: "Frameworks" },
+                ]
+              : []),
+            ...(nativePreviewPath
+              ? [{ from: nativePreviewPath, to: `PlugIns/${MAC_PREVIEW_BUNDLE}` }]
+              : []),
+          ],
+        }
       : {}),
     // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
     publish: publishConfig ? [publishConfig] : null,
@@ -5045,6 +5062,21 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     arch: options.arch,
     verbose: options.verbose,
   });
+  if (options.platform === "mac" && options.signed) {
+    yield* runCommand(
+      ChildProcess.make(
+        "node",
+        [
+          path.join(repoRoot, "apps/desktop/scripts/build-credentials.mjs"),
+          path.join(stageResourcesDir, "credentials"),
+          options.arch,
+          DESKTOP_APP_ID,
+        ],
+        { cwd: repoRoot },
+      ),
+      { label: "build Scient Credentials", verbose: options.verbose },
+    );
+  }
   yield* stageAppleSpeech({
     repoRoot,
     stageResourcesDir,
@@ -5443,6 +5475,19 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       );
       if (!(yield* fs.exists(app))) continue;
       bundles++;
+      if (options.signed) {
+        for (const entry of [
+          "Frameworks/ScientCredentials.dylib",
+          "XPCServices/" + DESKTOP_APP_ID + ".credentials.xpc/Contents/MacOS/Scient Credentials",
+        ]) {
+          if (!(yield* fs.exists(path.join(app, "Contents", entry))))
+            return yield* new BuildCommandFailedError({
+              command: "verify packaged Scient Credentials",
+              exitCode: 1,
+              stderrTail: "Missing " + entry,
+            });
+        }
+      }
       yield* Effect.tryPromise({
         try: () => validatePackagedFilePublication(app, options.arch),
         catch: (cause) =>

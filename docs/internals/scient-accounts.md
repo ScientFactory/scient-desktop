@@ -553,10 +553,49 @@ needed, but ordinary 1Password edits can take up to five minutes to appear.
 
 The store lives in the server, on the machine where agents run.
 
-- A 32-byte master key sits in that machine's keychain via `@napi-rs/keyring` (service
-  `Scient Accounts`, account derived from the server state directory, so development and installed
-  profiles never share an item). A host with no usable keychain (headless Linux, WSL) keeps the key
-  in an owner-only file in the secrets directory and reports `protection: "file"`.
+- In **Settings → Accounts & secrets → Password stores**, choose **Manage** beside
+  **macOS Keychain**. A file-backed vault keeps its encryption
+  key in an owner-only file. Anyone with both files can recover the contents.
+  **Check open vault** verifies a check record without reading a password.
+- New Keychain vaults start in the format older releases and the CLI can read.
+  On macOS 13 and later, a team-signed desktop offers an optional switch to
+  **Scient Credentials**. This embedded service checks the caller's user and
+  parent app. Both peers verify signing team and identifier. The service holds
+  the 32-byte key, while the server handles individual decrypted records and
+  enforces account permissions. **Check Keychain** also reads the item again
+  without prompting and authenticates the check record. Success applies now.
+  It cannot predict whether macOS will ask again after restart.
+- Existing file vaults (marker 0) and legacy Keychain vaults (1) retain their
+  original readers. **Move protection to keychain** on the Scient row keeps the
+  same key and format compatible with older versions. To rotate the key instead,
+  choose **macOS Keychain → Manage → Use Scient Credentials** on the local Mac,
+  then confirm the restart and the Mac owner prompt. Do this
+  only if all your readers support the new format. Older builds, standalone
+  servers and the CLI (including `scient restore-model-keys`) cannot open a
+  service-backed vault. Restore keys for a downgrade before switching.
+- At startup, under the server ownership lock, the server creates a fresh
+  Keychain item and checks each re-encrypted record against the original.
+  The item account binds the server state directory to a random generation.
+  The installed service uses `Scient Accounts` and the development service
+  uses `Scient Accounts (Development)`. A single rename publishes marker 2
+  with its generation. Before that point, recovery discards staged data.
+  Afterwards it finishes the verified replacements and removes the old file
+  key before serving requests. A legacy Keychain item or an unused new item
+  may remain. Older backups keep their original protection. If the move
+  journal cannot be recovered, Accounts stays closed. Other workspace
+  features can still start. Preserve the entire secrets directory for recovery.
+- A connection loss permits one silent reopen. **Allow** approves a read.
+  **Always Allow** grants ongoing access to the named requester for that item.
+  To revoke it, quit Scient and remove the requester from the item's Access
+  Control in Keychain Access. Keep the item. To stop agent use immediately,
+  change permissions in Accounts & secrets. Scient never asks an agent to
+  type or save your Mac login password.
+- **Chrome Safe Storage** belongs to Chrome. Browser imports and refreshes
+  still use the existing desktop reader. macOS can ask for the browser's
+  own Keychain item separately. Use **Allow** only
+  for an import you initiated. The Accounts key grants no browser access.
+- See the [development identity guide](../operations/local-dev-app.md#one-identity-for-every-dev-app)
+  for protected transfers. Windows and Linux retain their platform adapters.
 - Every stored blob is AES-256-GCM with a fresh 12-byte nonce, and its record name is bound as
   additional authenticated data, so a blob cannot be swapped into another record. One master key
   with per-blob nonces is enough for this threat model; there is no key-per-record wrapping.

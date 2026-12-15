@@ -8,7 +8,7 @@ import {
   SecretVersionConflict,
   type ConnectorSecretOwner,
 } from "../extensions/connectors/ConnectorCredentialStore.ts";
-import { AccountVault } from "./AccountVault.ts";
+import { AccountVault, invalidVaultRecord } from "./AccountVault.ts";
 import { ACCOUNTS_AWAIT_PERSON, awaitsPerson } from "./awaitPerson.ts";
 
 const Envelope = Schema.Struct({
@@ -62,12 +62,15 @@ export const layer = Layer.effect(
       const stored = yield* store.get(ref).pipe(Effect.mapError(unavailable));
       if (Option.isNone(stored)) return Option.none<Envelope>();
       const legacy = stored.value[0] === 123;
-      // Opening verifies the vault key and caches it. Only then can a decrypt failure
-      // be attributed to this record rather than a locked or unavailable store.
-      if (!legacy) yield* vault.protection.pipe(Effect.mapError(unavailable));
       const bytes = legacy
         ? Redacted.make(stored.value)
-        : yield* vault.decrypt(ref, stored.value).pipe(Effect.mapError(invalidCredential));
+        : yield* vault
+            .decrypt(ref, stored.value)
+            .pipe(
+              Effect.mapError((error) =>
+                error === invalidVaultRecord ? invalidCredential() : unavailable(error),
+              ),
+            );
       const envelope = yield* decodeEnvelope(new TextDecoder().decode(Redacted.value(bytes))).pipe(
         Effect.mapError(invalidCredential),
       );

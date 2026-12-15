@@ -462,6 +462,13 @@ it.effect(
         omitExternalIdentities: true,
       });
       expect(lightweight.managedElsewhere).toEqual([]);
+      expect(lightweight.stores.scient.verified).toBeUndefined();
+      const checked = yield* handlers[WS_METHODS.accountsSnapshot]({
+        omitExternalIdentities: true,
+        verifyVault: true,
+      });
+      expect(checked.stores.scient.verified).toBe(true);
+      expect((yield* service.snapshot).stores.scient.verified).toBeUndefined();
       expect(githubProbes).toBe(0);
 
       // Legacy clients omit the flag and keep seeing GitHub identities in snapshot.managedElsewhere.

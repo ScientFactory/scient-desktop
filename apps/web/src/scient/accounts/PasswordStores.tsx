@@ -24,6 +24,7 @@ import { useAccountCommand } from "./useAccounts";
 import { readImageQr } from "./imageQr";
 import { ControlsMenu } from "./AccountControls";
 import { MenuItem } from "~/components/ui/menu";
+import { MacKeychain } from "./MacKeychain";
 import { StoreTitle } from "./StoreTitle";
 import { AccountField } from "./AccountDialog";
 
@@ -123,12 +124,20 @@ function ScientPasswordStore({
         <StoreTitle
           name="Scient"
           status={
-            file ? gt`Encryption key in a local file` : gt`Encryption key in the system keychain`
+            file
+              ? snapshot.stores.scient.developmentIdentity
+                ? gt`Development copy · private file`
+                : gt`Encryption key in a local file`
+              : gt`Encryption key in the system keychain`
           }
         />
       }
       control={
-        file && canWrite && local && (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_6 ? (
+        file &&
+        !snapshot.stores.scient.developmentIdentity &&
+        canWrite &&
+        local &&
+        (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_6 ? (
           <Button
             size="xs"
             variant="outline"
@@ -165,25 +174,32 @@ export function PasswordStores({
   return (
     <SettingsSection title={gt`Password stores`} id="accounts-password-stores">
       <ScientPasswordStore environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
-      <SettingsRow
-        title={
-          <StoreTitle
-            name={
-              {
-                macos: "macOS Keychain",
-                windows: "Windows Credential Manager",
-                linux: "Secret Service",
-              }[snapshot.stores.keychain.platform]
-            }
-            status={
-              snapshot.stores.keychain.platform === "macos" || snapshot.stores.keychain.available
-                ? undefined
-                : gt`Unavailable`
-            }
-            domain={snapshot.stores.keychain.platform === "macos" ? "apple.com" : undefined}
-          />
-        }
-      />
+      {snapshot.stores.keychain.platform === "macos" ? (
+        <MacKeychain
+          key={JSON.stringify([
+            environmentId,
+            snapshot.stores.scient.protection,
+            snapshot.stores.scient.credentialsHelper,
+            snapshot.stores.scient.usesHelper,
+          ])}
+          environmentId={environmentId}
+          canWrite={canWrite}
+          store={snapshot.stores.scient}
+        />
+      ) : (
+        <SettingsRow
+          title={
+            <StoreTitle
+              name={
+                snapshot.stores.keychain.platform === "windows"
+                  ? "Windows Credential Manager"
+                  : "Secret Service"
+              }
+              status={snapshot.stores.keychain.available ? undefined : gt`Unavailable`}
+            />
+          }
+        />
+      )}
       <SettingsRow
         title={
           <StoreTitle

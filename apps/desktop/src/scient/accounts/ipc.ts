@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Local restart request binds the vault marker to a native confirmation.
 import {
   AccountPageOffer,
   AccountSetupPage,
@@ -11,6 +12,8 @@ import {
   type DesktopCapturedSignIn,
 } from "@t3tools/contracts";
 import * as Electron from "electron";
+import * as NodeFS from "node:fs";
+import * as NodeCrypto from "node:crypto";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -916,6 +919,33 @@ const decodeSite = Schema.decodeUnknownOption(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(253)),
 );
 
+export const requestVaultMove = Effect.fn("DesktopAccounts.requestVaultMove")(function* (
+  file: string,
+  request: string,
+  confirm: (legacy: boolean) => Effect.Effect<boolean>,
+) {
+  const marker = yield* Effect.try({
+    try: () => NodeFS.readFileSync(file),
+    catch: unavailable,
+  }).pipe(Effect.option);
+  if (Option.isNone(marker) || marker.value.length !== 30) return false;
+  const version = marker.value[0];
+  if (version !== 0 && version !== 1) return false;
+  if (!(yield* confirm(version === 1))) return false;
+  // The restart window begins at confirmation, even if the dialog sat open for minutes.
+  const now = yield* Clock.currentTimeMillis;
+  const hash = NodeCrypto.createHash("sha256").update(marker.value).digest("hex");
+  return yield* Effect.try({
+    try: () =>
+      NodeFS.writeFileSync(request, String(now + 120000) + " " + hash, {
+        mode: 0o600,
+        flag: "wx",
+        flush: true,
+      }),
+    catch: unavailable,
+  }).pipe(Effect.isSuccess);
+});
+
 export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(function* () {
   const ipc = yield* DesktopIpc;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -950,6 +980,42 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
   yield* ipc.handle({ channel: Channels.BROWSER_CONNECTION, handler: browserConnection });
   yield* ipc.handle({ channel: Channels.OPEN_FULL_DISK_ACCESS, handler: openFullDiskAccess });
   yield* ipc.handle({ channel: Channels.RELAUNCH, handler: relaunch });
+  yield* ipc.handle({
+    channel: Channels.MOVE_VAULT,
+    handler: Effect.fn("DesktopAccounts.moveVault")(function* (
+      _raw: unknown,
+      event?: AccountsInvokeEvent,
+    ) {
+      if (!(yield* appWindowSender(event)) || (yield* HostProcess.Platform) !== "darwin")
+        return false;
+      const owner = Electron.BrowserWindow.getFocusedWindow();
+      if (!owner || owner.webContents.id !== event?.sender.id) return false;
+      const file = environment.path.join(environment.stateDir, "secrets", "accounts-vault.bin");
+      const request = environment.path.join(environment.stateDir, ".move-accounts-request");
+      const accepted = yield* requestVaultMove(file, request, (legacy) =>
+        Effect.tryPromise({
+          try: async () => {
+            const answer = await Electron.dialog.showMessageBox(owner, {
+              type: "question",
+              message: legacy
+                ? "Restart Scient and switch this vault to Scient Credentials?"
+                : "Restart Scient and move this file vault to Scient Credentials?",
+              detail:
+                "Your Mac will ask you to confirm. Scient will encrypt this vault with a new Keychain key and verify the copy before replacing the original. Older versions of Scient and the CLI can’t open the upgraded vault. Existing backups keep their original protection.",
+              buttons: ["Cancel", legacy ? "Restart and switch" : "Restart and move"],
+              defaultId: 0,
+              cancelId: 0,
+            });
+            return answer.response === 1 && !owner.isDestroyed();
+          },
+          catch: () => false,
+        }).pipe(Effect.orElseSucceed(() => false)),
+      );
+      if (!accepted) return false;
+      yield* (yield* DesktopLifecycle.DesktopLifecycle).relaunch("accounts-keychain");
+      return true;
+    }),
+  });
   yield* ipc.handle({ channel: Channels.SIGNED_IN_SITES, handler: signedInSites });
   yield* ipc.handle({ channel: Channels.COOKIE_METADATA, handler: cookieMetadata });
   yield* ipc.handle({ channel: Channels.GOOGLE_SESSIONS, handler: googleSessions });

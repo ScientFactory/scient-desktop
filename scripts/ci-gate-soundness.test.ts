@@ -373,6 +373,7 @@ describe("CI gate static soundness", () => {
     expect(parsed.jobs.real_office.if).toContain("needs.detect.outputs.changed != 'false'");
     expect(parsed.jobs.detect.outputs.changed).toContain("github.event_name != 'pull_request'");
 
+    expect(parsed.on.pull_request.paths).toContain("scripts/dev-identity-transfer.mjs");
     const provisioningImports = collectTransitiveLocalImports(["scripts/document-lab-office.mjs"]);
     const localActions = extractWorkflowLocalActions(docLabPath);
 

@@ -6,6 +6,7 @@ export const OPEN_CHROME_SETTINGS = "scient:accounts:open-chrome-settings";
 export const SOURCE_PROFILES = "scient:accounts:source-profiles";
 export const BROWSER_CONNECTION = "scient:accounts:browser-connection";
 export const OPEN_FULL_DISK_ACCESS = "scient:accounts:open-full-disk-access";
+export const MOVE_VAULT = "scient:accounts:move-vault";
 export const RELAUNCH = "scient:accounts:relaunch";
 export const SIGNED_IN_SITES = "scient:accounts:signed-in-sites";
 export const SIGN_OUT_SITE = "scient:accounts:sign-out-site";

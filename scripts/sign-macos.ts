@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- native codesign verification runs only on signed macOS builds.
+import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import { publicationDigest } from "@t3tools/shared/scientPublicationArtifact";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -206,6 +207,16 @@ export default async function sign(options: SignOptions): Promise<void> {
   const priorIgnore = configured.ignore;
   await signApplication({
     ...configured,
+    optionsForFile: (file, context) =>
+      file.includes(".credentials.xpc/") || file.endsWith(".credentials.xpc")
+        ? {
+            hardenedRuntime: true,
+            entitlements: NodePath.resolve(
+              import.meta.dirname,
+              "../native/credentials/entitlements.plist",
+            ),
+          }
+        : (configured.optionsForFile?.(file, context) ?? {}),
     // Seal the final receipt without signing the helper a second time.
     ...(NodeFS.existsSync(helper)
       ? {
@@ -220,6 +231,29 @@ export default async function sign(options: SignOptions): Promise<void> {
       : {}),
     batchCodesignCalls: true,
   });
+  const appId = SCIENT_DESKTOP_IDENTITY.appId;
+  const identifier = appId + ".credentials";
+  const service = NodePath.join(options.app, "Contents/XPCServices", identifier + ".xpc");
+  const bridge = NodePath.join(options.app, "Contents/Frameworks/ScientCredentials.dylib");
+  if (bundleIdentifier(options.app) !== appId || bundleIdentifier(service) !== identifier)
+    throw new Error("Unexpected Scient Credentials identity.");
+  const team = signingTeam(options.app);
+  // Match Protocol.swift against the signed code. Info.plist alone cannot prove XPC will accept it.
+  for (const [file, id] of [
+    [options.app, appId],
+    [service, identifier],
+  ] as const) {
+    NodeChildProcess.execFileSync("codesign", [
+      "--verify",
+      "--strict",
+      "--test-requirement",
+      `=anchor apple generic and identifier ${JSON.stringify(id)} and certificate leaf[subject.OU] = ${JSON.stringify(team)}`,
+      file,
+    ]);
+  }
+  NodeChildProcess.execFileSync("codesign", ["--verify", "--strict", bridge]);
+  if (signingTeam(service) !== team || signingTeam(bridge) !== team)
+    throw new Error("Scient Credentials signature does not match the app.");
   verifySignedConversationPreview(options.app);
   verifySignedFilePublication(options.app);
 }

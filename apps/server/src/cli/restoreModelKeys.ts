@@ -22,8 +22,9 @@ const unavailable = () =>
   });
 
 const restore = Effect.gen(function* () {
-  const { settingsPath, serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
+  const { settingsPath, serverRuntimeStatePath, secretsDir } = yield* ServerConfig.ServerConfig;
   yield* holdServerOwnershipForMaintenance(serverRuntimeStatePath);
+  if (AccountVault.movePending(secretsDir)) return yield* unavailable();
   const storage = yield* AccountStorage.AccountPersistence;
   const legacy = yield* LegacySlots.AccountsSecretStore;
   const fs = yield* FileSystem.FileSystem;

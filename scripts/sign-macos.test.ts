@@ -204,7 +204,12 @@ it("records the signed helper bytes before sealing the app and excludes it from 
   NodeFS.mkdirSync(NodePath.dirname(helper), { recursive: true });
   NodeFS.writeFileSync(helper, "unsigned");
   NodeFS.writeFileSync(receipt, JSON.stringify({ protocol: 1, sha256: "before" }));
-  subprocess.execFileSync.mockImplementation(() => {
+  subprocess.execFileSync.mockImplementation((command: string, args: string[]) => {
+    if (command === "plutil")
+      return args.at(-1)?.includes(".credentials.xpc")
+        ? "com.scientfactory.scient.credentials"
+        : "com.scientfactory.scient";
+    if (args.includes("--verify")) return "";
     NodeFS.writeFileSync(helper, "signed helper bytes");
     return "";
   });
@@ -222,6 +227,19 @@ it("records the signed helper bytes before sealing the app and excludes it from 
   });
   try {
     await sign({ app, identity: "TESTTEAM" });
+    const id = "com.scientfactory.scient";
+    for (const [file, peer] of [
+      [app, id],
+      [NodePath.join(app, "Contents/XPCServices", id + ".credentials.xpc"), id + ".credentials"],
+    ]) {
+      expect(subprocess.execFileSync).toHaveBeenCalledWith("codesign", [
+        "--verify",
+        "--strict",
+        "--test-requirement",
+        `=anchor apple generic and identifier "${peer}" and certificate leaf[subject.OU] = "TESTTEAM"`,
+        file,
+      ]);
+    }
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
   }

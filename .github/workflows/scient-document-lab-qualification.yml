@@ -48,6 +48,7 @@ on:
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - "scripts/dev-app/host.mjs"
+      - "scripts/dev-identity-transfer.mjs"
       - "scripts/dev-identity.mjs"
       - "scripts/document-lab-office.mjs"
       - "scripts/lib/**"
