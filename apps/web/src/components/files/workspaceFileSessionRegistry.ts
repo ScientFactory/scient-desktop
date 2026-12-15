@@ -81,8 +81,8 @@ export interface WorkspaceFileSessionLease {
   readonly setSuspended: (suspended: boolean) => void;
   readonly syncConfirmedFileRevision: (revision: string, source: string) => void;
   /** `id` names one choice: a choice is applied at most once, whichever view sends it. */
-  readonly discardPending: (revision: string, id?: number) => void;
-  readonly retryPending: (revision: string, id?: number) => void;
+  readonly discardPending: (revision: string, id: number) => void;
+  readonly retryPending: (revision: string, id: number) => void;
   /** A read found the file gone. */
   readonly checkMissing: () => void;
   readonly observePublicationAttention: (
@@ -147,7 +147,6 @@ interface SessionEntry<A, E> {
     | null;
   /** A restored refusal waits for a choice; later views are told as well. */
   restoredRefusal: boolean;
-  resolutionFingerprint: string | null;
   usedResolutionIds: Set<number>;
   generation: number;
 }
@@ -285,7 +284,6 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
       flush: () => (record.active ? currentEntry.coordinator.flush() : Promise.resolve(false)),
       change: (contents) =>
         ifActive(() => {
-          currentEntry.resolutionFingerprint = null;
           currentEntry.coordinator.change(contents, record.debounceMs);
         }),
       setSuspended: (suspended) =>
@@ -415,7 +413,6 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
       pending: false,
       lastFailure: null,
       restoredRefusal: false,
-      resolutionFingerprint: null,
       usedResolutionIds: new Set(),
       generation: 0,
     };
@@ -468,13 +465,11 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
       onAttentionChange: (attention) => {
         if (attention === null) {
           entry.lastFailure = null;
-          entry.resolutionFingerprint = null;
         }
         broadcast(entry, (callbacks) => callbacks.onAttentionChange?.(attention));
       },
       onRecoveryFailure: (error) => {
         entry.lastFailure = { error };
-        entry.resolutionFingerprint = null;
         broadcast(entry, (callbacks) => callbacks.onRecoveryFailure?.(error));
       },
       onReviewRequiredChange: (required) =>
@@ -513,7 +508,6 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
       },
       onFailure: (contents, result) => {
         entry.persistTransport = null;
-        entry.resolutionFingerprint = null;
         entry.lastFailure = { contents, result };
         entry.restoredRefusal = false;
         broadcast(entry, (callbacks) => callbacks.onFailure?.(contents, result));
@@ -531,17 +525,13 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
     entry: SessionEntry<A, E>,
     action: FileSaveResolutionAction,
     revision: string,
-    id: number | undefined,
+    id: number,
   ): void {
-    const fingerprint = `${action}\0${revision}`;
-    // A choice is used once, even when it was refused: a view made later must not send it again.
-    if (id !== undefined) {
-      if (entry.usedResolutionIds.has(id)) return;
-      entry.usedResolutionIds.add(id);
-    }
+    // Views can replay a single click. A new click at the same revision is a new
+    // choice, even if a failed re-read prevented the previous one from applying.
+    if (entry.usedResolutionIds.has(id)) return;
+    entry.usedResolutionIds.add(id);
     if (entry.coordinator.choiceBlocked) return;
-    if (entry.resolutionFingerprint === fingerprint) return;
-    entry.resolutionFingerprint = fingerprint;
     if (action === "discard") entry.coordinator.discardPending(revision);
     else entry.coordinator.retryPending(revision);
   }

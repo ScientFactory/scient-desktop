@@ -377,6 +377,14 @@ describe("workspace refresh ownership", () => {
 
     expect(mocks.clearFile).not.toHaveBeenCalled();
     expect(result.reloadNotice).toMatchObject({ kind: "manual-reload", contents: "Disk" });
+
+    mocks.file.authoritativeData = null;
+    await act(() => result.cancelReloadNotice());
+    result = await render(_fixture, { sourcePending: true });
+    await act(() => result.requestManualReload());
+    result = await render(_fixture, { sourcePending: true });
+    expect(result.reloadNotice).toMatchObject({ kind: "manual-reload", contents: null });
+    expect(result.reloadNotice?.readFailed).toBeUndefined();
   });
 });
 

@@ -209,7 +209,7 @@ describe("WorkspaceFileSessionRegistry durable leases", () => {
     expect(shown).toBe("B");
     await expect(successor.flush()).resolves.toBe(false);
     expect(disk.source).toBe("D");
-    successor.retryPending("rD");
+    successor.retryPending("rD", 1);
     await expect(successor.flush()).resolves.toBe(true);
     expect(disk).toEqual({ source: "B", revision: "rB" });
   });
@@ -225,6 +225,9 @@ describe("WorkspaceFileSessionRegistry durable leases", () => {
     const lease = registry().acquire(options({ persist }));
     await lease.ready();
     lease.change("B");
+    await expect(lease.flush()).resolves.toBe(false);
+    // The revision is not yet observed. Dropping that choice must not swallow a fresh click.
+    lease.retryPending("rD", 0);
     await expect(lease.flush()).resolves.toBe(false);
     lease.syncConfirmedFileRevision("rD", "D");
     lease.retryPending("rD", 1);

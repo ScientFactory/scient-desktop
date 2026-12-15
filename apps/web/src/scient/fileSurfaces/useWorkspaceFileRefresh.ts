@@ -479,7 +479,7 @@ export function useWorkspaceFileRefresh(input: {
   // A notice whose read failed offers no working choice; departures must not send the user to it.
   const noticeWithoutChoice =
     file.failureReason !== "not_found" &&
-    reloadNotice !== null &&
+    reloadNotice?.kind === "external-change" &&
     reloadNotice.relativePath === input.relativePath &&
     reloadNotice.contents === null &&
     file.error !== null;
@@ -510,7 +510,7 @@ export function useWorkspaceFileRefresh(input: {
     reloadNotice:
       file.failureReason === "not_found"
         ? null
-        : reloadNotice?.contents === null && file.error !== null
+        : noticeWithoutChoice
           ? { ...reloadNotice, readFailed: true as const }
           : reloadNotice,
     requestRetrySave,
