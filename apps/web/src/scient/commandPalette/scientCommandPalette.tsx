@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   canonicalizeUneditedBrowseQuery,
   getFilesystemBrowsePath,
@@ -36,7 +35,6 @@ import { getAvailableNewFolderName, getAvailableNewProjectPath } from "~/lib/pro
 import { isMacPlatform, isWindowsPlatform } from "~/lib/utils";
 import { recordScientAnalytics, useScientAnalyticsView } from "~/scient/analytics/client";
 import { readPreparedConnection } from "~/state/session";
-import { allEnvironmentProjectSnapshotsReadyAtom } from "~/state/shell";
 
 /** Records which command palette feature is in view while it is open. */
 export function useScientCommandPaletteView(
@@ -94,10 +92,11 @@ export function useScientCommandPaletteProjectInitialization(open: boolean) {
  * it, as opening a project does, so with no projects the picker is how New
  * thread gets started.
  */
-export function useScientNewThreadAddProjectItem(openAddProjectFlow: () => void) {
+export function useScientNewThreadAddProjectItem(
+  openAddProjectFlow: () => void,
+): CommandPaletteActionItem {
   const gt = useGT();
-  const projectSnapshotsReady = useAtomValue(allEnvironmentProjectSnapshotsReadyAtom);
-  const newThreadAddProjectItem: CommandPaletteActionItem = {
+  return {
     kind: "action",
     value: "action:new-thread-in:add-project",
     searchTerms: ["add project", "new project", "folder", "clone", "repository"],
@@ -108,7 +107,6 @@ export function useScientNewThreadAddProjectItem(openAddProjectFlow: () => void)
       openAddProjectFlow();
     },
   };
-  return { projectSnapshotsReady, newThreadAddProjectItem };
 }
 
 type ScientProjectInitialization = ReturnType<typeof useScientCommandPaletteProjectInitialization>;

@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import type { ScientOnboardingPresentationStatus, ScientOnboardingStep } from "./policy";
+import type { ScientOnboardingPresentationStatus } from "./policy";
 
 export const SCIENT_ONBOARDING_STORAGE_KEY = "scient:getting-started:v1";
 export const SCIENT_PERSONALIZATION_STORAGE_KEY = "scient:personalization:v1";
@@ -91,7 +91,7 @@ export const ScientPersonalizationProfileSchema = Schema.Struct({
   // Older profiles saved a single field and role.
   field: Schema.optionalKey(Schema.Literals(SCIENT_FIELD_VALUES)),
   role: Schema.optionalKey(Schema.Literals(SCIENT_ROLE_VALUES)),
-  /** When the question was answered or skipped, so it is asked once. */
+  // Older versions use this timestamp to suppress the one-time question.
   askedAt: Schema.optionalKey(Schema.String),
 });
 export type ScientPersonalizationProfile = typeof ScientPersonalizationProfileSchema.Type;
@@ -123,7 +123,7 @@ export function hasSavedScientPreferences(profile: ScientPersonalizationProfile)
 function updateState(
   state: ScientOnboardingState,
   status: ScientOnboardingPresentationStatus,
-  lastStep: ScientOnboardingStep | null,
+  lastStep: "agent" | null,
   now: string,
 ): ScientOnboardingState {
   return {
@@ -137,18 +137,9 @@ function updateState(
 
 export function startScientOnboarding(
   state: ScientOnboardingState,
-  step: ScientOnboardingStep,
   now: string,
 ): ScientOnboardingState {
-  return updateState(state, "in-progress", step, now);
-}
-
-export function moveScientOnboarding(
-  state: ScientOnboardingState,
-  step: ScientOnboardingStep,
-  now: string,
-): ScientOnboardingState {
-  return updateState(state, "in-progress", step, now);
+  return updateState(state, "in-progress", "agent", now);
 }
 
 export function dismissScientOnboarding(
