@@ -85,7 +85,7 @@ interface AssistedProviderSetupHostBaseProps {
 
 type AssistedProviderSetupHostProps = AssistedProviderSetupHostBaseProps &
   (
-    | { readonly surface: "composer"; readonly confirmCodexAccountSwitch?: () => Promise<boolean> }
+    | { readonly surface: "composer" }
     | {
         readonly surface: "management";
         readonly accountActionDisabled: boolean;
@@ -297,10 +297,7 @@ function SupportedAssistedProviderSetupHost(props: AssistedProviderSetupHostProp
           controller={controller}
           displayName={displayName}
           provider={props.provider}
-          {...(!isManagement && props.provider.driver === "codex" && props.confirmCodexAccountSwitch
-            ? { confirmAccountSwitch: props.confirmCodexAccountSwitch }
-            : {})}
-          reportsSignInFailure={isManagement || props.confirmCodexAccountSwitch !== undefined}
+          reportsSignInFailure={isManagement}
         />
       ) : null;
     }

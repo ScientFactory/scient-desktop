@@ -83,38 +83,6 @@ const claude = (connected: boolean) =>
   });
 
 describe("account services", () => {
-  it("only sends Capture to a ChatGPT Codex, including through a shared Scient Agent home", () => {
-    const pluginHomes = { codex: "/shared" };
-    const api = provider("codex", {
-      pluginHomes,
-      auth: { status: "authenticated", type: "apiKey" },
-    });
-    const signedOut = provider("codex", { auth: { status: "unauthenticated" } });
-    const agent = provider("scient", {
-      pluginHomes,
-      usesCodexPlugins: true,
-      usesCodexRemotePlugins: true,
-    });
-    const capture = service("capture");
-    for (const unavailable of [
-      api,
-      signedOut,
-      { ...codex, probePending: true },
-      { ...codex, installed: false },
-    ]) {
-      expect(
-        nextAccountServiceStep(accountServiceRoutes(capture, [unavailable, agent])),
-      ).toBeUndefined();
-    }
-    const active = { ...codex, instanceId: ProviderInstanceId.make("work"), pluginHomes };
-    const routes = accountServiceRoutes(capture, [api, active, agent]);
-    expect(routes.map((route) => route.instanceId)).toEqual([active.instanceId, agent.instanceId]);
-    expect(nextAccountServiceStep(routes)?.instanceId).toBe(active.instanceId);
-    expect(
-      nextAccountServiceStep(accountServiceRoutes(capture, [agent, api, active]))?.instanceId,
-    ).toBe(active.instanceId);
-  });
-
   it("connects ChatGPT first, then claude.ai, and counts Codex on the same ChatGPT account", () => {
     const before = accountServiceRoutes(gmail, [scient(false), codex, claude(false)]);
     expect(before.map((route) => [route.label, route.state])).toEqual([

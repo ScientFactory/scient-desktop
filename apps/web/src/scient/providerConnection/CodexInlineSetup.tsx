@@ -87,8 +87,6 @@ function runtimeStage(
 
 export function CodexInlineSetup(props: {
   readonly accountAction?: ReactNode;
-  /** A feature that requires ChatGPT can offer an explicit switch from an API key. */
-  readonly confirmAccountSwitch?: () => Promise<boolean>;
   readonly controller: ProviderLifecycleController;
   readonly provider: ServerProvider;
   readonly displayName: string;
@@ -126,10 +124,6 @@ export function CodexInlineSetup(props: {
   // Only this window opens the Codex page; others offer it.
   const page = browserSignInWaitingView(browser, activeConnectionOperation, messages);
   const isAuthenticated = props.provider.auth.status === "authenticated";
-  const switchAccount =
-    isAuthenticated && props.provider.auth.type !== "chatgpt"
-      ? props.confirmAccountSwitch
-      : undefined;
   const supportsBrowserSignIn =
     props.provider.connection?.methods.includes("codex_browser") ?? false;
   const supportsDeviceSignIn =
@@ -207,11 +201,7 @@ export function CodexInlineSetup(props: {
       method === "codex_device_code" ? "device-sign-in" : "sign-in",
       gt`Scient could not start Codex sign in.`,
       // The controller opens the sign-in page for the client that started it.
-      async () => {
-        if (!switchAccount) return props.controller.startConnection(method);
-        if (await switchAccount())
-          return props.controller.startConnection(method, "reauthenticate");
-      },
+      () => props.controller.startConnection(method),
     );
   };
 
@@ -433,7 +423,7 @@ export function CodexInlineSetup(props: {
     );
   }
 
-  if (isAuthenticated && !switchAccount) {
+  if (isAuthenticated) {
     if (updateOffer) {
       const issue = providerUpdateIssue(props.provider, updateOffer, localError, messages);
       return (
@@ -539,9 +529,7 @@ export function CodexInlineSetup(props: {
             provider={props.provider}
             reportsSignInFailure={props.reportsSignInFailure}
           >
-            {switchAccount
-              ? gt`Signing in changes the account for this Codex instance. To keep your current sign-in, set up a separate Codex home in Providers.`
-              : gt`Sign in with your existing ChatGPT subscription. Scient never sees your password.`}
+            {gt`Sign in with your existing ChatGPT subscription. Scient never sees your password.`}
           </ProviderSignInStatusBody>
         }
         icon={

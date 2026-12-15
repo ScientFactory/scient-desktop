@@ -12,12 +12,7 @@ import { PrimaryAction } from "./ExtensionDetailPages";
 import { ActionFeedback } from "./ExtensionItems";
 import { MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
 import { actOnProviderPlugin } from "./extensionsState";
-import {
-  CAPTURE_PLUGIN_ID,
-  captureReady,
-  providerAvailable,
-  storeInstallTarget,
-} from "./extensionsView";
+import { providerAvailable, storeInstallTarget } from "./extensionsView";
 
 /**
  * The agents reading one store; Claude's marketplaces serve Claude and Scient Agent alike, while
@@ -94,11 +89,7 @@ export function useStoreInstall(
   refresh: () => void,
 ) {
   const { environmentId, providers } = useExtensionsEnvironment();
-  const capture = entry.kind === "codex" && entry.id === CAPTURE_PLUGIN_ID;
-  const target = storeInstallTarget(provider, entry.kind, providers, entry.id) ?? provider;
-  const ready =
-    !capture ||
-    providers.some((item) => item.instanceId === target.instanceId && captureReady(item));
+  const target = storeInstallTarget(provider, entry.kind, providers) ?? provider;
   const plugin = target.plugins?.find(
     (plugin) => plugin.id === entry.id || plugin.name === entry.id,
   );
@@ -110,11 +101,10 @@ export function useStoreInstall(
   return {
     target,
     plugin,
-    allowed: allowed && ready,
+    allowed,
     lock,
     install: () =>
       void (async () => {
-        if (!ready) return;
         if (isThirdPartyPlugin(entry) && !(await ensureLocalApi().dialogs.confirm(notice))) return;
         // Codex allows 35s each for checking, installing and verifying, then 30s for
         // inventory. Also bound the wait for a reply on an otherwise live connection.
@@ -128,7 +118,7 @@ export function useStoreInstall(
                 action: {
                   type: "install",
                   entryId: entry.id,
-                  ...(entry.kind === "shared" && target.instanceId !== provider.instanceId
+                  ...(target.instanceId !== provider.instanceId
                     ? { sourceInstanceId: provider.instanceId }
                     : {}),
                 },
@@ -182,15 +172,13 @@ export function StoreInstall({
             ? gt({ context: "verb, adds an extension" })`Add`
             : installed
               ? gt`Added`
-              : entry.id === CAPTURE_PLUGIN_ID
-                ? gt`Add Capture`
-                : target.driver === "codex"
-                  ? gt`Add to Codex`
-                  : target.driver === "antigravity"
-                    ? gt`Add to Antigravity`
-                    : target.driver === "claudeAgent"
-                      ? gt`Add to Claude Code`
-                      : gt`Add to Scient Agent`}
+              : target.driver === "codex"
+                ? gt`Add to Codex`
+                : target.driver === "antigravity"
+                  ? gt`Add to Antigravity`
+                  : target.driver === "claudeAgent"
+                    ? gt`Add to Claude Code`
+                    : gt`Add to Scient Agent`}
       </PrimaryAction>
       {installed ? (
         <MutedLine>

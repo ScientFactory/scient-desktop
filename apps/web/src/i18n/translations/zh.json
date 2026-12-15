@@ -18367,18 +18367,6 @@
   "57bd7375976b57bd": ["将 ", ["name"], " 添加到"],
   "cc1b3892082f8b56": "选择智能体",
   "4a7408e1af35ccbf": ["将 ", { "i": 1, "v": "v" }, " 添加到"],
-  "cf9114802113acc7": [
-    "请在“智能体提供方”中检查 ",
-    ["provider"],
-    " 的设置，以连接你的 ChatGPT 账号。"
-  ],
-  "c0f48e6f9c8c377a": [
-    "将 ",
-    ["provider"],
-    " 切换到 ChatGPT？使用同一 Codex 主目录的其他应用也可能切换登录账号。"
-  ],
-  "fd7ffb1d00177ad7": "要使用 Capture，请通过 ChatGPT 登录 Codex。无需安装 ChatGPT 桌面应用。",
-  "f6ce0f90b214fab8": "打开智能体提供方",
   "dfd494b9aac69602": ["Key for ", ["name"]],
   "007e16ea81119df2": "Choose a key",
   "0d2c1f03c81c5c84": "无法开始登录",
@@ -18699,7 +18687,6 @@
   "cb81967c0bc36f12": "需要登录",
   "e8af3b9401092388": "已在 Codex 中关闭",
   "e30216308218f01e": "需要更新",
-  "c7c8de4558ab8c9e": "添加 Capture",
   "8204d96024e333e5": "添加到 Codex",
   "683d8fa832ca887c": "添加到 Claude Code",
   "777c47dd1ed98e96": "添加到 Scient Agent",
@@ -21946,7 +21933,6 @@
   "813e75555f1a9c7c": "Codex 无法检查你的账户",
   "70e4cc6b02cb68cc": "重新检查 Codex",
   "c8fae39fcbd36a6d": "Scient 无法切换到托管的 Codex。",
-  "4137b2f48d3444d1": "登录后，此 Codex 实例将切换账号。若要保留当前登录状态，请在“智能体提供方”中设置单独的 Codex 主目录。",
   "6d6ec9f343bc7c2a": "使用你现有的 ChatGPT 订阅登录。Scient 永远不会看到你的密码。",
   "8b8d226a2a46d601": "Codex 登录未完成",
   "3c72a303ec8d8c7a": "使用设备代码",

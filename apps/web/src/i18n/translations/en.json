@@ -26920,14 +26920,6 @@
     },
     " for"
   ],
-  "cf9114802113acc7": ["Check ", ["provider"], " in Providers to connect your ChatGPT account."],
-  "c0f48e6f9c8c377a": [
-    "Switch ",
-    ["provider"],
-    " to ChatGPT? This can replace the current sign-in for other apps using the same Codex home."
-  ],
-  "fd7ffb1d00177ad7": "Capture needs Codex signed in with ChatGPT. The ChatGPT desktop app is optional.",
-  "f6ce0f90b214fab8": "Open Providers",
   "dfd494b9aac69602": ["Key for ", ["name"]],
   "007e16ea81119df2": "Choose a key",
   "0d2c1f03c81c5c84": "Couldn't start sign-in",
@@ -27365,7 +27357,6 @@
   "cb81967c0bc36f12": "Sign-in needed",
   "e8af3b9401092388": "Off in Codex",
   "e30216308218f01e": "Update needed",
-  "c7c8de4558ab8c9e": "Add Capture",
   "8204d96024e333e5": "Add to Codex",
   "683d8fa832ca887c": "Add to Claude Code",
   "777c47dd1ed98e96": "Add to Scient Agent",
@@ -31307,7 +31298,6 @@
   "813e75555f1a9c7c": "Codex can’t check your account",
   "70e4cc6b02cb68cc": "Check Codex again",
   "c8fae39fcbd36a6d": "Scient could not switch to managed Codex.",
-  "4137b2f48d3444d1": "Signing in changes the account for this Codex instance. To keep your current sign-in, set up a separate Codex home in Providers.",
   "6d6ec9f343bc7c2a": "Sign in with your existing ChatGPT subscription. Scient never sees your password.",
   "8b8d226a2a46d601": "Codex sign-in didn’t finish",
   "3c72a303ec8d8c7a": "Use device code",

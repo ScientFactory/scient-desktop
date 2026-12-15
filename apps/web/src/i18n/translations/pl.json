@@ -25908,18 +25908,6 @@
   "57bd7375976b57bd": ["Dodaj ", ["name"], " dla"],
   "cc1b3892082f8b56": "Wybierz agenta",
   "4a7408e1af35ccbf": ["Dodaj ", { "i": 1, "v": "v" }, " dla"],
-  "cf9114802113acc7": [
-    "Sprawdź ustawienia ",
-    ["provider"],
-    " w sekcji Dostawcy, aby połączyć konto ChatGPT."
-  ],
-  "c0f48e6f9c8c377a": [
-    "Przełączyć ",
-    ["provider"],
-    " na ChatGPT? Może to zmienić bieżące logowanie w innych aplikacjach korzystających z tego samego katalogu domowego Codex."
-  ],
-  "fd7ffb1d00177ad7": "Aby używać Capture, zaloguj się do Codex przez ChatGPT. Aplikacja komputerowa ChatGPT jest opcjonalna.",
-  "f6ce0f90b214fab8": "Otwórz sekcję Dostawcy",
   "dfd494b9aac69602": ["Klucz dla ", ["name"]],
   "007e16ea81119df2": "Wybierz klucz",
   "0d2c1f03c81c5c84": "Nie udało się rozpocząć logowania",
@@ -26302,7 +26290,6 @@
   "cb81967c0bc36f12": "Wymagane logowanie",
   "e8af3b9401092388": "Wyłączone w Codex",
   "e30216308218f01e": "Wymagana aktualizacja",
-  "c7c8de4558ab8c9e": "Dodaj Capture",
   "8204d96024e333e5": "Dodaj do Codex",
   "683d8fa832ca887c": "Dodaj do Claude Code",
   "777c47dd1ed98e96": "Dodaj do Scient Agent",
@@ -30271,7 +30258,6 @@
   "813e75555f1a9c7c": "Codex nie może sprawdzić Twojego konta",
   "70e4cc6b02cb68cc": "Sprawdź Codex ponownie",
   "c8fae39fcbd36a6d": "Scient nie mógł przełączyć się na zarządzany Codex.",
-  "4137b2f48d3444d1": "Zalogowanie zmieni konto tej instancji Codex. Aby zachować obecne logowanie, skonfiguruj osobny katalog domowy Codex w sekcji Dostawcy.",
   "6d6ec9f343bc7c2a": "Zaloguj się, korzystając z istniejącej subskrypcji ChatGPT. Scient nigdy nie widzi Twojego hasła.",
   "8b8d226a2a46d601": "Logowanie do Codex nie zostało ukończone",
   "3c72a303ec8d8c7a": "Użyj kodu urządzenia",

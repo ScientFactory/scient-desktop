@@ -23433,18 +23433,6 @@
   "57bd7375976b57bd": ["Ajouter ", ["name"], " pour"],
   "cc1b3892082f8b56": "Choisir un agent",
   "4a7408e1af35ccbf": ["Ajouter ", { "i": 1, "v": "v" }, " pour"],
-  "cf9114802113acc7": [
-    "Vérifiez ",
-    ["provider"],
-    " dans Fournisseurs pour connecter votre compte ChatGPT."
-  ],
-  "c0f48e6f9c8c377a": [
-    "Utiliser ChatGPT pour ",
-    ["provider"],
-    " ? Cela peut remplacer la connexion actuelle des autres applications qui utilisent le même répertoire Codex."
-  ],
-  "fd7ffb1d00177ad7": "Pour utiliser Capture, connectez-vous à Codex avec ChatGPT. L’application de bureau ChatGPT est facultative.",
-  "f6ce0f90b214fab8": "Ouvrir les fournisseurs",
   "dfd494b9aac69602": ["Key for ", ["name"]],
   "007e16ea81119df2": "Choose a key",
   "0d2c1f03c81c5c84": "Impossible de lancer la connexion",
@@ -23815,7 +23803,6 @@
   "cb81967c0bc36f12": "Connexion requise",
   "e8af3b9401092388": "Désactivé dans Codex",
   "e30216308218f01e": "Mise à jour requise",
-  "c7c8de4558ab8c9e": "Ajouter Capture",
   "8204d96024e333e5": "Ajouter à Codex",
   "683d8fa832ca887c": "Ajouter à Claude Code",
   "777c47dd1ed98e96": "Ajouter à Scient Agent",
@@ -27458,7 +27445,6 @@
   "813e75555f1a9c7c": "Codex ne peut pas vérifier votre compte",
   "70e4cc6b02cb68cc": "Vérifier de nouveau Codex",
   "c8fae39fcbd36a6d": "Scient n’a pas pu passer au Codex géré.",
-  "4137b2f48d3444d1": "La connexion changera le compte de cette instance de Codex. Pour conserver votre connexion actuelle, configurez un répertoire Codex distinct dans Fournisseurs.",
   "6d6ec9f343bc7c2a": "Connectez-vous avec votre abonnement ChatGPT existant. Scient ne voit jamais votre mot de passe.",
   "8b8d226a2a46d601": "La connexion à Codex n’a pas abouti",
   "3c72a303ec8d8c7a": "Utiliser un code d’appareil",

@@ -416,19 +416,6 @@ export function scientAgentLoadsCodexPlugin(
   );
 }
 
-export const CAPTURE_PLUGIN_ID = "capture@openai-curated-remote";
-
-/** Capture installs into the ChatGPT account of the Codex instance serving the request. */
-export function captureReady(provider: ServerProvider): boolean {
-  return (
-    provider.driver === "codex" &&
-    providerAvailable(provider) &&
-    !provider.probePending &&
-    provider.auth.status === "authenticated" &&
-    provider.auth.type === "chatgpt"
-  );
-}
-
 /** The Codex home a Codex instance installs plugins into, or the one a Scient Agent reads. */
 function codexPluginHome(provider: Pick<ServerProvider, "pluginHomes">): string | undefined {
   return provider.pluginHomes?.codex;
@@ -448,7 +435,6 @@ export function storeInstallTarget(
   provider: ServerProvider,
   kind: ProviderStoreEntry["kind"],
   providers: ReadonlyArray<ServerProvider>,
-  entryId?: string,
 ): ServerProvider | undefined {
   if (provider.driver !== "scient" || kind === "antigravity") return provider;
   if (kind === "shared") {
@@ -467,9 +453,7 @@ export function storeInstallTarget(
     ? undefined
     : providers.find(
         (item) =>
-          item.driver === "codex" &&
-          codexPluginHome(item) === home &&
-          (entryId === CAPTURE_PLUGIN_ID ? captureReady(item) : providerAvailable(item)),
+          providerAvailable(item) && item.driver === "codex" && codexPluginHome(item) === home,
       );
 }
 
