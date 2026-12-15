@@ -1,5 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -58,3 +62,98 @@ it.live("honors a persisted pause and resumes cleanup through the existing stora
     );
   }).pipe(Effect.provide(layer)),
 );
+
+it.live("boosts a pass without restarting it and clears the request on pause or completion", () =>
+  Effect.gen(function* () {
+    const service = yield* DatabaseStorage.DatabaseStorage;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO scient_storage_progress(job,cursor) VALUES('turn_items',57)`;
+    const requested = service.status.pipe(
+      Stream.runHead,
+      Effect.map((s) => s._tag === "Some" && s.value?.history?.pacing?.requested),
+    );
+    for (const action of ["boost", "boost", "automatic", "boost", "pause", "boost"] as const) {
+      yield* service.optimizeHistory(action);
+      assert.equal(
+        yield* requested,
+        action === "boost" &&
+          (yield* sql`SELECT cursor FROM scient_storage_progress WHERE job='paused' AND cursor=1`)
+            .length === 0,
+      );
+    }
+    assert.deepEqual(
+      yield* sql`SELECT job,cursor FROM scient_storage_progress WHERE job IN ('turn_items','rescan')`,
+      [{ job: "turn_items", cursor: 57 }],
+    );
+    yield* service.optimizeHistory("optimize");
+    yield* service.optimizeHistory("boost");
+    yield* service.status.pipe(
+      Stream.filter((s) => s?.history?.activity === "complete"),
+      Stream.runHead,
+    );
+    assert.isFalse(yield* requested);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.live("keeps a reserve in automatic mode and returns the remaining pages on a boost", () =>
+  Effect.gen(function* () {
+    const service = yield* DatabaseStorage.DatabaseStorage;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE transient (bytes BLOB)`;
+    yield* sql`INSERT INTO transient VALUES(zeroblob(5242880))`;
+    yield* sql`DROP TABLE transient`;
+    const complete = service.status.pipe(
+      Stream.filter((s) => s?.history?.activity === "complete"),
+      Stream.runHead,
+    );
+    yield* service.optimizeHistory("optimize");
+    const automatic = yield* complete;
+    assert.isTrue(
+      automatic._tag === "Some" && (automatic.value?.reclaimableBytes ?? 0) >= 4 * 1024 * 1024,
+    );
+    yield* service.optimizeHistory("boost");
+    const boosted = yield* complete;
+    assert.isTrue(
+      boosted._tag === "Some" &&
+        boosted.value?.reclaimableBytes === 0 &&
+        (boosted.value.history?.pacing?.reclaimed ?? 0) >= 5 * 1024 * 1024,
+    );
+    assert.deepEqual(yield* sql`PRAGMA integrity_check`, [{ integrity_check: "ok" }]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.live("blocks even an explicit boost when the database host is hot", () => {
+  const host = Layer.effect(
+    HostPowerMonitor.HostPowerMonitor,
+    HostPowerMonitor.make({
+      source: "electron-main",
+      idle: "true",
+      idleSeconds: 180,
+      onBattery: "false",
+      locked: "false",
+      lowPowerMode: "false",
+      thermalState: "serious",
+      suspended: false,
+      stale: false,
+      updatedAt: DateTime.makeUnsafe(0),
+    }),
+  );
+  const policy = BackgroundPolicy.layer.pipe(
+    Layer.provide(Layer.merge(host, ServerSettings.layerTest({}))),
+  );
+  return Effect.gen(function* () {
+    const service = yield* DatabaseStorage.DatabaseStorage;
+    const sql = yield* SqlClient.SqlClient;
+    yield* service.optimizeHistory("boost");
+    const blocked = yield* service.status.pipe(
+      Stream.filter((s) => s?.history?.pacing?.blocked === true),
+      Stream.runHead,
+      Effect.timeout("5 seconds"),
+    );
+    assert.isTrue(blocked._tag === "Some" && blocked.value?.history?.pacing?.requested);
+    assert.isEmpty(
+      yield* sql`SELECT job FROM scient_storage_progress WHERE job IN ('rescan','turn_items')`,
+    );
+    yield* service.optimizeHistory("pause");
+  }).pipe(Effect.provide(layer.pipe(Layer.provide(policy))));
+});

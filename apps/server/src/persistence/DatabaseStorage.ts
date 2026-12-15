@@ -16,6 +16,11 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlClient from "effect/sql/SqlClient";
 
 // SCIENT-FORK:START — the notice names this installation, never a bare `t3` on PATH
+import type { BackgroundPolicySnapshot } from "@t3tools/contracts";
+import * as Config from "effect/Config";
+import { BackgroundPolicy } from "../background/BackgroundPolicy.ts";
+import { HistoryPacing, historySpeed } from "../orchestration-v2/scient-fork/HistoryPacing.ts";
+import { MaintenanceTiming } from "@t3tools/shared/nodeSqliteClient";
 import { resolveCliCommand } from "../cli/invocation.ts";
 // SCIENT-FORK:END
 import * as ServerConfig from "../config.ts";
@@ -25,6 +30,7 @@ import { forkParked } from "../serverActivation.ts";
 // SCIENT-FORK:START — archived handoff history moves to shared bodies, and fork handoff
 // history to ranges, in the background.
 import {
+  hasActiveRun,
   maintainHistory,
   storagePressure,
   type Activity,
@@ -45,7 +51,7 @@ export class DatabaseStorage extends Context.Service<
     readonly reclaim: Effect.Effect<void>;
     // SCIENT-FORK: online optimization is independent of the offline restart action.
     readonly optimizeHistory: (
-      action: "pause" | "optimize",
+      action: "pause" | "optimize" | "boost" | "automatic",
     ) => Effect.Effect<void, DatabaseReclaimError>;
     /** Current file accounting, re-published after each maintenance pass. Null until first read. */
     readonly status: Stream.Stream<DatabaseStorageStatus | null>;
@@ -124,10 +130,42 @@ const make = Effect.gen(function* () {
   let paused =
     (yield* sql`SELECT 1 FROM scient_storage_progress WHERE job='paused' AND cursor=1`).length > 0;
   let activity: Activity = paused ? "paused" : "idle";
-  const pressure = storagePressure(sql, config.dbPath).pipe(
-    Effect.provideService(FileSystem.FileSystem, fs),
-    Effect.provideService(Path.Path, path),
+  const policy = Option.getOrUndefined(yield* Effect.serviceOption(BackgroundPolicy));
+  const adaptive = yield* Config.Boolean("SCIENT_ADAPTIVE_HISTORY").pipe(
+    Config.withDefault(true),
+    Effect.orElseSucceed(() => false),
   );
+  const pacing = new HistoryPacing(adaptive);
+  let reclaimedBytes = 0;
+  let nextSample = 0;
+  let snapshot: BackgroundPolicySnapshot | undefined;
+  let active = false;
+  // Sample activity separately from the per-slice disk and WAL guards.
+  const disk = storagePressure(
+    sql,
+    config.dbPath,
+    Effect.sync(() => active),
+  ).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.provideService(Path.Path, path));
+  const pressure = Effect.gen(function* () {
+    if (paused) return "paused" as const;
+    const now = yield* Clock.currentTimeMillis;
+    if (now >= nextSample || nextSample - now > 500) {
+      const run = yield* hasActiveRun(sql).pipe(Effect.option);
+      if (Option.isNone(run)) return "unavailable" as const;
+      active = run.value;
+      snapshot = policy ? yield* policy.snapshot : undefined;
+      pacing.blocked = policy ? !(yield* policy.shouldRunHostWork) : false;
+      nextSample = now + 500;
+    }
+    pacing.select(historySpeed(snapshot, active, pacing.requested));
+    if (pacing.blocked) {
+      pacing.backOff();
+      return "unavailable" as const;
+    }
+    const state = yield* disk;
+    if (state !== "idle" && state !== "active") pacing.backOff();
+    return paused ? ("paused" as const) : state;
+  });
   const historyStatus = sql<{ packed: number; removed: number; avoided: number; skipped: number }>`
    SELECT coalesce(sum(CASE WHEN job<>'imports' THEN converted ELSE 0 END),0) AS packed,
    coalesce(sum(CASE WHEN job='imports' THEN converted ELSE 0 END),0) AS removed,
@@ -140,7 +178,20 @@ const make = Effect.gen(function* () {
       databaseBytes,
       reclaimableBytes,
       // SCIENT-FORK:START
-      history: { activity: paused ? "paused" : activity, ...(yield* historyStatus)[0]! },
+      history: {
+        activity: paused ? "paused" : activity,
+        ...(yield* historyStatus)[0]!,
+        ...(adaptive && {
+          pacing: {
+            requested: pacing.requested,
+            blocked: pacing.blocked,
+            speed: pacing.speed,
+            phase: pacing.phase,
+            reclaimed: reclaimedBytes,
+            ...(pacing.minutes === undefined ? {} : { minutes: pacing.minutes }),
+          },
+        }),
+      },
       // SCIENT-FORK:END
       incrementalVacuumEnabled: incrementalVacuum,
       compactCommand,
@@ -155,41 +206,80 @@ const make = Effect.gen(function* () {
     Effect.catch((cause) => Effect.logWarning("Database storage inspection failed", { cause })),
   );
 
-  const reclaim = Effect.suspend(() => {
-    let reclaimed = 0;
-    // Waiting for the writer is interruptible. Once posted, count the completed write before stopping.
-    const reclaimBatch = Effect.fnUntraced(function* (pages: number) {
-      const writer = yield* sql.reserve;
-      return yield* writer.execute(`PRAGMA incremental_vacuum(${pages})`, [], undefined).pipe(
-        Effect.map((rows) => {
-          reclaimed += rows.length;
-          return rows.length;
-        }),
-        Effect.uninterruptible,
+  // SCIENT-FORK:START — adapt the online worker only. Direct callers keep the fixed pass.
+  const reclaimPass = (online: boolean) =>
+    Effect.suspend(() => {
+      const timing = { waitMs: 0, writerMs: 0 };
+      // SCIENT-FORK:END
+      let reclaimed = 0;
+      let nextPressure = 64; // SCIENT-FORK
+      // Waiting for the writer is interruptible. Once posted, count the completed write before stopping.
+      const reclaimBatch = Effect.fnUntraced(function* (pages: number) {
+        const writer = yield* sql.reserve;
+        return yield* writer.execute(`PRAGMA incremental_vacuum(${pages})`, [], undefined).pipe(
+          Effect.map((rows) => {
+            reclaimed += rows.length;
+            return rows.length;
+          }),
+          Effect.uninterruptible,
+        );
+      }, Effect.scoped);
+      return Effect.gen(function* () {
+        if (!(yield* readLayout).incrementalVacuum) return;
+        const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
+        // SCIENT-FORK:START — leave room for new writes during automatic cleanup.
+        const reserve =
+          online && !pacing.requested
+            ? Math.ceil((4 * 1024 * 1024) / (yield* readLayout).pageSize)
+            : 0;
+        const limit = Math.min((free[0]?.freelist_count ?? 0) - reserve, RECLAIM_PAGES_PER_PASS);
+        // SCIENT-FORK:END
+        for (;;) {
+          if (reclaimed >= limit) break; // SCIENT-FORK
+          // Immediately rejoining the writer queue increases foreground write latency.
+          if (reclaimed > 0) yield* Effect.sleep(2);
+          // SCIENT-FORK:START
+          if (online) {
+            if (paused || pacing.blocked) break;
+            if (reclaimed >= nextPressure) {
+              nextPressure = reclaimed + 64;
+              const state = yield* pressure;
+              if (state !== "idle" && state !== "active") break;
+            }
+          }
+          const batch = Math.min(
+            online ? pacing.reclaimBatch : RECLAIM_BATCH_SIZE,
+            limit - reclaimed,
+          );
+          const count = yield* reclaimBatch(batch).pipe(
+            Effect.provideService(MaintenanceTiming, timing),
+          );
+          if (online) {
+            reclaimedBytes += count * (yield* readLayout).pageSize;
+            pacing.observe(timing, timing.writerMs);
+            if (pacing.cooling) break;
+          }
+          if (count < batch) break;
+          // SCIENT-FORK:END
+        }
+      }).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => Effect.annotateCurrentSpan("db.reclaimed_pages", reclaimed)),
+        ),
+        // SCIENT-FORK:START
+        Effect.tapError((cause) =>
+          Effect.logWarning("Database space reclamation failed", { cause }),
+        ),
+        // SCIENT-FORK:END
+        // The pass owns the span; tracing each batch floods the server trace.
+        Effect.withTracerEnabled(false),
+        Effect.withSpan("DatabaseStorage.reclaim"),
       );
-    }, Effect.scoped);
-    return Effect.gen(function* () {
-      if (!(yield* readLayout).incrementalVacuum) return;
-      const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
-      const limit = Math.min(free[0]?.freelist_count ?? 0, RECLAIM_PAGES_PER_PASS);
-      while (reclaimed < limit) {
-        // Immediately rejoining the writer queue increases foreground write latency.
-        if (reclaimed > 0) yield* Effect.sleep(2);
-        const batch = Math.min(RECLAIM_BATCH_SIZE, limit - reclaimed);
-        // A foreground write can reuse free pages between batches.
-        if ((yield* reclaimBatch(batch)) < batch) break;
-      }
-    }).pipe(
-      Effect.ensuring(
-        Effect.suspend(() => Effect.annotateCurrentSpan("db.reclaimed_pages", reclaimed)),
-      ),
-      Effect.catch((cause) => Effect.logWarning("Database space reclamation failed", { cause })),
-      // The pass owns the span; tracing each batch floods the server trace.
-      Effect.withTracerEnabled(false),
-      Effect.withSpan("DatabaseStorage.reclaim"),
-    );
-  });
+    });
 
+  // SCIENT-FORK:START
+  const reclaim = reclaimPass(false).pipe(Effect.ignore);
+  // SCIENT-FORK:END
   // Even a pass that deletes nothing scans the event store. Persist completion
   // so restarting does not trigger another scan before the six-hour interval.
   // Versioned: a stamp from before passes purged deleted threads must not delay the first purge.
@@ -279,16 +369,30 @@ const make = Effect.gen(function* () {
     ),
   );
   const optimizeHistory = Effect.fn("DatabaseStorage.optimizeHistory")(
-    function* (action: "pause" | "optimize") {
-      const stop = action === "pause";
-      // Resume from a paused cursor. An explicit Optimize now also revisits earlier skipped rows.
-      if (!stop && !paused)
-        yield* sql`INSERT OR IGNORE INTO scient_storage_progress(job,cursor) VALUES('rescan',1)`;
-      yield* sql`INSERT INTO scient_storage_progress (job,cursor) VALUES ('paused',${stop ? 1 : 0})
-        ON CONFLICT(job) DO UPDATE SET cursor=excluded.cursor`;
-      paused = stop;
-      activity = stop ? "paused" : "working";
-      if (!stop) yield* Queue.offer(wake, undefined);
+    function* (action: "pause" | "optimize" | "boost" | "automatic") {
+      if (action === "boost" || action === "automatic") {
+        if (!adaptive || paused || pacing.requested === (action === "boost")) return;
+        pacing.requested = action === "boost";
+        pacing.resetEstimate();
+        if (pacing.requested && activity !== "working") {
+          pacing.phase = "history";
+          activity = "working";
+          yield* Queue.offer(wake, undefined);
+        }
+      } else {
+        const stop = action === "pause";
+        // Preserve legacy resume/rescan semantics. A boost never rewinds the scan.
+        if (!stop && !paused)
+          yield* sql`INSERT OR IGNORE INTO scient_storage_progress(job,cursor) VALUES('rescan',1)`;
+        yield* sql`INSERT INTO scient_storage_progress (job,cursor) VALUES ('paused',${stop ? 1 : 0})
+          ON CONFLICT(job) DO UPDATE SET cursor=excluded.cursor`;
+        paused = stop;
+        pacing.requested = false;
+        pacing.resetEstimate();
+        activity = stop ? "paused" : "working";
+        if (stop) pacing.backOff();
+        else yield* Queue.offer(wake, undefined);
+      }
       yield* publishStatus;
     },
     Effect.mapError(
@@ -299,64 +403,114 @@ const make = Effect.gen(function* () {
   yield* forkParked(
     Effect.forever(Queue.take(activityChanges).pipe(Effect.andThen(publishStatus))),
   );
-  const optimize = maintainHistory(
-    sql,
-    Effect.suspend(() => (paused ? Effect.succeed("paused" as const) : pressure)),
-    (next) => {
-      if (activity !== next) {
-        activity = next;
-        Queue.offerUnsafe(activityChanges, undefined);
+  const report = (next: Activity) => {
+    if (activity !== next) {
+      activity = next;
+      if (next !== "working") pacing.resetEstimate();
+      Queue.offerUnsafe(activityChanges, undefined);
+    }
+  };
+  let nextPublish = 0;
+  let nextReclaim = 0;
+  const progress = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    if (now < nextPublish && nextPublish - now <= 10000) return;
+    nextPublish = now + 10000;
+    // Rowids are scan hints. Use them only for a rough time range over stable
+    // intervals, never as an exact count or a whole-database percentage.
+    const phase = pacing.phase;
+    let left = 0;
+    if (phase === "reclaim") left = (yield* readPages).reclaimableBytes;
+    if (phase === "turn_items" || phase === "summaries") {
+      const table = sql(
+        phase === "turn_items" ? "orchestration_v2_projection_turn_items" : "scient_history_bodies",
+      );
+      const [row] = yield* sql<{
+        remaining: number;
+      }>`SELECT (SELECT max(rowid) FROM ${table})-cursor AS remaining
+        FROM scient_storage_progress WHERE job=${phase}`;
+      left = row?.remaining ?? 0;
+    }
+    pacing.estimate(now, left);
+    yield* publishStatus;
+  }).pipe(Effect.ignore);
+
+  // Share the same scheduling loop. Release the writer after every call, allow
+  // foreground writes to reuse free pages, and stop when a pass makes no progress.
+  const reclaimOnline = Effect.fn("DatabaseStorage.online")(function* (drain: boolean) {
+    if (!(yield* readLayout).incrementalVacuum) return;
+    for (;;) {
+      const state = yield* pressure;
+      if (state !== "idle" && state !== "active") {
+        report(state);
+        return;
       }
-    },
-    new Map(),
-  ).pipe(
-    Effect.catchCause(() =>
-      Effect.sync(() => {
-        activity = "retry";
-      }),
-    ),
+      const reserve = pacing.requested ? 0 : 4 * 1024 * 1024;
+      if ((yield* readPages).reclaimableBytes <= reserve) return;
+      if (drain) {
+        pacing.phase = "reclaim";
+        report("working");
+        yield* progress;
+      }
+      const before = reclaimedBytes;
+      yield* reclaimPass(true);
+      if (!drain) return;
+      if (before === reclaimedBytes) {
+        const check = yield* pressure;
+        if (check !== "idle" && check !== "active") report(check);
+        return;
+      }
+      if (pacing.limited) return;
+      yield* Effect.sleep(pacing.cooling ? 250 : 10);
+    }
+  });
+  const afterPage = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    if (now >= nextReclaim) {
+      nextReclaim = now + (pacing.speed === "background" ? 60000 : 5000);
+      if ((yield* readPages).reclaimableBytes > 32 * 1024 * 1024) yield* reclaimOnline(false);
+    }
+    yield* progress;
+  }).pipe(Effect.ignore);
+  const failures = new Map<string, number>();
+  const optimize = Effect.gen(function* () {
+    pacing.phase = "history";
+    let finished = false;
+    yield* maintainHistory(
+      sql,
+      pressure,
+      (next) => {
+        if (next === "complete") finished = true;
+        else report(next);
+      },
+      failures,
+      pacing,
+      afterPage,
+    );
+    if (finished && !paused) {
+      yield* reclaimOnline(true);
+      if (!paused && activity === "working") {
+        pacing.requested = false;
+        report("complete");
+      }
+    }
+  }).pipe(
+    Effect.catchCause(() => Effect.sync(() => report("retry"))),
     Effect.withTracerEnabled(false),
     Effect.andThen(publishStatus),
   );
   yield* forkParked(
     Effect.gen(function* () {
+      yield* publishStatus;
       yield* Queue.take(wake).pipe(Effect.timeoutOption("30 seconds"));
       for (;;) {
         yield* optimize;
-        yield* Queue.take(wake).pipe(Effect.timeoutOption("5 minutes"));
+        const delay = activity === "complete" || paused ? "1 minute" : "5 seconds";
+        yield* Queue.take(wake).pipe(Effect.timeoutOption(delay));
       }
     }),
   );
-  // Return up to 32 MiB per minute only on idle hosts with a substantial backlog. Retain the
-  // short writer reservations and the original single-pass budget under foreground load.
-  const reclaimOnline = Effect.gen(function* () {
-    const layout = yield* readLayout;
-    if (!layout.incrementalVacuum || !layout.pageSize) return;
-    let budget = Math.max(
-      1,
-      Math.floor((32 * 1024 * 1024) / layout.pageSize / RECLAIM_PAGES_PER_PASS),
-    );
-    do {
-      const state = yield* pressure;
-      if (state === "checkpoint" || state === "unavailable") return;
-      yield* reclaim;
-      if (paused || state !== "idle" || (yield* readPages).reclaimableBytes < 32 * 1024 * 1024)
-        return;
-    } while (--budget > 0);
-  }).pipe(Effect.catch(() => Effect.logWarning("Database space inspection deferred")));
   // SCIENT-FORK:END
-  yield* forkParked(
-    publishStatus.pipe(
-      Effect.andThen(Effect.sleep("1 minute")),
-      Effect.andThen(
-        reclaimOnline.pipe(
-          Effect.andThen(publishStatus),
-          Effect.repeat(Schedule.spaced("1 minute")),
-        ),
-      ),
-    ),
-  );
-
   const requestReclaim = Effect.gen(function* () {
     if (restart === null || pending === null || openedFile === null) {
       return yield* new DatabaseReclaimError({

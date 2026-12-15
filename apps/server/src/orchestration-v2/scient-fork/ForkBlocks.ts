@@ -132,7 +132,7 @@ export const writeMembership = Effect.fn("ForkBlocks.write")(function* (
 
 // Old membership is WITHOUT ROWID. Seek by its primary key, never OFFSET through converted rows.
 // Re-read and compare inside the same transaction as the switch. A failed check rolls it all back.
-export const shareForkPage = (sql: SqlClient.SqlClient, attempt?: Attempt) =>
+export const shareForkPage = (sql: SqlClient.SqlClient, attempt?: Attempt, small = false) =>
   sql.withTransaction(
     Effect.gen(function* () {
       const [cursor] = yield* sql<{
@@ -141,7 +141,7 @@ export const shareForkPage = (sql: SqlClient.SqlClient, attempt?: Attempt) =>
       }>`SELECT owner,cursor FROM scient_storage_progress WHERE job='forks'`;
       const rows = yield* sql<Row & { thread_id: string }>`SELECT * FROM scient_fork_history
  WHERE (thread_id,position)>(${cursor?.owner ?? ""},${cursor?.cursor ?? -1})
- ORDER BY thread_id,position LIMIT ${PAGE}`;
+ ORDER BY thread_id,position LIMIT ${small ? BLOCK * 2 : PAGE}`;
       const first = rows[0];
       if (!first) return false;
       let length = 0;

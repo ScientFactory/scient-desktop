@@ -89,6 +89,7 @@ export const packProjectionPage = Effect.fn("PackedHistory.page")(function* (
   sql: SqlClient.SqlClient,
   job: Job,
   attempt?: Attempt,
+  small = false,
 ) {
   const turn = job === "turn_items";
   const table = sql(`orchestration_v2_projection_${job}`);
@@ -112,7 +113,11 @@ export const packProjectionPage = Effect.fn("PackedHistory.page")(function* (
   const candidates: Candidate[] = [];
   for (const row of page) {
     if (row.eligible) {
-      if (candidates.length > 0 && (bytes + row.bytes > MiB || candidates.length >= 16)) break;
+      if (
+        candidates.length > 0 &&
+        (bytes + row.bytes > MiB || candidates.length >= (small ? 4 : 16))
+      )
+        break;
       candidates.push(row);
       bytes += row.bytes;
     }

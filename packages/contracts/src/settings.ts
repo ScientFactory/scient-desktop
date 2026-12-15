@@ -1572,6 +1572,25 @@ export const DatabaseStorageStatus = Schema.Struct({
       packed: Schema.Number,
       removed: Schema.Number,
       avoided: Schema.Number,
+      // Presence advertises support for temporary acceleration to newer clients.
+      pacing: Schema.optionalKey(
+        Schema.Struct({
+          requested: Schema.Boolean,
+          blocked: Schema.Boolean,
+          speed: Schema.Literals(["background", "idle", "boost"]),
+          phase: Schema.Literals([
+            "history",
+            "summaries",
+            "turn_items",
+            "forks",
+            "imports",
+            "context_handoffs",
+            "reclaim",
+          ]),
+          reclaimed: Schema.Number,
+          minutes: Schema.optionalKey(Schema.Number),
+        }),
+      ),
       skipped: Schema.Number,
     }),
   ),

@@ -3,7 +3,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as SqlClient from "effect/sql/SqlClient";
-import { readOnly } from "@t3tools/shared/nodeSqliteClient";
+import { HistoryPacing } from "./HistoryPacing.ts";
+import { MaintenanceTiming, readOnly } from "@t3tools/shared/nodeSqliteClient";
 import { readVolume } from "../../persistence/DatabaseMaintenance.ts";
 import { shareForkPage } from "./ForkBlocks.ts";
 import { packProjectionPage, recordProgress, type Attempt } from "./PackedHistory.ts";
@@ -13,8 +14,15 @@ import { retireImportPage } from "./RetireImportDuplicates.ts";
 const MiB = 1024 * 1024;
 const WEEK = 7 * 86400000;
 
+export const hasActiveRun = (sql: SqlClient.SqlClient) =>
+  sql`SELECT 1 FROM orchestration_v2_projection_runs
+   WHERE status IN ('preparing','starting','running') LIMIT 1`.pipe(
+    readOnly,
+    Effect.map((rows) => rows.length > 0),
+  );
+
 export const storagePressure = Effect.fn("HistoryMaintenance.pressure")(
-  function* (sql: SqlClient.SqlClient, dbPath: string) {
+  function* (sql: SqlClient.SqlClient, dbPath: string, runs?: Effect.Effect<boolean>) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const database = yield* fs.realPath(dbPath);
@@ -40,9 +48,8 @@ export const storagePressure = Effect.fn("HistoryMaintenance.pressure")(
           return "checkpoint" as const;
       }
     }
-    const active = yield* sql`SELECT 1 FROM orchestration_v2_projection_runs
-   WHERE status IN ('preparing','starting','running') LIMIT 1`.pipe(readOnly);
-    return active.length ? ("active" as const) : ("idle" as const);
+    const active = yield* runs ?? hasActiveRun(sql);
+    return active ? ("active" as const) : ("idle" as const);
   },
   Effect.orElseSucceed(() => "unavailable" as const),
 );
@@ -57,6 +64,8 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
   pressure: Effect.Effect<Pressure>,
   report: (activity: Activity) => void,
   failures = new Map<string, number>(),
+  pacing = new HistoryPacing(),
+  afterPage: Effect.Effect<void> = Effect.void,
 ) {
   const state = yield* pressure;
   if (state !== "idle" && state !== "active") {
@@ -80,8 +89,8 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
   let mode = state;
   const between = Effect.gen(function* () {
     const elapsed = Number((yield* Clock.monotonicTimeNanos) - started) / 1e6;
-    // Keep the writer available. Reduce the duty cycle from 10% to 2% during provider runs.
-    yield* Effect.sleep(Math.max(10, elapsed * (mode === "idle" ? 9 : 49)));
+    yield* Effect.sleep(pacing.delay(elapsed, mode === "active"));
+    yield* afterPage;
     for (;;) {
       const next = yield* pressure;
       if (next === "idle" || next === "active") {
@@ -90,7 +99,7 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
         break;
       }
       report(next);
-      yield* Effect.sleep(next === "paused" ? "5 seconds" : "1 minute");
+      yield* Effect.sleep(next === "paused" ? "1 second" : "5 seconds");
     }
     started = yield* Clock.monotonicTimeNanos;
   });
@@ -104,9 +113,17 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
     delete current.page;
   };
   const jobs = [
-    ["context_handoffs", packProjectionPage(sql, "context_handoffs", attempt)],
-    ["turn_items", packProjectionPage(sql, "turn_items", attempt)],
-    ["forks", shareForkPage(sql, attempt)],
+    [
+      "context_handoffs",
+      Effect.suspend(() =>
+        packProjectionPage(sql, "context_handoffs", attempt, pacing.smallBatches),
+      ),
+    ],
+    [
+      "turn_items",
+      Effect.suspend(() => packProjectionPage(sql, "turn_items", attempt, pacing.smallBatches)),
+    ],
+    ["forks", Effect.suspend(() => shareForkPage(sql, attempt, pacing.smallBatches))],
     ["imports", retireImportPage(sql, attempt)],
     ["summaries", packSummaryPage(sql, between, attempt)],
   ] as const;
@@ -116,9 +133,11 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
   while (pending.size) {
     for (const job of pending) {
       const [name, page] = job;
+      pacing.phase = pending.size === 1 ? name : "history";
       const work: Effect.Effect<boolean, Effect.Error<typeof page>> = page;
       resetAttempt();
       const result = yield* work.pipe(
+        Effect.provideService(MaintenanceTiming, pacing.timing),
         Effect.match({ onFailure: () => null, onSuccess: (value) => value }),
       );
       if (result !== null) failures.delete(name);
