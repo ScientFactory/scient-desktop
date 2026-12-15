@@ -895,6 +895,67 @@ describe("ClaudeAdapter MCP query overrides (Mcp)", () => {
 });
 
 describe("ClaudeAdapter provider-native inventory (NativeInventory)", () => {
+  it.effect("only offers to disable configured servers after MCP registration times out", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const harness = yield* makeWakeHarnessWithOptions({
+          registeredMcpServerNames: new Set(["scient"]),
+          unavailableMcpServers: ["docs", "linear", "plugin-files"],
+        });
+        yield* sessions.set({
+          ...makeMcpSession(harness.threadId),
+          providerInstanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+          tools: {
+            servers: [
+              {
+                name: "docs",
+                transport: { type: "stdio", command: "docs-mcp", args: [], env: [] },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "docs",
+          },
+          connectors: [
+            {
+              connectorId: "connector-linear",
+              serverName: "linear",
+              displayName: "Linear",
+              url: "http://127.0.0.1:43123/mcp/connectors/connector-linear",
+            },
+          ],
+          pluginKeyStdioServers: [
+            { serverName: "plugin-files", command: "files-mcp", args: [], env: {} },
+          ],
+        });
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-registration-timeout"),
+            text: "Check the documentation.",
+            attachments: [],
+          }),
+        );
+        assert.sameMembers(Object.keys(harness.getOpenedOptions()?.mcpServers ?? {}), [
+          "scient",
+          "docs",
+          "linear",
+          "plugin-files",
+        ]);
+        assert.deepStrictEqual(
+          (yield* sessions.startupFailures).map(({ name, definedBy, canDisable }) => [
+            name,
+            definedBy,
+            canDisable,
+          ]),
+          [["docs", "settings", true]],
+        );
+      }),
+    ).pipe(Effect.provide(adapterServices)),
+  );
+
   it.effect("updates MCP status at turn end and never reports servers Scient set", () =>
     Effect.scoped(
       Effect.gen(function* () {

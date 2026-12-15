@@ -9212,6 +9212,7 @@
     "."
   ],
   "bea831d808c58a30": "Aktualizacja serwera nie powiodła się:",
+  "77625f785f46dcb6": "Narzędzia Scient",
   "7d58eea9b7b3617b": "Nie udało się zsynchronizować danych środowiska.",
   "1f18ce565b54190e": [
     [
@@ -15245,5 +15246,16 @@
         "other": ["Tried to use podcasts ", ["count"], " times"]
       }
     ]
-  ]
+  ],
+  "f18e7c514079a1a3": "Stuknij, aby zrobić zdjęcie, lub przytrzymaj, aby nagrać film z dźwiękiem",
+  "48a6fa34da982072": "Aby nagrywać filmy z dźwiękiem, zezwól na dostęp do mikrofonu w ustawieniach.",
+  "c3634a39f8c033a6": "Cofnij zgodę",
+  "fffe0c4762768026": "Resetuj wszystkie",
+  "87fb3f6be3f8e816": ["Cofnij zgodę na użycie ", ["tool"]],
+  "d6515e16e908a762": "Zrób zdjęcie lub nagraj film",
+  "4794fd5ae2302a97": ["Zawsze dozwolone: ", ["count"]],
+  "c28f422543af48ca": "Zawsze zezwalaj w tym projekcie",
+  "140118abcfb24271": "Nagrywanie wideo",
+  "551ac50634a4b00e": "Nagraj wideo",
+  "3191668c53a48a74": "Zatrzymaj nagrywanie wideo"
 }

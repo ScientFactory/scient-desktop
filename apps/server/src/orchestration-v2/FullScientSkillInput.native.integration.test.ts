@@ -1,3 +1,4 @@
+import * as ServerSettings from "../serverSettings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DocumentText from "../provider/DocumentText.ts";
 // Native and issued-token evidence uses digests, never bearer values.
@@ -314,7 +315,10 @@ const runConjunction = () =>
               }),
             ),
         },
-      }).pipe(Effect.provideService(McpProviderSessions.McpProviderSessions, mcpSessions));
+      }).pipe(
+        Effect.provide(ServerSettings.layerTest().pipe(Layer.orDie)),
+        Effect.provideService(McpProviderSessions.McpProviderSessions, mcpSessions),
+      );
       const citationData = {
         version: 1 as const,
         environmentId: EnvironmentId.make("source-env"),

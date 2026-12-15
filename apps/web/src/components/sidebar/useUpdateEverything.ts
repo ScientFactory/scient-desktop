@@ -175,8 +175,8 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
       // This app restarts at the end only when nothing here is working; otherwise Restart waits.
       localWorkBlocksRestart = () => true,
     }: {
-      downloadLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
-      installLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
+      downloadLocal?: (reportError: ReportLocalUpdateError) => Promise<string | null>;
+      installLocal?: (reportError: ReportLocalUpdateError, version: string) => Promise<boolean>;
       admitServer?: (target: ServerUpdateTarget) => boolean;
       localWorkBlocksRestart?: () => boolean;
       // SCIENT-FORK:END
@@ -225,7 +225,8 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
       const finishedServers: Array<{ label: string; outcome: ServerUpdateOutcome }> = [];
       try {
         const outcome = await runUpdateEverything({
-          ...(downloadLocal ? { downloadLocal: () => downloadLocal(reportLocalError) } : {}),
+          prepareLocal: () =>
+            downloadLocal ? downloadLocal(reportLocalError) : Promise.resolve(localVersion),
           updateProviders: async () => {
             // SCIENT-FORK:START — managed runtimes update beside the providers; one staged to
             // switch when idle is handed off, so servers need not wait for its running turns.
@@ -360,14 +361,17 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
             },
             resolve,
           );
-        if (outcome.localReady && installLocal) {
+        if (outcome.localVersion !== null && installLocal) {
           // SCIENT-FORK: replaces upstream's restart countdown with an idle check.
           if (!localWorkBlocksRestart()) {
             setUpdateEverythingRun(
               (run) => run && { ...run, phase: "installing", restartAt: null },
             );
-            saveUpdateEverythingResult({ ...result(finishedServers), localVersion });
-            if (await installLocal(reportLocalError)) return;
+            saveUpdateEverythingResult({
+              ...result(finishedServers),
+              localVersion: outcome.localVersion,
+            });
+            if (await installLocal(reportLocalError, outcome.localVersion)) return;
             clearSavedUpdateEverythingResult();
           }
         }

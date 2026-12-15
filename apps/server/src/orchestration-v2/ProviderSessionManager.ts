@@ -667,7 +667,7 @@ export const layerWithOptions = (
       // SCIENT-FORK:END
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const prepareRtfText = yield* DocumentText.makeRtfAttachmentPreparer();
+      const prepareTextCache = yield* DocumentText.makeAttachmentTextPreparer();
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       // SCIENT-FORK:START — expiry and external/global credential revocation clear plugin secrets too.
       if (Option.isSome(pluginKeyBindings) && mcpSessionRegistry.onRevoke)
@@ -1016,6 +1016,8 @@ export const layerWithOptions = (
             if (entry?.runtime !== runtime) return false;
             const policy = entry.viewedIdlePolicy;
             if (startedAt === undefined || !policy || !isViewed(entry, providerThreadId)) break;
+            // A requested update closes this process anyway, so a viewer no longer keeps it warm.
+            if (requestIdleRelease && (yield* Deferred.isDone(requestIdleRelease))) break;
             const remaining = startedAt + policy.timeoutMs - (yield* Clock.currentTimeMillis);
             if (remaining <= 0) break;
             const invalidated = yield* policy.invalidated.pipe(
@@ -3782,7 +3784,7 @@ export const layerWithOptions = (
             ),
           startTurn: (input) =>
             busyTurn(input, () =>
-              prepareRtfText(input.message.attachments).pipe(
+              prepareTextCache(input.message.attachments).pipe(
                 Effect.andThen(agentFeedbackMode),
                 Effect.flatMap((agentFeedback) =>
                   runtime.startTurn({
@@ -3819,7 +3821,7 @@ export const layerWithOptions = (
               }),
           steerTurn: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
-              Effect.andThen(prepareRtfText(input.message.attachments)),
+              Effect.andThen(prepareTextCache(input.message.attachments)),
               Effect.andThen(
                 runtime
                   .steerTurn({

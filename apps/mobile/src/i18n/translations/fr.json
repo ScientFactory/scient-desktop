@@ -8077,6 +8077,7 @@
     "."
   ],
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
+  "77625f785f46dcb6": "Outils Scient",
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
   "1f18ce565b54190e": [
     [
@@ -13611,5 +13612,16 @@
         "other": ["Tried to use podcasts ", ["count"], " times"]
       }
     ]
-  ]
+  ],
+  "f18e7c514079a1a3": "Touchez pour prendre une photo ou maintenez pour enregistrer une vidéo avec le son",
+  "48a6fa34da982072": "Autorisez l’accès au microphone dans les réglages pour enregistrer des vidéos avec le son.",
+  "c3634a39f8c033a6": "Révoquer",
+  "fffe0c4762768026": "Tout réinitialiser",
+  "87fb3f6be3f8e816": ["Révoquer l’autorisation de ", ["tool"]],
+  "d6515e16e908a762": "Prendre une photo ou une vidéo",
+  "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
+  "c28f422543af48ca": "Toujours autoriser dans ce projet",
+  "140118abcfb24271": "Enregistrement vidéo en cours",
+  "551ac50634a4b00e": "Enregistrer une vidéo",
+  "3191668c53a48a74": "Arrêter l’enregistrement vidéo"
 }

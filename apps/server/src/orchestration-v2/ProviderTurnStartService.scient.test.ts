@@ -36,6 +36,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import type { McpScientSkillScope } from "../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
@@ -352,6 +353,9 @@ const makeStartFixture = Effect.fnUntraced(function* () {
         ServerSettings.layerTest(),
         FileSystem.layerNoop({ exists: () => Effect.succeed(true) }),
         Layer.mock(GitWorkflow.GitWorkflowService)({ pruneWorktrees: () => Effect.void }),
+        Layer.mock(ProjectStore.ProjectStoreV2)({
+          get: () => Effect.succeedSome({ workspaceRoot: cwd } as never),
+        }),
         Layer.mock(ProjectService.ProjectService)({
           getById: () => Effect.succeedSome({ workspaceRoot: cwd } as never),
         }),

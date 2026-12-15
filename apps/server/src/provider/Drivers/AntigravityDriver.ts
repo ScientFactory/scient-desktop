@@ -72,6 +72,7 @@ import {
 } from "../antigravityAuthSupport.ts";
 import {
   antigravityModelOptions,
+  antigravityExpandsSkillsConfigHome,
   antigravitySessionMode,
   legacyAntigravityFamily,
   makeAntigravityAcpRuntime,
@@ -1151,7 +1152,13 @@ export const AntigravityDriver: ScientProviderDriver<
       clearUsage: usage.clear,
       readAccountEmail: usage.accountEmail,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
-      discoverGlobalSkills: discoverAntigravitySkills({ userHome, profileDirectory }).pipe(
+      discoverGlobalSkills: Effect.suspend(() =>
+        discoverAntigravitySkills({
+          userHome,
+          profileDirectory,
+          expandsHome: antigravityExpandsSkillsConfigHome(activeObservation?.executable.version),
+        }),
+      ).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.mapError((cause) => cause.message),
@@ -1338,7 +1345,16 @@ export const AntigravityDriver: ScientProviderDriver<
       snapshotForCwd: (cwd) =>
         !enabled
           ? provider.snapshot.getSnapshot
-          : discoverAntigravitySkills({ cwd, userHome, profileDirectory }).pipe(
+          : discoverAntigravitySkills({
+              cwd,
+              userHome,
+              profileDirectory,
+              // Only the version the last health check read from this executable counts: the
+              // cached status may describe a binary that has since been replaced.
+              expandsHome: antigravityExpandsSkillsConfigHome(
+                activeObservation?.executable.version,
+              ),
+            }).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
               Effect.flatMap((skills) => provider.snapshotForCwd(cwd, skills)),

@@ -1,3 +1,4 @@
+import * as ServerSettings from "../../serverSettings.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -25,6 +26,7 @@ import {
 } from "./CodexAdapter.replay.testkit.ts";
 
 const baseServices = Layer.mergeAll(
+  ServerSettings.layerTest().pipe(Layer.orDie),
   IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   NodeServices.layer,
   NodeCrypto.layer,

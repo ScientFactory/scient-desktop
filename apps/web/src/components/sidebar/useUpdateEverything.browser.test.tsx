@@ -791,7 +791,7 @@ describe("this app's restart at the end of a pass", () => {
     });
     await act(async () => {
       await _fixture.current!.run({
-        downloadLocal: async () => true,
+        downloadLocal: async () => "0.6.30",
         installLocal,
         localWorkBlocksRestart,
       });

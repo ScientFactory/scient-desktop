@@ -215,6 +215,7 @@ const makeWakeHarnessWithOptions = (options?: {
   readonly onNativeInventory?: ClaudeAdapter.ClaudeAdapterOptions["onNativeInventory"];
   readonly mcpServerStatus?: ClaudeAdapter.ClaudeAgentSdkQuerySession["mcpServerStatus"];
   readonly registeredMcpServerNames?: ReadonlySet<string>;
+  readonly unavailableMcpServers?: ReadonlyArray<string>;
   // SCIENT-FORK:END
 }) =>
   Effect.gen(function* () {
@@ -340,6 +341,9 @@ const makeWakeHarnessWithOptions = (options?: {
               close: options?.close?.(sdkMessages) ?? Effect.void,
               // SCIENT-FORK:START Scient Extensions native inventory
               mcpServerStatus: options?.mcpServerStatus ?? Effect.succeed([]),
+              ...(options?.unavailableMcpServers === undefined
+                ? {}
+                : { unavailableMcpServers: options.unavailableMcpServers }),
               ...(options?.registeredMcpServerNames === undefined
                 ? {}
                 : { registeredMcpServerNames: options.registeredMcpServerNames }),

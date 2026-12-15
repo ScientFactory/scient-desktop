@@ -1,3 +1,4 @@
+import * as ServerSettings from "../src/serverSettings.ts";
 import * as DocumentText from "../src/provider/DocumentText.ts";
 import * as Digest from "effect/crypto/Digest";
 import { vi } from "vite-plus/test";
@@ -309,7 +310,7 @@ const runConjunction = (refusal = false) =>
               }),
             ),
         },
-      });
+      }).pipe(Effect.provide(ServerSettings.layerTest().pipe(Layer.orDie)));
       const citationData = {
         version: 1 as const,
         environmentId: EnvironmentId.make("source-env"),

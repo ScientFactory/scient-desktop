@@ -156,6 +156,46 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
+  it.effect.each([
+    { current: "1.2.3", cached: "1.2.4", published: "1.2.5" },
+    {
+      current: "1.2.4-nightly.20261001.1",
+      cached: "1.2.4-nightly.20261002.2",
+      published: "1.2.5-nightly.20261003.3",
+    },
+  ])(
+    "refreshes $cached behind a 1.2.5 fleet target without switching tracks",
+    ({ current, cached, published }) => {
+      const harness = makeHarness({
+        appVersion: current,
+        // SCIENT-FORK: simulated settings otherwise select stable even on a nightly build.
+        savedChannel: current.includes("-nightly.") ? "nightly" : "latest",
+        checkForUpdates: Effect.sync(() =>
+          harness.emit("update-available", { version: published }),
+        ),
+        downloadUpdate: Effect.sync(() =>
+          harness.emit("update-downloaded", { version: published }),
+        ),
+      });
+      return runRemoteUpdatesTest(harness, ({ requests, takeTerminalReport }) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            const { changes } = yield* updates.subscribe;
+            harness.emit("update-downloaded", { version: cached });
+            yield* Stream.runHead(changes);
+            yield* Queue.offer(requests, { ...request("newer"), targetVersion: "1.2.5" });
+            yield* TestClock.adjust("1 second");
+            const prepared = yield* takeTerminalReport;
+            assert.equal(prepared.outcome, "ready-to-install");
+            assert.equal(prepared.state.downloadedVersion, published);
+            assert.equal(harness.downloadCount(), 1);
+          }),
+        ),
+      );
+    },
+  );
+
   it.effect("does not renew the preparation lease when a retry recovers its token", () => {
     const harness = makeHarness();
 
@@ -626,11 +666,10 @@ describe("DesktopRemoteUpdates", () => {
         yield* Queue.offer(requests, request("req-retry-same-release"));
         yield* TestClock.adjust(Duration.seconds(1));
         const retry = yield* takeTerminalReport;
-        // SCIENT-FORK: the one download is the background one; the request neither downloads nor
-        // installs the release.
+        // The background loop and the remote request both skip this failed handoff.
         assert.deepEqual(
           [retry.outcome, harness.downloadCount(), harness.quitAndInstalls()],
-          ["failed", 1, 0],
+          ["failed", 0, 0],
         );
         assert.include(retry.reason ?? "", "1.2.4 did not apply");
       }),

@@ -1,3 +1,4 @@
+import * as ServerSettings from "../src/serverSettings.ts";
 import * as Digest from "effect/crypto/Digest";
 // @effect-diagnostics nodeBuiltinImport:off
 /** Only external JSONL is controlled: native adapter, manager, turn start and worker are production. */
@@ -236,7 +237,7 @@ it.effect("keeps a fresh Codex session through startup that outlasts the idle wi
             environment: { HOME: "/synthetic/home" },
             revision: "synthetic",
           }),
-        }),
+        }).pipe(Effect.provide(ServerSettings.layerTest().pipe(Layer.orDie))),
       ]);
       const layer = ProviderReplayHarness.layerWithRegistry(
         { name: "codex-startup-idle-hold", runtimePolicyOverride: { cwd } },

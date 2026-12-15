@@ -11,18 +11,6 @@
     " est disponible. Elle peut contenir un correctif."
   ],
   "72dea87608e4858d": ["Mettre à jour vers ", ["version"]],
-  "2a437b0baca05cc7": [
-    "Téléchargement de ",
-    ["version"],
-    ". Scient redémarre une fois le téléchargement terminé."
-  ],
-  "7b602981faf16d75": [
-    "Téléchargement de ",
-    ["version"],
-    " (",
-    ["percent"],
-    " %). Scient redémarre une fois le téléchargement terminé."
-  ],
   "3805a962e42f625b": [
     "Installation de ",
     ["version"],
@@ -250,5 +238,7 @@
   ],
   "542df728e6d87def": "Consultez la page des versions pour trouver une mise à jour.",
   "4b99117c06a10209": ["Version ", ["version"], ". Journaux : ", ["logDir"]],
-  "6c3f08d4b41e1e24": "Cette version de Scient ne prend pas en charge l’historique des migrations de la base de données. Utilisez la version qui a écrit en dernier dans la base ou installez une mise à jour compatible."
+  "6c3f08d4b41e1e24": "Cette version de Scient ne prend pas en charge l’historique des migrations de la base de données. Utilisez la version qui a écrit en dernier dans la base ou installez une mise à jour compatible.",
+  "6c20f0e321c37953": ["Téléchargement de ", ["version"], "."],
+  "c94fd55a1205c79a": ["Téléchargement de ", ["version"], " (", ["percent"], " %)."]
 }
