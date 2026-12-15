@@ -41,6 +41,7 @@ import {
   selectContextHistory,
   shareLegacyContextHistories,
 } from "./ContextHistorySource.ts";
+import { packFrame } from "./PackedHistory.ts";
 import CopyLegacyHandoffSources from "./migrations/028_CopyLegacyHandoffSources.ts";
 
 const StoreLayer = Layer.mergeAll(ProjectionStore.layer, EventStore.layer).pipe(
@@ -59,7 +60,7 @@ const target = ProviderThreadId.make("target");
 const encodeHandoff = Schema.encodeSync(Schema.fromJsonString(OrchestrationV2ContextHandoffJson));
 const encodeItem = Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2TurnItemJson));
 
-const item = (ordinal: number, text: string): OrchestrationV2TurnItem => ({
+const itemBase = (ordinal: number) => ({
   id: TurnItemId.make(`source:${ordinal}`),
   threadId,
   runId: null,
@@ -69,11 +70,15 @@ const item = (ordinal: number, text: string): OrchestrationV2TurnItem => ({
   nativeItemRef: null,
   parentItemId: null,
   ordinal,
-  status: "completed",
+  status: "completed" as const,
   title: null,
   startedAt: now,
   completedAt: now,
   updatedAt: now,
+});
+
+const item = (ordinal: number, text: string): OrchestrationV2TurnItem => ({
+  ...itemBase(ordinal),
   ...(ordinal % 3 === 0
     ? {
         type: "user_message" as const,
@@ -191,6 +196,61 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
           assert.deepEqual(actual.omittedItemIds, expected.omittedItemIds);
           assert.isAtMost(historyCost(actual.messages, actual.context), budget);
         }
+      }),
+  );
+
+  it.effect(
+    "verifies packed candidates even when they cannot fit and prefers both frozen versions",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const command = {
+          ...itemBase(900),
+          type: "command_execution" as const,
+          input: "test",
+          output: "界".repeat(44_000) + "passed",
+        };
+        const { handoff } = yield* fixture([command]);
+        const read = (budget: number) =>
+          selectContextHistory(sql, {
+            handoffs: [handoff],
+            budget,
+            coverage: "Packed history",
+            alreadyDeliveredItemIds: new Set(),
+          });
+        const raw = yield* encodeItem(command);
+        const packed = yield* packFrame(Buffer.from(raw));
+        yield* sql`UPDATE orchestration_v2_projection_turn_items
+          SET payload_json=json_remove(payload_json, '$.output'), scient_packed=${packed}
+          WHERE turn_item_id=${command.id}`;
+        // The read limit applies to the full UTF-8 length, before command tail formatting.
+        assert.deepEqual((yield* read(4_000)).omittedItemIds, [command.id]);
+        assert.include((yield* read(80_000)).messages[0]!.text, "passed");
+
+        // Even matching projection columns cannot vouch for a different decoded type.
+        yield* sql`UPDATE orchestration_v2_projection_turn_items
+          SET type='dynamic_tool', payload_json=json_set(payload_json,'$.type','dynamic_tool')
+          WHERE turn_item_id=${command.id}`;
+        assert.isTrue(yield* Effect.isFailure(read(4_000)));
+        const malformed = yield* packFrame(Buffer.from('{"type":"dynamic_tool",}'));
+        yield* sql`UPDATE orchestration_v2_projection_turn_items SET scient_packed=${malformed}
+          WHERE turn_item_id=${command.id}`;
+        assert.isTrue(yield* Effect.isFailure(read(4_000)));
+        const damaged = Uint8Array.from(packed);
+        damaged[5] = damaged[5]! ^ 1;
+        yield* sql`UPDATE orchestration_v2_projection_turn_items
+          SET type='command_execution', payload_json=json_set(payload_json,'$.type','command_execution'),
+            scient_packed=${damaged} WHERE turn_item_id=${command.id}`;
+        assert.isTrue(yield* Effect.isFailure(read(4_000)));
+
+        yield* sql`INSERT INTO scient_handoff_frozen_items VALUES
+          ('kept-command', ${yield* encodeItem(item(900, "handoff copy"))})`;
+        yield* sql`UPDATE scient_handoff_history SET body_id='kept-command', fork_position=0,
+          view_thread_id='packed-view' WHERE source_id=${handoff.historySource!.id}`;
+        assert.equal((yield* read(4_000)).messages[0]?.text, "handoff copy");
+        yield* sql`INSERT INTO scient_fork_frozen_items (thread_id, position, item_json)
+          VALUES ('packed-view', 0, ${yield* encodeItem(item(900, "fork copy"))})`;
+        assert.equal((yield* read(4_000)).messages[0]?.text, "fork copy");
       }),
   );
 

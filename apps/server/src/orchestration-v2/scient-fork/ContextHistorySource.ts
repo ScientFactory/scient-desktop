@@ -453,7 +453,6 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
       .filter((message) => !cleared.has(message.itemId))
       .map((message) => ({
         itemId: message.itemId,
-        role: message.role,
         kind: message.kind,
         bytes: Buffer.byteLength(message.text),
         read: () => Effect.succeed(message as OrchestrationV2HistoricalMessage | null),
@@ -475,17 +474,16 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
       readonly bytes: number;
       readonly raw_bytes: number;
       readonly item_id: string;
-      readonly role: string;
       readonly kind: string | null;
     }>`${
       shared
         ? sql`SELECT message.position, message.text_bytes AS bytes, body.bytes AS raw_bytes,
-            message.item_id, message.role, CASE WHEN typeof(body.body)='text' THEN json_extract(body.body, '$.kind')
+            message.item_id, CASE WHEN typeof(body.body)='text' THEN json_extract(body.body, '$.kind')
               ELSE (SELECT message_kind FROM scient_history_frames WHERE hash=body.hash AND offset=0) END AS kind
           FROM scient_handoff_shared_messages AS message
           JOIN scient_history_bodies AS body ON body.hash = message.body_hash
           WHERE message.source_id = ${source.id} ORDER BY message.position`
-        : sql`SELECT position, text_bytes AS bytes, octet_length(payload_json) AS raw_bytes, item_id, role,
+        : sql`SELECT position, text_bytes AS bytes, octet_length(payload_json) AS raw_bytes, item_id,
             json_extract(payload_json, '$.kind') AS kind
           FROM scient_handoff_legacy_messages WHERE source_id = ${source.id} ORDER BY position`
     }`;
@@ -499,7 +497,6 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
       .filter((row) => !cleared.has(row.item_id))
       .map((row) => ({
         itemId: row.item_id,
-        role: row.role,
         kind: row.kind ?? "",
         bytes: row.bytes,
         read: Effect.fn("ContextHistorySource.read")(function* () {
@@ -519,7 +516,6 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
   const index = yield* sql<{
     readonly position: number;
     readonly source_item_id: string;
-    readonly role: string;
     readonly kind: string;
     readonly view_thread_id: string;
     readonly fork_position: number | null;
@@ -528,23 +524,32 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
   }>`
     SELECT history.position, history.source_item_id, history.view_thread_id,
       history.fork_position, history.run_status,
-      CASE json_extract(COALESCE(frozen.item_json, body.item_json, item.payload_json), '$.type')
-        WHEN 'user_message' THEN 'user' WHEN 'user_input_request' THEN 'user'
-        ELSE 'assistant' END AS role,
       COALESCE(json_extract(COALESCE(frozen.item_json, body.item_json, item.payload_json), '$.type'), '') AS kind,
-      octet_length(${contextItemSql(sql, sql`COALESCE(frozen.item_json, body.item_json, item.payload_json)`)}) AS bytes
+      CASE WHEN frozen.item_json IS NULL AND body.item_json IS NULL AND item.scient_packed IS NOT NULL
+        THEN (
+          -- The correlated subquery decodes just this row once. SQLite otherwise
+          -- inlines the read view for every type and length expression.
+          SELECT CASE WHEN item.type IN ('command_execution','dynamic_tool')
+            AND json_valid(item.payload_json) AND json_valid(decoded.payload)
+            AND item.type = json_extract(item.payload_json, '$.type')
+            AND item.type = json_extract(decoded.payload, '$.type')
+            THEN octet_length(decoded.payload) END
+          FROM (SELECT CAST(scient_unpack_v1(item.scient_packed) AS TEXT) AS payload) AS decoded
+        )
+        ELSE octet_length(${contextItemSql(sql, sql`COALESCE(frozen.item_json, body.item_json, item.payload_json)`)})
+      END AS bytes
     FROM (${handoffHistoryRowsSql(sql, sql`${source.id}`)}) AS history
     LEFT JOIN scient_handoff_frozen_items AS body ON body.body_id = history.body_id
     LEFT JOIN scient_fork_frozen_items AS frozen
       ON frozen.thread_id = history.view_thread_id AND frozen.position = history.fork_position
-    LEFT JOIN scient_read_turn_items AS item
+    LEFT JOIN orchestration_v2_projection_turn_items AS item
       ON item.turn_item_id = history.source_item_id AND item.thread_id = history.source_thread_id
     ORDER BY history.position
   `;
   if (index.length !== source.itemCount || index.some((row) => row.bytes === null))
     return yield* new ContextHistoryReadError({
       sourceId: source.id,
-      detail: "Context history membership or its frozen body is missing.",
+      detail: "Context history membership or its body is missing or inconsistent.",
     });
   // A pending delivery may have been captured by a version that included
   // pre-clear rows. Verify the entire snapshot first, then restrict delivery.
@@ -560,7 +565,6 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
   );
   return visible.map((row) => ({
     itemId: row.source_item_id,
-    role: row.role,
     kind: row.kind,
     // The full row includes metadata, so it is not a context-cost estimate.
     // Its bounded read is followed by the shared exact serialized-cost check.
@@ -568,7 +572,10 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
     read: Effect.fn("ContextHistorySource.read")(function* () {
       if (row.bytes! > readLimit) return null;
       const body = yield* sql<{ readonly payload_json: string }>`
-        SELECT ${contextItemSql(sql, sql`COALESCE(frozen.item_json, body.item_json, item.payload_json)`)} AS payload_json
+        SELECT CASE WHEN frozen.item_json IS NULL AND body.item_json IS NULL AND item.packed_output
+          THEN item.payload_json
+          ELSE ${contextItemSql(sql, sql`COALESCE(frozen.item_json, body.item_json, item.payload_json)`)}
+        END AS payload_json
         FROM (${handoffHistoryRowsSql(sql, sql`${source.id}`, [row.position, row.position])}) AS history
         LEFT JOIN scient_handoff_frozen_items AS body ON body.body_id = history.body_id
         LEFT JOIN scient_fork_frozen_items AS frozen
