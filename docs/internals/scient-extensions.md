@@ -337,8 +337,9 @@ auth, and a loss of the grant (a move out of `connected` into needs-auth or
 needs-credential, for example a refresh failure, revocation or an unusable
 stored credential). If OAuth storage was unavailable during agent discovery,
 the next eligible delivery that can read it advances the revision once so the
-agent discards its empty tool list. Token refresh of the same grant, enable/disable, renames,
-availability changes and Test leave it unchanged. Clients key anything derived
+agent discards its empty tool list. Recovery from a false missing-sign-in
+report also advances the revision. Otherwise token refresh of the same grant,
+enable/disable, renames, availability changes and Test leave it unchanged. Clients key anything derived
 from the credential, such as a Test tool list, on `connectorId + authRevision`
 and drop results captured under an older revision. Adding the field did not
 change the file format: a record without it decodes as 0.
@@ -369,7 +370,9 @@ backed by the credential port, following MCP authorization 2025-11-25:
    upstream 401, `invalid_grant`/`invalid_client`/`unauthorized_client` mark
    `needs-auth`; transient failures keep the connection. Rotated refresh tokens
    are kept in memory if persisting fails. A failed read of the saved sign-in
-   leaves the connection intact and the next request retries. Older versions
+   because storage is unavailable leaves the connection intact, including
+   during Undo. Once the vault opens, a record that fails decryption or
+   decoding requires a new sign-in. Older versions
    could mark an unreadable sign-in as missing. Only that specific error can
    clear after a successful scheduled renewal for the same grant or a
    successful Test. Other sign-in requests still require the person.

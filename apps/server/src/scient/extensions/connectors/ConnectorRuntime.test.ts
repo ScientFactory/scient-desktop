@@ -1434,17 +1434,24 @@ describe("connector token lifecycle", () => {
       Effect.gen(function* () {
         const { connectorId, revision } = yield* signedInOnDisk();
         let available = false;
+        let canReadQuietly = false;
+        let reads = 0;
+        const accounts = Layer.mock(AccountsService)({
+          openWithoutPrompt: Effect.sync(() => canReadQuietly),
+        });
         const restarted = yield* makeHarness({
           wrapCredentials: (store) => ({
             ...store,
-            readOwned: (ref, owner) =>
-              available
+            readOwned: (ref, owner) => {
+              reads++;
+              return available
                 ? store.readOwned(ref, owner)
                 : Effect.fail(
                     new ExtensionsError({ reason: "state-unavailable", message: "private detail" }),
-                  ),
+                  );
+            },
           }),
-        });
+        }).pipe(Effect.provide(accounts));
         restarted.delivered.add(connectorId);
         const before = vendor.upstream.length;
         const discovery = yield* readText(yield* restarted.proxy(connectorId, initialize(1)));
@@ -1453,7 +1460,12 @@ describe("connector token lifecycle", () => {
         expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("unreachable");
         expect(vendor.upstream).toHaveLength(before);
         const delivery = () => restarted.runtime.resolveDelivery({ projectId: PROJECT });
+        const attempts = reads;
         expect((yield* delivery()).eligible[0]?.authRevision).toBe(revision);
+        expect(reads).toBe(attempts);
+        canReadQuietly = true;
+        expect((yield* delivery()).eligible[0]?.authRevision).toBe(revision);
+        expect(reads).toBe(attempts + 1);
         expect((yield* restarted.runtime.list()).connectors[0]).toMatchObject({
           status: "connected",
           authRevision: revision,
@@ -1470,6 +1482,50 @@ describe("connector token lifecycle", () => {
         });
         expect(vendor.refreshCount).toBe(0);
       }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live.each(["damaged ciphertext", "undecodable envelope"])(
+    "asks for a fresh sign-in and accepts it after %s",
+    (damage) =>
+      Effect.gen(function* () {
+        const { connectorId } = yield* signedInOnDisk();
+        const config = yield* ServerConfig.ServerConfig;
+        const [name] = yield* connectorSecrets(config);
+        yield* Effect.promise(async () => {
+          const path = NodePath.join(config.secretsDir, name!);
+          const bytes = await NodeFSP.readFile(path);
+          bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 1;
+          await NodeFSP.writeFile(path, damage === "damaged ciphertext" ? bytes : '{"format":2}');
+        });
+        const restarted = yield* makeHarness();
+        const before = vendor.upstream.length;
+        expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("needs-auth");
+        expect(vendor.upstream).toHaveLength(before);
+        expect((yield* restarted.runtime.list()).connectors[0]?.status).toBe("needs-auth");
+        expect((yield* restarted.signIn(connectorId)).response.status).toBe(200);
+        expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("ok");
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("Undo keeps the prior OAuth status while the vault is unavailable", () =>
+    Effect.gen(function* () {
+      const { connectorId } = yield* signedInOnDisk();
+      let locked = true;
+      const restarted = yield* makeHarness({
+        wrapCredentials: (store) => ({
+          ...store,
+          readOwned: (ref, owner) =>
+            locked
+              ? Effect.fail(new ExtensionsError({ reason: "state-unavailable", message: "Locked" }))
+              : store.readOwned(ref, owner),
+        }),
+      });
+      yield* restarted.runtime.remove({ connectorId, removedBy: "agent" });
+      yield* restarted.runtime.undo({ connectorId });
+      expect((yield* restarted.runtime.list()).connectors[0]?.status).toBe("connected");
+      locked = false;
+      expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("ok");
+    }).pipe(Effect.provide(testLayer)),
   );
 
   it.live("still asks for sign-in when a cold read confirms the credential is absent", () =>
@@ -1499,7 +1555,7 @@ describe("connector token lifecycle", () => {
       ).toMatchObject([{ connectorId, authRevision: revision + 1 }]);
       vendor.validTokens.clear();
       vendor.refreshMode = "invalid_grant";
-      yield* restarted.runtime.test({ connectorId });
+      expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("needs-auth");
       expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("needs-auth");
       expect((yield* restarted.runtime.resolveDelivery({ projectId: PROJECT })).eligible).toEqual(
         [],
