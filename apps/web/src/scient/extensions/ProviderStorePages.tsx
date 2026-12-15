@@ -548,8 +548,8 @@ function ConnectedStoreDetail({
       />
       <AboutCard
         rows={[
-          entry.kind !== "codex" || !entry.apps.length
-            ? [gt`Works with`, storeCompatibility(entry.kind, entry.id, messages)]
+          entry.kind === "codex" && !entry.apps.length
+            ? [gt`Works with`, codexPluginCompatibility(entry.id, messages)]
             : [
                 // Who this listing's copy reaches; other agents' copies are under Your agents.
                 gt`This version`,

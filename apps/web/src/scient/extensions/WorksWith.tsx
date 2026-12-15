@@ -11,7 +11,9 @@ import {
   audienceLabel,
   audienceNames,
   audienceSupport,
+  canLoadClaudePlugins,
   listLabels,
+  providerAvailable,
   worksWithCardAgents,
 } from "./extensionsView";
 
@@ -103,18 +105,22 @@ export function WorksWithValue({
   const gt = useGT();
   const messages = useMessages();
   const { inventory, providers } = useExtensionsEnvironment();
-  const support = audienceSupport(audience, providers, inventory?.providerSupport ?? [], messages);
-  if (support.length === 0) {
+  const candidates =
+    audience.layer === "shared"
+      ? providers.filter((agent) => providerAvailable(agent) && canLoadClaudePlugins(agent))
+      : providers;
+  const support = audienceSupport(audience, candidates, inventory?.providerSupport ?? [], messages);
+  const usable = worksWithCardAgents(audience, support);
+  if (support.length === 0 || (audience.layer === "shared" && !usable.length)) {
     return (
       <span className="text-muted-foreground">
         <T>No agents reported</T>
       </span>
     );
   }
-  const usable = worksWithCardAgents(audience, support);
-  // Beside its "Works with" label the value is the names alone; chosen agents are named.
   const count =
-    audience.layer === "scient" && audience.agents !== undefined && usable.length > 0
+    audience.layer === "shared" ||
+    (audience.layer === "scient" && audience.agents !== undefined && usable.length > 0)
       ? listLabels(
           usable.map((entry) => entry.displayName),
           messages,

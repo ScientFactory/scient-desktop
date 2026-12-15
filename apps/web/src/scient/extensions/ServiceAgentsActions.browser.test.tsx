@@ -3,6 +3,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { createContext, useContext } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { ACCOUNT_SERVICES, type AccountService } from "./accountServices";
@@ -53,6 +54,7 @@ const providers = [
     pluginHomes: { claude: "/h/claude" },
   },
 ];
+const SharedListing = createContext(false);
 const NeedsUpdate = createContext(false);
 const entry = Atom.make(() => ({
   data: {
@@ -88,6 +90,7 @@ vi.mock("./ExtensionsPage", async (orig) => ({
     };
   },
 }));
+vi.mock("./PluginContents", () => ({ PluginContents: () => null }));
 vi.mock("./useWindowFocusRefresh", () => ({ useWindowFocusRefresh: () => {} }));
 const act = vi.fn();
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => act }));
@@ -102,11 +105,49 @@ vi.mock("../../state/query", async (orig) => {
     ...(await orig<typeof import("../../state/query")>()),
     useEnvironmentQuery: () => {
       const value = useAtomValue(entry);
-      return useContext(NeedsUpdate)
+      const shared = useContext(SharedListing);
+      const update = useContext(NeedsUpdate);
+      if (shared)
+        return { data: { ...value.data, kind: "shared", id: "kit@claude-plugins-official" } };
+      return update
         ? { data: { ...value.data, storeUnavailable: true, storeUnavailableStep: "update" } }
         : value;
     },
   };
+});
+
+const sharedListing = (agent: unknown) => (
+  <Current value={[providers[1], agent]}>
+    <SharedListing value>
+      <ProviderStoreDetailPage instanceId="claude" entryId="kit@claude-plugins-official" />
+    </SharedListing>
+  </Current>
+);
+
+it("names only agents that can load the Claude listing from this home", async () => {
+  await using screen = await render(sharedListing({ ...providers[3], version: "0.1.2" }));
+  expect(screen.getByText("This version").query()).toBeTruthy();
+  const claude = screen.getByRole("button", { name: "Works with: Claude (research)", exact: true });
+  expect(claude.query()).toBeTruthy();
+  await screen.rerender(sharedListing({ ...providers[3], enabled: false }));
+  expect(claude.query()).toBeTruthy();
+  await screen.rerender(sharedListing(providers[3]));
+  expect(
+    screen.getByRole("button", { name: "Works with: Claude (research) and Scient Agent" }).query(),
+  ).toBeTruthy();
+  await screen.rerender(sharedListing({ ...providers[3], pluginHomes: { claude: "/other" } }));
+  expect(claude.query()).toBeTruthy();
+});
+
+it("keeps the agent details for the Antigravity listing", async () => {
+  await using screen = await render(
+    <Current value={[{ ...providers[2], displayName: "Antigravity (work)" }]}>
+      <ProviderStoreDetailPage instanceId="agy" entryId="kit@antigravity" />
+    </Current>,
+  );
+  expect(screen.getByText("This version").query()).toBeTruthy();
+  await screen.getByRole("button", { name: "Works with: Antigravity only" }).click();
+  await expect.element(page.getByRole("dialog").getByText("Antigravity (work)")).toBeVisible();
 });
 
 /** A plugin page's card at a 360px window: the page's side padding leaves 312px. */

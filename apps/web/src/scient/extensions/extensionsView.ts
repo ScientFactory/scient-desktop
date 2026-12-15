@@ -592,6 +592,16 @@ export function providerStoreAudience(
   );
 }
 
+// A Scient instance can list the Claude marketplace before it can load its plugins.
+export function canLoadClaudePlugins(provider: ServerProvider): boolean {
+  return (
+    provider.driver === "claudeAgent" ||
+    (provider.driver === "scient" &&
+      provider.usesClaudePlugins === true &&
+      supportsScientClaudePlugins(provider.version))
+  );
+}
+
 export function audienceReaches(audience: ExtensionAudience, provider: ServerProvider): boolean {
   switch (audience.layer) {
     case "scient":
@@ -600,10 +610,7 @@ export function audienceReaches(audience: ExtensionAudience, provider: ServerPro
       return (
         provider.instanceId === audience.ownerInstanceId ||
         (sameHome(provider.pluginHomes?.claude, audience.pluginHome) &&
-          (provider.driver === "claudeAgent" ||
-            (provider.driver === "scient" &&
-              supportsScientClaudePlugins(provider.version) &&
-              provider.usesClaudePlugins === true)))
+          canLoadClaudePlugins(provider))
       );
     case "codex":
       return (
