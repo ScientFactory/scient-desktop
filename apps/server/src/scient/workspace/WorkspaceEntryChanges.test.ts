@@ -154,6 +154,67 @@ it.layer(layer, { excludeTestServices: true })("changeWorkspaceEntries", (it) =>
         expect((yield* inspect()).inbox).toMatchObject({ path: "Queue", count: 1 });
       }),
   );
+  it.effect("allows recovery in a large workspace after the original Inbox is deleted", () =>
+    Effect.gen(function* () {
+      const { project, home, write, read } = yield* fixture;
+      yield* Effect.promise(async () => {
+        await initializeScientProject({ root: project, title: "Previous" });
+        await NodeFSP.rm(NodePath.join(project, "Inbox - Previous"), { recursive: true });
+        for (let i = 0; i < 2050; i += 50) {
+          await Promise.all(
+            Array.from({ length: 50 }, (_, n) =>
+              NodeFSP.mkdir(NodePath.join(project, `run-${i + n}`)),
+            ),
+          );
+        }
+        await write("child/.scient/project.json", "separate");
+        await write("GIT~1/file");
+        await write("repo/HEAD");
+        await write("repo/objects/file");
+        await write("repo/refs/file");
+      });
+      const assign = (folder: string) =>
+        change(project, home, { _tag: "inbox", action: "assign", folder });
+      expect(
+        (yield* change(project, home, { _tag: "inbox", action: "inspect" })).inbox?.path,
+      ).toBeNull();
+      const result = yield* change(project, home, {
+        _tag: "inbox",
+        action: "create",
+        title: "New Title",
+      });
+      expect(result.inbox?.path).toBe("Inbox - New Title");
+      yield* Effect.promise(() => write("Inbox - New Title/other/.scient-inbox", "unrelated"));
+      yield* change(project, home, {
+        _tag: "copy",
+        items: [{ from: "Inbox - New Title", to: "Copy" }],
+        collision: "ask",
+      });
+      expect(yield* Effect.promise(() => read("Copy/.scient-inbox"))).toBeNull();
+      expect(yield* Effect.promise(() => read("Copy/other/.scient-inbox"))).toBe("unrelated");
+      yield* change(project, home, {
+        _tag: "inbox",
+        action: "remove",
+        folder: "Inbox - New Title",
+      });
+      for (const folder of ["child", "repo", "GIT~1"]) yield* assign(folder).pipe(Effect.flip);
+      expect((yield* assign("Copy")).inbox?.path).toBe("Copy");
+    }),
+  );
+  it.effect("keeps invalid Inbox metadata intact", () =>
+    Effect.gen(function* () {
+      const { project, home, write, read } = yield* fixture;
+      yield* Effect.promise(() => initializeScientProject({ root: project, title: "Study" }));
+      for (const value of ["{", JSON.stringify({ projectId: "other", path: "Incoming" })]) {
+        yield* Effect.promise(() => write(".scient/inbox.json", value));
+        const error = yield* change(project, home, { _tag: "inbox", action: "create" }).pipe(
+          Effect.flip,
+        );
+        expect(error.message).toContain("Invalid Inbox location");
+        expect(yield* Effect.promise(() => read(".scient/inbox.json"))).toBe(value);
+      }
+    }),
+  );
   describe("move and copy", () => {
     it.effect("moves files and folders, picks free names, and never puts a folder in itself", () =>
       Effect.gen(function* () {

@@ -10,16 +10,15 @@ import {
   SCIENT_INBOX_MARKER,
 } from "@scientfactory/project-init";
 import type { WorkspaceEntryChange, WorkspaceInboxStatus } from "@t3tools/contracts";
+import { isProtectedGitPath, isGitMetadataName } from "./ProtectedGitPath.ts";
 import { workspaceEntryDisposition } from "./WorkspaceEntryPolicy.ts";
 
 type Request = Extract<WorkspaceEntryChange, { _tag: "inbox" }>;
-const metadata = new Set([
-  SCIENT_AGENTS_FILE,
-  SCIENT_INBOX_MARKER,
-  ".DS_Store",
-  "desktop.ini",
-  "Thumbs.db",
-]);
+const metadata = new Set(
+  [SCIENT_AGENTS_FILE, SCIENT_INBOX_MARKER, ".DS_Store", "desktop.ini", "Thumbs.db"].map((name) =>
+    name.toLowerCase(),
+  ),
+);
 const changing = new Set<string>();
 const hintFile = (root: string) => NodePath.join(root, ".scient", "inbox.json");
 
@@ -35,7 +34,7 @@ async function stat(file: string) {
 function allowed(folder: string) {
   return (
     folder.length <= 4096 &&
-    !/[\\:\0]/u.test(folder) &&
+    !/[\\\0]/u.test(folder) &&
     folder
       .split("/")
       .every(
@@ -43,7 +42,9 @@ function allowed(folder: string) {
           part &&
           part !== "." &&
           part !== ".." &&
-          !/[. ]$/u.test(part) &&
+          !isGitMetadataName(part) &&
+          !/^(?:cvs|\.ds_store)$/iu.test(part) &&
+          (NodePath.sep !== "\\" || !/:|[. ]$/u.test(part)) &&
           !/^\.scient(?:-next)?$/iu.test(part),
       ) &&
     workspaceEntryDisposition(folder.toLowerCase()).mutation === "files" &&
@@ -71,15 +72,30 @@ async function matches(root: string, folder: string, id: string) {
   );
 }
 
+// A duplicate must not inherit this project's designation. Keep unrelated
+// files of the same name, including markers inside separate child projects.
+export async function isProjectInboxMarker(root: string, file: string) {
+  const folder = NodePath.relative(root, NodePath.dirname(file)).split(NodePath.sep).join("/");
+  if (!(await directory(root, folder))) return false;
+  const identity = await readScientProjectIdentity(root).catch(() => null);
+  return !!identity && matches(root, folder, identity.projectId);
+}
+
 async function hint(root: string, projectId: string, original?: string) {
   const file = hintFile(root);
   const info = await stat(file);
   if (!info) return typeof original === "string" ? original : undefined;
   if (info.isFile() && info.size <= 32768) {
-    const value = JSON.parse(await NodeFSP.readFile(file, "utf8")) as {
+    const contents = await NodeFSP.readFile(file, "utf8");
+    let value: {
       projectId?: unknown;
       path?: unknown;
     } | null;
+    try {
+      value = JSON.parse(contents);
+    } catch {
+      throw new Error("Invalid Inbox location in .scient/inbox.json.");
+    }
     if (
       value?.projectId === projectId &&
       (value.path === null || (typeof value.path === "string" && allowed(value.path)))
@@ -109,74 +125,105 @@ async function status(root: string, folder: string): Promise<WorkspaceInboxStatu
   const items = await NodeFSP.readdir(NodePath.join(root, folder));
   return {
     path: folder,
-    count: items.filter((item) => !metadata.has(item)).length,
+    count: items.filter((item) => !metadata.has(item.toLowerCase())).length,
     suggestions: [],
   };
 }
 
-// A valid hint costs one marker check. Search more deeply only to recover a
-// moved marker or suggest existing folders on an explicit request.
+// A read never edits project metadata. Remember rediscovered locations, checking
+// the marker again each time. Briefly suppress repeated misses on passive refresh.
+const recovered = new Map<string, { folder: string | null; at: number }>();
+function remember(key: string, folder: string | null) {
+  if (recovered.size >= 64) recovered.delete(recovered.keys().next().value!);
+  recovered.set(key, { folder, at: performance.now() });
+}
+
 export async function inspectProjectInbox(
   root: string,
-  suggest = false,
+  mode: "list" | "inspect" | "change" = "list",
 ): Promise<WorkspaceInboxStatus> {
   const identity = await readScientProjectIdentity(root);
   const preferred = await hint(root, identity.projectId, identity.inboxFolder);
-  if (preferred === null && !suggest) return { path: null, count: 0, suggestions: [] };
-  if (
-    preferred &&
-    (await directory(root, preferred)) &&
-    (await matches(root, preferred, identity.projectId))
-  ) {
-    return status(root, preferred);
-  }
-  const queue = [""];
+  const key = JSON.stringify([root, identity.projectId, preferred]);
+  const cached = recovered.get(key);
   const suggestions: string[] = [];
-  let checked = 0;
+  const empty = { path: null, count: 0, suggestions };
+  if (preferred === null && mode !== "inspect") return empty;
+  for (const candidate of new Set([preferred, cached?.folder])) {
+    if (
+      candidate &&
+      (await directory(root, candidate)) &&
+      (await matches(root, candidate, identity.projectId))
+    ) {
+      return status(root, candidate);
+    }
+  }
+  if (mode === "list" && cached?.folder === null && performance.now() - cached.at < 5000)
+    return empty;
+  // Explicit changes can still replace a missing Inbox when the recovery
+  // window is exhausted. The newly saved hint takes precedence over old copies.
+  let remaining = mode === "list" ? 256 : 2048;
+  const queue = [""];
   for (const parent of queue) {
-    const children = await NodeFSP.readdir(NodePath.join(root, parent), { withFileTypes: true });
+    const location = NodePath.join(root, parent);
+    const children = await NodeFSP.readdir(location, { withFileTypes: true }).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (parent && ["ENOENT", "EPERM", "EACCES"].includes(error.code ?? "")) return [];
+        throw error;
+      },
+    );
     for (const child of children) {
       if (!child.isDirectory()) continue;
       const folder = parent ? `${parent}/${child.name}` : child.name;
       if (!allowed(folder)) continue;
-      if (++checked > 2048) {
-        if (preferred)
-          throw new Error(
-            "Could not locate the previous Inbox. Restore its folder before adding another.",
-          );
-        return { path: null, count: 0, suggestions };
+      if (remaining-- === 0) {
+        remember(key, null);
+        return empty;
       }
-      if (!(await directory(root, folder))) continue;
-      if (preferred !== null && (await matches(root, folder, identity.projectId)))
-        return status(root, folder);
+      const childPath = NodePath.join(root, folder);
+      if (await stat(NodePath.join(childPath, ".scient"))) continue;
       if (
-        suggest &&
+        preferred !== null &&
+        (await matches(root, folder, identity.projectId)) &&
+        (await directory(root, folder))
+      ) {
+        remember(key, folder);
+        return status(root, folder);
+      }
+      if (
+        mode === "inspect" &&
         /^_?(?:inbox|incoming)(?: - .+)?$/iu.test(child.name) &&
-        !(await stat(NodePath.join(root, folder, SCIENT_INBOX_MARKER)))
+        !(await stat(NodePath.join(childPath, SCIENT_INBOX_MARKER))) &&
+        !(await isProtectedGitPath(NodePath.join(childPath, SCIENT_AGENTS_FILE)))
       )
         suggestions.push(folder);
-      if (preferred || (suggest && parent === "")) queue.push(folder);
+      if (preferred || (mode === "inspect" && !parent)) queue.push(folder);
     }
   }
-  return { path: null, count: 0, suggestions: suggestions.sort() };
+  remember(key, null);
+  return empty;
 }
 
 export async function manageProjectInbox(
   cwd: string,
-  request: Pick<Request, "action" | "folder">,
+  request: Pick<Request, "action" | "folder" | "title">,
 ): Promise<WorkspaceInboxStatus> {
   const root = await NodeFSP.realpath(cwd);
-  if (request.action === "inspect") return inspectProjectInbox(root, true);
+  if (request.action === "inspect") return inspectProjectInbox(root, "inspect");
   if (changing.has(root)) throw new Error("An Inbox change is already in progress.");
   changing.add(root);
   try {
-    const current = await inspectProjectInbox(root);
+    const current = await inspectProjectInbox(root, "change");
     const { projectId } = await readScientProjectIdentity(root);
     if (request.action === "remove") {
       if (!current.path || current.path !== request.folder)
         throw new Error("The Inbox changed. Refresh Files and try again.");
       const marker = NodePath.join(root, current.path, SCIENT_INBOX_MARKER);
-      if (!(await matches(root, current.path, projectId)))
+      if (
+        (await isProtectedGitPath(marker)) ||
+        !(await directory(root, current.path)) ||
+        !(await matches(root, current.path, projectId))
+      )
         throw new Error("The Inbox marker changed.");
       await NodeFSP.unlink(marker);
       await saveHint(root, projectId, null);
@@ -188,26 +235,43 @@ export async function manageProjectInbox(
       return current;
     }
     const creating = request.action === "create";
-    const folder = creating ? await availableInbox(root, NodePath.basename(root)) : request.folder;
+    const folder = creating
+      ? await availableInbox(root, request.title ?? NodePath.basename(root))
+      : request.folder;
     if (!folder || !allowed(folder) || (!creating && !(await directory(root, folder))))
       throw new Error(
         "Choose an existing project folder outside managed folders and symbolic links.",
       );
     const location = NodePath.join(root, folder);
-    if (creating) await NodeFSP.mkdir(location);
     const marker = NodePath.join(location, SCIENT_INBOX_MARKER);
-    if (await stat(marker))
-      throw new Error("This folder already contains an Inbox marker. It was left unchanged.");
     const rules = NodePath.join(location, SCIENT_AGENTS_FILE);
-    const existing = await stat(rules);
-    if (existing && !existing.isFile()) throw new Error("AGENTS.md must be a regular file.");
-    // Reserve the designation before publishing a marker. Never rewrite project identity or user instructions.
-    await saveHint(root, projectId, folder);
+    if (await isProtectedGitPath(marker)) throw new Error("Choose a folder outside Git metadata.");
+    if (creating) await NodeFSP.mkdir(location);
+    let addedRules = false;
+    let reserved = false;
     try {
-      if (!existing) await NodeFSP.writeFile(rules, inboxGuidance, { flag: "wx" });
-      await NodeFSP.writeFile(marker, projectId + "\n", { flag: "wx" });
+      const hasMarker = await stat(marker);
+      if (hasMarker && !(await matches(root, folder, projectId)))
+        throw new Error("This folder already contains an Inbox marker. It was left unchanged.");
+      const existing = await stat(rules);
+      if (existing && !existing.isFile()) throw new Error("AGENTS.md must be a regular file.");
+      await saveHint(root, projectId, folder);
+      reserved = true;
+      if (!existing) {
+        await NodeFSP.writeFile(rules, inboxGuidance, { flag: "wx" });
+        addedRules = true;
+      }
+      if (!hasMarker) await NodeFSP.writeFile(marker, projectId + "\n", { flag: "wx" });
     } catch (error) {
-      await saveHint(root, projectId, null);
+      if (reserved) await saveHint(root, projectId, null).catch(() => undefined);
+      if (creating) {
+        if (
+          addedRules &&
+          (await NodeFSP.readFile(rules, "utf8").catch(() => null)) === inboxGuidance
+        )
+          await NodeFSP.unlink(rules).catch(() => undefined);
+        await NodeFSP.rmdir(location).catch(() => undefined);
+      }
       throw error;
     }
     return await status(root, folder);

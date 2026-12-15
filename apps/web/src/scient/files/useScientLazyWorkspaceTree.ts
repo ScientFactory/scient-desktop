@@ -45,7 +45,7 @@ export const SCIENT_FILE_BROWSER_TREE_UNSAFE_CSS = `${PIERRE_TREE_UNSAFE_CSS}
 
   /* Keep the real path for selection, drag, and inline rename. Pierre renders
      our two text parts in the decoration lane, beside the ordinary chevron. */
-  [data-item-type="folder"]:has([style*="--scient-inbox-label"]):not(:has(input)) {
+  [data-item-type="folder"]:has([style*="--scient-inbox-label"]):not(:has(input), [data-item-search-match="true"], :has([data-item-search-match="true"])) {
     [data-item-section="content"] { display: none; }
     [data-item-section="decoration"] {
       flex: 1;
@@ -82,7 +82,7 @@ export const SCIENT_FILE_BROWSER_TREE_UNSAFE_CSS = `${PIERRE_TREE_UNSAFE_CSS}
       }
     }
   }
-  [data-item-type="folder"]:has(input) [data-item-section="decoration"]:has([style*="--scient-inbox-label"]) {
+  [data-item-type="folder"]:is(:has(input), [data-item-search-match="true"], :has([data-item-search-match="true"])) [data-item-section="decoration"]:has([style*="--scient-inbox-label"]) {
     display: none;
   }
 `;
@@ -107,6 +107,7 @@ export function scientReadOnlyRowDecoration(
     const relativePath = item.path.replace(/\/$/, "");
     if (
       row.kind === "directory" &&
+      treeEntriesRef.current.get(relativePath)?.inboxCount === undefined &&
       row.isExpanded &&
       loadingDirectoriesRef.current.has(relativePath)
     ) {
@@ -119,8 +120,9 @@ export function scientReadOnlyRowDecoration(
         : (relativePath.split("/").at(-1) ?? relativePath);
       const badge = count > 0 ? String(count) : "";
       return {
-        text: label + badge,
+        text: badge ? `${label} ${badge}` : label,
         title: relativePath,
+        ...(overleafFoldersRef?.current.has(relativePath) ? { icon: OVERLEAF_TREE_ICON } : {}),
         parts: [
           { text: label, color: "var(--scient-inbox-label, currentColor)" },
           { text: badge, color: "var(--trees-fg-muted-override)" },

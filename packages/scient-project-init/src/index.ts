@@ -159,6 +159,7 @@ export async function availableInbox(root: string, title: string) {
   const base = inboxName(title);
   let name = base;
   for (let index = 2; (await snapshotPath(NodePath.join(root, name))).kind !== "missing"; index++) {
+    if (index > 10000) throw new Error("No available Inbox name. Choose an existing folder.");
     name = `${base} (${index})`;
   }
   return name;

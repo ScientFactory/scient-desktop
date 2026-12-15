@@ -23,7 +23,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import type { WorkspaceFileSystem } from "../../workspace/WorkspaceFileSystem.ts";
-import { manageProjectInbox } from "./ProjectInbox.ts";
+import { SCIENT_INBOX_MARKER } from "@scientfactory/project-init";
+import { isProjectInboxMarker, manageProjectInbox } from "./ProjectInbox.ts";
 import { workspaceEntryDisposition } from "./WorkspaceEntryPolicy.ts";
 import {
   moveToTrash,
@@ -117,13 +118,19 @@ async function movePath(from: string, to: string): Promise<void> {
   }
 }
 
-const copyPath = (from: string, to: string) =>
+const copyPath = (from: string, to: string, projectRoot?: string) =>
   NodeFSP.cp(from, to, {
     recursive: true,
     errorOnExist: true,
     force: false,
     preserveTimestamps: true,
     verbatimSymlinks: true,
+    // Cross-volume moves must preserve everything before removing the source.
+    filter: (source) =>
+      !projectRoot ||
+      source === from ||
+      NodePath.basename(source) !== SCIENT_INBOX_MARKER ||
+      isProjectInboxMarker(projectRoot, source).then((marker) => !marker),
   });
 
 interface TrashedEntry {
@@ -286,7 +293,7 @@ async function transferEntries(input: {
       }
     }
     if (mode === "move") await movePath(pair.from.absolutePath, destination.absolutePath);
-    else await copyPath(pair.from.absolutePath, destination.absolutePath);
+    else await copyPath(pair.from.absolutePath, destination.absolutePath, input.cwd);
     completed.push({ from: pair.from.relativePath, to: destination.relativePath });
   }
 }
@@ -358,7 +365,7 @@ export const changeWorkspaceEntries = Effect.fn("WorkspaceEntryChanges.change")(
   switch (change._tag) {
     case "inbox": {
       // Validate the workspace against the same root resolver as other Files operations.
-      yield* resolve("AGENTS.md");
+      yield* resolve(change.folder ? `${change.folder}/AGENTS.md` : "AGENTS.md");
       return yield* Effect.tryPromise({
         try: async (): Promise<WorkspaceEntryChangeResult> => ({
           entries: [],

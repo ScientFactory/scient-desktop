@@ -167,6 +167,7 @@ export default function FileBrowserPanel({
   // SCIENT-FORK:START — New document and Connect for a folder (scient/files)
   const folderActions = useScientFolderActions({
     inbox: treeSnapshot.inbox,
+    projectName,
     environmentId,
     cwd,
     selectedPath,
@@ -228,6 +229,7 @@ export default function FileBrowserPanel({
       const fileMenuItems = fileContextMenu.buildItems(fileTarget);
       // SCIENT-FORK:START — the file management groups around the upstream items
       const manageItems = fileActions.menuItems(item.path);
+      const inboxItems = folderActions.inboxItems(relativePath);
       // SCIENT-FORK:END
       const canOpenPreview =
         onOpenFilePreview !== undefined &&
@@ -238,12 +240,14 @@ export default function FileBrowserPanel({
       void settlePromise(async () => {
         const clicked = await api.contextMenu.show(
           [
-            // SCIENT-FORK:START — put the two Inbox actions first for this folder.
-            ...folderActions.inboxItems(relativePath),
+            // SCIENT-FORK:START — Inbox actions for this folder.
+            ...inboxItems,
             // SCIENT-FORK:END
             ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
             // SCIENT-FORK:START — Open with lists every app the computer offers
-            ...(await fileActions.withOpenWith(item.path, fileMenuItems)),
+            ...(await fileActions.withOpenWith(item.path, fileMenuItems)).map((entry, index) =>
+              index === 0 && inboxItems.length > 0 ? { ...entry, separatorBefore: true } : entry,
+            ),
             // SCIENT-FORK:END
             // SCIENT-FORK:START — files that open rendered by default can open as source;
             // then Add to chat, new items (start a document in, or connect, this folder), and edit

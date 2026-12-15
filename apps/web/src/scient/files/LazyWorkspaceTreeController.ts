@@ -161,6 +161,7 @@ export class LazyWorkspaceTreeController {
     if (this.#destroyed || from === to) return;
     const renamePath = (path: string) =>
       path === from || path.startsWith(`${from}/`) ? to + path.slice(from.length) : path;
+    if (this.#inbox?.path) this.#inbox = { ...this.#inbox, path: renamePath(this.#inbox.path) };
     const moved = this.#entries.get(from);
     for (const [path, entry] of Array.from(this.#entries)) {
       const next = renamePath(path);

@@ -19,7 +19,6 @@ import {
   Project,
   ProjectCreatePayload,
   ProjectUpdatePayload,
-  WorkspaceInboxAction,
   WorkspaceInboxStatus,
   ProjectId,
   OrchestratorMcpClientRequestId,
@@ -65,7 +64,7 @@ const shared = {
 };
 const ProjectListTool = Tool.make("scient_project_list", {
   ...shared,
-  description: "List projects. Pages can shift.",
+  description: "List projects. Pages may shift.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     cursor: Schema.optional(NonNegativeInt),
@@ -80,10 +79,10 @@ const ProjectListTool = Tool.make("scient_project_list", {
   .annotate(Tool.Destructive, false);
 const ProjectReadTool = Tool.make("scient_project_read", {
   ...shared,
-  description: "Read one project: workspace and saved scripts.",
+  description: "Read workspace, scripts and Inbox for the current checkout or projectId.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    projectId: ProjectId,
+    projectId: Schema.optionalKey(ProjectId),
   }),
 })
   .annotate(Tool.Readonly, true)
@@ -91,11 +90,11 @@ const ProjectReadTool = Tool.make("scient_project_read", {
 const ProjectInboxTool = Tool.make("scient_project_inbox", {
   ...shared,
   description:
-    "Inspect a Scient project's Inbox and candidate folders, create one, assign an existing folder or remove its designation. Assign and remove require the project-relative folder. Leaves files and existing rules intact.",
+    "Create an Inbox or assign/remove by project-relative folder. Keeps files and rules. Inspect via scient_project_read.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    projectId: ProjectId,
-    action: WorkspaceInboxAction,
+    projectId: Schema.optionalKey(ProjectId),
+    action: Schema.Literals(["create", "assign", "remove"]),
     folder: Schema.optionalKey(NonBlankString),
   }),
   success: WorkspaceInboxStatus,
@@ -103,7 +102,7 @@ const ProjectInboxTool = Tool.make("scient_project_inbox", {
 const ProjectCreateTool = Tool.make("scient_project_create", {
   ...shared,
   description:
-    "Initialize from title in Scient Projects (optional startingPoint, existing absolute parentDirectory) or register workspaceRoot as is (createWorkspaceRootIfMissing to create).",
+    "Create by title (startingPoint, absolute existing parentDirectory optional) or register workspaceRoot as is. createWorkspaceRootIfMissing creates it.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...ProjectCreatePayload.fields,
@@ -117,7 +116,7 @@ const ProjectCreateTool = Tool.make("scient_project_create", {
 }).annotate(Tool.Destructive, true);
 const ProjectUpdateTool = Tool.make("scient_project_update", {
   ...shared,
-  description: "Update one project's settings. Omitted fields are unchanged.",
+  description: "Change only supplied project settings.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
@@ -127,7 +126,7 @@ const ProjectUpdateTool = Tool.make("scient_project_update", {
 }).annotate(Tool.Destructive, true);
 const ProjectDeleteTool = Tool.make("scient_project_delete", {
   ...shared,
-  description: "Delete one project. Nonempty needs `force: true`. Folder on disk stays.",
+  description: "Delete project, keep folder. Nonempty needs force.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
@@ -142,7 +141,7 @@ const ProjectDeleteTool = Tool.make("scient_project_delete", {
 const ProjectCloneTool = Tool.make("scient_project_clone", {
   ...shared,
   description:
-    "Clone a repository (`destinationPath` new or empty). Register after with `t3_project_create`, with the same `environmentId`.",
+    "Clone to new/empty destinationPath. Then scient_project_create in same environment.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...SourceControlCloneRepositoryInput.fields,
@@ -177,7 +176,7 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
       Schema.Array(Schema.Struct({ path: NonBlankString }))
         .check(Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX))
         .annotate({
-          description: "Tracked Git folders to give a worktree. Default: all, or none above 8.",
+          description: "Tracked repos. Default all, none over 8.",
         }),
     ),
     // SCIENT-FORK:END
@@ -186,13 +185,13 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
 const ThreadLaunchTool = Tool.make("scient_thread_launch", {
   ...shared,
   description:
-    "Start a top-level thread with `message`. Defaults to your project, model and modes. Outside a thread pass `projectId` or `scratch`. Stay within your modes. Retry with the same `clientRequestId`. Follow via `t3_thread_read` or `t3_thread_wait`. Cite its `link` verbatim.",
+    "New top-level thread. Inherits project, model and mode limits. Outside, pass projectId or scratch. Reuse clientRequestId on retry. Then use scient_thread_inspect or scient_thread_wait. Cite link verbatim.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
     scratch: Schema.optional(
       Schema.Boolean.annotate({
-        description: "New Scratch folder. Excludes `projectId` and `workspaceStrategy`.",
+        description: "Fresh folder. Excludes projectId and workspaceStrategy.",
       }),
     ),
     title: TrimmedNonEmptyString,
@@ -203,24 +202,24 @@ const ThreadLaunchTool = Tool.make("scient_thread_launch", {
     workspaceStrategy: Schema.optional(
       ThreadLaunchWorkspaceStrategy.annotate({
         description:
-          "'worktree': new checkout from `baseRef` (omit for project default branch). Honor a requested base. Otherwise, independent work uses `remote/branch` (e.g. `origin/main`) with `startFromOrigin: true`; with no remote, local default. Unpublished or stacked work: local base, `startFromOrigin: false`. 'existing_worktree': bind `worktreePath`. 'root': project checkout, the default, not your worktree. Uncommitted edits are not copied.",
+          "Default root = project checkout. existing_worktree binds worktreePath. worktree excludes uncommitted edits. Honor requested baseRef (default branch if omitted). Independent: remote/branch with startFromOrigin true or local default without remote. Stacked/unpublished: local base, false.",
       }),
     ),
     message: Schema.optional(
       Schema.String.check(Schema.isMaxLength(120000)).annotate({
-        description: "First prompt. Omit it and `attachments` for idle.",
+        description: "Idle if no message or attachments.",
       }),
     ),
     attachments: Schema.optional(Schema.Array(McpAttachmentInput).check(Schema.isMaxLength(8))),
     outputSchema: Schema.optional(
       Schema.Record(Schema.String, Schema.Json).annotate({
-        description: "As in `t3_thread_send`. Needs `message`.",
+        description: "Like scient_thread_send. Needs message.",
       }),
     ),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
     notifyOnCompletion: Schema.optional(
       Schema.Boolean.annotate({
-        description: "Wake once to act on the first run’s result. Best effort.",
+        description: "Wake once after first run, best effort.",
       }),
     ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */

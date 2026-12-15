@@ -35,6 +35,7 @@ export type WorkspaceInboxStatus = typeof WorkspaceInboxStatus.Type;
 export const WorkspaceEntryChange = Schema.Union([
   Schema.TaggedStruct("inbox", {
     action: WorkspaceInboxAction,
+    title: Schema.optionalKey(TrimmedNonEmptyString),
     folder: Schema.optionalKey(EntryPath),
   }),
   /** A new empty folder or file; a taken name becomes "name 2", "name 3". */

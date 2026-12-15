@@ -1,3 +1,4 @@
+import { FileMetadataThreadContext } from "~/hooks/FileMetadataThreadProvider";
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -27,7 +28,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { readProjects, readThreadShell } from "~/state/entities";
-import { useState, useRef, type RefObject } from "react";
+import { use, useState, useRef, type RefObject } from "react";
 
 import { m } from "~/i18n/messages";
 
@@ -58,6 +59,7 @@ export function useScientFolderActions(input: {
   readonly entryKinds: RefObject<ReadonlyMap<string, ProjectDirectoryEntry["kind"]>>;
   readonly treeEntries: RefObject<ReadonlyMap<string, ProjectDirectoryEntry>>;
   readonly inbox?: ProjectListDirectoryResult["inbox"];
+  readonly projectName?: string;
   readonly hostFolder: boolean;
   readonly onOpenFileSource: (
     relativePath: string,
@@ -68,6 +70,7 @@ export function useScientFolderActions(input: {
   const gt = useGT();
   const openDraft = useNewThreadHandler();
   const route = useThreadRouteTarget();
+  const threadRef = use(FileMetadataThreadContext);
   const isInbox = (path: string) => input.treeEntries.current.get(path)?.inboxCount !== undefined;
   const writable = useAtomValue(changeEntriesCommand.permissionAtom(input.environmentId));
   const run = useAtomCommand(changeEntriesCommand, { reportFailure: false });
@@ -77,6 +80,11 @@ export function useScientFolderActions(input: {
     environmentId: EnvironmentId;
     paths: readonly string[];
   } | null>(null);
+  const canAssign = (relativePath: string) =>
+    canAdd &&
+    isDirectory(relativePath) &&
+    !relativePath.split("/").some((part) => /^\.scient(?:-next)?$/iu.test(part)) &&
+    !input.treeEntries.current.get(relativePath)?.readOnly;
   const busy = useRef(false);
   const manage = async (
     action: Extract<WorkspaceEntryChange, { _tag: "inbox" }>["action"],
@@ -86,13 +94,18 @@ export function useScientFolderActions(input: {
     busy.current = true;
     setCandidates(null);
     const { environmentId, cwd } = input;
-    try {
+    const perform = async () => {
       const request = async (operation: typeof action) => {
         const result = await run({
           environmentId,
           input: {
             cwd,
-            change: { _tag: "inbox", action: operation, ...(folder ? { folder } : {}) },
+            change: {
+              _tag: "inbox",
+              action: operation,
+              ...(operation === "create" && input.projectName ? { title: input.projectName } : {}),
+              ...(folder ? { folder } : {}),
+            },
           },
         });
         if (result._tag === "Failure") throw squashAtomCommandFailure(result);
@@ -114,24 +127,25 @@ export function useScientFolderActions(input: {
           ? gt`Inbox set to ${status.path}`
           : gt`Inbox designation removed. Your files and instructions are unchanged.`,
       });
-    } catch (error) {
+    };
+    await perform().catch((error: unknown) => {
       toastManager.add({
         type: "error",
         title: gt`Couldn’t update the Inbox.`,
         description: error instanceof Error ? error.message : gt`Refresh Files and try again.`,
       });
-    } finally {
-      busy.current = false;
-      refreshProjectFiles(environmentId, cwd);
-    }
+    });
+    busy.current = false;
+    refreshProjectFiles(environmentId, cwd);
   };
   const organizeInbox = async () => {
     const { environmentId, cwd } = input;
     const project = readProjects().find(
       (p) => p.environmentId === environmentId && p.workspaceRoot === cwd,
     );
-    const thread =
-      route?.kind === "server"
+    const thread = threadRef
+      ? readThreadShell(threadRef)
+      : route?.kind === "server"
         ? readThreadShell(route.threadRef)
         : route?.kind === "draft"
           ? useComposerDraftStore.getState().getDraftSession(route.draftId)
@@ -147,7 +161,7 @@ export function useScientFolderActions(input: {
         freshDraft: true,
         ...(project
           ? { worktreePath: null, envMode: "local" }
-          : { worktreePath: cwd, envMode: "worktree" }),
+          : { worktreePath: cwd, branch: thread?.branch ?? null, envMode: "worktree" }),
         prompt: gt`Organize this project's Inbox. Read its filing instructions first. Move clear matches, ask me about uncertain items or new folders, and summarize what moved and what remains.`,
       }).catch(() => null));
     if (!opened) {
@@ -263,11 +277,7 @@ export function useScientFolderActions(input: {
               ? [{ id: "inbox:remove", label: m(msg("Remove Inbox designation")) }]
               : []),
           ]
-        : canAdd &&
-            isDirectory(relativePath) &&
-            !input.treeEntries.current.get(relativePath)?.readOnly
-          ? [{ id: "inbox:assign", label: m(msg("Use as Inbox")) }]
-          : [],
+        : [],
     /** Right-click items for a tree entry; `path` ends with "/" for a folder. */
     menuItems: (path: string): ContextMenuItem[] => {
       const relativePath = path.replace(/\/$/, "");
@@ -283,6 +293,7 @@ export function useScientFolderActions(input: {
           ...podcastItems,
         ];
       return [
+        ...(canAssign(relativePath) ? [{ id: "inbox:assign", label: m(msg("Use as Inbox")) }] : []),
         ...podcastItems,
         {
           id: "new-document",
@@ -302,7 +313,7 @@ export function useScientFolderActions(input: {
     },
     /** Acts on a choice from `menuItems`; false when the choice is not one of them. */
     handleMenuChoice: (clicked: string, relativePath: string) => {
-      if (clicked === "inbox:assign" && canAdd && isDirectory(relativePath)) {
+      if (clicked === "inbox:assign" && canAssign(relativePath)) {
         void manage("assign", relativePath);
         return true;
       }

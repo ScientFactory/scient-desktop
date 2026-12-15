@@ -1,3 +1,4 @@
+import { initializeScientProject } from "@scientfactory/project-init";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect } from "@effect/vitest";
@@ -260,7 +261,15 @@ it.effect(
                 Stream.runCollect,
                 Effect.provide(folders.pipe(Layer.provideMerge(dependencies))),
               );
-          return { create, inbox };
+          const read = (projectId?: ProjectId) =>
+            toolkit
+              .handle("scient_project_read", projectId ? { projectId } : {})
+              .pipe(
+                Stream.unwrap,
+                Stream.runCollect,
+                Effect.provide(folders.pipe(Layer.provideMerge(dependencies))),
+              );
+          return { create, inbox, read };
         });
       const { create: handle } = yield* makeHandler(false);
 
@@ -293,7 +302,7 @@ it.effect(
         const rejected = yield* handle({ title: "Configured", ...extra });
         expect(rejected.at(-1)?.result).toMatchObject({ code: "invalid_request" });
       }
-      const { create, inbox } = yield* makeHandler(true);
+      const { create, inbox, read } = yield* makeHandler(true);
       const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
       const parentDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-mcp-create-" });
       const result = yield* create({
@@ -306,10 +315,30 @@ it.effect(
       expect(yield* fs.readFileString(`${workspaceRoot}/PROJECT.md`)).toContain("Research");
       const projectId = [...stored.values()].find((p) => p.workspaceRoot === workspaceRoot)!.id;
       const folder = "Inbox - Pinball Stats";
-      expect((yield* inbox({ projectId, action: "inspect" })).at(-1)?.result).toMatchObject({
-        path: folder,
-        count: 0,
+      expect((yield* read(projectId)).at(-1)?.result).toMatchObject({
+        inbox: { path: folder, count: 0, root: workspaceRoot },
       });
+      const originalCaller = { ...caller };
+      Object.assign(caller, {
+        projectId,
+        interactionMode: "plan",
+        runtimeMode: "approval-required",
+      });
+      expect((yield* read()).at(-1)?.result).toMatchObject({ inbox: { path: folder } });
+      expect((yield* inbox({ action: "remove", folder })).at(-1)?.result).toMatchObject({
+        code: "capability_denied",
+      });
+      const worktreePath = yield* fs.makeTempDirectoryScoped({ prefix: "scient-inbox-worktree-" });
+      yield* Effect.promise(() =>
+        initializeScientProject({ root: worktreePath, title: "Checkout" }),
+      );
+      Object.assign(caller, { ...originalCaller, projectId, worktreePath });
+      expect((yield* read()).at(-1)?.result).toMatchObject({ inbox: { path: "Inbox - Checkout" } });
+      expect(
+        (yield* inbox({ action: "remove", folder: "Inbox - Checkout" })).at(-1)?.result,
+      ).toMatchObject({ path: null });
+      expect(yield* fs.exists(`${workspaceRoot}/${folder}/.scient-inbox`)).toBe(true);
+      Object.assign(caller, originalCaller);
       expect((yield* inbox({ projectId, action: "remove", folder })).at(-1)?.result).toMatchObject({
         path: null,
       });

@@ -57,10 +57,12 @@ Every new setup creates an `Inbox - <project name>/` folder with editable
 `AGENTS.md` and a hidden `.scient-inbox` containing the project ID. Use an
 unused name, adding a number on collision. The optional `inboxFolder` in the
 identity is the original name. Files verifies the marker and can find a renamed
-Inbox, including a nested folder. Files and `scient_project_inbox` share
-the same operations. They keep the current location in `.scient/inbox.json`
-after explicit changes, leaving the original identity alone. A null path
-records removal. Recovery searches up to 2,048 folders for a moved marker.
+Inbox, including a nested folder. `scient_project_read` reports the current
+checkout’s Inbox and suggestions. Files and `scient_project_inbox` save explicit
+changes in `.scient/inbox.json`, leaving the original identity alone. A null path
+records removal. Files searches up to 256 folders on refresh. Explicit requests
+search up to 2,048 folders. If a moved folder is beyond that limit, right-click
+it and choose **Use as Inbox**.
 Names are suggestions only. Existing initialized projects stay unchanged
 until the user asks for an Inbox.
 
@@ -84,8 +86,7 @@ resolved root share one operation within the server process.
 - `initialized` — Valid identity and no pending transaction. Leave the folder
   alone, even if a user removed starter documents or folders.
 - `recoverable` — Replay the recorded contents and starter choice, even if
-  the templates or request have changed. A record without `startingPoint` or `inboxFolder`
-  adds no folders. Pending files must be absent or match exactly. A matching identity
+  the templates or request have changed. Recovery adds only the recorded starter and Inbox folders. Pending files must be absent or match exactly. A matching identity
   with a pending transaction still needs recovery.
 - `conflicting` — Stop writes on invalid records, mismatches or changed pending
   files. A compatible identity from the previous app is valid, but an unfinished
