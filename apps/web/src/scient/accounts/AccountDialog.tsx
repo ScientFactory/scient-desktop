@@ -1328,31 +1328,43 @@ export function AccountDialog({
                               <>
                                 <p className="text-xs text-muted-foreground">{gt`Keep your usual username above. Only Scient stores your ID number, PIN and setup key.`}</p>
                                 {HUJI_SIGN_IN_FIELDS.map((field) => (
-                                  <AccountField
+                                  <div
                                     key={field}
-                                    label={
-                                      field === "hujiId"
-                                        ? gt`ID number (ת״ז)`
-                                        : field === "hujiPin"
-                                          ? gt`HUJI PIN`
-                                          : gt`HUJI authenticator setup key`
+                                    className={
+                                      field === "hujiKey"
+                                        ? undefined
+                                        : "mx-auto w-full max-w-56 [&_[data-slot=label]]:justify-center"
                                     }
                                   >
-                                    <Input
-                                      type={field === "hujiId" ? "text" : "password"}
-                                      autoComplete={field === "hujiId" ? "off" : "new-password"}
-                                      inputMode={field === "hujiId" ? "numeric" : undefined}
-                                      placeholder={
-                                        account.secrets[field]
-                                          ? gt`Saved. Type to replace`
-                                          : undefined
+                                    <AccountField
+                                      label={
+                                        field === "hujiId"
+                                          ? gt`ID number (ת״ז)`
+                                          : field === "hujiPin"
+                                            ? gt`HUJI PIN`
+                                            : gt`HUJI authenticator setup key`
                                       }
-                                      ref={(node) => {
-                                        if (node) secretInputs.current.set(field, node);
-                                        else secretInputs.current.delete(field);
-                                      }}
-                                    />
-                                  </AccountField>
+                                    >
+                                      <Input
+                                        type={field === "hujiId" ? "text" : "password"}
+                                        autoComplete={field === "hujiId" ? "off" : "new-password"}
+                                        inputMode={field === "hujiKey" ? undefined : "numeric"}
+                                        dir="ltr"
+                                        className={
+                                          field === "hujiKey" ? undefined : "[&_input]:text-center"
+                                        }
+                                        placeholder={
+                                          account.secrets[field]
+                                            ? gt`Saved. Type to replace`
+                                            : undefined
+                                        }
+                                        ref={(node) => {
+                                          if (node) secretInputs.current.set(field, node);
+                                          else secretInputs.current.delete(field);
+                                        }}
+                                      />
+                                    </AccountField>
+                                  </div>
                                 ))}
                               </>
                             ) : account.details.kind === "website" && account.details.hujiOtp ? (

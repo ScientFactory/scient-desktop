@@ -330,6 +330,8 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await page.getByRole("button", { name: /Continue with HUJI/ }).click();
   const idField = page.getByLabelText("ID number (ת״ז)", { exact: true });
   await expect.element(idField).toHaveAttribute("type", "text");
+  await expect.element(idField).toHaveStyle({ textAlign: "center" });
+  await expect.element(idField).not.toHaveAttribute("maxlength");
   await page.getByLabelText("University email").fill("reader@mail.huji.ac.il");
   await page.getByLabelText("ID number (ת״ז)", { exact: true }).fill("023456789");
   browser.setupError.mockReturnValueOnce({
@@ -412,7 +414,12 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await guide.click();
   await page.getByRole("button", { name: /Use existing setup/ }).click();
+  await expect.element(page.getByRole("button", { name: /Choose QR image/ })).toBeVisible();
+  await expect.element(page.getByText("Enter setup key", { exact: true })).not.toBeVisible();
+  await page.getByText("Advanced", { exact: true }).click();
   await page.getByRole("button", { name: /Enter setup key/ }).click();
+  await page.getByText("What’s this?", { exact: true }).click();
+  await expect.element(page.getByText(/The long key inside HUJI/)).toBeVisible();
   const test = page.getByRole("button", { name: "Test and save" });
   await test.click();
   await expect

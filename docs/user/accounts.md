@@ -574,8 +574,8 @@ check the list of affected logins and choose **Use this one**. If sharing needs 
 resolve it in the university entry first. A shared restore updates all listed passwords together.
 Choose **Undo** to put each one back.
 
-In **Settings → Accounts & secrets → University access**, connect your university or
-choose **Set up automatic sign-in** beside Hebrew University of Jerusalem.
+In **Settings → Accounts & secrets**, choose **Connect university** if needed. Use **+ → Add university**
+to add another. Choose **Set up automatic sign-in** beside Hebrew University of Jerusalem.
 
 - **Continue with HUJI** opens enrollment on your desktop. Confirm your university email and
   enter your nine-digit **ID number (ת״ז)**. Check your details at HUJI and enter the text
@@ -584,9 +584,9 @@ choose **Set up automatic sign-in** beside Hebrew University of Jerusalem.
   Scient asks you to scan it and enter a current code. If the QR stays hidden, choose
   **Show QR**. Scient asks for your PIN if it could not read it.
 - **Use existing setup** accepts the original QR image, a Google Authenticator export of just
-  the HUJI entry, or a setup key. If the timing is missing, Scient asks for a current code
-  from that entry. A changing code on its own cannot set up another authenticator. If that is
-  all you have, keep your entry and sign in manually. Enrolling again may replace it at HUJI.
+  the HUJI entry, or the original key under **Advanced → Enter setup key**. If the timing is
+  missing, Scient asks for a current code from that entry. A changing code on its own cannot set up
+  another authenticator. If that is all you have, keep your entry and sign in manually. Enrolling again may replace it at HUJI.
 
 Scient tests one private sign-in before saving the setup. A failed test leaves your previous
 setup in Scient intact. Changes at HUJI are separate. To remove the ID, PIN and key from

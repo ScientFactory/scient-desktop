@@ -31,6 +31,7 @@ import {
   LinkIcon,
   MessageSquareIcon,
   PlusIcon,
+  SearchIcon,
 } from "lucide-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
@@ -59,12 +60,13 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { Input } from "~/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { Switch } from "~/components/ui/switch";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useClientSettings } from "~/hooks/useSettings";
-import { isMacPlatform } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { ExtensionIcon } from "~/scient/extensions/ExtensionRow";
 import { extensionsInventory } from "~/scient/extensions/extensionsState";
@@ -258,6 +260,7 @@ function AccountRow({
         interrupted,
         snapshot ? readyToSignIn(account, snapshot, nowMs) : false,
       );
+  const showSignedIn = university && !working && account.signIn?.state === "signed-in";
   const lastSeen =
     university && account.signIn?.state === "signed-in"
       ? formatRelativeTimeLabel(account.signIn.at, undefined, messages)
@@ -341,7 +344,39 @@ function AccountRow({
             </span>
           )}
           <span className="grid min-w-0 gap-1">
-            <span className="truncate text-start">{account.name}</span>
+            <span
+              className={
+                showSignedIn
+                  ? "flex min-w-0 items-baseline gap-2"
+                  : "flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5"
+              }
+            >
+              <span className="truncate text-start">{account.name}</span>
+              {statusLabel ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1.5 text-xs font-normal text-muted-foreground",
+                          showSignedIn && "shrink-0 whitespace-nowrap",
+                        )}
+                      />
+                    }
+                  >
+                    {showSignedIn && (
+                      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-success" />
+                    )}
+                    {statusLabel}
+                  </TooltipTrigger>
+                  {waiting || account.signIn?.detail || lastSeen ? (
+                    <TooltipPopup>
+                      {[waiting, account.signIn?.detail, lastSeen].filter(Boolean).join(". ")}
+                    </TooltipPopup>
+                  ) : null}
+                </Tooltip>
+              ) : null}
+            </span>
             <span className="truncate text-xs text-muted-foreground">
               {detail ??
                 (details.kind === "website" && (university || !account.secrets.password)
@@ -383,18 +418,6 @@ function AccountRow({
                         .join(" · "))}
             </span>
           </span>
-          {statusLabel ? (
-            <Tooltip>
-              <TooltipTrigger render={<span className="shrink-0 text-xs text-muted-foreground" />}>
-                {statusLabel}
-              </TooltipTrigger>
-              {waiting || account.signIn?.detail || lastSeen ? (
-                <TooltipPopup>
-                  {[waiting, account.signIn?.detail, lastSeen].filter(Boolean).join(". ")}
-                </TooltipPopup>
-              ) : null}
-            </Tooltip>
-          ) : null}
           {finding ? (
             <span className="shrink-0 text-xs text-muted-foreground">
               {passwordFindingLabel(finding, messages)}
@@ -417,7 +440,7 @@ function AccountRow({
         </span>
       }
       control={
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-2">
           {(university && !working && (continuing || !signedIntoUniversity(account))) ||
           (!university &&
             (held || waiting !== undefined) &&
@@ -1112,7 +1135,7 @@ function ListRow({
   title,
   openLabel,
   detail,
-  description,
+  longDetail,
   onOpen,
 }: {
   /** Settings search scrolls to this. */
@@ -1122,7 +1145,7 @@ function ListRow({
   /** The row's accessible name, for example "Show saved passwords". */
   openLabel: string;
   detail: string;
-  description?: string;
+  longDetail?: boolean;
   onOpen: () => void;
 }) {
   return (
@@ -1130,20 +1153,30 @@ function ListRow({
       id={id}
       {...clickableAccountRow(onOpen)}
       aria-label={openLabel}
-      description={description}
-      descriptionSize="compact"
+      className="accounts-inline cursor-pointer hover:bg-accent/40"
       title={
         <span className="flex min-w-0 items-center gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-[25%] bg-muted [&_svg]:size-4 [&_svg]:text-muted-foreground">
+          <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
             {icon}
           </span>
-          <span className="grid min-w-0 gap-1">
-            <span className="truncate text-start">{title}</span>
-            <span className="truncate text-xs text-muted-foreground">{detail}</span>
+          <span>
+            {title}
+            {longDetail && (
+              <span className="block text-xs font-normal wrap-anywhere text-muted-foreground @min-[28rem]/settings-row:hidden">
+                {detail}
+              </span>
+            )}
           </span>
         </span>
       }
-      control={<ChevronRightIcon className="size-4 text-muted-foreground" />}
+      control={
+        <span className="flex min-w-0 items-center justify-end gap-2 text-end text-xs text-muted-foreground">
+          <span className={cn("wrap-anywhere", longDetail && "@max-[28rem]/settings-row:hidden")}>
+            {detail}
+          </span>
+          <ChevronRightIcon className="size-4 shrink-0" />
+        </span>
+      }
     />
   );
 }
@@ -1965,34 +1998,50 @@ function AccountsContent({
         id="accounts-list"
         title={gt`Accounts`}
         headerAction={
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={!canWrite || checking}
-            onClick={async () => {
-              setChecking(true);
-              window.dispatchEvent(new Event("scient-accounts-session-changed"));
-              const result = await checkAll({});
-              setChecking(false);
-              if (result.ok)
-                toastManager.add({
-                  type: "success",
-                  title: result.value.alreadyRunning
-                    ? messages(msg("Already checking your accounts"))
-                    : result.value.checked
-                      ? result.value.skipped
-                        ? messages(
-                            msg`${plural({ count: result.value.checked }, { one: part`Checked ${{ count: result.value.checked }} sign-in`, other: part`Checked ${{ count: result.value.checked }} sign-ins` })} · skipped ${{ skipped: result.value.skipped }}`,
-                          )
-                        : messages(
-                            msg`${plural({ count: result.value.checked }, { one: part`Checked ${{ count: result.value.checked }} sign-in`, other: part`Checked ${{ count: result.value.checked }} sign-ins` })}`,
-                          )
-                      : messages(msg("No sign-ins to check yet")),
-                });
-            }}
-          >
-            {checking ? gt`Checking…` : gt`Check my accounts`}
-          </Button>
+          <div className="flex w-full min-w-0 items-center justify-end gap-2">
+            <InputGroup className="max-w-44">
+              <InputGroupAddon>
+                <SearchIcon aria-hidden className="size-3.5" />
+              </InputGroupAddon>
+              <InputGroupInput
+                size="sm"
+                type="search"
+                autoComplete="off"
+                aria-label={gt`Search saved accounts, keys and secrets`}
+                placeholder={gt`Search`}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </InputGroup>
+            <Button
+              size="compact"
+              variant="outline"
+              disabled={!canWrite || checking}
+              onClick={async () => {
+                setChecking(true);
+                window.dispatchEvent(new Event("scient-accounts-session-changed"));
+                const result = await checkAll({});
+                setChecking(false);
+                if (result.ok)
+                  toastManager.add({
+                    type: "success",
+                    title: result.value.alreadyRunning
+                      ? messages(msg("Already checking your accounts"))
+                      : result.value.checked
+                        ? result.value.skipped
+                          ? messages(
+                              msg`${plural({ count: result.value.checked }, { one: part`Checked ${{ count: result.value.checked }} sign-in`, other: part`Checked ${{ count: result.value.checked }} sign-ins` })} · skipped ${{ skipped: result.value.skipped }}`,
+                            )
+                          : messages(
+                              msg`${plural({ count: result.value.checked }, { one: part`Checked ${{ count: result.value.checked }} sign-in`, other: part`Checked ${{ count: result.value.checked }} sign-ins` })}`,
+                            )
+                        : messages(msg("No sign-ins to check yet")),
+                  });
+              }}
+            >
+              {checking ? gt`Checking…` : gt`Check my accounts`}
+            </Button>
+          </div>
         }
         titleAction={
           <Menu>
@@ -2012,6 +2061,9 @@ function AccountsContent({
               <MenuItem onClick={() => setDialog("add")}>
                 <T>Add an account…</T>
               </MenuItem>
+              <MenuItem onClick={() => setDialog("university")}>
+                <T>Add university</T>
+              </MenuItem>
               <MenuItem onClick={() => passwordFileRef.current?.click()}>
                 <T>Import passwords…</T>
               </MenuItem>
@@ -2020,33 +2072,7 @@ function AccountsContent({
         }
       >
         <AccountsStatusLine environmentId={environmentId} />
-        <SettingsRow
-          id="accounts-agent-access"
-          title={gt`Let agents use your accounts`}
-          control={
-            <Switch
-              aria-label={gt`Let agents use your accounts`}
-              checked={snapshot.agentAccess}
-              disabled={!canWrite}
-              onCheckedChange={(enabled) => void setAccess({ enabled })}
-            />
-          }
-        />
-        {snapshot.renewAutomatically === undefined ? null : (
-          <SettingsRow
-            id="accounts-renew-automatically"
-            title={gt`Renew sign-ins automatically`}
-            control={
-              <Switch
-                aria-label={gt`Renew sign-ins automatically`}
-                checked={snapshot.renewAutomatically}
-                disabled={!canWrite}
-                onCheckedChange={(enabled) => void setRenew({ enabled })}
-              />
-            }
-          />
-        )}
-        {!snapshot.accounts.length ? (
+        {!snapshot.accounts.length && !query ? (
           <SettingsRow
             title={gt`No accounts`}
             control={
@@ -2061,18 +2087,6 @@ function AccountsContent({
             }
           />
         ) : null}
-        {search || listedAccounts.length || logins.length || keys.length || appsMatch ? (
-          <div className="px-3 py-2">
-            <Input
-              autoComplete="off"
-              type="search"
-              aria-label={gt`Search saved accounts, keys and secrets`}
-              placeholder={gt`Search`}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </div>
-        ) : null}
         {query &&
         !listedAccounts.length &&
         !matchingLogins.length &&
@@ -2082,13 +2096,14 @@ function AccountsContent({
             <T>No matching saved accounts, keys or secrets</T>
           </EmptySearch>
         ) : null}
-        {!query && canWrite && (
+        {!query && canWrite && !universities.length && (
           <SettingsRow
+            className="accounts-inline"
             title={gt`University access`}
             control={
               <Button size="xs" variant="ghost-muted" onClick={() => setDialog("university")}>
                 <GraduationCapIcon />
-                {universities.length ? gt`Add university` : gt`Connect university`}
+                {gt`Connect university`}
               </Button>
             }
           />
@@ -2113,7 +2128,7 @@ function AccountsContent({
               onEdit={() => setEditing(selected)}
               aside={
                 university && supportsCodes && hujiAccount(selected.details) && canWrite ? (
-                  <Button size="xs" variant="outline" onClick={() => setGuided(selected)}>
+                  <Button size="xs" variant="ghost-primary" onClick={() => setGuided(selected)}>
                     {selected.secrets.hujiKey?.refusedAt
                       ? gt`Fix automatic sign-in`
                       : selected.secrets.hujiKey?.verifiedAt
@@ -2194,39 +2209,67 @@ function AccountsContent({
             detail={
               codeAccounts.length
                 ? gt`${plural({ count: codeAccounts.length }, { one: part`${{ count: codeAccounts.length }} login`, other: part`${{ count: codeAccounts.length }} logins` })}`
-                : gt`Use Scient as your authenticator`
+                : gt`Set up`
             }
             onOpen={() => setDialog("verification")}
           />
         )}
-        {!query &&
-        (snapshot.codeSourcesHost ||
-          snapshot.connectedCodeSources?.length ||
-          // A server older than protocol 2 doesn't say where it runs; a Mac viewer is the best guess.
-          ((snapshot.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_2 &&
-            isMacPlatform(navigator.platform))) ? (
-          <ListRow
-            id="accounts-sign-in-codes"
-            icon={<MessageSquareIcon />}
-            title={gt`Codes from messages and mail`}
-            openLabel={gt`Show sign-in codes`}
-            detail={signInCodesDetail(snapshot, gt)}
-            onOpen={() => setDialog("sign-in-codes")}
-          />
-        ) : null}
         {appsMatch ? (
           <ListRow
             icon={<LinkIcon />}
             title={gt`Apps and connectors`}
             openLabel={gt`Show apps and connectors`}
-            detail={[
-              signedOut.length ? gt`${{ count: signedOut.length }} signed out` : undefined,
-              ...githubRows.map((row) => row.login),
-              ...managedRows.map((row) => row.name),
-            ]
-              .filter(Boolean)
-              .join(", ")}
+            detail={
+              signedOut.length
+                ? gt`${{ count: signedOut.length }} signed out`
+                : String(githubRows.length + managedRows.length)
+            }
             onOpen={() => setDialog("apps")}
+          />
+        ) : null}
+      </SettingsSection>
+      <SettingsSection title={gt`Sign-in settings`}>
+        <SettingsRow
+          className="accounts-inline"
+          id="accounts-agent-access"
+          title={gt`Let agents use your accounts`}
+          control={
+            <Switch
+              aria-label={gt`Let agents use your accounts`}
+              checked={snapshot.agentAccess}
+              disabled={!canWrite}
+              onCheckedChange={(enabled) => void setAccess({ enabled })}
+            />
+          }
+        />
+        {snapshot.renewAutomatically === undefined ? null : (
+          <SettingsRow
+            className="accounts-inline"
+            id="accounts-renew-automatically"
+            title={gt`Renew sign-ins automatically`}
+            control={
+              <Switch
+                aria-label={gt`Renew sign-ins automatically`}
+                checked={snapshot.renewAutomatically}
+                disabled={!canWrite}
+                onCheckedChange={(enabled) => void setRenew({ enabled })}
+              />
+            }
+          />
+        )}
+        {snapshot.codeSourcesHost ||
+        snapshot.connectedCodeSources?.length ||
+        // A server older than protocol 2 doesn't say where it runs; a Mac viewer is the best guess.
+        ((snapshot.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_2 &&
+          isMacPlatform(navigator.platform)) ? (
+          <ListRow
+            id="accounts-sign-in-codes"
+            longDetail
+            icon={<MessageSquareIcon />}
+            title={gt`Codes from messages and mail`}
+            openLabel={gt`Show sign-in codes`}
+            detail={signInCodesDetail(snapshot, gt)}
+            onOpen={() => setDialog("sign-in-codes")}
           />
         ) : null}
       </SettingsSection>

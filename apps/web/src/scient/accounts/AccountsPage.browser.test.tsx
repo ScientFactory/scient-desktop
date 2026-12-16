@@ -1,7 +1,7 @@
 import "../../index.css";
 
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import {
   AccountId,
   EnvironmentId,
@@ -945,6 +945,20 @@ it("offers no one-click Remove on a server that can't undo it", async () => {
   expect(page.getByRole("button", { name: /^Remove/ }).elements()).toHaveLength(0);
 });
 
+it("offers university setup directly before a university is connected", async () => {
+  using _fixture = fixture();
+  state.results["accounts:plainKeys"] = [];
+  try {
+    await using _screen = await render(<AccountsPage />);
+    await expect.element(page.getByRole("button", { name: "Connect university" })).toBeVisible();
+    await expect
+      .element(page.getByRole("searchbox", { name: "Search saved accounts, keys and secrets" }))
+      .toBeVisible();
+  } finally {
+    delete state.results["accounts:plainKeys"];
+  }
+});
+
 it("opens automatic sign-in and verification codes directly from Accounts", async () => {
   using _fixture = fixture();
   const protocol = state.protocol;
@@ -956,6 +970,7 @@ it("opens automatic sign-in and verification codes directly from Accounts", asyn
     {
       ...account,
       name: "Example library",
+      signIn: { state: "signed-in", at: "2026-10-26T00:00:00.000Z" },
       details: {
         kind: "website",
         username: "reader@mail.huji.ac.il",
@@ -976,7 +991,27 @@ it("opens automatic sign-in and verification codes directly from Accounts", asyn
   ];
   try {
     await using _screen = await render(<AccountsPage />);
-    await expect.element(page.getByText("University access", { exact: true })).toBeVisible();
+    await expect
+      .element(page.getByText("University access", { exact: true }))
+      .not.toBeInTheDocument();
+    const status = page.getByText("Signed in", { exact: true });
+    await expect.element(status).toBeVisible();
+    const name = page.getByText("Example library", { exact: true });
+    const nameBox = name.element().getBoundingClientRect();
+    const statusBox = status.element().getBoundingClientRect();
+    expect(statusBox.top + statusBox.height / 2).toBeLessThan(nameBox.bottom);
+    await expect.element(page.getByText("Sign-in settings", { exact: true })).toBeVisible();
+    const search = page.getByRole("searchbox", { name: "Search saved accounts, keys and secrets" });
+    await expect.element(search).toBeVisible();
+    await search.fill("no matching university");
+    await expect
+      .element(page.getByText("No matching saved accounts, keys or secrets"))
+      .toBeVisible();
+    await expect.element(page.getByText("Let agents use your accounts")).toBeVisible();
+    await search.fill("");
+    await page.getByRole("button", { name: "Add", exact: true }).first().click();
+    await expect.element(page.getByRole("menuitem", { name: "Add university" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
     await page.getByRole("button", { name: "Set up automatic sign-in", exact: true }).click();
     await expect.element(page.getByText("Automatic HUJI sign-in", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Cancel", exact: true }).click();

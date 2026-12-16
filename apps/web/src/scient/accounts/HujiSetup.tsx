@@ -2,7 +2,7 @@ import {
   hasAuthenticatorPeriod,
   singleAuthenticatorEntry,
 } from "@t3tools/shared/scientAuthenticatorExport";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { ThreadId, type AccountSummary, type EnvironmentId } from "@t3tools/contracts";
 import { useGT, useLocale } from "gt-react";
 import {
@@ -26,6 +26,8 @@ import { DiscoveryList, DiscoveryListRow } from "~/components/ui/discovery-list"
 import { readImageQr } from "./imageQr";
 import { useAccountCommand } from "./useAccounts";
 import { accountsState } from "./accountsState";
+
+const numericField = "mx-auto max-w-56 [&_input]:text-center";
 
 type Stage = "start" | "enroll" | "existing" | "review" | "done";
 type Capture = { sealed: string; hasPin: boolean; needsSample?: boolean; trialId?: string };
@@ -53,6 +55,7 @@ export function HujiSetup({
   const id = useRef<HTMLInputElement>(null);
   const pin = useRef<HTMLInputElement>(null);
   const sample = useRef<HTMLInputElement>(null);
+  const keyId = useId();
   const key = useRef<HTMLInputElement>(null);
   const qr = useRef("");
   const file = useRef<HTMLInputElement>(null);
@@ -200,10 +203,11 @@ export function HujiSetup({
     }
   };
   const identity = (
-    <label className="grid gap-1.5 text-sm">
+    <label className="grid gap-1.5 text-center">
       {gt`ID number (ת״ז)`}
       <Input
         ref={id}
+        className={numericField}
         type="text"
         dir="ltr"
         inputMode="numeric"
@@ -213,11 +217,13 @@ export function HujiSetup({
     </label>
   );
   const pinInput = (
-    <label className="grid gap-1.5">
+    <label className="grid gap-1.5 text-center">
       {gt`Fixed HUJI PIN`}
       <Input
         type="password"
         ref={pin}
+        className={numericField}
+        dir="ltr"
         inputMode="numeric"
         autoComplete="new-password"
         disabled={busy}
@@ -277,7 +283,7 @@ export function HujiSetup({
                 </DiscoveryList>
                 <details className="text-muted-foreground">
                   <summary className="cursor-pointer">{gt`Not sure which to choose?`}</summary>
-                  <p className="mt-2">{gt`Search for HUJI in Apple Passwords, Google Authenticator or your usual app. If you see a changing code, keep that entry and use your existing setup. New enrollment may replace it.`}</p>
+                  <p className="mt-2">{gt`Have the original QR or setup key? Choose Use existing setup. If you only have a changing code in Apple Passwords or another app, keep that entry and sign in manually. Enrolling again may replace it.`}</p>
                 </details>
                 {!canEnroll && (
                   <p>{gt`For new enrollment, use the latest Scient desktop app on the computer that stores this account.`}</p>
@@ -334,18 +340,24 @@ export function HujiSetup({
                     description={gt`Only the HUJI entry`}
                     onClick={() => file.current?.click()}
                   />
-                  <DiscoveryListRow
-                    disabled={busy}
-                    icon={<KeyRoundIcon />}
-                    title={gt`Enter setup key`}
-                    description={gt`Use the long key or setup link`}
-                    onClick={() => {
-                      setNeedsSample(true);
-                      go("review");
-                    }}
-                  />
                 </DiscoveryList>
-
+                <details>
+                  <summary className="cursor-pointer text-muted-foreground">{gt`Advanced`}</summary>
+                  <div className="mt-2">
+                    <DiscoveryList>
+                      <DiscoveryListRow
+                        disabled={busy}
+                        icon={<KeyRoundIcon />}
+                        title={gt`Enter setup key`}
+                        description={gt`Use the long key or setup link`}
+                        onClick={() => {
+                          setNeedsSample(true);
+                          go("review");
+                        }}
+                      />
+                    </DiscoveryList>
+                  </div>
+                </details>
                 <p className="text-muted-foreground">{gt`Only have a rotating code? Keep your current setup and sign in manually.`}</p>
               </>
             )}
@@ -359,27 +371,34 @@ export function HujiSetup({
                       : gt`QR image received`}
                   </p>
                 ) : (
-                  <label className="grid gap-1.5">
-                    {gt`Authenticator setup key`}
+                  <div className="grid gap-1.5">
+                    <label htmlFor={keyId}>{gt`Authenticator setup key`}</label>
                     <Input
                       type="password"
                       onChange={(e) =>
                         setNeedsSample(!hasAuthenticatorPeriod(e.target.value.trim()))
                       }
+                      id={keyId}
                       ref={key}
                       autoComplete="new-password"
                       disabled={busy}
                     />
-                  </label>
+                    <details className="text-xs text-muted-foreground">
+                      <summary className="cursor-pointer">{gt`What’s this?`}</summary>
+                      <p className="mt-1">{gt`The long key inside HUJI’s original QR code generates your changing codes. Your PIN and six-digit code can’t replace it. Keep this key private.`}</p>
+                    </details>
+                  </div>
                 )}
                 {!captured && identity}
                 {!captured?.hasPin && pinInput}
                 {needsSample && (
-                  <label className="grid gap-1.5">
+                  <label className="grid gap-1.5 text-center">
                     {gt`Current code from your authenticator`}
                     <Input
                       type="password"
                       ref={sample}
+                      className={numericField}
+                      dir="ltr"
                       inputMode="numeric"
                       autoComplete="off"
                       disabled={busy}
