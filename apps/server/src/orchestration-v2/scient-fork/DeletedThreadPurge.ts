@@ -9,6 +9,15 @@ export const scientHoldsDeletedThreadContent = (sql: SqlClient.SqlClient) => sql
  OR EXISTS (SELECT 1 FROM scient_fork_inherited_activity WHERE thread_id=thread.thread_id))
 `;
 
+const forkTables = [
+  "scient_fork_frozen_items",
+  "scient_fork_history",
+  "scient_fork_spans",
+] as const;
+const activityTable = "scient_fork_inherited_activity";
+// Offline compaction has exclusive access and can remove all rows for each eligible thread.
+export const scientThreadContentTables = [...forkTables, activityTable] as const;
+
 /** The graph can change while an earlier batch yields. Recheck it in each delete.
  * A span drops its immutable block only after the last owner releases it. */
 export const purgeScientThreadBatches = (
@@ -17,13 +26,13 @@ export const purgeScientThreadBatches = (
   batchSize: number,
   eligible: Statement.Fragment,
 ) => [
-  ...["scient_fork_frozen_items", "scient_fork_history", "scient_fork_spans"].map((name) => {
+  ...forkTables.map((name) => {
     const key = sql(name === "scient_fork_spans" ? "base" : "position");
     return sql`DELETE FROM ${sql(name)} WHERE thread_id=${threadId}
       AND ${key} IN (SELECT ${key} FROM ${sql(name)} WHERE thread_id=${threadId} LIMIT ${batchSize})
       AND ${threadId} IN (${eligible}) RETURNING 1 AS purged`;
   }),
-  sql`DELETE FROM scient_fork_inherited_activity WHERE thread_id=${threadId}
+  sql`DELETE FROM ${sql(activityTable)} WHERE thread_id=${threadId}
       AND ${threadId} IN (${eligible}) RETURNING 1 AS purged`,
 ];
 

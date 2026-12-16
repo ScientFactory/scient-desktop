@@ -17,6 +17,7 @@ import {
   scientHandoffShownThreads,
   scientHoldsDeletedThreadContent,
   scientShownSources,
+  scientThreadContentTables,
 } from "./scient-fork/DeletedThreadPurge.ts";
 // SCIENT-FORK:END
 import {
@@ -285,8 +286,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 AND json_type(payload_json, '$.promptSequence') = 'integer'
             `;
             yield* sql`
-              DELETE FROM orchestration_events
+              -- SCIENT-FORK:START - preserve the same import baselines as online pruning.
+              DELETE FROM orchestration_events AS event
               WHERE sequence <= ${throughSequence}
+                AND NOT (${retainedForScient(sql)})
+              -- SCIENT-FORK:END
                 AND application_event_version <> 1
                 AND event_type <> 'thread.created'
                 AND NOT (
@@ -295,7 +299,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 )
                 AND NOT EXISTS (
                   SELECT 1 FROM _prune_keep_sequences AS keep
-                  WHERE keep.sequence = orchestration_events.sequence
+                  -- SCIENT-FORK:START
+                  WHERE keep.sequence = event.sequence
+                  -- SCIENT-FORK:END
                 )
             `;
             return yield* readChanges();
@@ -751,7 +757,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                   event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
                 )
             `;
-            for (const table of DELETED_THREAD_CONTENT_TABLES) {
+            // SCIENT-FORK:START - purgeableThreads already checked fork and handoff ownership.
+            for (const table of [...DELETED_THREAD_CONTENT_TABLES, ...scientThreadContentTables]) {
+              // SCIENT-FORK:END
               yield* sql`DELETE FROM ${sql(table)} WHERE thread_id = ${threadId}`;
               purged += yield* readChanges();
             }

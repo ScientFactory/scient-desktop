@@ -1166,9 +1166,9 @@ it.effect(
     }).pipe(Effect.provide(TestLayer)),
 );
 
-it.effect(
-  "retains edited submitted answers through interrupted generation stamp, pruning and startup retry",
-  () =>
+it.effect.each([false, true])(
+  "retains edited submitted answers through interrupted generation stamp, pruning and startup retry (offline=%s)",
+  (offline) =>
     Effect.gen(function* () {
       yield* seed;
       const sql = yield* SqlClient.SqlClient;
@@ -1221,9 +1221,9 @@ it.effect(
         ],
       });
       const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-      yield* maintenance.pruneEventStore();
+      yield* maintenance.pruneEventStore(Effect.void, { offline });
       yield* TestClock.adjust("1 day");
-      const pruned = yield* maintenance.pruneEventStore();
+      const pruned = yield* maintenance.pruneEventStore(Effect.void, { offline });
       assert.isAbove(pruned.deletedEventCount, 0);
       assert.lengthOf(
         yield* sql`SELECT 1 FROM orchestration_events WHERE event_id = 'answer-edited-after-interrupted-stamp'`,
