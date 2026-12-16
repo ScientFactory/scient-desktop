@@ -293,6 +293,7 @@ async function startApp() {
   const quiet =
     coldRole === "candidate" &&
     process.env.SCIENT_DEV_FOREGROUND !== "1" &&
+    !(launchSequence === 0 && (process.env.SCIENT_DEV_FOREGROUND === "once" || coldApprovedPath)) &&
     !approvedPath &&
     conversationOpenArguments.length === 0;
   const launchEnv = {

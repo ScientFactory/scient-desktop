@@ -57,7 +57,8 @@ OAuth callbacks, and packaged-release behavior need their own checks.
 
 Candidate starts and automatic restarts leave DevTools closed. On macOS,
 `pnpm dev:app:start` loads the window out of sight. Select the candidate in
-the Dock to show it. On Windows and Linux, `pnpm dev:desktop` shows the
+the Dock or use Command-Tab to show it. Opening the app yourself brings it
+forward once. Later rebuilds stay quiet. On Windows and Linux, `pnpm dev:desktop` shows the
 window without requesting focus. The window manager controls placement and
 may still activate it, especially on Wayland.
 

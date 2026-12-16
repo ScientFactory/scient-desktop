@@ -1653,7 +1653,7 @@ export const make = Effect.gen(function* () {
     // SCIENT-FORK:END
   });
 
-  return DesktopWindow.of({
+  const service = DesktopWindow.of({
     createMain: createMain.pipe(Effect.flatMap(requireWindow)),
     ensureMain: ensureMain.pipe(Effect.flatMap(requireWindow)),
     revealOrCreateMain,
@@ -1664,6 +1664,7 @@ export const make = Effect.gen(function* () {
       }
     }),
     activate: Effect.gen(function* () {
+      const requestedDuringQuietLaunch = quietLaunch;
       quietLaunch = false;
       if (yield* Ref.get(desktopState.quitting)) return;
       // SCIENT-FORK:START — the person asked for a window; running in the background ends only
@@ -1692,6 +1693,16 @@ export const make = Effect.gen(function* () {
       }
       const backendReady = yield* Ref.get(backendReadyRef);
       if (!backendReady) {
+        // SCIENT-FORK: give an early Dock click feedback while the backend starts.
+        if (
+          requestedDuringQuietLaunch &&
+          environment.platform === "darwin" &&
+          (yield* waitingForBackend)
+        ) {
+          // Serialize with main creation so the splash cannot appear after its dismissal.
+          yield* windowCreation.withPermits(1)(showConnectingSplash);
+          return;
+        }
         const splash = yield* Ref.get(splashWindowRef);
         if (Option.isSome(splash)) {
           yield* electronWindow.reveal(splash.value);
@@ -1824,6 +1835,14 @@ export const make = Effect.gen(function* () {
     }),
     // SCIENT-FORK:END
   });
+  // SCIENT-FORK:START — Command-Tab activates the app without a Dock reopen event.
+  if (environment.platform === "darwin" && environment.quietDevLaunch) {
+    yield* electronApp.on("did-become-active", () => {
+      if (quietLaunch) runFork(service.activate);
+    });
+  }
+  return service;
+  // SCIENT-FORK:END
 });
 
 export const layer = Layer.effect(DesktopWindow, make);

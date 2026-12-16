@@ -129,6 +129,24 @@ it.each([
   },
 );
 
+it.each([
+  ["once", [false, true]],
+  ["1", [false, false]],
+])("applies SCIENT_DEV_FOREGROUND=%s across a rebuild", async (value, expected) => {
+  const quiet = [];
+  const lifecycle = await runDevElectronStartup({
+    environment: { SCIENT_DEV_FOREGROUND: value },
+    spawn: (_, args) => {
+      quiet.push(args.includes("-g"));
+      return new NodeEvents.EventEmitter();
+    },
+  });
+  await lifecycle.startApp();
+  await lifecycle.stopApp();
+  await lifecycle.startApp();
+  assert.deepEqual(quiet, expected);
+});
+
 async function developmentCleanupSignals(desktopDir, argvCases) {
   const appBundlePath = "/tmp/Scient (Dev).app";
   const electronBinaryPath = NodePath.join(appBundlePath, "Contents", "MacOS", "Electron");

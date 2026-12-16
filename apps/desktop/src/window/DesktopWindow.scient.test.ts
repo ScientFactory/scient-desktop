@@ -215,6 +215,7 @@ const makeHarness = Effect.fnUntraced(function* (
     syncAllAppearance: () => Effect.void,
   } satisfies ElectronWindow.ElectronWindow["Service"];
 
+  const appListeners = new Map<string, () => void>();
   const settingsLayer = DesktopAppSettings.layerTest(settings);
   const layer = DesktopWindow.layer.pipe(
     Layer.provide(
@@ -236,7 +237,13 @@ const makeHarness = Effect.fnUntraced(function* (
         settingsLayer,
         Layer.mock(DesktopClientSettings.DesktopClientSettings)({ get: Effect.succeedNone }),
         DesktopState.layer,
-        Layer.mock(ElectronApp.ElectronApp)({ quit: Effect.void }),
+        Layer.mock(ElectronApp.ElectronApp)({
+          quit: Effect.void,
+          on: (name, listener) =>
+            Effect.sync(() => {
+              appListeners.set(name, listener as () => void);
+            }),
+        }),
         Layer.mock(ElectronMenu.ElectronMenu)({}),
         Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor)({ onSimpleEvent: () => Effect.void }),
         Layer.mock(ElectronShell.ElectronShell)({}),
@@ -258,7 +265,7 @@ const makeHarness = Effect.fnUntraced(function* (
     Layer.merge(Layer.mergeAll(DesktopState.layer, settingsLayer)),
   );
 
-  return { fakes, session, createdOptions, mainWindow, revealed, layer } as const;
+  return { fakes, session, createdOptions, mainWindow, revealed, layer, appListeners } as const;
 });
 
 describe("candidate startup", () => {
@@ -297,6 +304,40 @@ describe("candidate startup", () => {
           assert.deepEqual(yield* Ref.get(harness.revealed), [main.window]);
         }).pipe(Effect.provide(harness.layer));
       }),
+  );
+
+  it.effect("reveals the hidden candidate on Command-Tab only once", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(undefined, "darwin");
+      const [main] = harness.fakes;
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        main.listener("ready-to-show")();
+        const activate = harness.appListeners.get("did-become-active");
+        assert.isDefined(activate);
+        activate();
+        yield* TestClock.adjust(1);
+        activate();
+        yield* TestClock.adjust(1);
+        assert.deepEqual(yield* Ref.get(harness.revealed), [main.window]);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("shows startup progress only when requested before the backend is ready", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(undefined, "darwin");
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.showConnectingSplash;
+        assert.equal((yield* Ref.get(harness.createdOptions)).length, 0);
+        yield* windows.activate;
+        assert.equal((yield* Ref.get(harness.createdOptions)).length, 1);
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        assert.equal((yield* Ref.get(harness.createdOptions)).length, 2);
+      }).pipe(Effect.provide(harness.layer));
+    }),
   );
 
   it.effect("honors a Dock click before the candidate paints", () =>
