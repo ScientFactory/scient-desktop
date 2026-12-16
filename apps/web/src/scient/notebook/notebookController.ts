@@ -15,7 +15,6 @@ import { msg } from "gt-react";
 import { createStore } from "zustand/vanilla";
 import { shallow } from "zustand/vanilla/shallow";
 
-import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 
 import {
@@ -46,8 +45,8 @@ export interface NotebookTransport {
   readonly recordRun: (
     input: Omit<NotebookRecordRunInput, "cwd" | "path">,
   ) => Promise<NotebookRecordRunResult | null>;
+  /** `title` is a `msg()` string: the surface resolves it where it shows. */
   readonly onError: (title: string) => void;
-  readonly onNotice: (title: string) => void;
 }
 
 export interface NotebookLiveRun {
@@ -59,6 +58,9 @@ export interface NotebookLiveRun {
 }
 
 export interface NotebookState {
+  readonly saveFailed: boolean;
+  readonly readFailed: boolean;
+  readonly recoveredCell: boolean;
   readonly status: "loading" | "ready" | "failed";
   readonly language: string;
   readonly order: ReadonlyArray<string>;
@@ -130,6 +132,9 @@ function notebookSections(state: Pick<NotebookState, "order" | "cells">) {
 export function createNotebookController(transport: NotebookTransport) {
   const store = createStore<NotebookState>(() => ({
     status: "loading",
+    saveFailed: false,
+    readFailed: false,
+    recoveredCell: false,
     language: "python",
     order: [],
     cells: {},
@@ -160,7 +165,6 @@ export function createNotebookController(transport: NotebookTransport) {
   let unsettled = false;
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
   /** The server's save problem last shown, so one problem is reported once. */
-  let shownSaveProblem: string | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let sourceTimer: ReturnType<typeof setTimeout> | undefined;
   let staleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -194,11 +198,8 @@ export function createNotebookController(transport: NotebookTransport) {
     staleTimer = setTimeout(refreshStale, STALE_DELAY_MS);
   };
 
-  const showSaveProblem = (problem: string | undefined) => {
-    if (problem !== undefined && problem !== shownSaveProblem) {
-      transport.onError(m(msg("This notebook could not be saved. Trying again.")));
-    }
-    shownSaveProblem = problem;
+  const showSaveProblem = (saveFailed: boolean) => {
+    if (store.getState().saveFailed !== saveFailed) store.setState({ saveFailed });
   };
   /** Asks the server to save now, and shows whether that worked. */
   const settle = async () => {
@@ -206,7 +207,7 @@ export function createNotebookController(transport: NotebookTransport) {
     if (!unsettled || sending !== null || inflight !== null || queue.length > 0) return;
     unsettled = false;
     const result = await transport.edit({ edits: [], durable: true });
-    if (result !== null) showSaveProblem(result.saveProblem);
+    showSaveProblem(failing || result === null || result.saveProblem !== undefined);
     // Asked again until the server answers that the notebook is on disk.
     if (result === null || result.saveProblem !== undefined) {
       unsettled = true;
@@ -237,14 +238,14 @@ export function createNotebookController(transport: NotebookTransport) {
       });
       if (result === null) {
         // What was typed stays on screen, and the same batch goes again when the server answers.
-        if (!failing) transport.onError(m(msg("This notebook could not be saved. Trying again.")));
+        showSaveProblem(true);
         failing = true;
         retryTimer = setTimeout(() => void startSending(), SAVE_RETRY_MS);
         return;
       }
       failing = false;
       unsettled = true;
-      showSaveProblem(result.saveProblem);
+      showSaveProblem(result.saveProblem !== undefined);
       revision = result.revision;
       serverSources = inflight.sources;
       inflight = null;
@@ -291,7 +292,7 @@ export function createNotebookController(transport: NotebookTransport) {
       );
       if (before.editing === cell.id) editing = id;
     }
-    transport.onNotice("Someone else changed this cell. What you typed is in a new cell below it.");
+    if (kept.length > 0) store.setState({ recoveredCell: true });
     if (editing !== null) controller.edit(editing, "end");
   };
   const startSending = (): Promise<void> => {
@@ -344,15 +345,18 @@ export function createNotebookController(transport: NotebookTransport) {
     }
     const view = await transport.read(revision);
     if (view === "failed") {
-      store.setState((state) => (state.order.length === 0 ? { status: "failed" } : state));
+      store.setState((state) =>
+        state.order.length === 0 ? { status: "failed" } : { readFailed: true },
+      );
       return false;
     }
+    if (store.getState().readFailed) store.setState({ readFailed: false });
     if (view === null) return true;
     if (typing()) {
       reloadWanted = true;
       return false;
     }
-    showSaveProblem(view.saveProblem);
+    showSaveProblem(view.saveProblem !== undefined);
     revision = view.revision;
     // Outputs loaded for the cells this replaces may belong to another version of them.
     outputs.clear();
@@ -392,6 +396,7 @@ export function createNotebookController(transport: NotebookTransport) {
       void load();
     },
     flush,
+    dismissRecoveredCell: () => store.setState({ recoveredCell: false }),
     reload: () => {
       void load();
     },
@@ -590,7 +595,7 @@ export function createNotebookController(transport: NotebookTransport) {
           });
           if (result === null) {
             recording.delete(executionId);
-            transport.onError(m(msg("This cell's output could not be saved")));
+            transport.onError(msg("This cell's output could not be saved"));
             continue;
           }
           revision = result.revision;

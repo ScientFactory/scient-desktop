@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { draftEnvironmentsSettledAtom } from "../drafts/draftEnvironmentsSettled";
 import { resolvePrimaryOperateAccess } from "../../components/settings/ProviderSettingsPanel.logic";
 import {
   useAllEnvironmentShellsBootstrapped,
@@ -9,19 +10,28 @@ import {
 } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentSessionState } from "../../state/session";
-import { primaryServerConfigAtom } from "../../state/server";
+import {
+  deriveProviderInstanceEntries,
+  isProviderInstancePickerReady,
+} from "../../providerInstances";
+import { primaryServerConfigAtom, primaryServerProvidersAtom } from "../../state/server";
 import { ScientGettingStartedFlow } from "./ScientGettingStartedFlow";
-import { resolveScientOnboardingEntry, shouldAskScientProfile } from "./policy";
+import { resolveScientOnboardingEntry } from "./policy";
 import { useScientOnboardingStorage } from "./storage";
 
 export function ScientGettingStartedGate(props: { readonly fallback: ReactNode }) {
   const projects = useProjects();
   const threads = useThreadShells();
-  const shellBootstrapped = useAllEnvironmentShellsBootstrapped();
+  const bootstrapped = useAllEnvironmentShellsBootstrapped();
+  const projectsSettled = useAtomValue(draftEnvironmentsSettledAtom);
+  const hasExistingActivity = projects.length > 0 || threads.length > 0;
+  // Don't begin first-run setup from an empty cache while a real project may still arrive.
+  const shellBootstrapped = bootstrapped && (hasExistingActivity || projectsSettled);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryServerConfig = useAtomValue(primaryServerConfigAtom);
   const sessionState = useEnvironmentSessionState(primaryEnvironmentId);
-  const { state, profile, complete } = useScientOnboardingStorage();
+  const providers = useAtomValue(primaryServerProvidersAtom);
+  const { state, complete } = useScientOnboardingStorage();
   const [presentationActive, setPresentationActive] = useState(false);
   const operateAccess = resolvePrimaryOperateAccess({
     isPrimary: true,
@@ -35,7 +45,8 @@ export function ScientGettingStartedGate(props: { readonly fallback: ReactNode }
     shellBootstrapped,
     primaryEnvironmentReady: primaryEnvironmentId !== null && primaryServerConfig !== null,
     operateAccess,
-    hasExistingActivity: projects.length > 0 || threads.length > 0,
+    hasExistingActivity,
+    providerReady: deriveProviderInstanceEntries(providers).some(isProviderInstancePickerReady),
     presentationActive,
   });
 
@@ -48,16 +59,5 @@ export function ScientGettingStartedGate(props: { readonly fallback: ReactNode }
 
   if (decision === "wait") return null;
   if (decision === "present") return <ScientGettingStartedFlow mode="automatic" />;
-  if (
-    shouldAskScientProfile({
-      status: state.status,
-      asked: profile.askedAt !== undefined,
-      answered: profile.field !== undefined || profile.role !== undefined,
-      shellBootstrapped,
-      primaryEnvironmentReady: primaryEnvironmentId !== null && primaryServerConfig !== null,
-      operateAccess,
-    })
-  )
-    return <ScientGettingStartedFlow mode="profile" />;
   return props.fallback;
 }

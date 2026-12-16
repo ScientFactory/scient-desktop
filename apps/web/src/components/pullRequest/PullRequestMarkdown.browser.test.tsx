@@ -90,6 +90,8 @@ it("decodes a media link label's character references as the host does", async (
   await expect
     .element(screen.getByRole("button", { name: "Load image from example.com" }))
     .toBeVisible();
+  // While loading, the invisible image has role img. Once loaded it becomes the preview
+  // button. Check the decoded alt on the visible image, independent of that transition.
+  await expect.element(screen.getByAltText("Fix & demo", { exact: true })).toBeVisible();
   // SCIENT-FORK:END
-  await expect.element(screen.getByRole("img", { name: "Fix & demo" })).toBeInTheDocument();
 });

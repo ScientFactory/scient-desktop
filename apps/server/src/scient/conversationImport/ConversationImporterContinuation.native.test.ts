@@ -30,12 +30,12 @@ import {
 } from "../../orchestration-v2/scient-fork/ThreadFileRelease.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { layerFromAdapters as makeLayer } from "../../orchestration-v2/ProviderAdapterRegistry.ts";
-import type { ProviderAdapterV2TurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   IdAllocatorV2,
   layer as idAllocatorLayer,
 } from "@t3tools/provider-core/server/IdAllocator";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   makeNativeSessionAdapterV2,
   NativeSessionOperationError,
@@ -51,6 +51,7 @@ import { layerFromPath as makeSqlitePersistenceLive } from "../../persistence/Sq
 import { ServerConfig } from "../../config.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ProjectStoreV2 } from "../../orchestration-v2/ProjectStore.ts";
+import { attachmentStoragePaths } from "../../attachmentPaths.ts";
 import { createAttachmentId, resolveAttachmentPath } from "../../attachmentStore.ts";
 import { ConversationImporter, type ConversationImportLease } from "./ConversationImporter.ts";
 import { readConversationImportJournal } from "./ConversationImportJournal.ts";
@@ -75,7 +76,7 @@ import {
   forkConversation,
   conversationForkOf,
   recordConversationFork,
-} from "../../orchestration-v2/testkit/ConversationForkCommand.ts";
+} from "../../../testkit/ConversationForkCommand.ts";
 
 const attemptDirectory = (name = "attempt") =>
   Effect.map(ServerConfig, (config) =>
@@ -116,7 +117,7 @@ class ImportPeer extends Context.Service<
   ImportPeer,
   {
     readonly prompts: string[];
-    readonly sends: ProviderAdapterV2TurnInput[];
+    readonly sends: ProviderAdapterTurnInput[];
     readonly setTime: (time: number) => Effect.Effect<void>;
   }
 >()("t3/scient/conversationImport/ConversationImporterContinuation.native.test/ImportPeer") {}
@@ -135,7 +136,7 @@ const withImporter = <A, E, R>(
 ) =>
   Effect.gen(function* () {
     const prompts: string[] = [];
-    const sends: ProviderAdapterV2TurnInput[] = [];
+    const sends: ProviderAdapterTurnInput[] = [];
     let time = options.initialTime ?? Date.parse("2026-09-28T09:30:00.000Z");
     const liveClock = yield* Clock.Clock;
     const clock: Clock.Clock = {
@@ -152,14 +153,14 @@ const withImporter = <A, E, R>(
       prefix: "scient-native-import-peer-",
     });
     const capabilities = {
-      ...AcpProviderCapabilitiesV2,
-      threads: { ...AcpProviderCapabilitiesV2.threads, canRollbackThread: true },
+      ...AcpProviderCapabilities,
+      threads: { ...AcpProviderCapabilities.threads, canRollbackThread: true },
       turns: {
-        ...AcpProviderCapabilitiesV2.turns,
+        ...AcpProviderCapabilities.turns,
         supportsActiveSteering: false,
       },
       checkpointing: {
-        ...AcpProviderCapabilitiesV2.checkpointing,
+        ...AcpProviderCapabilities.checkpointing,
         providerCanRollbackConversation: true,
         providerRollbackReturnsSnapshot: true,
       },
@@ -925,9 +926,29 @@ it.live(
         // keeps it for the source and fork, and frees the conversation's own file.
         const otherId = ThreadId.make("reuse-release-other");
         const own = { ...file, id: ChatAttachmentId.make(createAttachmentId(otherId, "png")!) };
-        yield* conversation(otherId, [file, own]);
+        const notes = {
+          type: "file",
+          id: ChatAttachmentId.make(createAttachmentId(otherId, "rtf")!),
+          name: "notes.rtf",
+          mimeType: "application/rtf",
+          sizeBytes: 5,
+        } as const;
+        const { attachmentsDir } = yield* ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const paths = attachmentStoragePaths(
+          resolveAttachmentPath({ attachmentsDir, attachment: notes })!,
+        );
+        for (const path of paths) yield* fileSystem.writeFileString(path, "notes");
+        yield* conversation(otherId, [file, own, notes]);
         yield* remove(otherId);
-        assert.deepEqual(yield* released(otherId), [own.id.toLowerCase()]);
+        assert.sameMembers(yield* released(otherId), [
+          own.id.toLowerCase(),
+          notes.id.toLowerCase(),
+        ]);
+        yield* (yield* ThreadFileRelease.pipe(Effect.provide(threadFileReleaseLayer))).release(
+          otherId,
+        );
+        for (const path of paths) assert.isFalse(yield* fileSystem.exists(path), path);
 
         // A conversation that reused the file forks; deleting it leaves its fork
         // showing the file through history only.

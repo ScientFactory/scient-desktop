@@ -1,11 +1,10 @@
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import type { ProjectFilePublicationAttention } from "@t3tools/contracts";
 import type {
   DocumentRenameIntent,
   MarkdownDraftCheckpointStore,
 } from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
-import { m } from "~/i18n/messages";
 import type { MarkdownPersistenceTarget } from "~/scient/markdownEditor/persistence/markdownPersistenceTransport";
 
 import {
@@ -27,6 +26,7 @@ export interface WorkspaceFileSessionCallbacks<A, E> {
   readonly onRecoveryFailure?: (error: unknown) => void;
   readonly onReviewRequiredChange?: (required: boolean) => void;
   readonly onCurrentMissingChange?: (missing: boolean) => void;
+  readonly onRestoredRefusal?: () => void;
 }
 
 interface WorkspaceFileSessionTransport<A, E> {
@@ -80,8 +80,12 @@ export interface WorkspaceFileSessionLease {
   readonly flush: () => Promise<boolean>;
   readonly setSuspended: (suspended: boolean) => void;
   readonly syncConfirmedFileRevision: (revision: string, source: string) => void;
-  readonly discardPending: (revision: string) => void;
-  readonly retryPending: (revision: string) => void;
+  /** `id` names one choice: a choice is applied at most once, whichever view sends it. */
+  readonly discardPending: (revision: string, id: number) => void;
+  readonly retryPending: (revision: string, id: number) => void;
+  /** A read found the file gone. */
+  readonly checkMissing: () => void;
+  readonly reconcileMatchingFile: (revision: string) => void;
   readonly observePublicationAttention: (
     attention: ProjectFilePublicationAttention | null | undefined,
   ) => void;
@@ -98,10 +102,18 @@ export interface WorkspaceFileSessionLease {
   readonly release: () => void;
 }
 
+/**
+ * Scient's own `msg()` message, rendered in the reader's language where it is shown. Text a save
+ * reports, such as an OS error, stays a plain string and is shown as it is.
+ */
+export interface TranslatableMessage {
+  readonly translate: string | Msg;
+}
+
 /** Why a session could not save: the file changed outside it, or the save failed. */
 export type WorkspaceFileSessionProblem =
   | { readonly kind: "conflict" }
-  | { readonly kind: "save-failed"; readonly message?: string };
+  | { readonly kind: "save-failed"; readonly message?: string | TranslatableMessage };
 
 export type WorkspaceFileSessionFlushOutcome =
   | { readonly target: MarkdownPersistenceTarget; readonly saved: true }
@@ -134,7 +146,9 @@ interface SessionEntry<A, E> {
     | { readonly contents: string; readonly result: AtomCommandFailure<A, E> }
     | { readonly error: unknown }
     | null;
-  resolutionFingerprint: string | null;
+  /** A restored refusal waits for a choice; later views are told as well. */
+  restoredRefusal: boolean;
+  usedResolutionIds: Set<number>;
   generation: number;
 }
 
@@ -220,6 +234,7 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
         record.callbacks.onFailure?.(entry.lastFailure.contents, entry.lastFailure.result);
       } else record.callbacks.onRecoveryFailure?.(entry.lastFailure.error);
     }
+    if (entry.restoredRefusal) record.callbacks.onRestoredRefusal?.();
     if (entry.coordinator.publicationAttention !== null) {
       record.callbacks.onAttentionChange?.(entry.coordinator.publicationAttention);
     }
@@ -270,7 +285,6 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
       flush: () => (record.active ? currentEntry.coordinator.flush() : Promise.resolve(false)),
       change: (contents) =>
         ifActive(() => {
-          currentEntry.resolutionFingerprint = null;
           currentEntry.coordinator.change(contents, record.debounceMs);
         }),
       setSuspended: (suspended) =>
@@ -280,6 +294,10 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
           currentEntry.coordinator.setSuspended(
             [...currentEntry.leases.values()].some((lease) => lease.active && lease.suspended),
           );
+        }),
+      reconcileMatchingFile: (revision) =>
+        ifActive(() => {
+          void currentEntry.coordinator.reconcileMatchingFile(revision);
         }),
       syncConfirmedFileRevision: (revision, source) =>
         ifActive(() => {
@@ -291,8 +309,11 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
           record.lastObservedRevision = revision;
           currentEntry.coordinator.syncConfirmedFileRevision(revision, source);
         }),
-      discardPending: (revision) => ifActive(() => this.resolve(currentEntry, "discard", revision)),
-      retryPending: (revision) => ifActive(() => this.resolve(currentEntry, "retry", revision)),
+      discardPending: (revision, id) =>
+        ifActive(() => this.resolve(currentEntry, "discard", revision, id)),
+      retryPending: (revision, id) =>
+        ifActive(() => this.resolve(currentEntry, "retry", revision, id)),
+      checkMissing: () => ifActive(() => currentEntry.coordinator.checkMissing()),
       observePublicationAttention: (attention) =>
         ifActive(() => currentEntry.coordinator.observePublicationAttention(attention)),
       resolveRetainedAttention: (recoveryId, currentRevision) =>
@@ -359,7 +380,10 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
     const attention = entry.coordinator.publicationAttention;
     if (attention !== null) return { kind: "save-failed", message: attention.message };
     if (entry.coordinator.getRenameIntent() !== null)
-      return { kind: "save-failed", message: m(msg("A rename of this file has not finished.")) };
+      return {
+        kind: "save-failed",
+        message: { translate: msg("A rename of this file has not finished.") },
+      };
     const failure = entry.lastFailure;
     if (failure !== null && "result" in failure) {
       const kind = activeTransport(entry).classifyFailure?.(failure.result.cause);
@@ -393,7 +417,8 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
       persistTransport: null,
       pending: false,
       lastFailure: null,
-      resolutionFingerprint: null,
+      restoredRefusal: false,
+      usedResolutionIds: new Set(),
       generation: 0,
     };
     entry.coordinator = new FileSaveCoordinator({
@@ -445,19 +470,21 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
       onAttentionChange: (attention) => {
         if (attention === null) {
           entry.lastFailure = null;
-          entry.resolutionFingerprint = null;
         }
         broadcast(entry, (callbacks) => callbacks.onAttentionChange?.(attention));
       },
       onRecoveryFailure: (error) => {
         entry.lastFailure = { error };
-        entry.resolutionFingerprint = null;
         broadcast(entry, (callbacks) => callbacks.onRecoveryFailure?.(error));
       },
       onReviewRequiredChange: (required) =>
         broadcast(entry, (callbacks) => callbacks.onReviewRequiredChange?.(required)),
       onCurrentMissingChange: (missing) =>
         broadcast(entry, (callbacks) => callbacks.onCurrentMissingChange?.(missing)),
+      onRestoredRefusal: () => {
+        entry.restoredRefusal = true;
+        broadcast(entry, (callbacks) => callbacks.onRestoredRefusal?.());
+      },
       revisionFromResult: (value) =>
         (entry.persistTransport ?? activeTransport(entry)).revisionFromResult(value),
       onPendingChange: (pending) => {
@@ -479,18 +506,20 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
         const selected = entry.persistTransport ?? activeTransport(entry);
         entry.persistTransport = null;
         entry.lastFailure = null;
+        entry.restoredRefusal = false;
         const confirmed = selected.onPersisted?.(contents, value) !== false;
         broadcast(entry, (callbacks) => callbacks.onConfirmed?.(contents, value));
         return confirmed;
       },
       onFailure: (contents, result) => {
         entry.persistTransport = null;
-        entry.resolutionFingerprint = null;
         entry.lastFailure = { contents, result };
+        entry.restoredRefusal = false;
         broadcast(entry, (callbacks) => callbacks.onFailure?.(contents, result));
       },
       onResolutionApplied: (action) => {
         if (action === "discard") entry.lastFailure = null;
+        entry.restoredRefusal = false;
         broadcast(entry, (callbacks) => callbacks.onResolutionApplied?.(action));
       },
     });
@@ -501,11 +530,13 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
     entry: SessionEntry<A, E>,
     action: FileSaveResolutionAction,
     revision: string,
+    id: number,
   ): void {
-    const fingerprint = `${action}\0${revision}`;
-    if (entry.coordinator.requiresRecovery) return;
-    if (entry.resolutionFingerprint === fingerprint) return;
-    entry.resolutionFingerprint = fingerprint;
+    // Views can replay a single click. A new click at the same revision is a new
+    // choice, even if a failed re-read prevented the previous one from applying.
+    if (entry.usedResolutionIds.has(id)) return;
+    entry.usedResolutionIds.add(id);
+    if (entry.coordinator.choiceBlocked) return;
     if (action === "discard") entry.coordinator.discardPending(revision);
     else entry.coordinator.retryPending(revision);
   }

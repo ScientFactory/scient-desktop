@@ -1,3 +1,7 @@
+import {
+  scientSourceCategoryBasis,
+  scientSourceSummaryFromRecord,
+} from "@scientfactory/scient-sources";
 import type {
   ScientSourceDetailResult,
   ScientSourceImportOperation,
@@ -189,6 +193,11 @@ type OverviewRow = ScientSourcesOverviewResult["records"][number];
 /** A library server's row: its keys are this project's pins. */
 const isLibraryRow = (row: OverviewRow | undefined): boolean => row?.pinned !== undefined;
 
+/**
+ * The row a fresh overview would list for an accepted record: the server's own summary of it, with
+ * what the record does not carry kept from the row. Categories live apart from the record and are
+ * shown only while the identifiers they were looked up by stay the same.
+ */
 function acceptRecordIntoOverview(
   overview: ScientSourcesOverviewResult,
   record: ScientSourceDetailResult,
@@ -197,29 +206,19 @@ function acceptRecordIntoOverview(
   if (recordIndex === -1) return overview;
   const records = [...overview.records];
   const row = overview.records[recordIndex];
+  const { citationKey: _recordKey, ...summary } = scientSourceSummaryFromRecord(record);
   const citationKey = isLibraryRow(row)
     ? row?.citationKey
     : (record.citationKey ?? row?.citationKey);
+  const categories =
+    row?.categories &&
+    scientSourceCategoryBasis(row.identifiers) === scientSourceCategoryBasis(record.identifiers)
+      ? row.categories
+      : undefined;
   records[recordIndex] = {
-    sourceId: record.sourceId,
-    revision: record.revision,
+    ...summary,
     ...(citationKey ? { citationKey } : {}),
-    type: record.type,
-    title: record.title,
-    creators: record.creators,
-    issuedYear: record.issuedYear,
-    identifiers: record.identifiers,
-    containerTitle: record.containerTitle,
-    url: record.url,
-    externalReferences: record.externalReferences,
-    attachments: record.attachments.map((attachment) => ({
-      attachmentId: attachment.attachmentId,
-      kind: attachment.kind,
-      fileName: attachment.fileName,
-      mediaType: attachment.mediaType,
-    })),
-    importedAt: record.importedAt,
-    ...(record.updatedAt ? { updatedAt: record.updatedAt } : {}),
+    ...(categories ? { categories } : {}),
     ...libraryFields(record, row),
   };
   return { ...overview, records };

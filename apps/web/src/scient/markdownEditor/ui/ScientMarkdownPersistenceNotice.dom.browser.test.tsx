@@ -67,7 +67,7 @@ describe("Markdown persistence feedback", () => {
       noteMutationFailure: (error) => coordinator.noteMutationFailure(error),
       resolveWithLocal: (revision) => coordinator.resolveWithLocal(revision),
       resolveWithDisk: () => coordinator.resolveWithDisk(),
-      resolveRestoredDraft: async () => false,
+      resolveRestoredDraft: (choice) => coordinator.resolveRestoredDraft(choice),
       restoreRecovery: () => coordinator.restoreRecovery(),
       holdForRename: () => coordinator.holdForRename(),
       registerExternalProjection: () => () => {},
@@ -165,6 +165,46 @@ describe("Markdown persistence feedback", () => {
     lease.release();
   });
 
+  it("compares a restored draft on demand without resolving it on dismissal", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const write = vi.fn(async () => ({ revision: "written" }));
+    const read = vi.fn(async () => ({ source: "new on disk", revision: "r1" }));
+    read.mockRejectedValueOnce(new Error("connection interrupted"));
+    const coordinator = new DocumentPersistenceCoordinator({
+      reconcile: reconcileMarkdown,
+      source: "base",
+      revision: "r0",
+      draftSource: "my draft",
+      keepLocalOverConflicts: true,
+      initialConflict: { externalSource: "new on disk", externalRevision: "r1" },
+      write,
+      read,
+      classifyFailure: () => "terminal",
+    });
+    const host = await mount(_fixture, coordinator);
+    await act(async () => {
+      await coordinator.refresh();
+    });
+    expect(host.textContent).not.toContain("Couldn’t save");
+    await act(() => click(host, "Retry read"));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(write).not.toHaveBeenCalled();
+    await act(() => click(host, "Review changes"));
+    const review = document.querySelector<HTMLElement>('[data-slot="popover-popup"]')!;
+    expect(review.textContent).toContain("new on disk");
+    expect(review.textContent).toContain("my draft");
+    await act(() => review.querySelector<HTMLButtonElement>('[aria-label="Cancel"]')!.click());
+    expect(coordinator.getSnapshot().restoredDraft).toBe(true);
+    expect(write).not.toHaveBeenCalled();
+    await act(() => click(host, "Review changes"));
+    await act(() => click(document.body, "Use the file"));
+    expect(coordinator.getSnapshot().draftSource).toBe("new on disk");
+    expect(coordinator.getSnapshot().recoverySource).toBe("my draft");
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("does not claim unsaved edits when only a clean file refresh failed", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -187,7 +227,7 @@ describe("Markdown persistence feedback", () => {
     expect(host.textContent).not.toContain("Couldn’t save");
     await act(() => coordinator.change("B"));
     expect(host.textContent).toContain("Couldn’t save");
-    expect(host.querySelector("[role=status]")?.textContent).toBe("Couldn’t save");
+    expect(host.querySelector("[role=alert] span[id]")?.textContent).toBe("Couldn’t save");
   });
 
   it("keeps saving and gives the reason and a way to keep the text, not a Try again", async () => {
@@ -227,8 +267,17 @@ describe("Markdown persistence feedback", () => {
     });
     expect(attempts).toBeGreaterThan(3);
     const region = host.querySelector("[role=region]")!;
-    expect(region.textContent).toContain("Couldn’t save: the disk is full.");
-    expect(region.textContent).toContain("Your text is still here, and Scient keeps trying.");
+    expect(region.textContent).toContain("Couldn’t save: the disk is full");
+    expect(region.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    await act(() => {
+      region.querySelector<HTMLElement>('[tabindex="0"]')!.focus();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(document.body.textContent).toContain(
+      "Your text is still here, and Scient keeps trying.",
+    );
     expect([...host.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
       "Save a copy",
       "Details",

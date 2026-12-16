@@ -1,6 +1,7 @@
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentId } from "@t3tools/contracts";
 
+import { filesWithNoticeWithoutChoice } from "../../fileSurfaces/fileNoticeWithoutChoice";
 import type { PendingSurfaceDepartureOptions } from "../../fileSurfaces/usePendingSurfaceDeparture";
 import {
   markdownPersistenceRegistry,
@@ -27,7 +28,7 @@ function isWorkspaceFile(file: MarkdownPersistenceTarget, workspace: WorkspaceId
   return file.environmentId === workspace.environmentId && file.cwd === workspace.cwd;
 }
 
-function scopeFiles(files: readonly MarkdownPersistenceRegistryState[], scope: GuardScope) {
+function scopeFiles<F extends MarkdownPersistenceTarget>(files: readonly F[], scope: GuardScope) {
   return scope.kind === "global" ? files : files.filter((file) => isWorkspaceFile(file, scope));
 }
 
@@ -71,6 +72,18 @@ export function createMarkdownPersistenceGuards(input: {
     // Guards read synchronous truth, including edits made before the next React commit.
     getPendingSurfaceIds: () => select(input.registry.getSnapshot()).pendingSurfaceIds,
     getAttentionSurfaceIds: () => select(input.registry.getSnapshot()).attentionSurfaceIds,
+    getNoChoiceSurfaceIds: () =>
+      new Set(
+        scopeFiles(filesWithNoticeWithoutChoice(), input.scope).flatMap((file) =>
+          input.scope.kind === "global"
+            ? // Markdown files and other files are named differently across projects.
+              [
+                projectFileOperationKey(file),
+                `${file.environmentId}:${file.cwd}:file:${file.relativePath}`,
+              ]
+            : [surfaceId(file, input.scope)],
+        ),
+      ),
     onFlush: (surfaceIds) => {
       const requested = new Set(surfaceIds);
       for (const file of scopeFiles(input.registry.getSnapshot(), input.scope)) {

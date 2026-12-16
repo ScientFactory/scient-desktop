@@ -127,7 +127,7 @@ Agents never see a hidden value: Scient types it, sends it or writes it to a pri
 | `scient_account_sign_in`         | Sign in through the browser, codes included.                    |
 | `scient_account_credentials`     | Write private credential files for readable accounts.           |
 | `scient_account_request`         | Make an HTTPS request with a hidden key.                        |
-| `scient_account_find_profile`    | Find a profile that can open a page.                            |
+| `scient_account_find_profile`    | Check which profiles can open a page, optionally by ID.         |
 | `scient_account_browser_session` | Give scripts a site's browser session.                          |
 | `scient_account_add`             | Ask you for a key, password or 2FA key, or to sign in.          |
 | `scient_account_check`           | Check an account without changing it.                           |
@@ -187,6 +187,41 @@ tab's profile menu), as long as it has a sign-in for the site; if it has none, M
 the profile for new tabs. The profile menu says why. If an agent's page then shows a sign-in,
 Scient signs in with the saved sign-in, or tries up to eight other Allowed profiles and moves the
 page to the first that gets in; if none does, the agent asks you.
+
+To check a page in specific profiles, ask the agent to try them in order, for example
+“Check the journal in University, then Lab. Leave my other profiles alone.” The agent can
+check up to eight Allowed profiles per call. A page can open for several accounts, so
+check the signed-in identity before making changes.
+
+## Use Chrome profiles
+
+Scient uses its own browser by default. Once you share a Chrome profile, agents can
+open a fresh tab there to use your sign-ins or work in an existing tab when its
+current state matters. You can name a profile, for example “Download the paper in
+a new tab in my University Chrome profile.”
+
+1. Open **Settings → Accounts & secrets → Browser profiles → Connect Chrome** on
+   the computer running Scient Desktop.
+2. Open the Chrome profile you want to use. If it isn't listed, choose **Prepare
+   extension** or **Add another profile**. In `chrome://extensions`, turn on
+   **Developer mode**, choose **Load unpacked** and select the folder Scient shows.
+3. Choose **Set up in Chrome**. Check which profile Chrome opened, give it a
+   recognizable name and choose **Allow access**.
+
+Shared profiles appear alongside Scient profiles. Each starts at **Allowed**.
+Choose **Ask me** or **Off** for an individual profile, or use **Available in**
+to limit its projects. The global agent access switch and task limits still
+apply. Changing these settings in Desktop leaves the standalone Agent relay's
+own access unchanged.
+
+Agents can see titles and addresses of open web tabs in shared profiles, read
+and change pages, and transfer files using your sign-ins. Private windows and
+discarded tabs stay separate. The relay trusts processes on this computer.
+
+An agent can close a tab it created. Releasing a tab you had open leaves it open.
+To take back a tab, cancel debugging in Chrome. To stop sharing a profile, choose
+**Connect Chrome → Manage in Chrome → Turn off access**. Sharing lasts until you
+turn it off. Share again to let an agent use a stopped tab.
 
 ## Staying signed in
 
@@ -298,9 +333,9 @@ A CAPTCHA or passkey needs the desktop. A page that stays blank says **Page didn
 Codes come from, in order: the saved 2FA key; **Codes from this Mac**, Messages and Mail on the
 computer Scient's server runs on; a code an agent reads from your own mail; and you. **Sign-in
 codes** says **Enabled**, **Off** or **Needs Full Disk Access** on that computer. On that Mac,
-**Open Full Disk Access** opens the setting and shows Scient in Finder to drag into the list;
-when you come back it says **Enabled**, with no restart. Elsewhere it names the Mac to allow
-Scient on. It's on unless you turn it off. Texts reach
+select **Open Full Disk Access**. Drag Scient from the helper into the list. If Scient is already
+listed, turn on its switch. When you return, Scient checks access again. Restart only if
+prompted. On another computer, the dialog names the Mac where you need to allow access. It's on unless you turn it off. Texts reach
 the Mac through Text Message Forwarding on your iPhone.
 
 While you wait, the sign-in prompt tells you if a connected source timed out, was unavailable,

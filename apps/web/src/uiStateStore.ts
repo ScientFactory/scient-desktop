@@ -1,4 +1,3 @@
-import { Debouncer } from "@tanstack/react-pacer";
 import { PullRequestMergeMethod } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
@@ -153,7 +152,15 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
   };
 }
 
-function readPersistedState(): UiState {
+function decodePersistedState(raw: string): UiState {
+  try {
+    return parsePersistedState(JSON.parse(raw) as PersistedUiState);
+  } catch {
+    return initialState;
+  }
+}
+
+function readPersistedState(): UiState | null {
   if (typeof window === "undefined") {
     return initialState;
   }
@@ -165,19 +172,19 @@ function readPersistedState(): UiState {
         if (!legacyRaw) {
           continue;
         }
-        return parsePersistedState(JSON.parse(legacyRaw) as PersistedUiState);
+        return decodePersistedState(legacyRaw);
       }
       return initialState;
     }
-    return parsePersistedState(JSON.parse(raw) as PersistedUiState);
+    return decodePersistedState(raw);
   } catch {
-    return initialState;
+    return null;
   }
 }
 
-export function persistState(state: UiState): void {
+export function persistState(state: UiState): boolean {
   if (typeof window === "undefined") {
-    return;
+    return false;
   }
   try {
     window.localStorage.setItem(
@@ -196,37 +203,36 @@ export function persistState(state: UiState): void {
         pullRequestMergeMethod: state.pullRequestMergeMethod,
       } satisfies PersistedUiState),
     );
-    if (!legacyKeysCleanedUp) {
+  } catch {
+    return false;
+  }
+  if (!legacyKeysCleanedUp) {
+    try {
       legacyKeysCleanedUp = true;
       for (const legacyKey of LEGACY_PERSISTED_STATE_KEYS) {
         window.localStorage.removeItem(legacyKey);
       }
-    }
-  } catch {}
+    } catch {}
+  }
+  return true;
 }
 
 // SCIENT-FORK:START — app windows share the persisted UI state; saves merge other windows' saves.
 const uiStateWindowSync = createUiStateWindowSync({
   key: PERSISTED_STATE_KEY,
-  parse: parsePersistedState,
+  read: readPersistedState,
   persist: persistState,
   localOnlyProjectExpansionKeys: [LEGACY_PROJECT_EXPANSION_DEFAULT_KEY],
 });
-const debouncedPersistState = new Debouncer(uiStateWindowSync.persist, { wait: 500 });
 // SCIENT-FORK:END
+function advancesVisit(previous: string | undefined, visitedAt: string): boolean {
+  const visitedAtMs = Date.parse(visitedAt);
+  const previousMs = previous ? Date.parse(previous) : NaN;
+  return Number.isFinite(visitedAtMs) && (!Number.isFinite(previousMs) || visitedAtMs > previousMs);
+}
 
 export function markThreadVisited(state: UiState, threadId: string, visitedAt: string): UiState {
-  const visitedAtMs = Date.parse(visitedAt);
-  if (!Number.isFinite(visitedAtMs)) {
-    return state;
-  }
-  const previousVisitedAt = state.threadLastVisitedAtById[threadId];
-  const previousVisitedAtMs = previousVisitedAt ? Date.parse(previousVisitedAt) : NaN;
-  if (
-    Number.isFinite(previousVisitedAtMs) &&
-    Number.isFinite(visitedAtMs) &&
-    previousVisitedAtMs >= visitedAtMs
-  ) {
+  if (!advancesVisit(state.threadLastVisitedAtById[threadId], visitedAt)) {
     return state;
   }
   return {
@@ -327,48 +333,38 @@ function setProjectExpanded(
   };
 }
 
+type ProjectOrderGroup = {
+  readonly memberProjects: ReadonlyArray<{
+    readonly physicalProjectKey: string;
+    readonly workspaceRoot: string;
+  }>;
+};
+
 export function reorderProjects(
   state: UiState,
-  currentProjectOrder: readonly string[],
-  draggedProjectIds: readonly string[],
-  targetProjectIds: readonly string[],
+  groups: readonly ProjectOrderGroup[],
+  from: number,
+  to: number,
 ): UiState {
-  if (draggedProjectIds.length === 0) {
-    return state;
-  }
-  const draggedSet = new Set(draggedProjectIds);
-  const targetSet = new Set(targetProjectIds);
-  if (draggedProjectIds.every((id) => targetSet.has(id))) {
-    return state;
-  }
-
-  const originalTargetIndex = currentProjectOrder.findIndex((id) => targetSet.has(id));
-  if (originalTargetIndex < 0) {
-    return state;
-  }
-
-  const projectOrder = [...currentProjectOrder];
-
-  const removed: string[] = [];
-  let draggedBeforeTarget = 0;
-  for (let i = projectOrder.length - 1; i >= 0; i--) {
-    if (draggedSet.has(projectOrder[i]!)) {
-      removed.unshift(projectOrder.splice(i, 1)[0]!);
-      if (i < originalTargetIndex) {
-        draggedBeforeTarget++;
-      }
-    }
-  }
-  if (removed.length === 0) {
-    return state;
-  }
-
-  const insertIndex = originalTargetIndex - Math.max(0, draggedBeforeTarget - 1);
-  projectOrder.splice(insertIndex, 0, ...removed);
-  return {
-    ...state,
-    projectOrder,
-  };
+  const dragged = groups[from];
+  if (from === to || !dragged || !groups[to]) return state;
+  const members = groups
+    .toSpliced(from, 1)
+    .toSpliced(to, 0, dragged)
+    .flatMap((group) => group.memberProjects);
+  const ordered = members.map((member) => member.physicalProjectKey);
+  // Upgrade only paths we can resolve. Offline projects keep their saved slots.
+  const byPath = new Map(
+    members.map((member) => [
+      legacyProjectCwdPreferenceKey(member.workspaceRoot),
+      member.physicalProjectKey,
+    ]),
+  );
+  const saved = new Set(state.projectOrder.map((key) => byPath.get(key) ?? key));
+  const loaded = new Set(ordered);
+  let index = 0;
+  const projectOrder = Array.from(saved, (key) => (loaded.has(key) ? ordered[index++]! : key));
+  return { ...state, projectOrder: projectOrder.concat(ordered.slice(index)) };
 }
 
 interface UiStateStore extends UiState {
@@ -378,19 +374,25 @@ interface UiStateStore extends UiState {
   setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
-  reorderProjects: (
-    currentProjectOrder: readonly string[],
-    draggedProjectIds: readonly string[],
-    targetProjectIds: readonly string[],
-  ) => void;
+  reorderProjects: (groups: readonly ProjectOrderGroup[], from: number, to: number) => void;
 }
 
+// SCIENT-FORK: the window sync above merges other windows' saves at write time and adopts them
+// live, which covers T3's save-time merge of pending edits; it is told which marks were unread.
 export const useUiStateStore = create<UiStateStore>((set) => ({
-  ...readPersistedState(),
+  ...(readPersistedState() ?? initialState),
   markThreadVisited: (threadId, visitedAt) =>
-    set((state) => markThreadVisited(state, threadId, visitedAt)),
+    set((state) => {
+      const next = markThreadVisited(state, threadId, visitedAt);
+      if (next !== state) uiStateWindowSync.markVisit(threadId, "visit");
+      return next;
+    }),
   markThreadUnread: (threadId, latestTurnCompletedAt) =>
-    set((state) => markThreadUnread(state, threadId, latestTurnCompletedAt)),
+    set((state) => {
+      const next = markThreadUnread(state, threadId, latestTurnCompletedAt);
+      if (next !== state) uiStateWindowSync.markVisit(threadId, "unread");
+      return next;
+    }),
   setDefaultAdvertisedEndpointKey: (key) =>
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
   setSidebarProjectScopeKeys: (projectKeys) =>
@@ -398,19 +400,9 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
-  reorderProjects: (currentProjectOrder, draggedProjectIds, targetProjectIds) =>
-    set((state) =>
-      reorderProjects(state, currentProjectOrder, draggedProjectIds, targetProjectIds),
-    ),
+  reorderProjects: (groups, from, to) => set((state) => reorderProjects(state, groups, from, to)),
 }));
 
-useUiStateStore.subscribe((state) => debouncedPersistState.maybeExecute(state));
-// SCIENT-FORK:START — adopt what other app windows save.
+// SCIENT-FORK:START — save local changes and adopt what other app windows save.
 uiStateWindowSync.attach(useUiStateStore);
 // SCIENT-FORK:END
-
-if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener("beforeunload", () => {
-    debouncedPersistState.flush();
-  });
-}

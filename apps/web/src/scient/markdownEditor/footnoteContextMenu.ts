@@ -1,7 +1,7 @@
 import type { ContextMenuItem } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export type ScientMarkdownFootnoteContextMenuAction =
   | "go-to-footnote"
@@ -24,7 +24,7 @@ export type ScientMarkdownFootnoteContextMenuHandler = (
 /** Footnote markers get document-navigation actions, never ordinary hyperlink editing. */
 function scientMarkdownFootnoteContextMenuItems(
   request: Omit<ScientMarkdownFootnoteContextMenuRequest, "position">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): readonly ContextMenuItem<ScientMarkdownFootnoteContextMenuAction>[] {
   const items: ContextMenuItem<ScientMarkdownFootnoteContextMenuAction>[] = [];
   if (request.hasDefinition) {
@@ -55,8 +55,9 @@ export async function showScientMarkdownFootnoteContextMenu(
     items: readonly ContextMenuItem<ScientMarkdownFootnoteContextMenuAction>[],
     position: { readonly x: number; readonly y: number },
   ) => Promise<ScientMarkdownFootnoteContextMenuAction | null>,
+  resolve: MessageResolver,
 ): Promise<ScientMarkdownFootnoteContextMenuAction | null> {
-  const items = scientMarkdownFootnoteContextMenuItems(request);
+  const items = scientMarkdownFootnoteContextMenuItems(request, resolve);
   if (items.length === 0) return null;
   return showContextMenu(items, request.position);
 }

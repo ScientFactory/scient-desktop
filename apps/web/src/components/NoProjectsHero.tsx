@@ -1,8 +1,10 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { useEnvironmentScope } from "../state/session";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { T, useGT } from "gt-react";
-import { MessageSquareDashedIcon, PlusIcon } from "lucide-react";
+import { MessageSquareDashedIcon } from "lucide-react";
 
-import { openCommandPalette } from "../commandPaletteBus";
+import { ProjectStartCards } from "~/scient/onboarding/ProjectStartCards";
 import { isElectron } from "../env";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { usePrimaryEnvironmentId } from "../state/environments";
@@ -17,7 +19,10 @@ export function NoProjectsHero() {
   const contentArea = workspaceAreaProps("home", 1, gt`Home`);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { scratchEnvironmentId, startScratchThread } = useScratchProject();
-  const scratchTargetEnvironmentId = scratchEnvironmentId(primaryEnvironmentId);
+  const target = scratchEnvironmentId(primaryEnvironmentId);
+  const scratchTargetEnvironmentId = useEnvironmentScope(target, AuthOrchestrationOperateScope)
+    ? target
+    : null;
 
   return (
     <SidebarInset
@@ -34,7 +39,7 @@ export function NoProjectsHero() {
         {/* The desktop window only moves where CSS opts in, so keep a titlebar strip. */}
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <Empty size="hero" className="flex-1">
-          <div className="w-full max-w-lg px-8 py-12">
+          <div className="w-full max-w-[39rem] px-4 py-6">
             <EmptyHeader className="max-w-none">
               <EmptyTitle>
                 <T>What should we work on?</T>
@@ -44,11 +49,8 @@ export function NoProjectsHero() {
                   ? gt`Add a project to start your first thread.`
                   : gt`Add a project, or start without one.`}
               </EmptyDescription>
-              <div className="mt-6 flex justify-center gap-2">
-                <Button size="sm" onClick={() => openCommandPalette({ open: "add-project" })}>
-                  <PlusIcon className="size-4" />
-                  <T>Add project</T>
-                </Button>
+              <ProjectStartCards mode="start" draftId={null} />
+              <div className="mt-4 flex justify-center">
                 {scratchTargetEnvironmentId === null ? null : (
                   <Button
                     size="sm"

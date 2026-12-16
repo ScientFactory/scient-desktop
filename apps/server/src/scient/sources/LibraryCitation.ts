@@ -1,4 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Rewrites project documents beside the Promise-based Sources store.
+import {
+  libraryDocumentsRoot,
+  nestedLocation,
+  readNestedLibraries,
+} from "@scientfactory/scient-sources/project-files";
 import * as NodeBuffer from "node:buffer";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -35,6 +40,8 @@ import {
   SKIPPED_DIRECTORIES,
   type ResolveIdentifierBatch,
 } from "../references/ReferenceCheck.ts";
+import { createProjectCitationContext, projectCitationScope } from "./documentCitationContext.ts";
+import { citationOccurrences } from "./citationOccurrences.ts";
 import { renameCitationKeyInDocument } from "./citationKeyRename.ts";
 import {
   syncManagedBibliography,
@@ -68,6 +75,8 @@ export interface CitationKeyRenameSkip {
 
 export interface CitationKeyRenameScan {
   readonly paths: ReadonlyArray<string>;
+  readonly latexPaths?: readonly string[];
+  readonly scope?: Awaited<ReturnType<typeof projectCitationScope>>;
   readonly skipped: ReadonlyArray<CitationKeyRenameSkip>;
 }
 
@@ -75,12 +84,32 @@ export interface CitationKeyRenameScan {
  * Markdown and LaTeX documents outside ignored and hidden folders, at any depth.
  * Hidden folders are reported, except .git and .scient; links are never followed.
  */
-export async function scanCitationKeyRenameDocuments(root: string): Promise<CitationKeyRenameScan> {
-  const base = await canonicalizeScientSourceRoot(root);
+export async function scanCitationKeyRenameDocuments(
+  root: string,
+  mode: "rename" | "read" | "move" = "rename",
+  previousKey?: string,
+): Promise<CitationKeyRenameScan> {
+  const storage = await canonicalizeScientSourceRoot(root);
+  if (!(await libraryDocumentsRoot(storage))) return { paths: [], skipped: [] };
+  const owner = nestedLocation(storage)?.owner ?? storage;
+  const nodes = await readNestedLibraries(owner).catch((cause: unknown) => {
+    if (mode === "rename" || owner !== storage)
+      throw new Error(
+        "Cannot determine citation ownership. Check .scient/library/libraries.json before renaming keys.",
+        { cause },
+      );
+    return null;
+  });
+  const base = owner;
   const paths: string[] = [];
   const skipped: CitationKeyRenameSkip[] = [];
+  if (!nodes)
+    skipped.push({
+      path: ".scient/library/libraries.json",
+      reason: "Cannot read library folders. Only top-level documents were checked.",
+    });
   const queue = [""];
-  while (queue.length > 0) {
+  walk: while (queue.length > 0) {
     const directory = queue.shift()!;
     let entries;
     try {
@@ -95,8 +124,20 @@ export async function scanCitationKeyRenameDocuments(root: string): Promise<Cita
       if (entry.name === ".git" || entry.name === ".scient") continue;
       const relative = directory ? `${directory}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
+        if (!nodes) continue;
+        const path = NodePath.join(base, relative);
+        if (
+          await NodeFSP.lstat(NodePath.join(path, ".scient/project.json")).then(
+            () => true,
+            (e: NodeJS.ErrnoException) => e.code !== "ENOENT",
+          )
+        )
+          continue;
         if (entry.name.startsWith(".")) {
-          skipped.push({ path: relative, reason: "Not searched: a hidden folder." });
+          // A hidden directory is outside the scan. An explicit include into it
+          // is still an unresolved dependency and blocks a move.
+          if (mode !== "move")
+            skipped.push({ path: relative, reason: "Not searched: a hidden folder." });
         } else if (!SKIPPED_DIRECTORIES.has(entry.name)) queue.push(relative);
         continue;
       }
@@ -111,13 +152,42 @@ export async function scanCitationKeyRenameDocuments(root: string): Promise<Cita
           path: directory || ".",
           reason: `Not searched: the project has more than ${MAX_RENAME_DOCUMENTS.toLocaleString("en")} documents.`,
         });
-        return { paths, skipped };
+        break walk;
       } else {
         paths.push(relative);
       }
     }
   }
-  return { paths, skipped };
+  if (!nodes?.length) return { paths, skipped };
+  const scope = await projectCitationScope(owner, nodes);
+  const latexPaths = paths.filter((path) => documentKind(path) === "latex");
+  // Read-only uses filter after matching keys to avoid reading every file twice.
+  if (mode !== "rename") return { paths, skipped, scope, latexPaths };
+  const context = createProjectCitationContext({ root: owner, latexPaths, works: [] });
+  const selected: string[] = [];
+  const id = nestedLocation(storage)?.id ?? ".";
+  for (const path of paths) {
+    const text = await context.text(path);
+    if (typeof text !== "string") {
+      skipped.push({ path, reason: text.problem });
+      continue;
+    }
+    const doc = await context.document(path, documentKind(path)!, text);
+    if (!scope.owners(path, doc.bibliographyPaths).has(id)) continue;
+    if (
+      previousKey &&
+      doc.bibliographyPaths.some((p) => scope.managed(p) === id) &&
+      doc.bibliographyPaths.some((p) => scope.managed(p) !== id) &&
+      citationOccurrences(documentKind(path)!, text).some(
+        (c) => citationKeyComparisonValue(c.key) === citationKeyComparisonValue(previousKey),
+      )
+    )
+      throw new Error(
+        "Check the multiple bibliographies used by " + path + " before renaming this citation key.",
+      );
+    selected.push(path);
+  }
+  return { paths: selected, skipped, scope, latexPaths };
 }
 
 async function renameInDocument(
@@ -125,6 +195,7 @@ async function renameInDocument(
   kind: "markdown" | "latex",
   from: string,
   to: string,
+  owns: (text: string) => Promise<boolean>,
 ): Promise<"renamed" | "unchanged" | string> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const stats = await NodeFSP.lstat(absolutePath).catch(() => null);
@@ -139,6 +210,8 @@ async function renameInDocument(
     const next = renameCitationKeyInDocument(kind, text, from, to);
     if (next === null) return "Used inside a LaTeX definition. Rename it in Source.";
     if (next === text) return "unchanged";
+    if (!(await owns(text)))
+      return "Check this document’s separate bibliography before renaming the citation.";
     const published = await publishScientProjectFile({
       filePath: absolutePath,
       expected: text,
@@ -168,14 +241,32 @@ export async function renameCitationKeyInProject(
   readonly skipped: ReadonlyArray<CitationKeyRenameSkip>;
 }> {
   if (from === to) return { renamedIn: [], skipped: [] };
-  const base = await canonicalizeScientSourceRoot(root);
-  const { paths, skipped } = scan ?? (await scanCitationKeyRenameDocuments(base));
+  const storage = await canonicalizeScientSourceRoot(root);
+  const loc = nestedLocation(storage);
+  const base = loc?.owner ?? storage;
+  const { paths, skipped, scope, latexPaths } =
+    scan ?? (await scanCitationKeyRenameDocuments(storage, "rename", from));
+  const context = scope
+    ? createProjectCitationContext({
+        root: base,
+        latexPaths: latexPaths ?? [],
+        works: [],
+      })
+    : null;
   const renamedIn: string[] = [];
   const notRenamed = [...skipped];
   for (const relativePath of paths) {
     const kind = documentKind(relativePath)!;
     const absolutePath = NodePath.join(base, ...relativePath.split("/"));
-    const outcome = await renameInDocument(absolutePath, kind, from, to).catch((error: unknown) =>
+    const outcome = await renameInDocument(absolutePath, kind, from, to, async (text) => {
+      if (!context || !scope) return true;
+      const doc = await context.document(relativePath, kind, text);
+      const id = loc?.id ?? ".";
+      return (
+        scope.owners(relativePath, doc.bibliographyPaths).has(id) &&
+        doc.bibliographyPaths.every((path) => scope.managed(path) === id)
+      );
+    }).catch((error: unknown) =>
       isPublicationError(error)
         ? `The file could not be written; its previous text is kept in ${NodePath.basename(error.recoveryPath)}.`
         : "The file could not be written.",

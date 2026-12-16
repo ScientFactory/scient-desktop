@@ -42,6 +42,7 @@ import {
 } from "./libraryRoot.ts";
 import {
   ScientSourceActor,
+  scientCreatorRoleIncomplete,
   scientSourceReadingState,
   type ScientLibraryJoinDifferenceRow,
   type ScientLibraryJoinDifferences,
@@ -225,13 +226,41 @@ const sha256Of = (value: string | Uint8Array) =>
 /** Everything a record says, as one value: an unchanged source has the same fingerprint. */
 const fingerprintOf = (record: ScientSourceRecord) => sha256Of(stableJson(record));
 
+/**
+ * Each creator role's names in order, and whether its list goes on (BibTeX's `and others`), as
+ * citations read them: a role without regard to case, authors first, the rest by role. How the
+ * roles interleave, or a role marked incomplete that names no one, changes no citation.
+ */
+function creatorRolesOf(record: ScientSourceRecord) {
+  const roles = new Map<string, ScientSourceRecord["creators"][number][]>();
+  for (const creator of record.creators) {
+    const role = creator.creatorType.toLowerCase();
+    const named = roles.get(role);
+    if (named) named.push(creator);
+    else roles.set(role, [creator]);
+  }
+  return [...roles]
+    .toSorted(([left], [right]) =>
+      left === "author" ? -1 : right === "author" ? 1 : left < right ? -1 : 1,
+    )
+    .map(([role, creators]) => ({
+      role,
+      names: creators.map(({ givenName, familyName, literalName }) => ({
+        givenName,
+        familyName,
+        literalName,
+      })),
+      incomplete: scientCreatorRoleIncomplete(record.incompleteCreatorRoles, role),
+    }));
+}
+
 /** The bibliographic fields; check results, dates and where it came from are not details. */
 function detailsOf(record: ScientSourceRecord): string {
   return stableJson({
     type: record.type,
     customType: record.customType ?? null,
     title: record.title,
-    creators: record.creators,
+    creators: creatorRolesOf(record),
     issuedRaw: record.issuedRaw,
     issuedYear: record.issuedYear,
     identifiers: record.identifiers,
@@ -1799,19 +1828,35 @@ async function sideOf(record: ScientSourceRecord, root: string): Promise<ScientL
   };
 }
 
-const namesOf = (record: ScientSourceRecord) =>
-  record.creators
-    .map(
-      (creator) =>
-        creator.literalName ?? [creator.familyName, creator.givenName].filter(Boolean).join(", "),
-    )
-    .join("; ");
+type CreatorRole = ReturnType<typeof creatorRolesOf>[number];
+
+/** One role's names as a person reads them, ending "et al." where its list goes on. */
+const namesOf = ({ names, incomplete }: CreatorRole) =>
+  [
+    ...names.map(
+      (name) => name.literalName ?? [name.familyName, name.givenName].filter(Boolean).join(", "),
+    ),
+    ...(incomplete ? ["et al."] : []),
+  ].join("; ");
+
+const authorsOf = (record: ScientSourceRecord) => {
+  const authors = creatorRolesOf(record).find(({ role }) => role === "author");
+  return authors ? namesOf(authors) : "";
+};
+
+/** Editors, translators and every other role, each named, so a changed role shows. */
+const otherCreatorsOf = (record: ScientSourceRecord) =>
+  creatorRolesOf(record)
+    .filter(({ role }) => role !== "author")
+    .map((role) => `${role.role}: ${namesOf(role)}`)
+    .join(" · ");
 
 /** The bibliographic fields, each as a person reads it. */
 const DETAIL_FIELDS: ReadonlyArray<readonly [string, (record: ScientSourceRecord) => string]> = [
   ["Title", (record) => record.title ?? ""],
   ["Type", (record) => record.customType ?? record.type],
-  ["Authors", namesOf],
+  ["Authors", authorsOf],
+  ["Other creators", otherCreatorsOf],
   ["Date", (record) => record.issuedRaw ?? String(record.issuedYear ?? "")],
   [
     "Identifiers",

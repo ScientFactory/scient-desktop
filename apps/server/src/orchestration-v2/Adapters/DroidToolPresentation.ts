@@ -7,9 +7,9 @@ import {
   type DroidSubagentEvent,
   type DroidSubagentTracker,
 } from "../../provider/droid/DroidSubagents.ts";
-import type { ProviderAdapterV2TurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import type {
-  AcpAdapterV2SubagentUpdate,
+  AcpAdapterSubagentUpdate,
   AcpAdapterV2ToolPresentation,
 } from "@t3tools/provider-acp/server/adapter";
 
@@ -18,11 +18,11 @@ import type {
  * sub-agent that outlives the turn stays tracked into the next one, where Droid reports its end.
  */
 export function makeDroidToolPresentation(
-  input: ProviderAdapterV2TurnInput,
+  input: ProviderAdapterTurnInput,
   tracker: DroidSubagentTracker = makeDroidSubagentTracker(),
   prompts = new Map<string, string>(),
 ): AcpAdapterV2ToolPresentation {
-  const project = (event: DroidSubagentEvent): AcpAdapterV2SubagentUpdate => {
+  const project = (event: DroidSubagentEvent): AcpAdapterSubagentUpdate => {
     const payload = event.payload;
     const result =
       event.type === "task.started"

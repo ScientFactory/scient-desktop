@@ -28,12 +28,12 @@ import * as CodexReplay from "effect-codex-app-server/replay";
 import { createAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import { ServerConfig } from "../config.ts";
 import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   CodexOrchestratorReplayHarness,
   layer as makeCodexProviderAdapterRegistryReplayLayer,
-} from "./Adapters/CodexAdapterV2.testkit.ts";
-import { CODEX_THREAD_CONFIG } from "./Adapters/CodexAdapterV2.ts";
+} from "./Adapters/CodexAdapter.testkit.ts";
+import { CODEX_THREAD_CONFIG } from "./Adapters/CodexAdapter.ts";
 import {
   makeNativeSessionAdapterV2,
   nativeSessionFailure,
@@ -48,15 +48,15 @@ import {
 } from "@t3tools/provider-core/server/IdAllocator";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { layerFromAdapters as makeLayer } from "./ProviderAdapterRegistry.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import {
   materializeReplayTranscriptWorkspace,
   readProviderReplayTranscript,
 } from "@t3tools/provider-testing/replayTranscript";
-import { THREAD_FORK_NATIVE_SOURCE_PROMPT } from "./testkit/fixtures/shared.ts";
-import { forkConversation } from "./testkit/ConversationForkCommand.ts";
-import { materializeCodexThreadSetup } from "./testkit/CodexReplayThreadSetup.ts";
+import { THREAD_FORK_NATIVE_SOURCE_PROMPT } from "../../testkit/fixtures/shared.ts";
+import { forkConversation } from "../../testkit/ConversationForkCommand.ts";
+import { materializeCodexThreadSetup } from "../../testkit/CodexReplayThreadSetup.ts";
 
 const frameJson = Schema.fromJsonString(Schema.Unknown);
 const encodeFrame = Schema.encodeEffect(frameJson);
@@ -96,7 +96,7 @@ it.live.each(
       const adapter = makeNativeSessionAdapterV2({
         instanceId,
         driver: ProviderDriverKind.make("omp"),
-        capabilities: AcpProviderCapabilitiesV2,
+        capabilities: AcpProviderCapabilities,
         idAllocator: allocator,
         defaultCwd: cwd,
         continuations: {

@@ -3,7 +3,7 @@
 import { overleafFilesystemRefusalText, overleafNameProblem } from "@t3tools/contracts";
 import { msg, plural, part, select, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import type {
   ScientOverleafChange,
@@ -73,7 +73,7 @@ export function workspacePathOf(folder: string, manuscriptPath: string): string 
 }
 
 /** A folder name a person typed: one plain name, no separators or dot names. */
-export function folderNameProblem(name: string, resolve: MessageResolver = m): string | null {
+export function folderNameProblem(name: string, resolve: MessageResolver): string | null {
   const trimmed = name.trim();
   if (trimmed.length === 0) return resolve(msg("Name the folder."));
   if (/[/\\]/u.test(trimmed)) return resolve(msg("Use a name without slashes."));
@@ -95,7 +95,7 @@ export function workspaceFolderPath(path: string): string {
 }
 
 /** Why a picked or typed folder can't be used, or null: it must stay inside the project. */
-export function workspaceFolderProblem(path: string, resolve: MessageResolver = m): string | null {
+export function workspaceFolderProblem(path: string, resolve: MessageResolver): string | null {
   const trimmed = path.trim();
   if (trimmed === "") return null;
   if (trimmed.startsWith("/") || /^[A-Za-z]:[\\/]/u.test(trimmed) || trimmed.includes("\\")) {
@@ -138,7 +138,7 @@ export function overleafChipView(
   last: ScientOverleafSyncResult | null = null,
   /** What Overleaf itself last said; null until it was asked. */
   remote: ScientOverleafRemoteState["state"] | null = null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): OverleafChipView {
   if (syncing || status?.busy) {
     return {
@@ -271,7 +271,7 @@ export function refusalText(
   action: "sync" | "connect" = "sync",
   /** The sync had already changed the folder, so the refusal can't say nothing changed. */
   afterProgress = false,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return (
     knownRefusalText(refusal, action, afterProgress, resolve) ??
@@ -610,7 +610,7 @@ const SERVER_EXPLAINS: ReadonlySet<string> = new Set(["editor-unsaved", "retaine
 export function operationErrorText(
   error: unknown,
   action: "sync" | "connect" = "sync",
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   if (typeof error === "object" && error !== null && "reason" in error) {
     const { reason, paths } = error as { readonly reason: unknown; readonly paths?: unknown };
@@ -676,7 +676,7 @@ function heldLine(held: ReadonlyArray<string>, resolve: MessageResolver): string
 export function reviewHeldLines(
   review: ScientOverleafReview,
   markerPaths: ReadonlyArray<string> = [],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string[] {
   const marked = [...new Set([...markerPaths, ...review.unresolvedMarkers])].sort();
   return [
@@ -699,7 +699,7 @@ export function reviewHeldLines(
  */
 export function readNothingToDoLine(
   review: ScientOverleafReview,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   return review.upToDate && heldPaths(review).length === 0
     ? resolve(msg("Up to date with Overleaf: nothing to bring in or send."))
@@ -789,13 +789,11 @@ function warningLines(
       );
     }
   }
-  if (
-    review.warnings.some(
-      (warning) =>
-        warning.kind === "over-recommended-size" || warning.kind === "editable-total-exceeded",
-    )
-  ) {
+  if (review.warnings.some((warning) => warning.kind === "over-recommended-size")) {
     lines.push(resolve(msg("The project is bigger than Overleaf recommends.")));
+  }
+  if (review.warnings.some((warning) => warning.kind === "editable-total-exceeded")) {
+    lines.push(resolve(msg("The text files together exceed Overleaf's editing limit.")));
   }
   for (const warning of review.warnings) {
     if (warning.kind === "too-large-to-edit" && warning.path) {
@@ -949,7 +947,7 @@ function contextLines(
  */
 export function settledText(
   settled: { readonly outcome: string },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return settled.outcome === "complete"
     ? resolve(msg("It first finished an interrupted sync, which wrote the folder."))
@@ -1030,7 +1028,7 @@ function unfinishedApplyView(
 
 export function overleafResultView(
   result: ScientOverleafSyncResult,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): OverleafResultView {
   const progress = progressLines(result, resolve);
   switch (result._tag) {
@@ -1125,7 +1123,7 @@ export function overleafResultView(
 /** What one unreadable record holds back, and what the user can do about it. */
 export function unreadableRecordLines(
   record: ScientOverleafUnreadableRecord,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): {
   readonly state: string;
   readonly holds: string;
@@ -1179,7 +1177,7 @@ export function unreadableRecordLines(
 /** The button that sets an unreadable record aside, if it can be: knowingly, when its unfinished sync loses its protection. */
 export function setAsideAction(
   record: Pick<ScientOverleafUnreadableRecord, "setAside">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): { readonly label: string; readonly acceptUnfinished: boolean } | null {
   switch (record.setAside) {
     case "held":
@@ -1192,10 +1190,7 @@ export function setAsideAction(
 }
 
 /** What Undo will do to a file a send changed, as one short verb: the reverse of the send. */
-export function undoChangeLabel(
-  change: ScientOverleafChange,
-  resolve: MessageResolver = m,
-): string {
+export function undoChangeLabel(change: ScientOverleafChange, resolve: MessageResolver): string {
   switch (change.kind) {
     case "modified":
       return resolve(msg({ context: "undo action for a file a send modified" })`Restore`);
@@ -1254,7 +1249,7 @@ export function overleafUndoSucceeded(result: ScientOverleafUndoResult): boolean
 /** What an undo did (design section 4.3): what it put back, what it left and why, then its sync. */
 export function overleafUndoView(
   result: ScientOverleafUndoResult,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): Pick<OverleafResultView, "title" | "lines" | "tone" | "needsDecision"> {
   switch (result._tag) {
     case "undone": {

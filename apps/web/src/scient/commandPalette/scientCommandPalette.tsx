@@ -1,10 +1,9 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   canonicalizeUneditedBrowseQuery,
   getFilesystemBrowsePath,
 } from "@t3tools/client-runtime/state/filesystem";
 import type { EnvironmentId, FilesystemBrowseResult } from "@t3tools/contracts";
-import { msg, useGT } from "gt-react";
+import { getMessages, msg, useGT } from "gt-react";
 import { FolderPlusIcon } from "lucide-react";
 import {
   type ComponentProps,
@@ -28,7 +27,6 @@ import {
 import type { CommandPaletteContent } from "~/components/CommandPaletteContent";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useProjectFolderDrop } from "~/hooks/useProjectFolderDrop";
-import { m } from "~/i18n/messages";
 import { useScientProjectInitialization } from "~/hooks/useScientProjectInitialization";
 import { ensureBrowseDirectoryPath } from "@t3tools/client-runtime/state/projects";
 import { isFilesystemBrowseQuery } from "@t3tools/client-runtime/state/projects";
@@ -37,7 +35,6 @@ import { getAvailableNewFolderName, getAvailableNewProjectPath } from "~/lib/pro
 import { isMacPlatform, isWindowsPlatform } from "~/lib/utils";
 import { recordScientAnalytics, useScientAnalyticsView } from "~/scient/analytics/client";
 import { readPreparedConnection } from "~/state/session";
-import { allEnvironmentProjectSnapshotsReadyAtom } from "~/state/shell";
 
 /** Records which command palette feature is in view while it is open. */
 export function useScientCommandPaletteView(
@@ -95,10 +92,11 @@ export function useScientCommandPaletteProjectInitialization(open: boolean) {
  * it, as opening a project does, so with no projects the picker is how New
  * thread gets started.
  */
-export function useScientNewThreadAddProjectItem(openAddProjectFlow: () => void) {
+export function useScientNewThreadAddProjectItem(
+  openAddProjectFlow: () => void,
+): CommandPaletteActionItem {
   const gt = useGT();
-  const projectSnapshotsReady = useAtomValue(allEnvironmentProjectSnapshotsReadyAtom);
-  const newThreadAddProjectItem: CommandPaletteActionItem = {
+  return {
     kind: "action",
     value: "action:new-thread-in:add-project",
     searchTerms: ["add project", "new project", "folder", "clone", "repository"],
@@ -109,7 +107,6 @@ export function useScientNewThreadAddProjectItem(openAddProjectFlow: () => void)
       openAddProjectFlow();
     },
   };
-  return { projectSnapshotsReady, newThreadAddProjectItem };
 }
 
 type ScientProjectInitialization = ReturnType<typeof useScientCommandPaletteProjectInitialization>;
@@ -125,13 +122,17 @@ export function scientInitializeOpenedProject(
 
 /** Tells the user a new project is saved but not yet in the sidebar. */
 export function notifyScientProjectStillSyncing(): void {
-  toastManager.add(
-    stackedThreadToast({
-      type: "warning",
-      title: m(msg("Project added but still syncing")),
-      description: m(msg("The project is saved. Select it again after it appears in the sidebar.")),
-    }),
-  );
+  void getMessages().then((m) => {
+    toastManager.add(
+      stackedThreadToast({
+        type: "warning",
+        title: m(msg("Project added but still syncing")),
+        description: m(
+          msg("The project is saved. Select it again after it appears in the sidebar."),
+        ),
+      }),
+    );
+  });
 }
 
 /** Records the stage at which adding a project failed. */

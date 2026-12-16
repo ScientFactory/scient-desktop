@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 import type { ScientLatexToolchainReport } from "@t3tools/contracts";
 
@@ -113,10 +114,10 @@ it("keeps Tectonic's XeTeX path usable without claiming standalone compilers are
   };
   expect(isLatexCompilerUnavailable(report, "xelatex")).toBe(false);
   expect(isLatexCompilerUnavailable(report, "tectonic")).toBe(false);
-  expect(latexCompilerAvailabilityLabel(report, "tectonic")).toBeNull();
-  expect(latexCompilerAvailabilityLabel({ ...report, kind: "latexmk" }, "tectonic")).toBe(
-    "Not checked",
-  );
+  expect(latexCompilerAvailabilityLabel(report, "tectonic", false, mSource)).toBeNull();
+  expect(
+    latexCompilerAvailabilityLabel({ ...report, kind: "latexmk" }, "tectonic", false, mSource),
+  ).toBe("Not checked");
   expect(isLatexCompilerUnavailable({ ...report, kind: "latexmk" }, "tectonic")).toBe(false);
   expect(isLatexCompilerUnavailable(report, "pdflatex")).toBe(true);
   expect(isLatexCompilerUnavailable(report, "lualatex")).toBe(true);

@@ -1,4 +1,5 @@
 import type { ChatFileAttachment, EnvironmentId } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 import { useRef } from "react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -54,6 +55,7 @@ export function useScientFileReadRecovery({
     reportFailure: false,
     refresh: true,
   });
+  const messages = useMessages();
   const missingFile = useMissingFileChoices({
     environmentId,
     cwd,
@@ -82,9 +84,9 @@ export function useScientFileReadRecovery({
       createAssetUrl: createCopyUrl,
     })
       .then(
-        (result) => fileCopyNotice(result),
+        (result) => fileCopyNotice(result, messages),
         // The desktop shell or browser refused before any result existed.
-        () => fileCopyNotice({ _tag: "failed", reason: "write-failed" }),
+        () => fileCopyNotice({ _tag: "failed", reason: "write-failed" }, messages),
       )
       .then((notice) => {
         if (notice) toastManager.add(stackedThreadToast(notice));

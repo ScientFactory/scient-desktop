@@ -2,7 +2,7 @@ import type { AssetCopyResult } from "@scientfactory/document-artifacts";
 import { msg } from "gt-react";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { ensureLocalApi } from "~/localApi";
 import { getLocalFileManagerName } from "~/lib/utils";
 
@@ -14,9 +14,10 @@ function fileManagerName(): string {
 
 export function announcePdfSaveCopyResult(
   result: AssetCopyResult,
+  m: MessageResolver,
   options?: { readonly warnings?: readonly string[] },
 ) {
-  const presentation = presentPdfSaveCopyResult(result);
+  const presentation = presentPdfSaveCopyResult(result, m);
   if (presentation._tag !== "notice") return presentation;
   const warnings = options?.warnings?.filter((warning) => warning.length > 0) ?? [];
   const hasWarnings = presentation.type === "success" && warnings.length > 0;

@@ -1,9 +1,10 @@
+import { MoreSpeechModels } from "./CompactSpeechModelCard";
 import { languageLabel } from "../../lib/languageLabel";
 import { VoiceLanguagePicker } from "../../scient/voice/VoiceLanguagePicker";
 import { WordsSettingsSection } from "~/scient/transcription/WordsPanel";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import {
   cancelEnvironmentSpeechModelDownload,
   downloadEnvironmentSpeechModel,
@@ -606,6 +607,7 @@ export function CleanupModelRow({
 }
 
 export function useVoiceModels(prepared: PreparedConnection | null) {
+  const m = useMessages();
   const gt = useGT();
   const canManage = useEnvironmentScope(prepared?.environmentId ?? null, AuthSettingsWriteScope);
   const [models, setModels] = useState<readonly EnvironmentSpeechModel[]>([]);
@@ -1050,7 +1052,6 @@ export function DictationEngineCatalog({
   );
   const [preferred] = useState(preferredSpeechLanguages);
   const [compareLanguage, setCompareLanguage] = useState("");
-  const [showAllModels, setShowAllModels] = useState(false);
   if (!prepared || !status) return null;
   if (!status.supported) {
     return <SettingsRow title={gt`Local transcription`} description={status.reason} />;
@@ -1088,8 +1089,7 @@ export function DictationEngineCatalog({
   const defaultModels = ordered.filter(
     (model, index) => index < 4 || model.state !== "downloadable" || model.id === requestedDownload,
   );
-  const visibleModels = showAllModels ? ordered : defaultModels;
-  const hiddenCount = ordered.length - defaultModels.length;
+  const otherModels = ordered.filter((model) => !defaultModels.includes(model));
   const catalogBadge = (model: EnvironmentSpeechModel) => {
     if (model.id === WHISPER_SMALL_MODEL_ID) return gt`Lightweight multilingual`;
     if (model.id === HEBREW_RECORDING_MODEL_ID) return gt`Recommended for Hebrew`;
@@ -1098,6 +1098,59 @@ export function DictationEngineCatalog({
       return gt`Recommended for ${{ language: languageLabel(effectiveLanguage, locale) }}`;
     return undefined;
   };
+  const renderModel = (model: EnvironmentSpeechModel) => (
+    <EngineCard
+      compact
+      key={model.id}
+      model={{
+        ...model,
+        active: model.id === selectedModelId,
+        state:
+          model.id === requestedDownload && model.state === "downloadable"
+            ? "downloading"
+            : model.state,
+      }}
+      comparisonLanguages={recommendation?.language ? [recommendation.language] : []}
+      recommendation={undefined}
+      catalogBadge={catalogBadge(model)}
+      recommendationContext={
+        recordingModel && recommendedModel && recordingModel.id !== recommendedModel.id
+          ? model.id === recordingModel.id
+            ? gt`for recordings`
+            : model.id === recommendedModel.id
+              ? gt`for dictation`
+              : undefined
+          : undefined
+      }
+      benchmarkTier={status.benchmarkTier}
+      busy={controlsDisabled}
+      selectionPending={selectionPending}
+      canCancel={canCancel}
+      onDownload={() =>
+        void run(
+          gt`Could not download the model`,
+          () => runEnvironmentSpeech(downloadEnvironmentSpeechModel(prepared, model.id)),
+          model.id,
+        )
+      }
+      onSelect={() =>
+        void updateClientSettings({
+          voiceCatalogModelId: model.id,
+          voiceDictationEngine: "local",
+        })
+      }
+      onCancel={() =>
+        void run(gt`Could not cancel the download`, () =>
+          runEnvironmentSpeech(cancelEnvironmentSpeechModelDownload(prepared, model.id)),
+        )
+      }
+      onDelete={() =>
+        void run(gt`Could not delete the model`, () =>
+          runEnvironmentSpeech(removeEnvironmentSpeechModel(prepared, model.id)),
+        )
+      }
+    />
+  );
   return (
     <>
       <SettingsRow
@@ -1119,73 +1172,13 @@ export function DictationEngineCatalog({
           />
         }
       >
-        <div className="mt-3 grid gap-3 md:grid-cols-2">
-          {visibleModels.map((model) => (
-            <EngineCard
-              compact
-              key={model.id}
-              model={{
-                ...model,
-                active: model.id === selectedModelId,
-                state:
-                  model.id === requestedDownload && model.state === "downloadable"
-                    ? "downloading"
-                    : model.state,
-              }}
-              comparisonLanguages={recommendation?.language ? [recommendation.language] : []}
-              recommendation={undefined}
-              catalogBadge={catalogBadge(model)}
-              recommendationContext={
-                recordingModel && recommendedModel && recordingModel.id !== recommendedModel.id
-                  ? model.id === recordingModel.id
-                    ? gt`for recordings`
-                    : model.id === recommendedModel.id
-                      ? gt`for dictation`
-                      : undefined
-                  : undefined
-              }
-              benchmarkTier={status.benchmarkTier}
-              busy={controlsDisabled}
-              selectionPending={selectionPending}
-              canCancel={canCancel}
-              onDownload={() =>
-                void run(
-                  gt`Could not download the model`,
-                  () => runEnvironmentSpeech(downloadEnvironmentSpeechModel(prepared, model.id)),
-                  model.id,
-                )
-              }
-              onSelect={() =>
-                void updateClientSettings({
-                  voiceCatalogModelId: model.id,
-                  voiceDictationEngine: "local",
-                })
-              }
-              onCancel={() =>
-                void run(gt`Could not cancel the download`, () =>
-                  runEnvironmentSpeech(cancelEnvironmentSpeechModelDownload(prepared, model.id)),
-                )
-              }
-              onDelete={() =>
-                void run(gt`Could not delete the model`, () =>
-                  runEnvironmentSpeech(removeEnvironmentSpeechModel(prepared, model.id)),
-                )
-              }
-            />
-          ))}
-        </div>
-        {hiddenCount > 0 ? (
-          <Button
-            className="mt-2"
-            size="sm"
-            variant="ghost-muted"
-            onClick={() => setShowAllModels(!showAllModels)}
-          >
-            {showAllModels
-              ? gt`Show fewer models`
-              : gt`Show ${{ count: hiddenCount }} more models to download`}
-          </Button>
-        ) : null}
+        <div className="mt-3 grid gap-3 md:grid-cols-2">{defaultModels.map(renderModel)}</div>
+        {otherModels.length > 0 && (
+          <MoreSpeechModels
+            label={gt`Show ${{ count: otherModels.length }} more models to download`}
+            renderModels={() => otherModels.map(renderModel)}
+          />
+        )}
       </SettingsRow>
       <AdvancedSettings targetIds={[setting("speech-hardware").id]}>
         <SpeechEngineRows prepared={prepared} catalog={catalog} dictation />
@@ -1387,6 +1380,8 @@ function TranscriptionTest(props: {
     draftRef.current = draft;
   }, [draft]);
   const speech = useEnvironmentSpeechInput({
+    // SCIENT-FORK: this control draws the microphone level while recording.
+    readsLevel: true,
     environmentId: props.environmentId,
     projectId: props.projectId,
     projectName: props.projectName,
@@ -1607,6 +1602,7 @@ export function VoiceSettingsPanel() {
         "speech-correction-word": cleanupEnabled ? undefined : "speech-post-processing",
       }}
     >
+      {/* SCIENT-FORK: both voice pages render Raw audio through DictationInputSettings. */}
       <DictationInputSettings />
 
       <SettingsSection id="voice-transcription" title={gt`Transcription`}>
@@ -1661,20 +1657,23 @@ export function VoiceSettingsPanel() {
                         <MicOffIcon aria-hidden className="size-4" />
                       )}
                       <span className="truncate">
-                        {destination.device
-                          ? appleSpeechLabel
-                          : destination.cloudProvider
-                            ? CLOUD_SPEECH_LABELS[destination.cloudProvider]
-                            : destination.environmentId
-                              ? (chosenEnvironment?.label ?? gt`Chosen environment (unavailable)`)
-                              : destination.offerFirstRunSetup
-                                ? gt`Not set`
-                                : gt`Off`}
-                        {destination.cloudProvider && (
-                          <span className="text-muted-foreground">
-                            {" via "}
-                            {chosenEnvironment?.label ?? gt`unavailable environment`}
-                          </span>
+                        {destination.device ? (
+                          appleSpeechLabel
+                        ) : destination.cloudProvider ? (
+                          <T>
+                            <Var>{CLOUD_SPEECH_LABELS[destination.cloudProvider]}</Var>
+                            <span className="text-muted-foreground">
+                              {" "}
+                              via{" "}
+                              <Var>{chosenEnvironment?.label ?? gt`unavailable environment`}</Var>
+                            </span>
+                          </T>
+                        ) : destination.environmentId ? (
+                          (chosenEnvironment?.label ?? gt`Chosen environment (unavailable)`)
+                        ) : destination.offerFirstRunSetup ? (
+                          gt`Not set`
+                        ) : (
+                          gt`Off`
                         )}
                       </span>
                     </span>
@@ -1726,7 +1725,7 @@ export function VoiceSettingsPanel() {
                         <SelectItem
                           key={value}
                           value={value}
-                          aria-label={`${CLOUD_SPEECH_LABELS[provider]} via ${environment.label}`}
+                          aria-label={gt`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environment.label }}`}
                         >
                           <span className="flex items-center gap-2">
                             <CloudSpeechLogo provider={provider} />

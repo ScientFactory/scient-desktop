@@ -5,7 +5,7 @@ import type { EditorView, NodeView } from "prosemirror-view";
 import { msg } from "gt-react";
 
 import { getClientSettings } from "~/hooks/useSettings";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { mountCodeBlockActions } from "./codeBlockActions";
 
 import { leaveAtomEditor } from "../prosemirror/safeSelection";
@@ -17,7 +17,7 @@ import {
 
 export type ScientMarkdownRawSourceEditorRegistrar = (editor: HTMLTextAreaElement) => () => void;
 
-function sourceKindLabel(kind: string): string {
+function sourceKindLabel(kind: string, m: MessageResolver): string {
   switch (kind) {
     case "definition":
       return m(msg("Reference definition"));
@@ -47,6 +47,7 @@ class ScientRawBlockNodeView implements NodeView {
     node: ProseMirrorNode,
     private readonly view: EditorView,
     private readonly getPos: () => number | undefined,
+    private readonly messages: () => MessageResolver,
     private readonly registerSourceEditor?: ScientMarkdownRawSourceEditorRegistrar,
     private readonly registerCodeEditor?: ScientNestedCodeEditorRegistrar,
   ) {
@@ -194,7 +195,7 @@ class ScientRawBlockNodeView implements NodeView {
     this.codeEditorHost = host;
     try {
       const editor = createScientNestedCodeEditor({
-        ariaLabel: sourceKindLabel(kind),
+        ariaLabel: sourceKindLabel(kind, this.messages()),
         parent: host,
         code: String(this.node.attrs.source),
         editable: this.view.editable,
@@ -281,7 +282,7 @@ class ScientRawBlockNodeView implements NodeView {
   private render(): void {
     const source = String(this.node.attrs.source);
     const kind = String(this.node.attrs.sourceKind);
-    const label = sourceKindLabel(kind);
+    const label = sourceKindLabel(kind, this.messages());
     const definition = kind === "definition";
     this.kind.textContent = definition ? "Reference" : label;
     this.dom.setAttribute("data-scient-markdown-source-kind", kind);
@@ -299,8 +300,16 @@ export function createScientRawBlockNodeView(
   node: ProseMirrorNode,
   view: EditorView,
   getPos: () => number | undefined,
+  messages: () => MessageResolver,
   registerSourceEditor?: ScientMarkdownRawSourceEditorRegistrar,
   registerCodeEditor?: ScientNestedCodeEditorRegistrar,
 ): NodeView {
-  return new ScientRawBlockNodeView(node, view, getPos, registerSourceEditor, registerCodeEditor);
+  return new ScientRawBlockNodeView(
+    node,
+    view,
+    getPos,
+    messages,
+    registerSourceEditor,
+    registerCodeEditor,
+  );
 }

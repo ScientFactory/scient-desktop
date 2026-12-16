@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  EnvironmentId,
-  ResultHandoffOutputFinding,
-  ResultHandoffVerifyResult,
+import {
+  resultHandoffOutcome,
+  type EnvironmentId,
+  type ResultHandoffOutputFinding,
+  type ResultHandoffVerifyResult,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
@@ -345,7 +346,7 @@ export function VerifyResultPackageDialog(props: {
             <DialogAction type="button" disabled={!ready} onClick={() => void run()}>
               <T>Run and verify</T>
             </DialogAction>
-          ) : verificationOutcomeSummary(result.report).completed ? (
+          ) : resultHandoffOutcome(result.report).completed ? (
             <DialogAction type="button" onClick={close}>
               <T>Done</T>
             </DialogAction>

@@ -18,7 +18,7 @@ Workflow files live in `~/.scient-next/workflows/` (or wherever `T3CODE_WORKFLOW
 A small workflow, saved as `~/.scient-next/workflows/release.ts`:
 
 ```ts
-const { workflow, step, ask, stop, title } = T3;
+const { workflow, step, ask, stop, title } = Scient;
 
 export default workflow(
   "release",
@@ -36,11 +36,21 @@ export default workflow(
 );
 ```
 
-Start it with `scient workflow start release --input '{"name":"v1.4"}' --key v1.4`, then answer its question in the app. `T3`, `Effect`, `Schema` and `Option` are provided; a workflow file imports nothing from T3 or Effect. Name files with letters, digits, `-`, `_` and `.`; other names are skipped with a warning.
+Start it with `scient workflow start release --input '{"name":"v1.4"}' --key v1.4`, then answer its question in the app. The server provides `Scient`, `Effect`, `Schema`, `Option`, `Duration` and `Schedule` as globals. You can use them without imports. Name files with letters, digits, `-`, `_` and `.`; other names are skipped with a warning.
+
+Existing files that use `T3` still work. When you connect to an older server, keep the API name in the editor’s new file template.
 
 Saving checks that the file loads, does not duplicate a workflow name and version, and does not remove a version with unfinished runs. A file that fails these checks keeps its last working version while the Workflows page (and the server log) shows why; other files are not affected. A change held back by unfinished runs goes in by itself once those runs end or are cancelled. Mistakes inside a workflow body surface when a run hits them and pauses. To change steps while runs are unfinished, add the new body under a higher `version` and keep the old one until those runs end.
 
 Dot-files and subfolders are ignored. Keep shared helpers in a subfolder and restart the server after editing an imported file.
+
+## Wait for delegated work
+
+If a later step needs the result of delegated work, give `Scient.agent` a `returns` schema. In the `brief`, tell the agent to end its turn while it waits and call `scient_submit_output` when the result arrives.
+
+Choose a `quiet` period longer than the expected wait. With `quiet: "20 minutes"`, the workflow can prompt the agent for a missing result after its thread has been idle for 20 minutes, even if a delegated task is still running. The `timeout: "45 minutes"` timer starts after the first turn launches and includes the wait for the result and any corrections.
+
+Without `quiet`, the workflow asks for a missing result as soon as the turn ends. Without `returns`, the step ignores `quiet` and returns the agent's last message when the first turn completes. If the agent sends no text, Scient supplies `Child task completed without an assistant result.` on the workflow server or an empty string in a linked environment.
 
 ## Start and steer
 
@@ -66,7 +76,7 @@ Every start needs a `--key`: starting twice with the same key returns the same r
 A workflow that asks more than one kind of question can name the kinds, so you can answer one kind at a time. List them in the workflow's options with the label to show, and give each `ask` its `kind`:
 
 ```ts
-const { workflow, ask, tags, Issue } = T3;
+const { workflow, ask, tags, Issue } = Scient;
 
 workflow(
   "triage",
@@ -113,7 +123,7 @@ The app asks for the reason before it sends a choice that requires one, and `sci
 A run can name the one thing it is about with `subject(...)`: an issue or pull request a trigger or listing gave it, `{ threadId }`, or a web address. Calling it again replaces the subject, and `start(workflow, payload, { key, subject })` gives a new run one from the start. A project cannot be a subject, and an issue or pull request built by hand needs its `projectId` and `host`.
 
 ```ts
-const { workflow, subject, Issue } = T3;
+const { workflow, subject, Issue } = Scient;
 
 workflow("triage", { version: 1, payload: Issue }, (issue) => subject(issue));
 ```
@@ -125,7 +135,7 @@ The run lists, **Needs you** included, show the subject under the run and open i
 Wrap part of a run in a named pool to cap how many runs are inside it at once, across the whole server:
 
 ```ts
-const { within, agent } = T3;
+const { within, agent } = Scient;
 
 yield* within("builders", { limit: 4 }, agent("fix", { ... }));
 ```

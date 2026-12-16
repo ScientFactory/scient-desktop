@@ -1,4 +1,5 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -7,14 +8,26 @@ import {
   accountServiceForApp,
   accountServicePlugin,
   installedAccountServices,
-  accountServiceRoutes,
+  accountServiceRoutes as routesWith,
   serviceInventoryRead,
   isAccountRoute,
   isAccountServiceStoreEntry,
   nextAccountServiceStep,
   storeEntryAudience,
 } from "./accountServices";
-import { areStoreTwins, audienceLabel, storeInstallTarget } from "./extensionsView";
+import {
+  areStoreTwins,
+  audienceLabel as audienceLabelWith,
+  storeInstallTarget,
+} from "./extensionsView";
+
+const accountServiceRoutes = (
+  service: Parameters<typeof routesWith>[0],
+  providers: Parameters<typeof routesWith>[1],
+  inventoryRead: Parameters<typeof routesWith>[2] = () => true,
+) => routesWith(service, providers, inventoryRead, mSource);
+const audienceLabel = (audience: Parameters<typeof audienceLabelWith>[0]) =>
+  audienceLabelWith(audience, mSource);
 
 const service = (id: string) => ACCOUNT_SERVICES.find((candidate) => candidate.id === id)!;
 const gmail = service("gmail");
@@ -70,6 +83,52 @@ const claude = (connected: boolean) =>
   });
 
 describe("account services", () => {
+  it("requires a live ChatGPT sign-in for every Codex store route, preserving other stores", () => {
+    for (const service of ACCOUNT_SERVICES) {
+      if (!service.stores?.codex) continue;
+      const signedOut = { ...codex, auth: { status: "unauthenticated" as const } };
+      const other = claude(false);
+      expect(accountServiceRoutes(service, [signedOut, other])).toEqual(
+        accountServiceRoutes(service, [other]),
+      );
+      expect(accountServiceRoutes(service, [codex])).toMatchObject([
+        { state: "add", entry: { kind: "codex", id: service.stores.codex } },
+      ]);
+    }
+  });
+
+  it("only sends Capture to a ChatGPT Codex, including through a shared Scient Agent home", () => {
+    const pluginHomes = { codex: "/shared" };
+    const api = provider("codex", {
+      pluginHomes,
+      auth: { status: "authenticated", type: "apiKey" },
+    });
+    const signedOut = provider("codex", { auth: { status: "unauthenticated" } });
+    const agent = provider("scient", {
+      pluginHomes,
+      usesCodexPlugins: true,
+      usesCodexRemotePlugins: true,
+    });
+    const capture = service("capture");
+    for (const unavailable of [
+      api,
+      signedOut,
+      { ...codex, probePending: true },
+      { ...codex, installed: false },
+    ]) {
+      expect(
+        nextAccountServiceStep(accountServiceRoutes(capture, [unavailable, agent])),
+      ).toBeUndefined();
+    }
+    const active = { ...codex, instanceId: ProviderInstanceId.make("work"), pluginHomes };
+    const routes = accountServiceRoutes(capture, [api, active, agent]);
+    expect(routes.map((route) => route.instanceId)).toEqual([active.instanceId, agent.instanceId]);
+    expect(nextAccountServiceStep(routes)?.instanceId).toBe(active.instanceId);
+    expect(
+      nextAccountServiceStep(accountServiceRoutes(capture, [agent, api, active]))?.instanceId,
+    ).toBe(active.instanceId);
+  });
+
   it("connects ChatGPT first, then claude.ai, and counts Codex on the same ChatGPT account", () => {
     const before = accountServiceRoutes(gmail, [scient(false), codex, claude(false)]);
     expect(before.map((route) => [route.label, route.state])).toEqual([

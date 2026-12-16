@@ -2,6 +2,9 @@
 export const KEEP_AWAKE_CHANNEL = "scient:keep-awake";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient keeps running in the background (scient/backgroundRunning).
+export const GET_AUTOMATIC_UPDATES = "scient:automatic-updates:get";
+export const SET_AUTOMATIC_UPDATES = "scient:automatic-updates:set";
+export const UPDATE_NOTICE = "scient:automatic-updates:notice";
 export const GET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL = "scient:background-running:get";
 export const SET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL = "scient:background-running:set";
 // SCIENT-FORK:END
@@ -32,6 +35,8 @@ export const SNAP_SHOT_EVENT_CHANNEL = "desktop:snap-shot-event";
 export const WEB_LINK_OPEN_CHANNEL = "desktop:web-link-open";
 export const WEB_LINK_READY_CHANNEL = "desktop:web-link-ready";
 export const QUIT_SHORTCUT_CHANNEL = "desktop:quit-shortcut";
+export const SYSTEM_RESUME_CHANNEL = "desktop:system-resume";
+export const MUSIC_PLAYBACK_CHANNEL = "desktop:music-playback";
 export const TRACKPAD_SCROLL_BEGIN_CHANNEL = "desktop:trackpad-scroll-begin";
 export const TRACKPAD_SCROLL_END_CHANNEL = "desktop:trackpad-scroll-end";
 export const SYNC_HTML_FULLSCREEN_CHANNEL = "desktop:sync-html-fullscreen";
@@ -181,6 +186,9 @@ export const CANCEL_OPENED_CONVERSATION_FILE_UPLOAD_CHANNEL =
 export const RELEASE_OPENED_CONVERSATION_FILE_CHANNEL = "scient:conversation-import:release-opened";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — several app windows share one desktop process.
+export const WINDOW_THREAD_CHANNEL = "scient:window:thread";
+export const LOCATE_TAB_DROP_CHANNEL = "scient:window:locate-tab-drop";
+export const PREVIEW_SURFACE_CHANNEL = "scient:preview:surface";
 export const OPEN_NEW_WINDOW_CHANNEL = "scient:window:open-new";
 export const CLIENT_SETTINGS_CHANGED_CHANNEL = "scient:client-settings:changed";
 export const CONNECTION_CATALOG_CHANGED_CHANNEL = "scient:connection-catalog:changed";
@@ -200,9 +208,19 @@ export const PREVIEW_RECORDING_INPUT_CHANNEL = "desktop:preview-recording-input"
 export const RENDER_DOCUMENT_PAGE_PDF_CHANNEL = "desktop:render-document-page-pdf";
 export const SAVE_PDF_BYTES_COPY_CHANNEL = "scient:pdf:save-bytes-copy";
 
+export const PREVIEW_QUOTE_CHANNEL = "desktop:preview-quote";
+export const PREVIEW_QUOTE_OPTIONS_CHANNEL = "desktop:preview-quote-options";
 export const PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL = "desktop:preview-annotation-voice-event";
 export const PREVIEW_ANNOTATION_VOICE_STATE_CHANNEL = "desktop:preview-annotation-voice-state";
 
+// SCIENT-FORK:START — browser choice on the Connect step.
+export const COMPLETE_PROVIDER_RETURN = "desktop:complete-provider-return";
+export const PREPARE_PROVIDER_RETURN = "desktop:prepare-provider-return";
+export const PICK_PROJECT_ZIP = "desktop:pick-project-zip";
+export const LOCAL_DRIVE_FOLDER = "desktop:local-drive-folder";
+export const PROVIDER_SIGN_IN_BROWSERS = "desktop:provider-sign-in-browsers";
+export const OPEN_PROVIDER_CHROME = "desktop:open-provider-chrome";
+// SCIENT-FORK:END
 export const RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL = "desktop:receive-provider-auth-callback";
 export const CANCEL_PROVIDER_AUTH_CALLBACK_CHANNEL = "desktop:cancel-provider-auth-callback";
 

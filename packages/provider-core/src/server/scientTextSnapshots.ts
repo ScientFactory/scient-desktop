@@ -18,9 +18,9 @@ import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
 
 import type {
-  ProviderAdapterV2Error,
-  ProviderAdapterV2Event,
-  ProviderAdapterV2EventSubscription,
+  ProviderAdapterError,
+  ProviderAdapterEvent,
+  ProviderAdapterEventSubscription,
 } from "./ProviderAdapter.ts";
 
 /** Private native capture identity, never a serialized execution capability. */
@@ -73,9 +73,9 @@ export interface ProviderTextSnapshotBatch {
   readonly token: symbol;
   readonly owner: ProviderTextSnapshotOwner;
   readonly watermark: number;
-  readonly events: ReadonlyArray<ProviderAdapterV2Event>;
+  readonly events: ReadonlyArray<ProviderAdapterEvent>;
 }
-export type ProviderAdapterV2InternalEvent = ProviderAdapterV2Event | ProviderTextSnapshotBatch;
+export type ProviderAdapterV2InternalEvent = ProviderAdapterEvent | ProviderTextSnapshotBatch;
 export interface ProviderTextSnapshotConsumer {
   readonly bind: (owner: ProviderTextSnapshotConsumerOwner) => Effect.Effect<void>;
   readonly consume: <E, R>(
@@ -84,19 +84,19 @@ export interface ProviderTextSnapshotConsumer {
   ) => Effect.Effect<void, never, R>;
 }
 
-export interface ProviderTextSnapshotSubscription extends ProviderAdapterV2EventSubscription {
-  readonly snapshotEvents: Stream.Stream<ProviderAdapterV2InternalEvent, ProviderAdapterV2Error>;
+export interface ProviderTextSnapshotSubscription extends ProviderAdapterEventSubscription {
+  readonly snapshotEvents: Stream.Stream<ProviderAdapterV2InternalEvent, ProviderAdapterError>;
   readonly textSnapshotConsumer: ProviderTextSnapshotConsumer;
 }
 
 /** The snapshot members of a provider session runtime. */
 export interface ScientTextSnapshotRuntime {
   readonly subscribeTextSnapshotEvents?: (
-    accept?: (event: ProviderAdapterV2Event) => boolean,
+    accept?: (event: ProviderAdapterEvent) => boolean,
   ) => Effect.Effect<ProviderTextSnapshotSubscription>;
   /** Uses the same native sequencer; the manager is its sole reader. */
   readonly textSnapshots?: {
-    readonly events: Stream.Stream<ProviderAdapterV2InternalEvent, ProviderAdapterV2Error>;
+    readonly events: Stream.Stream<ProviderAdapterV2InternalEvent, ProviderAdapterError>;
     readonly request: (
       owner: ProviderTextSnapshotOwner,
       token: symbol,

@@ -1,4 +1,5 @@
 import type { ScientSourcesOverviewResult } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { sortScientSourceRecords, type ScientSourceSort } from "./filterSources";
@@ -30,7 +31,7 @@ function addedAt(year: number, month: number, day: number, hour = 12): string {
 
 function headings(sources: ReadonlyArray<SourceSummary>, sort: ScientSourceSort, now: number) {
   const sorted = sortScientSourceRecords(sources, sort);
-  return scientSourceSections(sorted, sort, now).map((section) => [
+  return scientSourceSections(sorted, sort, now, mSource).map((section) => [
     section.label,
     section.start,
     section.count,

@@ -112,6 +112,8 @@ export type ReviewGuideGenerationResult = Omit<
 >;
 
 export interface TranscriptionPostProcessingInput {
+  // SCIENT-FORK: private extracts must stay with their originating provider.
+  allowFallback?: boolean;
   structuredCorrection?: "initial" | "repair";
   cwd: string;
   prompt: string;
@@ -123,6 +125,13 @@ export interface TranscriptionPostProcessingResult {
 }
 
 export interface ProviderTextGeneration {
+  readonly generatePodcastText?: (input: {
+    cwd: string;
+    prompt: string;
+    modelSelection: ModelSelection;
+    projectId?: ProjectId | undefined;
+  }) => Effect.Effect<{ reply: string }, TextGenerationError>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

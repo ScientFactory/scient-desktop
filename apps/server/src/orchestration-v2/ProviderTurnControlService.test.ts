@@ -26,7 +26,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -137,6 +137,8 @@ function layerProjectionStore(
     ProjectionStore.ProjectionStoreV2.of({
       apply: () => Effect.void,
       applyStoredEvents: () => Effect.void,
+      getPendingHandoffSnapshot: () => Effect.die("unexpected handoff"),
+      findWelcomeThreadId: () => Effect.die("unexpected bootstrap"),
       getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),
       getLimitRecoveryWakeAt: () => Effect.die("unused getLimitRecoveryWakeAt"),
       getOpenRemoteDelegatedTasks: Effect.die("unused getOpenRemoteDelegatedTasks"),
@@ -161,6 +163,7 @@ function layerProjectionStore(
       getThreadWorktreePaths: () => Effect.die("unused getThreadWorktreePaths"),
       getThreadProjection: () => Effect.die("control effects must not load transcript"),
       getTurnStartContext: () => Effect.die("unused"),
+      getTurnItemTail: () => Effect.die("unused getTurnItemTail"),
       getForkHistoryItems: () => Effect.succeed([]),
       getContextHistoryCandidates: () => Effect.die("unused context history read"),
       getContextHandoffSummaryPage: () => Effect.die("unused summary reader"),
@@ -206,6 +209,8 @@ function layerProjectionStore(
       getCheckpointRefresh: () => Effect.die("not used"),
       getCheckpointRollbackContext: () => Effect.die("unused rollback context"),
       getCheckpointCaptureContext: () => Effect.die("not used"),
+      getCheckpointScopeCwds: () => Effect.die("not used"),
+      getLiveSessionCwds: () => Effect.die("not used"),
       getRunMessage: () => Effect.die("not used"),
       getDelegatedChildControls: () => Effect.die("not used"),
       getRun: () => Effect.die("not used"),
@@ -223,7 +228,7 @@ function layerProjectionStore(
 
 function layerSessions(
   liveSessionId: ProviderSessionId,
-  runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+  runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
 ) {
   return Layer.succeed(
     ProviderSessionManager.ProviderSessionManagerV2,
@@ -298,12 +303,12 @@ it.effect(
         status: "running" as const,
         cwd: "/workspace",
         model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: null,
       };
-      const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+      const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
         instanceId: providerInstanceId,
         driver,
         providerSessionId: oldSessionId,
@@ -423,16 +428,16 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
       providerSessionId: sessionId,
     } as OrchestrationV2ProviderThread;
     const projection = makeProjection({ now, threadId, providerThread, providerTurnId, attemptId });
-    const steered: Array<ProviderAdapter.ProviderAdapterV2SteerInput> = [];
+    const steered: Array<ProviderAdapter.ProviderAdapterSteerInput> = [];
     const runtime = {
       instanceId: providerInstanceId,
       driver,
       providerSessionId: sessionId,
       // SCIENT-FORK: Scient's steer preparation reads the session's project root.
       providerSession: { id: sessionId, cwd: null },
-      steerTurn: (input: ProviderAdapter.ProviderAdapterV2SteerInput) =>
+      steerTurn: (input: ProviderAdapter.ProviderAdapterSteerInput) =>
         Effect.sync(() => void steered.push(input)),
-    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
     const layerControl = ProviderTurnControlService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(

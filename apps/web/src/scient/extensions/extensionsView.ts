@@ -24,7 +24,7 @@ import {
 import { msg, type Msg } from "gt-react";
 
 import { AVAILABLE_PROVIDER_OPTIONS } from "../../components/chat/providerIconUtils";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { normalizeSearchText } from "../../lib/utils";
 import { settingsServerReachesDriver } from "@t3tools/shared/settingsServerDelivery";
 import { parseUrl } from "@t3tools/shared/url";
@@ -74,7 +74,7 @@ export const TEST_OUTCOME_LABELS: Readonly<Record<ConnectorTestResult["outcome"]
 /** A turned-off connector says so first; otherwise its health. */
 export function connectorStatusText(
   connector: Pick<ConnectorSummary, "status" | "enabled" | "lastError" | "local">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ) {
   if (!connector.enabled) return resolve(msg({ context: "connector status, turned off" })`Off`);
   if (connector.local?.problem !== undefined) return resolve(msg("Can't read its folder"));
@@ -108,7 +108,7 @@ export function connectorActions(connector: Pick<ConnectorSummary, "status">) {
 
 export function connectorAuthLabel(
   auth: ConnectorSummary["auth"],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   switch (auth.type) {
     case "none":
@@ -145,7 +145,7 @@ export function connectorSourceLabel(
   source: ConnectorSummary["source"],
   curated: boolean,
   pluginName: string | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   switch (source.type) {
     case "registry":
@@ -166,7 +166,7 @@ export function connectorSourceLabel(
   }
 }
 
-export function entrySourceLabel(entry: DiscoverEntry, resolve: MessageResolver = m): string {
+export function entrySourceLabel(entry: DiscoverEntry, resolve: MessageResolver): string {
   return isCatalogOnlyEntry(entry) || entry.categories.length > 0
     ? resolve(msg("Scient catalog"))
     : // oxlint-disable-next-line t3code/no-untranslated-copy -- MCP Registry is the registry's name
@@ -282,6 +282,30 @@ export function providerAvailable(provider: ServerProvider): boolean {
   );
 }
 
+/** Local inventory remains readable even when the store account is signed out. */
+export function installedStorePlugin(provider: ServerProvider, id: string) {
+  return provider.plugins?.find((plugin) => plugin.id === id || plugin.name === id);
+}
+
+/** The Codex store is backed by a ChatGPT account, even for local plugin installs. */
+export function codexStoreReady(provider: ServerProvider): boolean {
+  return (
+    provider.driver === "codex" &&
+    providerAvailable(provider) &&
+    !provider.probePending &&
+    provider.auth.status === "authenticated" &&
+    provider.auth.type === "chatgpt"
+  );
+}
+
+/** Compatible agents even before they are set up. Actual sharing also needs a matching home. */
+export function codexPluginCompatibility(id: string, resolve: MessageResolver, alsoClaude = false) {
+  if (alsoClaude) return listLabels(["Codex", "Claude Code", "Scient Agent"], resolve);
+  return scientAgentLoadsCodexPlugin({ usesCodexPlugins: true, usesCodexRemotePlugins: true }, id)
+    ? resolve(msg("Codex and Scient Agent"))
+    : resolve(msg("Codex only"));
+}
+
 /** A Scient connector's audience: every agent, or the ones the person chose. */
 export function connectorAudience(connector: Pick<ConnectorSummary, "agents">): ExtensionAudience {
   return connector.agents === undefined
@@ -366,7 +390,7 @@ export function workspaceLabel(cwd: string): string {
  * An http or https address. Which hosts may use plain http is the environment server's call: it
  * resolves names where they run and allows local and private addresses the user typed.
  */
-export function validateConnectorUrl(raw: string, resolve: MessageResolver = m): string | null {
+export function validateConnectorUrl(raw: string, resolve: MessageResolver): string | null {
   const value = raw.trim();
   if (value.length === 0) return resolve(msg("Enter the server URL."));
   let url: URL;
@@ -381,7 +405,7 @@ export function validateConnectorUrl(raw: string, resolve: MessageResolver = m):
 
 const HTTP_HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
-export function validateHeaderName(raw: string, resolve: MessageResolver = m): string | null {
+export function validateHeaderName(raw: string, resolve: MessageResolver): string | null {
   const value = raw.trim();
   if (value.length === 0) return resolve(msg("Enter the header name."));
   if (!HTTP_HEADER_NAME.test(value))
@@ -451,10 +475,7 @@ export function storeInstallTarget(
   const home = provider.pluginHomes?.codex;
   return home === undefined
     ? undefined
-    : providers.find(
-        (item) =>
-          providerAvailable(item) && item.driver === "codex" && codexPluginHome(item) === home,
-      );
+    : providers.find((item) => codexStoreReady(item) && codexPluginHome(item) === home);
 }
 
 /**
@@ -571,6 +592,16 @@ export function providerStoreAudience(
   );
 }
 
+// A Scient instance can list the Claude marketplace before it can load its plugins.
+export function canLoadClaudePlugins(provider: ServerProvider): boolean {
+  return (
+    provider.driver === "claudeAgent" ||
+    (provider.driver === "scient" &&
+      provider.usesClaudePlugins === true &&
+      supportsScientClaudePlugins(provider.version))
+  );
+}
+
 export function audienceReaches(audience: ExtensionAudience, provider: ServerProvider): boolean {
   switch (audience.layer) {
     case "scient":
@@ -579,10 +610,7 @@ export function audienceReaches(audience: ExtensionAudience, provider: ServerPro
       return (
         provider.instanceId === audience.ownerInstanceId ||
         (sameHome(provider.pluginHomes?.claude, audience.pluginHome) &&
-          (provider.driver === "claudeAgent" ||
-            (provider.driver === "scient" &&
-              supportsScientClaudePlugins(provider.version) &&
-              provider.usesClaudePlugins === true)))
+          canLoadClaudePlugins(provider))
       );
     case "codex":
       return (
@@ -600,7 +628,7 @@ export function audienceReaches(audience: ExtensionAudience, provider: ServerPro
 }
 
 /** "Codex", "Codex and Claude", "Codex, Claude and Scient Agent". */
-export function listLabels(labels: ReadonlyArray<string>, resolve: MessageResolver = m): string {
+export function listLabels(labels: ReadonlyArray<string>, resolve: MessageResolver): string {
   return labels.length <= 1
     ? (labels[0] ?? "")
     : resolve(
@@ -611,7 +639,7 @@ export function listLabels(labels: ReadonlyArray<string>, resolve: MessageResolv
 }
 
 /** Who can use it, as the value beside a "Works with" label: "All your agents", "Codex only". */
-export function audienceNames(audience: ExtensionAudience, resolve: MessageResolver = m): string {
+export function audienceNames(audience: ExtensionAudience, resolve: MessageResolver): string {
   switch (audience.layer) {
     case "scient":
       return resolve(
@@ -635,7 +663,7 @@ export function audienceNames(audience: ExtensionAudience, resolve: MessageResol
 }
 
 /** The same as a sentence of its own: "Works with all your agents", "Codex only". */
-export function audienceLabel(audience: ExtensionAudience, resolve: MessageResolver = m): string {
+export function audienceLabel(audience: ExtensionAudience, resolve: MessageResolver): string {
   switch (audience.layer) {
     case "scient":
       return resolve(
@@ -660,7 +688,7 @@ export function audienceSupport(
   audience: ExtensionAudience,
   providers: ReadonlyArray<ServerProvider>,
   connectorSupport: ReadonlyArray<ConnectorProviderSupport>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReadonlyArray<ConnectorProviderSupport> {
   return providers.map((provider) => {
     const supported = audienceReaches(audience, provider);
@@ -726,7 +754,7 @@ export function worksWithCardAgents(
 /** The action that opens an agent's account page for this server, or none. */
 export function providerServerConnectLabel(
   server: Pick<ServerProviderMcpServer, "connectUrl" | "scope" | "status">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | undefined {
   if (!server.connectUrl) return undefined;
   if (server.scope === "chatgpt") return resolve(msg("Open in ChatGPT"));
@@ -781,7 +809,7 @@ const ACCESS_FACT = msg({ context: "what a connector needs to be used" })`Access
 
 export function entryFacts(
   entry: DiscoverEntry | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReadonlyArray<readonly [string, string]> {
   if (!entry) return [];
   const access = resolve(ACCESS_FACT);
@@ -823,7 +851,7 @@ function connectorHost(
 export function connectorFacts(
   entry: DiscoverEntry | undefined,
   connector: Pick<ConnectorSummary, "status" | "auth" | "url"> & { readonly local?: unknown },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReadonlyArray<readonly [string, string]> {
   const signedIn = connector.status === "connected" && connector.auth.type !== "none";
   // Without a sign-in, the Connection card already says so.
@@ -847,7 +875,7 @@ export function connectorFacts(
 export function validateCuratedAddress(
   value: string,
   template: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   return matchesExtensionAddressTemplate(value, template)
     ? null
@@ -931,7 +959,7 @@ export function serverTransportText(transport: McpServerTransport): string {
 export function editedServerTransport(
   transport: McpServerTransport,
   text: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): McpServerTransport | string {
   const typed = text.trim();
   if (transport.type === "http") {

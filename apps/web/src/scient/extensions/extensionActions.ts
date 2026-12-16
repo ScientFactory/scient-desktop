@@ -21,11 +21,10 @@ import type {
 } from "@t3tools/contracts";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type { AtomRegistry } from "effect/reactivity";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useContext, useEffect, useRef, useState } from "react";
 
 import { toastManager } from "../../components/ui/toast";
-import { m } from "../../i18n/messages";
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironment } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
@@ -151,6 +150,7 @@ function finishSignIn(patch: OperationPatch, opening: SignInOpening, startedAt: 
  * same item. `permitted` replaces the plugin permission for an item that needs a different one.
  */
 export function useActionLock(item: string, permitted?: boolean) {
+  const m = useMessages();
   const { environmentId, canWrite } = useExtensionsEnvironment();
   const registry = useContext(RegistryContext);
   const operation = useAtomValue(
@@ -170,7 +170,7 @@ export function useActionLock(item: string, permitted?: boolean) {
     // `Promise#finally`, not a `finally` block: React Compiler cannot compile
     // `try`/`finally`, and the item must unlock even on a defect.
     const result = await execute().finally(() => patch({ busy: null }));
-    patch({ error: commandFailureMessage(result) });
+    patch({ error: commandFailureMessage(result, m) });
     return result;
   };
 
@@ -210,6 +210,7 @@ async function confirmDestructive(message: string): Promise<boolean> {
 }
 
 export function useConnectorActions(connector: ConnectorSummary): ConnectorActionsState {
+  const m = useMessages();
   const { environmentId, callbackOrigin, inventory } = useExtensionsEnvironment();
   const connectorId = connector.connectorId;
   const lock = useActionLock(connectorItem(connectorId));
@@ -256,7 +257,7 @@ export function useConnectorActions(connector: ConnectorSummary): ConnectorActio
               environmentId,
               input: { connectorId, callbackOrigin },
             });
-            lock.setError(commandFailureMessage(result));
+            lock.setError(commandFailureMessage(result, m));
             return result._tag === "Success" ? result.value.authorizationUrl : null;
           },
           connector.updatedAt,
@@ -302,7 +303,7 @@ export function useConnectorActions(connector: ConnectorSummary): ConnectorActio
             children: m(msg("Undo")),
             onClick: () =>
               void undoChange({ environmentId, input: { connectorId } }).then((result) => {
-                const message = commandFailureMessage(result);
+                const message = commandFailureMessage(result, m);
                 if (message === null) return;
                 toastManager.add({
                   type: "error",
@@ -365,6 +366,7 @@ export function useSettingsServerActions(
   name: string,
   server: McpServerConfig,
 ): SettingsServerActionsState {
+  const m = useMessages();
   const { environmentId } = useExtensionsEnvironment();
   const config = useEnvironment(environmentId)?.serverConfig;
   const policy = config?.managedPolicy;
@@ -429,6 +431,7 @@ function downloadFile(fileName: string, base64: string) {
  * sign-in's progress and outcome.
  */
 export function useAddEntry(entry: DiscoverEntry) {
+  const m = useMessages();
   const { environmentId, callbackOrigin } = useExtensionsEnvironment();
   const registry = useContext(RegistryContext);
   const lock = useActionLock(`entry:${entry.name}`);
@@ -523,13 +526,13 @@ export function useAddEntry(entry: DiscoverEntry) {
           environmentId,
           input: { connectorId: connector.connectorId, callbackOrigin },
         });
-        patchConnector({ error: commandFailureMessage(started) });
+        patchConnector({ error: commandFailureMessage(started, m) });
         return started._tag === "Success" ? started.value.authorizationUrl : null;
       }).finally(() => {
         lock.patch({ busy: null });
         steps.signIn?.patch({ busy: null });
       });
-      lock.patch({ error: steps.added === null ? null : commandFailureMessage(steps.added) });
+      lock.patch({ error: steps.added === null ? null : commandFailureMessage(steps.added, m) });
       announceReady(steps.added);
       if (steps.signIn !== null) finishSignIn(steps.signIn.patch, opening, steps.signIn.startedAt);
     },
@@ -537,6 +540,7 @@ export function useAddEntry(entry: DiscoverEntry) {
 }
 
 export function usePluginActions(plugin: ScientPluginSummary): PluginActionsState {
+  const m = useMessages();
   const { environmentId } = useExtensionsEnvironment();
   const lock = useActionLock(`plugin:${plugin.pluginId}`);
   const setEnabled = useAtomCommand(setScientPluginEnabled, { reportFailure: true });
@@ -564,6 +568,7 @@ export function useProviderPluginActions(
   plugin: ServerProviderPlugin,
   workspace: string | undefined,
 ) {
+  const m = useMessages();
   const { environmentId } = useExtensionsEnvironment();
   // One installation per workspace; null is the provider's global installation.
   const lock = useActionLock(
@@ -614,6 +619,7 @@ export function useProviderServerActions(
   label: string,
   server: ServerProviderMcpServer,
 ) {
+  const m = useMessages();
   const { environmentId } = useExtensionsEnvironment();
   const lock = useActionLock(JSON.stringify(["provider-server", provider.instanceId, server.name]));
   const act = useAtomCommand(actOnProviderPlugin, { reportFailure: true });
@@ -643,7 +649,7 @@ export function useProviderServerActions(
               action: { type: "mcp-sign-in", serverName: server.name },
             },
           });
-          lock.setError(commandFailureMessage(result));
+          lock.setError(commandFailureMessage(result, m));
           if (result._tag !== "Success") return null;
           if (!result.value.authorizationUrl) {
             toastManager.add({

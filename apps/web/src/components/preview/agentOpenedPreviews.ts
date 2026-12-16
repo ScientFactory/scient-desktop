@@ -134,9 +134,16 @@ export function followPreviewSessions(
   threadRef: ScopedThreadRef,
   state: ThreadPreviewState,
   previous?: ThreadPreviewState,
+  automatic?: ReadonlySet<string>,
 ): void {
   if (readEnvironmentSupportsServerBrowser(threadRef.environmentId) && !state.listLoaded) return;
   const sessions = Object.values(state.sessions);
+  // SCIENT-FORK: Explicit opens add their own tab. A shared snapshot must not recreate a
+  // moved tab, or open every browser in every window. Only surface new arrivals here.
+  const independent =
+    typeof window !== "undefined" && window.desktopBridge?.additionalAppWindow !== undefined;
+  // Only the originating renderer inserts a user-opened tab. The desktop
+  // process chooses a single recipient for explicit server reveals.
   // A closed popup returns to the tab that opened it, while that tab is still open.
   const openerTabIds = new Map<string, string>();
   for (const closed of Object.values(previous?.sessions ?? {})) {
@@ -153,7 +160,11 @@ export function followPreviewSessions(
     sessions.map((session) => session.tabId),
     new Set(
       sessions
-        .filter((session) => isHiddenFromPanel(session, state.closingTabIds))
+        .filter(
+          (session) =>
+            isHiddenFromPanel(session, state.closingTabIds) ||
+            (independent && !automatic?.has(session.tabId)),
+        )
         .map((session) => session.tabId),
     ),
     openerTabIds,
@@ -220,10 +231,7 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
     // SCIENT-FORK:END
     // Reveals run first so a revealed tab floats before it gains a panel tab.
     const revealed = freshlyRevealedServerTabs(before, next);
-    if (revealed.length > 0) {
-      // SCIENT-FORK:START
-      const generation = ++revealGeneration;
-      // SCIENT-FORK:END
+    const present = (revealed: ReadonlyArray<PreviewSessionSnapshot>, generation: number) => {
       revealServerTabs(threadRef, revealed, {
         autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
         // SCIENT-FORK:START — a delayed save cannot revive a superseded browser request.
@@ -245,6 +253,43 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
         },
         // SCIENT-FORK:END
       });
+    };
+    if (revealed.length) {
+      const generation = ++revealGeneration;
+      const receives =
+        typeof window === "undefined" ? undefined : window.desktopBridge?.receivesPreviewReveal;
+      if (receives) {
+        const hostKey = scopedThreadKey(rightPanelHostRef(threadRef));
+        void Promise.all(
+          revealed.map(async (session) => {
+            const request = JSON.stringify([
+              threadKey,
+              next.serverEpoch,
+              session.tabId,
+              session.revealRequest?.id,
+            ]);
+            const chosen = await receives(hostKey, request).catch(() => false);
+            return chosen ? session : null;
+          }),
+        ).then((results) => {
+          if (!active) return;
+          const latest = appAtomRegistry.get(atom);
+          if (latest.serverEpoch !== next.serverEpoch || !latest.listLoaded) return;
+          const current = results.filter((entry): entry is PreviewSessionSnapshot => {
+            if (!entry) return false;
+            const live = latest.sessions[entry.tabId];
+            return (
+              live?.reveal === true &&
+              !latest.suppressedTabIds.has(entry.tabId) &&
+              !latest.closingTabIds.has(entry.tabId) &&
+              live.revealRequest?.id === entry.revealRequest?.id
+            );
+          });
+          if (!current.length) return;
+          if (generation === revealGeneration) present(current, generation);
+          followPreviewSessions(threadRef, latest, undefined, new Set(current.map((s) => s.tabId)));
+        });
+      } else present(revealed, generation);
     }
     if (
       before.sessions !== next.sessions ||

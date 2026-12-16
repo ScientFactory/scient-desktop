@@ -5,7 +5,8 @@ import {
   RouterProvider,
   type AnyRouter,
 } from "@tanstack/react-router";
-import { getTranslationsSnapshot, GTProvider } from "gt-react";
+import { setLocale, GTProvider } from "gt-react";
+// SCIENT-FORK: useEffect keeps a direction the test set on the document.
 import { act as reactAct, createContext, use, useEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { vi } from "vite-plus/test";
@@ -105,7 +106,7 @@ export async function render(
   // The router element is created once so a rerender updates the tree instead of remounting it.
   const routerElement = router && <RouterProvider router={router} />;
   // Loaded first, so GT's provider renders the language at once instead of its fallback.
-  if (locale !== false) await getTranslationsSnapshot(locale);
+  if (locale !== false) await setLocale(locale);
   // SCIENT-FORK: the direction the test set on the document before rendering, if any.
   const testDirection = document.documentElement.getAttribute("dir");
   const wrap = (node: ReactNode) => {
@@ -117,7 +118,7 @@ export async function render(
       // SCIENT-FORK:START
       <KeepDocumentDirection direction={testDirection}>
         {/* SCIENT-FORK:END */}
-        <GTProvider locale={locale}>{routed}</GTProvider>
+        <GTProvider>{routed}</GTProvider>
         {/* SCIENT-FORK:START */}
       </KeepDocumentDirection>
       // SCIENT-FORK:END

@@ -1,9 +1,9 @@
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import * as Equal from "effect/Equal";
-import { msg } from "gt-react";
+import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
@@ -153,6 +153,8 @@ import {
   retryAttachmentUpload,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
+// SCIENT-FORK: read the live thread if a send loses its receipt.
+import { readThreadProjection } from "../../state/entities";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   countPreparingComposerImages,
@@ -199,6 +201,25 @@ import type { useWorktreeSetup } from "./useWorktreeSetup";
 
 const ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE = 3;
 
+// SCIENT-FORK:START — the thread stream can confirm a send before its command reply is lost.
+function readStreamedAdmission(ref: ScopedThreadRef, messageId: MessageId) {
+  const projection = readThreadProjection(ref)?.projection;
+  if (!projection) return null;
+  // A queued message has a run before it has a turn item. A steer can join an existing run.
+  const run = projection.runs.find((candidate) => candidate.userMessageId === messageId);
+  if (run) return { queued: run.status === "queued" };
+  if (
+    projection.messages.some((message) => message.role === "user" && message.id === messageId) ||
+    projection.turnItems.some(
+      (item) => item.type === "user_message" && item.messageId === messageId,
+    )
+  ) {
+    return { queued: false };
+  }
+  return null;
+}
+// SCIENT-FORK:END
+
 function readEnvironmentPresentation(environmentId: EnvironmentId) {
   return appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId);
 }
@@ -206,21 +227,25 @@ function readEnvironmentPresentation(environmentId: EnvironmentId) {
 function liveAttachmentCapabilities(
   environmentId: EnvironmentId,
   files: ReadonlyArray<ComposerFileAttachment>,
+  m: M,
 ) {
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId) ?? null;
   const supportsAttachmentUploads = config !== null;
   return {
     supportsAttachmentUploads,
-    fileBlockReason: fileAttachmentCapabilityBlockReason({
-      files,
-      environmentId,
-      attachmentUploadsCapabilityKnown: config !== null,
-      supportsAttachmentUploads,
-      maxFileAttachmentBytes: environmentFileAttachmentBytes(
-        config,
-        readPreparedConnection(environmentId),
-      ),
-    }),
+    fileBlockReason: fileAttachmentCapabilityBlockReason(
+      {
+        files,
+        environmentId,
+        attachmentUploadsCapabilityKnown: config !== null,
+        supportsAttachmentUploads,
+        maxFileAttachmentBytes: environmentFileAttachmentBytes(
+          config,
+          readPreparedConnection(environmentId),
+        ),
+      },
+      m,
+    ),
   };
 }
 
@@ -348,6 +373,7 @@ export interface ComposerSendInput {
  * shows and comes back if the send fails.
  */
 export function useComposerSend(input: ComposerSendInput) {
+  const m = useStableCallback(useMessages());
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -534,7 +560,7 @@ export function useComposerSend(input: ComposerSendInput) {
     });
     if (result === "ready") return true;
     setDockedDraftHeroThreadKey((key) => (key === activeThreadKey ? null : key));
-    const notice = approvalRedirectNotice(result);
+    const notice = approvalRedirectNotice(result, m);
     if (notice !== null) {
       toastManager.add({
         type: "info",
@@ -646,7 +672,11 @@ export function useComposerSend(input: ComposerSendInput) {
     if ((isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current) {
       if (directAnnotation) {
         notifyDirectAnnotationAttached();
-      } else {
+      } else if (
+        promptAtSend.trim().length > 0 ||
+        draftHasNonPromptContent(composerDraftTarget) ||
+        countPreparingComposerImages(composerTargetKey(composerDraftTarget)) > 0
+      ) {
         toastManager.add(
           stackedThreadToast({
             type: "info",
@@ -782,7 +812,7 @@ export function useComposerSend(input: ComposerSendInput) {
           useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.agentOnly ===
           true,
       });
-      const capabilities = liveAttachmentCapabilities(environmentId, snapshot.files);
+      const capabilities = liveAttachmentCapabilities(environmentId, snapshot.files, m);
       if (capabilities.fileBlockReason !== null) {
         setThreadError(activeThread.id, capabilities.fileBlockReason);
         return;
@@ -797,7 +827,7 @@ export function useComposerSend(input: ComposerSendInput) {
       if (capabilities.supportsAttachmentUploads) startDraftAttachmentUploads(snapshot.attachments);
       // Cleared at send, like a regular message, so nothing in it can change or vanish mid-start.
       if (sendsDraft) {
-        clearComposerDraftContent(composerDraftTarget);
+        clearComposerDraftContent(composerDraftTarget, { sent: true }); // SCIENT-FORK: side chat send.
         if (isCurrentRouteThread()) {
           promptRef.current = "";
           composerRef.current?.resetCursorState();
@@ -826,7 +856,7 @@ export function useComposerSend(input: ComposerSendInput) {
               })),
             }),
           }),
-          titleSeed: deriveComposerSendTitle(snapshot),
+          titleSeed: deriveComposerSendTitle(snapshot, m),
         });
       }).finally(() => {
         sendInFlightRef.current = false;
@@ -907,13 +937,18 @@ export function useComposerSend(input: ComposerSendInput) {
         if (needsLoadBalancing) {
           toastManager.add({
             type: "warning",
-            ...loadBalancingSendWarning({
-              pending: loadBalancing.pending,
-              threadContexts: threadContextsAtSend,
-              candidateEnvironmentIds: logicalProjectEnvironments.map(
-                (candidate) => candidate.environmentId,
-              ),
-            }),
+            ...loadBalancingSendWarning(
+              {
+                pending: loadBalancing.pending,
+                threadContexts: threadContextsAtSend,
+                candidateEnvironmentIds: logicalProjectEnvironments.map(
+                  (candidate) => candidate.environmentId,
+                ),
+                draftEnvironmentId: environmentId,
+                linkedEnvironments,
+              },
+              m,
+            ),
           });
           return;
         }
@@ -1235,7 +1270,7 @@ export function useComposerSend(input: ComposerSendInput) {
           if (feedbackAttempt._tag === "Failure") {
             setThreadError(
               activeThread.id,
-              chatActionErrorMessage(squashAtomCommandFailure(feedbackAttempt)),
+              chatActionErrorMessage(squashAtomCommandFailure(feedbackAttempt), m),
             );
           }
 
@@ -1246,6 +1281,7 @@ export function useComposerSend(input: ComposerSendInput) {
             const toastCopy = buildExpiredTerminalContextToastCopy(
               expiredTerminalContextCount,
               "empty",
+              m,
             );
             toastManager.add(
               stackedThreadToast({
@@ -1461,7 +1497,7 @@ export function useComposerSend(input: ComposerSendInput) {
         }
 
         const readLiveAttachmentCapabilities = () =>
-          liveAttachmentCapabilities(environmentId, composerFilesSnapshot);
+          liveAttachmentCapabilities(environmentId, composerFilesSnapshot, m);
 
         const multipleTargets: Array<{
           readonly selection: ModelSelection;
@@ -1482,6 +1518,7 @@ export function useComposerSend(input: ComposerSendInput) {
           const providerBlockReason = getAntigravitySendBlockReason(
             provider.snapshot,
             selection.model,
+            m,
           );
           if (providerBlockReason) {
             setThreadError(threadIdForSend, providerBlockReason);
@@ -1561,7 +1598,7 @@ export function useComposerSend(input: ComposerSendInput) {
             !composerRef.current?.hasPendingAttachments()
           ) {
             promptRef.current = "";
-            clearComposerDraftContent(composerDraftTarget);
+            clearComposerDraftContent(composerDraftTarget, { sent: true }); // SCIENT-FORK: approval feedback.
             composerRef.current?.resetCursorState();
           }
           return;
@@ -1718,7 +1755,7 @@ export function useComposerSend(input: ComposerSendInput) {
             if (!sendQueuesBehindSetup) resetLocalDispatch();
             setThreadError(
               threadIdForSend,
-              chatActionErrorMessage(squashAtomCommandFailure(submissionIdentityResult)),
+              chatActionErrorMessage(squashAtomCommandFailure(submissionIdentityResult), m),
             );
             return;
           }
@@ -1789,7 +1826,10 @@ export function useComposerSend(input: ComposerSendInput) {
           // SCIENT-FORK:START — the draft clears as the message shows, like upstream.
           if (directPrompt === null) {
             optimisticBlobPreviews.track(optimisticMessage);
-            clearComposerDraftContent(composerDraftTarget);
+            clearComposerDraftContent(composerDraftTarget, {
+              sent: true,
+              keepSavedUntil: turnAttachmentsPromise,
+            });
             if (isCurrentRouteThread()) {
               promptRef.current = "";
               composerRef.current?.resetCursorState();
@@ -1857,6 +1897,7 @@ export function useComposerSend(input: ComposerSendInput) {
             const toastCopy = buildExpiredTerminalContextToastCopy(
               expiredTerminalContextCount,
               "omitted",
+              m,
             );
             toastManager.add(
               stackedThreadToast({
@@ -1868,10 +1909,13 @@ export function useComposerSend(input: ComposerSendInput) {
           }
 
           // SCIENT-FORK:START — the title reads plain text: no inline references or citation marks.
-          const title = deriveComposerSendTitle({
-            ...sendSnapshot,
-            messageText: composerCitationsToPlainText(stripInlineContextReferences(trimmed)),
-          });
+          const title = deriveComposerSendTitle(
+            {
+              ...sendSnapshot,
+              messageText: composerCitationsToPlainText(stripInlineContextReferences(trimmed)),
+            },
+            m,
+          );
           // SCIENT-FORK:END
           const threadCreateModelSelection = createModelSelection(
             ctxSelectedModelSelection.instanceId,
@@ -2114,8 +2158,17 @@ export function useComposerSend(input: ComposerSendInput) {
               }
             }
             const startResult = await startPromise;
-            if (startResult._tag === "Failure") {
+            // SCIENT-FORK:START — only restore a failed send if the server hasn't shown it.
+            const streamed =
+              startResult._tag === "Failure"
+                ? readStreamedAdmission(
+                    scopeThreadRef(environmentId, threadIdForSend),
+                    messageIdForSend,
+                  )
+                : null;
+            if (startResult._tag === "Failure" && !streamed) {
               failure = startResult;
+              // SCIENT-FORK:END
             } else {
               turnStartSucceeded = true;
               if (isSkillReloadCommand(trimmed)) {
@@ -2139,13 +2192,16 @@ export function useComposerSend(input: ComposerSendInput) {
               // SCIENT-FORK:START — an admitted send persists its cleared draft and releases its
               // submission identity.
               requestAccepted = true;
-              const queued = "queued" in startResult.value && startResult.value.queued === true;
+              const queued =
+                startResult._tag === "Success"
+                  ? "queued" in startResult.value && startResult.value.queued === true
+                  : streamed?.queued === true;
               if (draftClearedForSend) flushComposerDraftPersistence();
               if (submissionId) {
                 try {
                   acknowledgeQueueSubmission(submissionTargetKey, submissionId);
                 } catch (cause) {
-                  setThreadError(threadIdForSend, chatActionErrorMessage(cause));
+                  setThreadError(threadIdForSend, chatActionErrorMessage(cause, m));
                 }
               }
               setOptimisticUserMessages((existing) =>
@@ -2276,7 +2332,7 @@ export function useComposerSend(input: ComposerSendInput) {
           }
           setThreadError(
             threadIdForSend,
-            chatActionErrorMessage(squashAtomCommandFailure(sendAttempt)),
+            chatActionErrorMessage(squashAtomCommandFailure(sendAttempt), m),
           );
           if (!sendQueuesBehindSetup) resetLocalDispatch();
         }
@@ -2288,7 +2344,7 @@ export function useComposerSend(input: ComposerSendInput) {
         // SCIENT-FORK:END
       } catch (error) {
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
-          setThreadError(activeThread.id, chatActionErrorMessage(error));
+          setThreadError(activeThread.id, chatActionErrorMessage(error, m));
         }
       }
     })().finally(() => {

@@ -7,15 +7,25 @@ resulting transcript text before Scient inserts or sends it.
 2. On first use, choose a model. Scient suggests a local model for your
    language and offers ChatGPT if you are signed in. A local model is downloaded
    once. You can cancel and resume the download later.
-3. Allow microphone access when macOS, Windows, or Linux asks.
+3. Allow microphone access if asked.
 4. While recording, choose cancel, insert the transcript, or transcribe and
    send. `Esc` cancels and `Enter` inserts.
 
-If microphone access was denied on macOS, select **Open Settings** beside the
-voice error, enable Scient under **Privacy & Security → Microphone**, then quit
-and reopen Scient. A downloaded model does not itself grant microphone access.
-If the Mac restricts microphone access through parental controls or device
-management, those restrictions must be resolved before recording can start.
+If access is blocked, select **Microphone settings** beside the microphone.
+You can also open **Settings → General → Permissions → Review access** to
+check access on this computer.
+
+- **macOS** — Turn on Scient under **Privacy & Security → Microphone**.
+  Restart Scient if macOS asks.
+- **Windows** — Turn on microphone access for the device and desktop
+  apps. The desktop setting also affects other apps on this PC.
+- **Linux** — Choose an input under **Sound** and unmute it. Check your
+  desktop’s privacy settings and any permissions for the app package.
+  If Scient cannot open the settings, it shows steps to follow manually.
+
+If your organization locks a setting, contact your administrator.
+Select the microphone again when you want to record. Changing a
+permission never starts a recording.
 
 Dictation continues the current draft without forcing a new line. Existing
 spaces and paragraph breaks you entered are preserved. Speech-recognition
@@ -64,10 +74,14 @@ progress, and removal controls.
 
 ## Record a session
 
-Choose **Record a lesson** from a project's menu in the sidebar, or **Record**
-on the **Sessions** page. Pick the project, session type, language and
-microphone, then choose **Start recording**. Scient remembers the type and
-language for next time. Choose Hebrew explicitly for a Hebrew lesson.
+Open **Collections → Sessions** in the sidebar to see all your sessions. In a
+project chat, choose **+ → Collections → Sessions** in the side panel to see
+just that project's sessions.
+
+Choose **Record** in Sessions or **Record a lesson** from a project's sidebar menu.
+Pick the project, session type, language and microphone, then choose **Start recording**.
+Scient remembers the type and language for next time. Choose Hebrew explicitly for a
+Hebrew lesson.
 
 - Live captions use the recording engine for the selected language. They are a preview.
 - Scient saves the audio to the project every second and recovers it after an interruption.
@@ -118,18 +132,42 @@ on the computer running the Scient server, including for cloud transcription.
 Put `ffmpeg` and `ffprobe` on that computer's PATH and restart Scient. For a
 remote environment, install them on the remote host and restart its server.
 
-Under **Settings → Voice & Transcription → Recordings**, **Default engine** sets
-the engine an agent uses when it starts a transcription without choosing one.
+Under **Settings → Voice & Transcription → Recordings**, **Recording engine** sets
+the recording engine for each language. The Recordings dialog preselects that
+engine, and agents use it when starting a transcription without an explicit engine.
 Pick the recording language on the left, or choose **Automatic detection** for
 jobs that let the engine detect the language. Choose an engine on the right or
 leave **Recommended engine** selected. When you start a job from the Recordings
-page, choose the engine in the transcription dialog.
+page, you can override the default for that job. If Scient detects the language,
+the dialog prefers its saved engine and otherwise uses the automatic-detection default.
 Thorough correction still requires an estimate before each job.
 
 For a selected project, enter a notes recipe to generate `notes.md` beside the
 completed transcript. An empty recipe leaves automatic notes off. When notes
 are enabled, Scient sends the transcript text to the configured correction
 model. The original audio stays at its source.
+
+## Podcast narration
+
+See [Make and review a podcast](./podcasts.md) for episode setup, script review,
+playback and recovery.
+
+Under **Voice & Transcription → Narration**, choose the engine for **Generate audio**.
+
+- **Automatic** uses Phonon for English when available and can fall back to an installed Kokoro model. On desktop, it selects Chatterbox for Hebrew.
+- **Narration models on this computer** includes Phonon, Kokoro, Chatterbox, Pocket TTS, Supertonic, and KittenTTS. Download a model to select it under **Narrate with**. Open a model to preview or manage its voices.
+- **Grok sign-in** uses the Grok sign-in in Scient Agent 0.2.0 or later, so no API key is needed. It appears once Scient Agent on this environment is signed in to Grok. xAI receives the script. Grok narrates English with the Eve and Rex voices.
+- **OpenAI Realtime**, **xAI Voice**, and **OpenRouter (Voxtral Mini TTS)** use the corresponding API key configured under **Cloud engines** in this environment. The selected provider receives the script and supports two distinct host voices.
+- **Off** disables audio generation. Saved podcasts remain playable.
+
+Chatterbox, Supertonic and KittenTTS use Python 3.11 or 3.12. On Mac they
+require Apple silicon. Chatterbox requires macOS 13 or later, and Supertonic
+and KittenTTS require macOS 14 or later.
+On Windows ARM64, Supertonic requires Python 3.12.
+An **Unavailable** label means the runtime has no compatible download for
+this computer.
+
+Choose **Language** when creating an episode. Phonon, Kokoro, KittenTTS, the Grok sign-in, and the configured Voxtral voices narrate in English. Chatterbox, Pocket TTS, and OpenAI Realtime support Hebrew. ChatGPT sign-in is available for dictation.
 
 ## Cloud speech engines
 

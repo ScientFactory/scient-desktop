@@ -78,13 +78,28 @@ export const splitHandoffHistory = (rows: ReadonlyArray<HandoffHistoryRow>) => {
 /**
  * Every row of a source, ranges expanded, with scient_handoff_history's columns. `positions`
  * limits the result to [first, last]. Range starts are found by the greatest start at or
- * before `first`, so a single-position read stays an index seek.
+ * before `first`. Drive both storage layouts from those ranges. Joining the UNION ALL
+ * view here lets SQLite build a temporary index over every fork for each position.
  */
 export const handoffHistoryRowsSql = (
   sql: SqlClient.SqlClient,
   sourceId: Statement.Fragment,
   positions?: readonly [first: number, last: number],
 ) => sql`
+  WITH ranges AS (
+    SELECT source_id, position, view_thread_id, fork_position,
+      ${positions === undefined ? sql`fork_position` : sql`max(fork_position, fork_position + ${positions[0]} - position)`} AS first_pos,
+      ${positions === undefined ? sql`fork_position + item_count - 1` : sql`min(fork_position + item_count - 1, fork_position + ${positions[1]} - position)`} AS last_pos
+    FROM scient_handoff_history_ranges
+    WHERE source_id = ${sourceId}
+      ${
+        positions === undefined
+          ? sql``
+          : sql`AND position BETWEEN COALESCE((SELECT MAX(position) FROM scient_handoff_history_ranges
+              WHERE source_id = ${sourceId} AND position <= ${positions[0]}), ${positions[0]}) AND ${positions[1]}
+              AND position + item_count - 1 >= ${positions[0]}`
+      }
+  )
   SELECT source_id, position, view_thread_id, source_thread_id, source_item_id, fork_position,
     run_status, body_id
   FROM scient_handoff_history WHERE source_id = ${sourceId}
@@ -92,22 +107,17 @@ export const handoffHistoryRowsSql = (
   UNION ALL
   SELECT span.source_id, span.position + fork.position - span.fork_position, span.view_thread_id,
     fork.source_thread_id, fork.source_item_id, fork.position, NULL, NULL
-  FROM scient_handoff_history_ranges AS span
-  JOIN scient_fork_history AS fork ON fork.thread_id = span.view_thread_id
-    AND fork.position BETWEEN span.fork_position AND span.fork_position + span.item_count - 1
-    ${
-      positions === undefined
-        ? sql``
-        : sql`AND fork.position BETWEEN span.fork_position + ${positions[0]} - span.position
-            AND span.fork_position + ${positions[1]} - span.position`
-    }
-  WHERE span.source_id = ${sourceId}
-    ${
-      positions === undefined
-        ? sql``
-        : sql`AND span.position BETWEEN COALESCE((SELECT MAX(position) FROM scient_handoff_history_ranges
-            WHERE source_id = ${sourceId} AND position <= ${positions[0]}), ${positions[0]}) AND ${positions[1]}`
-    }
+  FROM ranges AS span
+  CROSS JOIN scient_fork_history AS fork ON fork.thread_id = span.view_thread_id
+    AND fork.position BETWEEN span.first_pos AND span.last_pos
+  UNION ALL
+  SELECT span.source_id, span.position + m.position - span.fork_position, span.view_thread_id,
+    m.source_thread_id, m.source_item_id, m.position, NULL, NULL
+  FROM ranges AS span
+  CROSS JOIN scient_fork_spans AS s ON s.thread_id = span.view_thread_id
+    AND s.base BETWEEN span.first_pos - 31 AND span.last_pos
+  CROSS JOIN scient_fork_members AS m ON m.block = s.block
+    AND m.position BETWEEN span.first_pos AND span.last_pos
 `;
 
 export const hasHandoffHistory = (sql: SqlClient.SqlClient, sourceId: string) =>
@@ -174,7 +184,7 @@ export const expandRangesShowing = Effect.fn("ForkHandoffRanges.expandShowing")(
 ) {
   const spans = yield* sql<{ readonly source_id: string; readonly position: number }>`
     SELECT DISTINCT span.source_id, span.position
-    FROM scient_fork_history AS fork
+    FROM scient_read_fork_history AS fork
     JOIN scient_handoff_history_ranges AS span ON span.view_thread_id = fork.thread_id
       AND span.fork_position <= fork.position AND fork.position < span.fork_position + span.item_count
     WHERE fork.source_thread_id = ${sourceThreadId} AND fork.source_item_id = ${sourceItemId}
@@ -230,12 +240,11 @@ const classifiedRows = (
 ) => sql<ClassifiedRow>`
   SELECT history.source_id, history.position, history.view_thread_id, history.source_thread_id,
     history.source_item_id, history.fork_position, history.run_status, history.body_id,
-    fork.thread_id IS NOT NULL AS matches
-  FROM scient_handoff_history AS history
-  LEFT JOIN scient_fork_history AS fork ON fork.thread_id = history.view_thread_id
+    EXISTS(SELECT 1 FROM scient_read_fork_history AS fork WHERE fork.thread_id = history.view_thread_id
     AND fork.position = history.fork_position
     AND fork.source_thread_id = history.source_thread_id
-    AND fork.source_item_id = history.source_item_id
+    AND fork.source_item_id = history.source_item_id AND fork.block_start=history.fork_position/32*32) AS matches
+  FROM scient_handoff_history AS history
   WHERE history.source_id = ${sourceId} AND history.position > ${from}
   ORDER BY history.position ${limit === undefined ? sql`` : sql`LIMIT ${limit}`}`;
 

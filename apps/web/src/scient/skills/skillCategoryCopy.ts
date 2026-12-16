@@ -1,6 +1,6 @@
 import { msg, plural, part, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /**
  * The categories of Scient's built-in skills in the app's language. Each skill's metadata names
@@ -46,7 +46,7 @@ const CATEGORY_COPY: Readonly<
 export function skillCategoryCopy(
   category: string,
   description: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): { readonly title: string; readonly description: string } {
   const copy = Object.hasOwn(CATEGORY_COPY, category) ? CATEGORY_COPY[category] : undefined;
   return copy === undefined
@@ -55,7 +55,7 @@ export function skillCategoryCopy(
 }
 
 /** "3 skills". */
-export function skillCountLabel(count: number, resolve: MessageResolver = m): string {
+export function skillCountLabel(count: number, resolve: MessageResolver): string {
   return resolve(
     msg`${plural({ count }, { one: part`${{ count }} skill`, other: part`${{ count }} skills` })}`,
   );

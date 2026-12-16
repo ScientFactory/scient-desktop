@@ -9,6 +9,7 @@ vi.mock("./useMarkdownPersistenceLease", () => ({
 
 import type { MarkdownPersistenceRegistryState } from "./markdownPersistenceRegistry";
 import { createMarkdownPersistenceGuards } from "./useMarkdownPersistenceGuards";
+import { holdFileNoticeWithoutChoice } from "../../fileSurfaces/fileNoticeWithoutChoice";
 
 const environmentId = EnvironmentId.make("one");
 const otherEnvironmentId = EnvironmentId.make("two");
@@ -35,6 +36,31 @@ function registry(initial: readonly MarkdownPersistenceRegistryState[]) {
 }
 
 describe("Markdown persistence departure mapping", () => {
+  it("names a file whose notice has no working choice in each guard's own ids", () => {
+    const release = holdFileNoticeWithoutChoice({ ...workspace, relativePath: "data.txt" });
+    const elsewhere = holdFileNoticeWithoutChoice({
+      environmentId: otherEnvironmentId,
+      cwd: "/workspace",
+      relativePath: "other.txt",
+    });
+    const ids = (scope: Parameters<typeof createMarkdownPersistenceGuards>[0]["scope"]) =>
+      createMarkdownPersistenceGuards({
+        files: [],
+        registry: registry([]),
+        scope,
+        genericPendingIds: new Set(),
+      }).departureOptions.getNoChoiceSurfaceIds?.();
+    expect(ids({ kind: "path", ...workspace })).toEqual(new Set(["data.txt"]));
+    expect(ids({ kind: "surface", ...workspace })).toEqual(new Set(["file:data.txt"]));
+    expect(ids({ kind: "global" })).toContain(`${environmentId}:/workspace:file:data.txt`);
+    expect(ids({ kind: "global" })).toContain(
+      projectFileOperationKey({ ...workspace, relativePath: "data.txt" }),
+    );
+    release();
+    elsewhere();
+    expect(ids({ kind: "global" })).toEqual(new Set());
+  });
+
   it.each(["path", "surface"] as const)(
     "combines generic IDs with exact workspace-owned %s IDs",
     (kind) => {

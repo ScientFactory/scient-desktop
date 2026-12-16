@@ -64,7 +64,14 @@ const untouched = Layer.mergeAll(
   Layer.mock(OrchestratorMcpService)({}),
   Layer.mock(SecretRequests)({}),
   Layer.succeed(McpInvocationContext)({} as never),
-  Layer.mock(ProjectionStoreV2)({}),
+  Layer.mock(ProjectionStoreV2)({
+    getThreadRecords: () =>
+      Effect.succeed({
+        thread: { projectId: ProjectId.make("project-1") },
+        runs: [],
+        messages: [],
+      } as never),
+  }),
 );
 
 const setUp = (connector: string) =>
@@ -76,7 +83,16 @@ const setUp = (connector: string) =>
           list: () =>
             Effect.succeed({
               revision: 0,
-              connectors: [open, oauth, keyGone, github],
+              connectors: [
+                open,
+                oauth,
+                keyGone,
+                github,
+                {
+                  ...hosted("elsewhere", { type: "none" }, "connected"),
+                  withheldIn: [ProjectId.make("project-1")],
+                },
+              ],
               diagnostics: [],
             } as never),
         }),
@@ -224,5 +240,13 @@ it.effect("gives the cards of one setup call one deadline, inside Antigravity's 
       expect.stringMatching(/^First key: .*ran out/),
       expect.stringMatching(/^Second key: .*ran out/),
     ]);
+  }),
+);
+
+it.effect("does not offer setup for an account withheld from this project", () =>
+  Effect.gen(function* () {
+    expect((yield* Effect.flip(setUp("elsewhere"))).message).toContain(
+      "isn't available in this project",
+    );
   }),
 );

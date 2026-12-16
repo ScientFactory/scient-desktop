@@ -439,6 +439,8 @@ export type SettledTranscription = {
 export class TranscriptionJobs extends Context.Service<
   TranscriptionJobs,
   {
+    // SCIENT-FORK: active speech jobs and microphone capture leases block unattended restarts.
+    readonly canRestart: Effect.Effect<boolean>;
     readonly execute: (
       input: Request,
       options?: JobOptions,
@@ -624,6 +626,8 @@ const make = Effect.gen(function* () {
     paused?: boolean;
   };
   let active: Active | undefined;
+  // SCIENT-FORK: capture clients renew every four seconds, even while paused.
+  let lastCapture = -Infinity;
   /** Moves to the Trash in progress; no job starts meanwhile. */
   let trashing = 0;
   const queuedSources = new Set<string>();
@@ -957,6 +961,9 @@ const make = Effect.gen(function* () {
     if (agent && input.action.startsWith("capture-"))
       return yield* invalid("Only the user can record from their microphone.");
     const nowMs = yield* Clock.currentTimeMillis;
+    // SCIENT-FORK: avoid restarting while recording or committing the last audio chunks.
+    if (input.action.startsWith("capture-") && input.action !== "capture-recover")
+      lastCapture = nowMs;
     const cloudUpload = input.action === "start" && input.engine !== "local";
     if (agent) {
       const settings = yield* serverSettings.getSettings.pipe(Effect.mapError(failureResponse));
@@ -3112,6 +3119,18 @@ const make = Effect.gen(function* () {
     return { queued: sources.length };
   });
   return TranscriptionJobs.of({
+    // SCIENT-FORK:START — wait for speech work without opening any recording.
+    canRestart: Clock.currentTimeMillis.pipe(
+      Effect.map(
+        (now) =>
+          !active &&
+          !trashing &&
+          !pendingReviews.size &&
+          !queuedSources.size &&
+          now - lastCapture >= 60_000,
+      ),
+    ),
+    // SCIENT-FORK:END
     execute,
     enqueue,
     engines,

@@ -102,9 +102,9 @@ vi.mock("./SectionPickerPopover", () => ({
   },
 }));
 // The same creation surface is used in both modes.
-vi.mock("../../hooks/useLocalStorage", async (original) => ({
-  ...(await original<typeof import("../../hooks/useLocalStorage")>()),
-  useLocalStorage: (key: string, initial: unknown) =>
+vi.mock("../multiWindow/windowPreferences", async (original) => ({
+  ...(await original<typeof import("../multiWindow/windowPreferences")>()),
+  useWindowPreference: (key: string, initial: unknown) =>
     useState(
       key === "scient:sidebar:view-mode"
         ? mocks.mode

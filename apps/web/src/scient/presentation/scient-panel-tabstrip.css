@@ -84,6 +84,17 @@
       right bottom / var(--scient-tab-curve) var(--scient-tab-curve) no-repeat;
 }
 
+/* Native browser views paint above the renderer. Keep them clear of the
+   handle, along with terminal text and right-side scrollbars in RTL panels.
+   Only a resizable inline panel supplies this inset. */
+[data-right-panel-surface-content]:is(
+  [data-scient-surface="preview"],
+  [data-scient-surface="terminal"],
+  :dir(rtl)
+) {
+  padding-inline-start: var(--scient-panel-grab, 0px);
+}
+
 /* Every page's first row starts 10px below the strip. Each value tops up
    what the page already leaves: Browser and Diff about 1px, documents and
    pull requests none, Files about 5px, Scientific computing 8px. Terminal

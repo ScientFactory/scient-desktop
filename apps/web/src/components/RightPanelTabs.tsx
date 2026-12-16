@@ -1,26 +1,18 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+import { CollectionMenuItems } from "~/scient/sidebar/CollectionMenuItems";
+import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   preloadPullRequestDetailPanel,
   preloadRightPanelSurface,
   preloadThreadPullRequestsPanel,
 } from "./chat/rightPanelSurfacePreload";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import {
-  useProjects,
-  useQuietThreadShell,
-  useServerConfigs,
-  useThreadShells,
-} from "~/state/entities";
-import {
-  threadPullRequestKeysEqual,
-  visibleThreadPullRequests,
-} from "@t3tools/client-runtime/thread-pull-requests";
+import { useProjects, useQuietThreadShell, useServerConfigs } from "~/state/entities";
 import type {
   ContextMenuItem,
   EnvironmentId,
@@ -66,8 +58,7 @@ import {
   FileText,
   Files,
   Globe,
-  AudioLines,
-  Library,
+  LayoutGrid,
   MessagesSquare,
   Plus,
   Sigma,
@@ -130,6 +121,7 @@ import type { PreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
 import {
   pullRequestEnvironment,
   pullRequestObservationReference,
+  useHasSavedPullRequestSummary,
   useSharedPullRequestSummary,
 } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
@@ -144,6 +136,7 @@ import { SCIENT_PANEL_TAB_CLASS, useScientTabStrip } from "~/scient/rightPanel/t
 import { canDuplicatePanelSurface } from "~/scient/rightPanel/panelTabCommands";
 import { PanelFilesToggle } from "~/scient/rightPanel/PanelFilesColumn";
 import { AllTabsMenu } from "~/scient/rightPanel/AllTabsMenu";
+import { useClosedViewStore } from "~/closedViewStore";
 import { useTabDragOut } from "~/scient/multiWindow/tabDragOut";
 import { BrowserTabHoverCard } from "~/scient/browser/BrowserTabHoverCard";
 // SCIENT-FORK:END
@@ -222,7 +215,10 @@ export interface RightPanelTabsProps {
   onDuplicateSurface?: ((surface: RightPanelSurface) => void) | undefined;
   /** Shows a tab in a new app window; `atCursor` puts the window where a dragged tab was dropped. */
   onOpenSurfaceInNewWindow?:
-    | ((surface: RightPanelSurface, options?: { readonly atCursor?: boolean }) => void)
+    | ((
+        surface: RightPanelSurface,
+        options?: { readonly atCursor?: boolean; readonly dropPoint?: { x: number; y: number } },
+      ) => void)
     | undefined;
   // SCIENT-FORK:END
   onCopyFilePath: (path: FileSurfacePath, format: FilePathCopyFormat) => void;
@@ -235,6 +231,7 @@ export interface RightPanelTabsProps {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddSources: () => void;
+  onAddPodcast?: (() => void) | undefined;
   onAddRecordings?: (() => void) | undefined;
   onAddDocuments?: ((format: NewDocumentChoice) => void) | undefined;
   onAddCompute: () => void;
@@ -324,6 +321,9 @@ const SURFACE_UNAVAILABLE_HINTS = {
 
 type TabContextMenuAction =
   // SCIENT-FORK:START
+  | "reopen"
+  | "recent"
+  | `recent:${string}`
   | "open-in-new-window"
   | "duplicate"
   // SCIENT-FORK:END
@@ -364,7 +364,7 @@ function tabMuteMenuItem(
     overlay: DesktopPreviewOverlay | null;
     canResolveRuntimeTabId: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { label: string; disabled: boolean } {
   const muted = input.overlay?.audioMuted ?? false;
   return {
@@ -416,7 +416,7 @@ export function buildTabContextMenuItems(
     readonly selected?: boolean;
     readonly surfaceCount: number;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): readonly ContextMenuItem<TabContextMenuAction>[] {
   const items: ContextMenuItem<TabContextMenuAction>[] = [];
   if (input.pathCopyFormats.includes("relative")) {
@@ -523,6 +523,7 @@ function RightPanelEmptyState(props: {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddSources: () => void;
+  onAddPodcast?: (() => void) | undefined;
   onAddRecordings?: (() => void) | undefined;
   onAddDocuments?: ((format: NewDocumentChoice) => void) | undefined;
   onAddCompute: () => void;
@@ -550,31 +551,17 @@ function RightPanelEmptyState(props: {
   const gt = useGT();
   const messages = useMessages();
   const [highlight, setHighlight] = useState(-1);
+  const [collectionsMenuOpen, setCollectionsMenuOpen] = useState(false);
   const [documentsMenuOpen, setDocumentsMenuOpen] = useState(false);
 
   const actions = [
-    ...(props.onAddRecordings
-      ? [
-          {
-            label: msg("Recordings"),
-            icon: AudioLines,
-            shortcut: "",
-            available: true,
-            disabledReason: "",
-            onClick: props.onAddRecordings,
-            badgeCount: 0,
-          },
-        ]
-      : []),
     {
-      label: msg("Library"),
-      description: msg("Import and read research sources."),
-      icon: Library,
+      label: msg("Collections"),
+      icon: LayoutGrid,
       shortcut: "S",
-      available: props.sourcesAvailable,
+      available: Boolean(props.sourcesAvailable || props.onAddPodcast || props.onAddRecordings),
       disabledReason: messages(SURFACE_DISABLED_REASONS.sources),
-      onClick: props.onAddSources,
-      badgeCount: 0,
+      onClick: () => setCollectionsMenuOpen(true),
     },
     {
       label: msg("Browser"),
@@ -666,7 +653,7 @@ function RightPanelEmptyState(props: {
             label: msg("Side chat"),
             description: msg("Ask a side question while this thread keeps working."),
             icon: MessagesSquare,
-            // SCIENT-FORK:START — S opens Sources in Scient.
+            // SCIENT-FORK:START — S opens Collections in Scient.
             shortcut: "A",
             // SCIENT-FORK:END
             available: props.sideChatAvailable && !props.sideChatDisabledReason,
@@ -773,15 +760,23 @@ function RightPanelEmptyState(props: {
                   )
                 }
               >
-                {action.label === "Documents" ? (
-                  <Menu open={documentsMenuOpen} onOpenChange={setDocumentsMenuOpen}>
+                {action.label === "Documents" || action.label === "Collections" ? (
+                  <Menu
+                    open={action.label === "Collections" ? collectionsMenuOpen : documentsMenuOpen}
+                    onOpenChange={
+                      action.label === "Collections" ? setCollectionsMenuOpen : setDocumentsMenuOpen
+                    }
+                  >
                     <MenuTrigger
                       render={
                         <button
                           type="button"
                           className={cn(
                             "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-start text-sm transition-colors group-hover:bg-accent/60",
-                            (isHighlighted(action) || documentsMenuOpen) &&
+                            (isHighlighted(action) ||
+                              (action.label === "Collections"
+                                ? collectionsMenuOpen
+                                : documentsMenuOpen)) &&
                               "bg-accent/60 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                           )}
                         />
@@ -790,9 +785,20 @@ function RightPanelEmptyState(props: {
                       {actionIcon(action, "size-4")}
                       <span className="min-w-0 flex-1 truncate">{messages(action.label)}</span>
                       <Kbd>{action.shortcut}</Kbd>
+                      <ChevronDown aria-hidden="true" className="size-3.5 text-muted-foreground" />
                     </MenuTrigger>
                     <MenuPopup align="start" side="bottom" sideOffset={4} className="min-w-0">
-                      <NewDocumentMenuItems onChoose={(format) => props.onAddDocuments?.(format)} />
+                      {action.label === "Collections" ? (
+                        <CollectionMenuItems
+                          onLibrary={props.sourcesAvailable ? props.onAddSources : undefined}
+                          onPodcasts={props.onAddPodcast}
+                          onSessions={props.onAddRecordings}
+                        />
+                      ) : (
+                        <NewDocumentMenuItems
+                          onChoose={(format) => props.onAddDocuments?.(format)}
+                        />
+                      )}
                     </MenuPopup>
                   </Menu>
                 ) : (
@@ -907,7 +913,7 @@ function surfaceTitle(
   surface: RightPanelSurface,
   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
   terminalLabelsById: ReadonlyMap<string, string>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (surface.kind) {
     case "diff":
@@ -1130,30 +1136,6 @@ function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId:
   );
 }
 
-function resolvePullRequestTabLink(
-  threads: readonly Pick<EnvironmentThreadShell, "environmentId" | "pullRequests">[],
-  environmentId: EnvironmentId | null,
-  host: string | null,
-  reference: { repository: string; number: number },
-) {
-  if (environmentId === null || host === null) return undefined;
-  // Keys are cached per object, so one target normalizes once instead of once per link.
-  const target = { host, repository: reference.repository, number: reference.number };
-  let newest: EnvironmentThreadShell["pullRequests"][number] | undefined;
-  for (const thread of threads) {
-    if (thread.environmentId !== environmentId) continue;
-    for (const link of visibleThreadPullRequests(thread.pullRequests)) {
-      if (!threadPullRequestKeysEqual(link, target)) continue;
-      if (
-        newest === undefined ||
-        (link.snapshot?.syncedAt ?? "") > (newest.snapshot?.syncedAt ?? "")
-      )
-        newest = link;
-    }
-  }
-  return newest;
-}
-
 /** The issue's own state mark, from the detail its panel already reads; a plain dot until then. */
 function IssueSurfaceIcon({
   surface,
@@ -1198,10 +1180,10 @@ function PullRequestSurfaceIcon({
   environmentId: EnvironmentId | null;
   seed: PullRequestTabStatusSeed | undefined;
 }) {
+  const m = useMessages();
   const resolvedEnvironmentId =
     (surface.environmentId as EnvironmentId | undefined) ?? environmentId;
   const projects = useProjects();
-  const threads = useThreadShells();
   const project = projects.find(
     (entry) => entry.environmentId === resolvedEnvironmentId && entry.id === surface.projectId,
   );
@@ -1223,14 +1205,12 @@ function PullRequestSurfaceIcon({
     reference,
     project?.repositoryIdentity,
   );
-  const linkedSnapshot = resolvePullRequestTabLink(
-    threads,
+  const hasLinkedSnapshot = useHasSavedPullRequestSummary(
     resolvedEnvironmentId,
-    observationReference.host ?? null,
     observationReference,
-  )?.snapshot;
+  );
   useEnvironmentQuery(
-    resolvedEnvironmentId === null || capabilities === undefined || linkedSnapshot != null
+    resolvedEnvironmentId === null || capabilities === undefined || hasLinkedSnapshot
       ? null
       : pullRequestEnvironment.detail({
           environmentId: resolvedEnvironmentId,
@@ -1246,10 +1226,13 @@ function PullRequestSurfaceIcon({
   if (status === null) {
     return <PullRequestGlyph.pullRequest className="size-3 shrink-0 text-muted-foreground" />;
   }
-  const presentation = resolvePullRequestState({
-    state: status.state,
-    isDraft: status.isDraft ?? seed?.isDraft ?? false,
-  });
+  const presentation = resolvePullRequestState(
+    {
+      state: status.state,
+      isDraft: status.isDraft ?? seed?.isDraft ?? false,
+    },
+    m,
+  );
   return <presentation.Icon className={cn("size-3 shrink-0", presentation.toneClassName)} />;
 }
 
@@ -1328,7 +1311,7 @@ function SortableTabList(props: {
       }}
       onDragStart={(event) => {
         if (!mounted.current) return;
-        dragHandlers.onDragStart();
+        dragHandlers.onDragStart(event.activatorEvent);
         if (!selectedIds.includes(String(event.active.id))) props.onClearSelection();
       }}
       // SCIENT-FORK:END
@@ -1591,6 +1574,7 @@ function RightPanelTab(
   );
   return (
     <div
+      data-panel-surface={surface.id}
       data-active-tab={props.active}
       dir="auto"
       data-selected-tab={props.selected || undefined}
@@ -1618,6 +1602,8 @@ function RightPanelTab(
         props.selected &&
           !isDragging &&
           "in-data-dragging-selection:relative in-data-dragging-selection:z-10 in-data-dragging-selection:transform-(--selected-tab-drag-transform)! in-data-dragging-selection:transition-none!",
+        (props.active || props.selected) &&
+          "forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
         isDragging && "relative z-10",
       )}
     >
@@ -1662,6 +1648,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     endId: string;
   } | null>(null);
   const [addSurfaceMenuOpen, setAddSurfaceMenuOpen] = useState(false);
+  const [collectionsSubmenuOpen, setCollectionsSubmenuOpen] = useState(false);
   const [documentsSubmenuOpen, setDocumentsSubmenuOpen] = useState(false);
   const [tabScrollState, setTabScrollState] = useState({
     hasOverflow: false,
@@ -1726,26 +1713,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   };
 
   const addSurfaceActions = [
-    ...(props.onAddRecordings
-      ? [
-          {
-            label: msg("Recordings"),
-            icon: AudioLines,
-            shortcut: "",
-            available: true,
-            disabledReason: "",
-            onClick: props.onAddRecordings,
-            badgeCount: 0,
-          },
-        ]
-      : []),
     {
-      label: msg("Library"),
-      icon: Library,
+      label: msg("Collections"),
+      icon: LayoutGrid,
       shortcut: "S",
-      available: props.sourcesAvailable,
+      available: Boolean(props.sourcesAvailable || props.onAddPodcast || props.onAddRecordings),
       disabledReason: messages(SURFACE_DISABLED_REASONS.sources),
-      onClick: props.onAddSources,
+      onClick: () => setCollectionsSubmenuOpen(true),
     },
     {
       label: msg("Browser"),
@@ -1834,7 +1808,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           {
             label: msg("Side chat"),
             icon: MessagesSquare,
-            // SCIENT-FORK:START — S opens Sources in Scient.
+            // SCIENT-FORK:START — S opens Collections in Scient.
             shortcut: "A",
             // SCIENT-FORK:END
             available: props.sideChatAvailable === true && !props.sideChatDisabledReason,
@@ -1923,7 +1897,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if (!action) return;
     event.preventDefault();
     event.stopPropagation();
-    if (action.label !== "Documents") setAddSurfaceMenuOpen(false);
+    if (action.label !== "Documents" && action.label !== "Collections")
+      setAddSurfaceMenuOpen(false);
     action.onClick();
   };
 
@@ -1941,6 +1916,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     const menuOverlay = menuPreviewTabId ? (props.desktopByTabId[menuPreviewTabId] ?? null) : null;
     const menuMuted = menuOverlay?.audioMuted ?? false;
     const menuFilePath = surface.kind === "file" ? fileSurfacePath(surface) : null;
+    const history = useClosedViewStore.getState().entries;
+    const shortcut = shortcutLabelForCommand(props.keybindings, "view.reopenClosed");
     const items: readonly ContextMenuItem<TabContextMenuAction>[] = [
       // SCIENT-FORK:START
       ...(props.onOpenSurfaceInNewWindow
@@ -1959,6 +1936,31 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         : []),
       ...(surface.kind === "device" && props.onRenameDevice
         ? ([{ id: "rename", label: gt`Rename` }] as const)
+        : []),
+      {
+        id: "reopen",
+        label: gt`Reopen closed tab`,
+        ...(shortcut ? { detail: shortcut } : {}),
+        disabled: history.length === 0,
+      },
+      ...(history.length
+        ? [
+            {
+              id: "recent",
+              label: gt`Recently closed`,
+              children: history.map((entry) => ({
+                id: `recent:${entry.id}` as const,
+                label:
+                  entry.kind === "browser"
+                    ? entry.snapshot.navStatus._tag === "Idle"
+                      ? gt`Browser`
+                      : entry.snapshot.navStatus.title || entry.snapshot.navStatus.url
+                    : entry.surface.kind === "file"
+                      ? entry.surface.relativePath
+                      : surfaceTitle(entry.surface, {}, props.terminalLabelsById, messages),
+              })),
+            } as const,
+          ]
         : []),
       ...buildTabContextMenuItems(
         {
@@ -1988,6 +1990,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       { x: event.clientX, y: event.clientY },
       contextMenuSourceOf(event),
     );
+    if (action === "reopen" || action?.startsWith("recent:")) {
+      window.dispatchEvent(
+        new CustomEvent("scient:reopen-tab", {
+          detail: action === "reopen" ? undefined : action.slice(7),
+        }),
+      );
+      return;
+    }
     switch (action) {
       case "open-in-main-view":
         if (surface.kind === "thread" || surface.kind === "linked-thread") {
@@ -2188,6 +2198,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           props.onAddNewTab ? (showsLauncher ? "launcher" : "content") : undefined
         }
         // SCIENT-FORK:END
+        data-panel-thread={props.selectionScope}
         data-right-panel-tabbar
       >
         <div ref={attachTabStrip} className="flex h-full min-w-0 flex-1 items-center gap-1">
@@ -2373,25 +2384,46 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                           </MenuSub>
                         );
                       }
-                      if (action.label === "Documents" && action.available) {
+                      if (
+                        (action.label === "Documents" || action.label === "Collections") &&
+                        action.available
+                      ) {
                         return (
                           <MenuSub
                             key={action.label}
-                            open={documentsSubmenuOpen}
-                            onOpenChange={setDocumentsSubmenuOpen}
+                            open={
+                              action.label === "Collections"
+                                ? collectionsSubmenuOpen
+                                : documentsSubmenuOpen
+                            }
+                            onOpenChange={
+                              action.label === "Collections"
+                                ? setCollectionsSubmenuOpen
+                                : setDocumentsSubmenuOpen
+                            }
                           >
                             <MenuSubTrigger aria-keyshortcuts={action.shortcut}>
                               <Icon />
-                              {action.label}
+                              {messages(action.label)}
                               <MenuShortcut>{action.shortcut}</MenuShortcut>
                             </MenuSubTrigger>
                             <MenuSubPopup className="min-w-0">
-                              <NewDocumentMenuItems
-                                onChoose={(format) => {
-                                  setAddSurfaceMenuOpen(false);
-                                  props.onAddDocuments?.(format);
-                                }}
-                              />
+                              {action.label === "Collections" ? (
+                                <CollectionMenuItems
+                                  onLibrary={
+                                    props.sourcesAvailable ? props.onAddSources : undefined
+                                  }
+                                  onPodcasts={props.onAddPodcast}
+                                  onSessions={props.onAddRecordings}
+                                />
+                              ) : (
+                                <NewDocumentMenuItems
+                                  onChoose={(format) => {
+                                    setAddSurfaceMenuOpen(false);
+                                    props.onAddDocuments?.(format);
+                                  }}
+                                />
+                              )}
                             </MenuSubPopup>
                           </MenuSub>
                         );
@@ -2543,6 +2575,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddSources={props.onAddSources}
+            onAddPodcast={props.onAddPodcast}
             onAddRecordings={props.onAddRecordings}
             onAddDocuments={props.onAddDocuments}
             onAddCompute={props.onAddCompute}

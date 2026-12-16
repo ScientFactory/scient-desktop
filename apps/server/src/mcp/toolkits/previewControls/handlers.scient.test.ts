@@ -263,3 +263,36 @@ it.effect(
       }),
     ),
 );
+
+it.effect("checks the Chrome loan's profile even when the manager owns no matching session", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("chrome-close");
+    const manager = yield* makeManager;
+    const tabId = "chrome:tab:created";
+    const profileId = "chrome-0123456789abcdef0123456789abcdef";
+    const invocation = previewInvocation(threadId, "chrome");
+    let closed = 0;
+    const broker = Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({
+      invoke: <A>(request: PreviewAutomationBroker.PreviewAutomationInvokeInput) =>
+        Effect.sync(() => {
+          expect(request.tabId).toBe(tabId);
+          if (request.operation === "close") closed++;
+          return { tabId, tabs: [{ tabId, profileId, url: "https://example.test/" }] } as A;
+        }),
+    });
+    for (const access of ["off", "allowed"] as const) {
+      const accounts = fakeAccounts({
+        profiles: [{ ...defaultBrowserProfileRecord(profileId), access }],
+      });
+      const tools = yield* previewTools(manager, accounts.service, invocation, broker);
+      const result = (yield* tools.close(tabId)).at(-1)?.result;
+      if (access === "off") {
+        expect(result).toMatchObject({ _tag: "AccountsError", reason: "denied" });
+        expect(closed).toBe(0);
+      } else {
+        expect(result).toEqual({});
+        expect(closed).toBe(1);
+      }
+    }
+  }),
+);

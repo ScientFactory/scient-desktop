@@ -12,11 +12,10 @@ import type {
   ScientSourcesBulkResult,
   ScientSourcesOrganizeRequest,
 } from "@t3tools/contracts";
-import { msg, plural, part } from "gt-react";
+import { msg, plural, part, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 
-import { m } from "~/i18n/messages";
-
+import type { MessageResolver } from "~/i18n/messages";
 import { toastManager } from "../../components/ui/toast";
 import { randomUUID } from "../../lib/utils";
 import {
@@ -84,6 +83,7 @@ async function runOrganizeWork<A>(input: {
   /** Requests in flight, read synchronously by toast actions. */
   readonly inFlight: { current: number };
   /** Called once the change landed, before the overview is read again. */
+  readonly m: MessageResolver;
   readonly changed: () => void;
 }): Promise<A | null> {
   input.setPending(true);
@@ -97,7 +97,7 @@ async function runOrganizeWork<A>(input: {
     toastManager.add({
       type: "error",
       title: input.failureTitle,
-      description: sourcesErrorMessage(cause),
+      description: sourcesErrorMessage(cause, input.m),
     });
     return null;
   } finally {
@@ -114,6 +114,8 @@ export function useSourcesOrganize(input: {
   readonly setQuery: (query: string) => void;
   readonly refreshOverview: () => Promise<unknown>;
 }) {
+  const m = useMessages();
+  const message = (error: unknown) => sourcesErrorMessage(error, m);
   const organization = input.organization ?? EMPTY_SCIENT_SOURCES_ORGANIZATION;
   const canChange = useCanChangeLibrary(input.environmentId);
   const context = `${input.environmentId}\0${input.root}`;
@@ -195,6 +197,7 @@ export function useSourcesOrganize(input: {
       setPending,
       inFlight,
       changed,
+      m,
     });
 
   const run = <A>(work: () => Promise<A>, failureTitle: string): Promise<A | null> => {
@@ -311,7 +314,7 @@ export function useSourcesOrganize(input: {
       m(msg("Changes were not undone")),
     );
     if (!outcome) return;
-    const announcement = undoPartsAnnouncement(outcome, sourcesErrorMessage);
+    const announcement = undoPartsAnnouncement(outcome, message, m);
     if (!announcement) return;
     const { retry } = outcome;
     const id = toastManager.add({
@@ -358,7 +361,8 @@ export function useSourcesOrganize(input: {
       outcome,
       changed: sum.changed,
       failureTitle,
-      message: sourcesErrorMessage,
+      message,
+      m,
       problem: bulkResultSummary(sum.result),
     });
     if (announcement) {
@@ -422,7 +426,7 @@ export function useSourcesOrganize(input: {
     const outcome = await runInParts("changing", total, work, m(msg("Collection was not created")));
     if (!outcome) return null;
     const announcement = outcome.filled
-      ? collectionPartsAnnouncement({ outcome: outcome.filled, name, message: sourcesErrorMessage })
+      ? collectionPartsAnnouncement({ outcome: outcome.filled, name, message, m })
       : null;
     if (announcement) toastManager.add(announcement);
     return outcome.created.collection ?? null;

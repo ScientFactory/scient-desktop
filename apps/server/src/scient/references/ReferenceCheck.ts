@@ -768,7 +768,11 @@ async function collectWordDocument(
 async function collectDocument(
   root: string,
   path: string,
-  citable: () => Promise<ReadonlyArray<ScientSourceRecord>>,
+  citable: (
+    path: string,
+    kind: "markdown" | "latex",
+    text: string,
+  ) => Promise<ReadonlyArray<ScientSourceRecord>>,
   library: () => Promise<ReadonlyArray<ScientSourceRecord>>,
 ): Promise<Collected> {
   if (path.trim().toLowerCase().endsWith(WORD_EXTENSION)) {
@@ -830,7 +834,7 @@ async function collectDocument(
   if (kind !== "bibtex" && unlisted.length > 0) {
     // Citations can name Library sources by citation key, as Markdown [@key] inserts them.
     const wanted = new Set(unlisted.map((key) => key.toLowerCase()));
-    const library = await citable().catch(() => []);
+    const library = await citable(document.relativePath, kind, document.text).catch(() => []);
     subjects.push(
       ...library
         .filter((record) => record.citationKey && wanted.has(record.citationKey.toLowerCase()))
@@ -938,7 +942,11 @@ export async function checkReferences(
      */
     readonly store?: ScientSourceStoreLocation | null;
     /** The sources a document can cite by key, under this project's keys; the store's otherwise. */
-    readonly citable?: () => Promise<ReadonlyArray<ScientSourceRecord>>;
+    readonly citable?: (
+      path: string,
+      kind: "markdown" | "latex",
+      text: string,
+    ) => Promise<ReadonlyArray<ScientSourceRecord>>;
   },
   options: ReferenceCheckOptions,
 ): Promise<ScientReferenceCheckReport> {

@@ -23,13 +23,14 @@ import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
-import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
+import { readRunForkAncestorItems } from "./ContextHandoffService.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
   ProjectionStoreReadError,
   ProjectionStoreThreadNotFoundError,
@@ -38,19 +39,17 @@ import {
   type ProjectionStoreV2Shape,
 } from "./ProjectionStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { conversationForkOf } from "./testkit/ConversationForkCommand.ts";
+import { conversationForkOf } from "../../testkit/ConversationForkCommand.ts";
 
 const forkCases = (["codex", "claudeAgent"] as const).map((driverName) => {
   const driver = ProviderDriverKind.make(driverName);
   const instanceId = ProviderInstanceId.make(driver);
   const modelSelection = { instanceId, model: "test-model" };
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId,
     driver,
     getCapabilities: () =>
-      Effect.succeed(
-        driver === "codex" ? CodexProviderCapabilitiesV2 : ClaudeProviderCapabilitiesV2,
-      ),
+      Effect.succeed(driver === "codex" ? CodexProviderCapabilities : ClaudeProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: () => Effect.die("Execution is paused after dispatch for handoff inspection"),
   };
@@ -605,6 +604,32 @@ it.effect("a side chat of a busy Scient fork carries its frozen history by refer
     assert.isNull(yield* conversationForkOf(created.thread.id));
     assert.lengthOf(created.visibleTurnItems, 0);
 
+    // A later switch must use the same frozen membership as the initial portable fork.
+    const store = yield* ProjectionStoreV2;
+    const references = yield* readRunForkAncestorItems(
+      {
+        ...store,
+        getThreadRecords: (id, fields, filter) =>
+          fields.some((field) => field === "turnItems")
+            ? Effect.die("Unexpected ancestor transcript read")
+            : store.getThreadRecords(id, fields, filter),
+        getForkHistoryItems: () => Effect.die("Unexpected frozen body read"),
+      },
+      created.thread,
+      true,
+    );
+    assert.deepEqual(
+      references.map((item) => [
+        item.threadId,
+        item.id,
+        "sourceOnly" in item ? item.forkPosition : "body",
+      ]),
+      [
+        [parentId, "side-chat-frozen-grandparent:run:item", 0],
+        [parentId, `${stableRunId}:item`, undefined],
+      ],
+    );
+
     yield* askSideChat(sideChatId, "side-chat-frozen-first-message");
     const started = yield* orchestrator.getThreadProjection(sideChatId);
     const resolution = started.contextTransfers[0]?.resolution;
@@ -681,15 +706,15 @@ const runForkWithFailingNativeSource = (
   const driver = ProviderDriverKind.make("claudeAgent");
   const instanceId = ProviderInstanceId.make("claudeAgent");
   const modelSelection = { instanceId, model: "test-model" };
-  const started = Deferred.makeUnsafe<ProviderAdapter.ProviderAdapterV2TurnInput>();
+  const started = Deferred.makeUnsafe<ProviderAdapter.ProviderAdapterTurnInput>();
   let forkCalls = 0;
   // The fallback asks for a fresh native session after a clone attempt.
   let forcedNewThreads = 0;
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId,
     driver,
     // A test may give the agent other fork support.
-    getCapabilities: () => Effect.succeed(scient?.capabilities ?? ClaudeProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(scient?.capabilities ?? ClaudeProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -706,7 +731,7 @@ const runForkWithFailingNativeSource = (
             cwd: "/tmp/fork-missing-native-source",
             model: modelSelection.model,
             // A test may give the agent other fork support.
-            capabilities: scient?.capabilities ?? ClaudeProviderCapabilitiesV2,
+            capabilities: scient?.capabilities ?? ClaudeProviderCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
@@ -747,7 +772,7 @@ const runForkWithFailingNativeSource = (
                   nativeThreadRef: { driver, nativeId: "native-forked", strength: "strong" },
                   updatedAt: now,
                 }),
-        } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+        } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
       }),
   };
   return Effect.gen(function* () {
@@ -1110,8 +1135,8 @@ it.effect(
 // The start reads the source before and after the clone; `laterRunFrom` adds a source run from
 // that read on. No turn follows the fork point, so Pi and Kiro would copy that run's prompt.
 const headCopyingAgent = {
-  ...ClaudeProviderCapabilitiesV2,
-  threads: { ...ClaudeProviderCapabilitiesV2.threads, canForkWhileSourceRunning: false },
+  ...ClaudeProviderCapabilities,
+  threads: { ...ClaudeProviderCapabilities.threads, canForkWhileSourceRunning: false },
 };
 const runForkWhileSourceStarts = (
   laterRunFrom: number,
@@ -1192,7 +1217,7 @@ it.effect("a fork drops its native clone when a run starts past an uncut later t
 it.effect("an agent that cuts at the fork point keeps its clone when a source run starts", () =>
   Effect.gen(function* () {
     const { projection, forkCalls, decisionReads } = yield* runForkWhileSourceStarts(2, {
-      capabilities: ClaudeProviderCapabilitiesV2,
+      capabilities: ClaudeProviderCapabilities,
     });
     assert.equal(forkCalls, 1);
     assert.equal(decisionReads, 1);
@@ -1211,4 +1236,74 @@ it.effect("a fork drops its native clone when a source run starts meanwhile", ()
     assert.isNull(projection.providerThreads[0]?.forkedFrom);
     assert.isEmpty(projection.turnItems.filter((item) => item.type === "system_notice"));
   }),
+);
+
+it.effect(
+  "a side chat reads V1 imports only through the bounded digest, after frozen history",
+  () => {
+    const parent = ThreadId.make("v1-digest-parent");
+    const side = ThreadId.make("v1-digest-side");
+    const pages: number[] = [];
+    const layer = ProviderReplayHarness.layerWithRegistry(
+      { name: "v1-side-chat-digest" },
+      ProviderAdapterRegistry.layerFromAdapters([forkCases[0]!.adapter]),
+      {
+        runEffectWorker: false,
+        wrapProjectionStore: (store) => ({
+          ...store,
+          getThreadRecords: (id, fields, filter) =>
+            id === parent && filter?.turnItemRunIds?.includes(null)
+              ? Effect.die("A side chat must not materialize runless V1 history")
+              : store.getThreadRecords(id, fields, filter),
+          getTurnItemTail: (id, input) => {
+            if (id === parent && input.runIds.includes(null)) pages.push(input.limit);
+            return store.getTurnItemTail(id, input);
+          },
+        }),
+      },
+    );
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* forkFrozenParent(ThreadId.make("v1-digest-root"), parent);
+      const { thread, visibleTurnItems } = yield* orchestrator.getThreadProjection(parent);
+      const source = visibleTurnItems.find(({ item }) => item.type === "user_message")?.item;
+      assert.ok(source?.type === "user_message");
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("v1-digest-imported"),
+            type: "thread.metadata-updated",
+            threadId: parent,
+            occurredAt: now,
+            payload: { ...thread, historyOrigin: "v1_import" },
+          },
+          {
+            id: EventId.make("v1-digest-item"),
+            type: "turn-item.updated",
+            threadId: parent,
+            occurredAt: now,
+            payload: {
+              ...source,
+              inheritedFrom: undefined,
+              id: TurnItemId.make("migration:v1:history:digest"),
+              messageId: MessageId.make("migration:v1:history:digest"),
+              text: "IMPORTED_ONCE",
+              ordinal: 2,
+            },
+          },
+        ],
+      });
+      yield* forkSideChat("v1-digest-fork", parent, side);
+      yield* askSideChat(side, "v1-digest-send");
+      const { contextHandoffs } = yield* orchestrator.getThreadProjection(side);
+      assert.lengthOf(contextHandoffs, 1);
+      assert.deepEqual(contextHandoffs[0]!.summaryText.match(/GRANDPARENT_MARKER|IMPORTED_ONCE/g), [
+        "GRANDPARENT_MARKER",
+        "IMPORTED_ONCE",
+      ]);
+      assert.deepEqual(pages, [32]);
+    }).pipe(Effect.provide(layer));
+  },
 );

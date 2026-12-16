@@ -1,6 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../../contextMenuSource";
-import { m } from "~/i18n/messages";
 // SCIENT-FORK:START — refresh moved into the Files menu; its icon import went with it
 // SCIENT-FORK:END
 import type {
@@ -166,10 +165,13 @@ export default function FileBrowserPanel({
   const treeSelectionPathRef = useRef<string | null>(null);
   // SCIENT-FORK:START — New document and Connect for a folder (scient/files)
   const folderActions = useScientFolderActions({
+    inbox: treeSnapshot.inbox,
+    projectName,
     environmentId,
     cwd,
     selectedPath,
     entryKinds: entryKindsRef,
+    treeEntries: treeEntriesRef,
     hostFolder,
     onOpenFileSource,
   });
@@ -226,6 +228,7 @@ export default function FileBrowserPanel({
       const fileMenuItems = fileContextMenu.buildItems(fileTarget);
       // SCIENT-FORK:START — the file management groups around the upstream items
       const manageItems = fileActions.menuItems(item.path);
+      const inboxItems = folderActions.inboxItems(relativePath);
       // SCIENT-FORK:END
       const canOpenPreview =
         onOpenFilePreview !== undefined &&
@@ -236,9 +239,14 @@ export default function FileBrowserPanel({
       void settlePromise(async () => {
         const clicked = await api.contextMenu.show(
           [
+            // SCIENT-FORK:START — Inbox actions for this folder.
+            ...inboxItems,
+            // SCIENT-FORK:END
             ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
             // SCIENT-FORK:START — Open with lists every app the computer offers
-            ...(await fileActions.withOpenWith(item.path, fileMenuItems)),
+            ...(await fileActions.withOpenWith(item.path, fileMenuItems)).map((entry, index) =>
+              index === 0 && inboxItems.length > 0 ? { ...entry, separatorBefore: true } : entry,
+            ),
             // SCIENT-FORK:END
             // SCIENT-FORK:START — files that open rendered by default can open as source;
             // then Add to chat, new items (start a document in, or connect, this folder), and edit
@@ -301,7 +309,7 @@ export default function FileBrowserPanel({
             toastManager.add({
               type: "error",
               title: copyingPath ? gt`Failed to copy path` : gt`Failed to copy mention`,
-              description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+              description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
             });
           }
           return;
@@ -380,6 +388,7 @@ export default function FileBrowserPanel({
         treeEntriesRef,
         loadingDirectoriesRef,
         overleafFoldersRef,
+        messages,
       )(context),
     // SCIENT-FORK:END
     search: false,
@@ -692,6 +701,7 @@ export default function FileBrowserPanel({
         />
         {folderActions.toolbarButtons}
         <WorkspaceFilesMenu
+          onAddInbox={folderActions.addInbox}
           view={directoryView}
           onViewChange={changeDirectoryView}
           refresh={{

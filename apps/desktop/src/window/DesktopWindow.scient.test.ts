@@ -11,6 +11,11 @@ import { vi } from "vite-plus/test";
 
 vi.mock("electron", async (importOriginal) => ({
   ...(await importOriginal<typeof import("electron")>()),
+  // Windows start macOS music playback notifications for the minimap's system audio sync.
+  systemPreferences: {
+    subscribeNotification: vi.fn(),
+    unsubscribeNotification: vi.fn(),
+  },
   screen: {
     getAllDisplays: vi.fn(() => [
       {
@@ -33,6 +38,7 @@ import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import { getDesktopOrigin } from "../electron/ElectronProtocol.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
@@ -220,6 +226,7 @@ const makeHarness = Effect.fnUntraced(function* (
         DesktopState.layer,
         Layer.mock(ElectronApp.ElectronApp)({ quit: Effect.void }),
         Layer.mock(ElectronMenu.ElectronMenu)({}),
+        Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor)({ onSimpleEvent: () => Effect.void }),
         Layer.mock(ElectronShell.ElectronShell)({}),
         Layer.mock(ElectronTheme.ElectronTheme)({ shouldUseDarkColors: Effect.succeed(false) }),
         Layer.succeed(ElectronWindow.ElectronWindow, electronWindow),

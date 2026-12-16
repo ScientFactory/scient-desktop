@@ -1,3 +1,4 @@
+import { AssistantCitation } from "./assistantCitations.ts";
 import { DictationRecognitionHints } from "./transcriptionWords.ts";
 // SCIENT-FORK:START — Scient desktop bridge members live in a Scient module.
 import type {
@@ -770,6 +771,8 @@ export const DesktopPreviewWebviewConfigSchema: Schema.Codec<DesktopPreviewWebvi
   });
 
 export interface DesktopPreviewAnnotationTheme {
+  direction?: "ltr" | "rtl";
+  labels?: Readonly<Record<string, string>>;
   colorScheme: "light" | "dark";
   radius: string;
   background: string;
@@ -791,6 +794,8 @@ export interface DesktopPreviewAnnotationTheme {
 
 export const DesktopPreviewAnnotationThemeSchema: Schema.Codec<DesktopPreviewAnnotationTheme> =
   Schema.Struct({
+    direction: Schema.optionalKey(Schema.Literals(["ltr", "rtl"])),
+    labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     colorScheme: Schema.Literals(["light", "dark"]),
     radius: Schema.String,
     background: Schema.String,
@@ -1168,6 +1173,23 @@ export const DesktopPreviewAnnotationThemeInputSchema = Schema.Struct({
   theme: DesktopPreviewAnnotationThemeSchema,
 });
 
+export const BrowserQuoteOptionsSchema = Schema.Struct({
+  tabId: DesktopPreviewTabIdSchema,
+  ask: Schema.String,
+  side: Schema.NullOr(Schema.String),
+  tooLong: Schema.String,
+  limit: Schema.Int,
+});
+export type BrowserQuoteOptions = typeof BrowserQuoteOptionsSchema.Type;
+const UnitFraction = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+export const BrowserQuoteSelectionSchema = Schema.Struct({
+  text: AssistantCitation.fields.text,
+  side: Schema.Boolean,
+  x: UnitFraction,
+  y: UnitFraction,
+  bottom: UnitFraction,
+});
+export type BrowserQuoteSelection = typeof BrowserQuoteSelectionSchema.Type;
 export const DesktopPreviewAnnotationSendEnabledInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
   enabled: Schema.Boolean,
@@ -1215,7 +1237,8 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals([
   "full-disk-access",
   "microphone",
-  // SCIENT-FORK:START — computer control asks for the panes that grant capture and input.
+  // SCIENT-FORK:START — camera and computer control settings.
+  "camera",
   "screen-recording",
   "accessibility",
   // SCIENT-FORK:END
@@ -1244,6 +1267,7 @@ export interface DesktopBridge extends ScientDesktopBridge {
   restartAudioService?: () => Promise<boolean>;
   setNotificationBadge: (badge: { count: number; image: string | null }) => Promise<void>;
   onNotificationBadgeClear: (listener: () => void) => () => void;
+  onSystemResume: (listener: () => void) => () => void;
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;
   /**
@@ -1540,6 +1564,10 @@ export interface DesktopPreviewBridge {
     // SCIENT-FORK:END
   }) => Promise<BrowserImportResult>;
   setAnnotationTheme: (theme: DesktopPreviewAnnotationTheme) => Promise<void>;
+  setBrowserQuoteOptions?: (options: BrowserQuoteOptions) => Promise<void>;
+  onBrowserQuote?: (
+    listener: (tabId: string, selection: BrowserQuoteSelection, url: string, title: string) => void,
+  ) => () => void;
   setAnnotationSendEnabled: (tabId: string, enabled: boolean) => Promise<void>;
   annotationVoice: {
     onEvent: (

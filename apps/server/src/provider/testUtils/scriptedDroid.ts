@@ -47,6 +47,7 @@ const reply = (message, result) => send({ jsonrpc: "2.0", id: message.id, result
 const fail = (message, error) => send({ jsonrpc: "2.0", id: message.id, error });
 let onCancel = () => {};
 let onConfig = () => {};
+let configError = () => undefined;
 // A write this returns true for is answered but never reported.
 let unreported = () => false;
 ${body}
@@ -65,12 +66,15 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     case "session/load":
       state.sessionId = message.params?.sessionId ?? "scripted";
       return reply(message, { sessionId: state.sessionId, configOptions: options() });
-    case "session/set_config_option":
+    case "session/set_config_option": {
+      const error = configError(message.params);
+      if (error) return fail(message, error);
       if (message.params.configId === "autonomy_level" && !state.locked) state.autonomy = message.params.value;
       if (message.params.configId === "model") state.model = message.params.value;
       onConfig(message);
       reply(message, {});
       return unreported(message) ? undefined : publish();
+    }
     case "session/cancel":
       return onCancel();
     case "session/prompt":

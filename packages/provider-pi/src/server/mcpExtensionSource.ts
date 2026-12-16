@@ -2,6 +2,7 @@
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+  t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { piContextExtension } from "./contextExtension.ts";
@@ -50,6 +51,35 @@ export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
 
 // Pi serializes the first 2,000 characters of a tool result. Keep that prefix intact
 // and show a bounded continuation only to the summarizer on the copy.
+export const T3_PI_CACHE_SESSION_ID_ENV = "T3_PI_CACHE_SESSION_ID";
+
+/**
+ * Loaded into a prompt-suggestion copy of a session: nothing the prediction asks for may run,
+ * and requests carry the live session's id, which providers like OpenAI key their cache on.
+ */
+export const PI_T3_SUGGESTION_GUARD_EXTENSION_SOURCE = `\
+const LIVE_SESSION_ID = process.env[${JSON.stringify("T3_PI_CACHE_SESSION_ID")}];
+
+export default function t3SuggestionGuard(pi) {
+  pi.on("tool_call", () => ({
+    block: true,
+    reason: "Tools are unavailable while predicting the next prompt.",
+  }));
+  if (!LIVE_SESSION_ID) return;
+  const own = (ctx) => ctx.sessionManager.getSessionId();
+  pi.on("before_provider_request", (event, ctx) =>
+    event.payload?.prompt_cache_key === own(ctx)
+      ? { ...event.payload, prompt_cache_key: LIVE_SESSION_ID }
+      : undefined,
+  );
+  pi.on("before_provider_headers", (event, ctx) => {
+    for (const [name, value] of Object.entries(event.headers)) {
+      if (value === own(ctx)) event.headers[name] = LIVE_SESSION_ID;
+    }
+  });
+}
+`;
+
 export const PI_T3_COMPACTION_EXTENSION_SOURCE = `\
 import * as Pi from "@earendil-works/pi-coding-agent";
 
@@ -85,6 +115,7 @@ export default function t3Compaction(pi: Pi.ExtensionAPI) {
 // SCIENT-FORK:START — optional host copy keeps the package default generic.
 export const makePiMcpExtensionSource = (
   orchestrationInstructions = T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+  delegateOnlyInstructions = t3CodeOrchestrationSections(false).join("\n\n"),
 ): string => {
   return /* SCIENT-FORK:END */ `\
 import { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -115,6 +146,9 @@ const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.
 const ORCHESTRATION_INSTRUCTIONS = ${
     // SCIENT-FORK:START — serialize the selected host copy into generated source.
     JSON.stringify(orchestrationInstructions.trim())
+  };
+const DELEGATE_ONLY_INSTRUCTIONS = ${
+    JSON.stringify(delegateOnlyInstructions.trim())
     // SCIENT-FORK:END
   };
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
@@ -1152,7 +1186,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       systemPrompt,
       awareness,
       toolSearchNote(),
-      endpoint && token ? ORCHESTRATION_INSTRUCTIONS : "",
+      // Without Pi's subagent tool, delegate_task is the only way to start a child.
+      endpoint && token
+        ? pi.getActiveTools().includes("subagent") ? ORCHESTRATION_INSTRUCTIONS : DELEGATE_ONLY_INSTRUCTIONS
+        : "",
       endpoint && token ? PULL_REQUEST_LINKING_INSTRUCTIONS : "",
       // Host awareness carries the browser text.
       endpoint && token && !awareness && env(BROWSER_TOOLS_ENV) === "1" ? BROWSER_INSTRUCTIONS : "",

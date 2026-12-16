@@ -3,6 +3,7 @@ import type {
   ScientSourceMetadataUpdateRequest,
   ScientSourceMetadataUpdateResult,
 } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { updateScientSourceMetadata } from "./client";
@@ -13,6 +14,7 @@ export function useSourceEditor(input: {
   readonly root: string;
   readonly sourceId: string;
 }) {
+  const m = useMessages();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ScientSourceMetadataUpdateResult | null>(null);
@@ -71,7 +73,7 @@ export function useSourceEditor(input: {
     })()
       .catch(async (cause) => {
         if (generation.current === request) {
-          setError(sourcesErrorMessage(cause));
+          setError(sourcesErrorMessage(cause, m));
         }
         return null;
       })

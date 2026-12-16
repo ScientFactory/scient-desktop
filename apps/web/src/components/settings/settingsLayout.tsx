@@ -8,7 +8,13 @@ import { InfoIcon, Undo2Icon } from "lucide-react";
 import { isManagedSettingPath, type ServerSettings } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { createContext, type ComponentPropsWithoutRef, type ReactNode, useContext } from "react";
+import {
+  createContext,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+  useContext,
+  useId,
+} from "react";
 
 import {
   PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
@@ -45,12 +51,15 @@ const EMPTY_MANAGED_PATHS: readonly string[] = [];
 declare module "@tanstack/react-router" {
   interface HistoryState {
     settingsTargetHighlight?: boolean;
+    // SCIENT-FORK: A setup shortcut can put the section first so the rows below it are visible.
+    settingsTargetBlock?: "start" | "center";
   }
 }
 
 interface SettingsSearchTargetContextValue {
   readonly targetId: string | null;
   readonly highlightTarget: boolean;
+  readonly targetBlock: ScrollLogicalPosition;
   readonly onTargetHandled: () => void;
 }
 
@@ -58,27 +67,34 @@ const noop = () => undefined;
 const SettingsSearchTargetContext = createContext<SettingsSearchTargetContextValue>({
   targetId: null,
   highlightTarget: true,
+  targetBlock: "center",
   onTargetHandled: noop,
 });
 
 function SettingsSearchTargetProvider({
   targetId,
   highlightTarget = true,
+  targetBlock = "center",
   onTargetHandled = noop,
   children,
 }: {
   targetId: string | null;
   highlightTarget?: boolean;
+  targetBlock?: ScrollLogicalPosition;
   onTargetHandled?: () => void;
   children: ReactNode;
 }) {
-  const value = { targetId, highlightTarget, onTargetHandled };
+  const value = { targetId, highlightTarget, targetBlock, onTargetHandled };
   return <SettingsSearchTargetContext value={value}>{children}</SettingsSearchTargetContext>;
 }
 
 let pendingTargetScroll: AbortController | undefined;
 
-function scrollAndFocusSettingsTarget(target: HTMLElement, highlight = true): void {
+function scrollAndFocusSettingsTarget(
+  target: HTMLElement,
+  highlight = true,
+  block: ScrollLogicalPosition = "center",
+): void {
   pendingTargetScroll?.abort();
   const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const markedScrollTarget =
@@ -94,7 +110,7 @@ function scrollAndFocusSettingsTarget(target: HTMLElement, highlight = true): vo
   const scroll = () =>
     scrollTarget.scrollIntoView({
       behavior: prefersReducedMotion ? "auto" : "smooth",
-      block: "center",
+      block,
     });
   scroll();
   const panel = target.parentElement?.closest<HTMLElement>(
@@ -160,11 +176,13 @@ export function useSettingsSearchTargetId(): string | null {
 }
 
 export function useSettingsSearchTarget<T extends HTMLElement>(id: string | undefined) {
-  const { targetId, highlightTarget, onTargetHandled } = useContext(SettingsSearchTargetContext);
+  const { targetId, highlightTarget, targetBlock, onTargetHandled } = useContext(
+    SettingsSearchTargetContext,
+  );
   const isSearchTarget = id !== undefined && id === targetId;
   const targetRef = (target: T | null) => {
     if (target && isSearchTarget) {
-      scrollAndFocusSettingsTarget(target, highlightTarget);
+      scrollAndFocusSettingsTarget(target, highlightTarget, targetBlock);
       onTargetHandled();
     }
   };
@@ -363,6 +381,7 @@ export function SettingsRow({
 }) {
   const gt = useGT();
   const targetRef = useSettingsSearchTarget<HTMLDivElement>(rowProps.id);
+  const titleId = useId();
   const {
     reason: inertReason,
     unavailable,
@@ -441,6 +460,7 @@ export function SettingsRow({
     inertReason !== undefined && control ? (
       <SettingsInertControl
         reason={inertReason}
+        labelledBy={titleId}
         className="w-full @min-[32rem]/settings-row:w-auto"
       >
         {control}
@@ -518,7 +538,12 @@ export function SettingsRow({
       >
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
-            <h3 className="min-w-0 text-sm font-medium tracking-subtle text-foreground">{title}</h3>
+            <h3
+              id={titleId}
+              className="min-w-0 text-sm font-medium tracking-subtle text-foreground"
+            >
+              {title}
+            </h3>
             {renderedReset ? (
               <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
                 {renderedReset}
@@ -640,11 +665,11 @@ export function useSettingsControlLock({
     (managedBy !== undefined
       ? gt`Managed by ${{ organization: managedBy }}.`
       : unavailable
-        ? !canWriteSettings
-          ? lackingPermissionMessage()
-          : context
+        ? !(context ? context.connectedEnvironments.length > 0 : primarySettingsAvailable)
+          ? context && (context.environments.length > 0 || primarySettingsAvailable)
             ? gt`Reconnect the selected environment to change this setting.`
             : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE
+          : lackingPermissionMessage()
         : environmentWide
           ? gt`Environment-wide setting. Select an environment to change it.`
           : deviceReadOnly
@@ -669,10 +694,12 @@ export function useSettingsControlLock({
 /** Makes a locked settings control inert and shows why on hover and keyboard focus. */
 export function SettingsInertControl({
   reason,
+  labelledBy,
   className,
   children,
 }: {
   reason: string;
+  labelledBy?: string;
   className?: string;
   children: ReactNode;
 }) {
@@ -681,8 +708,12 @@ export function SettingsInertControl({
       render={
         <span
           tabIndex={0}
+          role="group"
+          aria-disabled="true"
+          aria-labelledby={labelledBy}
+          aria-description={reason}
           className={cn(
-            "flex items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            "flex cursor-not-allowed items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             className,
           )}
         />
@@ -752,6 +783,9 @@ export function SettingsPageContainer({
   const highlightTarget = useLocation({
     select: (location) => location.state.settingsTargetHighlight !== false,
   });
+  const targetBlock = useLocation({
+    select: (location) => location.state.settingsTargetBlock ?? "center",
+  });
   const targetId = hash.replace(/^#/, "") || null;
   const clearTargetHash = () => {
     void navigate({
@@ -767,6 +801,7 @@ export function SettingsPageContainer({
     <SettingsSearchTargetProvider
       targetId={targetId === null ? null : (searchTargetFallbacks?.[targetId] ?? targetId)}
       highlightTarget={highlightTarget}
+      targetBlock={targetBlock}
       onTargetHandled={clearTargetHash}
     >
       <div

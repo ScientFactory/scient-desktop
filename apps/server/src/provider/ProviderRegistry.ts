@@ -39,6 +39,7 @@ import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
+import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import {
@@ -742,6 +743,26 @@ export const layer = Layer.effect(
   ProviderRegistry,
   Effect.gen(function* () {
     const instanceRegistry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    // The gate sits below the instance registry, so the registry tells it which installation an
+    // instance runs; only command installs replace files in place.
+    const installationGate = yield* Effect.serviceOption(
+      ProviderInstallationGate.ProviderInstallationGate,
+    );
+    if (Option.isSome(installationGate)) {
+      yield* installationGate.value.setInstallationResolver((instanceId) =>
+        instanceRegistry
+          .getInstance(instanceId)
+          .pipe(
+            Effect.flatMap((instance) =>
+              instance
+                ? instance.snapshot
+                    .resolveMaintenance()
+                    .pipe(Effect.map(ProviderInstallationGate.launchedInstallation))
+                : Effect.succeed(null),
+            ),
+          ),
+      );
+    }
     const instanceRegistryMutator =
       yield* ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator;
     const manifestService = yield* ModelManifest.ModelManifest;
@@ -2281,5 +2302,82 @@ export const layer = Layer.effect(
         return Stream.fromPubSub(changesPubSub);
       },
     } satisfies ProviderRegistry["Service"];
+  }),
+);
+
+export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
+  ProviderRegistry,
+  ProviderRegistry.of({
+    getProviders: Effect.succeed([]),
+    refresh: Effect.fn("ProviderRegistry.refresh")(() => Effect.succeed([])),
+    refreshInstance: Effect.fn("ProviderRegistry.refreshInstance")(() => Effect.succeed([])),
+    reloadSecretsAndRefresh: Effect.fn("ProviderRegistry.reloadSecretsAndRefresh")(() =>
+      Effect.succeed([]),
+    ),
+    rebuildMissingAndRefresh: Effect.succeed([]),
+    applySecretAndRefresh: Effect.fn("ProviderRegistry.applySecretAndRefresh")(() =>
+      Effect.succeed([]),
+    ),
+    prepareUpdate: Effect.fn("ProviderRegistry.prepareUpdate")(() => Effect.void),
+    refreshAfterUpdate: Effect.fn("ProviderRegistry.refreshAfterUpdate")(() => Effect.succeed([])),
+    refreshWorkspaceSnapshot: Effect.fn("ProviderRegistry.refreshWorkspaceSnapshot")(() =>
+      Effect.succeed([]),
+    ),
+    runtimeModeLimits: Effect.fn("ProviderRegistry.runtimeModeLimits")(() => Effect.succeed([])),
+    invalidateModelCaches: Effect.fn("ProviderRegistry.invalidateModelCaches")(() => Effect.void),
+    refreshModelCatalog: Effect.void,
+    refreshUsageLimits: Effect.fn("ProviderRegistry.refreshUsageLimits")(() => Effect.void),
+    getProviderMaintenanceCapabilitiesForInstance: Effect.fn(
+      "ProviderRegistry.getProviderMaintenanceCapabilitiesForInstance",
+    )(() => Effect.die("ProviderRegistry.layerEmpty: maintenance capabilities unavailable")),
+    setProviderMaintenanceActionState: Effect.fn(
+      "ProviderRegistry.setProviderMaintenanceActionState",
+    )(() => Effect.succeed([])),
+    streamChanges: Stream.empty,
+    // SCIENT-FORK:START — Scient's registry members, empty like T3's.
+    refreshInstanceStrict: Effect.fn("ProviderRegistry.refreshInstanceStrict")(() =>
+      Effect.succeed([]),
+    ),
+    refreshInstanceAfterAccountChange: Effect.fn(
+      "ProviderRegistry.refreshInstanceAfterAccountChange",
+    )(() => Effect.succeed([])),
+    readFreshInstance: Effect.fn("ProviderRegistry.readFreshInstance")(() =>
+      Effect.die("ProviderRegistry.layerEmpty: no provider instances"),
+    ),
+    reloadInstance: Effect.fn("ProviderRegistry.reloadInstance")(() => Effect.succeed([])),
+    reloadInstanceStrict: Effect.fn("ProviderRegistry.reloadInstanceStrict")(() =>
+      Effect.succeed([]),
+    ),
+    getProviderConnectionActionsForInstance: Effect.fn(
+      "ProviderRegistry.getProviderConnectionActionsForInstance",
+    )(() => Effect.undefined),
+    getProviderManagedRuntimeActionsForInstance: Effect.fn(
+      "ProviderRegistry.getProviderManagedRuntimeActionsForInstance",
+    )(() => Effect.undefined),
+    getProviderSkillActionsForInstance: Effect.fn(
+      "ProviderRegistry.getProviderSkillActionsForInstance",
+    )(() => Effect.undefined),
+    getProviderPluginActionsForInstance: Effect.fn(
+      "ProviderRegistry.getProviderPluginActionsForInstance",
+    )(() => Effect.undefined),
+    getVoiceTranscriptCorrectionForInstance: Effect.fn(
+      "ProviderRegistry.getVoiceTranscriptCorrectionForInstance",
+    )(() => Effect.undefined),
+    recordProviderNativeInventory: Effect.fn("ProviderRegistry.recordProviderNativeInventory")(() =>
+      Effect.succeed([]),
+    ),
+    setProviderConnectionOperation: Effect.fn("ProviderRegistry.setProviderConnectionOperation")(
+      () => Effect.succeed([]),
+    ),
+    setProviderAuthenticationFailure: Effect.fn(
+      "ProviderRegistry.setProviderAuthenticationFailure",
+    )(() => Effect.succeed([])),
+    clearProviderAccountAuthenticationFailure: Effect.fn(
+      "ProviderRegistry.clearProviderAccountAuthenticationFailure",
+    )(() => Effect.succeed([])),
+    setProviderManagedRuntimeSummary: Effect.fn(
+      "ProviderRegistry.setProviderManagedRuntimeSummary",
+    )(() => Effect.succeed([])),
+    // SCIENT-FORK:END
   }),
 );

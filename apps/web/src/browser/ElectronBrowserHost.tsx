@@ -25,7 +25,8 @@ import { previewEnvironment } from "~/state/preview";
 import { readPreviewTunnelUrl } from "~/state/previewTunnel";
 import { useEnvironmentScope } from "~/state/session";
 
-import { readPreviewAnnotationTheme } from "./annotationTheme";
+import { onLocaleChange } from "gt-react";
+import { readAnnotationLabels, readPreviewAnnotationTheme } from "./annotationTheme";
 import { useBrowserDefaults } from "./browserDefaults";
 import { useBrowserPointerStore } from "./browserPointerStore";
 import { HostedBrowserWebview } from "./HostedBrowserWebview";
@@ -73,8 +74,10 @@ function hostedBrowserSessions(
 
 function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
   let lastSerializedTheme = "";
+  let labels: Record<string, string> = {};
+  let revision = 0;
   const syncTheme = () => {
-    const theme = readPreviewAnnotationTheme();
+    const theme = { ...readPreviewAnnotationTheme(), labels };
     const serializedTheme = JSON.stringify(theme);
     if (serializedTheme === lastSerializedTheme) return;
     lastSerializedTheme = serializedTheme;
@@ -82,12 +85,24 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
       lastSerializedTheme = "";
     });
   };
+  const syncLabels = () => {
+    const current = ++revision;
+    void readAnnotationLabels()
+      .then((next) => {
+        if (revision !== current) return;
+        labels = next;
+        syncTheme();
+      })
+      .catch(() => undefined);
+  };
+  const unsubscribe = onLocaleChange(syncLabels);
+  syncLabels();
   // App services start before the first paint, when the theme styles may not be applied yet.
   const frameId = window.requestAnimationFrame(syncTheme);
   const observer = new MutationObserver(syncTheme);
   observer.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["class", "style"],
+    attributeFilter: ["class", "style", "dir"],
   });
   const headObserver = new MutationObserver(syncTheme);
   headObserver.observe(document.head, {
@@ -96,6 +111,8 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
     characterData: true,
   });
   return () => {
+    revision++;
+    unsubscribe();
     window.cancelAnimationFrame(frameId);
     observer.disconnect();
     headObserver.disconnect();

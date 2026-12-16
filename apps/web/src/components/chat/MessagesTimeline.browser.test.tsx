@@ -17,6 +17,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   type OrchestrationV2Subagent,
+  DEFAULT_CLIENT_SETTINGS,
 } from "@t3tools/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
 import {
@@ -27,6 +28,7 @@ import {
   type ComponentProps,
   type ReactElement,
 } from "react";
+import { createPortal } from "react-dom";
 import * as DateTime from "effect/DateTime";
 import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
@@ -38,6 +40,9 @@ import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { observeResize } from "~/lib/observeResize";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { TimelineMinimap } from "./TimelineMinimap";
+import { OwnerWindowContext } from "../../lib/ownerWindow";
+import { PortalContainerContext } from "../ui/portal-container";
 import { useTimelineFollow } from "./useTimelineFollow";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { makeStreamingTimelineFixture } from "../../test-fixtures";
@@ -50,6 +55,7 @@ import { thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import { wordsHast } from "~/markdown/wordsHast";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
+import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
@@ -272,6 +278,11 @@ async function click(element: HTMLElement) {
   await act(async () => element.click());
 }
 
+function openThreadsAtLastUserMessage(): Disposable {
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, openThreadsAtLastUserMessage: true });
+  return { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
+}
+
 function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: string }> } = {}) {
   environmentQuery.error = "Pull request not found";
   environmentQuery.data = { tasks: scheduledTasks };
@@ -355,6 +366,8 @@ describe("MessagesTimeline work rows", () => {
       }),
       message("Still working.", { role: "assistant", runId }, "last"),
     ];
+    const initialInset = 500;
+    const shrunkInset = 275;
     const timeline = (inset: number) => (
       <div style={{ height: 748, width: 900, display: "flex", flexDirection: "column" }}>
         <MessagesTimeline
@@ -367,7 +380,7 @@ describe("MessagesTimeline work rows", () => {
         />
       </div>
     );
-    await using screen = await render(timeline(500));
+    await using screen = await render(timeline(initialInset));
     const viewport = props.listRef.current!.getScrollableNode()!;
     const distance = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
     await vi.waitFor(() => {
@@ -376,14 +389,18 @@ describe("MessagesTimeline work rows", () => {
       expect(distance()).toBeLessThanOrEqual(1);
     });
     const shortfalls: number[] = [];
-    // The initial pin's scroll event can still be queued; it may dispatch after the rerender
-    // grows the content but before Legend's ResizeObserver pins the end, so skip it.
+    // SCIENT-FORK:START — Scient never pins the end with the list, so no pin can trail the revealed
+    // reply: the browser's clamp when the shrinking inset shortens the content is the only scroll
+    // here, and the end it lands on must hold while the reply grows above. Skip only the initial
+    // pin's queued scroll event; skipping the clamp too would leave nothing to check.
     const settledScrollTop = viewport.scrollTop;
     viewport.addEventListener("scroll", () => {
-      if (viewport.scrollTop !== settledScrollTop) shortfalls.push(distance());
+      const top = viewport.scrollTop;
+      if (top !== settledScrollTop) shortfalls.push(distance());
     });
+    // SCIENT-FORK:END
 
-    await screen.rerender(timeline(275));
+    await screen.rerender(timeline(shrunkInset));
     await vi.waitFor(() => {
       expect(viewport.textContent).toContain("Previous result.");
       expect(shortfalls.length).toBeGreaterThan(0);
@@ -1258,6 +1275,34 @@ describe("MessagesTimeline messages", () => {
     expect(shownSamples).toBeGreaterThan(0);
     expect(shownAwayFromEnd).toEqual([]);
     // SCIENT-FORK:END
+  });
+
+  it("opens at the last user message and lets go of the end when the reply overflows", async () => {
+    using _settings = openThreadsAtLastUserMessage();
+    const props = baseProps();
+    const onIsAtEndChange = vi.fn();
+    await using screen = await renderElement(
+      <MessagesTimeline
+        {...props}
+        onIsAtEndChange={onIsAtEndChange}
+        timelineEntries={[
+          message("Earlier question.", {}, "question-0"),
+          message("Earlier answer.\n\n".repeat(40), { role: "assistant" }, "answer-0"),
+          message("Latest question.", {}, "question-1"),
+          message("Latest answer.\n\n".repeat(80), { role: "assistant" }, "answer-1"),
+        ]}
+      />,
+    );
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() => {
+      const question = page.getByText("Latest question.").element();
+      const offset = question.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+      expect(offset).toBeGreaterThanOrEqual(0);
+      expect(offset).toBeLessThan(80);
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeGreaterThan(1);
+      expect(onIsAtEndChange).toHaveBeenLastCalledWith(false);
+    });
+    expect(screen.text()).toContain("Latest answer.");
   });
 
   it("renders unsafe user HTML as inert source text", async () => {
@@ -2202,7 +2247,7 @@ describe("MessagesTimeline thread find", () => {
       />,
     );
     const buttons = await vi.waitFor(() => {
-      const controls = screen.buttons("Load skipped turns");
+      const controls = screen.buttons("Load skipped items");
       expect(controls).toHaveLength(2);
       return controls;
     });
@@ -2881,5 +2926,87 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
     const row = screen.container.querySelector('[data-work-entry-id="cmd-trailing-running"]');
     expect(row).not.toBeNull();
     expect(row?.textContent).toContain("git status");
+  });
+});
+
+it("restores timeline minimap interactivity after mouse release in a thread pop-out", async () => {
+  const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
+  if (popoutWindow === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+  const items = Array.from({ length: 4 }, (_, index) => ({
+    id: `turn-${index}`,
+    rowIndex: index,
+    userText: `Prompt ${index + 1}`,
+    assistantText: `Reply ${index + 1}`,
+  }));
+  await using _screen = await render(
+    createPortal(
+      <OwnerWindowContext value={popoutWindow}>
+        <PortalContainerContext value={popoutWindow.document.body}>
+          <div style={{ position: "relative", height: "240px", width: "200px" }}>
+            <TimelineMinimap
+              ref={createRef()}
+              gutter={46}
+              items={items}
+              stripMap={new Map()}
+              onWheel={vi.fn()}
+              onSelect={vi.fn()}
+            />
+          </div>
+        </PortalContainerContext>
+      </OwnerWindowContext>,
+      popoutWindow.document.body,
+    ),
+    // Renders the minimap alone without routes.
+    { router: false },
+  );
+
+  const rail = popoutWindow.document.querySelector<HTMLDivElement>(
+    '[data-testid="timeline-minimap"] > div > div',
+  );
+  if (rail === null) throw new Error("expected pop-out minimap rail");
+  const next = rail.querySelector('button[aria-label="Next turn"]')?.parentElement;
+  const PopoutMouseEvent = (popoutWindow as typeof window).MouseEvent;
+
+  await vi.waitFor(() => {
+    expect(rail.className).toContain("pointer-events-auto");
+    expect(next?.className).toContain("pointer-events-auto");
+  });
+
+  // Dragging across the minimap enters pass-through; releasing in the pop-out restores interactivity.
+  await act(async () => {
+    rail.dispatchEvent(new PopoutMouseEvent("mousemove", { bubbles: true, buttons: 1 }));
+  });
+  await vi.waitFor(() => {
+    expect(rail.className).toContain("pointer-events-none");
+  });
+
+  await act(async () => {
+    popoutWindow.dispatchEvent(new PopoutMouseEvent("mouseup", { bubbles: true, buttons: 0 }));
+  });
+  await vi.waitFor(() => {
+    expect(rail.className).toContain("pointer-events-auto");
+    expect(next?.className).toContain("pointer-events-auto");
+  });
+
+  // Pressing on the strip and releasing in the pop-out clears the pressed guard for later drags.
+  await act(async () => {
+    rail.dispatchEvent(new PopoutMouseEvent("mousedown", { bubbles: true, buttons: 1 }));
+  });
+  await act(async () => {
+    popoutWindow.dispatchEvent(new PopoutMouseEvent("mousemove", { bubbles: true, buttons: 0 }));
+  });
+  await act(async () => {
+    rail.dispatchEvent(new PopoutMouseEvent("mousemove", { bubbles: true, buttons: 1 }));
+  });
+  await vi.waitFor(() => {
+    expect(rail.className).toContain("pointer-events-none");
+  });
+
+  await act(async () => {
+    popoutWindow.dispatchEvent(new PopoutMouseEvent("mouseup", { bubbles: true, buttons: 0 }));
+  });
+  await vi.waitFor(() => {
+    expect(rail.className).toContain("pointer-events-auto");
   });
 });

@@ -7,8 +7,6 @@ import {
   MANAGED_RUNTIME_POLICY,
   DROID_LATEST_VERSION_URL,
   parseDroidReleaseVersion,
-  antigravityAcpExecutableNames,
-  isAntigravityAcpNativeVersion,
   resolveAntigravityAcpCatalogAsset,
   fitsManagedRuntimeDownloadLimit,
   hydrateManagedRuntimeArtifact,
@@ -17,7 +15,7 @@ import {
   isValidManagedRuntimeSupersedes,
   MAX_CURSOR_SUPERSEDES,
   managedRuntimeTargetKey,
-  resolveReviewedAntigravityArtifact,
+  resolveAntigravityCliPolicy,
   resolveReviewedClaudeArtifact,
   resolveReviewedCodexArtifact,
   resolveReviewedCursorArtifact,
@@ -41,11 +39,6 @@ import {
   type ManagedRuntimeTarget,
 } from "@scientfactory/provider-runtime";
 import bundledCatalogJson from "../../apps/server/src/scient/providerLifecycle/bundled-managed-runtime-catalog.json" with { type: "json" };
-import { inspectAntigravityAcpArtifact } from "./antigravity-acp-artifact.ts";
-
-export const ANTIGRAVITY_ACP_REGISTRY_URL =
-  "https://raw.githubusercontent.com/agentclientprotocol/registry/main/antigravity-acp/agent.json";
-
 const MAX_METADATA_BYTES = 2 * 1_024 * 1_024;
 const MAX_ARTIFACT_BYTES = 4 * 1_024 * 1_024 * 1_024;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -119,7 +112,7 @@ const targets: ReadonlyArray<ManagedRuntimeTarget> = [
 const policyResolvers: Readonly<Record<ManagedRuntimeProvider, PolicyResolver>> = {
   codex: resolveReviewedCodexArtifact,
   claudeAgent: resolveReviewedClaudeArtifact,
-  antigravity: resolveReviewedAntigravityArtifact,
+  antigravity: resolveAntigravityCliPolicy,
   cursor: resolveReviewedCursorArtifact,
   droid: resolveReviewedDroidArtifact,
   grok: resolveReviewedGrokArtifact,
@@ -655,7 +648,7 @@ export function validateManagedRuntimeCatalog(input: unknown): ManagedRuntimeCat
 }
 
 function releaseChanged(
-  provider: ManagedRuntimeCatalogProvider,
+  provider: ManagedRuntimeProvider,
   current: ManagedRuntimeCatalogProviderData | undefined,
   version: string,
 ): boolean {
@@ -665,12 +658,11 @@ function releaseChanged(
       current.contractRevision !== MANAGED_RUNTIME_POLICY[provider].revision ||
       approvedTargetKeys(provider).some((key) => current.artifacts[key] === undefined) ||
       // Copies published after the release are looked for again; finding none changes nothing.
-      (provider !== "antigravityAcp" &&
-        policyEntries(provider).some(
-          ({ key, policy }) =>
-            policy.compressedArtifactName !== undefined &&
-            current.artifacts[key]?.compressed === undefined,
-        ))
+      policyEntries(provider).some(
+        ({ key, policy }) =>
+          policy.compressedArtifactName !== undefined &&
+          current.artifacts[key]?.compressed === undefined,
+      )
     );
   }
   const comparison = compareManagedRuntimeReleases({ provider, current, candidate: { version } });
@@ -849,6 +841,8 @@ const antigravityPlatforms: Readonly<Record<string, string>> = {
   "darwin-arm64": "darwin_arm64",
   "darwin-x64": "darwin_amd64",
   "linux-arm64-glibc": "linux_arm64",
+  "linux-arm64-musl": "linux_arm64_musl",
+  "linux-x64-musl": "linux_amd64_musl",
   "linux-x64-glibc": "linux_amd64",
   "win32-arm64": "windows_arm64",
   "win32-x64": "windows_amd64",
@@ -972,62 +966,6 @@ async function discoverGrok(fetch_: Fetch): Promise<ManagedRuntimeCatalogProvide
     ] as const;
   });
   return candidateProvider({ provider: "grok", version, artifacts: Object.fromEntries(entries) });
-}
-
-async function discoverAntigravityAcp(fetch_: Fetch): Promise<ManagedRuntimeCatalogProviderData> {
-  const registry = record(
-    await metadataJson(fetch_, ANTIGRAVITY_ACP_REGISTRY_URL),
-    "Antigravity ACP registry",
-  );
-  if (registry.id !== "antigravity-acp")
-    throw new Error("The ACP registry entry changed identity.");
-  const version = strictVersion(
-    stringField(registry, "version", "Antigravity ACP registry"),
-    "Antigravity ACP registry",
-  );
-  const distribution = record(
-    record(registry.distribution, "Antigravity ACP distribution").binary,
-    "Antigravity ACP binaries",
-  );
-  const entries = await mapConcurrent(ANTIGRAVITY_ACP_TARGETS, 2, async (target) => {
-    const names = antigravityAcpExecutableNames(target.platform);
-    const entry = record(distribution[target.registryKey], `Antigravity ACP ${target.registryKey}`);
-    const url = stringField(entry, "archive", "Antigravity ACP archive");
-    const prefix = `https://dl.google.com/agy-extensions/releases/${target.directory}/agy-acp-server-`;
-    const suffix = `-${target.archiveSuffix}.zip`;
-    if (!url.startsWith(prefix) || !url.endsWith(suffix) || entry.cmd !== `./${names.executable}`) {
-      throw new Error(`Antigravity ACP ${target.registryKey} changed its approved packaging.`);
-    }
-    const nativeVersion = url.slice(prefix.length, -suffix.length);
-    if (!isAntigravityAcpNativeVersion(nativeVersion))
-      throw new Error("Antigravity ACP returned an invalid native release identity.");
-    const inspected = await inspectAntigravityAcpArtifact(
-      await request({ fetch: fetch_, url, timeoutMs: ARTIFACT_TIMEOUT_MS }),
-      names.executable,
-      names.harness,
-    );
-    return [
-      `${target.platform}-${target.arch}`,
-      {
-        artifactName: url.slice(url.lastIndexOf("/") + 1),
-        url,
-        checksum: { algorithm: "sha256" as const, digest: inspected.digest },
-        size: inspected.size,
-        antigravityAcp: {
-          version: nativeVersion,
-          executableBytes: inspected.executableBytes,
-          harnessBytes: inspected.harnessBytes,
-        },
-      },
-    ] as const;
-  });
-  if (new Set(entries.map(([, artifact]) => artifact.antigravityAcp.version)).size !== 1)
-    throw new Error("Antigravity ACP targets disagree on their native release.");
-  return candidateProvider({
-    provider: "antigravityAcp",
-    version,
-    artifacts: Object.fromEntries(entries),
-  });
 }
 
 async function discoverPi(fetch_: Fetch): Promise<ManagedRuntimeCatalogProviderData> {
@@ -1318,15 +1256,11 @@ async function discoverMuse(fetch_: Fetch): Promise<ManagedRuntimeCatalogProvide
 }
 
 const discoverers: Readonly<
-  Record<
-    ManagedRuntimeCatalogProvider,
-    (fetch_: Fetch) => Promise<ManagedRuntimeCatalogProviderData>
-  >
+  Record<ManagedRuntimeProvider, (fetch_: Fetch) => Promise<ManagedRuntimeCatalogProviderData>>
 > = {
   codex: discoverCodex,
   claudeAgent: discoverClaude,
   antigravity: discoverAntigravity,
-  antigravityAcp: discoverAntigravityAcp,
   cursor: discoverCursor,
   droid: discoverDroid,
   grok: discoverGrok,
@@ -1347,6 +1281,7 @@ export async function refreshManagedRuntimeCatalog(
   const changedProviders: ManagedRuntimeCatalogProvider[] = [];
   const failedProviders: ManagedRuntimeCatalogProvider[] = [];
   for (const provider of managedRuntimeProviders) {
+    if (provider === "antigravityAcp") continue;
     try {
       const result = await refreshManagedRuntimeProvider(catalog, provider, fetch_, report);
       catalog = result.catalog;
@@ -1385,6 +1320,10 @@ export async function refreshManagedRuntimeProvider(
   if (current.schemaVersion !== 1) {
     throw new Error("Managed runtime catalog schema is unsupported.");
   }
+  // Preserve the last paired release for older clients without querying a registry
+  // that now serves the same CLI as the antigravity channel.
+  if (provider === "antigravityAcp")
+    throw new Error("The paired Antigravity channel is read-only.");
   const existing = existingOrBundledRelease(current, provider);
   report(`Checking ${provider} stable channel.`);
   const latestVersion = await discoverLatestVersion(provider, fetch_, report);
@@ -1454,6 +1393,8 @@ export function mergeQualifiedManagedRuntimeProvider(input: {
   readonly candidate: ManagedRuntimeCatalogData;
   readonly provider: ManagedRuntimeCatalogProvider;
 }): ManagedRuntimeCatalogData {
+  if (input.provider === "antigravityAcp")
+    throw new Error("The paired Antigravity channel is read-only.");
   const currentRelease = existingOrBundledRelease(input.current, input.provider);
   const candidateRelease = validateManagedRuntimeCandidate(input.candidate, input.provider);
   const policyContract = MANAGED_RUNTIME_POLICY[input.provider];
@@ -1541,25 +1482,13 @@ export function mergeQualifiedManagedRuntimeProvider(input: {
 }
 
 async function discoverLatestVersion(
-  provider: ManagedRuntimeCatalogProvider,
+  provider: ManagedRuntimeProvider,
   fetch_: Fetch,
   report: (message: string) => void = () => undefined,
 ): Promise<string | undefined> {
   switch (provider) {
     case "muse":
       return museStableVersion(fetch_);
-    case "antigravityAcp":
-      return strictVersion(
-        stringField(
-          record(
-            await metadataJson(fetch_, ANTIGRAVITY_ACP_REGISTRY_URL),
-            "Antigravity ACP registry",
-          ),
-          "version",
-          "Antigravity ACP registry",
-        ),
-        "Antigravity ACP registry",
-      );
     case "codex": {
       const channel = record(
         await metadataJson(fetch_, "https://releases.openai.com/codex/channels/latest"),

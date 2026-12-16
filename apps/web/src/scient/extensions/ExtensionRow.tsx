@@ -327,6 +327,7 @@ function RowName({
 export function ExtensionRow({
   target,
   name,
+  iconName = name,
   iconUrl,
   glyph,
   tagline,
@@ -346,6 +347,7 @@ export function ExtensionRow({
   /** Null when it has no page of its own. */
   readonly target: ExtensionTarget | null;
   readonly name: string;
+  readonly iconName?: string;
   readonly iconUrl?: string | undefined;
   readonly glyph?: ExtensionGlyph | undefined;
   readonly tagline?: string | undefined;
@@ -368,7 +370,7 @@ export function ExtensionRow({
         <div className="relative grid min-h-14 grid-cols-[minmax(0,1fr)_2.5rem] items-center gap-x-4 rounded-xl px-2 py-2 transition-colors group-hover/row:bg-foreground/[0.045] has-[a:focus-visible]:outline has-[a:focus-visible]:outline-ring @min-[720px]/extensions:grid-cols-[minmax(0,1fr)_8rem_7rem_2.5rem]">
           <div className="flex min-w-0 items-center gap-3">
             <ExtensionIcon
-              name={name}
+              name={iconName}
               iconUrl={iconUrl}
               glyph={glyph}
               size="small"
@@ -408,7 +410,7 @@ export function ExtensionRow({
     <li className="flex min-w-0 flex-col" data-extension-row={name}>
       <div className="relative flex items-center gap-3 rounded-xl p-2 transition-colors has-[a:hover]:bg-foreground/[0.035] has-[a:focus-visible]:outline has-[a:focus-visible]:outline-ring">
         <ExtensionIcon
-          name={name}
+          name={iconName}
           iconUrl={iconUrl}
           glyph={glyph}
           providerPlugin={target?.kind === "provider-plugin" ? target : undefined}

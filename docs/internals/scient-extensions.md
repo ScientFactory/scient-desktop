@@ -280,7 +280,7 @@ vendor MCP endpoint (https)
 
 ### Persistent state
 
-`<stateDir>/scient-extensions.json` (versioned schema, currently format 2;
+`<stateDir>/scient-extensions.json` (versioned schema, formats 2–4,
 atomic write; unreadable entries preserved and written back; a failed load
 never overwrites the file). The reader refuses a file over 4 MiB, so every
 write is checked first: a change whose complete encoded file (preserved
@@ -293,6 +293,7 @@ descriptions 1000, URLs 2048.
 ConnectorRecord {
   connectorId: string;            // stable random id
   serverName: string;             // unique MCP server name delivered to agents
+  accountLabel?: string;          // label for a distinct hosted account
   displayName: string;
   url: string;                    // canonical https endpoint (RFC 8707 resource)
   source: { type: "registry"; name: string; version: string } | { type: "url" } | { type: "plugin"; pluginId: string }
@@ -334,8 +335,11 @@ every successful sign-in (even to the same issuer, scopes and client, since it
 may be another account), a sign-in probe that finds the server no longer needs
 auth, and a loss of the grant (a move out of `connected` into needs-auth or
 needs-credential, for example a refresh failure, revocation or an unusable
-stored credential). Token refresh of the same grant, enable/disable, renames,
-availability changes and Test leave it unchanged. Clients key anything derived
+stored credential). If OAuth storage was unavailable during agent discovery,
+the next eligible delivery that can read it advances the revision once so the
+agent discards its empty tool list. Recovery from a false missing-sign-in
+report also advances the revision. Otherwise token refresh of the same grant,
+enable/disable, renames, availability changes and Test leave it unchanged. Clients key anything derived
 from the credential, such as a Test tool list, on `connectorId + authRevision`
 and drop results captured under an older revision. Adding the field did not
 change the file format: a record without it decodes as 0.
@@ -365,7 +369,13 @@ backed by the credential port, following MCP authorization 2025-11-25:
 6. Refresh: single-flight per connector, 60 s leeway, one forced refresh after an
    upstream 401, `invalid_grant`/`invalid_client`/`unauthorized_client` mark
    `needs-auth`; transient failures keep the connection. Rotated refresh tokens
-   are kept in memory if persisting fails.
+   are kept in memory if persisting fails. A failed read of the saved sign-in
+   because storage is unavailable leaves the connection intact, including
+   during Undo. Once the vault opens, a record that fails decryption or
+   decoding requires a new sign-in. Older versions
+   could mark an unreadable sign-in as missing. Only that specific error can
+   clear after a successful scheduled renewal for the same grant or a
+   successful Test. Other sign-in requests still require the person.
 7. Disconnect commits removal first. The person's or an agent's removal keeps the grant for
    Undo (see Removed connectors); plugin uninstall and a failed authoring rollback revoke at once,
    best-effort under RFC 7009.
@@ -546,6 +556,8 @@ computes the **delivered connector set** for the session:
 ```
 connected ∧ enabled
 ∧ (availability.type = all-projects ∨ projectId ∈ availability.projectIds)
+∧ project has not chosen another account of the service
+∧ agent is allowed to use this connector
 ∧ adapter supports remote HTTP MCP for this session
 ```
 
@@ -621,7 +633,7 @@ running without bash exposes the enabled tools directly.
 Claude and Codex format connectors with T3's formatter for settings servers
 (`connectorMcpServers`). Installed also lists the environment's
 `settings.mcpServers`, which `takesSettingsServers` shows only for the agents
-that receive them. The top-bar Add makes a connector; Yours' Add server opens
+that receive them. The Add menu also offers Configure MCP server, which opens
 T3's `McpServerDialog`, the Settings → Tools form, and saves a settings server.
 Settings servers have no Scient egress rules: they reach whatever address or
 command the user typed, as in T3. Each change there sends the entry the client
@@ -629,9 +641,9 @@ saw (`mcpServersExpected`; an add sends none for its name), and the server
 refuses it inside the settings write lock (`mcp-server-changed`) when that entry
 has changed. Otherwise an old copy could pair a new key with an old address. A
 server whose config lacks `mcpServersExpected` ignores the check, so its rows
-are read-only and Add server is hidden, as is a row whose server a managed
-policy locks in whole or in part (a lock on all of `mcpServers` also hides Add
-server). Edit opens the one-line form when only the address or command can
+are read-only and Configure MCP server is hidden, as is a row whose server a managed
+policy locks in whole or in part (a lock on all of `mcpServers` also hides this
+action). Edit opens the one-line form when only the address or command can
 change; a server with headers, sign-in settings or environment values opens the
 full form, which keeps saved secrets unless retyped. Moving an HTTP server signs
 T3's gateway grant out first, as on Settings → Tools; sign-out works with the
@@ -1624,6 +1636,41 @@ recordUse({ scope, target: "<connector>/<tool>", decision, outcome?, correlation
   and deployed as described in [product analytics](./scient-product-analytics.md);
   otherwise batches that mention the section are rejected.
 
+## Hosted accounts and project access
+
+An explicit `accountLabel` creates a separate hosted connection at the same
+canonical address. It has its own server name, credentials and proxy route.
+A plain duplicate add is rejected. An existing GitHub connection can still be
+reconnected from Source Control. A project-only add cannot repoint it.
+
+`projectId` limits a new connection from its first write. With a label it also
+chooses the new account for that project. A separate `projectChoice` update
+sets or clears that choice. Other connections to the same address are excluded
+even while the chosen account is disabled, signed out or removed. Saving a move
+retains both paths in the choice. A failed project lookup skips connector
+delivery. A projectless chat can still use all-project connections.
+
+State with labels or choices uses format 4. Older builds refuse to load it.
+Agents see the exact connector name, account label and project access in
+`scient_connector_list`. The add tool takes the project from the calling chat.
+When two accounts match a display name, the agent must use an exact name.
+
+### Antigravity imports
+
+Personal skill discovery checks both CLI skill folders. The skill card opens
+the usual inspection step for an installed skill with a known path. Settings
+also reads the CLI’s `~/.gemini/config/mcp_config.json`. Explicit folder import
+accepts local commands in `mcp_config.json`, with `.mcp.json` taking precedence.
+No Antigravity OAuth session or plugin hooks are imported.
+
+### Connector skills experiment
+
+From `apps/server`, run `node scripts/connector-skills-pilot.ts --url <public-mcp-url>`
+to inspect a public listing, or use `--fixture-dir <folder>` for local fixtures.
+The developer command sends no credentials. It checks listed files against
+their manifests and never runs the skill. It is separate from app startup and
+agent skill discovery.
+
 ## Open decisions
 
 - **Scient bundles carrying code** remain outside the shared native plugin path,
@@ -1635,9 +1682,6 @@ recordUse({ scope, target: "<connector>/<tool>", decision, outcome?, correlation
   `~/.codex/config.toml` for use outside Scient): not built; the proxy covers
   every in-Scient session. Revisit only for standalone CLI use.
 - **CIMD**: requires deploying the client metadata document on `scientfactory.com`.
-- **Multiple accounts per service**: one connector per canonical URL today;
-  separate work and personal accounts would need distinct server names and an
-  account label.
 - **Other agents**: inventory still depends on each provider exposing a verified
   owner interface. Codex, Claude, and Scient Agent have the paths above.
 

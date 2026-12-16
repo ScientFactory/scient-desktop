@@ -154,8 +154,9 @@ state. Clearing a migrated token does not leave an adopted legacy copy behind.
 - Show a file tree next to a review's **Code** tab, or a thread's **Diff** panel, to browse the
   changed files as folders and jump straight to any of them. The toolbar toggle remembers your
   choice.
-- Enable **Settings → Diffs & pull requests → Proactive panels** to open a newly linked review automatically and
-  switch to the completed turn's diff when agent work finishes
+- In **Settings → Diffs & pull requests**, turn on **Open subagents, pull requests, and changes panels proactively**.
+  Active subagents and linked pull requests take priority. Otherwise, Scient opens
+  Changes for edits to at least three files or 50 lines.
 - Open the review directly in your browser with one click
 - If Scient cannot load a GitHub pull request, including when GitHub rate-limits requests, use
   **Open on GitHub** in the error view
@@ -243,11 +244,19 @@ break existing configurations and requires a separate migration.
 
 Open **Settings → Source Control & Issues**, expand **Bitbucket**, and enter one of:
 
-- **Access token**: a token created for one repository, project, or workspace. It can only reach
-  what it was created for.
+- **Access token**: a token created in the settings of one repository, project, or workspace. It
+  can only reach what it was created for. Give it read and write access to repositories and pull
+  requests. A read-only token can show pull requests but cannot open, comment on, or merge them.
+  To publish new repositories, use a workspace access token and also give it the
+  `repository:admin` scope. A repository or project access token cannot publish.
 - **Atlassian account email** and **API token**: an Atlassian API token for your account. It can
-  reach every repository you can. Give it read/write access to repositories and pull requests, plus
-  user read access (`read:user:bitbucket`) and workspace read access (`read:workspace:bitbucket`).
+  reach every repository you can. Select **Create an API token** under the API token field to open
+  Atlassian's token page with the Bitbucket app, every scope Scient uses, and a 30-day expiry
+  already selected. You can change the expiry before you create the token. The scopes are
+  `read:user`, `read:workspace`, `read:repository`, `write:repository`, `admin:repository`,
+  `read:pullrequest`, and `write:pullrequest`, each ending in `:bitbucket`. `admin:repository` is
+  only needed to publish new repositories. Use the same scopes for a token you set in an
+  environment variable.
 
 A field saves when you leave it, and applies right away. The access token wins when both are saved.
 Credentials are saved on the environment's server, so select a remote environment to configure
@@ -302,10 +311,7 @@ Merging a stack lands it through GitCafe, and updating a branch restacks the lay
 
 ### TanStack Source
 
-TanStack Source is in private beta, so the server shows it only when its environment turns the flag
-on: `export T3CODE_FEATURE_FLAGS=tanstack_source` in your shell profile, then restart Scient. Separate
-several flags with commas. A value already set in the server's own environment, such as a service
-definition, is used instead of the profile. Install its CLI and sign in:
+Install the TanStack Source CLI and sign in:
 
 ```sh
 curl -fsSL https://source.tanstack.com/install | sh

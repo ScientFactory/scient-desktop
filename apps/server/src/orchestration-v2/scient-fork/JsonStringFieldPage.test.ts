@@ -85,3 +85,21 @@ it.effect("fails closed for a missing, non-string or incomplete source field", (
     }
   }),
 );
+
+it.effect("reports an incomplete short frame without requesting an unaligned offset", () =>
+  Effect.gen(function* () {
+    const result = yield* Effect.flip(
+      readJsonStringFieldPage({
+        field: "text",
+        alignedFrames: true,
+        offset: 0,
+        maxChars: 16,
+        read: (offset) => {
+          assert.equal(offset, 0);
+          return Effect.succeed(new TextEncoder().encode('{"text":"open'));
+        },
+      }),
+    );
+    assert.equal(result._tag, "JsonStringFieldReadError");
+  }),
+);

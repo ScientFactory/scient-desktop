@@ -1,13 +1,18 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "../env";
-import { NoProjectsHero } from "../components/NoProjectsHero";
+// SCIENT-FORK:START — wait for project discovery before preparing a projectless draft.
+import { useAtomValue } from "@effect/atom-react";
+import { draftEnvironmentsSettledAtom } from "~/scient/drafts/draftEnvironmentsSettled";
+import { EmptyWorkspaceStart } from "~/scient/onboarding/EmptyWorkspaceStart";
+// SCIENT-FORK:END
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
 import { HostedEmptyState } from "../components/HostedEmptyState";
@@ -93,12 +98,31 @@ function IndexDraftLanding() {
   );
   const mostRecentProject =
     waitingForPrimary && !timedOut ? null : (availableProject ?? recentProjects[0] ?? null);
+  // SCIENT-FORK:START — the internal Scratch project alone is still an empty workspace.
+  const projectsSettled = useAtomValue(draftEnvironmentsSettledAtom);
+  const emptyStart =
+    threads.length === 0 &&
+    recentProjects.length === 1 &&
+    mostRecentProject !== null &&
+    isScratchProject(
+      mostRecentProject,
+      mostRecentProject.environmentId === primary?.environmentId
+        ? primary.serverConfig?.scratchWorkspaceRoot
+        : null,
+    );
+  // SCIENT-FORK:END
+  const waitingForProjects = (mostRecentProject === null || emptyStart) && !projectsSettled;
   const attempt = startState.retryRequest;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
   useEffect(() => {
     // Starting a draft after the user has left would replace the page they picked.
-    if (mostRecentProject === null || startedAttemptRef.current === attempt || !isStillOnIndex()) {
+    if (
+      waitingForProjects ||
+      mostRecentProject === null ||
+      startedAttemptRef.current === attempt ||
+      !isStillOnIndex()
+    ) {
       return;
     }
     const projectRef = scopeProjectRef(mostRecentProject.environmentId, mostRecentProject.id);
@@ -107,7 +131,11 @@ function IndexDraftLanding() {
     }
     startedAttemptRef.current = attempt;
     // SCIENT-FORK:START — an automatic claim yields to any explicit navigation.
-    void handleNewThread(projectRef, { replace: true, navigationKind: "automatic" })
+    void handleNewThread(projectRef, {
+      replace: true,
+      navigationKind: "automatic",
+      ...(emptyStart ? { showStartCards: true } : {}),
+    })
       // SCIENT-FORK:END
       .then((opened) => {
         // SCIENT-FORK:START — a superseded automatic claim also resolves null; retrying it
@@ -121,7 +149,9 @@ function IndexDraftLanding() {
       .catch(() => {
         setStartState((state) => ({ ...state, failed: true }));
       });
-  }, [attempt, handleNewThread, mostRecentProject]);
+  }, [attempt, emptyStart, handleNewThread, mostRecentProject, waitingForProjects]);
+
+  if (waitingForProjects) return <ChatLoadingState />;
 
   if (mostRecentProject !== null) {
     return startState.failed ? (
@@ -141,7 +171,7 @@ function IndexDraftLanding() {
     return <ChatLoadingState />;
   }
   // ScientGettingStartedGate owns the optional local setup before this fallback.
-  return <NoProjectsHero />;
+  return <EmptyWorkspaceStart />;
 }
 
 function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {

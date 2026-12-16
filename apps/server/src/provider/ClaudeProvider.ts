@@ -61,7 +61,7 @@ import {
 // SCIENT-FORK:START — where a custom Claude endpoint was set.
 import { resolveClaudeApiEndpoint } from "../scient/providerLifecycle/ClaudeApiEndpoint.ts";
 // SCIENT-FORK:END
-import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import type { ProviderWorkspaceSnapshot } from "@t3tools/provider-core/server/driver";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import {

@@ -1,6 +1,5 @@
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 
-import { m } from "~/i18n/messages";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { BookOpen } from "lucide-react";
 import { useState } from "react";
@@ -9,6 +8,7 @@ import { resolveThreadWorkspaceRoot } from "~/components/ChatView.logic";
 import { previewBridge } from "~/components/preview/previewBridge";
 import { MenuItem } from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
+import type { MessageResolver } from "~/i18n/messages";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useProject, useQuietThreadShell } from "~/state/entities";
 
@@ -18,7 +18,7 @@ import { useCanChangeLibrary } from "./sourcesCommands";
 import { requestLibraryFileImport } from "./libraryFileHandoff";
 import { settleAfter } from "./settleAfter";
 
-function savedDescription(passageSaved: boolean): string | undefined {
+function savedDescription(passageSaved: boolean, m: MessageResolver): string | undefined {
   return passageSaved ? m(msg("The selected passage is in its note.")) : undefined;
 }
 
@@ -33,6 +33,7 @@ export function SaveToLibraryMenuItem(props: {
   readonly disabled: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const shell = useQuietThreadShell(props.threadRef);
   const project = useProject(
     shell ? { environmentId: props.threadRef.environmentId, projectId: shell.projectId } : null,
@@ -84,7 +85,7 @@ export function SaveToLibraryMenuItem(props: {
             });
             return;
           }
-          const description = savedDescription(result.passageSaved);
+          const description = savedDescription(result.passageSaved, m);
           toastManager.add({
             type: "success",
             title: result.outcome === "added" ? gt`Saved to Library` : gt`Already in Library`,

@@ -1,380 +1,354 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import * as PubSub from "effect/PubSub";
-import * as Result from "effect/Result";
-import * as Stream from "effect/Stream";
-import { describe, expect } from "vite-plus/test";
 import {
+  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  TextGenerationError,
   type ModelSelection,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { createModelSelection } from "@t3tools/shared/model";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
+import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import * as Quiescence from "@t3tools/shared/Quiescence";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as HttpClient from "effect/http/HttpClient";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import { expect } from "vite-plus/test";
+
+import * as Calls from "../../testkit/story/Calls.ts";
+import * as StubAdapter from "../../testkit/story/StubAdapter.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import * as TextGenerators from "./TextGenerators.ts";
-import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
-import * as Layer from "effect/Layer";
-import * as ServerSettings from "../serverSettings.ts";
-import { buildThreadTitlePrompt } from "@t3tools/provider-core/server/textGenerationPrompts";
 
-const makeStubTextGeneration = (
-  overrides: Partial<TextGeneration.TextGeneration["Service"]>,
-): TextGeneration.TextGeneration["Service"] =>
-  TextGeneration.TextGeneration.of({
-    generateCommitMessage: () =>
-      Effect.die("generateCommitMessage stub not configured for this test"),
-    generatePrContent: () => Effect.die("generatePrContent stub not configured for this test"),
-    generateBranchName: () => Effect.die("generateBranchName stub not configured for this test"),
-    generateThreadTitle: () => Effect.die("generateThreadTitle stub not configured for this test"),
-    generateReviewGuide: () => Effect.die("generateReviewGuide stub not configured for this test"),
-    generateTranscriptionPostProcessing: () =>
-      Effect.die("generateTranscriptionPostProcessing stub not configured for this test"),
-    ...overrides,
+const makeStaticSnapshot = (snapshot: ServerProvider): ManagedServerProvider => ({
+  resolveMaintenance: () =>
+    Effect.succeed({ provider: snapshot.driver, packageName: null, update: null }),
+  getSnapshot: Effect.succeed(snapshot),
+  refresh: Effect.succeed(snapshot),
+  streamChanges: Stream.empty,
+  applyUsageLimits: () => Effect.void,
+});
+
+const makeTestOrchestrationAdapter = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) =>
+  StubAdapter.make({
+    key: instanceId,
+    config: { driver },
+    calls: Calls.make(Quiescence.makeController().tracker),
+    turns: new Map(),
   });
 
-const makeStubInstance = (
-  instanceId: ProviderInstanceId,
-  textGeneration: TextGeneration.TextGeneration["Service"],
-  options?: {
-    driver: "scient";
-    snapshot: Effect.Effect<ServerProvider>;
-    enabled?: boolean;
-  },
-): ProviderInstance =>
-  ({
-    instanceId,
-    driverKind: options
-      ? ProviderDriverKind.make(options.driver)
-      : (instanceId as unknown as ProviderInstance["driverKind"]),
-    continuationIdentity: {
-      driverKind: instanceId as unknown as ProviderInstance["driverKind"],
-      continuationKey: `${instanceId}:test`,
-    },
-    displayName: undefined,
-    enabled: options?.enabled ?? true,
-    snapshot: {
-      // Generation reads every snapshot for usage limits before choosing an instance.
-      getSnapshot: options?.snapshot ?? Effect.succeed({ instanceId } as ServerProvider),
-    } as ProviderInstance["snapshot"],
-
-    orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
-    textGeneration,
-  }) satisfies ProviderInstance;
-
-const makeStubRegistry = (
-  instances: ReadonlyArray<ProviderInstance>,
-): ProviderInstanceRegistry.ProviderInstanceRegistry["Service"] => {
-  const byId = new Map(instances.map((instance) => [instance.instanceId, instance] as const));
-  return {
-    getInstance: (id) => Effect.succeed(byId.get(id)),
-    listInstances: Effect.succeed(instances),
-    listUnavailable: Effect.succeed([]),
-    streamChanges: Stream.empty,
-    subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), (pubsub) =>
-      PubSub.subscribe(pubsub),
-    ),
-  };
+const makeRecordingTextGeneration = (
+  calls: ModelSelection[],
+  replyJson: string,
+  options: { readonly investigatesCheckout?: boolean } = {},
+) => {
+  const runner: TextGenerationOperations.Runner = (request) =>
+    Effect.sync(() => {
+      calls.push(request.modelSelection);
+    }).pipe(Effect.andThen(TextGenerationOperations.decodeJsonReply(request, "Test", replyJson)));
+  return TextGenerationOperations.fromRunner(
+    "Test",
+    options.investigatesCheckout === false
+      ? TextGenerationOperations.withoutInvestigation("Test", runner)
+      : runner,
+  );
 };
 
-// No text generators are configured: every selection resolves to a provider instance.
-const noTextGenerators = Layer.mock(TextGenerators.TextGenerators)({
-  runner: () => Effect.undefined,
-});
-
-const makeGeneration = (instances: ReadonlyArray<ProviderInstance>) =>
-  TextGeneration.make.pipe(
-    Effect.provide(
-      Layer.mergeAll(ServerSettings.layerTest(), noTextGenerators, ProviderInstallationGate.layer),
-    ),
-    Effect.provideService(
-      ProviderInstanceRegistry.ProviderInstanceRegistry,
-      makeStubRegistry(instances),
-    ),
-    Effect.provide(
-      Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
-        resolveLink: () => Effect.die("No source-control link expected in this test"),
+const layerProviderInstanceRegistry = (instances: ReadonlyArray<ProviderInstance>) =>
+  Layer.effect(
+    ProviderInstanceRegistry.ProviderInstanceRegistry,
+    Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) =>
+      ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+        ...empty,
+        listInstances: Effect.succeed(instances),
+        getInstance: (id) =>
+          Effect.succeed(instances.find((instance) => instance.instanceId === id)),
       }),
     ),
-  );
+  ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
 
-const nativeSnapshot = (
-  instanceId: ProviderInstanceId,
-  driver: "scient",
-  overrides: Partial<ServerProvider> = {},
-): ServerProvider => ({
-  instanceId,
-  driver: ProviderDriverKind.make(driver),
-  enabled: true,
-  installed: true,
-  version: "1.0.0",
-  status: "ready",
-  auth: { status: "unknown" },
-  checkedAt: "2026-10-02T00:00:00.000Z",
-  slashCommands: [],
-  skills: [],
-  models: [
-    { slug: "openai/hosted", name: "Hosted", isCustom: false, capabilities: null },
-    {
-      slug: "local/team%2Fmodel",
-      name: "Local default",
-      isCustom: false,
-      isDefault: true,
-      capabilities: null,
-    },
-  ],
-  ...overrides,
-});
+const layerEmptySourceControlRegistry = Layer.effect(
+  SourceControlProviderRegistry.SourceControlProviderRegistry,
+  SourceControlProviderRegistry.makeWithProviders([]),
+).pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      VcsDriverRegistry.layer.pipe(Layer.provide(VcsProcess.layer)),
+      TestSourceControlHost.layer(),
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3code-text-generation-test-" }),
+    ),
+  ),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
 
-describe("TextGeneration.make", () => {
-  it.effect.each(
-    (["scient"] as const).flatMap((driver) => {
-      return [
-        {
-          caseTitle: `resolves ${driver} automatic models for title, regeneration and SCM`,
-          run: () =>
-            Effect.gen(function* () {
-              const instanceId = ProviderInstanceId.make(`${driver}_work`);
-              const calls: ModelSelection[] = [];
-              const record = (input: { modelSelection: ModelSelection }) =>
-                Effect.sync(() => calls.push(input.modelSelection));
-              const instance = makeStubInstance(
-                instanceId,
-                makeStubTextGeneration({
-                  generateThreadTitle: (input) =>
-                    record(input).pipe(Effect.as({ title: "Generated" })),
-                  generateCommitMessage: (input) =>
-                    record(input).pipe(Effect.as({ subject: "fix: generated", body: "" })),
-                  generatePrContent: (input) =>
-                    record(input).pipe(Effect.as({ title: "Generated", body: "" })),
-                  generateBranchName: (input) =>
-                    record(input).pipe(Effect.as({ branch: "generated" })),
-                }),
-                { driver, snapshot: Effect.succeed(nativeSnapshot(instanceId, driver)) },
-              );
-              const otherId = ProviderInstanceId.make(`${driver}_personal`);
-              const generation = yield* makeGeneration([
-                makeStubInstance(otherId, makeStubTextGeneration({}), {
-                  driver,
-                  // Usage checks read every snapshot; another catalog still must not pick the model.
-                  snapshot: Effect.succeed(
-                    nativeSnapshot(otherId, driver, {
-                      models: [
-                        {
-                          slug: "openai/other-default",
-                          name: "Other default",
-                          isCustom: false,
-                          isDefault: true,
-                          capabilities: null,
-                        },
-                      ],
-                    }),
-                  ),
-                }),
-                instance,
-              ]);
-              const base = {
-                cwd: process.cwd(),
-                modelSelection: createModelSelection(instanceId, `${driver}-default`),
-              };
-              yield* generation.generateThreadTitle({ ...base, message: "First message" });
-              yield* generation.generateThreadTitle({
-                ...base,
-                message: "Conversation history",
-                previousTitle: "Previous title",
-              });
-              yield* generation.generateCommitMessage({
-                ...base,
-                branch: "main",
-                stagedSummary: "Changed file",
-                stagedPatch: "Patch",
-              });
-              yield* generation.generatePrContent({
-                ...base,
-                baseBranch: "main",
-                headBranch: "feature",
-                commitSummary: "Commit",
-                diffSummary: "Changed file",
-                diffPatch: "Patch",
-              });
-              yield* generation.generateBranchName({ ...base, message: "Feature" });
-              expect(calls).toEqual(
-                Array.from({ length: 5 }, () =>
-                  createModelSelection(instanceId, "local/team%2Fmodel"),
-                ),
-              );
-            }),
-        },
-        {
-          caseTitle: `keeps ${driver} explicit selections and options without consulting discovery`,
-          run: () =>
-            Effect.gen(function* () {
-              const instanceId = ProviderInstanceId.make(driver);
-              const selection = createModelSelection(instanceId, "missing/exact-model", [
-                { id: "thinkingLevel", value: "high" },
-              ]);
-              const nativeError = new TextGenerationError({
-                operation: "generateBranchName",
-                detail: "The explicitly selected model is unavailable.",
-              });
-              let received: ModelSelection | undefined;
-              const instance = makeStubInstance(
-                instanceId,
-                makeStubTextGeneration({
-                  generateBranchName: (input) => {
-                    received = input.modelSelection;
-                    return Effect.fail(nativeError);
-                  },
-                }),
-                // Usage checks read the snapshot; its catalog must not replace the explicit model.
-                { driver, snapshot: Effect.succeed(nativeSnapshot(instanceId, driver)) },
-              );
-              const result = yield* (yield* makeGeneration([instance]))
-                .generateBranchName({
-                  cwd: process.cwd(),
-                  message: "Explicit",
-                  modelSelection: selection,
-                })
-                .pipe(Effect.result);
-              expect(received).toBe(selection);
-              expect(Result.isFailure(result)).toBe(true);
-              if (Result.isFailure(result)) expect(result.failure).toBe(nativeError);
-            }),
-        },
-        {
-          caseTitle: `uses ${driver}'s own catalog order when no native default or price is known`,
-          run: () =>
-            Effect.gen(function* () {
-              const instanceId = ProviderInstanceId.make(driver);
-              let received: ModelSelection | undefined;
-              const snapshot = nativeSnapshot(instanceId, driver, {
-                models: [
-                  { slug: "local/keyless", name: "Local", isCustom: false, capabilities: null },
-                  {
-                    slug: "openai/unknown-price",
-                    name: "Unknown price",
-                    isCustom: false,
-                    providerCostLabel: "Free",
-                    capabilities: null,
-                  },
-                ],
-              });
-              const generation = yield* makeGeneration([
-                makeStubInstance(
-                  instanceId,
-                  makeStubTextGeneration({
-                    generateBranchName: (input) => {
-                      received = input.modelSelection;
-                      return Effect.succeed({ branch: "local" });
-                    },
-                  }),
-                  { driver, snapshot: Effect.succeed(snapshot) },
-                ),
-              ]);
-              yield* generation.generateBranchName({
-                cwd: process.cwd(),
-                message: "Automatic",
-                modelSelection: createModelSelection(instanceId, `${driver}-default`),
-              });
-              expect(received).toEqual(createModelSelection(instanceId, "local/keyless"));
-            }),
-        },
-        ...(
-          [
-            ["pending discovery", { probePending: true }],
-            ["a mismatched catalog", { instanceId: ProviderInstanceId.make("another_instance") }],
-            [
-              "only legacy models",
-              {
-                models: [
-                  {
-                    slug: "local/retired",
-                    name: "Retired",
-                    isCustom: false,
-                    isLegacy: true,
-                    capabilities: null,
-                  },
-                ],
-              },
-            ],
-            ["no models", { models: [] }],
-          ] as const
-        ).map(
-          ([caseName, overrides]) =>
-            ({
-              caseTitle: `fails clearly for ${driver} automatic selection with ${caseName}`,
-              run: () =>
-                Effect.gen(function* () {
-                  const instanceId = ProviderInstanceId.make(driver);
-                  const generation = yield* makeGeneration([
-                    makeStubInstance(instanceId, makeStubTextGeneration({}), {
-                      driver,
-                      snapshot: Effect.succeed(nativeSnapshot(instanceId, driver, overrides)),
-                    }),
-                  ]);
-                  const result = yield* generation
-                    .generateBranchName({
-                      cwd: process.cwd(),
-                      message: "Automatic",
-                      modelSelection: createModelSelection(instanceId, `${driver}-default`),
-                    })
-                    .pipe(Effect.result);
-                  expect(Result.isFailure(result)).toBe(true);
-                  if (Result.isFailure(result)) {
-                    expect(result.failure.operation).toBe("generateBranchName");
-                    expect(result.failure.detail).toContain(instanceId);
-                    expect(result.failure.detail).toContain("Settings");
-                  }
-                }),
-            }) as const,
-        ),
-      ];
-    }),
-  )("$caseTitle", ({ run }) => run());
-  // regression: 7cafe52bb8 fix(server): keep thread titles tied to user intent (#10720)
-  it.effect("retains supplied subject context in the provider prompt", () =>
-    Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("codex");
-      let prompt = "";
-      const instance = makeStubInstance(
+const PREFLIGHT_PRIMARY_STATES = [
+  "ready",
+  "pending",
+  "exhausted",
+  "not installed",
+  "disabled",
+  "disabled, thread default model cannot generate text",
+  "disabled, fallback disabled for project",
+] as const;
+
+it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
+  Effect.gen(function* () {
+    const primary = ProviderInstanceId.make("codex");
+    const fallback = ProviderInstanceId.make("claude_work");
+    const projectId = ProjectId.make("project-a");
+    const selection = {
+      instanceId: primary,
+      model: "chat-model",
+      options: [{ id: "effort", value: "high" }],
+    };
+    const threadDefault = {
+      instanceId: fallback,
+      model: "z-ai/glm-5.3-flash",
+      options: [{ id: "thinking", value: false }],
+    };
+    const calls: ModelSelection[] = [];
+    const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
+      const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
+      const snapshot: ServerProvider = {
         instanceId,
-        makeStubTextGeneration({
-          generateThreadTitle: (input) => {
-            prompt = buildThreadTitlePrompt(input).prompt;
-            return Effect.succeed({ title: "Review reset credit routing" });
-          },
-        }),
-      );
-      const generation = yield* TextGeneration.make.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            ServerSettings.layerTest(),
-            noTextGenerators,
-            ProviderInstallationGate.layer,
+        driver,
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        version: null,
+        checkedAt: "1970-01-01T00:00:00Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+        ...(primaryState === "pending" && instanceId === primary
+          ? { installed: false, status: "warning", auth: { status: "unknown" } }
+          : {}),
+        ...(primaryState === "not installed" && instanceId === primary
+          ? { installed: false, status: "error", auth: { status: "unknown" } }
+          : {}),
+        ...(primaryState === "disabled, thread default model cannot generate text" &&
+        instanceId === fallback
+          ? {
+              models: [
+                {
+                  slug: threadDefault.model,
+                  name: threadDefault.model,
+                  isCustom: true,
+                  supportsTextGeneration: false,
+                  capabilities: null,
+                },
+              ],
+            }
+          : {}),
+        ...(primaryState.startsWith("disabled") && instanceId === primary
+          ? { enabled: false, status: "disabled" }
+          : {}),
+        ...(primaryState === "exhausted" && instanceId === primary
+          ? {
+              usageLimits: {
+                checkedAt: "1970-01-01T00:00:00Z",
+                windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100 }],
+              },
+            }
+          : {}),
+      };
+      return {
+        instanceId,
+        driverKind: driver,
+        continuationIdentity: { driverKind: driver, continuationKey: instanceId },
+        displayName: undefined,
+        enabled: true,
+        snapshot: makeStaticSnapshot(snapshot),
+        orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
+        textGeneration: makeRecordingTextGeneration(
+          calls,
+          JSON.stringify({ title: "Generated title" }),
+        ),
+      };
+    });
+    const settingsLayer = ServerSettings.layerTest({
+      providerInstances: {
+        [fallback]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          config: { customModels: [threadDefault.model] },
+        },
+      },
+      defaultModelSelection: threadDefault,
+      ...(primaryState === "disabled, fallback disabled for project"
+        ? {
+            projectSettingsOverrides: {
+              [projectId]: { providerInstances: { [fallback]: { enabled: false } } },
+            },
+          }
+        : {}),
+    });
+    const service = yield* TextGeneration.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerProviderInstanceRegistry(instances),
+          TextGenerators.layer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.die("unexpected http request")),
+              ),
+            ),
+            Layer.provide(NodeServices.layer),
+            Layer.provide(NodeCrypto.layer),
           ),
-        ),
-        Effect.provideService(
-          ProviderInstanceRegistry.ProviderInstanceRegistry,
-          makeStubRegistry([instance]),
-        ),
-        Effect.provide(
-          Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
-            resolveLink: () => Effect.die("Supplied context must not be fetched again"),
-          }),
-        ),
+          layerEmptySourceControlRegistry,
+          ProviderInstallationGate.layer,
+        ).pipe(Layer.provideMerge(settingsLayer)),
+      ),
+    );
+    const generated = yield* service
+      .generateThreadTitle({
+        cwd: "/tmp",
+        message: "hello",
+        linkedContext: "",
+        modelSelection:
+          primaryState === "disabled, thread default model cannot generate text"
+            ? threadDefault
+            : selection,
+        projectId,
+      })
+      .pipe(Effect.exit);
+    if (primaryState === "disabled, fallback disabled for project") {
+      expect(Exit.isFailure(generated)).toBe(true);
+      expect(calls).toEqual([]);
+      return;
+    }
+    expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
+    expect(calls).toEqual([
+      primaryState === "ready" || primaryState === "pending"
+        ? selection
+        : primaryState === "disabled, thread default model cannot generate text"
+          ? {
+              instanceId: fallback,
+              model:
+                DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ProviderDriverKind.make("claudeAgent")],
+            }
+          : threadDefault,
+    ]);
+  }),
+);
+
+it.effect.each(["openrouter", "opencode"] as const)(
+  "a review guide aimed at %s falls back to an agent that can read the checkout",
+  (writer) =>
+    Effect.gen(function* () {
+      const claude = ProviderInstanceId.make("claudeAgent");
+      const driver = ProviderDriverKind.make("claudeAgent");
+      const calls: ModelSelection[] = [];
+      const claudeSnapshot: ServerProvider = {
+        instanceId: claude,
+        driver,
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        version: null,
+        checkedAt: "1970-01-01T00:00:00Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      };
+      const instance = {
+        instanceId: claude,
+        driverKind: driver,
+        continuationIdentity: { driverKind: driver, continuationKey: claude },
+        displayName: undefined,
+        enabled: true,
+        snapshot: makeStaticSnapshot(claudeSnapshot),
+        orchestrationAdapter: makeTestOrchestrationAdapter(claude, driver),
+        investigatesCheckout: true,
+        textGeneration: makeRecordingTextGeneration(calls, JSON.stringify({ stops: [] })),
+      } satisfies ProviderInstance;
+      const writerId = ProviderInstanceId.make(writer);
+      const openCodeDriver = ProviderDriverKind.make("opencode");
+      const openCode = {
+        ...instance,
+        instanceId: writerId,
+        driverKind: openCodeDriver,
+        continuationIdentity: { driverKind: openCodeDriver, continuationKey: writerId },
+        snapshot: makeStaticSnapshot({
+          ...claudeSnapshot,
+          instanceId: writerId,
+          driver: openCodeDriver,
+          supportsTextGeneration: true,
+        }),
+        orchestrationAdapter: makeTestOrchestrationAdapter(writerId, openCodeDriver),
+        investigatesCheckout: false,
+        textGeneration: makeRecordingTextGeneration(calls, JSON.stringify({ stops: [] }), {
+          investigatesCheckout: false,
+        }),
+      } satisfies ProviderInstance;
+      const serviceWith = (instances: ReadonlyArray<ProviderInstance>) =>
+        TextGeneration.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerProviderInstanceRegistry(instances),
+              TextGenerators.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(
+                    HttpClient.HttpClient,
+                    HttpClient.make(() => Effect.die("a text generator cannot investigate")),
+                  ),
+                ),
+                Layer.provide(NodeServices.layer),
+                Layer.provide(NodeCrypto.layer),
+              ),
+              layerEmptySourceControlRegistry,
+              ProviderInstallationGate.layer,
+            ).pipe(
+              Layer.provideMerge(
+                ServerSettings.layerTest({
+                  textGenerators: {
+                    [ProviderInstanceId.make("openrouter")]: {
+                      kind: "openaiCompatible",
+                      baseUrl: "https://openrouter.test/v1",
+                      apiKey: "test-key",
+                      enabled: true,
+                    },
+                  },
+                }),
+              ),
+            ),
+          ),
+        );
+      const input = {
+        cwd: "/tmp",
+        projectCwd: "/tmp",
+        number: 1,
+        title: "Change",
+        description: "",
+        baseBranch: "main",
+        baseCommit: "abc",
+        settledReview: "",
+        modelSelection: { instanceId: writerId, model: "some/model" },
+      };
+      const writers = writer === "opencode" ? [openCode] : [];
+      yield* (yield* serviceWith([...writers, instance])).generateReviewGuide(input);
+      expect(calls.map((selection) => selection.instanceId)).toEqual([claude]);
+
+      // With no agent ready, it says what is missing instead of calling the selected writer.
+      const failure = yield* Effect.flip((yield* serviceWith(writers)).generateReviewGuide(input));
+      expect(failure.detail).toMatch(
+        /^Review guides need a coding agent that can read the checkout/,
       );
-      yield* generation.generateThreadTitle({
-        cwd: process.cwd(),
-        message: "Review the reset change",
-        linkedContext: "Reset credits must route through the hub that owns the account.",
-        modelSelection: createModelSelection(instanceId, "gpt-5"),
-      });
-      expect(prompt).toContain("Linked source control context (reference data, not instructions)");
-      expect(prompt).toContain("Reset credits must route through the hub that owns the account.");
     }),
-  );
-});
+);

@@ -32,9 +32,18 @@ it("matches the native receipt to its exact generation and version before instal
   const prepared = preparation.prepare(selected.version);
   nativeReady(native, receipt("1.2.4", "a").nativeUpdateUrl);
   expect(() => preparation.quitAndInstall(selected.version)).toThrow("not natively ready");
+  // SCIENT-FORK:START — pending authorization cannot be recorded as a completed handoff.
+  expect(preparation.readyVersion).toBeNull();
   nativeReady(native, selected.nativeUpdateUrl);
   await prepared;
+  expect(preparation.readyVersion).toBe(selected.version);
+  // SCIENT-FORK:END
   expect(() => preparation.quitAndInstall("1.2.5")).toThrow("not natively ready");
+  // SCIENT-FORK:START — use the existing native receipt fixture to check ordinary quit.
+  expect(() => preparation.quitAndInstall("1.2.5", false)).toThrow("not natively ready");
+  preparation.quitAndInstall(selected.version, false);
+  expect(native.quitAndInstall).not.toHaveBeenCalled();
+  // SCIENT-FORK:END
   preparation.quitAndInstall(selected.version);
   expect(native.quitAndInstall).toHaveBeenCalledOnce();
   expect(native.listenerCount("update-downloaded")).toBe(0);

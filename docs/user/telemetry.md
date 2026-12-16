@@ -83,14 +83,14 @@ it.
   from the public name and site its sign-in events carry.
 - How many threads and projects you have. Only the numbers, never their names.
 - Your app version, operating system, device type and how you connected.
-- A random identifier for this installation.
+- A random identifier for this installation. When available, it also links [feedback](./feedback.md)
+  you send to the usage data and account emails for this installation.
 - With account analytics activated, the email supplied by a provider sign-in,
   its reported plan when available, and the model services connected in Scient
   Agent. Browser-profile emails and saved website logins are excluded.
 - A hashed operating-system machine ID, to associate installations on the same
   computer. Shared devices and shared accounts do not prove one individual.
-- The optional work, field and role answers in Getting Started. Existing users
-  can answer or dismiss the question once.
+- The optional work, field and role answers you save in **Settings → General → Your work**.
 - With account analytics activated, the gateway records the upload IP address,
   approximate country, region, city, time zone and network. Shared-IP download
   matches are tentative associations.

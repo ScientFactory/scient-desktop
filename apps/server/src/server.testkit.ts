@@ -82,6 +82,7 @@ import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.t
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as HomeWidgets from "./homeWidgets.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
@@ -119,14 +120,14 @@ import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import {
   threadCreated as transferV2ThreadCreated,
   THREAD_ID as transferV2ThreadId,
-} from "../integration/TransferBudgetV2Fixture.integration.ts";
+} from "../benchmarks/TransferBudgetV2Fixture.integration.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import { layer as orchestrationEventStoreLayer } from "./persistence/OrchestrationEventStore.ts";
 import { OrchestrationEventStore } from "./persistence/OrchestrationEventStore.ts";
 import { type ProviderVoiceTranscriptCorrection } from "./provider/ScientProviderInstanceSeams.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
-import { CodexProviderCapabilitiesV2 } from "./orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapter.ts";
 import { makeNativeSessionAdapterV2 } from "./orchestration-v2/Adapters/NativeSessionAdapterV2.ts";
 import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ModelManifest from "./provider/ModelManifest.ts";
@@ -263,7 +264,7 @@ export const nativeAdmissionInstance: ProviderInstance = {
   orchestrationAdapter: {
     instanceId: defaultModelSelection.instanceId,
     driver: ProviderDriverKind.make("codex"),
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: () => Effect.die("This route fixture must not open a provider session"),
   },
@@ -1160,7 +1161,7 @@ export const buildAppUnderTest = (options?: {
         Layer.provide(SecretResolver.layer.pipe(Layer.provide(serverSettingsLayer))),
       )
       .pipe(
-        Layer.provide(DocumentText.layer),
+        Layer.provide(Layer.merge(DocumentText.layer, HomeWidgets.layer)),
         Layer.provide(CloudLink.layer),
         Layer.provide(
           Layer.mock(ConnectReachability.ConnectReachability)({
@@ -1931,7 +1932,7 @@ export const makeNativeArchiveFixture = Effect.fn("makeNativeArchiveFixture")(fu
     driver: ProviderDriverKind.make("codex"),
     idAllocator: app.v2.idAllocator,
     defaultCwd: app.cwd,
-    capabilities: CodexProviderCapabilitiesV2,
+    capabilities: CodexProviderCapabilities,
     continuations: { offer: () => Effect.void },
     open: () =>
       Effect.succeed({

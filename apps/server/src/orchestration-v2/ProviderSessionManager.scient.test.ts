@@ -35,13 +35,16 @@ import {
   makeThreadCreatedEvent,
   makeTestLayer,
   runBrowserAccessScenario,
-} from "./testkit/ProviderSessionManagerTestHarness.ts";
+} from "../../testkit/ProviderSessionManagerTestHarness.ts";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { CODEX_DRIVER, makeProviderThread } from "./testkit/ProviderSessionManagerTestHarness.ts";
+import {
+  CODEX_DRIVER,
+  makeProviderThread,
+} from "../../testkit/ProviderSessionManagerTestHarness.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";
-import { CodexCapabilities } from "./testkit/ProviderSessionManagerTestHarness.ts";
+import { CodexCapabilities } from "../../testkit/ProviderSessionManagerTestHarness.ts";
 // Scient's ProviderSessionManagerV2 cases: workspace and credential authority, Extensions
 // connectors and Scient MCP scope. Upstream's own cases live in ProviderSessionManager.test.ts.
 import { skillReleaseKey } from "@scientfactory/scient-skills";
@@ -63,8 +66,8 @@ import { BUILT_IN_SKILL_RELEASES } from "../scient/skills/BuiltInSkillReleases.t
 import { ScientSkillSessionPlanner } from "../scient/skills/ScientSkillSession.ts";
 import { prepareScientV2SkillScope } from "../scient/skills/ScientV2SkillTurn.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { codexThreadRuntimeParams } from "./Adapters/CodexAdapterV2.ts";
-import { TestLegacyImporterLayer } from "./testkit/ProviderSessionManagerTestHarness.ts";
+import { codexThreadRuntimeParams } from "./Adapters/CodexAdapter.ts";
+import { TestLegacyImporterLayer } from "../../testkit/ProviderSessionManagerTestHarness.ts";
 
 it.effect.each(
   (["missing-owned-grants", "excess-device-grant"] as const).map((stalePolicy) => ({
@@ -771,6 +774,9 @@ it.effect(
             "documents:build",
             "compute",
             "transcription",
+            "podcasts:read",
+            "podcasts:write",
+            "podcasts:narrate",
             "sources:read",
             "sources:write",
             "skills:write",

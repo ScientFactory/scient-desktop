@@ -2,6 +2,10 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import { assert, describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+import { scriptedDroid } from "./testUtils/scriptedDroid.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -30,11 +34,13 @@ const modelCatalog = [
 // mapping without accounts or inference requests.
 const catalogRuntime = (
   catalog = modelCatalog,
-  failSelection = false,
+  failSelection: boolean | AcpRequestError = false,
   current = "native-model",
+  onLaterModel?: Effect.Effect<void, AcpRequestError>,
 ) => {
   let currentValue = current;
   const selections: string[] = [];
+  const assessed: string[] = [];
   const options = () => [
     {
       id: "model",
@@ -55,17 +61,25 @@ const catalogRuntime = (
         sessionSetupResult: { sessionId: "fixture", configOptions: options() },
       }),
     getConfigOptions: Effect.sync(options),
+    assessModelConnections: (models: ReadonlyArray<{ slug: string }>) => {
+      assessed.push(...models.map((model) => model.slug));
+      return [];
+    },
     setModel: (slug: string) =>
       Effect.gen(function* () {
         selections.push(slug);
         if (failSelection && slug === "custom:personal-model")
-          return yield* new AcpRequestError({ code: -32602, errorMessage: "Ladder unavailable" });
+          return yield* failSelection === true
+            ? new AcpRequestError({ code: -32602, errorMessage: "Ladder unavailable" })
+            : failSelection;
+        if (slug === "custom:scient-fixture" && onLaterModel) yield* onLaterModel;
         currentValue = slug;
       }),
   } as unknown as DroidAcpRuntime;
   return {
     makeRuntime: (() => Effect.succeed(runtime)) satisfies DroidAcpRuntimeFactory,
     selections,
+    assessed,
   };
 };
 
@@ -121,6 +135,113 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Droid catalog ow
       expect(snapshot.models.every((model) => !model.isCustom)).toBe(true);
       expect(snapshot.models[1]?.capabilities).toBeNull();
       expect(fixture.selections.at(-1)).toBe("native-model");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "an opt-in refusal excludes only the named model and keeps later reasoning options",
+    () =>
+      Effect.gen(function* () {
+        const binaryPath = yield* versionOnlyDroid;
+        for (const value of ["custom:personal-model", "another-model"]) {
+          const fixture = catalogRuntime(
+            modelCatalog,
+            new AcpRequestError({
+              code: -32602,
+              errorMessage: "Invalid params: Requires explicit organization opt-in",
+              data: { configId: "model", value },
+            }),
+          );
+          const { snapshot } = yield* checkDroidProviderStatusWithCapabilities(
+            decodeDroidSettings({ enabled: true, binaryPath }),
+            {},
+            fixture.makeRuntime,
+          );
+          const exact = value === "custom:personal-model";
+          expect(snapshot.models.map((model) => model.slug)).toEqual(
+            exact
+              ? ["native-model", "custom:scient-fixture"]
+              : modelCatalog.map((entry) => entry.value),
+          );
+          expect(snapshot.models.at(-1)?.capabilities !== null).toBe(exact);
+          expect(fixture.selections.includes("custom:scient-fixture")).toBe(exact);
+          expect(fixture.selections.at(-1)).toBe("native-model");
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("continues on the same ACP session after a model opt-in refusal", () =>
+    Effect.gen(function* () {
+      const droid = yield* scriptedDroid(`
+        if (process.argv.includes("--version")) {
+          console.log("droid-cli 1.33.0");
+          process.exit(0);
+        }
+        configError = ({configId, value}) => value === "custom:scient-fixture"
+          ? { code: -32602, message: "Requires explicit organization opt-in for this model.", data: { configId, value } }
+          : undefined;
+      `);
+      const { snapshot } = yield* checkDroidProviderStatusWithCapabilities(
+        decodeDroidSettings({ enabled: true, binaryPath: droid.binaryPath }),
+        {},
+      );
+      const requests = yield* droid.readLog();
+      expect(requests.filter((r) => r.method === "session/new")).toHaveLength(1);
+      expect(
+        requests.filter((r) => r.method === "session/set_config_option").map((r) => r.params),
+      ).toEqual([
+        { sessionId: "scripted", configId: "model", value: "custom:scient-fixture" },
+        { sessionId: "scripted", configId: "model", value: "droid-other" },
+        { sessionId: "scripted", configId: "model", value: "droid-native" },
+      ]);
+      expect(snapshot.models.map((model) => model.slug)).toEqual(["droid-native", "droid-other"]);
+      expect(snapshot.models[1]?.capabilities).not.toBeNull();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("retains a confirmed refusal when a later selection times out or fails", () =>
+    Effect.gen(function* () {
+      const binaryPath = yield* versionOnlyDroid;
+      for (const timeout of [true, false]) {
+        const entered = yield* Deferred.make<void>();
+        const fixture = catalogRuntime(
+          modelCatalog,
+          new AcpRequestError({
+            code: -32602,
+            errorMessage: "Invalid params: Requires explicit organization opt-in",
+            data: { configId: "model", value: "custom:personal-model" },
+          }),
+          "native-model",
+          timeout
+            ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
+            : Effect.fail(
+                new AcpRequestError({
+                  code: -32602,
+                  errorMessage: "Cannot check organization opt-in",
+                  data: { configId: "model", value: "custom:scient-fixture" },
+                }),
+              ),
+        );
+        const probe = yield* Effect.forkChild(
+          checkDroidProviderStatusWithCapabilities(
+            decodeDroidSettings({ enabled: true, binaryPath }),
+            {},
+            fixture.makeRuntime,
+          ),
+        );
+        if (timeout) {
+          yield* Deferred.await(entered);
+          yield* TestClock.adjust("8 seconds");
+        }
+        const { snapshot } = yield* Fiber.join(probe);
+        expect(snapshot.models.map((model) => model.slug)).toEqual([
+          "native-model",
+          "custom:scient-fixture",
+        ]);
+        expect(fixture.assessed).toEqual(snapshot.models.map((model) => model.slug));
+        expect(snapshot.models[1]?.capabilities).toBeNull();
+        expect(fixture.selections.at(-1)).toBe("native-model");
+      }
     }).pipe(Effect.scoped),
   );
 

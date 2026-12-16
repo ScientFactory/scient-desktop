@@ -23,10 +23,10 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { makeCursorTextGeneration } from "./textGeneration.ts";
 import {
-  makeCursorAdapterV2,
-  type CursorAdapterV2DriverEnv,
+  makeCursorAdapter,
+  type CursorAdapterDriverEnv,
   // SCIENT-FORK:START — type the optional host copy passed through the runtime resolver.
-  type CursorAdapterV2Options,
+  type CursorAdapterOptions,
   // SCIENT-FORK:END
   type CursorTurnStartErrorMapper,
 } from "./adapter.ts";
@@ -74,7 +74,7 @@ const MAINTENANCE_CAPABILITIES = makeManualOnlyProviderMaintenanceCapabilities({
 });
 
 export type CursorDriverEnv =
-  | CursorAdapterV2DriverEnv
+  | CursorAdapterDriverEnv
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
@@ -104,9 +104,9 @@ export interface CursorRuntimeResolution<Requirements = never, Extension extends
   readonly turnStartError?: CursorTurnStartErrorMapper;
   // SCIENT-FORK:START — host-owned copy is optional and does not move runtime policy.
   /** Host-owned prompt policy; absent means the package's generic T3 default. */
-  readonly orchestrationPromptForFirstRun?: CursorAdapterV2Options["orchestrationPromptForFirstRun"];
+  readonly orchestrationPromptForFirstRun?: CursorAdapterOptions["orchestrationPromptForFirstRun"];
   /** Host-owned runtime policy; absent means the package's generic T3 default. */
-  readonly runtimeInstructions?: CursorAdapterV2Options["runtimeInstructions"];
+  readonly runtimeInstructions?: CursorAdapterOptions["runtimeInstructions"];
   // SCIENT-FORK:END
   /** Called after the package stamps the canonical provider-instance identity. */
   readonly decorateSnapshot?: (snapshot: ServerProvider) => ServerProvider;
@@ -270,7 +270,7 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
       // The status check needs api.cursor.com, so a failure Cursor did not answer with a 4xx
       // (a network outage, timeout or 5xx) is retried soon, not after a full interval.
       let catalogRejected = false;
-      const orchestrationAdapter = yield* makeCursorAdapterV2({
+      const orchestrationAdapter = yield* makeCursorAdapter({
         instanceId: input.instanceId,
         environment: effectiveEnvironment,
         ...(runtime.turnStartError ? { turnStartError: runtime.turnStartError } : {}),

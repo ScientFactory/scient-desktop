@@ -316,10 +316,26 @@ const parseAntigravityPluginList = Effect.fn("AntigravityProviderStore.parseList
   return plugins;
 });
 
-/** Contents a catalog entry declares, before it is added; folders are read once it is. */
-function declaredContents(plugin: AntigravityCatalogPlugin): ExtensionPluginContents {
+/**
+ * The installed copy a catalog entry speaks for: only one whose origin agy or Scient's receipt
+ * recorded, so its id is the entry's. A copy matched by its manifest alone shows the entry as
+ * added, but its folder is never read as the entry's; Installed lists and reads it under its own id.
+ */
+const identifiedCopy = (
+  entryId: string,
+  installed: ReadonlyArray<AntigravityInstalledPlugin> | undefined,
+) => installed?.find((item) => item.id === entryId);
+
+/**
+ * What a catalog entry declares. Before an Add its folder's contents come after it (`deferred`);
+ * for a copy added without a recorded origin, the declaration is all the entry can show.
+ */
+function declaredContents(
+  plugin: AntigravityCatalogPlugin,
+  added: boolean,
+): ExtensionPluginContents {
   return {
-    deferred: true,
+    ...(added ? {} : { deferred: true }),
     apps: [],
     agents: [],
     commands: [],
@@ -455,6 +471,7 @@ export const makeAntigravityPluginActions = Effect.fn("makeAntigravityPluginActi
     const id = entryId(plugin.name, plugin.marketplace);
     const native = installed?.find((item) => item.name === plugin.name);
     const added = native?.id === id || native?.catalogMarketplace === plugin.marketplace;
+    const identified = identifiedCopy(id, installed);
     const disabledReason =
       unavailable ??
       (installed === undefined
@@ -481,7 +498,8 @@ export const makeAntigravityPluginActions = Effect.fn("makeAntigravityPluginActi
       ...(plugin.version ? { version: plugin.version } : {}),
       ...(plugin.publisher ? { publisher: plugin.publisher } : {}),
       ...(plugin.website ? { website: plugin.website } : {}),
-      includes: added && native ? nativeIncludes(native) : [...plugin.includes],
+      // The row summarizes what its contents show: the identified copy's, else the declaration.
+      includes: identified ? nativeIncludes(identified) : [...plugin.includes],
       publisherType: plugin.publisherType,
       ...(disabledReason ? { disabledReason } : {}),
       apps: [],
@@ -592,7 +610,7 @@ export const makeAntigravityPluginActions = Effect.fn("makeAntigravityPluginActi
     id: string,
   ) {
     const item = yield* find(id);
-    const native = item.installed?.find((plugin) => plugin.id === id);
+    const native = identifiedCopy(item.entry.id, item.installed);
     if (!native) return yield* fail("Add this plugin to read its files.");
     return native.path;
   });
@@ -763,14 +781,12 @@ export const makeAntigravityPluginActions = Effect.fn("makeAntigravityPluginActi
       contents: (id) =>
         find(id).pipe(
           Effect.flatMap(({ entry, plugin, installed }) => {
-            const native = entry.installed
-              ? installed?.find((item) => item.id === entry.id)
-              : undefined;
+            const native = identifiedCopy(entry.id, installed);
             return native
               ? tryLocalPluginRead(() => readLocalPluginContents(native.path)).pipe(
                   Effect.mapError(() => ({ message: "Could not read this plugin's contents." })),
                 )
-              : Effect.succeed(declaredContents(plugin));
+              : Effect.succeed(declaredContents(plugin, entry.installed));
           }),
         ),
       skillDocument: (id, skillId) =>

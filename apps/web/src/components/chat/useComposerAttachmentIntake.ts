@@ -1,8 +1,7 @@
 import { stageComposerAttachmentBatch } from "./composerAttachmentStaging";
 import { composerDraftAttachmentFacts } from "./composerAttachmentFiles";
 import { questionAttachmentDraftId } from "../../questionAttachments";
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { useMessages, msg } from "gt-react";
 import { getFormattingLocale } from "~/i18n/runtime";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
@@ -56,6 +55,7 @@ import { requestConfirmDialog } from "~/confirmDialog";
 import { toastManager } from "../ui/toast";
 import type { RefObject } from "react";
 import { serializeComposerImages } from "./composerImagePersistence";
+import { pendingDraftWork } from "./pendingDraftWork";
 import {
   addPreparingComposerImages,
   getPreparingComposerImages,
@@ -130,6 +130,7 @@ export function useComposerAttachmentIntake(input: {
     readonly draftLeft?: boolean;
   }>;
 }) {
+  const m = useMessages();
   const {
     activeThreadId,
     activePendingProgress,
@@ -522,56 +523,65 @@ export function useComposerAttachmentIntake(input: {
       // in as local paths once the batch lands.
       let inserted = staged.inserted;
       if (localPathFallbacks.length > 0 && insertLocalFileFallbackPaths) {
-        const selection = inserted ? undefined : options?.selection;
-        const promptBeforeInsert = promptRef.current;
-        const fallbackResult = await insertLocalFileFallbackPaths(localPathFallbacks, {
-          originTargetKey: attachmentTargetKey,
-          ...(selection === undefined ? {} : { selection }),
-          ...(options?.focus === undefined ? {} : { focus: options.focus }),
-        }).catch(() => ({ insertedCount: 0, failedEntries: localPathFallbacks, draftLeft: false }));
-        if (fallbackResult.insertedCount > 0) {
-          inserted = true;
-          stagedCount += fallbackResult.insertedCount;
-        }
-        // A question that was left may be answered by now, so it takes no late file.
-        if (!(fallbackResult.draftLeft && questionAttachmentTarget)) {
-          // A path that could not be used, such as one in another WSL distro, leaves its file to
-          // upload. Slots are counted now: a path took none, and the draft may have changed.
-          const uploads: ComposerFileAttachment[] = [];
-          let failure: string | undefined;
-          let reservedNow = countReservedAttachments();
-          for (const entry of fallbackResult.failedEntries) {
-            if (!entry.file) {
-              failure = entry.fallbackError;
-            } else if (reservedNow >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-              failure = attachmentLimitError;
-            } else {
-              reservedNow += 1;
-              uploads.push(fileAttachment(entry.file));
-            }
+        // A failed path conversion may still stage its file. Keep send waiting through both steps.
+        const stagedBefore = stagedCount;
+        await pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
+          const selection = inserted ? undefined : options?.selection;
+          const promptBeforeInsert = promptRef.current;
+          const fallbackResult = await insertLocalFileFallbackPaths(localPathFallbacks, {
+            originTargetKey: attachmentTargetKey,
+            ...(selection === undefined ? {} : { selection }),
+            ...(options?.focus === undefined ? {} : { focus: options.focus }),
+          }).catch(() => ({
+            insertedCount: 0,
+            failedEntries: localPathFallbacks,
+            draftLeft: false,
+          }));
+          if (fallbackResult.insertedCount > 0) {
+            inserted = true;
+            stagedCount += fallbackResult.insertedCount;
           }
-          if (uploads.length > 0 && fallbackResult.draftLeft) {
-            // The draft store appends the chips to this draft's own prompt. The editor shows
-            // another draft, so nothing is inserted there.
-            stagedCount += addComposerFilesToDraft(uploads).committedIds.length;
-          } else if (uploads.length > 0) {
-            const { addedIds, committedIds } = addComposerFilesToDraft(uploads);
-            stagedCount += committedIds.length;
-            const storedIds = new Set(addedIds);
-            const storedFiles = uploads.filter((file) => storedIds.has(file.id));
-            if (storedFiles.length > 0) {
-              inserted =
-                insertAttachmentReferences(
-                  storedFiles.map(fileContextReference),
-                  // The paste-time range is stale once the prompt changed during path conversion.
-                  inserted || promptRef.current !== promptBeforeInsert ? undefined : selection,
-                  undefined,
-                  options?.focus,
-                ) || inserted;
+          // A question that was left may be answered by now, so it takes no late file.
+          if (!(fallbackResult.draftLeft && questionAttachmentTarget)) {
+            // A path that could not be used, such as one in another WSL distro, leaves its file to
+            // upload. Slots are counted now: a path took none, and the draft may have changed.
+            const uploads: ComposerFileAttachment[] = [];
+            let failure: string | undefined;
+            let reservedNow = countReservedAttachments();
+            for (const entry of fallbackResult.failedEntries) {
+              if (!entry.file) {
+                failure = entry.fallbackError;
+              } else if (reservedNow >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+                failure = attachmentLimitError;
+              } else {
+                reservedNow += 1;
+                uploads.push(fileAttachment(entry.file));
+              }
             }
+            if (uploads.length > 0 && fallbackResult.draftLeft) {
+              // The draft store appends the chips to this draft's own prompt. The editor shows
+              // another draft, so nothing is inserted there.
+              stagedCount += addComposerFilesToDraft(uploads).committedIds.length;
+            } else if (uploads.length > 0) {
+              const { addedIds, committedIds } = addComposerFilesToDraft(uploads);
+              stagedCount += committedIds.length;
+              const storedIds = new Set(addedIds);
+              const storedFiles = uploads.filter((file) => storedIds.has(file.id));
+              if (storedFiles.length > 0) {
+                inserted =
+                  insertAttachmentReferences(
+                    storedFiles.map(fileContextReference),
+                    // The paste-time range is stale once the prompt changed during path conversion.
+                    inserted || promptRef.current !== promptBeforeInsert ? undefined : selection,
+                    undefined,
+                    options?.focus,
+                  ) || inserted;
+              }
+            }
+            if (failure !== undefined) errors.push(failure);
           }
-          if (failure !== undefined) errors.push(failure);
-        }
+          return stagedCount - stagedBefore === localPathFallbacks.length;
+        });
       }
       // SCIENT-FORK:END
       if (errors.length > 0) setThreadError(threadId, errors.join("\n"));

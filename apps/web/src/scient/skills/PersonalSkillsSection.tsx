@@ -13,7 +13,7 @@ import { useState } from "react";
 import { Button } from "../../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../../components/ui/menu";
 import { toastManager } from "../../components/ui/toast";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { useEnvironmentQuery } from "../../state/query";
 import { shellEnvironment } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -106,7 +106,7 @@ export function PersonalSkillsSection({
       toastManager.add({
         type: "error",
         title: failureTitle,
-        description: commandFailureMessage(result as never) ?? undefined,
+        description: commandFailureMessage(result as never, messages) ?? undefined,
       });
       return false;
     }
@@ -121,7 +121,7 @@ export function PersonalSkillsSection({
       if (result._tag === "Failure") {
         toastManager.add({
           type: "error",
-          title: m(msg("Unable to show the folder")),
+          title: messages(msg("Unable to show the folder")),
           description: folder,
         });
       }
@@ -141,8 +141,8 @@ export function PersonalSkillsSection({
       return;
     toastManager.add({
       type: "success",
-      title: m(msg`Removed ${{ skill: name }}`),
-      actionProps: { children: m(msg("Undo")), onClick: () => undoChange(name) },
+      title: messages(msg`Removed ${{ skill: name }}`),
+      actionProps: { children: messages(msg("Undo")), onClick: () => undoChange(name) },
     });
   };
 
@@ -154,15 +154,16 @@ export function PersonalSkillsSection({
     else
       toastManager.add({
         type: "error",
-        title: m(msg`Could not export ${{ skill: name }}`),
-        description: commandFailureMessage(result) ?? undefined,
+        title: messages(msg`Could not export ${{ skill: name }}`),
+        description: commandFailureMessage(result, messages) ?? undefined,
       });
   };
 
   const ask = (prompt: string, purpose: SkillChatPurpose) => {
     if (!startChat) return;
     void startChat(prompt, purpose).then((opened) => {
-      if (!opened) toastManager.add({ type: "error", title: m(msg("Could not open a new chat")) });
+      if (!opened)
+        toastManager.add({ type: "error", title: messages(msg("Could not open a new chat")) });
     });
   };
 

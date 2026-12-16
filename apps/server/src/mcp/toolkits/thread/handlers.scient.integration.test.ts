@@ -11,7 +11,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as Deferred from "effect/Deferred";
@@ -28,8 +28,8 @@ import { OrchestratorV2 } from "../../../orchestration-v2/Orchestrator.ts";
 import { ProjectStoreV2 } from "../../../orchestration-v2/ProjectStore.ts";
 import * as Registry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as Threads from "../../../orchestration-v2/ThreadManagementService.ts";
-import { awaitThreadProjection } from "../../../orchestration-v2/testkit/awaitThreadProjection.testkit.ts";
-import * as ProviderReplayHarness from "../../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { awaitThreadProjection } from "../../../../testkit/awaitThreadProjection.testkit.ts";
+import * as ProviderReplayHarness from "../../../../testkit/ProviderReplayHarness.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as Handlers from "./handlers.ts";
@@ -73,7 +73,7 @@ it.live.each(["single", "repeated", "publication"] as const)(
         const adapter = makeNativeSessionAdapterV2({
           instanceId,
           driver: ProviderDriverKind.make("scient"),
-          capabilities: AcpProviderCapabilitiesV2,
+          capabilities: AcpProviderCapabilities,
           defaultCwd: cwd,
           idAllocator: yield* IdAllocator.IdAllocatorV2,
           mcpSessionInjection: false,

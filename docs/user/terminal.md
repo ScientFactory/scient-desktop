@@ -27,6 +27,28 @@ This setting belongs to the machine hosting the server, including when you
 connect from another device. It does not change provider-run commands or the
 shell used by automatic project setup and settle scripts.
 
+## Links that open a browser
+
+When a command in a terminal on a Linux host opens a web page, such as
+`gh auth login --web` or a dev server's `--open`:
+
+- **Desktop app on that host**: the page follows **Open links in** in
+  **Settings → Browser**: a new tab in the thread's built-in browser (the
+  default), or your default browser.
+- **Other hosts**, such as a server started with `scient` on a headless or remote
+  machine: the page opens as a new tab in the thread's built-in browser, so you
+  see it on web and mobile.
+
+Pages that aren't `http` or `https`, such as local files, open in the host's
+default browser. Scient also prints the URL in the terminal, unless the command
+hides that output, so you can open it yourself if no page appears.
+
+A `BROWSER` you set is kept, even an empty one. You can set it in your shell
+profile, in the environment that launches Scient, or in a provider instance's
+environment. If a provider instance removes `BROWSER`, it stays removed. This is
+not available on Windows or macOS, or when the Scient data folder path has spaces
+or quotes. There, commands open pages as before.
+
 ## Terminal history
 
 Each terminal keeps up to 5,000 lines and 8 MiB of scrollback on its environment
@@ -45,11 +67,12 @@ To copy all retained output, choose Select all in the terminal's context menu,
 then copy. Cmd+A on macOS and Ctrl+Shift+A elsewhere select the same output.
 Ctrl+A still moves to the beginning of shell input on Windows and Linux.
 Jump to latest in the context menu returns to the current output.
+Paste with Cmd+V on macOS, Ctrl+V on Windows, and Ctrl+Shift+V on Linux.
 
 While a terminal is focused, use `Cmd+Shift+]` for the next terminal and `Cmd+Shift+[` for
 the previous one on macOS. On Windows and Linux, use `Ctrl+Alt+]` and `Ctrl+Alt+[`. Cycling
 wraps through tabs and split panes in the focused drawer or right panel. Rebind these
-shortcuts in Settings > Keybindings.
+shortcuts in **Settings → Shortcuts**.
 
 On iPhone and iPad, long-press the terminal to paste or to choose Select Text.
 Select Text shows the visible output, where you can copy text or tap a link.

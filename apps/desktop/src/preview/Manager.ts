@@ -5,7 +5,12 @@ import {
 } from "../scient/accounts/sessionIdentity.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Multi-window: every registered app window can host preview guests.
-import { PreviewHostWindows } from "../scient/multiWindow/previewHostWindows.ts";
+import { disposePreviewSurface } from "../scient/multiWindow/nativePreview.ts";
+import {
+  previewOwner,
+  PreviewHostWindows,
+  returnPreviewFocus,
+} from "../scient/multiWindow/previewHostWindows.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Browser: Google sign-in is stopped and explained.
 import type { DesktopPreviewSignInBlockedEvent } from "@t3tools/contracts";
@@ -25,6 +30,8 @@ import { BROWSER_TAB_BLINK_FEATURES } from "../scient/browser/passwordReveal.ts"
 import * as NodeFSP from "node:fs/promises";
 import * as NodeZlib from "node:zlib";
 import {
+  type BrowserQuoteOptions,
+  BrowserQuoteSelectionSchema,
   DesktopPreviewAnnotationVoiceEventSchema,
   DesktopPreviewRecordingInputSchema,
   DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
@@ -99,6 +106,7 @@ import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import {
   MENU_ACTION_CHANNEL,
+  PREVIEW_QUOTE_CHANNEL,
   PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL,
   PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL,
 } from "../ipc/channels.ts";
@@ -116,6 +124,8 @@ import {
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
   HUMAN_INPUT_CHANNEL,
+  QUOTE_CHANNEL,
+  QUOTE_OPTIONS_CHANNEL,
   PAGE_UNHANDLED_SHORTCUT_CHANNEL,
   RECORDING_CURSOR_CHANNEL,
   RECORDING_INPUT_CHANNEL,
@@ -479,6 +489,7 @@ interface PickSession {
   readonly cancel: Effect.Effect<void>;
 }
 
+const decodeBrowserQuote = Schema.decodeUnknownOption(BrowserQuoteSelectionSchema);
 const decodeAnnotationVoiceEvent = Schema.decodeUnknownOption(
   DesktopPreviewAnnotationVoiceEventSchema,
 );
@@ -688,8 +699,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       }),
     );
 
-  let forwardedShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
+  // SCIENT-FORK: A renderer may register or clear only its own browser shortcuts.
+  const shortcutsByHost = new WeakMap<
+    Electron.WebContents,
+    ReadonlyArray<PreviewForwardedShortcut>
+  >();
+  let defaultShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
   const annotationThemeRef = yield* Ref.make(DEFAULT_ANNOTATION_THEME);
+  const quoteOptions = new Map<string, BrowserQuoteOptions>();
   const annotationSendEnabled = new Map<string, boolean>();
   const mainWindowRef = yield* Ref.make<Option.Option<BrowserWindow>>(Option.none());
   const tabsRef = yield* SynchronizedRef.make<ReadonlyMap<string, PreviewTabState>>(new Map());
@@ -1772,7 +1789,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         keys.altKey &&
         /^(?:[^a-zA-Z0-9]|Dead)$/u.test(keys.key)
       ) &&
-      forwardedShortcuts.find(({ shortcut }) =>
+      (shortcutsByHost.get(previewOwner(wc) ?? wc) ?? defaultShortcuts).find(({ shortcut }) =>
         matchesKeybindingShortcut(
           keys,
           shortcut,
@@ -1786,7 +1803,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
       syncMenuShortcuts(wc, input);
-      const host = wc.hostWebContents;
+      const host = previewOwner(wc);
       const forwarded =
         input.type === "keyDown" &&
         !input.isComposing &&
@@ -1837,13 +1854,35 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         return;
       }
     };
+    // SCIENT-FORK:START — only the owning window can accept a guest's selection.
+    const restoreQuoteOptions = () => {
+      const options = quoteOptions.get(tabId);
+      if (wc.isDestroyed()) return;
+      // Navigation creates a fresh preload. Restore the theme before its first selection.
+      wc.send(ANNOTATION_THEME_CHANNEL, Ref.getUnsafe(annotationThemeRef));
+      if (options) wc.send(QUOTE_OPTIONS_CHANNEL, options);
+    };
+    const quote = (event: Electron.IpcMainEvent, raw: unknown) => {
+      const host = previewOwner(wc);
+      if (!host || host.isDestroyed() || wc.isDestroyed() || event.senderFrame !== wc.mainFrame)
+        return;
+      const selection = decodeBrowserQuote(raw);
+      const options = quoteOptions.get(tabId);
+      if (!options || Option.isNone(selection) || (selection.value.side && !options.side)) return;
+      returnPreviewFocus(wc, host);
+      host.send(PREVIEW_QUOTE_CHANNEL, tabId, selection.value, wc.getURL(), wc.getTitle());
+    };
+    // SCIENT-FORK:END
     const pageUnhandledShortcut = (_event: unknown, rawKeys?: unknown): void => {
-      const host = wc.hostWebContents;
+      const host = previewOwner(wc);
       if (!host || host.isDestroyed() || !holdsKeyboardFocus(wc)) return;
       const keys = decodePageShortcutKeys(rawKeys);
       if (Option.isNone(keys)) return;
       const forwarded = findForwardedShortcut(keys.value);
       if (!forwarded || !PAGE_FIRST_FORWARDED_COMMANDS.has(forwarded.command)) return;
+      // SCIENT-FORK:START — The native guest keeps focus until the app accepts Find.
+      if (forwarded.command === "preview.find") returnPreviewFocus(wc, host);
+      // SCIENT-FORK:END
       host.send(MENU_ACTION_CHANNEL, forwarded.command);
     };
     yield* Scope.addFinalizer(
@@ -1866,6 +1905,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.off("did-create-window", windowCreated);
         wc.off("before-input-event", beforeInput);
         wc.off("before-mouse-event", beforeMouse);
+        wc.off("dom-ready", restoreQuoteOptions);
+        wc.ipc.off(QUOTE_CHANNEL, quote);
         wc.ipc.off(HUMAN_INPUT_CHANNEL, humanInput);
         wc.ipc.off(RECORDING_INPUT_CHANNEL, recordingInput);
         wc.ipc.off(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
@@ -1894,6 +1935,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.on("did-fail-load", failed as never);
         wc.on("audio-state-changed", audioStateChanged);
         wc.on("found-in-page", foundInPage as never);
+        wc.on("dom-ready", restoreQuoteOptions);
+        wc.ipc.on(QUOTE_CHANNEL, quote);
         wc.ipc.on(HUMAN_INPUT_CHANNEL, humanInput);
         wc.ipc.on(RECORDING_INPUT_CHANNEL, recordingInput);
         wc.ipc.on(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
@@ -2094,6 +2137,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const closeTabUnlocked = Effect.fn("PreviewManager.closeTabUnlocked")(function* (tabId: string) {
     if (!(yield* SynchronizedRef.get(tabsRef)).has(tabId)) return;
     clearPendingRecording(tabId);
+    quoteOptions.delete(tabId);
     annotationSendEnabled.delete(tabId);
     // SCIENT-FORK:START — Multi-window: forget the closed tab's host window.
     hostWindows.forgetTab(tabId);
@@ -2135,6 +2179,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       );
     }
     const updatedAt = yield* currentIso;
+    disposePreviewSurface(tabId);
     const closed: PreviewTabState = {
       ...closedTab,
       webContentsId: null,
@@ -2607,6 +2652,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       },
       { discard: true },
     );
+  });
+
+  const setBrowserQuoteOptions = Effect.fn("PreviewManager.setBrowserQuoteOptions")(function* (
+    options: BrowserQuoteOptions,
+  ) {
+    const { tabId } = options;
+    const wc = yield* requireWebContents(tabId);
+    yield* attempt({ operation: "setBrowserQuoteOptions", tabId, webContentsId: wc.id }, () => {
+      if (options.ask) quoteOptions.set(tabId, options);
+      else quoteOptions.delete(tabId);
+      wc.send(QUOTE_OPTIONS_CHANNEL, options);
+    });
   });
 
   const setAnnotationSendEnabled = Effect.fn("PreviewManager.setAnnotationSendEnabled")(function* (
@@ -3863,7 +3920,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }),
         );
         const wc = yield* requireWebContents(tabId);
-        const requestWebContents = wc.hostWebContents;
+        const requestWebContents = previewOwner(wc);
         if (requestWebContents === null) {
           return yield* new PreviewMainWindowClosedError({ tabId });
         }
@@ -4267,15 +4324,21 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     revealArtifact,
     saveRecording,
     setAnnotationTheme,
+    setBrowserQuoteOptions,
     setAnnotationSendEnabled,
     setAudioMuted,
     setShown,
     setCaptureDrawn,
     setColorScheme,
     setMainWindow,
-    setForwardedShortcuts: (shortcuts: ReadonlyArray<PreviewForwardedShortcut>) =>
+    setForwardedShortcuts: (shortcuts: ReadonlyArray<PreviewForwardedShortcut>, senderId = -1) =>
       Effect.sync(() => {
-        forwardedShortcuts = shortcuts;
+        if (senderId === -1) {
+          defaultShortcuts = shortcuts;
+          return;
+        }
+        const sender = webContents.fromId(senderId);
+        if (sender && !sender.isDestroyed()) shortcutsByHost.set(sender, shortcuts);
       }),
     startRecording,
     closePictureInPicture,
@@ -4471,6 +4534,7 @@ export class PreviewManager extends Context.Service<
     readonly setMainWindow: (window: BrowserWindow) => Effect.Effect<void, PreviewManagerError>;
     readonly setForwardedShortcuts: (
       shortcuts: ReadonlyArray<PreviewForwardedShortcut>,
+      senderId?: number,
     ) => Effect.Effect<void>;
     readonly getBrowserSession: (
       scope?: string,
@@ -4532,6 +4596,9 @@ export class PreviewManager extends Context.Service<
     ) => Effect.Effect<string, PreviewManagerError>;
     readonly setAnnotationTheme: (
       theme: DesktopPreviewAnnotationTheme,
+    ) => Effect.Effect<void, PreviewManagerError>;
+    readonly setBrowserQuoteOptions: (
+      options: BrowserQuoteOptions,
     ) => Effect.Effect<void, PreviewManagerError>;
     readonly setAnnotationSendEnabled: (
       tabId: string,
@@ -4715,6 +4782,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       },
     ),
     setAnnotationTheme: operations.setAnnotationTheme,
+    setBrowserQuoteOptions: operations.setBrowserQuoteOptions,
     setAnnotationSendEnabled: operations.setAnnotationSendEnabled,
     pickElement: operations.pickElement,
     updateAnnotationVoice: operations.updateAnnotationVoice,

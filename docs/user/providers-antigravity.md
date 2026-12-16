@@ -59,6 +59,7 @@ and do not replace the host with the server address.
 
 - **Project skills**: Loaded in priority order from `.gemini/skills`, `.agents/skills`, then `.agent/skills`.
 - **Global skills**: Loaded from `~/.gemini/config/skills` or `~/.gemini/antigravity-cli/skills` (list `~/.agents/skills` in `~/.gemini/config/skills.json` or `.agents/skills.json` to include it).
+- **Global rules**: `~/.gemini/AGENTS.md`, `~/.gemini/GEMINI.md` and the rule files in `~/.gemini/config/rules` apply to every Antigravity thread.
 - **Global MCP servers**: Servers in `~/.gemini/config/mcp_config.json` are available in Antigravity threads. A new session gives its profile MCP servers up to 10 seconds to finish starting before the first turn. While that file lists servers, Antigravity does not write titles or commit messages, so Scient uses another provider for them when one is ready.
 - **Attachments**: Images go directly to the model; PDFs and text files load as documents; videos and other files pass a saved file path (supported videos go natively to Gemini models). Audio goes directly when your Antigravity version accepts audio input and the file is AAC, FLAC, MP3, M4A or MP4 audio, OGG, WAV, or WebM. Each audio file can be up to 20 MiB, and images, audio, and documents in one message share a 50 MiB limit. Audio that does not meet these limits passes a saved file path.
 
@@ -102,26 +103,24 @@ Scient supports both app-managed and existing installations:
 - Existing legacy `agy` paths and conversations remain supported through the
   legacy transport. They are not reinterpreted as ACP sessions.
 
-Managed ACP downloads are available on Apple Silicon macOS, x64 and ARM64
-Linux, and x64 and ARM64 Windows. Intel macOS is not yet an approved target for
-Scient-managed ACP installation; existing legacy `agy` installations remain usable there, or the
-Mac can connect to a supported remote environment.
+Scient supports Google's CLI on Apple Silicon and Intel Macs and on x64 and ARM64
+Windows and Linux. On Intel Macs, accounts with earlier conversations keep their
+original connection so those chats can continue. Add a new Antigravity instance
+with **Binary path** empty to use the CLI's built-in ACP support alongside them.
 
 On Windows, **Binary path** can also be a `.cmd` or `.bat` script that only sets
 variables and then runs `agy_acp_server.exe` by its full path or a `%~dp0`-relative
 path; keep `localharness_external.exe` beside that executable.
 
-On those targets Scient installs Google's Antigravity CLI (`agy`), which serves
-ACP itself and runs the plugins you added to Antigravity in your Scient chats.
-If Scient cannot reach its release list before the first install, it installs
-the older paired ACP runtime instead, which offers only your plugins' skills.
+Google's CLI runs your Antigravity plugins and uses your global rules in
+`~/.gemini/config/rules`. Scient checks its verified release list first, then
+the version listed with the app. On musl Linux, the CLI requires a verified
+release from the online list. Until one is available, Scient retains the older
+paired runtime, which loads only the skills from your plugins.
 
-Scient's update catalog treats official ACP and legacy `agy` as separate
-release families. When a newer ACP release has passed download, archive,
-native-startup, activation, and removal qualification on its supported target,
-**Update Antigravity** appears for managed ACP installations. An update keeps
-the previous generation available while active sessions finish. It never
-mutates a system or custom installation.
+**Update Antigravity** appears when a newer managed release passes qualification.
+Running sessions keep their current version until they finish. Scient leaves
+system and custom installations alone.
 
 A managed installation of the paired runtime is offered the CLI as its update.
 The CLI keeps its own sign-in, so with a Google account you sign in to Google

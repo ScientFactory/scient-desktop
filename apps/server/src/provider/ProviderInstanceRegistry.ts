@@ -107,7 +107,7 @@ const runtimeEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boo
   Equal.equals(withoutPresentation(a), withoutPresentation(b));
 
 // Drivers stamp the presentation they were created with into every snapshot, so a renamed
-// instance kept live restamps what it reports.
+// instance kept live restamps what it reports. Clients learn `investigatesCheckout` here too.
 const withLivePresentation = (
   instance: ProviderInstance,
   created: ProviderInstanceConfig,
@@ -115,7 +115,14 @@ const withLivePresentation = (
 ) => {
   let current = created;
   const restamp = <S extends ServerProvider>(snapshot: S): S => {
-    const next: { -readonly [K in keyof S]: S[K] } = { ...snapshot };
+    const next: { -readonly [K in keyof S]: S[K] } = {
+      ...snapshot,
+      investigatesCheckout: instance.investigatesCheckout === true,
+    };
+    // Derive this from the same operation the podcast RPC dispatches.
+    if (typeof instance.textGeneration.generatePodcastText === "function")
+      next.supportsPodcastTextGeneration = true;
+    else delete next.supportsPodcastTextGeneration;
     for (const key of ["displayName", "accentColor"] as const) {
       const value = current[key];
       if (value === created[key]) continue;

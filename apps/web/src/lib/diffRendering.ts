@@ -9,10 +9,10 @@ import {
 } from "@pierre/diffs";
 import type { FileDiffMetadata } from "@pierre/diffs/types";
 import type { ThemeSyntax } from "@t3tools/shared/themePalettes";
-import { msg } from "gt-react";
+import { type M, mSource, msg } from "gt-react";
 import { useSyncExternalStore } from "react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import {
   getAppliedThemeSyntax,
   notifyThemeSyntaxListeners,
@@ -171,11 +171,14 @@ function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
       .slice(hunk.additionLineIndex, hunk.additionLineIndex + hunk.additionCount)
       .map((line) => `${line.replace(GIT_IGNORED_WHITESPACE, "")}\n`)
       .join("");
-    const filtered = parseDiffFromFile(
-      { name: file.name, contents: oldContents },
-      { name: file.name, contents: newContents },
-      { context: Infinity },
-    ).hunks[0];
+    const filtered =
+      oldContents === newContents
+        ? undefined
+        : parseDiffFromFile(
+            { name: file.name, contents: oldContents },
+            { name: file.name, contents: newContents },
+            { context: Infinity },
+          ).hunks[0];
     const next = {
       ...hunk,
       additionLines: filtered?.additionLines ?? 0,
@@ -308,7 +311,7 @@ export function getRenderablePatch(
   patch: string | undefined,
   cacheScope = "diff-panel",
   options: RenderablePatchOptions = {},
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): RenderablePatch | null {
   if (!patch) return null;
 
@@ -372,11 +375,12 @@ export function getRenderablePatchSections(
   }>,
   cacheScope = "diff-panel",
   options: RenderablePatchOptions = {},
+  m: M = mSource,
 ): RenderablePatch | null {
   const files: FileDiffMetadata[] = [];
   const sourceFiles: FileDiffMetadata[] = [];
   for (const section of sections) {
-    const patch = getRenderablePatch(section.diff, `${cacheScope}:${section.key}`, options);
+    const patch = getRenderablePatch(section.diff, `${cacheScope}:${section.key}`, options, m);
     if (patch === null) continue;
     if (patch.kind === "raw") {
       return { ...patch, text: sections.map((entry) => entry.diff).join("\n") };

@@ -6,6 +6,8 @@ export const MAC_PERMISSION_SETTINGS_URLS = {
   accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
   "full-disk-access":
     "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles",
+  // SCIENT-FORK: camera privacy for browser pages.
+  camera: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera",
   microphone: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
 };
 
@@ -15,5 +17,7 @@ export const MAC_PERMISSION_SETUP_TITLES: Record<MacPermission, string> = {
   "screen-recording": msg("Set up Screen Recording"),
   accessibility: msg("Set up Accessibility"),
   "full-disk-access": msg("Set up Full Disk Access"),
+  // SCIENT-FORK: browser camera access.
+  camera: msg("Set up Camera"),
   microphone: msg("Set up Microphone"),
 };

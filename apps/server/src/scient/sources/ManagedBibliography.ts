@@ -1,4 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The managed bibliography writes plain project files beside the Promise-based Sources store.
+import {
+  nestedLocation,
+  linkedLibraryFolder,
+  readNestedLibraries,
+} from "@scientfactory/scient-sources/project-files";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -336,11 +341,26 @@ export async function syncPinnedBibliography(input: {
   readonly replaceEdited?: ReadonlyArray<ManagedBibliographyFileName>;
 }): Promise<ManagedBibliographyStatus> {
   const canonical = await canonicalizeScientSourceRoot(input.root);
+  const nested = nestedLocation(canonical);
+  let destination = canonical;
+  if (nested) {
+    const node = (await readNestedLibraries(nested.owner)).find((n) => n.id === nested.id);
+    if (!node?.bibliography)
+      return {
+        files: MANAGED_BIBLIOGRAPHY_FILES.map((name) => ({
+          name,
+          state: "absent" as const,
+          changes: null,
+        })),
+        citedSourceCount: 0,
+      };
+    destination = await linkedLibraryFolder(nested.owner, node);
+  }
   const library = input.library;
   let incomplete = new Set<string>();
   let unread: ReadonlyArray<string> = [];
-  return inLane(canonical, () =>
-    syncInLane(canonical, new Set(input.replaceEdited ?? []), {
+  return inLane(destination, () =>
+    syncInLane(destination, new Set(input.replaceEdited ?? []), {
       copies: PINNED_COPY_DIRECTORY,
       keepWritten: () => incomplete,
       unrendered: () => unread,

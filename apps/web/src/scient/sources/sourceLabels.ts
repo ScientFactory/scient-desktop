@@ -2,7 +2,7 @@ import type { ScientSourceStudyDesign, ScientSourceType } from "@scientfactory/s
 import type { ScientSourceZoteroRefreshField } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { dayLabel } from "./dayLabel";
 import { LIBRARY_LABELS } from "./libraryLabels";
@@ -116,7 +116,7 @@ export function agentVerificationLabel(
       | { readonly state: keyof typeof VERIFICATION_LABELS; readonly problem?: string }
       | undefined;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   // A checked identifier's problem is named by sourceTrustLabel instead.
   if (record.origin?.actor !== "agent" || !record.verification || record.verification.problem) {
@@ -132,7 +132,7 @@ export function agentVerificationLabel(
 export function sourcePinLabel(
   record: { readonly pinned?: boolean; readonly fromSnapshot?: true },
   listed: "project" | "library" | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   if (record.fromSnapshot) return ` · ${resolve(LIBRARY_LABELS.notInThisLibrary)}`;
   return listed === "library" && record.pinned ? ` · ${resolve(LIBRARY_LABELS.inThisProject)}` : "";
@@ -141,7 +141,7 @@ export function sourcePinLabel(
 export function sourceAddedLabel(
   importedAt: string,
   recentlyAdded: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   if (recentlyAdded) return resolve(msg("Just added"));
   const date = new Date(importedAt);

@@ -52,7 +52,7 @@ export function usePanelTabShortcuts<E>(input: {
   // The new window reads the file from disk, so a pending save lands first.
   const openSurfaceInNewWindow = (
     surface: RightPanelSurface,
-    options?: { readonly atCursor?: boolean },
+    options?: { readonly atCursor?: boolean; readonly dropPoint?: { x: number; y: number } },
   ) => {
     if (!threadRef) return;
     input.runAfterPendingFileSave(null, () => {

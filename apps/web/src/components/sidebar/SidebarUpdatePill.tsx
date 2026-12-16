@@ -10,12 +10,11 @@ import {
   RotateCwIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isElectron } from "../../env";
-import { m } from "../../i18n/messages";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useScientDownloadProgress } from "../../hooks/useScientDownloadProgress";
@@ -41,7 +40,6 @@ import {
   manualUpdateGuidance,
   resolveDesktopUpdateButtonAction,
   shouldShowArm64IntelBuildWarning,
-  shouldToastDesktopUpdateActionResult,
 } from "../desktopUpdate.logic";
 // SCIENT-FORK:START — a finished download offers Restart in place, with one install owner.
 import {
@@ -212,21 +210,21 @@ export async function downloadLocalUpdate(
     readonly onDownloaded?: (state: DesktopUpdateState) => void;
     readonly reportError?: ReportLocalUpdateError;
   } = {},
-): Promise<boolean> {
+): Promise<string | null> {
   try {
     const result = await bridge.downloadUpdate();
     if (result.completed) onDownloaded?.(result.state);
-    const actionError = shouldToastDesktopUpdateActionResult(result)
-      ? getDesktopUpdateActionError(result)
-      : null;
-    if (actionError) reportError(m(msg("Could not download update")), actionError);
-    return result.completed;
+    const actionError = getDesktopUpdateActionError(result);
+    if (actionError)
+      reportError((await getMessages())(msg("Could not download update")), actionError);
+    return result.completed ? getDesktopUpdateDownloadedVersion(result.state) : null;
   } catch (error) {
+    const m = await getMessages();
     reportError(
       m(msg("Could not start update download")),
       thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
     );
-    return false;
+    return null;
   }
 }
 
@@ -542,6 +540,7 @@ function SidebarUpdateControl({
         state,
         anchor: document.getElementById(releaseNotesTriggerId),
         install: (version) => installLocal(bridge, version),
+        m: messages,
         persistent: true,
         onClose: () => {
           restartCardOpenRef.current = false;
@@ -583,6 +582,7 @@ function SidebarUpdateControl({
             state: downloadedState,
             anchor: document.getElementById(releaseNotesTriggerId),
             install: (version) => installFromFooter(bridge, undefined, version),
+            m: messages,
           });
           // SCIENT-FORK:END
         },
@@ -623,7 +623,7 @@ function SidebarUpdateControl({
           stackedThreadToast({
             type: "error",
             title: gt`Could not check for updates`,
-            description: thrownErrorMessage(error, m) ?? gt`Update check failed.`,
+            description: thrownErrorMessage(error, messages) ?? gt`Update check failed.`,
           }),
         );
       });
@@ -647,8 +647,8 @@ function SidebarUpdateControl({
         // SCIENT-FORK:START — bulk and explicit Restart share the existing installer.
         ...(bridge && action !== "none"
           ? {
-              installLocal: (reportError) =>
-                installFromFooter(bridge, reportError, localUpdateVersion),
+              installLocal: (reportError, version) =>
+                installFromFooter(bridge, reportError, version),
             }
           : {}),
         admitServer,
@@ -662,7 +662,7 @@ function SidebarUpdateControl({
         stackedThreadToast({
           type: "error",
           title: gt`Could not update everything`,
-          description: thrownErrorMessage(error, m) ?? gt`An unexpected error occurred.`,
+          description: thrownErrorMessage(error, messages) ?? gt`An unexpected error occurred.`,
         }),
       );
     }

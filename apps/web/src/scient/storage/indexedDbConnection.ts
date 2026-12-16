@@ -1,3 +1,5 @@
+import { getMessages, mSource, type Msg } from "gt-react";
+
 /**
  * Browsers can close IndexedDB on versionchange or backend failure. Forget and reopen closed cached
  * connections so later transactions do not fail until reload.
@@ -6,7 +8,8 @@ export function createIndexedDbConnection(options: {
   readonly name: string;
   readonly version: number;
   readonly upgrade: (database: IDBDatabase) => void;
-  readonly blockedMessage: string;
+  /** Resolved when the connection is blocked, so it is in the language of that moment. */
+  readonly blockedMessage: string | Msg;
 }) {
   let current: Promise<IDBDatabase> | undefined;
   const open = () => {
@@ -37,7 +40,13 @@ export function createIndexedDbConnection(options: {
       request.addEventListener("blocked", () => {
         if (settled) return;
         settled = true;
-        reject(new Error(options.blockedMessage));
+        // A catalog that cannot load still rejects, in the source language.
+        void getMessages()
+          .then(
+            (m) => m(options.blockedMessage),
+            () => mSource(options.blockedMessage),
+          )
+          .then((message) => reject(new Error(message)));
       });
     });
     return opening;

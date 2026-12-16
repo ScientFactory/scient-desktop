@@ -9,7 +9,6 @@ import {
   DesktopUpdateFact,
   type DesktopUpdateFact as DesktopUpdateFactValue,
 } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -25,11 +24,10 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
-import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopObservability from "../../app/DesktopObservability.ts";
 // Read only at call time: the backend manager's stream imports this module.
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
-import { scientAnalyticsMetadata } from "../../backend/scientAnalyticsMetadata.ts";
+import { desktopAnalyticsSettings } from "../../backend/desktopAnalyticsSettings.ts";
 
 export const DESKTOP_UPDATE_FACTS_FILE = "desktop-update-facts.json";
 const MAX_FACT_AGE_MS = 14 * 86_400_000;
@@ -96,15 +94,7 @@ const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const random = yield* SecureRandom.SecureRandom;
-  const env = yield* HostProcess.Environment;
-  const metadata = scientAnalyticsMetadata(environment, env);
-  // Read once and shared with the updater's policy; a policy that cannot be used counts as off.
-  const telemetryAllowed = yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
-    Effect.map((found) => found?.document?.limits?.telemetry !== false),
-    Effect.orElseSucceed(() => false),
-  );
-  // The same rule as the rest of analytics: on unless switched off or denied by policy.
-  const enabled = metadata.SCIENT_ANALYTICS_ENABLED === "true" && telemetryAllowed;
+  const { enabled, metadata } = yield* desktopAnalyticsSettings;
   const buildChannel =
     metadata.SCIENT_ANALYTICS_BUILD_CHANNEL as DesktopUpdateFactValue["buildChannel"];
 

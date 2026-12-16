@@ -2,7 +2,7 @@ import type { Node as ProseMirrorNode } from "prosemirror-model";
 import type { EditorView, NodeView } from "prosemirror-view";
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import type { ScientMarkdownLinkOpenHandler } from "../linkOpen";
 import type { ScientMarkdownExternalPresentationRegistrar } from "./externalPresentation";
@@ -22,6 +22,7 @@ class ScientWikiLinkNodeView implements NodeView {
   constructor(
     node: ProseMirrorNode,
     private readonly view: EditorView,
+    private readonly messages: () => MessageResolver,
     private readonly onOpen: ScientMarkdownLinkOpenHandler | undefined,
     private readonly targetExists: ((target: string) => boolean | null) | undefined,
     getPos: () => number | undefined,
@@ -156,6 +157,7 @@ class ScientWikiLinkNodeView implements NodeView {
       "data-scient-markdown-wiki-target-state",
       exists === null ? "unknown" : exists ? "present" : "missing",
     );
+    const m = this.messages();
     this.dom.setAttribute(
       "aria-label",
       exists === false
@@ -172,6 +174,7 @@ export function createScientWikiLinkNodeView(
   node: ProseMirrorNode,
   view: EditorView,
   getPos: () => number | undefined,
+  messages: () => MessageResolver,
   onOpen?: ScientMarkdownLinkOpenHandler,
   targetExists?: (target: string) => boolean | null,
   registerWikiLink?: (link: HTMLElement, getPos: () => number | undefined) => () => void,
@@ -180,6 +183,7 @@ export function createScientWikiLinkNodeView(
   return new ScientWikiLinkNodeView(
     node,
     view,
+    messages,
     onOpen,
     targetExists,
     getPos,

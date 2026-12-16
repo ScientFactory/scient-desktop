@@ -1,4 +1,3 @@
-import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -14,11 +13,11 @@ import {
 import { linkOptions, useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
-import { useGT } from "gt-react";
+import { useMessages, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
-import { useClosedViewStore } from "../closedViewStore";
+import { reopenInOrder, useClosedViewStore } from "../closedViewStore";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
 import { effectiveShortcutsForCommand, resolveShortcutCommand } from "../keybindings";
@@ -75,6 +74,10 @@ const PREVIEW_FORWARDED_COMMANDS = [
   "rightPanel.toggleMaximized",
   "rightPanel.new",
   "rightPanel.close",
+  "rightPanel.nextTab",
+  "rightPanel.previousTab",
+  "rightPanel.toggleFiles",
+  "rightPanel.duplicateTab",
   "thread.copyReference",
   "preview.focusUrl",
   "preview.zoomIn",
@@ -119,6 +122,7 @@ const familyRow = (families: OwnerFamilies, ref: ScopedThreadRef) =>
   families.get(scopedThreadKey(ref))?.threads.find((row) => row.id === ref.threadId) ?? null;
 
 export function ReopenClosedViewShortcut() {
+  const m = useMessages();
   const gt = useGT();
   const navigate = useNavigate();
   const router = useRouter();
@@ -216,152 +220,164 @@ export function ReopenClosedViewShortcut() {
     });
   };
 
-  const reopenNext = useEffectEvent(async (request: ReopenNavigation) => {
-    const requested = new Set(useClosedViewStore.getState().entries.map((entry) => entry.id));
-    const workflowRunIds = new Map<EnvironmentId, ReadonlySet<string> | null>();
-    const ownerFamilies = new Map<string, OrchestrationV2ThreadFamily | null>();
-    let plan = planReopen(requested, workflowRunIds, ownerFamilies);
-    while (plan.restore) {
-      const restore = plan.restore;
-      // Only a workflow run about to be restored needs its environment's run list.
-      if (restore.kind === "panel-tab" && restore.surface.kind === "workflow-run") {
-        const id = EnvironmentId.make(restore.surface.environmentId);
-        if (workflowRunIds.has(id)) break;
-        if (appAtomRegistry.get(environmentShell.stateValueAtom(id)).status !== "live") break;
-        workflowRunIds.set(id, await readWorkflowRunIds(id));
-      } else {
-        // Only an owner about to be restored that the shell does not list needs its family read.
-        const ref = restore.threadRef;
-        const key = scopedThreadKey(ref);
-        if (
-          isGlobalPullRequests(ref) ||
-          isGlobalIssues(ref) ||
-          ownerFamilies.has(key) ||
-          readThreadShell(ref) !== null ||
-          useComposerDraftStore.getState().getDraftThreadByRef(ref) !== null
-        )
-          break;
-        ownerFamilies.set(key, await readThreadFamily(ref));
+  const reopenNext = useEffectEvent(
+    async (request: ReopenNavigation, reserved: ReadonlySet<string>, id?: string) => {
+      const requested = new Set(
+        id ? [id] : useClosedViewStore.getState().entries.map((entry) => entry.id),
+      );
+      for (const key of reserved) requested.delete(key);
+      const workflowRunIds = new Map<EnvironmentId, ReadonlySet<string> | null>();
+      const ownerFamilies = new Map<string, OrchestrationV2ThreadFamily | null>();
+      let plan = planReopen(requested, workflowRunIds, ownerFamilies);
+      while (plan.restore) {
+        const restore = plan.restore;
+        // Only a workflow run about to be restored needs its environment's run list.
+        if (restore.kind === "panel-tab" && restore.surface.kind === "workflow-run") {
+          const id = EnvironmentId.make(restore.surface.environmentId);
+          if (workflowRunIds.has(id)) break;
+          if (appAtomRegistry.get(environmentShell.stateValueAtom(id)).status !== "live") break;
+          workflowRunIds.set(id, await readWorkflowRunIds(id));
+        } else {
+          // Only an owner about to be restored that the shell does not list needs its family read.
+          const ref = restore.threadRef;
+          const key = scopedThreadKey(ref);
+          if (
+            isGlobalPullRequests(ref) ||
+            isGlobalIssues(ref) ||
+            ownerFamilies.has(key) ||
+            readThreadShell(ref) !== null ||
+            useComposerDraftStore.getState().getDraftThreadByRef(ref) !== null
+          )
+            break;
+          ownerFamilies.set(key, await readThreadFamily(ref));
+        }
+        plan = planReopen(requested, workflowRunIds, ownerFamilies);
       }
-      plan = planReopen(requested, workflowRunIds, ownerFamilies);
-    }
-    const { drop, restore } = plan;
-    for (const entry of drop) useClosedViewStore.getState().remove(entry.id);
-    if (!restore) {
-      if ([...workflowRunIds.values(), ...ownerFamilies.values()].includes(null)) {
-        toastManager.add({ type: "error", title: gt`Could not reopen view` });
-      }
-      return;
-    }
-    const drafts = useComposerDraftStore.getState();
-    const ref = restore.threadRef;
-    const globalPullRequests = isGlobalPullRequests(ref);
-    const globalIssues = isGlobalIssues(ref);
-    const workflowRun =
-      restore.kind === "panel-tab" && restore.surface.kind === "workflow-run"
-        ? restore.surface
-        : null;
-    const thread = globalPullRequests || globalIssues || workflowRun ? null : readThreadShell(ref);
-    if (!workflowRun) {
-      const owner = thread ?? drafts.getDraftThreadByRef(ref) ?? familyRow(ownerFamilies, ref);
-      const project = owner
-        ? readProject(scopeProjectRef(ref.environmentId, owner.projectId))
-        : null;
-      if (
-        !(await reopenClosedView(restore, { openPreview, workspaceAvailable: project !== null }))
-      ) {
-        useClosedViewStore.getState().defer(restore.id);
+      const { drop, restore } = plan;
+      for (const entry of drop) useClosedViewStore.getState().remove(entry.id);
+      if (!restore) {
+        if ([...workflowRunIds.values(), ...ownerFamilies.values()].includes(null)) {
+          toastManager.add({ type: "error", title: gt`Could not reopen view` });
+        }
         return;
       }
-      useClosedViewStore.getState().remove(restore.id);
-    }
-    // Workflows need a navigation to restore. Leave the entry for the next press
-    // if the user has already moved elsewhere.
-    if (router.history.location !== request.location) return;
-
-    let destination;
-    if (workflowRun) {
-      // The Workflows route opens the panel for the run it names.
-      destination = linkOptions({
-        to: "/workflows",
-        search: { env: workflowRun.environmentId, run: workflowRun.runId },
-      });
-    } else if (globalPullRequests || globalIssues) {
-      const selected = selectSelectedRightPanelSurface(
-        useRightPanelStore.getState().byThreadKey,
-        ref,
-      );
-      destination = globalPullRequests
-        ? linkOptions({
-            to: "/pull-requests",
-            search: pullRequestsSearchForRestore(readPullRequestListPreferences(), selected),
-          })
-        : linkOptions({
-            to: "/issues",
-            search: issuesSearchForRestore(readIssueListPreferences(), selected),
-          });
-    } else {
-      const draftId = thread === null ? drafts.getDraftIdByRef(ref) : null;
-      destination =
-        draftId !== null
-          ? linkOptions({ to: "/draft/$draftId", params: buildDraftThreadRouteParams(draftId) })
-          : linkOptions({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
-    }
-
-    const { history } = router;
-    const consumeWorkflowRun = () => {
-      if (
-        workflowRun &&
-        readWorkflowEnvironmentIds().includes(EnvironmentId.make(workflowRun.environmentId))
-      ) {
+      const drafts = useComposerDraftStore.getState();
+      const ref = restore.threadRef;
+      const globalPullRequests = isGlobalPullRequests(ref);
+      const globalIssues = isGlobalIssues(ref);
+      const workflowRun =
+        restore.kind === "panel-tab" && restore.surface.kind === "workflow-run"
+          ? restore.surface
+          : null;
+      const thread =
+        globalPullRequests || globalIssues || workflowRun ? null : readThreadShell(ref);
+      if (!workflowRun) {
+        const owner = thread ?? drafts.getDraftThreadByRef(ref) ?? familyRow(ownerFamilies, ref);
+        const project = owner
+          ? readProject(scopeProjectRef(ref.environmentId, owner.projectId))
+          : null;
+        if (
+          !(await reopenClosedView(restore, { openPreview, workspaceAvailable: project !== null }))
+        ) {
+          useClosedViewStore.getState().defer(restore.id);
+          return;
+        }
         useClosedViewStore.getState().remove(restore.id);
       }
-    };
-    if (router.buildLocation(destination).publicHref === history.location.href) {
-      const { reopenedViewId } = history.location.state;
-      await navigate({ ...destination, state: reopenedViewId ? { reopenedViewId } : {} });
-      consumeWorkflowRun();
-      return;
-    }
+      // Workflows need a navigation to restore. Leave the entry for the next press
+      // if the user has already moved elsewhere.
+      if (router.history.location !== request.location) return;
 
-    // An allowing blocker can defer the commit. Only the reopen's first history hop extends the queue.
-    const unsubscribe = history.subscribe(({ location, action }) => {
-      if (location === request.location) return;
-      unsubscribe();
-      if (action.type === "PUSH" && location.state.reopenedViewId === restore.id) {
-        request.location = location;
-        // The workflow run is reopened by navigation, which an unsaved draft can block.
-        consumeWorkflowRun();
+      let destination;
+      if (workflowRun) {
+        // The Workflows route opens the panel for the run it names.
+        destination = linkOptions({
+          to: "/workflows",
+          search: { env: workflowRun.environmentId, run: workflowRun.runId },
+        });
+      } else if (globalPullRequests || globalIssues) {
+        const selected = selectSelectedRightPanelSurface(
+          useRightPanelStore.getState().byThreadKey,
+          ref,
+        );
+        destination = globalPullRequests
+          ? linkOptions({
+              to: "/pull-requests",
+              search: pullRequestsSearchForRestore(readPullRequestListPreferences(), selected),
+            })
+          : linkOptions({
+              to: "/issues",
+              search: issuesSearchForRestore(readIssueListPreferences(), selected),
+            });
+      } else {
+        const draftId = thread === null ? drafts.getDraftIdByRef(ref) : null;
+        destination =
+          draftId !== null
+            ? linkOptions({ to: "/draft/$draftId", params: buildDraftThreadRouteParams(draftId) })
+            : linkOptions({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
       }
-    });
-    // TanStack leaves navigate pending when a history blocker declines the push.
-    const canceled = Promise.withResolvers<void>();
-    const unsubscribeBlocked = onNavigationBlocked(history, (state) => {
-      if (state.reopenedViewId === restore.id) canceled.resolve();
-    });
-    const stopWatching = () => {
-      unsubscribeBlocked();
-      unsubscribe();
-    };
-    try {
-      await Promise.race([
-        navigate({ ...destination, state: { reopenedViewId: restore.id } }),
-        canceled.promise,
-      ]);
-    } catch (error) {
-      stopWatching();
-      throw error;
-    }
-    stopWatching();
-  });
 
-  const enqueueReopen = useEffectEvent(() => {
+      return {
+        id: restore.id,
+        navigate: async () => {
+          if (router.history.location !== request.location) return;
+          const { history } = router;
+          const consumeWorkflowRun = () => {
+            if (
+              workflowRun &&
+              readWorkflowEnvironmentIds().includes(EnvironmentId.make(workflowRun.environmentId))
+            ) {
+              useClosedViewStore.getState().remove(restore.id);
+            }
+          };
+          if (router.buildLocation(destination).publicHref === history.location.href) {
+            const { reopenedViewId } = history.location.state;
+            await navigate({ ...destination, state: reopenedViewId ? { reopenedViewId } : {} });
+            consumeWorkflowRun();
+            return;
+          }
+
+          // An allowing blocker can defer the commit. Only the reopen's first history hop extends the queue.
+          const unsubscribe = history.subscribe(({ location, action }) => {
+            if (location === request.location) return;
+            unsubscribe();
+            if (action.type === "PUSH" && location.state.reopenedViewId === restore.id) {
+              request.location = location;
+              // The workflow run is reopened by navigation, which an unsaved draft can block.
+              consumeWorkflowRun();
+            }
+          });
+          // TanStack leaves navigate pending when a history blocker declines the push.
+          const canceled = Promise.withResolvers<void>();
+          const unsubscribeBlocked = onNavigationBlocked(history, (state) => {
+            if (state.reopenedViewId === restore.id) canceled.resolve();
+          });
+          const stopWatching = () => {
+            unsubscribeBlocked();
+            unsubscribe();
+          };
+          try {
+            await Promise.race([
+              navigate({ ...destination, state: { reopenedViewId: restore.id } }),
+              canceled.promise,
+            ]);
+          } catch (error) {
+            stopWatching();
+            throw error;
+          }
+          stopWatching();
+        },
+      };
+    },
+  );
+
+  const enqueueReopen = useEffectEvent((id?: string) => {
     const location = router.history.location;
     const previous = reopenNavigation.current;
     const request = previous?.location === location ? previous : { location };
     reopenNavigation.current = request;
     pending.current = pending.current
-      .then(() => reopenNext(request))
+      .then(() => reopenInOrder((reserved) => reopenNext(request, reserved, id)))
       .catch((error: unknown) => {
         toastManager.add({
           type: "error",
@@ -399,11 +415,15 @@ export function ReopenClosedViewShortcut() {
       event.stopPropagation();
       if (!event.repeat) enqueueReopen();
     };
+    const onReopen = (event: Event) =>
+      enqueueReopen((event as CustomEvent<string | undefined>).detail);
+    window.addEventListener("scient:reopen-tab", onReopen);
     window.addEventListener("keydown", onKeyDown, true);
     const unsubscribe = window.desktopBridge?.onMenuAction((action) => {
       if (action === "view.reopenClosed" && !isCommandPaletteOpen()) enqueueReopen();
     });
     return () => {
+      window.removeEventListener("scient:reopen-tab", onReopen);
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };

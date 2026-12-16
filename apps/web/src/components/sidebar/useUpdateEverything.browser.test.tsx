@@ -46,7 +46,8 @@ const testState = vi.hoisted(() => ({
     >(),
   // The real run module, so a Retry runs against what the hook last published.
   runModule: undefined as typeof import("./updateEverythingRun") | undefined,
-  showResult: vi.fn<(result: { readonly failures: ReadonlyArray<string> }) => void>(),
+  showResult:
+    vi.fn<(result: { readonly failures: ReadonlyArray<string> }, resolve: unknown) => void>(),
   updateServer:
     vi.fn<
       (request: {
@@ -694,6 +695,7 @@ describe("Scient-managed runtimes and self-updating remotes", () => {
     expect(testState.updateServer).toHaveBeenCalledTimes(2);
     expect(testState.showResult).toHaveBeenCalledWith(
       expect.objectContaining({ updatedProviders: 0, failures: [] }),
+      expect.any(Function),
     );
   });
 
@@ -789,7 +791,7 @@ describe("this app's restart at the end of a pass", () => {
     });
     await act(async () => {
       await _fixture.current!.run({
-        downloadLocal: async () => true,
+        downloadLocal: async () => "0.6.30",
         installLocal,
         localWorkBlocksRestart,
       });
@@ -865,6 +867,7 @@ describe("servers on machines still updating providers", () => {
     // Neither failed nor updated: the circle offers it again once the machine is idle.
     expect(testState.showResult).toHaveBeenCalledWith(
       expect.objectContaining({ updatedServers: 1, failures: [] }),
+      expect.any(Function),
     );
     expect(run.useUpdateEverythingRun()).toBeNull();
   });
@@ -880,6 +883,7 @@ describe("servers on machines still updating providers", () => {
     ]);
     expect(testState.showResult).toHaveBeenCalledWith(
       expect.objectContaining({ updatedServers: 1, failures: [] }),
+      expect.any(Function),
     );
   });
 });

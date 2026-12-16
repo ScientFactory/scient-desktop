@@ -1,4 +1,4 @@
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import type { ScientCitationStyleSummary } from "@t3tools/contracts";
 import { CheckIcon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -35,6 +35,7 @@ export function CitationStylePicker(props: {
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { environmentId, root } = props.project;
   const current = useProjectCitationStyle(props.project);
   const canChange = useCanChangeLibrary(environmentId);
@@ -58,7 +59,7 @@ export function CitationStylePicker(props: {
               setSearch({
                 query,
                 results: [],
-                message: sourcesErrorMessage(cause),
+                message: sourcesErrorMessage(cause, m),
               });
             }
           },
@@ -70,7 +71,7 @@ export function CitationStylePicker(props: {
       active = false;
       clearTimeout(timer);
     };
-  }, [environmentId, query, root]);
+  }, [environmentId, query, root, m]);
 
   const chosen = current?._tag === "ready" || current?._tag === "unavailable" ? current : null;
   const choose = async (styleId: string | null) => {
@@ -83,7 +84,7 @@ export function CitationStylePicker(props: {
       if (result.error === null) props.onClose();
       else setError(result.error);
     } catch (cause) {
-      setError(sourcesErrorMessage(cause));
+      setError(sourcesErrorMessage(cause, m));
     }
     setPending(false);
   };

@@ -2,7 +2,7 @@ import type { ScientReviewDecision } from "@scientfactory/scient-sources";
 import type { ScientSystematicReviewConflictsResult } from "@t3tools/contracts";
 import { msg, part, plural, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export type ReviewVersionDifferences = NonNullable<
   ScientSystematicReviewConflictsResult["differences"]
@@ -53,7 +53,7 @@ const count = (value: number) => value.toLocaleString();
 /** All that differs, as counts, before any row; also said when nothing in the rows differs. */
 export function differenceCounts(
   differences: ReviewVersionDifferences,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const { decisions, searches, records } = differences;
   const counts = [
@@ -125,7 +125,7 @@ const onlyIn = (here: unknown, other: unknown): "here" | "other" | null =>
 /** What a row is about, and how the two versions stand on it. */
 export function rowHeading(
   row: Row,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): {
   readonly key: string;
   readonly title: string;
@@ -173,7 +173,7 @@ export function rowHeading(
 }
 
 /** One version's decision on a record: the decision and reason, when, an agent's marked, the note. */
-export function decisionText(side: DecisionSide, resolve: MessageResolver = m): string {
+export function decisionText(side: DecisionSide, resolve: MessageResolver): string {
   if (!side) return "";
   return [
     [
@@ -198,7 +198,7 @@ export function decisionText(side: DecisionSide, resolve: MessageResolver = m): 
 export function searchText(
   side: SearchSide,
   only: "here" | "other" | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   if (!side) return "";
   const shown = count(side.records);

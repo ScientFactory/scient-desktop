@@ -15,7 +15,7 @@ import { randomUUID } from "../../lib/utils.ts";
 import type { ScientAnalyticsUiEvent } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { describeVoiceError } from "./voiceErrorPresentation.ts";
 import {
   correctVoiceTranscript,
@@ -24,7 +24,7 @@ import {
 import type { VoiceWavClip } from "./voiceWavEncoder.ts";
 
 /** Shown when a recording held no words, in the interface language. */
-const emptyTranscriptMessage = () => m(msg("No speech detected"));
+const emptyTranscriptMessage = (m: MessageResolver) => m(msg("No speech detected"));
 
 export type VoiceJobPhase = "transcribing" | "correcting";
 
@@ -56,6 +56,8 @@ export interface VoiceJobInput {
   readonly language: VoiceTranscriptionLanguage | undefined;
   readonly loadVocabulary?: (() => Promise<DictationVocabulary>) | undefined;
   readonly recordAnalytics: (event: ScientAnalyticsUiEvent) => void;
+  /** Resolves `fail` messages in the interface language at the moment the job fails. */
+  readonly messages: MessageResolver;
   /** Called at most once, after the job has left the store. */
   readonly deliver: (text: string, send: boolean) => void;
   /** Called at most once, after the job has left the store. */
@@ -224,7 +226,7 @@ async function run(job: VoiceJob): Promise<void> {
           durationMs: performance.now() - job.startedAt,
         },
       });
-      input.fail(emptyTranscriptMessage());
+      input.fail(emptyTranscriptMessage(input.messages));
     }
     return;
   }
@@ -285,7 +287,7 @@ async function run(job: VoiceJob): Promise<void> {
           transcriptionDurationMs: job.transcriptionDurationMs,
         },
       });
-      input.fail(emptyTranscriptMessage());
+      input.fail(emptyTranscriptMessage(input.messages));
       return;
     }
     if (!input.correction) {
@@ -327,7 +329,7 @@ async function run(job: VoiceJob): Promise<void> {
         transcriptionDurationMs: performance.now() - startedAt,
       },
     });
-    input.fail(describeVoiceError(error));
+    input.fail(describeVoiceError(error, input.messages));
   }
 }
 

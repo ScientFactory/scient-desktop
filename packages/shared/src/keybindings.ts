@@ -13,6 +13,7 @@ import {
 
 export {
   createKeybindingShortcutMatcher,
+  ctrlShiftPunctuationKey,
   duplicateSymbolLetterKey,
   EVENT_CODE_SHORTCUT_KEYS,
   isMacPlatform,
@@ -149,6 +150,16 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+m", command: "modelPicker.toggle", when: "!terminalFocus" },
   { key: "mod+shift+h", command: "composer.host", when: "!terminalFocus" },
   { key: "mod+shift+e", command: "composer.effort", when: "!terminalFocus" },
+  {
+    key: "ctrl+shift+,",
+    command: "composer.decreaseEffort",
+    when: "!terminalFocus && !previewFocus && (!editableFocus || composerFocus)",
+  },
+  {
+    key: "ctrl+shift+.",
+    command: "composer.increaseEffort",
+    when: "!terminalFocus && !previewFocus && (!editableFocus || composerFocus)",
+  },
   { key: "mod+shift+a", command: "composer.mode", when: "!terminalFocus" },
   { key: "mod+shift+x", command: "composer.workspace", when: "!terminalFocus" },
   { key: "mod+shift+g", command: "composer.branch", when: "!terminalFocus" },
@@ -161,6 +172,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+]", command: "thread.next" },
   { key: "cmd+shift+[", command: "terminal.previous", when: "terminalFocus && isMac" },
   { key: "cmd+shift+]", command: "terminal.next", when: "terminalFocus && isMac" },
+  // SCIENT-FORK: Ctrl+Tab stays with right-panel tabs; thread.recent.* have no default binding.
   { key: "mod+shift+c", command: "thread.copyReference", when: "!terminalFocus" },
   { key: "mod+shift+s", command: "thread.settle", when: "!terminalFocus" },
   { key: "mod+shift+p", command: "thread.pin", when: "!terminalFocus" },

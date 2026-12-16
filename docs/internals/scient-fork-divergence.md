@@ -148,15 +148,14 @@ merge resolution.
 Every fork, from web, mobile and MCP, is T3's `thread.fork` through the Orchestrator. Scient's
 choices ride on it as `scient: { boundary, workspaceMode }` (`scientConversationFork.ts`): the
 boundary is an assistant response, a user message or a running turn. A command without them
-(mobile, MCP) forks after the settled run its source point names. The Orchestrator's one mount
-hands every fork that is not a side chat to
-[`ConversationForkDispatch`](../../apps/server/src/orchestration-v2/scient-fork/ConversationForkDispatch.ts):
-[`ConversationForkService.admit`](../../apps/server/src/orchestration-v2/scient-fork/ConversationForkService.ts)
-hydrates legacy source facts through `LegacyV1ThreadImporter` and uses
-[`ConversationForkPlan`](../../apps/server/src/orchestration-v2/scient-fork/ConversationForkPlan.ts)
-to freeze the exact retained prefix; T3's `ThreadForkService` builds the thread and transfer; the
-frozen facts replace T3's live source link. Side chats stay T3's live view and carry none of a
-parent's fork state. A mobile or MCP fork whose project or folder is unavailable works in T3's
+(mobile, MCP) forks after the settled run its source point names. All forks share the Orchestrator's runtime check,
+transfer allocation, group planning, `ThreadForkService` call and event sequence.
+For a conversation fork, [admission](../../apps/server/src/orchestration-v2/scient-fork/ConversationForkService.ts)
+hydrates legacy source facts and [plans the exact retained prefix](../../apps/server/src/orchestration-v2/scient-fork/ConversationForkPlan.ts).
+[ConversationForkDispatch](../../apps/server/src/orchestration-v2/scient-fork/ConversationForkDispatch.ts)
+replaces the live link with frozen facts and commits the history, draft and workspace setup
+in the same transaction. An empty prefix has no transfer. Side chats keep T3's live view.
+A mobile or MCP fork whose project or folder is unavailable works in T3's
 folder without a restore point, as before; a web fork requires its project.
 
 1. The service checks the owning project, source message/run, actual workspace, retained
@@ -393,13 +392,13 @@ Session and adapter policies live in
 [`orchestration-v2/scient-provider/`](../../apps/server/src/orchestration-v2/scient-provider/).
 The adapter still owns its native provider protocol.
 
-| Host mount                                                     | Extracted owners                                                                                                             | Boundary to preserve                                                                                  |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `ProviderSessionManager.ts`                                    | `StartupSessionHold.ts`, `SessionRetirement.ts`, `SessionAuthority.ts`, `ProviderTextSnapshots.ts`, `PiSessionFileLeases.ts` | Exact runtime/generation admission, physical release/join, text-snapshot consumers and Pi file leases |
-| `Adapters/CodexAdapterV2.ts`                                   | `CodexNativeSession.ts`, `CodexPresentation.ts`, `ProviderTextSnapshots.ts`, `NativeTurnReceipts.ts`                         | Launch-scoped capacity/selection, offered-versus-accepted receipt and native presentation             |
-| `Adapters/ClaudeAdapterV2.ts`, package-owned OpenCode adapters | `ClaudeWorkflowMemberPresentation.ts`, `provider/OpenCodeDriverComposition.ts`, package-owned `turnAcceptance.ts`            | Coordinator-owned workflow observations and provider-confirmed prompt boundaries                      |
-| Package-owned Pi adapter                                       | `provider/PiDriverComposition.ts`, package-owned `inputCapabilities.ts` and `nativeSelection.ts`, `NativeTurnReceipts.ts`    | Native input eligibility and confirmed selection without moving Pi protocol/FS reads                  |
-| `Adapters/NativeSessionAdapterV2.ts`, `OmpAdapterV2.ts`        | `NativeProducerLifecycle.ts`, `NativeTurnReceipts.ts`, `OmpProcessOwnership.ts`                                              | Retained native producers and OMP process ownership; Pi remains a separate protocol                   |
+| Host mount                                                   | Extracted owners                                                                                                             | Boundary to preserve                                                                                  |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `ProviderSessionManager.ts`                                  | `StartupSessionHold.ts`, `SessionRetirement.ts`, `SessionAuthority.ts`, `ProviderTextSnapshots.ts`, `PiSessionFileLeases.ts` | Exact runtime/generation admission, physical release/join, text-snapshot consumers and Pi file leases |
+| `Adapters/CodexAdapter.ts`                                   | `CodexNativeSession.ts`, `CodexPresentation.ts`, `ProviderTextSnapshots.ts`, `NativeTurnReceipts.ts`                         | Launch-scoped capacity/selection, offered-versus-accepted receipt and native presentation             |
+| `Adapters/ClaudeAdapter.ts`, package-owned OpenCode adapters | `ClaudeWorkflowMemberPresentation.ts`, `provider/OpenCodeDriverComposition.ts`, package-owned `turnAcceptance.ts`            | Coordinator-owned workflow observations and provider-confirmed prompt boundaries                      |
+| Package-owned Pi adapter                                     | `provider/PiDriverComposition.ts`, package-owned `inputCapabilities.ts` and `nativeSelection.ts`, `NativeTurnReceipts.ts`    | Native input eligibility and confirmed selection without moving Pi protocol/FS reads                  |
+| `Adapters/NativeSessionAdapterV2.ts`, `OmpAdapterV2.ts`      | `NativeProducerLifecycle.ts`, `NativeTurnReceipts.ts`, `OmpProcessOwnership.ts`                                              | Retained native producers and OMP process ownership; Pi remains a separate protocol                   |
 
 [`AntigravityTurnOutcome.ts`](../../apps/server/src/provider/acp/AntigravityTurnOutcome.ts) keeps
 its trajectory reads and Google API error mapping, with marked `httpStatus` fields. One marked
@@ -538,6 +537,21 @@ These bounded compatibility repairs do not authorize general renumbering or ledg
 
 ## Provider context delivery
 
+A fork keeps the full visible transcript. Automatic context starts at the last started
+`/clear` in the selected prefix, following T3's scheduled-session and cancellation rules.
+The fork stores that position and any interleaved exclusions with its provisioning record.
+A reset prompt opened as a draft starts with empty context and creates no transfer.
+When an earlier reply lands after a later prompt, forking the reply drops the later turn
+and keeps the original positions for looking up frozen versions. Live T3 forks and older
+copied transcripts contribute reset markers from their inherited prompts. Older frozen
+forks use saved prompts and skip runs known to have been queued or cancelled before
+starting at the time of the fork. The server caches those results by database, thread and
+fork command. Older handoffs without positions use item IDs to exclude cleared messages.
+A summary that cannot be split across a reset stays available by explicit read. A later parent reset cannot
+change an earlier selection.
+For a truncated context, use portable delivery because a native end point alone cannot
+prove which earlier turns the provider would include.
+
 `ConversationForkNativeSource` freezes ownership proof into destination metadata. Admission and
 `ProviderTurnStartService` recheck the selected instance, driver, capabilities, source root run,
 accepted attempt, provider thread, and inclusive boundary. Codex requires a strong native turn.
@@ -629,10 +643,12 @@ the history before it. Only a fork with nothing to show, or a real workspace los
 
 ## History by reference and request recovery
 
-A fork does not copy its history. `scient_fork_history` lists, in order, the items it shows: each
-item's owner, type, message and turn facts, written once in the admission transaction. Entries
-point at the item's owner, so a fork of a fork points straight at the original items, and at the
-parent's copies where it has them. The list is fixed.
+`scient_read_fork_history` lists the items a fork shows in order. Full 32-item blocks can
+be shared across forks. The tail and older rows live in `scient_fork_history`. Each member
+points straight at its owner. When a nested fork matches its parent's block at the same
+position, the writer can add a reference directly. It compares every member and the count
+with the retained plan before committing. The child keeps its own frozen versions, so
+changing the parent or releasing its block reference cannot change the child's history.
 
 The fork never changes afterwards. Before any event rewrites an item or message a fork shows,
 `EventSink` keeps the stored version for that fork in `scient_fork_frozen_items` (same
@@ -665,7 +681,27 @@ outcome retains that identity and the unsent draft; retry reads the durable comm
 provisioning status. Once the server is ready, retry resumes only client handoff/navigation.
 Leaving the conversation cannot cancel committed server work or let its completion steal navigation.
 
+### Deleting a fork
+
+Discovery walks from live threads, pending merge-backs and saved handoffs to their sources
+on a reader. Before each Scient delete batch the writer checks the same graph in reverse,
+starting at the single deleted thread. Scient migration 33 indexes the run fork, shared block
+and legacy handoff lookups. Keep the two traversals in sync when adding an ownership edge.
+Both paths check deletion, pending work and active delegation. A deleted intermediate fork
+can still connect a live thread to its source.
+
 ## Omitted-history recovery
+
+Migration 155 replaces the handoff reader and resets the handoff scan cursor. It leaves
+existing payloads in place. Background maintenance can pack accepted delivery records over
+4 MiB and up to 8 MiB as ordered 64 KiB frames. Each frame carries a checksum. The envelope
+checks the entire sequence, and the writer compares the decoded bytes with the current row
+before swapping. Pending deliveries and larger records stay intact. The original 4 MiB
+single-frame limit still applies to tools. For future schema rebuilds use the view helpers
+in `156_PackedHistoryGuards.ts`. Migration 156 rejects direct JSON rewrites that leave a
+packed copy unchanged. Read the full payload through the view and clear `scient_packed`
+in the same update when replacing it. Doctor restores the original JSON one receipt at a time and keeps
+the migration ledger, so older servers still refuse the upgraded profile.
 
 A fork's first provider turn receives a bounded transcript, so older items can be omitted. Recovery
 pointers name `scient_thread_inspect`, upstream's `t3_thread_read` under Scient's tool prefix; it

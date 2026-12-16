@@ -1,6 +1,6 @@
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadShells } from "~/state/threads";
 
@@ -8,7 +8,7 @@ import { environmentThreadShells } from "~/state/threads";
 export function activityConversation(
   entry: { readonly threadId?: ThreadId | undefined },
   environmentId: EnvironmentId,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ) {
   if (!entry.threadId) return undefined;
   if (entry.threadId === ThreadId.make("scient-accounts-check"))

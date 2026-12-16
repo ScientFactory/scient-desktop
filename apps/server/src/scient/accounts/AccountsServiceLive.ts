@@ -1340,8 +1340,17 @@ export const layer = Layer.effect(
         ...(state.keyLinks ? { keyLinks: state.keyLinks } : {}),
         ...(state.detachedKeyLinks ? { detachedKeyLinks: state.detachedKeyLinks } : {}),
         stores: {
-          scient: { protection },
-          keychain: { available: protection === "keychain", platform: sources.platform },
+          scient: {
+            protection,
+            credentialsHelper: vault.credentialsHelper,
+            usesHelper: vault.usesHelper(),
+            ...(vault.developmentIdentity ? { developmentIdentity: true } : {}),
+            ...(vault.moveFailed ? { moveFailed: true } : {}),
+          },
+          keychain: {
+            available: protection === "keychain",
+            platform: sources.platform,
+          },
           onePassword: state.onePasswordStatus,
           cli: cliStores.statuses(),
         },
@@ -1395,8 +1404,10 @@ export const layer = Layer.effect(
         supportsPaperHandoff: true,
       } satisfies AccountsSnapshot;
     });
+    const chromeLoans = new Set<() => void>();
     const publish = Effect.fn("AccountsService.publish")(function* (invalidateKeys = true) {
       if (invalidateKeys) bindingRevision++;
+      for (const check of chromeLoans) check();
       yield* PubSub.publish(events, yield* snapshotNow);
       yield* refreshShown;
     });
@@ -5556,6 +5567,8 @@ export const layer = Layer.effect(
         }),
       ),
       snapshot: Effect.tap(locked(snapshotNow), () => refreshShown),
+      verifyVault: vault.verify,
+      probeVault: vault.probe,
       apiKeys: locked(
         Effect.sync(() =>
           state.accounts.flatMap(({ summary }) =>
@@ -5898,6 +5911,7 @@ export const layer = Layer.effect(
         profileId: BrowserProfileId,
         threadId: ProfileThreadId,
         open: Effect.Effect<A, E, R>,
+        chrome?: { readonly scope: AccountSessionScope; readonly lifetime: AbortController },
       ) {
         return yield* Effect.acquireUseRelease(
           locked(
@@ -5905,6 +5919,32 @@ export const layer = Layer.effect(
               const record = effectiveProfile(state.profiles, profileId);
               if (record.removed || record.retired)
                 return yield* fail("denied", "This profile was removed.");
+              if (chrome) {
+                // Revocation detaches the debugger without navigating or closing the user's page.
+                const { scope, lifetime } = chrome;
+                const target = { type: "profile" as const, profileId };
+                const check = () => {
+                  const controls = targetControls(target);
+                  if (
+                    !controls ||
+                    authorizationDecision(
+                      state.agentAccess,
+                      controls,
+                      scope,
+                      conversationGrants.has(grantKey(scope.threadId, target)),
+                    ).decision !== "allowed" ||
+                    pinnedRefusal(scope, target) !== undefined
+                  )
+                    lifetime.abort();
+                };
+                check();
+                if (lifetime.signal.aborted)
+                  return yield* fail("denied", "Chrome profile access changed.");
+                chromeLoans.add(check);
+                lifetime.signal.addEventListener("abort", () => chromeLoans.delete(check), {
+                  once: true,
+                });
+              }
               const token = Symbol(threadId);
               const opening = admitting.get(profileId) ?? new Map<symbol, ProfileThreadId>();
               admitting.set(profileId, opening.set(token, threadId));
@@ -5912,8 +5952,9 @@ export const layer = Layer.effect(
             }),
           ),
           () => open,
-          (token) =>
+          (token, exit) =>
             Effect.sync(() => {
+              if (exit._tag === "Failure") chrome?.lifetime.abort();
               const opening = admitting.get(profileId);
               opening?.delete(token);
               if (opening?.size === 0) admitting.delete(profileId);

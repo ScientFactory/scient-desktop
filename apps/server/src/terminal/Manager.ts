@@ -79,6 +79,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
+import { writeTerminalBrowserCommand } from "./browserCommand.ts";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
@@ -90,6 +91,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { increment, terminalSessionsTotal } from "../observability/Metrics.ts";
 import { expandHomeVariable } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProcessRunner from "../processRunner.ts";
+import * as WindowsProcessTable from "../process/windowsProcessTable.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
@@ -278,7 +280,10 @@ export class TerminalManager extends Context.Service<
       readonly terminalId?: string;
     }) => Effect.Effect<void>;
 
-    readonly hasActiveSubprocess: (input: { readonly threadId: string }) => Effect.Effect<boolean>;
+    // SCIENT-FORK: a restart checks every session, including stop-on-settle terminals.
+    readonly hasActiveSubprocess: (
+      input: { readonly threadId: string } | { readonly forRestart: true },
+    ) => Effect.Effect<boolean>;
 
     readonly subscribe: (
       listener: (event: TerminalEvent) => Effect.Effect<void>,
@@ -1151,6 +1156,10 @@ const windowsProcessTableSnapshot = Effect.fn("terminal.windowsProcessTableSnaps
   TerminalSubprocessCheckError,
   ProcessRunner.ProcessRunner
 > {
+  const native = yield* WindowsProcessTable.readWindowsProcessTableNative();
+  if (native !== null) {
+    return processTableSnapshotFromProcesses(native);
+  }
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const powershell = windowsPowerShellPath(yield* HostProcess.Environment);
   const command =
@@ -1953,6 +1962,7 @@ function createTerminalSpawnEnv(
   platform: NodeJS.Platform,
   home: string,
   threadId: string,
+  browserCommand: string | undefined,
 ): NodeJS.ProcessEnv {
   const envName = (key: string) => (platform === "win32" ? key.toUpperCase() : key);
   const unset = new Set(runtimeUnsetEnv.map(envName));
@@ -1985,6 +1995,15 @@ function createTerminalSpawnEnv(
     }
   }
   spawnEnv[PortScanner.AGENT_THREAD_ENV] = threadId;
+  // A BROWSER the user or provider set, even an empty one, wins over T3's browser,
+  // and so does a provider instance that removes BROWSER.
+  if (
+    browserCommand !== undefined &&
+    !unset.has("BROWSER") &&
+    !Object.hasOwn(spawnEnv, "BROWSER")
+  ) {
+    spawnEnv.BROWSER = browserCommand;
+  }
   // launchd starts the background service with no locale; shells in the C locale mismeasure non-ASCII prompts.
   if (platform === "darwin" && !spawnEnv.LC_ALL && !spawnEnv.LC_CTYPE && !spawnEnv.LANG) {
     spawnEnv.LC_CTYPE = "en_US.UTF-8";
@@ -2031,6 +2050,8 @@ interface TerminalManagerOptions {
   env?: NodeJS.ProcessEnv;
   managedBinaryCacheDir?: string;
   managedBinaryToolsDir?: string;
+  /** What integrated terminals get as BROWSER unless they already have one. */
+  browserCommand?: string;
   subprocessInspector?: TerminalSubprocessInspector;
   processTable?: Effect.Effect<
     ReadonlyArray<ResourceMonitorProcessTableEntry>,
@@ -2136,7 +2157,8 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
 export const make = Effect.fn("TerminalManager.make")(function* (
   deriveConfigMap: typeof deriveProviderInstanceConfigMap,
 ) {
-  const { terminalLogsDir, providerStatusCacheDir, baseDir } = yield* ServerConfig.ServerConfig;
+  const config = yield* ServerConfig.ServerConfig;
+  const { terminalLogsDir, providerStatusCacheDir, baseDir } = config;
   const ptyAdapter = yield* PtyAdapter.PtyAdapter;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
@@ -2153,6 +2175,13 @@ export const make = Effect.fn("TerminalManager.make")(function* (
       env,
     }),
   );
+  const browserCommand = yield* writeTerminalBrowserCommand(config).pipe(
+    Effect.catch((cause) =>
+      Effect.logWarning("terminal BROWSER command unavailable", { cause }).pipe(
+        Effect.as(undefined),
+      ),
+    ),
+  );
   return yield* makeWithOptions({
     logsDir: terminalLogsDir,
     ptyAdapter,
@@ -2163,6 +2192,7 @@ export const make = Effect.fn("TerminalManager.make")(function* (
     ),
     managedBinaryCacheDir: providerStatusCacheDir,
     managedBinaryToolsDir: path.join(baseDir, "tools"),
+    ...(browserCommand === undefined ? {} : { browserCommand }),
     registerTerminalProcesses: portDiscovery.registerTerminalProcesses,
     unregisterTerminal: portDiscovery.unregisterTerminal,
     resolveProviderInstanceEnvironment,
@@ -3517,6 +3547,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               platform,
               yield* HostProcess.HomeDirectory,
               session.threadId,
+              options.browserCommand,
             );
             // Append managed install directories so agent commands resolve without shadowing user/system tools.
             if (
@@ -4977,26 +5008,47 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     yield* closeIdle(input);
   });
 
-  const hasActiveSubprocess = Effect.fn("terminal.hasActiveSubprocess")(function* (input: {
-    readonly threadId: string;
-  }) {
-    // Settling closes stopOnSettle sessions, so their work must not hold settlement back.
-    const running = (yield* sessionsForThread(input.threadId)).filter(
+  // SCIENT-FORK:START — one fresh process snapshot, failing closed only for automatic restart.
+  const hasActiveSubprocess = Effect.fn("terminal.hasActiveSubprocess")(function* (
+    input:
+      | {
+          readonly threadId: string;
+        }
+      | { readonly forRestart: true },
+  ) {
+    const restarting = "forRestart" in input;
+    const sessions = restarting
+      ? [...(yield* readManagerState).sessions.values()]
+      : yield* sessionsForThread(input.threadId);
+    if (
+      restarting &&
+      sessions.some(
+        (session) =>
+          session.status === "starting" ||
+          (session.status === "running" && !Number.isInteger(session.pid)),
+      )
+    )
+      return true;
+    const running = sessions.filter(
       (session): session is TerminalSessionState & { pid: number } =>
-        session.status === "running" && Number.isInteger(session.pid) && !session.stopOnSettle,
+        session.status === "running" &&
+        Number.isInteger(session.pid) &&
+        (restarting || !session.stopOnSettle),
     );
+    // SCIENT-FORK:END
     if (running.length === 0) return false;
     const { inspector } = yield* acquireSubprocessInspector(
       platform === "win32" ? CLOSE_IDLE_QUERY_TIMEOUT.win32 : CLOSE_IDLE_QUERY_TIMEOUT.posix,
     );
-    // A failed process query falls back to the last poll's answer.
+    // SCIENT-FORK:START — never treat an unreadable process tree as safe to interrupt.
     const isActive = (session: (typeof running)[number]) =>
       Result.isFailure(inspector)
-        ? Effect.succeed(session.hasRunningSubprocess)
+        ? Effect.succeed(restarting || session.hasRunningSubprocess)
         : inspector.success(session.pid, session.shell).pipe(
             Effect.map((result) => result.hasRunningSubprocess),
-            Effect.orElseSucceed(() => session.hasRunningSubprocess),
+            Effect.orElseSucceed(() => restarting || session.hasRunningSubprocess),
           );
+    // SCIENT-FORK:END
     return Option.isSome(yield* Effect.findFirst(running, isActive));
   });
 

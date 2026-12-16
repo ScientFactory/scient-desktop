@@ -1,6 +1,7 @@
 import type { Dispatch, SetStateAction, RefObject } from "react";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
-import { AlertTriangle, ChevronDown, ChevronUp, Copy } from "lucide-react";
+import { FileNotice, FileVersionReview, MissingFileNotice } from "../../fileSurfaces/FileNotice";
+import { ChevronDown, ChevronUp, Copy } from "lucide-react";
 import { T, useGT } from "gt-react";
 
 import { Button } from "~/components/ui/button";
@@ -60,14 +61,14 @@ export function ScientMarkdownPersistenceNotice({
   const regionRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
-  const [announcement, setAnnouncement] = useState("");
+
   const previousIssue = useRef<string | null>(null);
   const issue = pendingInput
     ? "input"
     : snapshot.currentMissing
       ? "missing-current"
       : snapshot.error
-        ? snapshot.pending
+        ? snapshot.pending && !snapshot.restoredDraft
           ? "failure"
           : "refresh"
         : null;
@@ -99,14 +100,14 @@ export function ScientMarkdownPersistenceNotice({
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const detailsText = details.join("\n");
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets notice state and updates the aria-live announcement when the persistence issue changes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets notice details when the persistence issue changes
   useEffect(() => {
     if (issue === previousIssue.current) return;
     previousIssue.current = issue;
-    setAnnouncement(issue ? title : "");
+
     setReviewError(null);
     setDetailsOpen(false);
-  }, [issue, title]);
+  }, [issue]);
 
   const description =
     issue === "input"
@@ -120,173 +121,212 @@ export function ScientMarkdownPersistenceNotice({
   const run = (operation: () => Promise<boolean>) =>
     createPersistenceNoticeOperation({ regionRef, setBusy })(operation);
 
+  if (!issue) {
+    const restored = snapshot.restoredDraft;
+    const other = restored
+      ? (snapshot.conflict?.externalSource ?? snapshot.baselineSource)
+      : snapshot.recoverySource;
+    if (other === null) return null;
+    return (
+      <DocumentVersionNotice
+        key={
+          restored ? (snapshot.conflict?.externalRevision ?? snapshot.baselineRevision) : "recovery"
+        }
+        persistence={persistence}
+        other={other}
+        restored={restored}
+        draft={snapshot.draftSource}
+        elsewhere={snapshot.recoveryFromElsewhere}
+      />
+    );
+  }
   return (
-    <>
-      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {announcement}
-      </span>
-      {issue ? (
-        <div
-          ref={regionRef}
-          role="region"
-          aria-labelledby={titleId}
-          data-tone="warning"
-          className="shrink-0 border-b border-border bg-card scient-reading-micro text-foreground"
-        >
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5">
-            <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
-            <p className="min-w-0 flex-1 basis-64 leading-snug">
-              <span id={titleId} className="font-medium">
-                {title}.
-              </span>{" "}
-              <span className="text-muted-foreground">{description}</span>
-            </p>
-            <div className="ms-auto flex shrink-0 flex-wrap items-center gap-1.5">
-              {issue === "input" ? (
-                onReturnToRich ? (
-                  <Button size="xs" onClick={onReturnToRich}>
-                    <T>Return to Rich</T>
-                  </Button>
-                ) : null
-              ) : issue === "missing-current" ? (
-                <Button
-                  size="xs"
-                  disabled={
-                    busy ||
-                    snapshot.inFlight ||
-                    snapshot.reading ||
-                    snapshot.publicationIntent !== null
-                  }
-                  onClick={() =>
-                    void run(async () => {
-                      const created = await persistence.recreateMissingCurrent();
-                      if (!created)
-                        setReviewError(
-                          gt`Couldn’t create the file. Your text is still here; check the folder before trying again.`,
-                        );
-                      return created;
-                    })
-                  }
-                >
-                  <T>Save it again</T>
-                </Button>
-              ) : issue === "failure" ? (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() =>
-                    saveTextCopy(persistence.target.relativePath, snapshot.draftSource)
-                  }
-                >
-                  <T>Save a copy</T>
-                </Button>
-              ) : (
-                <>
-                  <Button
-                    size="xs"
-                    disabled={busy}
-                    onClick={() => void run(() => persistence.retry())}
-                  >
-                    <T>Try again</T>
-                  </Button>
-                  {choices.map((choice) => (
-                    <Button
-                      key={choice}
-                      size="xs"
-                      variant="outline"
-                      className="max-w-48"
-                      title={gt`Open ${{ file: choice }}`}
-                      onClick={() => onOpenFile?.(choice)}
-                    >
-                      <span className="truncate">{choice}</span>
-                    </Button>
-                  ))}
-                </>
-              )}
-              {details.length > 0 ? (
-                <Button
-                  size="xs"
-                  variant="ghost-muted"
-                  aria-expanded={detailsOpen}
-                  onClick={() => setDetailsOpen((open) => !open)}
-                >
-                  <T context="button, shows technical details">Details</T>
-                  {detailsOpen ? (
-                    <ChevronUp className="size-3" aria-hidden="true" />
-                  ) : (
-                    <ChevronDown className="size-3" aria-hidden="true" />
-                  )}
-                </Button>
-              ) : null}
-            </div>
-          </div>
-          {reviewError ? (
-            <p className="px-3 pb-2 ps-9 text-warning-foreground" role="alert">
-              {reviewError}
-            </p>
-          ) : null}
-          {detailsOpen && details.length > 0 ? (
-            <div className="flex flex-col items-start gap-1.5 px-3 pb-2 ps-9">
-              <pre
-                className="w-full overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2 font-mono text-muted-foreground"
-                data-persistence-reason={reason !== null || undefined}
-              >
-                {detailsText}
-              </pre>
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() =>
-                  void navigator.clipboard?.writeText(detailsText).then(
-                    () => setCopiedText(detailsText),
-                    () => setCopiedText(null),
-                  )
-                }
-              >
-                <Copy className="size-3" aria-hidden="true" />
-                {copiedText === detailsText ? gt`Copied` : gt`Copy details`}
+    <div
+      ref={regionRef}
+      role="region"
+      aria-labelledby={issue === "missing-current" ? undefined : titleId}
+      aria-label={issue === "missing-current" ? title : undefined}
+      data-tone="warning"
+      className="min-w-0 shrink-0 bg-card scient-reading-micro text-foreground"
+    >
+      {issue === "missing-current" ? (
+        <MissingFileNotice
+          disabled={
+            busy || snapshot.inFlight || snapshot.reading || snapshot.publicationIntent !== null
+          }
+          error={reviewError}
+          onRecreate={() =>
+            void run(async () => {
+              const created = await persistence.recreateMissingCurrent();
+              if (!created) setReviewError(gt`Couldn’t create the file. Check the folder.`);
+              return created;
+            })
+          }
+        />
+      ) : (
+        <FileNotice id={titleId} label={title} detail={description}>
+          {issue === "input" ? (
+            onReturnToRich ? (
+              <Button size="xs" onClick={onReturnToRich}>
+                <T>Return to Rich</T>
               </Button>
-            </div>
+            ) : null
+          ) : issue === "failure" ? (
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => saveTextCopy(persistence.target.relativePath, snapshot.draftSource)}
+            >
+              <T>Save a copy</T>
+            </Button>
+          ) : (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void run(() => persistence.refresh())}
+            >{gt`Retry read`}</Button>
+          )}
+          {details.length > 0 || choices.length > 0 ? (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              aria-expanded={detailsOpen}
+              onClick={() => setDetailsOpen((open) => !open)}
+            >
+              <T context="button, shows technical details">Details</T>
+              {detailsOpen ? (
+                <ChevronUp className="size-3" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="size-3" aria-hidden="true" />
+              )}
+            </Button>
           ) : null}
+        </FileNotice>
+      )}
+      {detailsOpen && choices.length > 0 ? (
+        <div className="flex flex-wrap gap-1 p-2">
+          {" "}
+          {choices.map((choice) => (
+            <Button
+              key={choice}
+              size="xs"
+              variant="outline"
+              className="max-w-48"
+              title={gt`Open ${{ file: choice }}`}
+              onClick={() => onOpenFile?.(choice)}
+            >
+              <span className="truncate">{choice}</span>
+            </Button>
+          ))}
         </div>
       ) : null}
-      {snapshot.restoredDraft ? (
-        <div className="shrink-0 border-b border-border/50 px-3 py-1.5 scient-reading-micro text-muted-foreground">
-          <T>This is an unsaved draft from an earlier session, and the file has changed since.</T>
+      {detailsOpen && details.length > 0 ? (
+        <div className="flex flex-col items-start gap-1.5 px-3 pb-2 ps-9">
+          <pre
+            className="w-full overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2 font-mono text-muted-foreground"
+            data-persistence-reason={reason !== null || undefined}
+          >
+            {detailsText}
+          </pre>
           <Button
             size="xs"
-            variant="ghost"
-            onClick={() => void persistence.resolveRestoredDraft("keep")}
+            variant="outline"
+            onClick={() =>
+              void navigator.clipboard?.writeText(detailsText).then(
+                () => setCopiedText(detailsText),
+                () => setCopiedText(null),
+              )
+            }
           >
-            <T>Keep my draft</T>
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => void persistence.resolveRestoredDraft("file")}
-          >
-            <T>Use the file</T>
+            <Copy className="size-3" aria-hidden="true" />
+            {copiedText === detailsText ? gt`Copied` : gt`Copy details`}
           </Button>
         </div>
       ) : null}
-      {snapshot.recoverySource !== null ? (
-        <div className="shrink-0 border-b border-border/50 px-3 py-1.5 scient-reading-micro text-muted-foreground">
-          {snapshot.recoveryFromElsewhere
+    </div>
+  );
+}
+
+function DocumentVersionNotice({
+  persistence,
+  other,
+  restored,
+  draft,
+  elsewhere,
+}: {
+  persistence: MarkdownPersistenceLease;
+  other: string;
+  restored: boolean;
+  draft: string;
+  elsewhere: boolean;
+}) {
+  const gt = useGT();
+  const [reviewing, setReviewing] = useState(false);
+  const label = restored
+    ? gt`File changed on disk`
+    : elsewhere
+      ? gt`Your version was saved.`
+      : gt`Earlier edits available`;
+  const close = () => setReviewing(false);
+  return (
+    <FileNotice
+      info
+      label={label}
+      detail={
+        restored
+          ? gt`This is an unsaved draft from an earlier session, and the file has changed since.`
+          : elsewhere
             ? gt`This file also changed elsewhere. Your version was saved.`
-            : gt`Your earlier edits can still be restored.`}
+            : gt`Your earlier edits can still be restored.`
+      }
+    >
+      <FileVersionReview
+        open={reviewing}
+        onOpenChange={setReviewing}
+        draft={draft}
+        other={other}
+        otherLabel={restored ? gt`On disk now` : gt`Earlier version`}
+      >
+        {restored ? (
+          <>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                close();
+                void persistence.resolveRestoredDraft("file");
+              }}
+            >
+              <T>Use the file</T>
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                close();
+                void persistence.resolveRestoredDraft("keep");
+              }}
+            >
+              <T>Keep my draft</T>
+            </Button>
+          </>
+        ) : (
           <Button
             size="xs"
-            variant="ghost"
-            disabled={pendingInput !== null}
-            onClick={() => persistence.restoreRecovery()}
+            variant="outline"
+            onClick={() => {
+              close();
+              persistence.restoreRecovery();
+            }}
           >
-            {snapshot.recoveryFromElsewhere
+            {elsewhere
               ? gt`Use the other version`
               : gt({ context: "button, restores earlier edits" })`Restore`}
           </Button>
-        </div>
-      ) : null}
-    </>
+        )}
+      </FileVersionReview>
+    </FileNotice>
   );
 }
 

@@ -7,6 +7,7 @@ import {
 // SCIENT-FORK:START — quotes from Markdown files (scient-file-citation://) share this chip; its
 // labels, copy text and navigation come from the composer-citation owners.
 import {
+  isBrowserCitation,
   isComputeCitation,
   isFileCitation,
   isOfficeCitation,
@@ -38,6 +39,7 @@ import {
   officeCitationNavigation,
 } from "~/scient/office/officeQuote";
 import { revealThreadPopout, showThreadPopoutCitation } from "~/threadPopoutStore";
+import { BrowserCitationHoverCard } from "~/scient/chat/browserQuote";
 import { useDraggableCard } from "~/scient/chat/draggableCard";
 // SCIENT-FORK:END
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -60,10 +62,10 @@ import {
 import {
   assistantCitationRoute,
   openAssistantCitation,
+  useSideChatParentId,
 } from "../../lib/assistantCitationNavigation";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "~/lib/utils";
-import { useQuietThreadShell } from "~/state/entities";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
@@ -81,6 +83,7 @@ export function isDocumentCitation(
   citation: ComposerCitation,
 ): citation is Exclude<ComposerCitation, AssistantCitation> {
   return (
+    isBrowserCitation(citation) ||
     isFileCitation(citation) ||
     isPdfCitation(citation) ||
     isComputeCitation(citation) ||
@@ -93,7 +96,7 @@ export function isDocumentCitation(
 function useCitationSourceLinkProps(citation: ComposerCitation) {
   // SCIENT-FORK:END
   const navigate = useNavigate();
-  const sourceThread = useQuietThreadShell(
+  const parentThreadId = useSideChatParentId(
     scopeThreadRef(citation.environmentId, citation.threadId),
   );
   return {
@@ -112,7 +115,7 @@ function useCitationSourceLinkProps(citation: ComposerCitation) {
                 : fileCitationHash(citation),
           resetScroll: false,
         }
-      : assistantCitationRoute(citation, sourceThread)),
+      : assistantCitationRoute(citation, parentThreadId)),
     "data-markdown-copy": serializeComposerCitation(citation),
     // SCIENT-FORK:END
     onClick: (event: ReactMouseEvent<HTMLAnchorElement>) => {
@@ -123,7 +126,7 @@ function useCitationSourceLinkProps(citation: ComposerCitation) {
       // SCIENT-FORK:START — a file quote opens its file at the quoted lines; a PDF quote its page;
       // a Compute quote its run or cell.
       if (!isDocumentCitation(citation)) {
-        openAssistantCitation(navigate, citation, sourceThread);
+        openAssistantCitation(navigate, citation, parentThreadId);
         return;
       }
       const destination = isPdfCitation(citation)
@@ -351,6 +354,7 @@ export function AssistantCitationChip({
     if (!commentOpen || sourceAnchor === unavailableSourceAnchor) return;
     // SCIENT-FORK:START — a document quote has no assistant-message source to find.
     const assistantQuote =
+      isBrowserCitation(citation) ||
       isFileCitation(citation) ||
       isPdfCitation(citation) ||
       isComputeCitation(citation) ||
@@ -406,15 +410,17 @@ export function AssistantCitationChip({
   // SCIENT-FORK:START — file and PDF quotes label, copy and link to their document.
   const label = composerCitationLabel(citation);
   const documentQuote = isDocumentCitation(citation);
-  const sourceName = isFileCitation(citation)
-    ? citation.path
-    : isPdfCitation(citation)
-      ? pdfCitationDocumentLabel(citation)
-      : isComputeCitation(citation)
-        ? computeCitationPlaceLabel(citation)
-        : isOfficeCitation(citation)
-          ? officeCitationPlaceLabel(citation)
-          : null;
+  const sourceName = isBrowserCitation(citation)
+    ? citation.source
+    : isFileCitation(citation)
+      ? citation.path
+      : isPdfCitation(citation)
+        ? pdfCitationDocumentLabel(citation)
+        : isComputeCitation(citation)
+          ? computeCitationPlaceLabel(citation)
+          : isOfficeCitation(citation)
+            ? officeCitationPlaceLabel(citation)
+            : null;
   const viewCitedLabel =
     sourceName === null
       ? gt`View cited assistant text: ${{ label }}`
@@ -453,12 +459,15 @@ export function AssistantCitationChip({
       contentEditable={false}
       // SCIENT-FORK:START — a file quote is marked as one and shows its hover card.
       data-assistant-citation-chip={documentQuote ? undefined : "true"}
+      data-browser-citation-chip={isBrowserCitation(citation) ? "true" : undefined}
       data-file-citation-chip={isFileCitation(citation) ? "true" : undefined}
       data-pdf-citation-chip={isPdfCitation(citation) ? "true" : undefined}
       data-compute-citation-chip={isComputeCitation(citation) ? "true" : undefined}
       data-markdown-copy={serializeComposerCitation(citation)}
     >
-      {isFileCitation(citation) ? (
+      {isBrowserCitation(citation) ? (
+        <BrowserCitationHoverCard citation={citation} trigger={documentSourceLink} />
+      ) : isFileCitation(citation) ? (
         <FileCitationHoverCard citation={citation} trigger={documentSourceLink} />
       ) : isPdfCitation(citation) ? (
         <PdfCitationHoverCard citation={citation} trigger={documentSourceLink} />
@@ -584,15 +593,17 @@ export function AssistantCitationChip({
         <ContextChipAction
           onClick={onRemove}
           aria-label={
-            isPdfCitation(citation)
-              ? gt`Remove PDF citation`
-              : isComputeCitation(citation)
-                ? gt`Remove Compute citation`
-                : isOfficeCitation(citation)
-                  ? gt`Remove Office citation`
-                  : isFileCitation(citation)
-                    ? gt`Remove file citation`
-                    : gt`Remove assistant citation`
+            isBrowserCitation(citation)
+              ? gt`Remove browser citation`
+              : isPdfCitation(citation)
+                ? gt`Remove PDF citation`
+                : isComputeCitation(citation)
+                  ? gt`Remove Compute citation`
+                  : isOfficeCitation(citation)
+                    ? gt`Remove Office citation`
+                    : isFileCitation(citation)
+                      ? gt`Remove file citation`
+                      : gt`Remove assistant citation`
           }
         >
           <XIcon aria-hidden="true" className="size-[0.85em]" />

@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { resolveAntigravityAcpCatalogAsset } from "@scientfactory/provider-runtime";
+import { detectManagedRuntimeTarget } from "@scientfactory/provider-runtime";
+import { resolveAntigravityCliCatalogAsset } from "../src/scient/providerLifecycle/antigravityAcpCatalog.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -36,7 +37,9 @@ const main = Effect.gen(function* () {
     .pipe(Effect.flatMap(decodeBoundedCatalogJson));
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
-  const asset = resolveAntigravityAcpCatalogAsset(catalog, platform, arch);
+  const target = detectManagedRuntimeTarget({ platform, arch });
+  // Resolve the actual candidate. A bundled fallback would qualify the wrong release.
+  const asset = resolveAntigravityCliCatalogAsset(catalog, platform, arch, target.libc === "musl");
   if (!asset) return yield* fail(`No approved Antigravity ACP artifact for ${platform}-${arch}.`);
   const baseDir = yield* makeInstallerFilesystem(fs, platform).makeTempDirectoryScoped({
     prefix: "scient-antigravity-acp-qualification-",
@@ -54,10 +57,13 @@ const main = Effect.gen(function* () {
   );
   if (terminal.phase !== "succeeded")
     return yield* fail(terminal.message ?? "ACP installation did not succeed.");
+  yield* installation.selectManaged;
   const executable = yield* installation.resolve();
   if (
     executable.version !== asset.version ||
-    executable.registryVersion !== asset.registryVersion
+    executable.source !== "managed" ||
+    executable.harnessPath !== null ||
+    executable.executablePath !== terminal.executablePath
   ) {
     return yield* fail("ACP installed release identity does not match its qualified candidate.");
   }
@@ -78,7 +84,9 @@ const main = Effect.gen(function* () {
   const restored = yield* reopened.resolve();
   if (
     restored.executablePath !== executable.executablePath ||
-    restored.registryVersion !== asset.registryVersion
+    restored.source !== "managed" ||
+    restored.harnessPath !== null ||
+    restored.version !== asset.version
   ) {
     return yield* fail("ACP activation did not survive a service restart.");
   }
@@ -87,7 +95,7 @@ const main = Effect.gen(function* () {
     return yield* fail("ACP qualification runtime was not removed.");
   yield* Effect.sync(() =>
     process.stdout.write(
-      `Antigravity ACP ${asset.registryVersion} (${asset.version}) passed native ${platform}-${arch} install, initialize, repair, activation recovery and removal.\n`,
+      `Antigravity CLI ACP ${asset.version} passed native ${platform}-${arch} install, initialize, repair, activation recovery and removal.\n`,
     ),
   );
 });

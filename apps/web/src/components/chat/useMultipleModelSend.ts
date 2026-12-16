@@ -3,9 +3,9 @@ import { composerCitationsToPlainText } from "@t3tools/shared/composerCitations"
 import { stripInlineContextReferences } from "../../lib/composerContextReferences";
 import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 import { randomHex } from "~/lib/utils";
-import { msg, plural, part } from "gt-react";
+import { useMessages, msg, plural, part } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import {
   type EnvironmentId,
   type ModelSelection,
@@ -71,6 +71,7 @@ interface MultipleModelSendInput {
  * user has moved on, through a "Restore prompt" toast.
  */
 export function useMultipleModelSend(input: MultipleModelSendInput) {
+  const m = useMessages();
   const {
     environmentId,
     routeThreadKey,
@@ -145,14 +146,17 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
         boundAttachmentIds(attachments, attachmentsSnapshot),
       );
       // SCIENT-FORK:START — the title reads plain text: no inline references or citation marks.
-      const title = deriveComposerSendTitle({
-        ...sendSnapshot,
-        messageText: composerCitationsToPlainText(
-          stripInlineContextReferences(sendSnapshot.messageText),
-        ),
-      });
+      const title = deriveComposerSendTitle(
+        {
+          ...sendSnapshot,
+          messageText: composerCitationsToPlainText(
+            stripInlineContextReferences(sendSnapshot.messageText),
+          ),
+        },
+        m,
+      );
       // SCIENT-FORK:END
-      clearComposerDraftContent(composerDraftTarget);
+      clearComposerDraftContent(composerDraftTarget, { sent: true }); // SCIENT-FORK: end undo at Send.
       if (currentRouteThreadKeyRef.current === routeThreadKey) {
         promptRef.current = "";
         composerRef.current?.resetCursorState();

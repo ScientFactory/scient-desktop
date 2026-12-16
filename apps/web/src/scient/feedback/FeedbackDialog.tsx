@@ -17,7 +17,7 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
-import { m } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../components/ui/collapsible";
 import {
   Dialog,
@@ -77,7 +77,10 @@ function screenFor(pathname: string, hasThread: boolean): FeedbackScreen {
   return hasThread ? "chat" : "other";
 }
 
-function resultToast(result: Exclude<FeedbackSubmitResult, { _tag: "failed" }>) {
+function resultToast(
+  result: Exclude<FeedbackSubmitResult, { _tag: "failed" }>,
+  m: MessageResolver,
+) {
   const copyId = {
     children: m(msg("Copy ID")),
     onClick: () => void writeTextToClipboard(result.id, namedClipboardTarget("feedback report ID")),
@@ -157,6 +160,7 @@ function TextPreview({ text }: { readonly text: string }) {
 export function FeedbackDialogHost() {
   const draft = useFeedbackDraft();
   const capturing = draft.open && draft.capturing;
+  const messages = useMessages();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- captures the window after the hidden dialog has left the screen
   useEffect(() => {
@@ -170,7 +174,10 @@ export function FeedbackDialogHost() {
           (screenshot) => {
             if (cancelled) return;
             if (screenshot === null) {
-              toastManager.add({ type: "error", title: m(msg("Couldn't capture the window")) });
+              toastManager.add({
+                type: "error",
+                title: messages(msg("Couldn't capture the window")),
+              });
             } else {
               setFeedbackScreenshot(screenshot);
             }
@@ -186,7 +193,7 @@ export function FeedbackDialogHost() {
       cancelled = true;
       cancelAnimationFrame(frame);
     };
-  }, [capturing]);
+  }, [capturing, messages]);
 
   if (!draft.open || draft.capturing || feedbackBridge() === undefined) return null;
   return <FeedbackDialog key={draft.openKey} />;
@@ -234,7 +241,7 @@ function FeedbackDialog() {
         (logs) => {
           if (feedbackDraftStillOpen(openKey)) updateFeedbackDraft({ logs });
         },
-        () => setError(m(msg("Scient couldn't read its logs."))),
+        () => setError(resolve(msg("Scient couldn't read its logs."))),
       )
       .then(() => setBusy(null));
   };
@@ -252,7 +259,7 @@ function FeedbackDialog() {
           if (!feedbackDraftStillOpen(openKey)) return;
           const text = result.text ?? "";
           if (text.trim().length === 0) {
-            setError(m(msg("This conversation has nothing to attach yet.")));
+            setError(resolve(msg("This conversation has nothing to attach yet.")));
             return;
           }
           const withoutRunningTurn = result.warnings.some(
@@ -261,15 +268,15 @@ function FeedbackDialog() {
           updateFeedbackDraft({
             conversation: fitConversation(text),
             conversationDetail: withoutRunningTurn
-              ? m(
+              ? resolve(
                   msg`${plural({ count: result.messageCount }, { "=1": "1 message, without the running turn", other: part`${{ count: result.messageCount }} messages, without the running turn` })}`,
                 )
-              : m(
+              : resolve(
                   msg`${plural({ count: result.messageCount }, { "=1": "1 message", other: part`${{ count: result.messageCount }} messages` })}`,
                 ),
           });
         },
-        (cause: unknown) => setError(exportErrorMessage(cause)),
+        (cause: unknown) => setError(exportErrorMessage(cause, resolve)),
       )
       .then(() => setBusy(null));
   };
@@ -289,6 +296,7 @@ function FeedbackDialog() {
         source: draft.source,
         screen,
         contactEmail: draft.email.trim() || null,
+        includeInstallationId: preparation.includeInstallationId,
         details: preparation.details,
         error: draft.error,
         screenshot: draft.screenshot?.jpeg ?? null,
@@ -303,10 +311,10 @@ function FeedbackDialog() {
             return;
           }
           clearSentFeedback();
-          resultToast(result);
+          resultToast(result, resolve);
         },
         () => {
-          setError(m(msg("Scient couldn't save the report. Your text is still here.")));
+          setError(resolve(msg("Scient couldn't save the report. Your text is still here.")));
           setBusy(null);
         },
       );
@@ -321,6 +329,7 @@ function FeedbackDialog() {
             source: draft.source,
             screen,
             email: emailInvalid ? "" : draft.email,
+            includeInstallationId: preparation.includeInstallationId,
             details: preparation.details,
             error: draft.error,
             screenshot: draft.screenshot !== null,

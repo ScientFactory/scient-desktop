@@ -5,6 +5,7 @@
 import {
   CONVERSATION_REFERENCE_URL_PREFIX,
   isComputeCitation,
+  isBrowserCitation,
   isOfficeCitation,
   isFileCitation,
   isPdfCitation,
@@ -224,6 +225,25 @@ export function projectInlineReferences(input: {
               startLine: citation.startLine,
               endLine: citation.endLine,
               unsaved: citation.origin === "draft",
+              text: citation.text,
+              comment: citation.comment ?? null,
+            },
+          };
+        }
+        if (isBrowserCitation(citation)) {
+          // Like a table, a rendered page has a place in words rather than source lines.
+          const source = isAbsolutePath(citation.source)
+            ? projectRelativePath(citation.source, input.roots)
+            : citation.source;
+          const place = [citation.title, source].filter(Boolean).join(" · ").trim();
+          return {
+            label: "Browser quote",
+            image: false,
+            reference: {
+              _tag: "compute-excerpt",
+              id,
+              label: "Browser quote",
+              place: place.length > 4_096 ? place.slice(0, 4_095) + "…" : place,
               text: citation.text,
               comment: citation.comment ?? null,
             },

@@ -31,6 +31,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import { attachmentStoragePaths } from "../attachmentPaths.ts";
 import { createAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import { ServerConfig } from "../config.ts";
 import { ProjectCloneTracker } from "../project/ProjectCloneTracker.ts";
@@ -47,11 +48,11 @@ import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ThreadCommandExecutor, layer as commandsLayer } from "./ThreadCommandExecutor.ts";
-import { makeReplayServerConfig } from "./testkit/ProviderReplayHarness.ts";
-import { recordConversationFork } from "./testkit/ConversationForkCommand.ts";
+import { makeReplayServerConfig } from "../../testkit/ProviderReplayHarness.ts";
+import { recordConversationFork } from "../../testkit/ConversationForkCommand.ts";
 
 const now = DateTime.makeUnsafe("2026-10-05T00:00:00Z");
 const threadId = ThreadId.make("prune-owner");
@@ -181,10 +182,17 @@ const fixture = Effect.gen(function* () {
     const attachment = {
       type: name.endsWith(".png") ? ("image" as const) : ("file" as const),
       id: ChatAttachmentId.make(
-        createAttachmentId(owner, name.endsWith(".png") ? undefined : "txt")!,
+        createAttachmentId(
+          owner,
+          name.endsWith(".png") ? undefined : name.endsWith(".rtf") ? "rtf" : "txt",
+        )!,
       ),
       name,
-      mimeType: name.endsWith(".png") ? "image/png" : "text/plain",
+      mimeType: name.endsWith(".png")
+        ? "image/png"
+        : name.endsWith(".rtf")
+          ? "application/rtf"
+          : "text/plain",
       sizeBytes: 8,
     } satisfies ChatAttachment;
     const filename = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment })!;
@@ -204,6 +212,9 @@ it.live(
       Effect.gen(function* () {
         const { config, services, owned, fs } = yield* fixture;
         const removed = yield* owned("removed.png");
+        const document = yield* owned("removed.rtf");
+        const paths = attachmentStoragePaths(document.filename);
+        for (const path of paths) yield* fs.writeFileString(path, "evidence");
         const shared = yield* owned("shared.txt");
         const alias = yield* owned("alias.txt");
         const held = yield* owned("held.txt");
@@ -218,9 +229,17 @@ it.live(
           ...run(RunId.make("native-history"), 4, "rolled_back"),
           startedAt: now,
         };
-        const ids = [removed, shared, alias, held, extracted, forkSource, question, foreign].map(
-          (file) => file.attachment.id,
-        );
+        const ids = [
+          removed,
+          document,
+          shared,
+          alias,
+          held,
+          extracted,
+          forkSource,
+          question,
+          foreign,
+        ].map((file) => file.attachment.id);
         const prune = request(ids, [failed.id, extractedRun.id, nativeRun.id]);
         const commandId = CommandId.make("prune-commit");
         const inherited: OrchestrationV2TurnItem = {
@@ -245,6 +264,7 @@ it.live(
           text: "never started",
           attachments: [
             removed.attachment,
+            document.attachment,
             shared.attachment,
             alias.attachment,
             forkSource.attachment,
@@ -279,6 +299,7 @@ it.live(
           const error = yield* pruneService.execute(threadId, prune).pipe(Effect.flip);
           expect(error.reason).toContain("reader release");
           expect(yield* fs.exists(removed.filename)).toBe(false);
+          for (const path of paths) expect(yield* fs.exists(path), path).toBe(false);
           for (const file of [shared, alias, held, extracted, forkSource, question, foreign])
             expect(yield* fs.readFileString(file.filename)).toBe("evidence");
           expect(
@@ -312,6 +333,7 @@ it.live(
                   threadId,
                   message(threadId, "local", failed.id, [
                     removed.attachment,
+                    document.attachment,
                     shared.attachment,
                     alias.attachment,
                     forkSource.attachment,

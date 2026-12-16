@@ -14,7 +14,7 @@ import {
 import {
   ProviderTextSnapshotError,
   type ProviderAdapterV2InternalEvent,
-  type ProviderAdapterV2SessionRuntime,
+  type ProviderAdapterSessionRuntime,
   type ProviderTextSnapshotBatch,
   type ProviderTextSnapshotOwner,
 } from "@t3tools/provider-core/server/ProviderAdapter";
@@ -106,7 +106,7 @@ const fixture = Effect.fn("fixture")(function* (options?: {
               }),
           },
         }),
-  } as unknown as ProviderAdapterV2SessionRuntime;
+  } as unknown as ProviderAdapterSessionRuntime;
   const scope = yield* Scope.make();
   const sessions = yield* Ref.make(
     new Map([
@@ -116,7 +116,7 @@ const fixture = Effect.fn("fixture")(function* (options?: {
       ],
     ]),
   );
-  const releasing = new WeakSet<ProviderAdapterV2SessionRuntime>();
+  const releasing = new WeakSet<ProviderAdapterSessionRuntime>();
   const registry = yield* makeProviderTextSnapshots({
     sessions,
     sessionKey: (id) => id,

@@ -3,7 +3,11 @@ import { bytesToHex } from "@noble/hashes/utils";
 import type { ProjectReadFileResult } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { MarkdownReadSnapshotError, normalizeMarkdownReadSnapshot } from "./markdownReadSnapshot";
+import {
+  exactUtf8Text,
+  MarkdownReadSnapshotError,
+  normalizeMarkdownReadSnapshot,
+} from "./markdownReadSnapshot";
 
 function serverRead(bytes: Uint8Array): ProjectReadFileResult {
   return {
@@ -56,5 +60,14 @@ describe("editable Markdown read byte fidelity", () => {
     expect(() => normalizeMarkdownReadSnapshot({ ...snapshot, contents: "# After\n" })).toThrow(
       "original bytes",
     );
+  });
+
+  it("gives the history reader the same exact text, or none", () => {
+    const encode = (text: string) => new TextEncoder().encode(text);
+    expect(exactUtf8Text(serverRead(encode("\uFEFF# Notes\n")))).toBe("\uFEFF# Notes\n");
+    expect(exactUtf8Text(serverRead(Uint8Array.from([0x43, 0x61, 0x66, 0xe9])))).toBeNull();
+    const prefix = serverRead(encode("prefix"));
+    expect(exactUtf8Text({ ...prefix, byteLength: prefix.byteLength + 5 })).toBeNull();
+    expect(exactUtf8Text({ ...prefix, truncated: true })).toBeNull();
   });
 });

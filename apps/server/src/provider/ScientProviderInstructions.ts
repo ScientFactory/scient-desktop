@@ -2,6 +2,7 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   t3CodeOrchestrationSections,
+  type T3CodeOrchestrationOptions,
   t3AcpPromptWithInstructions,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
@@ -12,15 +13,19 @@ import {
 import { scientAgentCopy } from "./ScientAgentCopy.ts";
 
 /** Upstream's orchestration rules in Scient's copy; one Codex entry each. */
-export const scientOrchestrationSections = (nativeSubagents?: boolean): ReadonlyArray<string> =>
-  t3CodeOrchestrationSections(nativeSubagents).map(scientAgentCopy);
+export const scientOrchestrationSections = (
+  nativeSubagents?: boolean,
+  options?: T3CodeOrchestrationOptions,
+): ReadonlyArray<string> =>
+  t3CodeOrchestrationSections(nativeSubagents, options).map(scientAgentCopy);
 
-const SCIENT_ORCHESTRATION_SECTIONS = scientOrchestrationSections();
+/** Upstream's orchestration block in Scient's copy; `widgetRouting` follows the server's flag. */
+export const scientOrchestrationInstructions = (options?: T3CodeOrchestrationOptions) => `
 
-export const SCIENT_ORCHESTRATION_INSTRUCTIONS = `
-
-${SCIENT_ORCHESTRATION_SECTIONS.join("\n\n")}
+${scientOrchestrationSections(true, options).join("\n\n")}
 `;
+
+export const SCIENT_ORCHESTRATION_INSTRUCTIONS = scientOrchestrationInstructions();
 
 /** Upstream's device rules in Scient's copy, for sessions holding the `device` capability. */
 export const SCIENT_DEVICE_TOOL_INSTRUCTIONS = scientAgentCopy(T3_CODE_DEVICE_TOOL_INSTRUCTIONS);
@@ -30,7 +35,7 @@ export const SCIENT_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = scientAgentCopy(
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
 );
 
-// Upstream keeps this note private in ClaudeAdapterV2.ts (CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS).
+// Upstream keeps this note private in ClaudeAdapter.ts (CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS).
 // Unlike upstream, it says when the ID exists: Claude batched the wait with the start and guessed.
 const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
 

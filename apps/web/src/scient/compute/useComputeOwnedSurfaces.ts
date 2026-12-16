@@ -1,9 +1,8 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
 import type { RightPanelSurface } from "~/rightPanelStore";
-import { m } from "~/i18n/messages";
 import { ensureLocalApi } from "~/localApi";
 import { analysisEnvironment } from "~/state/analysis";
 import { computeEnvironment } from "~/state/compute";
@@ -24,7 +23,8 @@ import { useCancelComputeBatchRun } from "./useCancelComputeBatchRun";
 
 /** The session commands a chat needs to stop compute before closing its tabs. */
 export function useComputeSessionCommands() {
-  const cancelComputeBatchRun = useCancelComputeBatchRun();
+  const m = useMessages();
+  const cancelComputeBatchRun = useCancelComputeBatchRun(m);
   const stopComputeSession = useAtomCommand(computeEnvironment.stopSession, {
     reportFailure: false,
   });
@@ -48,6 +48,7 @@ export function useCloseComputeOwnedSurfaces(input: {
   readonly activeWorkspaceRoot: string | undefined;
   readonly commands: ReturnType<typeof useComputeSessionCommands>;
 }) {
+  const m = useMessages();
   const {
     activeThreadRef,
     activeWorkspaceRoot,

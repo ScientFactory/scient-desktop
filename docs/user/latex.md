@@ -22,7 +22,7 @@ a compatible toolchain and the packages your document uses. See
 
 Open a new side-panel tab with **+**, then choose **LaTeX** from the format
 button on the **Document** card, or use the side panel's **Documents** menu.
-You can also choose the Files bar's **New document** button (file-plus icon)
+You can also choose the Files bar's **New** button (file-plus icon)
 then **LaTeX**, or **New document here → LaTeX** from a folder's context menu.
 A single-file template starts as `untitled.tex`; a folder template such as Thesis
 starts at `main.tex` inside its own folder. The document opens in Visual, using
@@ -1550,12 +1550,12 @@ independent backup; review a version before relying on it.
 If the file changes outside Scient while you have unsaved edits, Scient's
 ordinary save keeps your current accepted text and preserves the displaced
 version in file history. A document with no unsaved edits adopts the new file.
-**Use the other version** offers the displaced alternative. LaTeX does not use
+Choose **Review changes** to compare the two. **Use the other version** restores the previous text. LaTeX does not use
 Markdown's automatic block merge. This automatic choice is separate from
 Overleaf sync, where conflicts stop for an explicit decision.
 
 If the current file was deleted while the editor held unsaved text, the notice
-can offer **Save it again** to recreate it. Check the intended folder before
+can offer **Recreate file**. Check the intended folder before
 choosing that action. A failed recreation leaves the text in the editor.
 
 If a Visual edit cannot synchronize to LaTeX, its notice can offer **Open Source**,

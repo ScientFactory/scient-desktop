@@ -469,8 +469,14 @@ The final open preserves the caller's show flags, rechecks the grant without pro
 closes the failed tab. Explicit profiles and existing tabs, including `preview_navigate`, receive
 an `accountsNote` directing the agent to profile discovery instead. No matching profile yields
 sign-in/settings guidance. Detection and discovery errors leave the normal preview status intact;
-page text is never included in the note. The discovery tool still checks every eligible profile
-up to its limit and returns its existing access labels, first match and skipped names.
+page text is never included in the note.
+
+Without a selection, discovery checks the site's identities first, then the remaining profiles
+in browser order. With `profileIds`, it checks only those IDs, once each in the order supplied.
+Get IDs and access from `scient_accounts_list`. If Desktop misses a temporary tab, the result
+marks that profile with `desktopMissed` and returns `profileWarning` once for the search.
+The check can still succeed in the separate server browser. A result of `opens` describes page access only. Verify the signed-in identity.
+To continue, open a new tab with `profileId` set to `best` and `reuseExistingTab` set to false.
 
 ### Browser password import
 
@@ -547,10 +553,49 @@ needed, but ordinary 1Password edits can take up to five minutes to appear.
 
 The store lives in the server, on the machine where agents run.
 
-- A 32-byte master key sits in that machine's keychain via `@napi-rs/keyring` (service
-  `Scient Accounts`, account derived from the server state directory, so development and installed
-  profiles never share an item). A host with no usable keychain (headless Linux, WSL) keeps the key
-  in an owner-only file in the secrets directory and reports `protection: "file"`.
+- In **Settings → Accounts & secrets → Password stores**, choose **Manage** beside
+  **macOS Keychain**. A file-backed vault keeps its encryption
+  key in an owner-only file. Anyone with both files can recover the contents.
+  **Check open vault** verifies a check record without reading a password.
+- New Keychain vaults start in the format older releases and the CLI can read.
+  On macOS 13 and later, a team-signed desktop offers an optional switch to
+  **Scient Credentials**. This embedded service checks the caller's user and
+  parent app. Both peers verify signing team and identifier. The service holds
+  the 32-byte key, while the server handles individual decrypted records and
+  enforces account permissions. **Check Keychain** also reads the item again
+  without prompting and authenticates the check record. Success applies now.
+  It cannot predict whether macOS will ask again after restart.
+- Existing file vaults (marker 0) and legacy Keychain vaults (1) retain their
+  original readers. **Move protection to keychain** on the Scient row keeps the
+  same key and format compatible with older versions. To rotate the key instead,
+  choose **macOS Keychain → Manage → Use Scient Credentials** on the local Mac,
+  then confirm the restart and the Mac owner prompt. Do this
+  only if all your readers support the new format. Older builds, standalone
+  servers and the CLI (including `scient restore-model-keys`) cannot open a
+  service-backed vault. Restore keys for a downgrade before switching.
+- At startup, under the server ownership lock, the server creates a fresh
+  Keychain item and checks each re-encrypted record against the original.
+  The item account binds the server state directory to a random generation.
+  The installed service uses `Scient Accounts` and the development service
+  uses `Scient Accounts (Development)`. A single rename publishes marker 2
+  with its generation. Before that point, recovery discards staged data.
+  Afterwards it finishes the verified replacements and removes the old file
+  key before serving requests. A legacy Keychain item or an unused new item
+  may remain. Older backups keep their original protection. If the move
+  journal cannot be recovered, Accounts stays closed. Other workspace
+  features can still start. Preserve the entire secrets directory for recovery.
+- A connection loss permits one silent reopen. **Allow** approves a read.
+  **Always Allow** grants ongoing access to the named requester for that item.
+  To revoke it, quit Scient and remove the requester from the item's Access
+  Control in Keychain Access. Keep the item. To stop agent use immediately,
+  change permissions in Accounts & secrets. Scient never asks an agent to
+  type or save your Mac login password.
+- **Chrome Safe Storage** belongs to Chrome. Browser imports and refreshes
+  still use the existing desktop reader. macOS can ask for the browser's
+  own Keychain item separately. Use **Allow** only
+  for an import you initiated. The Accounts key grants no browser access.
+- See the [development identity guide](../operations/local-dev-app.md#one-identity-for-every-dev-app)
+  for protected transfers. Windows and Linux retain their platform adapters.
 - Every stored blob is AES-256-GCM with a fresh 12-byte nonce, and its record name is bound as
   additional authenticated data, so a blob cannot be swapped into another record. One master key
   with per-blob nonces is enough for this threat model; there is no key-per-record wrapping.
@@ -775,6 +820,33 @@ consumer's project. Activity names the plugin, variable and agent.
   existing account, and plain-file keys by name that no account's `envName` matches.
 - Server sign-in and session-signing material is never moved.
 
+## Shared Chrome profiles
+
+Settings → Accounts & secrets → Browser profiles reads local extension connections
+when the section opens and on focus. A session handle opens the matching Chrome
+options page. Only the extension grants or revokes sharing. After sharing, the
+relay also returns a label and a stable profile ID for the same access and project
+controls as Scient profiles. Older connections without that ID can still open
+options. Settings never matches profiles by name, enumerates tabs or copies sign-ins.
+
+Connect Chrome reuses a standalone extension with a sharing page, even if Chrome
+is closed. Registering a second host can disconnect the first installation.
+For a managed installation, Desktop verifies the active Scient Agent executable
+and runs its relay installer with `--no-chrome`. On Windows the installer looks
+up `reg.exe` in System32. The user loads the prepared extension in Chrome.
+
+Ordinary preview calls stay in Scient. For a shared sign-in or live tab, use
+`preview_status(browser=chrome)`. With an up-to-date relay, `preview_open(url, profileId)`
+creates a tab in the selected profile. `preview_open(tabId)` borrows an existing
+tab. Both require current sharing, account authorization and exclusive ownership.
+`scient_preview_close` closes only a tab created on that connection and releases
+a borrowed tab in place.
+
+If setup fails after creation, Desktop asks the same connection to close its
+new tab while it still has control. If the connection is lost, the page can
+remain open. Turning off access or excluding the current project in Accounts
+ends live Desktop control immediately and leaves the page open.
+
 ## Agent tools
 
 Family `accounts`, capability `accounts`, granted to every provider session by
@@ -787,7 +859,7 @@ Family `accounts`, capability `accounts`, granted to every provider session by
 | `scient_account_fill`            | Types one saved field into the agent's own tab on a page of the account's sites; the agent handles the page, in any language. One password fill per account every 15 minutes                                                                                                                           |
 | `scient_account_credentials`     | Readable accounts only: writes owner-only files for this session and returns their paths and how to use them                                                                                                                                                                                           |
 | `scient_account_request`         | Brokered HTTP with a hidden API key, only to the account's sites; read-only allows `GET`/`HEAD`                                                                                                                                                                                                        |
-| `scient_account_find_profile`    | Checks up to eight Allowed, in-scope non-incognito profiles in temporary background tabs; returns access labels and the first that opens, plus skipped names; never prompts                                                                                                                            |
+| `scient_account_find_profile`    | Checks up to eight Allowed, in-scope non-incognito profiles without prompting. Returns access labels and the first that opens. With optional `profileIds`, reports `uncheckedProfileIds` for skipped selections. Otherwise reports skipped names.                                                      |
 | `scient_account_browser_session` | A profile's cookies for one site as a cookie-jar file, for scripts; needs `scriptSignIn`                                                                                                                                                                                                               |
 | `scient_account_add`             | The private Accounts card: `api-key` saves a key; `website`/`university` with `secret` save a password or 2FA key on that login (replace by `accountId`); without `secret`, the person signs in in the conversation's card. Returns the id and usage                                                   |
 | `scient_account_check`           | Read-only, as the agent, only what it may use now without asking (its profile included): a website in a hidden tab, never signing in, or a key against its service (`checkKey`: one read-only request where one is known, else the saved value); returns state, reason, last worked, profile, hold     |
@@ -1969,7 +2041,7 @@ on any of these.
   manifest. `BrowserProfilesSetting` is no longer rendered; when upstream changes its behaviour
   (import, clear, remove), port the change to `apps/web/src/scient/accounts/BrowserProfiles*`.
 - Upstream's in-flight GitHub accounts work adds per-session environment to
-  `ProviderAdapterV2RuntimePolicy`. If it lands, readable values may use it instead of files where a
+  `ProviderAdapterRuntimePolicy`. If it lands, readable values may use it instead of files where a
   provider has one process per session.
 - General improvements (naming imported profiles after their source profile, carrying its picture)
   are offered upstream; see `UPSTREAM.md`.
@@ -2022,7 +2094,7 @@ records `failedAt`. The overlay survives passive refreshes and clears only in
 `refreshInstanceAfterAccountChange` (a sign-in or sign-out Scient ran, or a verified outside
 sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
 
-- **Codex.** `CodexAdapterV2` invalidates when a failed root turn has code or error info
+- **Codex.** `CodexAdapter` invalidates when a failed root turn has code or error info
   `unauthorized`, HTTP 401, or Codex's refresh-token refusal text; 403, 429 and 5xx don't. It
   can't tell a ChatGPT sign-in from an API key or custom `model_provider`, so a 401 from those
   also offers Reconnect. `CodexDriver`'s `auth.json` watcher publishes `credentialChanges` with the

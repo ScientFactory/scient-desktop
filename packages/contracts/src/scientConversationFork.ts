@@ -94,6 +94,19 @@ export class OrchestrationGetSnapshotError extends Schema.TaggedError<Orchestrat
 /** Durable provisioning data for a frozen conversation, separate from native provider forks. */
 export const ScientConversationFork = Schema.Struct({
   commandId: CommandId,
+  /** Automatic provider context only. Display and explicit item reads retain every position. */
+  contextBoundary: Schema.optional(
+    Schema.Struct({
+      version: Schema.Literal(1),
+      // Keep earlier boundaries too. A descendant may select a shorter prefix.
+      resets: Schema.Array(
+        Schema.Struct({
+          start: NonNegativeInt,
+          excluded: Schema.Array(NonNegativeInt),
+        }),
+      ),
+    }),
+  ),
   sourceThreadId: ThreadId,
   workspaceMode: Schema.Literals(["local", "new-worktree"]),
   status: Schema.Literals(["pending", "ready", "failed", "abandoned"]),

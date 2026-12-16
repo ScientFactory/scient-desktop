@@ -176,6 +176,13 @@ retry or manual refresh; it turns once when clicked. If automatic updates pause,
 and its tooltip explains that reloading will retry them. A failed read keeps the
 last available preview visible while reporting the problem.
 
+If a text file changes while you have unsaved edits, choose **Review changes**
+to compare the file on disk (−) with your edits (+). **Use disk version**
+discards your edits. **Use my edits** replaces the reviewed file. Click back
+in the editor or press Escape to keep editing without choosing. If the file
+disappears, **Recreate file** saves your draft only if the name is still free.
+**Retry read** checks an unreadable file again without changing it.
+
 The Files tree, Git status, and working diff also refresh after the agent
 finishes a file-changing tool or command. Unsaved source edits remain protected.
 
@@ -211,7 +218,7 @@ not yet relocate an already open file automatically.
   **Keyboard shortcuts**, which opens the list of writing shortcuts.
 - Code blocks and HTML/YAML/TOML source boxes stay directly editable and offer
   **Wrap lines** and **Copy code** in their headers, matching chat. Wrapping
-  follows **Settings → Word wrap**, which defaults on. A block's wrap button
+  follows **Settings → Appearance → Word wrap**, which defaults on. A block's wrap button
   changes only that block; changing the setting applies the new preference to
   open blocks. Copy includes the current code without adding Markdown fences.
   Code headers use the same colored language icons or filename titles as chat.

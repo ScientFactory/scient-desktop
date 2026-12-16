@@ -29,6 +29,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
 import {
+  WorkspaceBinaryFileError,
   WorkspaceFilePathEscapeError,
   WorkspaceFileSystemOperationError,
   type WorkspaceFileSystemError,
@@ -68,6 +69,8 @@ import {
   readRetainedRecord,
   peersIntact,
   replaceByRename,
+  replacesTextOnly,
+  replaceableText,
   type MutationPoint,
   type RetainedRecord,
   retainedFileNames,
@@ -102,6 +105,12 @@ import {
 
 const isWorkspaceFileRevisionConflictError = Schema.is(WorkspaceFileRevisionConflictError);
 const isWorkspaceFileExistsError = Schema.is(WorkspaceFileExistsError);
+/** By tag: the error's module imports this one, so its schema isn't ready at load. */
+const isBinaryFileRefusal = (cause: unknown): cause is WorkspaceBinaryFileError =>
+  typeof cause === "object" &&
+  cause !== null &&
+  "_tag" in cause &&
+  cause._tag === "WorkspaceBinaryFileError";
 const decodeRefusalRecord = Schema.decodeSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -119,7 +128,11 @@ export interface WorkspaceWriteTargetInspection {
   readonly relativePath: string;
   readonly canonicalRelativePath: string;
   readonly traversesSymlink: boolean;
+  readonly existingContents?: "absent" | "matching" | "different";
 }
+type WorkspaceInspectWriteTargetInput = Pick<ProjectWriteFileInput, "cwd" | "relativePath"> & {
+  readonly expectedBytes?: Uint8Array;
+};
 export interface WorkspaceFileReadSettlement {
   readonly currentMissing: boolean;
 }
@@ -128,6 +141,7 @@ export interface WorkspaceCreateBinaryFileInput {
   readonly relativePath: string;
   readonly bytes: Uint8Array;
   readonly mutationId?: string;
+  readonly rejectSymlinks?: true;
 }
 export interface WorkspaceWriteBinaryFileInput extends WorkspaceCreateBinaryFileInput {
   readonly createOnly?: true;
@@ -168,7 +182,7 @@ export interface WorkspaceRetainedFileMethods {
 }
 export interface WorkspaceFileMutationMethods extends WorkspaceRetainedFileMethods {
   readonly inspectWriteTarget: (
-    input: Pick<ProjectWriteFileInput, "cwd" | "relativePath">,
+    input: WorkspaceInspectWriteTargetInput,
   ) => Effect.Effect<WorkspaceWriteTargetInspection, MutationError>;
   readonly writeFile: (
     input: ProjectWriteFileInput,
@@ -340,7 +354,11 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       relativePath: input.relativePath,
       resolvedPath: target,
     };
-    if (isWorkspaceFileRevisionConflictError(cause) || isWorkspaceFileExistsError(cause))
+    if (
+      isWorkspaceFileRevisionConflictError(cause) ||
+      isWorkspaceFileExistsError(cause) ||
+      isBinaryFileRefusal(cause)
+    )
       return cause;
     if (cause instanceof RetainedMutationError) {
       if (cause.reason === "intent")
@@ -1767,7 +1785,12 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         intent.id,
       );
     const snapshot = await beforePublication(() =>
-      inspectGuardedFile(resolved.target, intent.guardMaxBytes, deps.nativePublicationHelper),
+      inspectGuardedFile(
+        resolved.target,
+        intent.guardMaxBytes,
+        deps.nativePublicationHelper,
+        replacesTextOnly(intent),
+      ),
     );
     const fields: PlainFields = {
       workspaceRoot: input.cwd,
@@ -1790,6 +1813,19 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       rememberPlain(intent.id, fingerprint, result);
       return result;
     };
+    // Text replaces only a whole file of UTF-8 text: any other file was shown decoded, or not at
+    // all. A save made against another version gets the conflict below, which shows the change.
+    if (
+      replacesTextOnly(intent) &&
+      snapshot &&
+      !replaceableText(snapshot, intent.guardMaxBytes!) &&
+      snapshot.revision === intent.expectedRevision
+    )
+      throw new WorkspaceBinaryFileError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: resolved.target,
+      });
     // A lost reply can leave the requested bytes already on disk; converge without writing.
     if (
       intent.condition !== "absent" &&
@@ -2918,10 +2954,35 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
     "WorkspaceFileSystem.inspectWriteTarget",
   )(function* (input) {
     const resolved = yield* resolveTarget(input);
+    const expected = input.expectedBytes;
+    const existingContents =
+      expected === undefined || resolved.traversesSymlink
+        ? undefined
+        : yield* Effect.tryPromise({
+            try: async () => {
+              const stat = await NodeFSP.lstat(resolved.target).catch((cause: unknown) => {
+                if (isNodeError(cause, "ENOENT")) return null;
+                throw cause;
+              });
+              if (!stat) return "absent" as const;
+              if (!stat.isFile() || stat.size !== expected.byteLength) return "different" as const;
+              const current = await inspectGuardedFile(
+                resolved.target,
+                expected.byteLength,
+                deps.nativePublicationHelper,
+              );
+              return current?.byteLength === expected.byteLength &&
+                current.revision === bytesRevision(expected)
+                ? ("matching" as const)
+                : ("different" as const);
+            },
+            catch: (cause) => errorFor(input, resolved.target, cause),
+          });
     return {
       relativePath: resolved.named.relativePath,
       canonicalRelativePath: resolved.relativePath,
       traversesSymlink: resolved.traversesSymlink,
+      ...(existingContents === undefined ? {} : { existingContents }),
     };
   });
   const writeFile: WorkspaceFileMutationMethods["writeFile"] = Effect.fn(
@@ -2959,6 +3020,31 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       ),
     );
     const result = yield* publish(input, resolved, intent);
+    // Native publication refuses text over bytes that are not text as a conflict; name it.
+    if (
+      result.outcome === "skipped" &&
+      result.sourceMutation === false &&
+      replacesTextOnly(intent)
+    ) {
+      const current = yield* Effect.promise(() =>
+        inspectGuardedFile(
+          resolved.target,
+          intent.guardMaxBytes,
+          deps.nativePublicationHelper,
+          true,
+        ).catch(() => null),
+      );
+      if (
+        current &&
+        !replaceableText(current, intent.guardMaxBytes) &&
+        current.revision === input.expectedRevision
+      )
+        return yield* new WorkspaceBinaryFileError({
+          workspaceRoot: input.cwd,
+          relativePath: input.relativePath,
+          resolvedPath: resolved.target,
+        });
+    }
     yield* receipt(input, resolved, result);
     // Autosave leaves the indexed paths unchanged and the watcher applies new contents,
     // so only a new path needs the forced rescan a save would otherwise wait for.
@@ -2990,6 +3076,12 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       };
     }
     const resolved = yield* resolveTarget(input);
+    if (input.rejectSymlinks && resolved.traversesSymlink)
+      return yield* errorFor(
+        input,
+        resolved.target,
+        new Error("The save path resolves through a symbolic link."),
+      );
     const result = yield* publish(input, resolved, intent);
     yield* receipt(input, resolved, result);
     yield* workspaceEntries.refresh(input.cwd);
@@ -3965,10 +4057,16 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         );
     };
     const publishBytes = Effect.fnUntraced(function* (
-      input: { cwd: string; relativePath: string },
+      input: { cwd: string; relativePath: string; rejectSymlinks?: true },
       intent: PlainIntent,
     ) {
       const resolved = yield* resolveTarget(input);
+      if (input.rejectSymlinks && resolved.traversesSymlink)
+        return yield* errorFor(
+          input,
+          resolved.target,
+          new Error("The save path resolves through a symbolic link."),
+        );
       const replacesFile = yield* Effect.promise(() =>
         NodeFSP.lstat(resolved.target).then(
           () => true,
@@ -4597,6 +4695,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
           expectedRevision: null,
           kind: "create",
           condition: "absent",
+          ...(input.rejectSymlinks ? { guardMaxBytes: input.bytes.byteLength } : {}),
         });
         return {
           relativePath,

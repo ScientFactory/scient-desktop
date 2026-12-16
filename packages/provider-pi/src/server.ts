@@ -20,13 +20,13 @@ export { piMaintenanceResolver } from "./server/driver.ts";
  *
  * @public
  */
-export { PiAdapterV2Driver } from "./server/adapter.ts";
+export { PiAdapterDriver } from "./server/adapter.ts";
 export {
   PI_PROVIDER,
-  makePiAdapterV2,
+  makePiAdapter,
   piContinuationRequestsIfProvided,
-  type PiAdapterV2Options,
-  type PiAdapterV2DriverEnv,
+  type PiAdapterOptions,
+  type PiAdapterDriverEnv,
 } from "./server/adapter.ts";
 export {
   makePiRpcConnection,

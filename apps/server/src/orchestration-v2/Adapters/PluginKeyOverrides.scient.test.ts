@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { claudeMcpQueryOverrides } from "./ClaudeAdapterV2.ts";
-import { codexThreadRuntimeParams } from "./CodexAdapterV2.ts";
+import { claudeMcpQueryOverrides } from "./ClaudeAdapter.ts";
+import { codexThreadRuntimeParams } from "./CodexAdapter.ts";
 const alias = "pkey-synthetic";
 const session = {
   environmentId: EnvironmentId.make("synthetic"),

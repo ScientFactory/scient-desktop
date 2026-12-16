@@ -3,6 +3,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Struct from "effect/Struct";
 import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { PhononPodcastVoice, PODCAST_LANGUAGES } from "./scient/chatGptDictation.ts";
 import {
   DirectoryPathString,
   FilePathString,
@@ -264,6 +265,10 @@ export const ProjectMutation = Schema.Union([
     commandId: CommandId,
     projectId: ProjectId,
     force: Schema.optional(Schema.Boolean),
+    // The threads a confirm counted: a forced delete refuses when the project gained one since.
+    expectedThreadIds: Schema.optional(Schema.Array(ThreadId)),
+    // The shell sequence those threads were read at: a thread changed after it was not confirmed.
+    snapshotSequence: Schema.optional(NonNegativeInt),
   }),
 ]);
 export type ProjectMutation = typeof ProjectMutation.Type;
@@ -360,6 +365,10 @@ export const ProjectDirectoryEntry = Schema.Struct({
   name: FilePathString,
   relativePath: FilePathString,
   kind: ProjectDirectoryEntryKind,
+  // SCIENT-FORK:START — present only for a verified project Inbox, including an empty one.
+  inboxCount: Schema.optionalKey(Schema.Number),
+  // SCIENT-FORK:END
+  createdAtMs: Schema.optionalKey(Schema.Number),
   readOnly: Schema.Boolean,
 });
 export type ProjectDirectoryEntry = typeof ProjectDirectoryEntry.Type;
@@ -368,10 +377,16 @@ export const ProjectListDirectoryInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   relativeDirectory: DirectoryPathString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   view: ProjectDirectoryView,
+  includeFileDates: Schema.optionalKey(Schema.Boolean),
 });
 export type ProjectListDirectoryInput = typeof ProjectListDirectoryInput.Type;
 
 export const ProjectListDirectoryResult = Schema.Struct({
+  // SCIENT-FORK:START — status for initialized Scient project roots only.
+  inbox: Schema.optionalKey(
+    Schema.Struct({ path: Schema.NullOr(FilePathString), count: Schema.Number }),
+  ),
+  // SCIENT-FORK:END
   entries: Schema.Array(ProjectDirectoryEntry),
   complete: Schema.Boolean,
 });
@@ -749,12 +764,140 @@ export const ProjectWriteFileResult = Schema.Struct({
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
 
+export const PODCAST_UPLOAD_CHUNK_BYTES = 256 * 1024;
+export const MAX_PODCAST_AUDIO_BYTES = 48 * 1024 * 1024;
+export const MAX_PODCAST_SCRIPT_CHARACTERS = 80_000;
+// Allow for podcast metadata while keeping even UTF-8 Markdown within the workspace read limit.
+export const MAX_PODCAST_TRANSCRIPT_CHARACTERS = 300_000;
+
+const PodcastTranscript = Schema.String.check(
+  Schema.isMaxLength(MAX_PODCAST_TRANSCRIPT_CHARACTERS),
+);
+
+export const ProjectPodcastTextInput = Schema.Struct({
+  projectId: ProjectId,
+  modelSelection: ModelSelection,
+  prompt: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200_000)),
+});
+export type ProjectPodcastTextInput = typeof ProjectPodcastTextInput.Type;
+
+export const PodcastNarrationEngine = Schema.Struct({
+  provider: Schema.Literals(["phonon", "grok", "openai", "xai", "openrouter"]),
+  engineId: TrimmedNonEmptyString,
+  language: Schema.Literals(PODCAST_LANGUAGES),
+  dual: Schema.Boolean,
+  reverseVoices: Schema.optionalKey(Schema.Literal(true)),
+  phononVoice: Schema.optionalKey(PhononPodcastVoice),
+  secondPhononVoice: Schema.optionalKey(PhononPodcastVoice),
+});
+export type PodcastNarrationEngine = typeof PodcastNarrationEngine.Type;
+export const DesktopPodcastRecording = Schema.Struct({
+  provider: Schema.Literal("desktop"),
+  engineId: TrimmedNonEmptyString,
+  language: Schema.Literals(PODCAST_LANGUAGES),
+  dual: Schema.Boolean,
+  voices: Schema.Array(Schema.String),
+});
+
+/** The project's main workspace holds every episode; the server resolves it from the project. */
+const podcastJobTarget = {
+  projectId: ProjectId,
+  stem: Schema.String.check(
+    Schema.isPattern(/^[^<>:"/\\|?*\p{Cc}]{1,200}$/u),
+    Schema.makeFilter((stem: string) => !/[. ]$/u.test(stem)),
+  ),
+  versionId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
+};
+export const ProjectPodcastJobInput = Schema.Union([
+  Schema.Struct({
+    ...podcastJobTarget,
+    action: Schema.Literal("start"),
+    transcript: PodcastTranscript,
+    /** A saved episode may have been moved since the viewer read it. */
+    requireSaved: Schema.optionalKey(Schema.Literal(true)),
+    /** Omit to publish audio already staged for this transcript with its original narrator. */
+    narrator: Schema.optionalKey(PodcastNarrationEngine),
+  }),
+  Schema.Struct({
+    ...podcastJobTarget,
+    action: Schema.Literal("publish-local"),
+    transcript: PodcastTranscript,
+    narrator: DesktopPodcastRecording,
+    audio: Schema.Uint8ArrayFromBase64.check(
+      Schema.makeFilter(
+        (audio: Uint8Array) => audio.byteLength > 0 && audio.byteLength <= MAX_PODCAST_AUDIO_BYTES,
+      ),
+    ),
+  }),
+  Schema.Struct({
+    ...podcastJobTarget,
+    action: Schema.Literal("upload-local"),
+    uploadId: Schema.String.check(Schema.isUUID()),
+    offset: NonNegativeInt.check(Schema.isLessThanOrEqualTo(MAX_PODCAST_AUDIO_BYTES)),
+    chunk: Schema.Uint8ArrayFromBase64.check(
+      Schema.makeFilter(
+        (chunk: Uint8Array) => chunk.length > 0 && chunk.length <= PODCAST_UPLOAD_CHUNK_BYTES,
+      ),
+    ),
+  }),
+  Schema.Struct({
+    ...podcastJobTarget,
+    action: Schema.Literal("publish-upload"),
+    uploadId: Schema.String.check(Schema.isUUID()),
+    size: PositiveInt.check(Schema.isLessThanOrEqualTo(MAX_PODCAST_AUDIO_BYTES)),
+    transcript: PodcastTranscript,
+    narrator: DesktopPodcastRecording,
+  }),
+  Schema.Struct({ ...podcastJobTarget, action: Schema.Literal("status") }),
+  Schema.Struct({ ...podcastJobTarget, action: Schema.Literal("cancel") }),
+]);
+export type ProjectPodcastJobInput = typeof ProjectPodcastJobInput.Type;
+export const PodcastJobState = Schema.Struct({
+  jobId: Schema.String.check(Schema.isUUID()),
+  phase: Schema.Literals([
+    "queued",
+    "narrating",
+    "saving",
+    "ready",
+    "failed",
+    "stopped",
+    "interrupted",
+  ]),
+  completed: NonNegativeInt,
+  total: NonNegativeInt,
+  audioPath: Schema.optionalKey(FilePathString),
+  message: Schema.optionalKey(Schema.String),
+  invalidScript: Schema.optionalKey(Schema.Boolean),
+  audioStaged: Schema.optionalKey(Schema.Boolean),
+  canFallbackToKokoro: Schema.optionalKey(Schema.Literal(true)),
+});
+export type PodcastJobState = typeof PodcastJobState.Type;
+
+export const ProjectSubscribePodcastJobsInput = Schema.Struct({ projectId: ProjectId });
+export type ProjectSubscribePodcastJobsInput = typeof ProjectSubscribePodcastJobsInput.Type;
+/** A job's new state, or `episodes` when scripts or MP3s in the project's Podcasts folder changed. */
+export const PodcastJobEvent = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("job"),
+    stem: podcastJobTarget.stem,
+    versionId: podcastJobTarget.versionId,
+    state: PodcastJobState,
+  }),
+  Schema.Struct({ type: Schema.Literal("episodes") }),
+]);
+export type PodcastJobEvent = typeof PodcastJobEvent.Type;
+
 export const ProjectEnsureScratchResult = Schema.Struct({
   projectId: ProjectId,
 });
 export type ProjectEnsureScratchResult = typeof ProjectEnsureScratchResult.Type;
 
 export const ProjectCreateNewInput = Schema.Struct({
+  // SCIENT-FORK:START
+  parentDirectory: Schema.optionalKey(NonBlankString),
+  zipPath: Schema.optionalKey(NonBlankString),
+  startingPoint: Schema.optionalKey(Schema.Literals(["blank", "study", "research"])),
+  // SCIENT-FORK:END
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
 });
 export type ProjectCreateNewInput = typeof ProjectCreateNewInput.Type;
@@ -769,11 +912,19 @@ export type ProjectCreateNewResult = typeof ProjectCreateNewResult.Type;
 
 export const ProjectCreateFromThreadInput = Schema.Struct({
   threadId: ThreadId,
+  destination: Schema.optionalKey(
+    Schema.Struct({
+      name: ProjectCreateNewInput.fields.name,
+      parentDirectory: ProjectCreateNewInput.fields.parentDirectory,
+      startingPoint: ProjectCreateNewInput.fields.startingPoint,
+    }),
+  ),
 });
 export type ProjectCreateFromThreadInput = typeof ProjectCreateFromThreadInput.Type;
 
 export const ProjectCreateFromThreadResult = Schema.Struct({
   projectId: ProjectId,
+  recoveryPath: Schema.optionalKey(NonBlankString),
 });
 export type ProjectCreateFromThreadResult = typeof ProjectCreateFromThreadResult.Type;
 

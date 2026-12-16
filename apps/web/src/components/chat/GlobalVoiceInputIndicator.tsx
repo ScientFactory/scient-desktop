@@ -1,4 +1,5 @@
 import { useGT } from "gt-react";
+import { textDirection } from "~/textDirection";
 import { useVoiceTranscriptionDestination } from "../../speech/useEnvironmentSpeechInput";
 import {
   useRetainedVoiceInputSession,
@@ -15,12 +16,13 @@ import { ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
  */
 export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean }) {
   const gt = useGT();
-  const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
+  const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
   const { state, target, recordingStartedAt } = useVoiceInputSessionSnapshot(session);
   const presented = useVoiceOwnerPresented(target?.ownerKey ?? null);
-  const { level } = useVoiceInputSessionActivity(
+  const level = useVoiceInputSessionActivity(
     hidden || presented ? null : session,
     target?.ownerKey ?? null,
+    (activity) => activity.level,
   );
   if (hidden || !session || !target || state.phase === "idle" || presented) return null;
 
@@ -35,9 +37,12 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
           onClick={() => target.open?.()}
           className="min-w-0 shrink"
         >
-          <span className="truncate">{target.label ?? gt`Untitled thread`}</span>
+          <span className="truncate" dir={textDirection(target.label ?? gt`Untitled thread`)}>
+            {target.label ?? gt`Untitled thread`}
+          </span>
         </Button>
         <ComposerSpeechRecordingPill
+          rawAudio={Boolean(target.attachRecording)}
           state={state}
           progress={null}
           level={level}

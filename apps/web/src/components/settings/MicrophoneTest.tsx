@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { MICROPHONE_PERMISSION_ERROR } from "@t3tools/client-runtime/voice-input";
 import { MicIcon, PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
@@ -8,6 +8,8 @@ import { useDirection } from "@base-ui/react/direction-provider";
 // SCIENT-FORK:END
 import { useEffect, useRef, useState } from "react";
 
+// SCIENT-FORK: recover a refused microphone without recording again.
+import { MicrophoneHelp } from "~/scient/permissions/PermissionHelp";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { requestMicrophone } from "../../speech/requestMicrophone";
 import workletUrl from "../../speech/pcmWorklet.ts?worker&url";
@@ -49,7 +51,8 @@ export function MicrophoneTest({
   const messages = useMessages();
   const [phase, setPhase] = useState<"idle" | "starting" | "recording" | "ready">("idle");
   const [recording, setRecording] = useState<{ url: string; duration: number } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // SCIENT-FORK: distinguish consent from a missing or busy device.
+  const [error, setError] = useState<string | { permission: true } | null>(null);
   const [level, setLevel] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const capture = useRef<Capture | null>(null);
@@ -186,11 +189,11 @@ export function MicrophoneTest({
       const name = typeof cause === "object" && cause !== null && "name" in cause && cause.name;
       setError(
         name === "NotAllowedError"
-          ? messages(MICROPHONE_PERMISSION_ERROR)
+          ? { permission: true }
           : name === "NotFoundError"
             ? gt`No microphone found.`
             : cause instanceof Error
-              ? (errorDisplayMessage(cause, m) ?? cause.message)
+              ? (errorDisplayMessage(cause, messages) ?? cause.message)
               : gt`Could not access the microphone.`,
       );
     }
@@ -224,7 +227,12 @@ export function MicrophoneTest({
     );
   const panel = error ? (
     <p role="alert" className="min-w-0 flex-1 text-xs text-destructive">
-      {error}
+      {/* SCIENT-FORK: consent guidance only for an actual refusal. */}
+      {typeof error === "string" ? (
+        error
+      ) : (
+        <MicrophoneHelp message={messages(MICROPHONE_PERMISSION_ERROR)} />
+      )}
     </p>
   ) : phase === "starting" ? (
     <span role="status" className="min-w-0 flex-1 truncate text-xs text-muted-foreground">

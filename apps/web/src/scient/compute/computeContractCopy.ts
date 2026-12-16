@@ -1,6 +1,6 @@
 import { msg, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /**
  * Contracts and the server describe languages and runtimes in English, because agents read the
@@ -63,7 +63,7 @@ function known(
 }
 
 /** A language group's title in the app's language. */
-export function computeLanguageGroupTitle(title: string, resolve: MessageResolver = m): string {
+export function computeLanguageGroupTitle(title: string, resolve: MessageResolver): string {
   const message = known(LANGUAGE_GROUP_TITLES, title);
   return message === undefined ? title : resolve(message);
 }
@@ -72,7 +72,7 @@ export function computeLanguageGroupTitle(title: string, resolve: MessageResolve
  * A runtime line from the contracts, such as "Not found" or "3.14.6 · System", in the app's
  * language. Versions, paths and origin names it does not know stay as they are.
  */
-export function computeRuntimeText(text: string, resolve: MessageResolver = m): string {
+export function computeRuntimeText(text: string, resolve: MessageResolver): string {
   const whole = known(RUNTIME_WORDS, text);
   if (whole !== undefined) return resolve(whole);
   if (!text.includes(" · ")) return text;

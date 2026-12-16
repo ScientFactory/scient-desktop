@@ -1,3 +1,5 @@
+export const QUOTE_OPTIONS_CHANNEL = "preview:quote-options";
+export const QUOTE_CHANNEL = "preview:quote";
 export const START_PICK_CHANNEL = "preview:start-pick";
 export const CANCEL_PICK_CHANNEL = "preview:cancel-pick";
 export const ELEMENT_PICKED_CHANNEL = "preview:element-picked";

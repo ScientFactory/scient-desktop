@@ -19,6 +19,8 @@ import * as NodeURL from "node:url";
 import type * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
+// SCIENT-FORK: explicit offline history recovery.
+import { unpackHistory } from "../orchestration-v2/scient-fork/UnpackHistory.ts";
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
@@ -138,7 +140,7 @@ export class DatabaseInsufficientSpaceError extends Schema.TaggedError<DatabaseI
   },
 ) {
   override get message() {
-    return `Reclaiming needs ${formatDatabaseBytes(this.neededBytes)} of free disk space in ${this.directory}. ${formatDatabaseBytes(this.freeBytes)} is free.`;
+    return `Database maintenance needs ${formatDatabaseBytes(this.neededBytes)} of free disk space in ${this.directory}. ${formatDatabaseBytes(this.freeBytes)} is free.`;
   }
 }
 
@@ -265,6 +267,21 @@ export const sameDatabase = (a: FileSystem.File.Info, b: FileSystem.File.Info) =
   Equal.equals(a.ino, b.ino) &&
   Equal.equals(a.uid, b.uid);
 
+const OFFLINE_CACHE_MIN_KIB = 64 * 1024;
+const OFFLINE_CACHE_MAX_KIB = 512 * 1024;
+
+// Offline repair holds the only connection, so it can trade memory and per-commit syncs for speed.
+// temp_store stays on disk: VACUUM builds its whole temp copy there.
+const applyOfflinePragmas = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  yield* sql`PRAGMA synchronous = NORMAL`;
+  const cacheKiB = Math.min(
+    OFFLINE_CACHE_MAX_KIB,
+    Math.max(OFFLINE_CACHE_MIN_KIB, Math.floor(NodeOS.totalmem() / 1024 / 8)),
+  );
+  yield* sql.unsafe(`PRAGMA cache_size = -${cacheKiB}`);
+  yield* sql.unsafe(`PRAGMA threads = ${Math.min(8, Math.max(1, NodeOS.availableParallelism()))}`);
+});
+
 /**
  * Holds an exclusive lock on the connection's database. In WAL mode this is
  * refused while any other connection has the file open, even an idle one,
@@ -280,6 +297,42 @@ const lockExclusively = Effect.fn("DatabaseMaintenance.lockExclusively")(functio
   yield* sql`COMMIT`;
   yield* checkMigrations();
 });
+
+// SCIENT-FORK:START — explicit recovery never runs as a recommended repair.
+export const unpackDatabaseHistory = Effect.fn("DatabaseMaintenance.unpackDatabaseHistory")(
+  function* (databasePath: string, file: FileSystem.File.Info) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const resolved = yield* fs.realPath(databasePath);
+    if (!sameDatabase(file, yield* fs.stat(resolved)))
+      return yield* new DatabaseRepairChangedError({ path: databasePath });
+    yield* checkBeforeMaintenance(resolved);
+    const filename = `${NodeURL.pathToFileURL(resolved).href}?mode=rw`;
+    const directory = path.dirname(resolved);
+    const space = Effect.gen(function* () {
+      // One transaction expands at most one 128 MiB summary or eight 4 MiB outputs.
+      const { freeBytes } = yield* readVolume(directory);
+      const neededBytes = 512 * 1024 * 1024;
+      if (freeBytes < neededBytes)
+        return yield* new DatabaseInsufficientSpaceError({
+          path: databasePath,
+          directory,
+          freeBytes,
+          neededBytes,
+        });
+    });
+    return yield* Effect.gen(function* () {
+      yield* lockExclusively(databasePath);
+      if (!sameDatabase(file, yield* fs.stat(databasePath)))
+        return yield* new DatabaseRepairChangedError({ path: databasePath });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA synchronous=FULL`;
+      yield* sql`PRAGMA checkpoint_fullfsync=ON`;
+      return yield* unpackHistory(space);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename })));
+  },
+);
+// SCIENT-FORK:END
 
 // SCIENT-FORK:START — see removeLegacyDatabase.
 const scientOriginalDatabaseDeletable: boolean = false;
@@ -378,8 +431,9 @@ const make = Effect.gen(function* () {
         }
         const rewrite = Effect.gen(function* () {
           const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+          yield* applyOfflinePragmas(sql);
           yield* onStep("prune-events");
-          const summary = yield* maintenance.pruneEventStore();
+          const summary = yield* maintenance.pruneEventStore(Effect.void, { offline: true });
           // SCIENT-FORK:START — VACUUM renumbers the rows the search index points at. If the
           // process stops after VACUUM commits but before the rebuild, the marker makes the next
           // start rebuild it.
@@ -392,6 +446,10 @@ const make = Effect.gen(function* () {
           yield* sql`VACUUM`;
           yield* onStep("rebuild-search");
           yield* rebuildMessageSearch(sql);
+          // Reclaim pages freed by the FTS5 rebuild. NodeSqliteClient drains only bounded batches.
+          while ((yield* sql`PRAGMA incremental_vacuum(4096)`).length > 0) {
+            yield* Effect.yieldNow;
+          }
           yield* onStep("checkpoint");
           yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
           // SCIENT-FORK:START — search is rebuilt and checkpointed.
@@ -628,7 +686,10 @@ const sqliteTempDirectory = Effect.gen(function* () {
   return ".";
 });
 
-const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (directory: string) {
+// SCIENT-FORK: online cleanup checks the same filesystem as offline recovery.
+export const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (
+  directory: string,
+) {
   const fs = yield* FileSystem.FileSystem;
   const checkError = (cause: unknown) => new DiskSpaceCheckError({ path: directory, cause });
   const { dev } = yield* fs.stat(directory).pipe(Effect.mapError(checkError));

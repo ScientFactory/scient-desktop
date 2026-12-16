@@ -5,7 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import { msg, part, plural, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 type EditorialStatus = NonNullable<ScientSourceDetailResult["editorialStatus"]>;
 type NoticeChange = NonNullable<ScientSourcesOverviewResult["noticeChanges"]>[number];
@@ -40,7 +40,7 @@ const FIELD_LABELS: Readonly<Record<string, string | Msg>> = {
 /** What a source's details lack, in plain words ("Not found: date, identifiers"). */
 export function missingDetailsLabel(
   fields: ReadonlyArray<string>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const labels = [
     ...new Set(
@@ -56,7 +56,7 @@ export function missingDetailsLabel(
 /** Plain names for what a revision changed, without repeats or bookkeeping fields. */
 export function changedFieldsLabel(
   changes: ReadonlyArray<string>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const labels = [
     ...new Set(
@@ -73,7 +73,7 @@ export function changedFieldsLabel(
 
 export function restoreProblem(
   result: ScientSourceRestoreResult,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   switch (result.outcome) {
     case "restored":
@@ -124,7 +124,7 @@ const carried = (label: string, resolve: MessageResolver) =>
 /** The line shown on a source, or null when the registry reported nothing to warn about. */
 export function editorialStatusLine(
   status: EditorialStatus,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): {
   readonly text: string;
   readonly serious: boolean;
@@ -153,7 +153,7 @@ export function sourceTrustLabel(
     readonly editorialStatus?: EditorialStatus | undefined;
     readonly verification?: Verification | undefined;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const editorial = record.editorialStatus?.state;
   if (editorial && editorial !== "none") return ` · ${resolve(EDITORIAL_STATE_WORDS[editorial])}`;
@@ -162,7 +162,7 @@ export function sourceTrustLabel(
 
 export function verificationProblemLabel(
   verification: Verification | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const problem =
     verification?.problem === "not-found"
@@ -203,7 +203,7 @@ const NOTICE_CHANGE_WORDS = [
 /** What the weekly check found, each paper counted once under its most serious new notice. */
 export function noticeChangesLine(
   changes: ReadonlyArray<NoticeChange>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   const found = new Map<string, Set<string>>();
   for (const change of changes) {

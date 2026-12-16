@@ -183,6 +183,9 @@ export const make = Effect.gen(function* () {
                 appImagePath: appImagePath.value,
                 executablePath: process.execPath,
                 pid: process.pid,
+                // SCIENT-FORK:START desktop-state-isolation — desktop state never follows T3CODE_HOME.
+                t3Home: Option.none(),
+                // SCIENT-FORK:END desktop-state-isolation
               }),
               { encoding: "utf8", mode: 0o755 },
             );

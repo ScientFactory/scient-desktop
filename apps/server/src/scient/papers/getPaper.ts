@@ -1,3 +1,4 @@
+import { nestedStorage, scientProjectRootFor } from "@scientfactory/scient-sources/project-files";
 import {
   AccountsError,
   DEFAULT_BROWSER_PROFILE_ID,
@@ -103,6 +104,7 @@ const agentRoot = consumeAgentWorkspace().pipe(
 );
 
 interface AgentPaperAsked {
+  readonly libraryId?: string | undefined;
   readonly doi?: string | undefined;
   readonly url?: string | undefined;
   readonly addToLibrary?: boolean | undefined;
@@ -117,11 +119,23 @@ export const askedForLibrary = Effect.fn("Papers.askedForLibrary")(function* (
   root: string,
   input: AgentPaperAsked,
 ) {
-  const { addToLibrary, sourceId, ...paper } = input;
+  const { addToLibrary, sourceId, libraryId, ...paper } = input;
   if (addToLibrary === false) return { asked: paper };
   const invocation = yield* AgentInvocationContext;
   if (!invocation.capabilities.has("sources:write"))
     return { asked: paper, note: NO_LIBRARY_ACCESS };
+  if (libraryId && libraryId !== ".") {
+    if (sourceId)
+      return {
+        missing:
+          "To attach to a named source, omit libraryId. File it separately with scient_sources_organize.",
+      };
+    yield* Effect.tryPromise({
+      try: () => scientProjectRootFor(nestedStorage(root, libraryId)),
+      catch: () => unavailable("Choose an existing sublibrary."),
+    });
+    return { asked: { ...paper, libraryId, library: true } };
+  }
   if (sourceId === undefined) return { asked: { ...paper, library: true } };
   // Library mode: a library ID, or this project's source ID resolved to its library record.
   const library = yield* resolveScientLibraryStoreAt(root, "write").pipe(

@@ -1,7 +1,7 @@
 import type { ProjectEntry } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export interface FileBreadcrumbPickerEntry extends ProjectEntry {
   readonly label: string;
@@ -112,7 +112,7 @@ export function resolveFileBreadcrumbPickerListing(
     readonly isPending: boolean;
     readonly truncated: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): FileBreadcrumbPickerListing {
   if (input.index === null && input.isPending) return { state: "loading" };
   if (input.index === null) {

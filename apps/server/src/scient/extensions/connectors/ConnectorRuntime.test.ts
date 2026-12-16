@@ -19,6 +19,7 @@ import {
   ExtensionsError,
   ProjectId,
   ProviderInstanceId,
+  resolveConnectorReference,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -28,6 +29,8 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpRouter } from "effect/http";
 import * as yazl from "yazl";
 
@@ -1409,6 +1412,186 @@ describe("connector proxy", () => {
 });
 
 describe("connector token lifecycle", () => {
+  const missingSignIn = "The saved sign-in is missing. Sign in again.";
+  const signedInOnDisk = (lastError?: string) =>
+    Effect.gen(function* () {
+      const first = yield* makeHarness();
+      const connectorId = yield* first.connectSecure();
+      const revision = (yield* first.runtime.list()).connectors[0]!.authRevision;
+      if (lastError !== undefined) {
+        const state = JSON.parse(
+          yield* Effect.promise(() => NodeFSP.readFile(first.statePath, "utf8")),
+        );
+        Object.assign(state.connectors[0], { status: "needs-auth", lastError });
+        yield* Effect.promise(() => NodeFSP.writeFile(first.statePath, JSON.stringify(state)));
+      }
+      return { connectorId, revision };
+    }).pipe(Effect.scoped);
+
+  it.live(
+    "keeps OAuth connected across a failed cold read and redelivers tools once readable",
+    () =>
+      Effect.gen(function* () {
+        const { connectorId, revision } = yield* signedInOnDisk();
+        let available = false;
+        let canReadQuietly = false;
+        let reads = 0;
+        const accounts = Layer.mock(AccountsService)({
+          openWithoutPrompt: Effect.sync(() => canReadQuietly),
+        });
+        const restarted = yield* makeHarness({
+          wrapCredentials: (store) => ({
+            ...store,
+            readOwned: (ref, owner) => {
+              reads++;
+              return available
+                ? store.readOwned(ref, owner)
+                : Effect.fail(
+                    new ExtensionsError({ reason: "state-unavailable", message: "private detail" }),
+                  );
+            },
+          }),
+        }).pipe(Effect.provide(accounts));
+        restarted.delivered.add(connectorId);
+        const before = vendor.upstream.length;
+        const discovery = yield* readText(yield* restarted.proxy(connectorId, initialize(1)));
+        expect(discovery).not.toContain("private detail");
+        expect(discovery).toContain("Try again");
+        expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("unreachable");
+        expect(vendor.upstream).toHaveLength(before);
+        const delivery = () => restarted.runtime.resolveDelivery({ projectId: PROJECT });
+        const attempts = reads;
+        expect((yield* delivery()).eligible[0]?.authRevision).toBe(revision);
+        expect(reads).toBe(attempts);
+        canReadQuietly = true;
+        expect((yield* delivery()).eligible[0]?.authRevision).toBe(revision);
+        expect(reads).toBe(attempts + 1);
+        expect((yield* restarted.runtime.list()).connectors[0]).toMatchObject({
+          status: "connected",
+          authRevision: revision,
+        });
+        available = true;
+        yield* restarted.runtime.update({ connectorId, enabled: false });
+        expect((yield* delivery()).eligible).toEqual([]);
+        expect((yield* restarted.runtime.list()).connectors[0]?.authRevision).toBe(revision);
+        yield* restarted.runtime.update({ connectorId, enabled: true });
+        expect((yield* delivery()).eligible[0]?.authRevision).toBe(revision + 1);
+        expect((yield* delivery()).eligible[0]?.authRevision).toBe(revision + 1);
+        expect(yield* readJson(yield* restarted.proxy(connectorId, toolCall(2)))).toMatchObject({
+          result: { content: [{ text: "found" }] },
+        });
+        expect(vendor.refreshCount).toBe(0);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live.each(["damaged ciphertext", "undecodable envelope"])(
+    "asks for a fresh sign-in and accepts it after %s",
+    (damage) =>
+      Effect.gen(function* () {
+        const { connectorId } = yield* signedInOnDisk();
+        const config = yield* ServerConfig.ServerConfig;
+        const [name] = yield* connectorSecrets(config);
+        yield* Effect.promise(async () => {
+          const path = NodePath.join(config.secretsDir, name!);
+          const bytes = await NodeFSP.readFile(path);
+          bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 1;
+          await NodeFSP.writeFile(path, damage === "damaged ciphertext" ? bytes : '{"format":2}');
+        });
+        const restarted = yield* makeHarness();
+        const before = vendor.upstream.length;
+        expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("needs-auth");
+        expect(vendor.upstream).toHaveLength(before);
+        expect((yield* restarted.runtime.list()).connectors[0]?.status).toBe("needs-auth");
+        expect((yield* restarted.signIn(connectorId)).response.status).toBe(200);
+        expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("ok");
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("Undo keeps the prior OAuth status while the vault is unavailable", () =>
+    Effect.gen(function* () {
+      const { connectorId } = yield* signedInOnDisk();
+      let locked = true;
+      const restarted = yield* makeHarness({
+        wrapCredentials: (store) => ({
+          ...store,
+          readOwned: (ref, owner) =>
+            locked
+              ? Effect.fail(new ExtensionsError({ reason: "state-unavailable", message: "Locked" }))
+              : store.readOwned(ref, owner),
+        }),
+      });
+      yield* restarted.runtime.remove({ connectorId, removedBy: "agent" });
+      yield* restarted.runtime.undo({ connectorId });
+      expect((yield* restarted.runtime.list()).connectors[0]?.status).toBe("connected");
+      locked = false;
+      expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("ok");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("still asks for sign-in when a cold read confirms the credential is absent", () =>
+    Effect.gen(function* () {
+      const { connectorId } = yield* signedInOnDisk();
+      const restarted = yield* makeHarness({
+        wrapCredentials: (store) => ({ ...store, readOwned: () => Effect.succeedNone }),
+      });
+      expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("needs-auth");
+      expect((yield* restarted.runtime.list()).connectors[0]).toMatchObject({
+        status: "needs-auth",
+        lastError: missingSignIn,
+      });
+      expect((yield* restarted.runtime.resolveDelivery({ projectId: PROJECT })).eligible).toEqual(
+        [],
+      );
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("repairs a legacy missing sign-in after a successful check, never a refused grant", () =>
+    Effect.gen(function* () {
+      const { connectorId, revision } = yield* signedInOnDisk(missingSignIn);
+      const restarted = yield* makeHarness();
+      expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("ok");
+      expect(
+        (yield* restarted.runtime.resolveDelivery({ projectId: PROJECT })).eligible,
+      ).toMatchObject([{ connectorId, authRevision: revision + 1 }]);
+      vendor.validTokens.clear();
+      vendor.refreshMode = "invalid_grant";
+      expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("needs-auth");
+      expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("needs-auth");
+      expect((yield* restarted.runtime.resolveDelivery({ projectId: PROJECT })).eligible).toEqual(
+        [],
+      );
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("does not retry a refused OAuth grant even if its credential is still readable", () =>
+    Effect.gen(function* () {
+      const { connectorId } = yield* signedInOnDisk("The service no longer accepts this sign-in.");
+      const restarted = yield* makeHarness();
+      const before = vendor.upstream.length;
+      expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("needs-auth");
+      expect(vendor.upstream).toHaveLength(before);
+      expect((yield* restarted.runtime.resolveDelivery({ projectId: PROJECT })).eligible).toEqual(
+        [],
+      );
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("repairs a legacy missing sign-in automatically after the scheduled renewal", () =>
+    Effect.gen(function* () {
+      const { connectorId, revision } = yield* signedInOnDisk(missingSignIn);
+      const restarted = yield* makeHarness();
+      const changed = yield* Stream.runHead(restarted.runtime.changes).pipe(Effect.forkScoped);
+      yield* TestClock.adjust("10 minutes");
+      yield* Fiber.join(changed);
+      expect(vendor.refreshCount).toBe(1);
+      expect((yield* restarted.runtime.list()).connectors[0]).toMatchObject({
+        connectorId,
+        status: "connected",
+        authRevision: revision + 1,
+      });
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("refreshes once and replays the request after an upstream 401", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -2036,6 +2219,28 @@ describe("GitHub with Source Control's account", () => {
         ),
         Effect.map((added) => added.connector),
       );
+
+  it.live("never repoints a shared GitHub account during a project-only add", () =>
+    Effect.gen(function* () {
+      vendor.validTokens.add(OCTO_TOKEN);
+      vendor.validTokens.add(OTHER_TOKEN);
+      const github = fakeSourceControl({ [OCTO_TOKEN]: "octo", [OTHER_TOKEN]: "other" });
+      const harness = yield* makeHarness({ github: github.service });
+      yield* connectGitHub(harness);
+      github.state.tokens = [OTHER_TOKEN];
+      const error = yield* Effect.flip(
+        harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/gh/mcp/` },
+          credential: { type: "source-control" },
+          projectId: PROJECT,
+        }),
+      );
+      expect(error.message).toContain("Add another account");
+      expect((yield* harness.runtime.list()).connectors.map((c) => c.auth)).toEqual([
+        { type: "source-control", host: "github.com", account: "octo" },
+      ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
 
   it.live("connects as the account's login and never shows or stores the token", () =>
     Effect.gen(function* () {
@@ -4058,6 +4263,232 @@ describe("connectors read for sign-in codes", () => {
       // The connector sees its request end, rather than answering into a read no one awaits.
       yield* Effect.promise(() => closed);
       expect(response.writableEnded).toBe(false);
+    }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+describe("connector accounts", () => {
+  const sweep = (runtime: { readonly sweepRemoved?: () => Effect.Effect<void> }) =>
+    runtime.sweepRemoved!();
+  /** Adds another account of the OAuth vendor, made deliverable to the harness's agent. */
+  const addAccount = (
+    harness: { readonly runtime: ConnectorRuntime["Service"]; readonly delivered: Set<string> },
+    accountLabel: string,
+    projectId?: ProjectId,
+  ) =>
+    harness.runtime
+      .add({
+        target: { type: "url", url: `${vendor.base}/secure/mcp` },
+        displayName: "Vendor",
+        accountLabel,
+        ...(projectId === undefined ? {} : { projectId }),
+      })
+      .pipe(
+        Effect.tap((added) =>
+          Effect.sync(() => harness.delivered.add(added.connector.connectorId)),
+        ),
+      );
+
+  it.live("keeps a second account to the same address as its own connection", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const first = yield* harness.connectSecure();
+
+      // An ordinary add is never a duplicate by accident.
+      const plain = yield* Effect.flip(harness.addSecure());
+      expect(plain).toMatchObject({ reason: "invalid-input" });
+      expect(plain.message).toContain("already connected");
+
+      const work = yield* addAccount(harness, "Work");
+      const second = work.connector.connectorId;
+      expect(second).not.toBe(first);
+      expect(work.connector).toMatchObject({
+        serverName: "vendor-work",
+        displayName: "Vendor",
+        accountLabel: "Work",
+        availability: { type: "all-projects" },
+      });
+      expect(work.nextStep).toBe("sign-in-required");
+      yield* harness.signIn(second);
+
+      // The same label again, in any case, is the same account.
+      const again = yield* Effect.flip(addAccount(harness, "work"));
+      expect(again.reason).toBe("invalid-input");
+
+      // Each connection holds its own sign-in and sends its own token.
+      expect(yield* connectorSecrets(harness.config)).toHaveLength(2);
+      yield* harness.proxy(first, toolCall(1));
+      const firstToken = vendor.upstream.at(-1)?.authorization;
+      yield* harness.proxy(second, toolCall(2));
+      const secondToken = vendor.upstream.at(-1)?.authorization;
+      expect(firstToken).toMatch(/^Bearer /);
+      expect(secondToken).toMatch(/^Bearer /);
+      expect(secondToken).not.toBe(firstToken);
+
+      const listed = (yield* harness.runtime.list()).connectors;
+      expect(listed.map((entry) => entry.serverName)).toEqual(["vendor", "vendor-work"]);
+      expect(resolveConnectorReference(listed, "Vendor").type).toBe("ambiguous");
+      expect(resolveConnectorReference(listed, `${vendor.base}/secure/mcp`).type).toBe("ambiguous");
+      expect(resolveConnectorReference(listed, "vendor-work")).toMatchObject({
+        type: "found",
+        connector: { connectorId: second },
+      });
+      expect(resolveConnectorReference(listed, "vendor work")).toMatchObject({
+        type: "found",
+        connector: { connectorId: second },
+      });
+
+      // Removing one leaves the other connected, and Undo brings it back beside it.
+      yield* harness.runtime.remove({ connectorId: second });
+      expect(yield* readJson(yield* harness.proxy(first, toolCall(3)))).toMatchObject({
+        id: 3,
+        result: {},
+      });
+      yield* harness.runtime.undo({ connectorId: second });
+      const restored = (yield* harness.runtime.list()).connectors;
+      expect(restored.map((entry) => [entry.serverName, entry.accountLabel])).toEqual([
+        ["vendor", undefined],
+        ["vendor-work", "Work"],
+      ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("creates a connector for one project only, in the same write", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const missing = yield* Effect.flip(
+        harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/open/mcp` },
+          projectId: ProjectId.make("project-gone"),
+        }),
+      );
+      expect(missing.reason).toBe("not-found");
+      expect((yield* harness.runtime.list()).connectors).toEqual([]);
+
+      const added = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/open/mcp` },
+        projectId: PROJECT,
+      });
+      const connectorId = added.connector.connectorId;
+      expect(added.connector.availability).toEqual({ type: "projects", projectIds: [PROJECT] });
+      expect(yield* harness.runtime.isGranted({ connectorId, projectId: PROJECT })).toBe(true);
+      expect(yield* harness.runtime.isGranted({ connectorId, projectId: OTHER_PROJECT })).toBe(
+        false,
+      );
+
+      // A label is for another account of a hosted service only.
+      const local = yield* Effect.flip(
+        harness.runtime.add({
+          target: { type: "local-command", command: "/bin/echo", args: [], environment: [] },
+          accountLabel: "Work",
+        }),
+      );
+      expect(local.reason).toBe("invalid-input");
+      expect((yield* harness.runtime.list()).connectors).toHaveLength(1);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("a project's chosen account never falls back to another", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const first = yield* harness.connectSecure();
+      const work = yield* addAccount(harness, "Work", PROJECT);
+      const second = work.connector.connectorId;
+      yield* harness.signIn(second);
+
+      const eligibleIn = (projectId: ProjectId) =>
+        harness.runtime
+          .resolveDelivery({ projectId })
+          .pipe(Effect.map(({ eligible }) => eligible.map((entry) => entry.connectorId)));
+      const summaries = () =>
+        harness.runtime.list().pipe(
+          Effect.map(({ connectors }) =>
+            connectors.map(({ connectorId, chosenIn, withheldIn }) => ({
+              connectorId,
+              chosenIn,
+              withheldIn,
+            })),
+          ),
+        );
+
+      // Added for the project, the new account is that project's choice; elsewhere nothing changed.
+      expect(yield* summaries()).toEqual([
+        { connectorId: first, chosenIn: undefined, withheldIn: [PROJECT] },
+        { connectorId: second, chosenIn: [PROJECT], withheldIn: undefined },
+      ]);
+      expect(yield* eligibleIn(PROJECT)).toEqual([second]);
+      expect(yield* eligibleIn(OTHER_PROJECT)).toEqual([first]);
+      const before = vendor.upstream.length;
+      const check = yield* harness.runtime.test({
+        connectorId: first,
+        location: { projectId: PROJECT, worktreePath: null },
+      });
+      expect(check.outcome).toBe("error");
+      expect(vendor.upstream).toHaveLength(before);
+      const mixed = yield* Effect.flip(
+        harness.runtime.update({
+          connectorId: second,
+          availability: { type: "all-projects" },
+          projectChoice: { projectId: OTHER_PROJECT, chosen: true },
+        }),
+      );
+      expect(mixed.reason).toBe("invalid-input");
+      expect(yield* eligibleIn(OTHER_PROJECT)).toEqual([first]);
+      expect(
+        (yield* harness.runtime.resolveDelivery({ projectId: PROJECT })).skipped.map((entry) => [
+          entry.connectorId,
+          entry.reason,
+        ]),
+      ).toEqual([[first, "project-deselected"]]);
+      expect(yield* harness.runtime.isGranted({ connectorId: first, projectId: PROJECT })).toBe(
+        false,
+      );
+      const withheld = yield* harness.proxy(first, toolCall(4));
+      expect(yield* readJson(withheld)).toMatchObject({
+        id: 4,
+        error: { message: expect.stringContaining("Settings → Extensions") },
+      });
+
+      // Off, removed, or removed past its Undo window: the project gets no other account.
+      yield* harness.runtime.update({ connectorId: second, enabled: false });
+      expect(yield* eligibleIn(PROJECT)).toEqual([]);
+      yield* harness.runtime.update({ connectorId: second, enabled: true });
+      yield* harness.runtime.remove({ connectorId: second });
+      expect(yield* eligibleIn(PROJECT)).toEqual([]);
+      yield* harness.runtime.undo({ connectorId: second });
+      expect(yield* eligibleIn(PROJECT)).toEqual([second]);
+
+      // Choosing the other account moves the project to it, and makes it available there.
+      yield* harness.runtime.update({
+        connectorId: first,
+        availability: { type: "projects", projectIds: [OTHER_PROJECT] },
+      });
+      yield* harness.runtime.update({
+        connectorId: first,
+        projectChoice: { projectId: PROJECT, chosen: true },
+      });
+      expect(yield* eligibleIn(PROJECT)).toEqual([first]);
+      expect((yield* harness.runtime.list()).connectors[0]?.availability).toEqual({
+        type: "projects",
+        projectIds: [OTHER_PROJECT, PROJECT],
+      });
+      yield* harness.runtime.remove({ connectorId: first });
+      yield* sweep(harness.runtime).pipe(daysLater(31));
+      expect(yield* eligibleIn(PROJECT)).toEqual([]);
+
+      // Only clearing the choice gives the project the remaining account again.
+      yield* harness.runtime.update({
+        connectorId: second,
+        projectChoice: { projectId: PROJECT, chosen: false },
+      });
+      expect(yield* eligibleIn(PROJECT)).toEqual([second]);
+      const unknown = yield* Effect.flip(
+        harness.runtime.update({
+          connectorId: second,
+          projectChoice: { projectId: ProjectId.make("project-gone"), chosen: true },
+        }),
+      );
+      expect(unknown.reason).toBe("not-found");
     }).pipe(Effect.provide(testLayer)),
   );
 });

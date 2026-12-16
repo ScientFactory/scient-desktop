@@ -8,7 +8,8 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
+import { HandoffImport } from "../peer/handoff/HandoffImport.ts";
+import { ThreadHandoff } from "../peer/handoff/ThreadHandoff.ts";
 import { McpSchema, McpServer } from "effect/ai";
 
 import { AssetSigner } from "../assets/AssetSigner.ts";
@@ -28,7 +29,7 @@ import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
 import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
-} from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+} from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ThreadIssueService } from "../orchestration-v2/ThreadIssueService.ts";
@@ -61,6 +62,7 @@ import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 import { DocumentText } from "./DocumentText.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
+import { HomeWidgetService } from "../homeWidgets.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
 // SCIENT-FORK:START Scient's budget file holds these measurements beside its own.
 import scientBudget from "./agentContextBudget.scient.json" with { type: "json" };
@@ -68,6 +70,7 @@ const { claudeSystemAppendBytes, codexAdditionalContextBytes, mcpToolListJsonByt
 const budget = { claudeSystemAppendBytes, codexAdditionalContextBytes, mcpToolListJsonBytes };
 // SCIENT-FORK:END
 // SCIENT-FORK:START Scient tool handler services
+import { PodcastJobs } from "../scient/podcast/PodcastJobs.ts";
 import { TranscriptionJobs } from "../transcription/TranscriptionJobs.ts";
 import { WorkspacePreviewRevisions } from "../assets/WorkspacePreviewRevisions.ts";
 import { ProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
@@ -96,6 +99,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(DeviceService)({}),
   Layer.mock(DocumentText)({}),
   Layer.mock(EnvironmentThemeService)({}),
+  Layer.mock(HomeWidgetService)({}),
   Layer.mock(GitVcsDriver)({}),
   Layer.mock(GitWorkflowService)({}),
   Layer.mock(HostResources)({}),
@@ -135,12 +139,14 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ThreadIssueService)({}),
   Layer.mock(ThreadLaunchService)({}),
   Layer.mock(ThreadImportService)({}),
-  HandoffTestkit.layerUnused,
+  Layer.mock(ThreadHandoff)({}),
+  Layer.mock(HandoffImport)({}),
   Layer.mock(ThreadManagementService)({}),
   Layer.mock(ThreadSearch)({}),
   Layer.mock(VcsStatusBroadcaster)({}),
   // SCIENT-FORK:START Scient tool handler services
   Layer.mock(TranscriptionJobs)({}),
+  Layer.mock(PodcastJobs)({}),
   Layer.mock(WorkspacePreviewRevisions)({}),
   Layer.mock(ProviderInstanceRegistry)({}),
   Layer.mock(ComputeMcpGateway)({}),

@@ -1,12 +1,12 @@
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
-import { msg, useGT, useMessages } from "gt-react";
+import { mSource, msg, useGT, useMessages } from "gt-react";
 import { CheckIcon, MicIcon, XIcon } from "lucide-react";
-import { useEffect, useState, type PointerEvent, type ReactElement } from "react";
+import { useEffect, useEffectEvent, useState, type PointerEvent, type ReactElement } from "react";
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceInputPill, VoiceWaveform } from "./VoiceInputPill";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -20,7 +20,7 @@ const keepFocus = (event: PointerEvent) => event.preventDefault();
 export function resolveSpeechPresentation(
   state: VoiceInputState,
   progress: DownloadProgress,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { status: string | null; active: boolean } {
   switch (state.phase) {
     case "idle":
@@ -120,6 +120,7 @@ function ShortcutTooltip(props: {
 }
 
 export function ComposerSpeechButton(props: {
+  rawAudio?: boolean;
   state: VoiceInputState;
   shortcutLabel?: string | null;
   disabled?: boolean;
@@ -129,7 +130,7 @@ export function ComposerSpeechButton(props: {
 }) {
   const gt = useGT();
   if (props.state.phase !== "idle") return null;
-  const label = gt`Start voice input`;
+  const label = props.rawAudio ? gt`Record audio` : gt`Start voice input`;
 
   return (
     <ShortcutTooltip label={label} shortcut={props.shortcutLabel}>
@@ -151,7 +152,26 @@ export function ComposerSpeechButton(props: {
   );
 }
 
+// SCIENT-FORK:START — upstream's quiet "No speech heard" note on Scient's one pill.
+/**
+ * Silence is not a failure: its note is quiet and clears itself. True while `state` is that note,
+ * which `onDismiss` ends after a moment.
+ */
+function useQuietNoSpeech(state: VoiceInputState, onDismiss: () => void): boolean {
+  const heardNothing = state.phase === "error" && state.errorCode === "no-speech";
+  const dismiss = useEffectEvent(onDismiss);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer clears the "no speech" note
+  useEffect(() => {
+    if (!heardNothing) return;
+    const timer = window.setTimeout(dismiss, 2_500);
+    return () => window.clearTimeout(timer);
+  }, [heardNothing]);
+  return heardNothing;
+}
+// SCIENT-FORK:END
+
 export function ComposerSpeechRecordingPill(props: {
+  rawAudio?: boolean;
   state: VoiceInputState;
   progress: DownloadProgress;
   finishShortcutLabel?: string | null;
@@ -171,12 +191,26 @@ export function ComposerSpeechRecordingPill(props: {
   const m = useMessages();
   const { phase } = props.state;
   const compact = props.size === "compact";
+  // SCIENT-FORK:START — silence shows a quiet note, not an error to retry.
+  const heardNothing = useQuietNoSpeech(props.state, props.onCancel);
+  if (heardNothing) {
+    return (
+      <VoiceInputPill size={props.size}>
+        <span role="status" className="px-3 text-sm text-muted-foreground">
+          {gt`No speech heard`}
+        </span>
+      </VoiceInputPill>
+    );
+  }
+  // SCIENT-FORK:END
   if (phase === "error") {
     return (
       <VoiceInputErrorPill
         size={props.size}
         error={props.state.error}
-        errorAction={props.state.errorAction}
+        errorAction={
+          props.rawAudio && props.state.errorAction === "retry" ? null : props.state.errorAction
+        }
         errorCode={props.state.errorCode}
         disabled={props.disabled ?? false}
         cancelShortcutLabel={props.cancelShortcutLabel ?? null}
@@ -185,7 +219,10 @@ export function ComposerSpeechRecordingPill(props: {
       />
     );
   }
-  const presentation = resolveSpeechPresentation(props.state, props.progress, m);
+  const presentation =
+    props.rawAudio && phase === "transcribing"
+      ? { active: true, status: gt`Saving…` }
+      : resolveSpeechPresentation(props.state, props.progress, m);
   if (!presentation.active) return null;
   const recording = phase === "recording";
   const starting = phase === "preparing" && props.progress === null;

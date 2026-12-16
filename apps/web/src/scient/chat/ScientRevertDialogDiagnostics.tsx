@@ -1,6 +1,6 @@
 import { msg, T } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import type { TurnDiffSummary } from "~/types";
 
 /**
@@ -16,7 +16,7 @@ export function findFileHistoryIssue(
 /** Why the revert dialog leaves the files as they are; it then offers only "Rewind chat". */
 export function describeUnrestorableRevertFiles(
   reason: "outside-worktree" | "no-snapshot",
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return reason === "no-snapshot"
     ? resolve(

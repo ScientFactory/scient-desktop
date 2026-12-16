@@ -267,6 +267,8 @@ describe("CI gate static soundness", () => {
       "apps/web/src/assets/compute/r.svg",
       "assets/prod/t3-black-web-apple-touch-180.png",
       "third-party-licenses/spdx/v3.28.0/MIT.json",
+      "third-party-licenses/spdx/v3.28.0/GPL-3.0-only.json",
+      "third-party-licenses/spdx/v3.28.0/LGPL-3.0-only.json",
     ])
       expect(check(file), file).toBe(true);
     for (const file of [
@@ -371,6 +373,7 @@ describe("CI gate static soundness", () => {
     expect(parsed.jobs.real_office.if).toContain("needs.detect.outputs.changed != 'false'");
     expect(parsed.jobs.detect.outputs.changed).toContain("github.event_name != 'pull_request'");
 
+    expect(parsed.on.pull_request.paths).toContain("scripts/dev-identity-transfer.mjs");
     const provisioningImports = collectTransitiveLocalImports(["scripts/document-lab-office.mjs"]);
     const localActions = extractWorkflowLocalActions(docLabPath);
 

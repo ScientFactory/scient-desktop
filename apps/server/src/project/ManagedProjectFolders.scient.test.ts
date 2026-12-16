@@ -1,6 +1,9 @@
+import { retireScratch } from "./ProjectTransfer.ts";
+import { zipBytesPromise } from "../scient/conversationFile/scic.test-fixtures.ts";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -50,6 +53,7 @@ const layerEnrichment = ProjectEnrichmentService.layer.pipe(
 const layerRealGit = GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer));
 
 interface HarnessOptions {
+  readonly scientProjects?: boolean;
   readonly namedProjectsEnabled?: boolean;
   readonly config?: Partial<ServerConfig.ServerConfig["Service"]>;
   readonly gitWorkflow?: Layer.Layer<GitWorkflow.GitWorkflowService>;
@@ -63,6 +67,7 @@ interface HarnessOptions {
 const layer = (baseDir: string, options?: HarnessOptions) =>
   ManagedProjectFolders.layerWithOptions({
     namedProjectsEnabled: options?.namedProjectsEnabled ?? true,
+    scientProjects: options?.scientProjects ?? false,
   }).pipe(
     Layer.provide(
       options?.projects === undefined
@@ -107,7 +112,10 @@ const withScratch = <A, E>(
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-managed-folders-" });
-    return yield* body({ baseDir }).pipe(Effect.provide(layer(baseDir, options)));
+    return yield* body({ baseDir }).pipe(
+      Effect.provide(layer(baseDir, options)),
+      Effect.provideService(HostProcess.HomeDirectory, baseDir),
+    );
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const git = (cwd: string, args: ReadonlyArray<string>) =>
@@ -203,5 +211,255 @@ it.effect("refuses name-only creation at the service boundary before filesystem 
         assert.isFalse(yield* fs.exists(path.join(baseDir, "projects")));
       }),
     { namedProjectsEnabled: false },
+  ),
+);
+
+it.effect("creates a blank Scient project by name under the user's Scient Projects folder", () =>
+  withScratch(
+    ({ baseDir }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const { workspaceRoot } = yield* folders.createNamedProject({ name: "My course" });
+        assert.equal(
+          workspaceRoot,
+          yield* fs.realPath(path.join(baseDir, "Scient Projects", "My course")),
+        );
+        for (const file of ["AGENTS.md", "PROJECT.md", ".scient/project.json"]) {
+          assert.isTrue(yield* fs.exists(path.join(workspaceRoot, file)));
+        }
+        assert.isFalse(yield* fs.exists(path.join(workspaceRoot, ".git")));
+      }),
+    { scientProjects: true },
+  ),
+);
+
+it.effect("creates initialized projects with visible Unicode names and never reuses a folder", () =>
+  withScratch(
+    ({ baseDir }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const name = "ביולוגיה 101";
+        const input = { name, parentDirectory: baseDir, startingPoint: "study" as const };
+        const { workspaceRoot } = yield* folders.createNamedProject(input);
+        assert.equal(workspaceRoot, yield* fs.realPath(path.join(baseDir, name)));
+        assert.isTrue(yield* fs.exists(path.join(workspaceRoot, ".scient", "project.json")));
+        assert.isTrue(yield* fs.exists(path.join(workspaceRoot, "AGENTS.md")));
+        assert.include(yield* fs.readFileString(path.join(workspaceRoot, "PROJECT.md")), "Study");
+        assert.isFalse(yield* fs.exists(path.join(workspaceRoot, ".git")));
+        yield* fs.writeFileString(path.join(workspaceRoot, "notes"), "keep");
+        for (const invalid of [
+          name,
+          "..",
+          "../escape",
+          "a/b",
+          "a\\b",
+          "CON.txt",
+          "COM¹",
+          "lpt².doc",
+          "COM³",
+        ]) {
+          const err = yield* folders
+            .createNamedProject({ ...input, name: invalid })
+            .pipe(Effect.flip);
+          assert.equal(err._tag, "ScientProjectStartError");
+        }
+        assert.equal(yield* fs.readFileString(path.join(workspaceRoot, "notes")), "keep");
+      }),
+    { scientProjects: true },
+  ),
+);
+
+it.effect("reports the preserved folder when registration fails after setup", () =>
+  withScratch(
+    ({ baseDir }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const input = { name: "My course", parentDirectory: baseDir };
+        const root = path.join(baseDir, input.name);
+        const failure = yield* folders.createNamedProject(input).pipe(Effect.flip);
+        assert.include(failure.message, root);
+        assert.isTrue(yield* fs.exists(path.join(root, ".scient", "project.json")));
+        const retry = yield* folders.createNamedProject(input).pipe(Effect.flip);
+        assert.include(retry.message, root);
+        assert.include(retry.message, "already exists");
+      }),
+    {
+      scientProjects: true,
+      projects: (real) => ({
+        ...real,
+        create: () =>
+          Effect.fail(
+            new ProjectService.ProjectOperationError({
+              operation: "dispatch-project-command",
+              cause: new Error("Registration failed"),
+            }),
+          ),
+      }),
+    },
+  ),
+);
+
+it.effect(
+  "imports a verified archive into a new Scient folder and refuses collisions, unsafe paths and damaged files",
+  () =>
+    withScratch(
+      ({ baseDir }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+          const zipPath = path.join(baseDir, "course.zip");
+          const bytes = Buffer.from("lecture 1");
+          const write = (files: Parameters<typeof zipBytesPromise>[0]) =>
+            Effect.promise(() => zipBytesPromise(files)).pipe(
+              Effect.flatMap((data) => fs.writeFile(zipPath, data)),
+            );
+          yield* write([
+            { path: "__MACOSX/._course", bytes },
+            { path: ".DS_Store", bytes },
+            { path: "course/.DS_Store", bytes },
+            { path: "course/notes.txt", bytes },
+            { path: "course/run", mode: 0o100755, bytes },
+          ]);
+          const input = { name: "Course", zipPath };
+          const created = yield* folders.createNamedProject(input);
+          assert.equal(
+            yield* fs.readFileString(path.join(created.workspaceRoot, "notes.txt")),
+            "lecture 1",
+          );
+          assert.isTrue(
+            yield* fs.exists(path.join(created.workspaceRoot, ".scient", "project.json")),
+          );
+          assert.isTrue(yield* fs.exists(zipPath));
+          assert.isFalse(yield* fs.exists(path.join(created.workspaceRoot, ".DS_Store")));
+          assert.isFalse(yield* fs.exists(path.join(created.workspaceRoot, "__MACOSX")));
+          if ((yield* HostProcess.Platform) !== "win32")
+            assert.equal(
+              (yield* fs.stat(path.join(created.workspaceRoot, "run"))).mode & 0o777,
+              0o700,
+            );
+          assert.match(
+            (yield* folders.createNamedProject(input).pipe(Effect.flip)).message,
+            /already exists/,
+          );
+          for (const files of [
+            [
+              { path: "A/x", bytes },
+              { path: "a/y", bytes },
+            ],
+            [{ path: "COM².txt", bytes }],
+            [{ path: "link", mode: 0o120777, bytes }],
+            [{ path: ".scient/project.json", bytes }],
+            [{ path: "wrapper/.scient/project.json", bytes }],
+          ]) {
+            yield* write(files);
+            yield* folders.createNamedProject({ name: "Unsafe", zipPath }).pipe(Effect.flip);
+          }
+          yield* fs.writeFileString(zipPath, "bad");
+          yield* folders.createNamedProject({ name: "Unsafe", zipPath }).pipe(Effect.flip);
+          assert.isFalse(yield* fs.exists(path.join(baseDir, "Scient Projects", "Unsafe")));
+        }),
+      { scientProjects: true },
+    ),
+);
+
+it.effect("refuses nested destinations and recovers files changed after verification", () =>
+  withScratch(
+    ({ baseDir }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const platform = yield* HostProcess.Platform;
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const source = path.join(baseDir, "scratch");
+        yield* fs.makeDirectory(source);
+        yield* fs.writeFileString(path.join(source, "plan.md"), "original");
+        yield* folders
+          .createNamedProject({ name: "Nested", parentDirectory: source }, source)
+          .pipe(Effect.flip);
+        assert.isFalse(yield* fs.exists(path.join(source, "Nested")));
+        const { workspaceRoot } = yield* folders.createNamedProject({ name: "Thesis" }, source);
+        assert.equal(yield* fs.readFileString(path.join(workspaceRoot, "plan.md")), "original");
+        assert.isTrue(yield* fs.exists(path.join(workspaceRoot, ".scient", "project.json")));
+        // An editor can replace the file atomically, breaking its link to the project.
+        yield* fs.writeFileString(path.join(source, "revision"), "late change");
+        yield* fs.rename(path.join(source, "revision"), path.join(source, "plan.md"));
+        const recovery = yield* Effect.promise(() =>
+          retireScratch(source, workspaceRoot, platform),
+        );
+        assert.isDefined(recovery);
+        assert.equal(
+          yield* fs.readFileString(path.join(recovery!, "original", "plan.md")),
+          "late change",
+        );
+        assert.equal(yield* fs.readFileString(path.join(workspaceRoot, "plan.md")), "original");
+      }),
+    { scientProjects: true },
+  ),
+);
+
+it.effect("preserves Python and npm links, and keeps a failed project name available", () =>
+  withScratch(
+    ({ baseDir }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const platform = yield* HostProcess.Platform;
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const source = path.join(baseDir, "source");
+        const input = { name: "Example", parentDirectory: baseDir };
+        yield* fs.makeDirectory(path.join(source, ".scient"), { recursive: true });
+        yield* fs.writeFileString(path.join(source, ".scient", "project.json"), "broken");
+        yield* folders.createNamedProject(input, source).pipe(Effect.flip);
+        assert.isFalse(yield* fs.exists(path.join(baseDir, input.name)));
+        yield* fs.remove(path.join(source, ".scient"), { recursive: true });
+        yield* fs.writeFileString(path.join(source, "script"), "run");
+        if (platform !== "win32") {
+          yield* fs.symlink("script", path.join(source, "bin"));
+          yield* fs.symlink(path.join(baseDir, "python3"), path.join(source, "python"));
+        }
+        const writer = yield* fs.open(path.join(source, "script"), { flag: "a" });
+        const { workspaceRoot } = yield* folders.createNamedProject(input, source);
+        if (platform !== "win32") {
+          assert.equal(yield* fs.readLink(path.join(workspaceRoot, "bin")), "script");
+          assert.equal(
+            yield* fs.readLink(path.join(workspaceRoot, "python")),
+            path.join(baseDir, "python3"),
+          );
+        }
+        assert.isUndefined(
+          yield* Effect.promise(() => retireScratch(source, workspaceRoot, platform)),
+        );
+        assert.equal(yield* fs.realPath(source), yield* fs.realPath(workspaceRoot));
+        yield* writer.writeAll(new TextEncoder().encode(" later"));
+        assert.equal(yield* fs.readFileString(path.join(workspaceRoot, "script")), "run later");
+      }),
+    { scientProjects: true },
+  ),
+);
+
+it.effect("retains independent copies for writers when a volume cannot share file handles", () =>
+  withScratch(({ baseDir }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const platform = yield* HostProcess.Platform;
+      const source = path.join(baseDir, "source");
+      const destination = path.join(baseDir, "target");
+      yield* fs.makeDirectory(source);
+      yield* fs.makeDirectory(destination);
+      for (const dir of [source, destination])
+        yield* fs.writeFileString(path.join(dir, "notes"), "same");
+      const recovery = yield* Effect.promise(() => retireScratch(source, destination, platform));
+      assert.isDefined(recovery);
+      assert.equal(yield* fs.readFileString(path.join(recovery!, "original", "notes")), "same");
+      assert.equal(yield* fs.realPath(source), yield* fs.realPath(destination));
+    }),
   ),
 );

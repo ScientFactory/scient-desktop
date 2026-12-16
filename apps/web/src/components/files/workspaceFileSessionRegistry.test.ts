@@ -209,9 +209,41 @@ describe("WorkspaceFileSessionRegistry durable leases", () => {
     expect(shown).toBe("B");
     await expect(successor.flush()).resolves.toBe(false);
     expect(disk.source).toBe("D");
-    successor.retryPending("rD");
+    successor.retryPending("rD", 1);
     await expect(successor.flush()).resolves.toBe(true);
     expect(disk).toEqual({ source: "B", revision: "rB" });
+  });
+
+  it("uses a choice once: the same choice sent again by a recreated view is not applied", async () => {
+    let disk = { source: "D", revision: "rD" };
+    const persist = async (source: string, expected: string | undefined) => {
+      if (expected !== disk.revision)
+        return AsyncResult.failure<Result, Error>(Cause.fail(new Error("Conflict")));
+      disk = { source, revision: `r${source}` };
+      return AsyncResult.success({ revision: disk.revision });
+    };
+    const lease = registry().acquire(options({ persist }));
+    await lease.ready();
+    lease.change("B");
+    await expect(lease.flush()).resolves.toBe(false);
+    // The revision is not yet observed. Dropping that choice must not swallow a fresh click.
+    lease.retryPending("rD", 0);
+    await expect(lease.flush()).resolves.toBe(false);
+    lease.syncConfirmedFileRevision("rD", "D");
+    lease.retryPending("rD", 1);
+    await expect(lease.flush()).resolves.toBe(true);
+    expect(disk).toEqual({ source: "B", revision: "rB" });
+    // The file is put back, and later typing meets it.
+    disk = { source: "D", revision: "rD" };
+    lease.change("BC");
+    await expect(lease.flush()).resolves.toBe(false);
+    lease.retryPending("rD", 1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(lease.flush()).resolves.toBe(false);
+    expect(disk.source).toBe("D");
+    lease.retryPending("rD", 2);
+    await expect(lease.flush()).resolves.toBe(true);
+    expect(disk.source).toBe("BC");
   });
 
   it("preserves independent workspace identities while one journal refuses admission", async () => {

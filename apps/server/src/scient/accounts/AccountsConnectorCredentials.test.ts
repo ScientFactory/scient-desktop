@@ -1,10 +1,11 @@
 import { expect, it } from "@effect/vitest";
 import { AccountsError, VaultSecretRef } from "@t3tools/contracts";
-import { Context, Effect, Layer, Option } from "effect";
+import { Context, Effect, Layer, Option, Redacted } from "effect";
 import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
 import { ConnectorCredentialStore } from "../extensions/connectors/ConnectorCredentialStore.ts";
-import { AccountVault, makeAccountVault } from "./AccountVault.ts";
+import { AccountVault, decryptBlob, encryptBlob, makeAccountVault } from "./AccountVault.ts";
 import * as EncryptedCredentials from "./AccountsConnectorCredentials.ts";
+import { keychainFailures, sessionLost } from "./MacVault.ts";
 import { ACCOUNTS_AWAIT_PERSON } from "./awaitPerson.ts";
 import { memoryStore, noKeychain, syntheticValue } from "./Accounts.testkit.ts";
 
@@ -16,6 +17,13 @@ const make = Effect.fn("AccountsConnectorCredentialsTest.make")(function* (
   const opened = yield* makeAccountVault(storage.store, "/synthetic/connector", noKeychain);
   const refuse = () => Effect.fail(new AccountsError({ reason: "unavailable", message: closed! }));
   const vault = closed === undefined ? opened : { ...opened, encrypt: refuse, decrypt: refuse };
+  return yield* credentials(storage, vault);
+});
+
+const credentials = Effect.fn("AccountsConnectorCredentialsTest.credentials")(function* (
+  storage: ReturnType<typeof memoryStore>,
+  vault: AccountVault["Service"],
+) {
   const context = yield* Layer.build(
     EncryptedCredentials.layer.pipe(
       Layer.provide(Layer.succeed(AccountVault, vault)),
@@ -119,12 +127,10 @@ it.effect("refuses tampered or misplaced encrypted connector envelopes", () =>
     });
     const other = VaultSecretRef.make("connector-11111111-1111-4111-8111-111111111111");
     storage.blobs.set(other, storage.blobs.get(ref)!.slice());
-    expect((yield* store.readOwned(other, owner).pipe(Effect.flip)).reason).toBe(
-      "state-unavailable",
-    );
+    expect((yield* store.readOwned(other, owner).pipe(Effect.flip)).reason).toBe("invalid-input");
     const bytes = storage.blobs.get(ref)!;
     bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 1;
-    expect((yield* store.readOwned(ref, owner).pipe(Effect.flip)).reason).toBe("state-unavailable");
+    expect((yield* store.readOwned(ref, owner).pipe(Effect.flip)).reason).toBe("invalid-input");
     expect(Option.isNone(yield* store.readOwned(VaultSecretRef.make("../outside"), owner))).toBe(
       true,
     );
@@ -136,7 +142,14 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const material = new TextEncoder().encode(syntheticValue());
-      const away = yield* make(memoryStore(), ACCOUNTS_AWAIT_PERSON);
+      const storage = memoryStore();
+      const store = yield* make(storage);
+      const ref = yield* store.put(owner, "oauth-connection", material, { label: "Synthetic" });
+      const away = yield* make(storage, ACCOUNTS_AWAIT_PERSON);
+      expect(yield* Effect.flip(away.readOwned(ref, owner))).toMatchObject({
+        reason: "state-unavailable",
+        message: ACCOUNTS_AWAIT_PERSON,
+      });
       const waiting = yield* Effect.flip(
         away.put(owner, "bearer", material, { label: "Synthetic" }),
       );
@@ -151,4 +164,54 @@ it.effect(
       );
       expect(failed.message).toBe("Connector credentials are unavailable.");
     }),
+);
+
+it.effect("keeps an OAuth sign-in retryable when the helper disconnects after opening", () =>
+  Effect.gen(function* () {
+    const storage = memoryStore();
+    const key = Redacted.make(new Uint8Array(32).fill(42));
+    const check = yield* encryptBlob(key, "accounts-vault", Redacted.make(new Uint8Array()));
+    storage.blobs.set("accounts-vault", Uint8Array.from([2, ...new Uint8Array(16), ...check]));
+    let connected = true;
+    let reopen: "denied" | "wrong-key" | "ok" = "denied";
+    const vault = yield* makeAccountVault(storage.store, "/synthetic/connector", {
+      ...noKeychain,
+      openNative: (_account, _create, silent) => {
+        if (silent && reopen === "denied") return Effect.fail(keychainFailures.interaction);
+        connected = true;
+        const current = silent && reopen === "wrong-key" ? Redacted.make(new Uint8Array(32)) : key;
+        return Effect.succeed({
+          encrypt: (name, data) => encryptBlob(current, name, data),
+          decrypt: (name, data) =>
+            connected
+              ? decryptBlob(current, name, data).pipe(
+                  Effect.mapError(() => keychainFailures.invalid),
+                )
+              : Effect.fail(sessionLost),
+        });
+      },
+    });
+    const store = yield* credentials(storage, vault);
+    const ref = yield* store.put(
+      owner,
+      "oauth-connection",
+      new TextEncoder().encode(syntheticValue()),
+      {
+        label: "Synthetic",
+      },
+    );
+    connected = false;
+    expect((yield* Effect.flip(store.readOwned(ref, owner))).reason).toBe("state-unavailable");
+    expect(Option.isSome(yield* store.readOwned(ref, owner))).toBe(true);
+    // Failure to verify the vault on silent reopen says nothing about this sign-in.
+    connected = false;
+    reopen = "wrong-key";
+    expect((yield* Effect.flip(store.readOwned(ref, owner))).reason).toBe("state-unavailable");
+    expect(Option.isSome(yield* store.readOwned(ref, owner))).toBe(true);
+    // A verified reopen lets the retry detect actual damage to the record.
+    connected = false;
+    reopen = "ok";
+    storage.blobs.set(ref, new Uint8Array([1]));
+    expect((yield* Effect.flip(store.readOwned(ref, owner))).reason).toBe("invalid-input");
+  }),
 );

@@ -19,7 +19,7 @@ import * as Result from "effect/Result";
 import { msg } from "gt-react";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 
 type GeneratedPdfSourceDescriptor = Extract<PdfSourceDescriptor, { _tag: "generated-pdf" }>;
@@ -102,7 +102,7 @@ function reveal(
   return { key, id: requestPdfReveal(key, target).id };
 }
 
-function unavailable() {
+function unavailable(m: MessageResolver) {
   toastManager.add({
     type: "error",
     title: m(msg("Couldn't open the quoted PDF")),
@@ -123,6 +123,7 @@ function openOriginalFile(
   runAfterPendingSave: (surfaceId: string, run: () => void) => void,
   isCurrent: () => boolean,
   act: (revealed: Revealed, open: () => void) => void,
+  m: MessageResolver,
 ) {
   const { document } = target;
   const trailing = isWindowsAbsolutePath(original.workspaceRoot) ? /[\\/]+$/ : /\/+$/;
@@ -199,6 +200,7 @@ export function openPdfCitation(
   citation: PdfCitation,
   currentCwd: string,
   runAfterPendingSave: (surfaceId: string, run: () => void) => void,
+  m: MessageResolver,
 ): number {
   supersedePdfCitationNavigation();
   const mine = activation;
@@ -254,15 +256,15 @@ export function openPdfCitation(
   };
   try {
     void Promise.resolve(
-      openPdfCitationNow(citation, currentCwd, runAfterPendingSave, stillWanted, act),
+      openPdfCitationNow(citation, currentCwd, runAfterPendingSave, stillWanted, act, m),
     ).catch(() => {
       stopWatching();
-      if (stillWanted()) unavailable();
+      if (stillWanted()) unavailable(m);
     });
   } catch {
     // A link that parsed but names something the panel can't open.
     stopWatching();
-    unavailable();
+    unavailable(m);
   }
   return mine;
 }
@@ -278,6 +280,7 @@ function openPdfCitationNow(
   runAfterPendingSave: (surfaceId: string, run: () => void) => void,
   isCurrent: () => boolean,
   act: (revealed: Revealed, open: () => void) => void,
+  m: MessageResolver,
 ): void | Promise<void> {
   const { target } = citation;
   const { document } = target;
@@ -291,7 +294,7 @@ function openPdfCitationNow(
   switch (locator._tag) {
     case "workspace":
       if (!sameWorkspace(locator.workspaceRoot)) {
-        openOriginalFile(ref, target, locator, currentCwd, runAfterPendingSave, isCurrent, act);
+        openOriginalFile(ref, target, locator, currentCwd, runAfterPendingSave, isCurrent, act, m);
         return;
       }
       runAfterPendingSave(`file:${locator.relativePath}`, () => {
@@ -304,7 +307,7 @@ function openPdfCitationNow(
       // The Sources panel reads the active workspace's library; another
       // workspace's paper opens as the original file instead.
       if (!sameWorkspace(locator.workspaceRoot)) {
-        openOriginalFile(ref, target, locator, currentCwd, runAfterPendingSave, isCurrent, act);
+        openOriginalFile(ref, target, locator, currentCwd, runAfterPendingSave, isCurrent, act, m);
         return;
       }
       const surface = scientSourcePdfSurface({
@@ -331,7 +334,7 @@ function openPdfCitationNow(
           });
         },
         () => {
-          if (isCurrent()) unavailable();
+          if (isCurrent()) unavailable(m);
         },
       );
     case "attachment": {

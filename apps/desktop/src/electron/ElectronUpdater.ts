@@ -220,7 +220,10 @@ export class ElectronUpdater extends Context.Service<
     readonly prepareUpdate: (
       expectedVersion: string,
     ) => Effect.Effect<void, ElectronUpdaterPrepareUpdateError>;
+    // SCIENT-FORK: only record a Quit handoff after the matching native event.
+    readonly readyNativeVersion: Effect.Effect<string | null>;
     readonly authorizedNativeVersion: Effect.Effect<string | null>;
+    readonly prepareInstall: Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
     readonly quitAndInstall: (options: {
       readonly expectedVersion: string;
       readonly isSilent: boolean;
@@ -328,9 +331,35 @@ export const make = ElectronUpdater.of({
         }),
     });
   }),
+  // SCIENT-FORK:START — readiness requires the matching native receipt.
+  readyNativeVersion: Effect.sync(() =>
+    autoUpdater instanceof MacUpdater ? getMacPreparation().readyVersion : null,
+  ),
+  // SCIENT-FORK:END
   authorizedNativeVersion: Effect.sync(() =>
     autoUpdater instanceof MacUpdater ? getMacPreparation().authorizedVersion : null,
   ),
+  // SCIENT-FORK:START — macOS staging is the consented MacUpdatePreparation, which DesktopUpdates
+  // awaits before the final save. Reuse it; a second native check would fetch the archive again.
+  prepareInstall: Effect.suspend(() => {
+    if (!(autoUpdater instanceof MacUpdater)) return Effect.void;
+    const channel = autoUpdater.channel;
+    const version = getMacPreparation().authorizedVersion;
+    return Effect.tryPromise({
+      try: () =>
+        version === null
+          ? Promise.reject(new Error("The downloaded macOS update has no native preparation."))
+          : getMacPreparation().prepare(version),
+      catch: (cause) =>
+        new ElectronUpdaterQuitAndInstallError({
+          channel,
+          isSilent: true,
+          isForceRunAfter: true,
+          cause,
+        }),
+    });
+  }),
+  // SCIENT-FORK:END
   quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({
     expectedVersion,
     isSilent,
@@ -355,7 +384,8 @@ export const make = ElectronUpdater.of({
       return Effect.try({
         try: () => {
           if (autoUpdater instanceof MacUpdater) {
-            getMacPreparation().quitAndInstall(expectedVersion);
+            // SCIENT-FORK: only restart when requested.
+            getMacPreparation().quitAndInstall(expectedVersion, isForceRunAfter);
             return;
           }
           // electron-updater reports a failed installer launch as an "error" event and returns

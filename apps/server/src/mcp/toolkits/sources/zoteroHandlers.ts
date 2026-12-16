@@ -61,8 +61,9 @@ const zoteroAttempt = <A>(run: () => Promise<A>) =>
 /** The store and the Zotero access an agent in this project has, following the Accounts switches. */
 const agentZotero = Effect.fn("ScientSourcesToolkit.zoteroAccess")(function* (
   access: "read" | "write",
+  target: { readonly libraryId?: string; readonly projectId?: string } = {},
 ) {
-  const store = yield* resolveScientSourcesStore(access);
+  const store = yield* resolveScientSourcesStore(access, target);
   const zotero: ZoteroAccess = {
     ...(yield* ZoteroTransports),
     webKey: yield* zoteroKeyLookup({ actor: "agent", projectId: ProjectId.make(store.projectId) }),
@@ -220,6 +221,8 @@ export const importZoteroForInvocation = Effect.fn("ScientSourcesToolkit.zoteroI
   function* (input: {
     readonly connection?: ZoteroConnection;
     readonly library?: string;
+    readonly libraryId?: string;
+    readonly projectId?: string;
     readonly itemKeys?: ReadonlyArray<string>;
     readonly collectionKey?: string;
     readonly includeSubcollections?: boolean;
@@ -242,7 +245,7 @@ export const importZoteroForInvocation = Effect.fn("ScientSourcesToolkit.zoteroI
         message: "Pass exactly one of itemKeys, collectionKey, all or runId.",
       });
     }
-    const { store, root, zotero } = yield* agentZotero("write");
+    const { store, root, zotero } = yield* agentZotero("write", input);
     const { runId, itemKeys } = input;
     // A run's own record says which Zotero library it reads and how.
     const connection =

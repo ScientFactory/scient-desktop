@@ -171,6 +171,7 @@ const makeHarness = Effect.fn("makeScientSettlementHarness")(function* (
     Layer.mock(PendingSettleScripts.PendingSettleScripts)({
       unstarted: [],
       has: () => false,
+      isQueued: () => false,
       track: () => (effect) => effect,
     }),
     Layer.succeed(

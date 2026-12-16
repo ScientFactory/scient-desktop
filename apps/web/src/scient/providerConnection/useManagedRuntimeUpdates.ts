@@ -5,8 +5,10 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
+import { useMessages } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
+import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironmentProviders, useEnvironments } from "~/state/environments";
 import { watchEnvironmentProviders } from "./environmentUpdateWatch";
@@ -79,16 +81,22 @@ function deferred() {
   return { promise, resolve };
 }
 
-function lostContact(run: ManagedRuntimeUpdateRun): ManagedRuntimeUpdateRun {
+function lostContact(
+  run: ManagedRuntimeUpdateRun,
+  resolve: MessageResolver,
+): ManagedRuntimeUpdateRun {
   return {
     ...run,
     waitingMessage: null,
-    outcome: resolveManagedRuntimeUpdateOutcome({
-      provider: undefined,
-      operationId: run.operationId ?? "",
-      observed: run.observed,
-      expectedVersion: run.target.availableVersion,
-    }),
+    outcome: resolveManagedRuntimeUpdateOutcome(
+      {
+        provider: undefined,
+        operationId: run.operationId ?? "",
+        observed: run.observed,
+        expectedVersion: run.target.availableVersion,
+      },
+      resolve,
+    ),
   };
 }
 
@@ -101,6 +109,7 @@ function followManagedRuntimeUpdate(
   run: ManagedRuntimeUpdateRun,
   handedOff: () => void,
   settled: () => void,
+  resolve: MessageResolver,
 ): void {
   const operationId = run.operationId;
   const stop = watchEnvironmentProviders(run.target.environmentId, (snapshot) => {
@@ -116,8 +125,9 @@ function followManagedRuntimeUpdate(
         ? settleManagedRuntimeUpdateRuns(
             [current],
             [{ environmentId: current.target.environmentId, providers: snapshot.providers }],
+            resolve,
           )[0]!
-        : lostContact(current);
+        : lostContact(current, resolve);
     if (
       next.outcome.status !== current.outcome.status ||
       next.observed !== current.observed ||
@@ -138,6 +148,7 @@ function followManagedRuntimeUpdate(
 function reportManagedRuntimeUpdates(
   started: ReadonlyArray<{ readonly key: string; readonly flight: InFlightUpdate }>,
   afterHandoff: boolean,
+  resolve: MessageResolver,
 ): void {
   void (async () => {
     if (afterHandoff) await Promise.all(started.map(({ flight }) => flight.handedOff));
@@ -151,8 +162,8 @@ function reportManagedRuntimeUpdates(
       const waiting = current.find(({ waitingMessage }) => waitingMessage !== null);
       const targets = current.map(({ target }) => target);
       return waiting
-        ? getManagedRuntimeUpdateWaitingToastView(targets, waiting.waitingMessage!)
-        : getManagedRuntimeUpdateRunningToastView(targets);
+        ? getManagedRuntimeUpdateWaitingToastView(targets, waiting.waitingMessage!, resolve)
+        : getManagedRuntimeUpdateRunningToastView(targets, resolve);
     };
     const pending = () => runs().some(({ outcome }) => outcome.status === "pending");
     let progressId: string | null = null;
@@ -195,6 +206,7 @@ function reportManagedRuntimeUpdates(
       runs().flatMap(({ target, outcome }) =>
         outcome.status === "pending" ? [] : [{ target, outcome }],
       ),
+      resolve,
     );
     if (view === null) return;
     if (view.type === "success") {
@@ -298,6 +310,7 @@ export function useManagedRuntimeUpdates() {
   const providersByEnvironment = useEnvironmentProviders();
   const startRuntimeAction = useStartProviderRuntimeAction();
   const runs = useAtomValue(managedRuntimeUpdateRunsAtom);
+  const m = useMessages();
   const candidates = collectManagedRuntimeUpdateCandidates(
     connectedProviderEnvironments(environments, providersByEnvironment),
   );
@@ -344,19 +357,22 @@ export function useManagedRuntimeUpdates() {
           environmentId: target.environmentId,
           instanceId: target.instanceId,
           action: "update",
-        }).then(startedManagedRuntimeUpdate, (error: unknown) => ({
-          operationId: null,
-          outcome: managedRuntimeUpdateStartFailure(error),
-        }))),
+        }).then(
+          (provider) => startedManagedRuntimeUpdate(provider, m),
+          (error: unknown) => ({
+            operationId: null,
+            outcome: managedRuntimeUpdateStartFailure(error, m),
+          }),
+        )),
       };
       writeRun(key, run);
       if (run.operationId !== null && run.outcome.status === "pending") {
-        followManagedRuntimeUpdate(key, run, handedOff.resolve, finish);
+        followManagedRuntimeUpdate(key, run, handedOff.resolve, finish, m);
       } else {
         finish();
       }
     }
-    if (started.length > 0) reportManagedRuntimeUpdates(started, inPass);
+    if (started.length > 0) reportManagedRuntimeUpdates(started, inPass, m);
     await Promise.all([...joined, ...started.map(({ flight }) => flight.handedOff)]);
     return keys.flatMap((key) => readRun(key) ?? []);
   };

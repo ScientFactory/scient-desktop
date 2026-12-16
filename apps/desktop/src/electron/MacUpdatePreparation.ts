@@ -30,6 +30,14 @@ export class MacUpdatePreparation {
       : null;
   }
 
+  // SCIENT-FORK: authorization alone does not prove that Squirrel can install on exit.
+  get readyVersion(): string | null {
+    return this.#preparation?.status === "ready" &&
+      this.#receipt?.nativeUpdateUrl === this.#preparation.receipt.nativeUpdateUrl
+      ? this.#preparation.receipt.version
+      : null;
+  }
+
   recordDownloaded(raw: unknown): void {
     const decoded = decodeReceipt(raw);
     if (Option.isNone(decoded) || !URL.canParse(decoded.value.nativeUpdateUrl)) {
@@ -122,7 +130,8 @@ export class MacUpdatePreparation {
     return promise;
   }
 
-  quitAndInstall(expectedVersion: string): void {
+  // SCIENT-FORK: a prepared Squirrel update applies on exit without requesting a relaunch.
+  quitAndInstall(expectedVersion: string, relaunch = true): void {
     const preparation = this.#preparation;
     if (
       preparation?.status !== "ready" ||
@@ -131,6 +140,7 @@ export class MacUpdatePreparation {
     ) {
       throw new Error("The authorized update is not natively ready to install.");
     }
-    this.#native.quitAndInstall();
+    // SCIENT-FORK: normal quit continues through DesktopLifecycle.
+    if (relaunch) this.#native.quitAndInstall();
   }
 }

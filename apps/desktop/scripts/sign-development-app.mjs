@@ -1,4 +1,5 @@
 import * as NodeModule from "node:module";
+import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 
 const require = NodeModule.createRequire(import.meta.url);
@@ -21,5 +22,15 @@ await signAsync({
   // one network request per nested Electron component keeps cold launch fast.
   // The hardened runtime would also prevent the development backend from
   // loading native workspace dependencies outside this app bundle.
-  optionsForFile: () => ({ timestamp: "none", hardenedRuntime: false }),
+  optionsForFile: (file) =>
+    file.includes(".credentials.xpc/") || file.endsWith(".credentials.xpc")
+      ? {
+          timestamp: "none",
+          hardenedRuntime: true,
+          entitlements: NodePath.resolve(
+            import.meta.dirname,
+            "../../../native/credentials/entitlements.plist",
+          ),
+        }
+      : { timestamp: "none", hardenedRuntime: false },
 });

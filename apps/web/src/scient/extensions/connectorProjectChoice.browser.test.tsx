@@ -1,0 +1,143 @@
+import "~/index.css";
+import { ConnectorId, type ConnectorSummary, ProjectId } from "@t3tools/contracts";
+import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+import { render } from "../../../test/render";
+import { AvailabilityRows } from "./ExtensionDetailPages";
+import { updateConnector } from "./extensionsState";
+
+const lab = ProjectId.make("project-lab");
+const thesis = ProjectId.make("project-thesis");
+
+const state = vi.hoisted(() => ({ update: vi.fn(), setAvailability: vi.fn() }));
+vi.mock("./ExtensionsPage", async (importOriginal) => {
+  const environment = {
+    environmentId: "synthetic",
+    canWrite: true,
+    callbackOrigin: null,
+    inventory: { removed: [] },
+    projects: [
+      { id: "project-lab", title: "Lab" },
+      { id: "project-thesis", title: "Thesis" },
+    ],
+    projectsKnown: true,
+  };
+  return {
+    ...(await importOriginal<typeof import("./ExtensionsPage")>()),
+    useExtensionsEnvironment: () => environment,
+    useOptionalExtensionsEnvironment: () => environment,
+  };
+});
+vi.mock("./extensionsState", async (importOriginal) => {
+  const { Atom } = await import("effect/reactivity");
+  const original = await importOriginal<typeof import("./extensionsState")>();
+  return {
+    ...original,
+    actOnProviderPlugin: { ...original.actOnProviderPlugin, permissionAtom: () => Atom.make(true) },
+  };
+});
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: (command: unknown) => (command === updateConnector ? state.update : vi.fn()),
+}));
+
+const personal = {
+  connectorId: ConnectorId.make("con_gmail0001"),
+  displayName: "Gmail",
+  availability: { type: "all-projects" },
+  withheldIn: [lab],
+} as unknown as ConnectorSummary;
+
+function rows(connector: ConnectorSummary) {
+  return (
+    <AvailabilityRows
+      connector={connector}
+      name="Gmail"
+      locked={false}
+      setAvailability={state.setAvailability}
+    />
+  );
+}
+
+it("shows a project that uses another account as off, and choosing it there makes this its account", async () => {
+  state.update.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
+  state.setAvailability.mockReset();
+  await using screen = await render(rows(personal));
+  // Every project but Lab, which chose the Work account.
+  const inLab = screen.getByRole("switch", { name: "Turn on in Lab" });
+  await expect.element(inLab).not.toBeChecked();
+  expect(screen.container.textContent).not.toContain("Thesis");
+
+  await userEvent.click(inLab);
+  await vi.waitFor(() =>
+    expect(state.update).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "synthetic",
+      input: {
+        connectorId: personal.connectorId,
+        projectChoice: { projectId: lab, chosen: true },
+      },
+    }),
+  );
+  expect(state.setAvailability).not.toHaveBeenCalled();
+});
+
+it("keeps ordinary project switches on availability", async () => {
+  state.update.mockReset();
+  state.setAvailability.mockReset().mockResolvedValue(undefined);
+  await using screen = await render(
+    rows({
+      ...personal,
+      availability: { type: "projects", projectIds: [lab] },
+      withheldIn: [lab],
+    }),
+  );
+  await expect.element(screen.getByRole("switch", { name: "Turn on in Lab" })).not.toBeChecked();
+  await userEvent.click(screen.getByRole("switch", { name: "Turn on in Thesis" }));
+  expect(state.setAvailability).toHaveBeenCalledExactlyOnceWith({
+    type: "projects",
+    projectIds: [lab, thesis],
+  });
+  expect(state.update).not.toHaveBeenCalled();
+});
+
+it("lets two shared accounts be restricted to one per project and clears the choice explicitly", async () => {
+  state.update.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
+  const work = {
+    ...personal,
+    withheldIn: [],
+    chosenIn: [lab],
+    connectorId: ConnectorId.make("con_gmail0002"),
+    accountLabel: "Work",
+  };
+  await using screen = await render(
+    <AvailabilityRows
+      connector={personal}
+      connections={[personal, work]}
+      name="Gmail"
+      locked={false}
+      setAvailability={state.setAvailability}
+    />,
+  );
+  await screen.getByRole("button", { name: "Account by project" }).click();
+  const accounts = screen.getByRole("combobox", { name: "Account for Lab" });
+  await expect.element(accounts).toHaveValue(work.connectorId);
+  await userEvent.selectOptions(accounts, "All available accounts");
+  await vi.waitFor(() =>
+    expect(state.update).toHaveBeenCalledWith({
+      environmentId: "synthetic",
+      input: {
+        connectorId: personal.connectorId,
+        projectChoice: { projectId: lab, chosen: false },
+      },
+    }),
+  );
+  await userEvent.selectOptions(
+    screen.getByRole("combobox", { name: "Account for Thesis" }),
+    "Work",
+  );
+  await vi.waitFor(() =>
+    expect(state.update).toHaveBeenCalledWith({
+      environmentId: "synthetic",
+      input: { connectorId: work.connectorId, projectChoice: { projectId: thesis, chosen: true } },
+    }),
+  );
+});

@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -7,6 +8,8 @@ import {
   scientEnvironmentFileSurface,
   scientGeneratedPdfSurface,
   scientOverleafReviewSurface,
+  scientRecordingsSurface,
+  scientSourcesSurface,
   scientRightPanelSurfaceTitle,
   scientSkillSurface,
   scientSourcePdfSurface,
@@ -54,6 +57,41 @@ describe("Scient right-panel surfaces", () => {
     pageCount: 1,
   });
   if (generatedPdf._tag !== "generated-pdf") throw new Error("expected generated PDF fixture");
+
+  it("restores a Recordings tab with its project filter", () => {
+    const surface = scientRecordingsSurface("course-project");
+    expect(normalizeScientRightPanelSurface(JSON.parse(JSON.stringify(surface)))).toEqual(surface);
+    expect(normalizeScientRightPanelSurface({ ...surface, projectId: "" })).toBeNull();
+  });
+
+  it("restores the Sessions tab for every project", () => {
+    const surface = scientRecordingsSurface();
+    expect(surface).toEqual({ id: "scient:recordings", kind: "scient", module: "recordings" });
+    expect(normalizeScientRightPanelSurface(JSON.parse(JSON.stringify(surface)))).toEqual(surface);
+    expect(normalizeScientRightPanelSurface({ ...surface, projectId: 7 })).toBeNull();
+  });
+
+  it("builds stable Sources and source-PDF descriptors", () => {
+    expect(scientSourcesSurface()).toEqual({
+      id: "scient:sources",
+      kind: "scient",
+      module: "sources",
+    });
+    expect(
+      scientSourcePdfSurface({
+        sourceId: "source 1",
+        attachmentId: "pdf 1",
+        fileName: "Paper.pdf",
+      }),
+    ).toEqual({
+      id: "scient:source-pdf:source%201:pdf%201",
+      kind: "scient",
+      module: "source-pdf",
+      sourceId: "source 1",
+      attachmentId: "pdf 1",
+      fileName: "Paper.pdf",
+    });
+  });
 
   it("keeps one stable Compute surface per project root", () => {
     expect(scientComputeSurface({ cwd: "/research/Study 1" })).toEqual({
@@ -200,6 +238,7 @@ describe("Scient right-panel surfaces", () => {
     expect(
       scientRightPanelSurfaceTitle(
         scientEnvironmentFileSurface({ path: "C:\\Research\\figures\\result.svg" }),
+        mSource,
       ),
     ).toBe("result.svg");
   });
@@ -212,10 +251,11 @@ describe("Scient right-panel surfaces", () => {
     });
     expect(surface.id).toBe("scient:overleaf-review:%2Fwork%2Fproject:c1-link");
     expect(normalizeScientRightPanelSurface(JSON.parse(JSON.stringify(surface)))).toEqual(surface);
-    expect(scientRightPanelSurfaceTitle(surface)).toBe("Overleaf · thesis");
+    expect(scientRightPanelSurfaceTitle(surface, mSource)).toBe("Overleaf · thesis");
     expect(
       scientRightPanelSurfaceTitle(
         scientOverleafReviewSurface({ cwd: "/p", connectionId: "c2", folder: "" }),
+        mSource,
       ),
     ).toBe("Overleaf");
     expect(normalizeScientRightPanelSurface({ ...surface, connectionId: "../escape" })).toBeNull();

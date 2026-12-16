@@ -1,7 +1,7 @@
 import type { ContextMenuItem, ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { openShareLinkDialog } from "./shareDialogState";
 import { hasCloudAccount } from "./useCloudAccount";
@@ -14,7 +14,7 @@ export type ShareLinkMenuId = "share" | "share-link";
  */
 export function shareMenuItems(
   canShareWithGuest: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReadonlyArray<ContextMenuItem<ShareLinkMenuId | "share-guest">> {
   const canShareLink = hasCloudAccount();
   if (canShareLink && canShareWithGuest) {

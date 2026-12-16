@@ -8,9 +8,6 @@ import {
   type VoiceJobInput,
 } from "./voiceProcessing.ts";
 
-// Shows which text went through the interface catalog.
-vi.mock("~/i18n/messages", () => ({ m: (message: string) => `[catalog] ${message}` }));
-
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {
@@ -39,6 +36,8 @@ const fixture = (overrides: Partial<VoiceJobInput> = {}) => {
     correction: null,
     language: undefined,
     recordAnalytics: (event) => events.push(event),
+    // Shows which text went through the interface catalog.
+    messages: ((message: string) => `[catalog] ${message}`) as VoiceJobInput["messages"],
     deliver,
     fail,
     ...overrides,

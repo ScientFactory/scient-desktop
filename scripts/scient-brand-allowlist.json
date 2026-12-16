@@ -536,15 +536,10 @@
   },
   {
     "path": "apps/server/src/workflows/WorkflowRuntime.ts",
+    "line": "T3: workflowApi,",
     "rules": ["bare-t3"],
-    "kind": "dormant-service",
-    "reason": "T3's durable workflows (#38882) are off by default (workflowsEnabled) with no Scient UI; `T3.workflow` is the workflow-file API name. Rebrand before Scient enables or documents workflows."
-  },
-  {
-    "path": "apps/server/src/workflows/Workflows.ts",
-    "rules": ["bare-t3"],
-    "kind": "dormant-service",
-    "reason": "T3's durable workflows (#38882) are off by default (workflowsEnabled) with no Scient UI; `T3.workflow` is the workflow-file API name. Rebrand before Scient enables or documents workflows."
+    "kind": "api-name",
+    "reason": "Existing workflow files use this alias for the Scient API."
   },
   {
     "path": "apps/web/src/components/chat/FeedbackRequestCard.tsx",
@@ -631,45 +626,17 @@
   },
   {
     "path": "apps/web/src/components/workflows/WorkflowDefinitionEditor.tsx",
-    "line": "const NEW_FILE = `const { workflow, step, agent, ask, stop } = T3;",
+    "line": ") => `const { workflow, step, agent, ask, stop } = ${scientApi ? \"Scient\" : \"T3\"};",
     "rules": ["bare-t3"],
     "kind": "api-name",
-    "reason": "`T3` is the name of the global API that the workflow runtime gives every workflow script; renaming it would break workflow files."
+    "reason": "New files on older servers must use the global they support."
   },
   {
     "path": "docs/user/workflows.md",
-    "line": "const { workflow, step, ask, stop, title } = T3;",
+    "line": "Existing files that use `T3` still work. When you connect to an older server, keep the API name in the editor’s new file template.",
     "rules": ["bare-t3"],
     "kind": "api-name",
-    "reason": "`T3` is the global API the workflow runtime gives every workflow script."
-  },
-  {
-    "path": "docs/user/workflows.md",
-    "line": "Start it with `scient workflow start release --input '{\"name\":\"v1.4\"}' --key v1.4`, then answer its question in the app. `T3`, `Effect`, `Schema` and `Option` are provided; a workflow file imports nothing from T3 or Effect. Name files with letters, digits, `-`, `_` and `.`; other names are skipped with a warning.",
-    "rules": ["bare-t3"],
-    "kind": "api-name",
-    "reason": "`T3` is the global API the workflow runtime gives every workflow script."
-  },
-  {
-    "path": "docs/user/workflows.md",
-    "line": "const { workflow, ask, tags, Issue } = T3;",
-    "rules": ["bare-t3"],
-    "kind": "api-name",
-    "reason": "`T3` is the global API the workflow runtime gives every workflow script."
-  },
-  {
-    "path": "docs/user/workflows.md",
-    "line": "const { workflow, subject, Issue } = T3;",
-    "rules": ["bare-t3"],
-    "kind": "api-name",
-    "reason": "`T3` is the global API the workflow runtime gives every workflow script."
-  },
-  {
-    "path": "docs/user/workflows.md",
-    "line": "const { within, agent } = T3;",
-    "rules": ["bare-t3"],
-    "kind": "api-name",
-    "reason": "`T3` is the global API the workflow runtime gives every workflow script."
+    "reason": "Identifies the supported legacy workflow global for existing scripts."
   },
   {
     "path": "packages/client-runtime/src/relay/errorPresentation.ts",
@@ -684,6 +651,13 @@
     "rules": ["bare-t3"],
     "kind": "relay-gated",
     "reason": "T3 Chat plan link: rendered only when the relay has T3CHAT_LINK_SECRET. Scient's relay has none, so it reports T3 Chat unavailable and this never shows."
+  },
+  {
+    "path": "apps/web/src/components/cloud/TunnelUsage.tsx",
+    "line": "return resolve(msg`Link T3 Chat Premier for up to ${{ premier }} tunnels.`);",
+    "rules": ["bare-t3"],
+    "kind": "relay-gated",
+    "reason": "T3 Chat Premier names the external subscription. This advice is only shown when the relay offers T3 Chat and Pro would not raise the cap."
   },
   {
     "path": "apps/web/src/components/cloud/TunnelUsage.tsx",

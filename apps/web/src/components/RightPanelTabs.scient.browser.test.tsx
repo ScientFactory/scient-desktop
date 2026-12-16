@@ -320,7 +320,7 @@ describe("dragging a tab out of the window", () => {
     await act(() => pointer(document, "pointerup", to.x, to.y));
   }
 
-  it("opens a tab dropped outside the window in a new window, not one dropped inside", async () => {
+  it("detaches outside the window or away from the strip and keeps near-strip drops local", async () => {
     setup();
     const onMoveSurfaces = vi.fn();
     const onOpenSurfaceInNewWindow = vi.fn();
@@ -342,5 +342,13 @@ describe("dragging a tab out of the window", () => {
 
     await drag(second, { x: 2, y: 2 });
     expect(onOpenSurfaceInNewWindow).toHaveBeenCalledOnce();
+
+    // A maximized window has no exposed desktop to drop onto.
+    await drag(second, {
+      x: second.getBoundingClientRect().left + 4,
+      y: second.getBoundingClientRect().bottom + 90,
+    });
+    expect(onOpenSurfaceInNewWindow).toHaveBeenCalledTimes(2);
+    expect(document.querySelector("[data-detached-tab]")).toBeNull();
   });
 });

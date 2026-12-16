@@ -43,7 +43,7 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
+import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.scient.testkit.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -58,8 +58,8 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import { SourceControlRepositoryService } from "../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { CLAUDE_PROVIDER } from "./Adapters/ClaudeAdapterV2.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CLAUDE_PROVIDER } from "./Adapters/ClaudeAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { OrchestrationEffectRequestV2 } from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -74,7 +74,7 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import { SubagentParentLockHeld } from "./scient-fork/SubagentParentLockHeld.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -85,10 +85,10 @@ const modelSelection = { instanceId, model: "gpt-5.1-codex" };
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("Runs here never reach a provider"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
 const makeLayerTest = (
   stopDelegatedTasks?: ThreadManagementService.ThreadManagementServiceShape["stopDelegatedTasks"],
@@ -983,7 +983,7 @@ it.effect(
           status: "ready",
           cwd: "/repo",
           model: modelSelection.model,
-          capabilities: CodexProviderCapabilitiesV2,
+          capabilities: CodexProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
@@ -1993,10 +1993,10 @@ it.effect.each([
       const otherInstanceId = ProviderInstanceId.make("codex-other");
       const eventQueues = new Map<
         ProviderSessionId,
-        Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>
+        Queue.Queue<ProviderAdapter.ProviderAdapterEvent>
       >();
-      const started: Array<ProviderAdapter.ProviderAdapterV2TurnInput> = [];
-      const interrupted: Array<ProviderAdapter.ProviderAdapterV2InterruptInput> = [];
+      const started: Array<ProviderAdapter.ProviderAdapterTurnInput> = [];
+      const interrupted: Array<ProviderAdapter.ProviderAdapterInterruptInput> = [];
       const interruptStarted = yield* Deferred.make<void>();
       let opened = 0;
       // Fresh context on a one-thread-per-session provider puts the follow-up on its own session.
@@ -2004,16 +2004,16 @@ it.effect.each([
       // run's session to Force stop, as pending background work would.
       const adapterCapabilities = freshContext
         ? {
-            ...CodexProviderCapabilitiesV2,
+            ...CodexProviderCapabilities,
             sessions: {
-              ...CodexProviderCapabilitiesV2.sessions,
+              ...CodexProviderCapabilities.sessions,
               supportsMultipleProviderThreadsPerSession: false,
             },
           }
-        : CodexProviderCapabilitiesV2;
+        : CodexProviderCapabilities;
       const liveAdapter = (
         instanceId: ProviderInstanceId,
-      ): ProviderAdapter.ProviderAdapterV2["Service"] => ({
+      ): ProviderAdapter.ProviderAdapter["Service"] => ({
         ...adapter,
         instanceId,
         getCapabilities: () => Effect.succeed(adapterCapabilities),
@@ -2021,7 +2021,7 @@ it.effect.each([
           Effect.gen(function* () {
             opened += 1;
             const now = yield* DateTime.now;
-            const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             eventQueues.set(input.providerSessionId, events);
             return {
               instanceId,
@@ -2034,7 +2034,7 @@ it.effect.each([
                 status: "ready",
                 cwd,
                 model: modelSelection.model,
-                capabilities: CodexProviderCapabilitiesV2,
+                capabilities: CodexProviderCapabilities,
                 createdAt: now,
                 updatedAt: now,
                 lastError: null,
@@ -2468,12 +2468,12 @@ it.effect("Stop reaches the provider while a steer on the same turn is still run
     const cwd = yield* checkpointWorkspace("thread-stop-behind-steer");
     const driver = adapter.driver;
     const steerStarted = yield* Deferred.make<void>();
-    const blockingSteerAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+    const blockingSteerAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
       ...adapter,
       openSession: (input) =>
         Effect.gen(function* () {
           const now = yield* DateTime.now;
-          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           return {
             instanceId,
             driver,
@@ -2485,7 +2485,7 @@ it.effect("Stop reaches the provider while a steer on the same turn is still run
               status: "ready",
               cwd,
               model: modelSelection.model,
-              capabilities: CodexProviderCapabilitiesV2,
+              capabilities: CodexProviderCapabilities,
               createdAt: now,
               updatedAt: now,
               lastError: null,

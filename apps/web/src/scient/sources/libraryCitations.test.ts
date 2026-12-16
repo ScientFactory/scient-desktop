@@ -1,5 +1,6 @@
 import { pandocCitationItems } from "@scientfactory/scient-sources";
 import type { ScientSourcesOverviewResult } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveCitationEntries } from "./citationNavigationModel";
@@ -69,8 +70,8 @@ describe("Library citations", () => {
       "soil2021",
     ]);
     expect(filterLibraryCitations(library, "old")).toEqual([]);
-    expect(libraryLatexCitationChoices(library, new Set()).map((item) => item.key)).toEqual([
-      "soil2021",
-    ]);
+    expect(
+      libraryLatexCitationChoices(library, new Set(), mSource).map((item) => item.key),
+    ).toEqual(["soil2021"]);
   });
 });

@@ -30,7 +30,7 @@ import * as ExportFiles from "../../scient/conversationExport/ConversationExport
 import * as Snapshots from "../../scient/conversationExport/ConversationSnapshotService.ts";
 import { readScicPackage } from "../../scient/conversationFile/ScicReader.ts";
 import { PandocWordConverter } from "../../scient/pandoc/PandocWordConverter.ts";
-import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
 import * as EventStore from "../EventStore.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import * as Registry from "../ProviderAdapterRegistry.ts";
@@ -41,9 +41,9 @@ import {
   HISTORICAL_SYSTEM_MESSAGE_TOOL_NAME,
 } from "../legacy/HistoricalSystemMessage.ts";
 import * as LegacyImporter from "../legacy/LegacyV1ThreadImporter.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import { forkConversation } from "../testkit/ConversationForkCommand.ts";
+import { forkConversation } from "../../../testkit/ConversationForkCommand.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "fixture" };
@@ -60,7 +60,7 @@ const runtime = makeOrchestratorV2ReplayLayerWithRegistry(
     {
       instanceId,
       driver: ProviderDriverKind.make("codex"),
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: () => Effect.die("Inert system history must not execute a provider"),
     },

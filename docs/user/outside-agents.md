@@ -18,6 +18,9 @@ environment's address followed by `/mcp`, for example:
 https://<environment-address>/mcp
 ```
 
+On a headless host, run `scient mcp url` to print the running server's MCP URL.
+`scient mcp url --json` also shows whether the URL uses Scient Connect.
+
 The copied URL uses the route this device is connected over, so an agent on the
 same device can reach it.
 

@@ -1,6 +1,6 @@
 import type { ScientLatexCompiler, ScientLatexToolchainReport } from "@t3tools/contracts";
 import { msg } from "gt-react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export type LatexCompiler = ScientLatexCompiler;
 export type LatexDocumentCompiler = LatexCompiler | "tectonic";
@@ -54,8 +54,8 @@ export function updateLatexCompilerSource(source: string, compiler: LatexCompile
 export function latexCompilerAvailabilityLabel(
   report: ScientLatexToolchainReport | null,
   compiler: LatexDocumentCompiler,
-  offline = false,
-  resolve: MessageResolver = m,
+  offline: boolean,
+  resolve: MessageResolver,
 ): string | null {
   if (offline) return resolve(msg("Offline"));
   if (report === null) return resolve(msg("Not checked"));

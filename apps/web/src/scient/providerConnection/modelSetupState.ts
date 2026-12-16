@@ -1,6 +1,6 @@
 import type { ServerProvider } from "@t3tools/contracts";
 
-import { providerConnectionPresentation } from "./providerConnectionPresentation";
+import { providerConnectionKind } from "./providerConnectionPresentation";
 import { scientAgentAccountOperation, scientAgentAccounts } from "./scientAgentAccountList";
 
 /**
@@ -46,7 +46,7 @@ export function cannotAnswerUntilSetUp(
     return true;
   }
   if (provider.auth.status !== "unauthenticated") return false;
-  const presentation = providerConnectionPresentation(provider).kind;
+  const presentation = providerConnectionKind(provider);
   const awaitingSignIn =
     presentation === "not-connected" ||
     (presentation === "connecting" && canSignInFromManageCard(provider));

@@ -100,6 +100,7 @@ export function createProjectEnvironmentAtoms<R, E>(
   const fileMetadata = createFileMetadataAtoms(runtime);
   const projectScheduler = createAtomCommandScheduler();
   const fileScheduler = createAtomCommandScheduler();
+  let sequence = 0;
   const optimisticFileFamily = Atom.family((key: string) =>
     Atom.make<OptimisticProjectFile | null>(null).pipe(
       // A saved overlay outlives a closed preview as long as the stale read it covers.
@@ -330,6 +331,27 @@ export function createProjectEnvironmentAtoms<R, E>(
           for (const path of writtenFilePaths(input, result))
             fileMetadata.refreshPath(environmentId, path, registry);
         }),
+    }),
+    // One stream per environment and project, dropped when its last consumer unmounts. Each event
+    // is a new value: identical consecutive `episodes` events must not collapse into one.
+    podcastJobEvents: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:projects:podcast-jobs",
+      tag: WS_METHODS.projectsSubscribePodcastJobs,
+      idleTtlMs: 0,
+      transform: (stream) =>
+        stream.pipe(
+          Stream.rechunk(1),
+          Stream.map((event) => ({ event, sequence: ++sequence })),
+        ),
+    }),
+    podcastText: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:projects:podcast-text",
+      tag: WS_METHODS.projectsPodcastText,
+    }),
+    podcastJob: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:projects:podcast-job",
+      tag: WS_METHODS.projectsPodcastJob,
+      concurrency: { mode: "parallel" },
     }),
     renameFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:rename-file",

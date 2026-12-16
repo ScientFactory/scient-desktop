@@ -1,5 +1,5 @@
 import type { AccountHandoff, AccountsSnapshot, AccountUseAction } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 /** Checkbox wording that keeps a sign-in or trusts this device, as source for page scripts. */
@@ -43,7 +43,7 @@ export const accountHandoffInstruction = (
     AccountHandoff,
     "kind" | "refused" | "choose" | "notLoaded" | "number" | "via" | "codeIssue"
   >,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) =>
   handoff.refused === "password"
     ? resolve(msg("Check your username and password on the sign-in page."))
@@ -78,7 +78,7 @@ const APPROVAL_QUESTIONS: Readonly<Record<AccountUseAction, string>> = {
   "open-profile": msg("Let the agent open a browser tab?"),
 };
 
-export const accountApprovalQuestion = (action: AccountUseAction, resolve: M = mFallback) =>
+export const accountApprovalQuestion = (action: AccountUseAction, resolve: M = mSource) =>
   resolve(APPROVAL_QUESTIONS[action]);
 
 /**
@@ -95,7 +95,7 @@ const PASSWORD_FINDINGS: Readonly<Record<PasswordFinding, string>> = {
 };
 
 /** The one word a saved password's row shows about its health. */
-export const passwordFindingLabel = (finding: PasswordFinding, resolve: M = mFallback) =>
+export const passwordFindingLabel = (finding: PasswordFinding, resolve: M = mSource) =>
   resolve(PASSWORD_FINDINGS[finding]);
 
 /** Each thread with a sign-in or approval waiting for the user, in words for a notification. */

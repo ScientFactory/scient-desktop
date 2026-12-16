@@ -8,13 +8,12 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useSyncExternalStore, type RefObject } from "react";
 
 import { prepareTurnAttachments } from "~/components/chat/chatViewSend";
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
-import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 import { readThreadProjection, useThreadRoomLatestExpiry } from "~/state/entities";
 import { useEnvironmentScope } from "~/state/session";
@@ -102,6 +101,7 @@ export function useRoomComposerPost(input: {
       ? null
       : { environmentId: input.environmentId, threadId: input.threadId };
   const recipient = useRoomPostRecipient(threadRef);
+  const m = useMessages();
   const post = async (options?: { readonly prompt?: string }) => {
     if (input.threadId === null) return;
     const threadId = input.threadId;
@@ -132,7 +132,7 @@ export function useRoomComposerPost(input: {
     }
     if (text === "" && images.length === 0 && files.length === 0) return;
     // The composer is free for the next message at once; what was posted returns only on failure.
-    store.clearComposerContent(target);
+    store.clearComposerContent(target, { sent: true });
     const restore = (message: string) => {
       const current = useComposerDraftStore.getState().getComposerDraft(target);
       const untouched =

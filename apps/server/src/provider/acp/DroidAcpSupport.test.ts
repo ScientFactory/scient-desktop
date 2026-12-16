@@ -25,6 +25,7 @@ import {
   discoverDroidModels,
   droidAccountCapabilitiesFromInitializeResult,
   droidCostMultiplierLabel,
+  droidRequestFailureDetail,
   droidReplacedDefaultNotice,
   makeDroidCredentialRedactor,
   findSelectDroidConfigOption,
@@ -938,4 +939,24 @@ describe("makeDroidCredentialRedactor", () => {
       expect(makeDroidCredentialRedactor({})("nothing configured")).toBe("nothing configured");
     }).pipe(Effect.scoped),
   );
+});
+
+it("collapses only duplicate connection errors wrapped by Droid", () => {
+  const cause = "Scient could not connect to localhost:4321: connection refused.";
+  const wrapped = (upstream: string) =>
+    "BYOK Error: 400 " +
+    cause +
+    "\n\nUpstream error: " +
+    upstream +
+    "\n\nTroubleshooting tips for custom models:\n1. Check your endpoint";
+  const failure = (detail: string) =>
+    droidRequestFailureDetail(
+      new EffectAcpErrors.AcpRequestError({
+        code: -32603,
+        errorMessage: "Internal error: " + detail,
+      }),
+    );
+  expect(failure(wrapped(cause))).toBe("400 " + cause);
+  expect(failure(wrapped("Account disabled"))).toBe(wrapped("Account disabled"));
+  expect(failure("400 " + cause)).toBe("400 " + cause);
 });

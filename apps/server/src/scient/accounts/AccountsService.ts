@@ -484,6 +484,10 @@ export interface AccountsServiceShape {
   ) => Effect.Effect<CliPasswordStoreResult, AccountsError>;
   readonly migrateCustomModelKeys?: Effect.Effect<void>;
   readonly snapshot: Effect.Effect<AccountsSnapshot, AccountsError>;
+  readonly verifyVault: Effect.Effect<boolean>;
+  readonly probeVault?:
+    | Effect.Effect<import("./AccountVault.ts").KeychainCheck | undefined>
+    | undefined;
   /** The API-key rows as the snapshot lists them, without its reads of other services. */
   readonly apiKeys: Effect.Effect<ReadonlyArray<AccountSummary>, AccountsError>;
   readonly externalIdentities: Effect.Effect<AccountsExternalIdentitiesResult, AccountsError>;
@@ -566,6 +570,7 @@ export interface AccountsServiceShape {
     profileId: BrowserProfileId,
     threadId: ThreadId,
     open: Effect.Effect<A, E, R>,
+    chrome?: { readonly scope: AccountSessionScope; readonly lifetime: AbortController },
   ) => Effect.Effect<A, E | AccountsError, R>;
   readonly undoProfileOperation: (
     operationId: string,

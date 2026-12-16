@@ -123,6 +123,7 @@ describe("DesktopPreReadyPlatform", () => {
               DesktopConfig.layerTest({
                 XDG_DATA_HOME: "/xdg",
                 APPIMAGE: "/Applications/current.AppImage",
+                T3CODE_HOME: " /home/alice/.t3-desktop ",
               }),
             ),
             // SCIENT-FORK:START desktop-state-isolation
@@ -137,6 +138,7 @@ describe("DesktopPreReadyPlatform", () => {
         // SCIENT-FORK:END desktop-state-isolation
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
         // SCIENT-FORK:START desktop-state-isolation
+        assert.notInclude(identity.handler ?? "", "T3CODE_HOME");
         assert.include(identity.desktopEntry ?? "", "Name=Scient");
         assert.include(
           identity.desktopEntry ?? "",

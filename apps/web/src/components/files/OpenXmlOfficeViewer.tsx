@@ -1,9 +1,9 @@
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
-import { msg, T, useGT } from "gt-react";
-import { lazy, Suspense, use, useEffect, useRef, useState } from "react";
-import { m } from "~/i18n/messages";
+import { useMessages, msg, T, useGT } from "gt-react";
+import { useEffectEvent, lazy, Suspense, use, useEffect, useRef, useState } from "react";
+import type { MessageResolver } from "~/i18n/messages";
 import { FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
 import {
   officePreviewDownloadLimit,
@@ -27,6 +27,7 @@ function prepareOfficeFile(
   kind: Extract<OfficePreviewKind, "docx" | "xlsx" | "pptx">,
   signal: AbortSignal,
   requestPassword: (incorrect: boolean, unlock: (password: string) => void) => void,
+  m: MessageResolver,
 ) {
   return new Promise<Extract<OfficeWorkerResult, { bytes: ArrayBuffer }>>((resolve, reject) => {
     const controller = new AbortController();
@@ -71,7 +72,7 @@ function prepareOfficeFile(
           timer = startTimeout();
           worker.postMessage({ type: "unlock", password }, []);
         });
-      } else if (event.data.type === "error") failure(new Error(previewFailureText(event.data)));
+      } else if (event.data.type === "error") failure(new Error(previewFailureText(event.data, m)));
       else if ("bytes" in event.data) {
         finish();
         resolve(event.data);
@@ -99,6 +100,8 @@ export default function OfficeViewer(
     readonly kind: Extract<OfficePreviewKind, "docx" | "xlsx" | "pptx">;
   },
 ) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const gt = useGT();
   const [passwordPrompt, setPasswordPrompt] = useState<{
     incorrect: boolean;
@@ -123,7 +126,7 @@ export default function OfficeViewer(
     // SCIENT-FORK: a failed document goes at once, its engine with it, and is not kept.
     failed.current = true;
     lease.current?.release({ discard: true });
-    setError(previewErrorText(cause, m(msg("Could not render this Office document."))));
+    setError(previewErrorText(cause, m(msg("Could not render this Office document.")), m));
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the Open XML fetch, preparation worker, and timeout for this source and release them on cleanup.
   useEffect(() => {
@@ -145,6 +148,7 @@ export default function OfficeViewer(
           protectedFile = true;
           if (current) setPasswordPrompt({ incorrect, unlock });
         },
+        readMessages(),
       ),
     );
     lease.current = acquired;

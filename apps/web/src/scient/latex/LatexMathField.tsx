@@ -747,7 +747,7 @@ export const LatexMathField = forwardRef<
         const menu =
           window.desktopBridge && api
             ? api.contextMenu.show(items, position)
-            : showContextMenuFallback(items, position, undefined, root.id);
+            : showContextMenuFallback(items, position, undefined, m, root.id);
         void menu
           .then(async (action) => {
             releaseSelection?.();

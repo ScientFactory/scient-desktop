@@ -6,11 +6,9 @@ import {
 } from "~/hooks/useCopyToClipboard";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
+import { type M, getMessages, msg } from "gt-react";
 
 import { isAbsolutePath } from "@t3tools/shared/path";
-
-import { m } from "~/i18n/messages";
 
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
@@ -71,7 +69,7 @@ export function resolveFilePathCopyValue(input: {
   return joinWorkspacePath(input.workspaceRoot, input.path.relativePath);
 }
 
-function filePathCopyErrorDescription(error: unknown): string {
+function filePathCopyErrorDescription(error: unknown, m: M): string {
   if (isClipboardApiUnavailableError(error)) {
     return m(msg("Clipboard API unavailable."));
   }
@@ -91,6 +89,7 @@ export async function copyFilePathToClipboard(input: {
     return await writeTextToClipboard(input.value, namedClipboardTarget(title.toLowerCase()));
   } catch (error) {
     input.onError?.(error);
+    const m = await getMessages();
     toastManager.add(
       stackedThreadToast({
         type: "error",
@@ -98,7 +97,7 @@ export async function copyFilePathToClipboard(input: {
           input.format === "relative"
             ? m(msg("Failed to copy relative path"))
             : m(msg("Failed to copy full path")),
-        description: filePathCopyErrorDescription(error),
+        description: filePathCopyErrorDescription(error, m),
       }),
     );
     return false;

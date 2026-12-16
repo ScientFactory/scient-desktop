@@ -60,6 +60,29 @@ afterEach(async () => {
 });
 
 describe("durable generic file publication", () => {
+  it("keeps typing that arrives while verifying an apparently matching disk copy", async () => {
+    const verification = Promise.withResolvers<{ source: string; revision: string }>();
+    const readForRecovery = vi.fn(() => verification.promise);
+    const owner = open({
+      persist: async () => refused(),
+      classifyFailure: () => "target_changed",
+      publicationOutcome: () => "unchanged",
+      readForRecovery,
+    });
+    await owner.ready();
+    owner.change("B");
+    await owner.flush();
+    owner.syncConfirmedFileRevision("rB", "B");
+    readForRecovery.mockClear();
+    const settling = owner.reconcileMatchingFile("rB");
+    expect(readForRecovery).toHaveBeenCalledOnce();
+    owner.change("C");
+    verification.resolve({ source: "B", revision: "rB" });
+    await settling;
+    expect(owner.getDraftSource()).toBe("C");
+    expect(owner.hasPendingChanges).toBe(true);
+  });
+
   it("reconstructs the lost-ACK identity and frozen source separately from newer input without overwriting outside D", async () => {
     let disk = { source: "A", revision: "rA" };
     let loseAcknowledgement = true;
@@ -141,6 +164,58 @@ describe("durable generic file publication", () => {
       publicationIntent: { source: "C", expectedRevision: "rB" },
     });
   });
+
+  it.each(["refusal", "retained"] as const)(
+    "offers recreation only after the missing-file review is durable (%s)",
+    async (path) => {
+      const writing = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      const store: MarkdownDraftCheckpointStore = {
+        ...indexedDbMarkdownDrafts,
+        replace: async (key, token, next) => {
+          if (next?.currentMissing) {
+            writing.resolve();
+            await finish.promise;
+          }
+          return indexedDbMarkdownDrafts.replace(key, token, next);
+        },
+      };
+      const persist = vi.fn<FileSaveCoordinatorOptions<Result, Error>["persist"]>(async () =>
+        AsyncResult.success({ revision: "rB" }),
+      );
+      const offered = vi.fn<(accepted: boolean) => void>();
+      const owner = open({
+        journal: { key: `missing-${path}`, store },
+        persist,
+        ...(path === "retained" ? { initialAttention: attention } : {}),
+        publicationOutcome: () => "unchanged",
+        readForRecovery: async () => ({ missing: true, revision: null }),
+        resolveRecovery: async () => ({ revision: null }),
+        onCurrentMissingChange: (missing) => {
+          if (missing) offered(owner.recreateMissingCurrent());
+        },
+      });
+      await owner.ready();
+      owner.change("B");
+      if (path === "refusal") owner.noteMutationFailure(new Error("gone"), "prior");
+      const review =
+        path === "refusal"
+          ? owner.reviewUnchangedRefusal(null)
+          : owner.resolveRetainedAttention("review", null);
+      await writing.promise;
+      try {
+        expect(owner.currentMissing).toBe(false);
+        expect(offered).not.toHaveBeenCalled();
+        expect(persist).not.toHaveBeenCalled();
+      } finally {
+        finish.resolve();
+        await review;
+      }
+      expect(offered).toHaveBeenCalledExactlyOnceWith(true);
+      await expect(owner.flush()).resolves.toBe(true);
+      expect(persist).toHaveBeenCalledExactlyOnceWith("B", undefined, expect.any(String), true);
+    },
+  );
 
   it("keeps accepted physical absence across reconstruction and typing until explicit create-only recreation", async () => {
     let disk: { source: string; revision: string } | null = null;

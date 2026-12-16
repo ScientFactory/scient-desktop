@@ -1,7 +1,7 @@
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
@@ -14,7 +14,7 @@ import {
   type PdfPasswordChallenge,
   type ScientPdfRuntime,
 } from "./pdfRuntime";
-import { clampPdfPage, normalizePdfZoom, pdfZoomOrigin } from "./pdfReaderModel";
+import { clampPdfPage, normalizePdfZoom, pdfZoomOrigin, pinchPdfZoom } from "./pdfReaderModel";
 import {
   createPdfResponsiveZoomController,
   type PdfResponsiveZoomController,
@@ -95,7 +95,7 @@ const INITIAL_STATE: PdfReaderState = {
   ocr: null,
 };
 
-function pdfErrorMessage(error: unknown): string {
+function pdfErrorMessage(error: unknown, m: MessageResolver): string {
   if (error instanceof Error) {
     if (error.name === "InvalidPDFException") return m(msg("This file is not a valid PDF."));
     if (error.name === "MissingPDFException") return m(msg("The PDF could not be found."));
@@ -168,6 +168,9 @@ export function useScientPdfReader(input: {
 }) {
   const [state, setState] = useState<PdfReaderState>(INITIAL_STATE);
   const shelfPlace = useShelfPlace();
+  const m = useMessages();
+  // The loaded document outlives renders; a language switch does not reload it.
+  const readMessages = useStableCallback(() => m);
   const runtimeRef = useRef<ScientPdfRuntime | null>(null);
   const [presentation, setPresentation] = useState<PresentedPdfSource | null>(null);
   // Mirrors presentationRef for render: the request whose PDF is painted, or null.
@@ -385,7 +388,7 @@ export function useScientPdfReader(input: {
         });
         candidate = runtime;
         const displayed = () => current && runtimeRef.current === runtime;
-        const ocrBinding = attachPdfOcr(runtime, ocr);
+        const ocrBinding = attachPdfOcr(runtime, ocr, readMessages);
         const unsubscribeOcr = ocr.subscribe(() => {
           if (!displayed()) return;
           const next = ocr.coverage();
@@ -587,7 +590,7 @@ export function useScientPdfReader(input: {
           pinchFrame = requestAnimationFrame(() => {
             pinchFrame = null;
             const currentScale = runtime.viewer.currentScale;
-            const targetScale = normalizePdfZoom(currentScale * pendingPinchFactor);
+            const targetScale = pinchPdfZoom(currentScale, pendingPinchFactor);
             pendingPinchFactor = 1;
             if (targetScale === currentScale) return;
             runtime.cancelContainerSizeRefresh();
@@ -628,8 +631,8 @@ export function useScientPdfReader(input: {
         ...previous,
         phase: runtimeRef.current ? "ready" : "error",
         updating: false,
-        updateError: runtimeRef.current ? pdfErrorMessage(error) : null,
-        error: runtimeRef.current ? null : pdfErrorMessage(error),
+        updateError: runtimeRef.current ? pdfErrorMessage(error, readMessages()) : null,
+        error: runtimeRef.current ? null : pdfErrorMessage(error, readMessages()),
         passwordReason: null,
       }));
       dispose();
@@ -679,6 +682,7 @@ export function useScientPdfReader(input: {
     input.candidateReady,
     input.loadAttempt,
     shelfPlace,
+    readMessages,
   ]);
 
   const submitPassword = useStableCallback((password: string) => {

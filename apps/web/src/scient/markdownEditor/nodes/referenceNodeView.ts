@@ -3,7 +3,7 @@ import { NodeSelection } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import {
   scientMarkdownFootnoteDefinitionId,
@@ -64,6 +64,7 @@ class ScientReferenceNodeView implements NodeView {
     node: ProseMirrorNode,
     private readonly view: EditorView,
     private readonly getPos: () => number | undefined,
+    private readonly messages: () => MessageResolver,
     registerFootnote?: ScientMarkdownFootnoteNodeViewRegistrar,
     private readonly openCitation?: ScientMarkdownCitationOpener,
   ) {
@@ -108,7 +109,7 @@ class ScientReferenceNodeView implements NodeView {
       this.sourceEditor.dataset.scientMarkdownAtomEditor = "true";
       this.sourceEditor.setAttribute(
         "aria-label",
-        definition ? m(msg("Footnote text")) : m(msg("Citation source")),
+        definition ? messages()(msg("Footnote text")) : messages()(msg("Citation source")),
       );
       this.sourceEditor.addEventListener("mousedown", this.handleEditorMouseDown);
       this.sourceEditor.addEventListener("input", this.handleInput);
@@ -295,8 +296,8 @@ class ScientReferenceNodeView implements NodeView {
       this.marker.setAttribute(
         "aria-label",
         entry?.definitionPosition == null
-          ? m(msg`Footnote ${{ number: visibleNumber }} has no definition`)
-          : m(msg`Go to footnote ${{ number: visibleNumber }}`),
+          ? this.messages()(msg`Footnote ${{ number: visibleNumber }} has no definition`)
+          : this.messages()(msg`Go to footnote ${{ number: visibleNumber }}`),
       );
       if (entry?.definitionPosition == null) this.marker.removeAttribute("aria-describedby");
       else this.marker.setAttribute("aria-describedby", scientMarkdownFootnoteDefinitionId(label));
@@ -328,7 +329,7 @@ class ScientReferenceNodeView implements NodeView {
       backlink.textContent = "↩";
       const tooltip = document.createElement("span");
       tooltip.className = "scient-markdown-footnote-backlink-tooltip";
-      tooltip.textContent = m(msg("Back to text"));
+      tooltip.textContent = this.messages()(msg("Back to text"));
       tooltip.setAttribute("aria-hidden", "true");
       backlink.append(tooltip);
       backlink.setAttribute(
@@ -373,8 +374,9 @@ export function createScientReferenceNodeView(
   node: ProseMirrorNode,
   view: EditorView,
   getPos: () => number | undefined,
+  messages: () => MessageResolver,
   registerFootnote?: ScientMarkdownFootnoteNodeViewRegistrar,
   openCitation?: ScientMarkdownCitationOpener,
 ): NodeView {
-  return new ScientReferenceNodeView(node, view, getPos, registerFootnote, openCitation);
+  return new ScientReferenceNodeView(node, view, getPos, messages, registerFootnote, openCitation);
 }

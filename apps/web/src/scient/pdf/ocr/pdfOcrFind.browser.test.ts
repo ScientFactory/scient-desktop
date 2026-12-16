@@ -1,5 +1,6 @@
 import { AnnotationMode, OPS, getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { FindState } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createPdfRuntime } from "../pdfRuntime";
@@ -109,7 +110,7 @@ async function openReader(
     runtime.viewer.currentScaleValue = "page-width";
     runtime.viewer.update();
   });
-  const ocrBinding = attachPdfOcr(runtime, session);
+  const ocrBinding = attachPdfOcr(runtime, session, () => mSource);
   const found = { current: 0, total: 0, state: -1 };
   runtime.eventBus.on(
     "updatefindmatchescount",
@@ -201,6 +202,26 @@ describe("finding text in a PDF with scanned pages", () => {
       visits.push(`${pageIdx + 1}:${matchIdx}:${reader.found.current}`);
     }
     expect(visits).toEqual(["3:0:3", "1:0:1", "2:0:2"]);
+  });
+
+  it("finds a Turkish dotted capital I typed as a plain i in text read during a search", async () => {
+    await using reader = await openReader(["scan", "istanbul office"], {
+      height: 1_400,
+      slots: 1,
+      read: { 1: "Merkez İSTANBUL" },
+    });
+    await vi.waitFor(() => expect(reader.asked).toEqual([1]));
+
+    // Page 1 is searched without its reading, then the reading arrives mid-search.
+    reader.find("istanbul");
+    await vi.waitFor(() => {
+      expect(reader.found).toMatchObject({ state: FindState.FOUND, current: 1, total: 1 });
+    });
+    reader.release(1);
+    await vi.waitFor(() => expect(reader.found).toMatchObject({ total: 2 }));
+    await vi.waitFor(() =>
+      expect(reader.layer(1)!.querySelector(".highlight")?.textContent).toBe("İSTANBUL"),
+    );
   });
 
   it("keeps an active query and avoids double-counting when the viewer re-applies the same document", async () => {

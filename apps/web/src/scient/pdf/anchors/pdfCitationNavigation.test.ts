@@ -10,6 +10,7 @@ import {
   type PdfDocumentIdentity,
 } from "@scientfactory/document-artifacts";
 import { EnvironmentId, ThreadId, type PdfCitation } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const { openFile, openScient, openAttachment, toast, currentDocument } = vi.hoisted(() => ({
@@ -129,12 +130,12 @@ describe("PDF quote identity and navigation", () => {
 
   it("opens each kind of PDF where it lives", () => {
     const ref = { environmentId, threadId: "thread-1" };
-    openPdfCitation(citation(pdfDocumentIdentity(workspaceSource)!), "/project", now);
+    openPdfCitation(citation(pdfDocumentIdentity(workspaceSource)!), "/project", now, mSource);
     expect(openFile).toHaveBeenLastCalledWith(ref, "papers/paper.pdf");
     expect(toast).not.toHaveBeenCalled();
 
     // From another workspace the original file opens by its full path.
-    openPdfCitation(citation(pdfDocumentIdentity(workspaceSource)!), "/elsewhere", now);
+    openPdfCitation(citation(pdfDocumentIdentity(workspaceSource)!), "/elsewhere", now, mSource);
     expect(openFile).toHaveBeenLastCalledWith(ref, "/project/papers/paper.pdf");
     expect(toast).toHaveBeenCalledTimes(1);
 
@@ -143,7 +144,7 @@ describe("PDF quote identity and navigation", () => {
       canonicalPath: "/tmp/outside.pdf",
       fileName: "outside.pdf",
     });
-    openPdfCitation(citation(pdfDocumentIdentity(environment)!), "/project", now);
+    openPdfCitation(citation(pdfDocumentIdentity(environment)!), "/project", now, mSource);
     expect(openScient).toHaveBeenLastCalledWith(
       ref,
       expect.objectContaining({ module: "file", path: "/tmp/outside.pdf" }),
@@ -158,7 +159,7 @@ describe("PDF quote identity and navigation", () => {
       capabilities: { canSaveCopy: true, canRevealSource: false },
       locator: { _tag: "sent", threadId: "thread-1", attachmentId: "a-9", sizeBytes: 42 },
     });
-    openPdfCitation(citation(pdfDocumentIdentity(sent)!), "/project", now);
+    openPdfCitation(citation(pdfDocumentIdentity(sent)!), "/project", now, mSource);
     expect(openAttachment).toHaveBeenLastCalledWith(ref, {
       type: "file",
       id: "a-9",
@@ -171,7 +172,7 @@ describe("PDF quote identity and navigation", () => {
   it("files the reveal under the document the reader will show", () => {
     const quote = citation(pdfDocumentIdentity(workspaceSource)!);
     const previousActivation = pdfCitationActivation();
-    expect(openPdfCitation(quote, "/project", now)).toBe(previousActivation + 1);
+    expect(openPdfCitation(quote, "/project", now, mSource)).toBe(previousActivation + 1);
     // The reader looks its pending reveal up by the source it shows.
     expect(pendingPdfReveal(pdfRevealDocumentKey(workspaceSource))).toEqual({
       id: expect.any(Number),
@@ -184,7 +185,7 @@ describe("PDF quote identity and navigation", () => {
     const holding = vi.fn((_surfaceId: string, run: () => void) => {
       held = run;
     });
-    openPdfCitation(citation(pdfDocumentIdentity(workspaceSource)!), "/project", holding);
+    openPdfCitation(citation(pdfDocumentIdentity(workspaceSource)!), "/project", holding, mSource);
     expect(holding).toHaveBeenCalledWith("file:papers/paper.pdf", expect.any(Function));
     expect(openFile).not.toHaveBeenCalled();
     expect(pendingPdfReveal(pdfRevealDocumentKey(workspaceSource))).toBeNull();
@@ -210,7 +211,7 @@ describe("PDF quote identity and navigation", () => {
     const quote = citation(pdfDocumentIdentity(captured)!);
 
     currentDocument.mockResolvedValueOnce({ descriptor: current });
-    openPdfCitation(quote, "/project", now);
+    openPdfCitation(quote, "/project", now, mSource);
     await vi.waitFor(() => expect(openScient).toHaveBeenCalledTimes(1));
     expect(openScient.mock.calls[0]![1]).toMatchObject({
       module: "generated-pdf",
@@ -222,7 +223,7 @@ describe("PDF quote identity and navigation", () => {
     });
 
     currentDocument.mockResolvedValueOnce({ descriptor: null });
-    openPdfCitation(quote, "/project", now);
+    openPdfCitation(quote, "/project", now, mSource);
     await vi.waitFor(() => expect(openScient).toHaveBeenCalledTimes(2));
     expect(openScient.mock.calls[1]![1]).toMatchObject({
       source: expect.objectContaining({ revisionId: "revision-1" }),
@@ -241,7 +242,7 @@ describe("PDF quote identity and navigation", () => {
         },
       },
     } as PdfCitation;
-    expect(() => openPdfCitation(broken, "/project", now)).not.toThrow();
+    expect(() => openPdfCitation(broken, "/project", now, mSource)).not.toThrow();
     expect(openAttachment).not.toHaveBeenCalled();
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
   });
@@ -254,7 +255,7 @@ describe("PDF quote identity and navigation", () => {
     const holding = (_surfaceId: string, run: () => void) => {
       held = run;
     };
-    openPdfCitation(citation(pdfDocumentIdentity(workspaceSource)!), "/project", holding);
+    openPdfCitation(citation(pdfDocumentIdentity(workspaceSource)!), "/project", holding, mSource);
     panel.set(change);
     // Even back where it was, the user acted in between.
     panel.set({ activeSurfaceId: null, isOpen: true });
@@ -265,7 +266,7 @@ describe("PDF quote identity and navigation", () => {
 
   it("keeps an opened quote's reveal while its PDF is shown, and drops it when the user leaves first", () => {
     openFile.mockImplementation(() => panel.set({ activeSurfaceId: "file:papers/paper.pdf" }));
-    openPdfCitation(citation(pdfDocumentIdentity(workspaceSource)!), "/project", now);
+    openPdfCitation(citation(pdfDocumentIdentity(workspaceSource)!), "/project", now, mSource);
     const key = pdfRevealDocumentKey(workspaceSource);
     expect(pendingPdfReveal(key)).not.toBeNull();
     // Unrelated panel state (e.g. its width) changing keeps it.

@@ -1,7 +1,7 @@
 import type { ScientSourcesMoveProgress, ScientSourcesMoveStatus } from "@t3tools/contracts";
 import { msg, plural, part, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 const PHASE_WORDS: Record<ScientSourcesMoveProgress["phase"], string | Msg> = {
   sources: msg({ context: "a step of moving the Library" })`copying sources`,
@@ -47,7 +47,7 @@ function summary(lines: ReadonlyArray<string>, resolve: MessageResolver): string
 export function libraryMoveLine(
   status: ScientSourcesMoveStatus | null,
   options: { readonly movingBack: boolean },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): LibraryMoveLine | null {
   if (status === null) return null;
   switch (status.state) {

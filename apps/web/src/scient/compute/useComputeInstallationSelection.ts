@@ -1,10 +1,9 @@
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 import type {
   ComputeLanguageRuntimeInventory,
   ScientificComputingLanguageSettings,
 } from "@t3tools/contracts";
-import { m } from "~/i18n/messages";
 
 import type { ComputeManagedRuntimeController } from "./ComputeManagedRuntimeControls";
 import { selectExistingComputeInstallation } from "./computeInstallationSettingsModel";
@@ -25,6 +24,7 @@ export function useComputeInstallationSelection({
   onRefresh: () => Promise<void>;
   unavailable: boolean;
 }) {
+  const m = useMessages();
   const lock = useRef(false);
   const [selecting, setSelecting] = useState(false);
   const [error, setError] = useState<string | null>(null);

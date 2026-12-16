@@ -32,9 +32,9 @@ import { OrchestratorV2 } from "./Orchestrator.ts";
 import { layerSingle as makeSingleLayer } from "./ProviderAdapterRegistry.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProjectStoreV2 } from "./ProjectStore.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import * as ScientTestProviderHost from "./testkit/ScientTestProviderHost.ts";
+import * as ScientTestProviderHost from "../../testkit/ScientTestProviderHost.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 
 const fixtureServices = Layer.mergeAll(

@@ -5,19 +5,19 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { toastManager } from "../../components/ui/toast";
-import { m } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { namedClipboardTarget, writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
 import { exportConversation, exportFileUrl } from "./client";
 import { copyMarkdownRequest } from "./exportDialog.logic";
 
-export function exportErrorMessage(error: unknown): string {
+export function exportErrorMessage(error: unknown, resolve: MessageResolver): string {
   return error instanceof Error && error.message.length > 0
     ? error.message
-    : m(msg("The conversation could not be exported."));
+    : resolve(msg("The conversation could not be exported."));
 }
 
 export function localTimeZone(): string | null {
@@ -46,6 +46,7 @@ export async function saveConversationExport(
  * Markdown and reports the outcome in a toast.
  */
 export async function copyConversationMarkdown(threadRef: ScopedThreadRef): Promise<void> {
+  const m = await getMessages();
   try {
     const result = await exportConversation(
       threadRef.environmentId,
@@ -69,7 +70,7 @@ export async function copyConversationMarkdown(threadRef: ScopedThreadRef): Prom
     toastManager.add({
       type: "error",
       title: m(msg("Could not copy the conversation")),
-      description: exportErrorMessage(cause),
+      description: exportErrorMessage(cause, m),
     });
   }
 }
@@ -87,6 +88,7 @@ const SAVE_FAILURE_MESSAGES: Record<
 
 export function saveFailureMessage(
   result: Extract<DesktopAssetCopyResult, { _tag: "failed" }>,
+  resolve: MessageResolver,
 ): string {
-  return m(SAVE_FAILURE_MESSAGES[result.reason]);
+  return resolve(SAVE_FAILURE_MESSAGES[result.reason]);
 }

@@ -1,3 +1,5 @@
+import { previewOwner } from "../multiWindow/previewHostWindows.ts";
+// @effect-diagnostics nodeBuiltinImport:off -- Local restart request binds the vault marker to a native confirmation.
 import {
   AccountPageOffer,
   AccountSetupPage,
@@ -11,6 +13,8 @@ import {
   type DesktopCapturedSignIn,
 } from "@t3tools/contracts";
 import * as Electron from "electron";
+import * as NodeFS from "node:fs";
+import * as NodeCrypto from "node:crypto";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -25,6 +29,13 @@ import { appWindowForSender } from "../multiWindow/appWindows.ts";
 import { PreviewManager } from "../../preview/Manager.ts";
 import { safeHttpOrigin } from "../../preview/FaviconCapture.ts";
 import { resolvePartitionScope } from "../../ipc/methods/preview.ts";
+import { chromeRegistries } from "@t3tools/shared/scientChromeRelay";
+import {
+  existingChromeExtension,
+  prepareChromeExtension,
+  revealChromeExtension,
+} from "./chromeSetup.ts";
+import { chromeProfiles, openChromeSettings } from "./chromeProfiles.ts";
 import { discoverSourceProfiles } from "./sourceProfiles.ts";
 import { BROWSER_IMPORT_SOURCES, sourcePathContext } from "../../preview/BrowserImport/Sources.ts";
 import { throughBrowserIsOn } from "./browserConnectionImport.ts";
@@ -93,6 +104,7 @@ import { accountsOwner } from "./accountsOwner.ts";
 import { onGoogleActivity, readGoogleSessions } from "./googleSessions.ts";
 import { isPublicHttps, quietVisit } from "./quietVisit.ts";
 import * as Channels from "./protocol.ts";
+import { hasMacPermissionBundle, MacPermissions } from "../../permissions/MacPermissions.ts";
 import { appBundleOf, askForMessages, FULL_DISK_ACCESS_URL } from "./fullDiskAccess.ts";
 import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
 
@@ -757,6 +769,63 @@ const forgetChromeSignIn = Effect.fn("DesktopAccounts.forgetChromeSignIn")(funct
   return yield* Effect.promise(() => forgetSignInWindow(folder, input.value.since));
 });
 
+const localChromeDirectories = Effect.gen(function* () {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const home = yield* HostProcess.HomeDirectory;
+  const env = yield* HostProcess.Environment;
+  return yield* Effect.promise(() => chromeRegistries(home, env, environment.stateDir));
+});
+
+const existingChrome = Effect.fn("DesktopAccounts.existingChromeExtension")(function* (
+  raw: unknown,
+  event?: AccountsInvokeEvent,
+) {
+  if (!(yield* appWindowSender(event)) || raw !== undefined) return null;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const env = yield* HostProcess.Environment;
+  return yield* Effect.promise(() => existingChromeExtension(environment, env));
+});
+
+const prepareChrome = Effect.fn("DesktopAccounts.prepareChromeExtension")(function* (
+  raw: unknown,
+  event?: AccountsInvokeEvent,
+) {
+  if (!(yield* appWindowSender(event)) || raw !== undefined) return { status: "failed" } as const;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const env = yield* HostProcess.Environment;
+  return yield* Effect.promise((signal) => prepareChromeExtension(environment, env, signal));
+});
+
+const revealChrome = Effect.fn("DesktopAccounts.revealChromeExtension")(function* (
+  raw: unknown,
+  event?: AccountsInvokeEvent,
+) {
+  if (!(yield* appWindowSender(event)) || raw !== undefined) return false;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const env = yield* HostProcess.Environment;
+  return yield* Effect.promise(() =>
+    revealChromeExtension(environment, (folder) => Electron.shell.showItemInFolder(folder), env),
+  );
+});
+
+const listChrome = Effect.fn("DesktopAccounts.chromeProfiles")(function* (
+  raw: unknown,
+  event?: AccountsInvokeEvent,
+) {
+  if (!(yield* appWindowSender(event)) || raw !== undefined) return [];
+  const directories = yield* localChromeDirectories;
+  return yield* Effect.promise((signal) => chromeProfiles(directories, signal));
+});
+
+const openChrome = Effect.fn("DesktopAccounts.openChromeSettings")(function* (
+  raw: unknown,
+  event?: AccountsInvokeEvent,
+) {
+  if (!(yield* appWindowSender(event)) || typeof raw !== "string") return false;
+  const directories = yield* localChromeDirectories;
+  return yield* Effect.promise((signal) => openChromeSettings(directories, raw, signal));
+});
+
 const sourceProfiles = Effect.fn("DesktopAccounts.discoverProfiles")(function* (
   raw: unknown,
   event?: AccountsInvokeEvent,
@@ -783,7 +852,7 @@ const browserConnection = Effect.fn("DesktopAccounts.browserConnection")(functio
 
 /**
  * Sign-in codes' one-click way to Full Disk Access, on the Mac that reads them: Messages is asked
- * once so macOS lists Scient, the pane opens, and Finder shows the app to drag in if it isn't.
+ * first so macOS lists Scient. The helper closes once Messages is readable.
  */
 const openFullDiskAccess = Effect.fn("DesktopAccounts.openFullDiskAccess")(function* (
   _raw: unknown,
@@ -791,15 +860,20 @@ const openFullDiskAccess = Effect.fn("DesktopAccounts.openFullDiskAccess")(funct
 ) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   if (!(yield* appWindowSender(event)) || environment.platform !== "darwin") return false;
-  yield* Effect.sync(() => askForMessages());
+  const owner = Electron.BrowserWindow.getFocusedWindow();
+  yield* Effect.promise(() => askForMessages());
   const opened = yield* Effect.promise(() =>
     Electron.shell.openExternal(FULL_DISK_ACCESS_URL).then(
       () => true,
       () => false,
     ),
   );
-  const bundle = appBundleOf(process.execPath);
-  if (bundle !== undefined) yield* Effect.sync(() => Electron.shell.showItemInFolder(bundle));
+  if (opened && hasMacPermissionBundle(environment)) {
+    yield* (yield* MacPermissions).showHelper("full-disk-access", owner, () => askForMessages());
+  } else {
+    const bundle = appBundleOf(process.execPath);
+    if (bundle !== undefined) yield* Effect.sync(() => Electron.shell.showItemInFolder(bundle));
+  }
   return opened;
 });
 
@@ -852,6 +926,33 @@ const decodeSite = Schema.decodeUnknownOption(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(253)),
 );
 
+export const requestVaultMove = Effect.fn("DesktopAccounts.requestVaultMove")(function* (
+  file: string,
+  request: string,
+  confirm: (legacy: boolean) => Effect.Effect<boolean>,
+) {
+  const marker = yield* Effect.try({
+    try: () => NodeFS.readFileSync(file),
+    catch: unavailable,
+  }).pipe(Effect.option);
+  if (Option.isNone(marker) || marker.value.length !== 30) return false;
+  const version = marker.value[0];
+  if (version !== 0 && version !== 1) return false;
+  if (!(yield* confirm(version === 1))) return false;
+  // The restart window begins at confirmation, even if the dialog sat open for minutes.
+  const now = yield* Clock.currentTimeMillis;
+  const hash = NodeCrypto.createHash("sha256").update(marker.value).digest("hex");
+  return yield* Effect.try({
+    try: () =>
+      NodeFS.writeFileSync(request, String(now + 120000) + " " + hash, {
+        mode: 0o600,
+        flag: "wx",
+        flush: true,
+      }),
+    catch: unavailable,
+  }).pipe(Effect.isSuccess);
+});
+
 export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(function* () {
   const ipc = yield* DesktopIpc;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -877,10 +978,51 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
     channel: Channels.IMPORT_BROWSER_PASSWORDS,
     handler: importBrowserPasswordsHere,
   });
+  yield* ipc.handle({ channel: Channels.EXISTING_CHROME_EXTENSION, handler: existingChrome });
+  yield* ipc.handle({ channel: Channels.PREPARE_CHROME_EXTENSION, handler: prepareChrome });
+  yield* ipc.handle({ channel: Channels.REVEAL_CHROME_EXTENSION, handler: revealChrome });
+  yield* ipc.handle({ channel: Channels.CHROME_PROFILES, handler: listChrome });
+  yield* ipc.handle({ channel: Channels.OPEN_CHROME_SETTINGS, handler: openChrome });
   yield* ipc.handle({ channel: Channels.SOURCE_PROFILES, handler: sourceProfiles });
   yield* ipc.handle({ channel: Channels.BROWSER_CONNECTION, handler: browserConnection });
   yield* ipc.handle({ channel: Channels.OPEN_FULL_DISK_ACCESS, handler: openFullDiskAccess });
   yield* ipc.handle({ channel: Channels.RELAUNCH, handler: relaunch });
+  yield* ipc.handle({
+    channel: Channels.MOVE_VAULT,
+    handler: Effect.fn("DesktopAccounts.moveVault")(function* (
+      _raw: unknown,
+      event?: AccountsInvokeEvent,
+    ) {
+      if (!(yield* appWindowSender(event)) || (yield* HostProcess.Platform) !== "darwin")
+        return false;
+      const owner = Electron.BrowserWindow.getFocusedWindow();
+      if (!owner || owner.webContents.id !== event?.sender.id) return false;
+      const file = environment.path.join(environment.stateDir, "secrets", "accounts-vault.bin");
+      const request = environment.path.join(environment.stateDir, ".move-accounts-request");
+      const accepted = yield* requestVaultMove(file, request, (legacy) =>
+        Effect.tryPromise({
+          try: async () => {
+            const answer = await Electron.dialog.showMessageBox(owner, {
+              type: "question",
+              message: legacy
+                ? "Restart Scient and switch this vault to Scient Credentials?"
+                : "Restart Scient and move this file vault to Scient Credentials?",
+              detail:
+                "Your Mac will ask you to confirm. Scient will encrypt this vault with a new Keychain key and verify the copy before replacing the original. Older versions of Scient and the CLI can’t open the upgraded vault. Existing backups keep their original protection.",
+              buttons: ["Cancel", legacy ? "Restart and switch" : "Restart and move"],
+              defaultId: 0,
+              cancelId: 0,
+            });
+            return answer.response === 1 && !owner.isDestroyed();
+          },
+          catch: () => false,
+        }).pipe(Effect.orElseSucceed(() => false)),
+      );
+      if (!accepted) return false;
+      yield* (yield* DesktopLifecycle.DesktopLifecycle).relaunch("accounts-keychain");
+      return true;
+    }),
+  });
   yield* ipc.handle({ channel: Channels.SIGNED_IN_SITES, handler: signedInSites });
   yield* ipc.handle({ channel: Channels.COOKIE_METADATA, handler: cookieMetadata });
   yield* ipc.handle({ channel: Channels.GOOGLE_SESSIONS, handler: googleSessions });
@@ -1047,7 +1189,7 @@ export const forwardCapturedSignIn = Effect.fn("DesktopAccounts.forwardCapturedS
   const manager = yield* PreviewManager;
   const windows = yield* ElectronWindow;
   const tabId = yield* manager.accountsTabIdForWebContents(event.sender.id);
-  const hostWindow = yield* appWindowForSender(windows, event.sender.hostWebContents?.id);
+  const hostWindow = yield* appWindowForSender(windows, previewOwner(event.sender)?.id);
   if (tabId === null || Option.isNone(hostWindow)) return;
   const contents = yield* manager.accountsWebContents(tabId);
   if (contents !== event.sender || !isCaptureGuest(event)) return;
@@ -1320,7 +1462,7 @@ const forwardLoginForm = Effect.fn("DesktopAccounts.forwardLoginForm")(function*
   const manager = yield* PreviewManager;
   const windows = yield* ElectronWindow;
   const tabId = yield* manager.accountsTabIdForWebContents(event.sender.id);
-  const hostWindow = yield* appWindowForSender(windows, event.sender.hostWebContents?.id);
+  const hostWindow = yield* appWindowForSender(windows, previewOwner(event.sender)?.id);
   if (tabId === null || Option.isNone(hostWindow)) return;
   if ((yield* manager.accountsWebContents(tabId)) !== event.sender) return;
   const form = yield* readLoginForm(tabId);

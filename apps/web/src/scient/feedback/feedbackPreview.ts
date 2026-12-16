@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import { msg, plural, part, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export interface FeedbackPreviewInput {
   readonly message: string;
@@ -14,6 +14,7 @@ export interface FeedbackPreviewInput {
   readonly screen: FeedbackScreen;
   readonly email: string;
   readonly details: FeedbackAppDetails;
+  readonly includeInstallationId: boolean;
   readonly error: FeedbackErrorContext | null;
   readonly screenshot: boolean;
   readonly logs: boolean;
@@ -78,7 +79,7 @@ function recentProblems(details: FeedbackAppDetails, resolve: MessageResolver): 
 /** The "What's sent" list: one row per part of the report the app will upload. */
 export function feedbackPreviewRows(
   input: FeedbackPreviewInput,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReadonlyArray<FeedbackPreviewRow> {
   const { details } = input;
   const rows: Array<FeedbackPreviewRow> = [];
@@ -104,6 +105,12 @@ export function feedbackPreviewRows(
   }
   if (input.email.trim().length > 0) {
     rows.push({ label: resolve(msg("Reply to")), value: input.email.trim() });
+  }
+  if (input.includeInstallationId) {
+    rows.push({
+      label: resolve(msg("Installation")),
+      value: resolve(msg("Installation ID")),
+    });
   }
   rows.push(
     { label: resolve(msg("Scient version")), value: `${details.version} (${details.channel})` },

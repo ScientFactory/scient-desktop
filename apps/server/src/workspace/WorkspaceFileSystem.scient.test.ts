@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - FileSystem cannot create a FIFO, and reads spy on native realpath.
+// @effect-diagnostics nodeBuiltinImport:off - FileSystem cannot create a FIFO or intercept the native open during a save.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -56,9 +56,10 @@ vi.mock("node:fs", async (importOriginal) => {
   };
 });
 
+// Interleave an outside write at the real save boundary without changing how reads resolve paths.
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();
-  return { ...actual, realpath: vi.fn(actual.realpath), open: vi.fn(actual.open) };
+  return { ...actual, open: vi.fn(actual.open) };
 });
 
 const UNKNOWN_WORKSPACE_PREFIX = "t3code-unknown-workspace-";
@@ -354,21 +355,20 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
             ),
             Effect.provide(Layer.merge(layerKnownWorkspacesTest, NodePath.layerWin32)),
           );
+          const targets: Array<string> = [];
           // Rejects without touching the filesystem, so a Windows runner never looks the share up.
-          const realpath = resources.use(
-            vi
-              .spyOn(NodeFSP, "realpath")
-              .mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" })),
-          );
-
           yield* workspaceFileSystem[method]({
             cwd: "\\\\?\\UNC\\nas.test\\share\\project",
             relativePath: "\\\\?\\UNC\\attacker.test\\s\\..\\..\\nas.test\\share\\project\\a.md",
-          }).pipe(Effect.exit);
+          }).pipe(
+            Effect.provideService(WorkspaceFileSystem.Realpath, (target) => {
+              targets.push(target);
+              return Promise.reject(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+            }),
+            Effect.exit,
+          );
 
-          expect(realpath.mock.calls.map(([target]) => target)).toEqual([
-            "\\\\?\\UNC\\nas.test\\share\\project\\a.md",
-          ]);
+          expect(targets).toEqual(["\\\\?\\UNC\\nas.test\\share\\project\\a.md"]);
         }).pipe(Effect.scoped),
     );
 
@@ -390,6 +390,136 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
           .writeFile({ ...climbing, contents: "changed", expectedRevision: known.revision }, true)
           .pipe(Effect.flip);
         expect(yield* fs.readFileString(relativePath)).toBe("draft");
+      }),
+    );
+
+    // regression: a pending draft saved as UTF-8 over a Latin-1 file, turning é (E9) into C3 A9.
+    it.effect("refuses a text save over a file that is not UTF-8, up to the last check", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const latin1 = Uint8Array.from([0x43, 0x61, 0x66, 0xe9, 0x0a]); // "Café\n"
+        const revision = `sha256:${NodeCrypto.createHash("sha256").update(latin1).digest("hex")}`;
+        const file = path.join(cwd, "latin1.css");
+        yield* fs.writeFile(file, latin1);
+        const save = (input: { relativePath: string; expectedRevision?: string }, host = false) =>
+          service.writeFile({ cwd, contents: "Café\n", ...input }, host).pipe(Effect.flip);
+
+        // The editor's save, and the conflict's overwrite against the revision it was shown.
+        expect(
+          yield* save({ relativePath: "latin1.css", expectedRevision: revision }),
+        ).toBeInstanceOf(WorkspaceFileSystem.WorkspaceBinaryFileError);
+        // Host editing of an outside file.
+        const outside = path.join(yield* makeTempDir, "latin1.css");
+        yield* fs.writeFile(outside, latin1);
+        expect(
+          yield* save({ relativePath: outside, expectedRevision: revision }, true),
+        ).toBeInstanceOf(WorkspaceFileSystem.WorkspaceBinaryFileError);
+        expect(Uint8Array.from(yield* fs.readFile(file))).toEqual(latin1);
+        expect(Uint8Array.from(yield* fs.readFile(outside))).toEqual(latin1);
+
+        // Another program writes Latin-1 just after the save's first look found UTF-8:
+        // the check on the bytes being replaced still refuses.
+        const raced = path.join(cwd, "raced.css");
+        yield* fs.writeFile(raced, new TextEncoder().encode("Cafe\n"));
+        const racedPaths = new Set([raced, yield* fs.realPath(raced)]);
+        const open = vi.mocked(NodeFSP.open);
+        const actualOpen = open.getMockImplementation()!;
+        let swapped = false;
+        open.mockImplementation(async (...args: Parameters<typeof NodeFSP.open>) => {
+          const handle = await actualOpen(...args);
+          if (swapped || !racedPaths.has(String(args[0]))) return handle;
+          const stat = handle.stat.bind(handle);
+          const close = handle.close.bind(handle);
+          let inspected = false;
+          handle.stat = ((options?: { bigint?: boolean }) => {
+            inspected = true;
+            return stat(options as never);
+          }) as typeof handle.stat;
+          handle.close = async () => {
+            await close();
+            if (inspected && !swapped) {
+              swapped = true;
+              await NodeFSP.writeFile(raced, latin1);
+            }
+          };
+          return handle;
+        });
+        const racedSave = yield* service
+          .writeFile({
+            cwd,
+            relativePath: "raced.css",
+            expectedRevision: `sha256:${NodeCrypto.createHash("sha256").update("Cafe\n").digest("hex")}`,
+            contents: "Café\n",
+          })
+          .pipe(
+            Effect.result,
+            Effect.ensuring(Effect.sync(() => open.mockImplementation(actualOpen))),
+          );
+        expect(swapped).toBe(true);
+        expect(racedSave._tag).toBe("Failure");
+        expect(Uint8Array.from(yield* fs.readFile(raced))).toEqual(latin1);
+      }),
+    );
+
+    it.effect("keeps unguarded plan saves while protecting revision-checked editor saves", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        for (const bytes of [
+          Uint8Array.of(0x43, 0x61, 0x66, 0xe9),
+          Uint8Array.of(0x6e, 0, 0x6f, 0),
+          new Uint8Array(1_048_577).fill(0x61),
+        ]) {
+          const file = path.join(cwd, "plan.md");
+          const input = { cwd, relativePath: "plan.md", contents: "# Plan\n" };
+          yield* fs.writeFile(file, bytes);
+          const expectedRevision = `sha256:${NodeCrypto.createHash("sha256").update(bytes).digest("hex")}`;
+          const refused = yield* service
+            .writeFile({ ...input, expectedRevision })
+            .pipe(Effect.flip);
+          expect(refused).toBeInstanceOf(WorkspaceFileSystem.WorkspaceBinaryFileError);
+          expect(Buffer.from(yield* fs.readFile(file)).equals(bytes)).toBe(true);
+          yield* service.writeFile(input);
+          expect(yield* fs.readFileString(file)).toBe(input.contents);
+        }
+      }),
+    );
+
+    // Explicit creates must still refuse an intervening file.
+    it.effect("creates a new file exclusively, never replacing one that appeared meanwhile", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const latin1 = Uint8Array.from([0x43, 0x61, 0x66, 0xe9, 0x0a]); // "Café\n"
+        const target = path.join(cwd, "plan.md");
+        const open = vi.mocked(NodeFSP.open);
+        const actualOpen = open.getMockImplementation()!;
+        let created = false;
+        open.mockImplementation(async (...args: Parameters<typeof NodeFSP.open>) => {
+          const handle = await actualOpen(...args);
+          // Another program creates the file as the save's temporary file opens.
+          if (!created && args[1] === "wx" && String(args[0]).includes("plan.md")) {
+            created = true;
+            await NodeFSP.writeFile(target, latin1);
+          }
+          return handle;
+        });
+        const saved = yield* service
+          .writeFile({ cwd, relativePath: "plan.md", createOnly: true, contents: "# Plan\n" })
+          .pipe(
+            Effect.flip,
+            Effect.ensuring(Effect.sync(() => open.mockImplementation(actualOpen))),
+          );
+        expect(created).toBe(true);
+        expect(saved).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFileExistsError);
+        expect(Uint8Array.from(yield* fs.readFile(target))).toEqual(latin1);
       }),
     );
 

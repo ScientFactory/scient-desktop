@@ -19,7 +19,7 @@ Open a file from **Files** or a link in chat. To start a document, choose
 
 - The side panel's **Documents** menu, or the Markdown format button on the
   **Document** card in a new **+** tab, creates it at the project root.
-- The Files bar's **New document** button (file-plus icon) opens a menu using the selected folder, or the folder
+- The Files bar's **New** button (file-plus icon) opens a menu using the selected folder, or the folder
   of the selected file. With no selection it uses the project root.
 - A folder's context menu offers **New document here → Markdown**.
 
@@ -201,7 +201,7 @@ supported renderer syntax rather than compiling an entire LaTeX project. See
 
 Code blocks have an embedded source editor. Their headers offer **Copy code**
 and **Wrap lines**; copying omits the Markdown fences. Wrapping starts from
-**Settings → Word wrap**, and a block's own control changes only that block.
+**Settings → Appearance → Word wrap**, and a block's own control changes only that block.
 Use Source to change the fence language or other exact fence syntax.
 
 Literal HTML, YAML/TOML front matter, and unsupported or ambiguous constructs
@@ -296,9 +296,9 @@ source text as a separate file. It does not repair the original destination or
 include refused rich input. Check the copied file before relying on it.
 **Details → Copy details** copies available failure information.
 
-A missing current file instead offers **Save it again**. A refresh failure can
-show **Try again** to reread the file; this is different from automatic save
-retrying. Visible typing is not proof that the disk file was saved. File/view
+Choose **Recreate file** to save a missing file again if its name is still
+free. **Retry read** checks the file again without saving. When an earlier
+version is available, **Review changes** shows how it differs from your text. Visible typing is not proof that the disk file was saved. File/view
 changes, renames and exports can wait for pending input or saves to settle.
 
 Quitting the desktop app does not wait for the same document-saving checks.
@@ -327,11 +327,11 @@ automatically. The same local-version/history choice below applies when a
 live conflict cannot be merged within those limits.
 
 When a live edit cannot merge, Scient saves your version and keeps the replaced
-file in history. A line offers **Use the other version** if you want that text
+file in history. Open **Review changes** and choose **Use the other version** if you want that text
 instead. Overleaf sync has its own conflict workflow and does not silently choose a side.
 
 A recovered draft from an earlier session is different. If the file has changed,
-Scient offers **Keep my draft** or **Use the file** before publishing that draft.
+open **Review changes** and choose **Keep my draft** or **Use the file**.
 Continuing to type counts as keeping it. If you choose the file, **Restore** can
 offer the displaced draft while the session retains it; this is not permanent
 revision history.

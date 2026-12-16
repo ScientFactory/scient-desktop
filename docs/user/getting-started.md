@@ -16,17 +16,40 @@ Scient to doing that first piece of work.
    project and use its available tools rather than relying only on text pasted
    into chat. See [Message Scient](composer.md).
 
-Voice dictation is optional. To set it up, open **Settings → Voice**, choose a
+## Try a task with your own files
+
+Tell the agent what you want, where to look and how you will check the result.
+For example, try one of these in a project that has the relevant files.
+
+- **Study a lecture.** “Use the slides and my notes. Ask me one question at a
+  time. After each answer, explain what I missed and point to the slide.”
+- **Check a draft.** “Compare the numbers in my abstract with the results table.
+  Show each mismatch with the row it came from. Leave the files unchanged.”
+- **Get oriented.** “Read the project instructions and look at the folder.
+  What should I open first? Tell me what you could help with here and what
+  would need setup.”
+
+Check the cited slide or row before relying on the answer. If the agent cannot
+see a file, [attach it to your message](composer.md) or open the right project.
+For work you repeat, [save instructions as a skill](extensions.md#your-skills).
+To run a prompt regularly, [schedule a task](project-settings.md#schedule-a-task).
+
+## Finish setup
+
+For optional dictation in the desktop app, open **Settings → Voice & Transcription**, choose a
 speech model, and follow the download or permission step shown there. See
 [Voice dictation](voice-dictation.md).
 
-On a new, empty workspace, the Getting Started flow can connect a provider,
-save a few optional local preferences, and add your first project. It also
-offers the interface language, including **System default**; see
+In a new workspace, Getting Started takes you from connecting an AI straight
+to your first draft or project. You can also choose the interface language,
+including **System default**. See
 [Appearance](appearance.md#language). You can skip it at any time. To reopen it
 later, use **Settings → General → Getting started**.
 
-You can also **Import projects and conversations** from the final setup step.
+You can add or edit your field, role and types of work in **Settings → General → Your work**.
+All answers are optional.
+
+To import projects and conversations, choose **Import previous work** on Home or in **Settings → General**.
 This optional action finds existing Claude Code and Codex projects; it does not
 replace **Add project**.
 See [Import projects and conversations](welcome-wizard.md) for selection and history limits.

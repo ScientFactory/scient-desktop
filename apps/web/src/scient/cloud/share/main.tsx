@@ -1,3 +1,4 @@
+import "~/i18n/initializeI18n";
 import "@fontsource-variable/inter";
 import "./share.css";
 

@@ -22,8 +22,8 @@ import * as TestClock from "effect/testing/TestClock";
 import {
   threadCreated as transferV2ThreadCreated,
   THREAD_ID as transferV2ThreadId,
-} from "../integration/TransferBudgetV2Fixture.integration.ts";
-import { collectQueueUntil } from "../integration/TransferBudgetScenario.integration.ts";
+} from "../benchmarks/TransferBudgetV2Fixture.integration.ts";
+import { collectQueueUntil } from "../benchmarks/TransferBudgetScenario.integration.ts";
 import {
   NodeHttpServerTest,
   buildAppUnderTest,

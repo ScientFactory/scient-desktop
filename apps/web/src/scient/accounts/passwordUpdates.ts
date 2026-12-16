@@ -1,9 +1,8 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { AccountsSnapshot, EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { accountsState } from "./accountsState";
 
 type PasswordUpdate = NonNullable<AccountsSnapshot["passwordUpdates"]>[number];
@@ -36,38 +35,42 @@ export function watchPasswordUpdates(
     accountsState.snapshot({ environmentId, input: {} }),
     (result) => {
       if (!AsyncResult.isSuccess(result)) return;
-      for (const update of tell(result.value.passwordUpdates ?? [])) {
-        const id = toastManager.add({
-          type: "success",
-          title:
-            update.field === "totp"
-              ? m(msg("Two-factor saved"))
-              : update.field === "recovery"
-                ? m(msg("Backup codes saved"))
-                : m(msg("Password updated")),
-          actionProps: {
-            children: m(msg("Undo")),
-            onClick: () => {
-              toastManager.close(id);
-              void runAtomCommand(
-                registry,
-                accountsState.undoPassword,
-                { environmentId, input: { undoId: update.undoId } },
-                { reportFailure: true },
-              )
-                .then((undone) => {
-                  // A Keychain or 1Password copy that refused keeps the newer password: say so.
-                  if (undone._tag === "Success" && undone.value.mirrorsLeft?.length)
-                    toastManager.add({
-                      type: "warning",
-                      title: m(msg("Keychain or 1Password kept the newer password")),
-                    });
-                })
-                .catch(() => undefined);
+      const updates = tell(result.value.passwordUpdates ?? []);
+      if (updates.length === 0) return;
+      void getMessages().then((m) => {
+        for (const update of updates) {
+          const id = toastManager.add({
+            type: "success",
+            title:
+              update.field === "totp"
+                ? m(msg("Two-factor saved"))
+                : update.field === "recovery"
+                  ? m(msg("Backup codes saved"))
+                  : m(msg("Password updated")),
+            actionProps: {
+              children: m(msg("Undo")),
+              onClick: () => {
+                toastManager.close(id);
+                void runAtomCommand(
+                  registry,
+                  accountsState.undoPassword,
+                  { environmentId, input: { undoId: update.undoId } },
+                  { reportFailure: true },
+                )
+                  .then((undone) => {
+                    // A Keychain or 1Password copy that refused keeps the newer password: say so.
+                    if (undone._tag === "Success" && undone.value.mirrorsLeft?.length)
+                      toastManager.add({
+                        type: "warning",
+                        title: m(msg("Keychain or 1Password kept the newer password")),
+                      });
+                  })
+                  .catch(() => undefined);
+              },
             },
-          },
-        });
-      }
+          });
+        }
+      });
     },
     { immediate: true },
   );

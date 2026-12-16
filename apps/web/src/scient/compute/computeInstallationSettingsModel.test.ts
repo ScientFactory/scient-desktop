@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   ComputeLanguageId,
@@ -463,31 +464,36 @@ describe("what a language shows", () => {
   });
 
   it("lists every language once", () => {
-    const ids = computeLanguageGroups([]).flatMap((group) =>
+    const ids = computeLanguageGroups([], mSource).flatMap((group) =>
       group.entries.map((entry) => entry.languageId),
     );
     expect(new Set(ids).size).toBe(ids.length);
   });
 
   it("gives a kernel the catalog does not name a place only while it is here", () => {
-    expect(computeLanguageGroups([language("brainfuck", [found])]).at(-1)).toMatchObject({
+    expect(computeLanguageGroups([language("brainfuck", [found])], mSource).at(-1)).toMatchObject({
       title: "Other",
       entries: [{ languageId: "brainfuck", name: "brainfuck" }],
     });
-    expect(computeLanguageGroups([language("brainfuck", [])]).at(-1)?.title).not.toBe("Other");
+    expect(computeLanguageGroups([language("brainfuck", [])], mSource).at(-1)?.title).not.toBe(
+      "Other",
+    );
   });
 
   it("offers one action, the most urgent", () => {
     const action = (item: ComputeLanguageRuntimeInventory) => {
       const managed = item.managedRuntime;
       const summary = computeCurrentRuntimeSummary({ language: item, preference, managed });
-      return computeLanguagePrimaryAction({
-        language: item,
-        summary,
-        managed,
-        selected: defaultComputeInstallation(item, preference, managed),
-        failureRetry: null,
-      })?.label;
+      return computeLanguagePrimaryAction(
+        {
+          language: item,
+          summary,
+          managed,
+          selected: defaultComputeInstallation(item, preference, managed),
+          failureRetry: null,
+        },
+        mSource,
+      )?.label;
     };
     const absent = { ...status, installed: false };
     expect(action(language("python", [], absent))).toBe("Set up");

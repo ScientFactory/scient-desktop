@@ -42,20 +42,20 @@ import { OverlayScrollScope } from "../../components/ui/overlay-scroll-scope";
 import { ProviderConnectionDialog } from "./ProviderConnectionDialog";
 import {
   canManageProviderLifecycle,
-  providerConnectionPresentation,
+  providerConnectionKind,
 } from "./providerConnectionPresentation";
 import { resolveAntigravityDraftSelection } from "./antigravityDraftSelection";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export function providerOnboardingStatusLabel(
   entry: ProviderInstanceEntry | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   if (!entry) return resolve(msg("Not configured"));
   if (!entry.enabled) return resolve(msg({ context: "provider status" })`Disabled`);
   if (isProviderInstancePickerReady(entry))
     return resolve(msg({ context: "provider status" })`Ready`);
-  switch (providerConnectionPresentation(entry.snapshot).kind) {
+  switch (providerConnectionKind(entry.snapshot)) {
     case "not-installed":
       return resolve(msg({ context: "provider status" })`Not installed`);
     case "not-connected":

@@ -32,6 +32,17 @@ use native retained publication.
 4. **Read back.** If the bytes are already on disk the save counts as done, which also
    settles a save whose answer was lost.
 
+Revision-checked text saves check that the bytes they would replace are valid UTF-8, both at
+admission and at the final revision check. Even **Overwrite disk** cannot
+convert an unreadable file. A version restore may put back the original bytes
+without decoding them. A notebook restored this way must be readable as text
+before the server accepts another cell edit.
+
+**Save plan to workspace** supplies a destination without an expected revision.
+It keeps the existing overwrite behavior, including when another program
+changes the destination. Only a request for an exclusive create requires the
+name to remain free.
+
 A stale revision is refused and leaves the file untouched (`revision_conflict`). Any
 failure that left the target as before is reported as `"unchanged"`, with the system's
 error code. Every mutation advances the workspace mutation epoch, so build fences and
@@ -67,9 +78,6 @@ confirmation paths; they can prevent an immediate flush.
   counts as keeping it. This restored-draft choice is distinct from the
   format-specific recovery and pending-input states below.
 
-Plain text and code files still use the older `fileSaveCoordinator`, with its own
-Try again and conflict question.
-
 Before a document-session write reaches the server, the registry commits the
 exact publication intent to its recovery journal. This applies to Markdown,
 LaTeX and bibliography files. Ordinary draft-copy failures are diagnostic, but
@@ -80,6 +88,28 @@ has a separate recovery workflow that pauses editing while an offer that could
 not be parked awaits comparison and a choice. This includes stored live-slot
 offers and copies that could not be stored; see
 [Visual recovery](scient-latex-visual.md#saving-preparation-and-recovery).
+
+## Plain text and code
+
+The Files panel uses `fileSaveCoordinator`. Several views of the same path
+share a save session. Each choice applies once, even if the view remounts.
+
+- After a failed refresh, keep an unsaved draft and its editing base. A clean
+  editor drops the previous contents so it cannot recreate a deleted file.
+- **Try again** can repeat a request whose reply was lost. Keep its mutation ID
+  and revision. **Reload from disk** can drop a refused write once the server
+  confirms it wrote nothing. A later flush must not send the discarded text.
+- Show one file notice. Retained publication evidence takes priority, then
+  conflict recovery, then a stale preview. **Retry read** refreshes the copy
+  without authorizing a write or discard. A missing file offers **Recreate
+  file**, which requires the name to remain free.
+- After an unchanged refusal or deletion, a matching draft can settle without a
+  write. Verify the full contents and revision with a fresh read, then check
+  the draft and ownership again. A missing reply still needs its exact retry.
+- **Review changes** opens a nonmodal comparison at the button. A new disk
+  revision closes it. The plain editor applies the chosen version against the
+  reviewed revision. Document sessions keep their own recovery copies. A notebook
+  preserves refused cell text in a new cell and reports retries in place.
 
 ## Overleaf
 

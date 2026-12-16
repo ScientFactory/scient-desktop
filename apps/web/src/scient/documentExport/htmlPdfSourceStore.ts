@@ -6,7 +6,6 @@ import { msg } from "gt-react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
-import { m } from "~/i18n/messages";
 import { resolveStorage } from "~/lib/storage";
 
 import {
@@ -65,6 +64,11 @@ export function htmlPdfRelationId(threadRef: ScopedThreadRef, logicalDocumentKey
   return JSON.stringify([scopedThreadKey(threadRef), logicalDocumentKey]);
 }
 
+/** Stored as its `msg()` string; `GeneratedPdfPreview` resolves it where it shows. */
+export const HTML_PDF_SOURCE_MAY_HAVE_CHANGED = msg(
+  "The source may have changed while Scient was closed.",
+);
+
 function sanitizePersistedRelation(candidate: HtmlPdfSourceRelation): HtmlPdfSourceRelation | null {
   if (candidate.source.environmentId !== candidate.threadRef.environmentId) return null;
   const logicalDocumentKey = trackedHtmlLogicalDocumentKey(candidate.source);
@@ -76,7 +80,7 @@ function sanitizePersistedRelation(candidate: HtmlPdfSourceRelation): HtmlPdfSou
     updatePhase: candidate.updatePhase === "updating" ? "update-available" : candidate.updatePhase,
     updateMessage:
       candidate.updatePhase === "updating"
-        ? m(msg("The source may have changed while Scient was closed."))
+        ? HTML_PDF_SOURCE_MAY_HAVE_CHANGED
         : candidate.updateMessage,
     manualRequestId: 0,
   };
@@ -111,7 +115,7 @@ function persistedRelations(
             relation.updatePhase === "updating" ? "update-available" : relation.updatePhase,
           updateMessage:
             relation.updatePhase === "updating"
-              ? m(msg("The source may have changed while Scient was closed."))
+              ? HTML_PDF_SOURCE_MAY_HAVE_CHANGED
               : relation.updateMessage,
           manualRequestId: 0,
         },

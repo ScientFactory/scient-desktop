@@ -1,5 +1,6 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { CodexSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Signature from "effect/crypto/Signature";
@@ -26,9 +27,10 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
-  createCodexAdapterV2,
-  type CodexAdapterV2DriverEnv,
-} from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+  codexViewedIdlePolicy,
+  createCodexAdapter,
+  type CodexAdapterDriverEnv,
+} from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 // SCIENT-FORK:START
 import { beginResetDispatch, matchesCredit, type ResetAttempt } from "../expiringReset.ts";
@@ -64,6 +66,7 @@ import {
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import { makeCodexConnectionActions } from "../../scient/providerLifecycle/CodexConnectionActions.ts";
 import {
+  codexStandInMaintenanceResolver,
   isStandInForManagedCodex,
   makeCodexManagedRuntimeResolution,
 } from "../../scient/providerLifecycle/CodexManagedRuntimeActions.ts";
@@ -77,6 +80,7 @@ import {
   makePackageManagedProviderMaintenanceResolver,
   resolveProviderMaintenanceCapabilitiesEffect,
   type ProviderMaintenanceCapabilities,
+  type ProviderMaintenanceCapabilitiesResolver,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import {
   haveProviderSnapshotSettingsChanged,
@@ -116,8 +120,10 @@ function codexStandaloneHome(commandPath: string): string | null {
 
 // Standalone updates locate their install through CODEX_HOME. Account and auth-overlay
 // homes can share an executable, so only the updater uses the executable's owning home.
-function makeCodexMaintenanceResolver(sharedHomePath: string) {
-  return makePackageManagedProviderMaintenanceResolver({
+function makeCodexMaintenanceResolver(
+  sharedHomePath: string,
+): ProviderMaintenanceCapabilitiesResolver {
+  const resolver = makePackageManagedProviderMaintenanceResolver({
     provider: DRIVER_KIND,
     npmPackageName: "@openai/codex",
     mise: { tool: "codex" },
@@ -133,6 +139,19 @@ function makeCodexMaintenanceResolver(sharedHomePath: string) {
       }),
     },
   });
+  // A managed account can reuse this PATH launcher without offering an update command.
+  return {
+    resolve: (context) =>
+      resolver
+        .resolve(context)
+        .pipe(
+          Effect.map((capabilities) =>
+            context && capabilities.update
+              ? { ...capabilities, installPath: context.resolvedCommandPath }
+              : capabilities,
+          ),
+        ),
+  };
 }
 
 // `codex update` installs this channel's release, which can lag npm's latest tag.
@@ -161,7 +180,7 @@ function withCodexNativeLatestVersion(
 }
 
 export type CodexDriverEnv =
-  | CodexAdapterV2DriverEnv
+  | CodexAdapterDriverEnv
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
   | ResetCreditCoordinator.ResetCreditCoordinator
@@ -211,10 +230,17 @@ const withInstanceIdentity =
       ...(checkFailure === undefined ? {} : { checkFailure }),
     },
   });
+
+export const CodexHomeParentWatcher = Context.Reference<
+  (path: string, ready: Deferred.Deferred<void>) => Stream.Stream<unknown, unknown>
+>("t3/provider/Drivers/CodexDriver/CodexHomeParentWatcher", {
+  defaultValue: () => watchDirectoryEntry,
+});
+
 export const CodexDriver: ScientProviderDriver<
   CodexSettings,
   CodexDriverEnv,
-  Path.Path | CodexUsageHistory.CodexUsageHistory
+  Path.Path | CodexUsageHistory.CodexUsageHistory | ServerConfig.ServerConfig
 > = {
   driverKind: DRIVER_KIND,
   metadata: {
@@ -261,6 +287,7 @@ export const CodexDriver: ScientProviderDriver<
         ? { ...config, homePath: environmentHome }
         : config;
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
+    let loginChanged = Deferred.makeUnsafe<void>();
     const continuationIdentity = codexContinuationIdentity(homeLayout);
     yield* materializeCodexShadowHome(homeLayout).pipe(
       Effect.mapError(
@@ -308,9 +335,10 @@ export const CodexDriver: ScientProviderDriver<
       homePath: homeLayout.effectiveHomePath ?? "",
       launchArgs: codexHomeLaunchArgs(pathService, homeLayout, config.launchArgs),
     } satisfies CodexSettings;
-    // SCIENT-FORK: Scient-managed Codex runtimes are updated by Scient, not by the native updater.
+    // SCIENT-FORK:START — Scient-managed Codex runtimes are updated by Scient, not by the native
+    // updater. PATH Codex standing in for the private copy still names its launcher.
     const resolveInstallation = yield* makeCachedProviderMaintenanceResolution(
-      (managedRuntime.usesManagedPath || isStandInForManagedCodex(managedRuntime.summary)
+      (managedRuntime.usesManagedPath
         ? Effect.succeed(
             makeManualOnlyProviderMaintenanceCapabilities({
               provider: DRIVER_KIND,
@@ -318,7 +346,9 @@ export const CodexDriver: ScientProviderDriver<
             }),
           )
         : resolveProviderMaintenanceCapabilitiesEffect(
-            makeCodexMaintenanceResolver(homeLayout.sharedHomePath),
+            isStandInForManagedCodex(managedRuntime.summary)
+              ? codexStandInMaintenanceResolver
+              : makeCodexMaintenanceResolver(homeLayout.sharedHomePath),
             {
               binaryPath: effectiveConfig.binaryPath,
               env: processEnv,
@@ -331,6 +361,7 @@ export const CodexDriver: ScientProviderDriver<
         Effect.provideService(Path.Path, pathService),
       ),
     );
+    // SCIENT-FORK:END
     const resolveMaintenance: typeof resolveInstallation = (options) =>
       resolveInstallation(options).pipe(
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
@@ -394,7 +425,7 @@ export const CodexDriver: ScientProviderDriver<
     );
     // SCIENT-FORK:END
 
-    const orchestrationAdapter = yield* createCodexAdapterV2(
+    const orchestrationAdapter = yield* createCodexAdapter(
       {
         instanceId,
         displayName,
@@ -403,6 +434,7 @@ export const CodexDriver: ScientProviderDriver<
         enabled,
         // The native factory resolves the shared/auth-overlay home itself.
         config: { ...homeConfig, binaryPath: effectiveConfig.binaryPath },
+        viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(loginChanged)),
       },
       {
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
@@ -650,10 +682,11 @@ export const CodexDriver: ScientProviderDriver<
           ).pipe(Stream.drain, Stream.concat(Stream.suspend(() => authChanges(true)))),
         ),
       );
+    const watchHomeParent = yield* CodexHomeParentWatcher;
     // A watch follows the folder it opened, so when the home is replaced, watch the new one.
     let homeWatched = false;
     const homeChanges = watchDirectoryReplacements(
-      (ready) => watchDirectoryEntry(pathService.resolve(accountKey), ready),
+      (ready) => watchHomeParent(pathService.resolve(accountKey), ready),
       Stream.suspend(() => {
         const replaced = homeWatched;
         homeWatched = true;
@@ -670,6 +703,14 @@ export const CodexDriver: ScientProviderDriver<
     // SCIENT-FORK:END
     if (effectiveConfig.enabled) {
       yield* homeChanges.pipe(
+        // A running app-server can keep using the previous login after auth.json changes.
+        Stream.tap(() =>
+          Effect.sync(() => {
+            const previous = loginChanged;
+            loginChanged = Deferred.makeUnsafe<void>();
+            Deferred.doneUnsafe(previous, Exit.void);
+          }),
+        ),
         Stream.debounce(Duration.millis(250)),
         Stream.runForEach(() =>
           codexHelper.invalidateAll.pipe(

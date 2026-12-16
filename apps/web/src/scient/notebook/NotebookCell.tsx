@@ -26,7 +26,7 @@ import { T, msg, useGT, useMessages } from "gt-react";
 import { useStore } from "zustand";
 
 import ChatMarkdown from "~/components/ChatMarkdown";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { Button } from "~/components/ui/button";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -89,11 +89,13 @@ function CellEditor(props: {
     props.onChange(code);
   });
   const onEscape = useStableCallback(() => props.onEscape());
+  const messages = useMessages();
   const initial = useRef({
     code: props.cell.source,
     language: props.language,
     wrapped: props.wrapped,
     lineNumbers: props.lineNumbers,
+    ariaLabel: messages(msg("Notebook cell")),
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the CodeMirror editor into its DOM node for this cell's lifetime.
   useLayoutEffect(() => {
@@ -105,7 +107,7 @@ function CellEditor(props: {
       language: initial.current.language,
       wordWrap: initial.current.wrapped,
       lineNumbers: initial.current.lineNumbers,
-      ariaLabel: m(msg("Notebook cell")),
+      ariaLabel: initial.current.ariaLabel,
       onUserCodeChange: onChange,
       onEscape,
     });
@@ -207,11 +209,7 @@ function formatRunTime(ms: number): string {
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
 
-function runLabel(
-  cell: Cell,
-  stale: NotebookStaleness | null,
-  resolve: MessageResolver = m,
-): string {
+function runLabel(cell: Cell, stale: NotebookStaleness | null, resolve: MessageResolver): string {
   if (stale === "edited") return resolve(msg("Run · edited since it ran"));
   if (stale === "upstream") return resolve(msg("Run · output may be out of date"));
   if (cell.run === null) return resolve(msg({ context: "verb, runs a notebook cell" })`Run`);

@@ -1,7 +1,12 @@
 import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ComputeExecutionId, ComputeSessionId, NotebookError } from "@t3tools/contracts";
+import {
+  ComputeExecutionId,
+  ComputeSessionId,
+  NotebookError,
+  type NotebookEdit,
+} from "@t3tools/contracts";
 import { notebookCodeHash } from "@t3tools/shared/notebookStaleness";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -12,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
+import { bytesRevision } from "../workspace/RetainedFileMutation.ts";
 import * as NotebookStore from "./NotebookStore.ts";
 import { indexNotebook, notebookBytes } from "./notebookIndex.ts";
 
@@ -46,11 +52,14 @@ const path = "study.ipynb";
 let refuseWrites = false;
 /** Completed by the next write that succeeds. */
 let written: Deferred.Deferred<void> | undefined;
+/** What File versions lists for the notebook. */
+let history: Array<{ versionId: string; revision: string; retainedPath: string }> = [];
 const files = Layer.effect(
   WorkspaceFileSystem.WorkspaceFileSystem,
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     return {
+      listFileVersions: () => Effect.succeed({ versions: history }),
       writeBinaryFile: (input: { cwd: string; relativePath: string; bytes: Uint8Array }) =>
         refuseWrites
           ? Effect.fail(new NotebookError({ message: "No space left on device" }))
@@ -139,6 +148,77 @@ describe("NotebookStore", () => {
         });
         yield* store.flush({ cwd, path });
         expect(Buffer.from(yield* fs.readFile(`${cwd}/${path}`)).equals(expected)).toBe(true);
+      }),
+    ),
+  );
+
+  // regression: an edit turned a Latin-1 "é" (E9) in a cell into "\uFFFD" and wrote it back.
+  it.effect("opens no notebook for editing whose bytes are not UTF-8, on open or refresh", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { cwd, store } = yield* fixture;
+        const fs = yield* FileSystem.FileSystem;
+        const latin1 = Buffer.from(
+          JSON.stringify(notebook, null, 1).replace("# Title", "Caf\u00e9"),
+          "latin1",
+        );
+        const edit = store.edit({
+          cwd,
+          path,
+          edits: [{ _tag: "set-source", cellId: "title", source: "Café!" }],
+        });
+        const unchanged = Effect.map(fs.readFile(`${cwd}/${path}`), (bytes) =>
+          Buffer.from(bytes).equals(latin1),
+        );
+
+        yield* fs.writeFile(`${cwd}/${path}`, latin1);
+        expect((yield* Effect.exit(edit))._tag).toBe("Failure");
+        expect(yield* unchanged).toBe(true);
+
+        // Open while UTF-8, then changed on disk.
+        const other = "other.ipynb";
+        yield* fs.writeFileString(`${cwd}/${other}`, JSON.stringify(notebook, null, 1));
+        yield* store.read({ cwd, path: other });
+        yield* fs.writeFile(`${cwd}/${other}`, latin1);
+        const refreshed = yield* store
+          .edit({ cwd, path: other, edits: [{ _tag: "set-source", cellId: "title", source: "x" }] })
+          .pipe(Effect.exit);
+        expect(refreshed._tag).toBe("Failure");
+        yield* Effect.exit(store.flush({ cwd, path: other }));
+        expect(Buffer.from(yield* fs.readFile(`${cwd}/${other}`)).equals(latin1)).toBe(true);
+      }),
+    ),
+  );
+
+  // regression: restoring a Latin-1 version and editing at once saved U+FFFD in its place.
+  it.effect("restores a version that is not UTF-8 exactly, then takes no edit", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { cwd, store } = yield* fixture;
+        const fs = yield* FileSystem.FileSystem;
+        const latin1 = Buffer.from(
+          JSON.stringify(notebook, null, 1).replace("# Title", "Caf\u00e9"),
+          "latin1",
+        );
+        const retainedPath = `${cwd}/kept.ipynb`;
+        yield* fs.writeFile(retainedPath, latin1);
+        const revision = bytesRevision(latin1);
+        history = [{ versionId: `history:1-${"a".repeat(64)}.ipynb`, revision, retainedPath }];
+        yield* store.read({ cwd, path });
+
+        yield* store.edit({
+          cwd,
+          path,
+          edits: [{ _tag: "restore-file-version", versionId: history[0]!.versionId }],
+        });
+        expect(Buffer.from(yield* fs.readFile(`${cwd}/${path}`)).equals(latin1)).toBe(true);
+        const edited = yield* store
+          .edit({ cwd, path, edits: [{ _tag: "set-source", cellId: "title", source: "Café!" }] })
+          .pipe(Effect.exit);
+        expect(edited._tag).toBe("Failure");
+        yield* Effect.exit(store.flush({ cwd, path }));
+        expect(Buffer.from(yield* fs.readFile(`${cwd}/${path}`)).equals(latin1)).toBe(true);
+        history = [];
       }),
     ),
   );
@@ -442,6 +522,63 @@ describe("NotebookStore", () => {
         expect(saved).toHaveLength(4);
         expect(saved[1]?.source).toEqual(["from outside"]);
         expect(saved[2]?.source).toEqual(["mine too"]);
+      }),
+    ),
+  );
+
+  // regression: replay sent unguarded text for a removed cell to a copy the edits after it missed.
+  it.effect.each([
+    { kind: "delete", then: [{ _tag: "delete", cellId: "second" }], kept: [] },
+    {
+      kind: "undo of a delete",
+      then: [
+        { _tag: "delete", cellId: "second" },
+        { _tag: "restore", cellId: "second", afterCellId: "first" },
+      ],
+      kept: ["second"],
+    },
+    { kind: "move", then: [{ _tag: "move", cellId: "second", offset: -1 }], kept: [] },
+    {
+      kind: "convert",
+      then: [{ _tag: "convert", cellId: "second", cellType: "markdown" }],
+      kept: [],
+    },
+    {
+      kind: "set-parameters",
+      then: [{ _tag: "set-parameters", cellId: "second", enabled: true }],
+      kept: [],
+    },
+    {
+      kind: "set-fold",
+      then: [{ _tag: "set-fold", cellId: "second", part: "source", folded: true }],
+      kept: [],
+    },
+    {
+      kind: "insert after it",
+      then: [
+        { _tag: "insert", cellId: "added", afterCellId: "second", cellType: "code", source: "" },
+      ],
+      kept: [],
+    },
+  ] satisfies ReadonlyArray<{
+    kind: string;
+    then: ReadonlyArray<NotebookEdit>;
+    kept: ReadonlyArray<string>;
+  }>)("replays text for a cell removed outside as main does, followed by $kind", ({ then, kept }) =>
+    scoped(
+      Effect.gen(function* () {
+        const { cwd, store, onDisk, writeOutside } = yield* fixture;
+        yield* store.read({ cwd, path });
+        for (const edits of [[{ _tag: "set-source", cellId: "second", source: "typed" }], then])
+          yield* store.edit({ cwd, path, edits: edits as ReadonlyArray<NotebookEdit> });
+        const outside = structuredClone(notebook);
+        outside.cells.pop();
+        yield* writeOutside(`${JSON.stringify(outside, null, 1)}\n`);
+        yield* store.flush({ cwd, path });
+        const holding = (yield* onDisk).cells.filter(
+          (cell) => (cell.source as ReadonlyArray<string>).join("") === "typed",
+        );
+        expect(holding.map((cell) => cell.id)).toEqual(kept);
       }),
     ),
   );

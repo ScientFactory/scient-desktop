@@ -6,7 +6,7 @@ import {
   dismissScientOnboarding,
   EMPTY_SCIENT_ONBOARDING_STATE,
   hasSavedScientPreferences,
-  moveScientOnboarding,
+  profileChoices,
   startScientOnboarding,
   ScientPersonalizationProfileSchema,
 } from "./model";
@@ -16,7 +16,7 @@ const decodePersonalizationProfile = Schema.decodeUnknownSync(ScientPersonalizat
 
 describe("Scient onboarding presentation state", () => {
   it("starts once and keeps the original presentation timestamp while resuming", () => {
-    const started = startScientOnboarding(EMPTY_SCIENT_ONBOARDING_STATE, "agent", now);
+    const started = startScientOnboarding(EMPTY_SCIENT_ONBOARDING_STATE, now);
     expect(started).toEqual({
       schemaVersion: 1,
       status: "in-progress",
@@ -26,9 +26,9 @@ describe("Scient onboarding presentation state", () => {
     });
 
     const later = "2026-08-23T10:01:00.000Z";
-    expect(moveScientOnboarding(started, "preferences", later)).toMatchObject({
+    expect(startScientOnboarding({ ...started, lastStep: "start" }, later)).toMatchObject({
       status: "in-progress",
-      lastStep: "preferences",
+      lastStep: "agent",
       firstPresentedAt: now,
       updatedAt: later,
     });
@@ -68,6 +68,27 @@ describe("hasSavedScientPreferences", () => {
 });
 
 describe("Scient onboarding storage schemas", () => {
+  it("keeps legacy selections and respects clearing a multi-select", () => {
+    const old = decodePersonalizationProfile({
+      schemaVersion: 1,
+      workKinds: [],
+      fieldOrTopic: "",
+      updatedAt: now,
+      field: "medicine",
+      role: "student",
+    });
+    expect(profileChoices(old)).toEqual({ fields: ["medicine"], roles: ["student"] });
+    expect(hasSavedScientPreferences({ ...old, fields: [], roles: [] })).toBe(false);
+    const current = decodePersonalizationProfile({
+      ...old,
+      fields: ["medicine", "biology"],
+      roles: ["student", "industry"],
+    });
+    expect(profileChoices(current)).toEqual({
+      fields: ["medicine", "biology"],
+      roles: ["student", "industry"],
+    });
+  });
   it("still reads a profile saved before field and role were asked", () => {
     expect(
       decodePersonalizationProfile({

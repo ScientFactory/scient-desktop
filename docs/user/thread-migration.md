@@ -58,6 +58,43 @@ Before continuing a long or important thread, read the recent transcript and inc
 requirements the agent still needs in your next message. Starting a new thread and pasting a short
 handoff is also a good choice when the old conversation contains conflicting instructions.
 
+## Keeping history small
+
+Scient optimizes existing and new history in the background. You can keep working and leave
+old conversations archived. Scient compresses large tool results and handoff records, shares
+unchanged history between forks and removes verified duplicate import records. It keeps the
+original V1 database, recovered versions and conversations available.
+
+Open **Settings → Storage** to check progress for each environment. Scient speeds up when the
+computer storing your history is idle and plugged in. If the speed stays steady, you may see
+an estimate for the current step. A later step can take more time.
+
+If you manage the environment, choose **Optimize now** to speed up this pass from where it is.
+**Return to automatic** restores the usual pace. The extra speed also ends when the pass
+finishes, you pause, or the server restarts. Power settings and heavy use can limit the speed.
+**Pause** takes effect between batches and survives a restart. Choose **Resume** to continue.
+Once the scan finishes, **Rescan** checks previously skipped records again.
+
+If disk space is low or another reader is holding up cleanup, Scient tries again automatically.
+Space marked **available for reuse** is already available to new history.
+The file can take longer to shrink. Some older databases need the separate restart action to
+return that space to the operating system.
+
+After upgrading, use a server that supports the new format. Pausing does not undo an upgrade.
+Keep a complete recovery copy before upgrading. Restoring an earlier copy would lose later work.
+
+## Unpacking history for recovery
+
+If support asks you to unpack history, first keep a recovery copy as described below. Quit
+the desktop app. Run `scient doctor --unpack-history --dry-run` with the affected profile's
+usual `--base-dir`. Check the profile and free up space before removing `--dry-run`. Unpacked
+history can be much larger. The command pauses the background service while it works.
+
+This restores full tool and handoff records, summaries and individual fork positions. If it
+stops, leave the profile intact and run the same command again after resolving the cause.
+Background optimization stays paused until you choose **Resume**. The command keeps the
+current database version and leaves retired import duplicates out. Use a compatible build.
+
 ## Keeping a recovery copy
 
 Before a major server update, stop the server and copy its entire configured `userdata` directory

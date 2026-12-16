@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import {
   ProviderAdapterProtocolError,
-  type ProviderAdapterV2SessionRuntime,
+  type ProviderAdapterSessionRuntime,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
@@ -36,11 +36,11 @@ it.effect("forwards child Stop while the session lives and refuses it once retir
       result: null,
     };
     let calls = 0;
-    const runtime: ProviderAdapterV2SessionRuntime = {
+    const runtime: ProviderAdapterSessionRuntime = {
       instanceId,
       driver,
       providerSessionId,
-      providerSession: {} as ProviderAdapterV2SessionRuntime["providerSession"],
+      providerSession: {} as ProviderAdapterSessionRuntime["providerSession"],
       events: Stream.empty,
       ensureThread: unused,
       resumeThread: unused,
@@ -88,7 +88,7 @@ it.effect("forwards child Stop while the session lives and refuses it once retir
     });
     const input = {
       providerThread: {} as Parameters<
-        NonNullable<ProviderAdapterV2SessionRuntime["stopSubagent"]>
+        NonNullable<ProviderAdapterSessionRuntime["stopSubagent"]>
       >[0]["providerThread"],
       nativeTaskId: "child",
       requestedAt: DateTime.makeUnsafe(1),
@@ -127,7 +127,7 @@ const openParkedSession = (
     providerSession: { status: "ready" },
     events: native.events ?? Stream.concat(Stream.make(runningItem), Stream.never),
     textSnapshots: { events: Stream.concat(Stream.make(runningItem), Stream.never) },
-  } as unknown as ProviderAdapterV2SessionRuntime;
+  } as unknown as ProviderAdapterSessionRuntime;
   return ownNativeSessionLifetimes(
     {
       instanceId,

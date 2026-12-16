@@ -1,14 +1,14 @@
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 
 import { resolveDroppedProjectFolder } from "../lib/projectEntry";
 import { toastManager } from "../components/ui/toast";
-import { m } from "../i18n/messages";
 
 export function useProjectFolderDrop(input: {
   readonly enabled: boolean;
   readonly onFolder: (path: string) => void;
 }) {
+  const m = useMessages();
   const { enabled, onFolder } = input;
   const [isActive, setIsActive] = useState(false);
   const dragDepthRef = useRef(0);
@@ -55,7 +55,7 @@ export function useProjectFolderDrop(input: {
 
     const getPathForFile = window.desktopBridge?.getPathForFile;
     if (!getPathForFile) return;
-    const dropped = resolveDroppedProjectFolder(event.dataTransfer, getPathForFile);
+    const dropped = resolveDroppedProjectFolder(event.dataTransfer, getPathForFile, m);
     if ("error" in dropped) {
       toastManager.add({
         type: "warning",

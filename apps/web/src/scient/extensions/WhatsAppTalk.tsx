@@ -2,7 +2,7 @@ import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { OTPField } from "@base-ui/react/otp-field";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, WhatsAppTalkCommand, WhatsAppTalkStatus } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   TriangleAlertIcon,
   MessageCircleIcon,
@@ -13,6 +13,7 @@ import {
   ArrowUpRightIcon,
   CheckIcon,
   BellIcon,
+  NotebookPenIcon,
   AtSignIcon,
   MessagesSquareIcon,
 } from "lucide-react";
@@ -109,6 +110,7 @@ function ThreadPicker({
   readonly onPick: (thread: TalkThread) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const [project, setProject] = useState(initial);
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
@@ -133,7 +135,7 @@ function ThreadPicker({
         }).then((response) => {
           if (!current) return;
           if (response._tag === "Success") setPage({ query, data: response.value });
-          else setError(whatsAppFailureMessage(response));
+          else setError(whatsAppFailureMessage(response, messages));
         });
       },
       query ? 200 : 0,
@@ -142,7 +144,7 @@ function ThreadPicker({
       current = false;
       window.clearTimeout(timer);
     };
-  }, [environmentId, project, query, offset, send]);
+  }, [environmentId, project, query, offset, send, messages]);
   return (
     <div className="grid gap-3">
       <Picker
@@ -277,6 +279,9 @@ function TalkSetup({
     },
     ...otherProjects,
   ];
+  const [memory, setMemory] = useState(talk.memory ?? create);
+  const [maintenance, setMaintenance] = useState(talk.maintenance ?? false);
+  const [speed, setSpeed] = useState<"balanced" | "fast" | "default">("balanced");
   const [agentId, setAgentId] = useState("");
   const [groups, setGroups] = useState<readonly Choice[]>([]);
   const [chat, setChat] = useState(talk.chat ?? "new");
@@ -293,6 +298,30 @@ function TalkSetup({
   const agent = agents.find((a) => a.id === preferred) ?? agents[0];
   const model =
     agent?.id === home?.defaultAgent && home?.defaultModel ? home.defaultModel : agent?.model;
+  const managed = create
+    ? !project
+    : !!talk.homeProjectId && selected[0]?.projectId === talk.homeProjectId;
+  const responseSpeed = speed === "fast" && !agent?.fast ? "balanced" : speed;
+  const memoryChoice = managed ? (
+    <div className="flex min-w-0 flex-1 items-center justify-between gap-4">
+      <div>
+        <p className="text-sm font-medium">
+          <T>Chat memory</T>
+        </p>
+        <p className={hint}>
+          <T>
+            After 15 minutes of inactivity, review new requests in each chat. Uses model credits.
+          </T>
+        </p>
+      </div>
+      <Switch
+        aria-label={gt`Chat memory`}
+        checked={memory}
+        disabled={busy !== null}
+        onCheckedChange={setMemory}
+      />
+    </div>
+  ) : null;
   const self = chat === "self";
   const newGroup = chat === "new";
 
@@ -324,6 +353,7 @@ function TalkSetup({
         chat,
         code: digits,
         notify,
+        ...(managed ? { memory, maintenance: memory && maintenance } : {}),
         ...(anywhere ? { anywhere: true } : {}),
         threadIds: selected.map((t) => t.id),
         reviews: selected.map((t) => t.review),
@@ -331,6 +361,7 @@ function TalkSetup({
           ? {
               assistant: {
                 projectId: project || null,
+                ...(managed ? { speed: responseSpeed } : {}),
                 agentId: agent.id,
                 model,
                 runtimeMode: "full-access",
@@ -439,6 +470,12 @@ function TalkSetup({
                     onCheckedChange={setAnywhere}
                   />
                 </CardRow>
+                {memoryChoice ? (
+                  <CardRow>
+                    <NotebookPenIcon className="size-4 shrink-0 text-muted-foreground" />
+                    {memoryChoice}
+                  </CardRow>
+                ) : null}
               </div>
               <p className={hint}>
                 {suggested ? (
@@ -548,6 +585,28 @@ function TalkSetup({
                       disabled={locked}
                     />
                   </div>
+                  {agent && managed ? (
+                    <div className="grid gap-1.5">
+                      <Picker
+                        label={gt`Response speed`}
+                        items={[
+                          { id: "balanced", name: gt`Balanced` },
+                          ...(agent.fast ? [{ id: "fast", name: gt`Fast` }] : []),
+                          { id: "default", name: gt`Use agent defaults` },
+                        ]}
+                        value={responseSpeed}
+                        onChange={(v) => setSpeed(v === "fast" || v === "default" ? v : "balanced")}
+                        disabled={locked}
+                      />
+                      <p className={hint}>
+                        {responseSpeed === "fast" ? (
+                          <T>Fast mode may use more credits.</T>
+                        ) : responseSpeed === "balanced" ? (
+                          <T>Uses medium reasoning when available.</T>
+                        ) : null}
+                      </p>
+                    </div>
+                  ) : null}
                   {!agent ? (
                     <p className={hint}>
                       <T>
@@ -634,6 +693,28 @@ function TalkSetup({
                   </Button>
                 ) : null}
               </div>
+              {memoryChoice}
+              {managed && memory ? (
+                <div className="flex items-center justify-between gap-4 border-t pt-4">
+                  <div>
+                    <p className="text-sm font-medium">
+                      <T>Daily review</T>
+                    </p>
+                    <p className={hint}>
+                      <T>
+                        Check follow-ups and organize changed shared notes. Repeated reply
+                        preferences may apply across chats. Uses model credits.
+                      </T>
+                    </p>
+                  </div>
+                  <Switch
+                    aria-label={gt`Daily review`}
+                    checked={maintenance}
+                    disabled={locked}
+                    onCheckedChange={setMaintenance}
+                  />
+                </div>
+              ) : null}
               <div className="flex items-center justify-between gap-4 border-t pt-4">
                 <div>
                   <p className="text-sm font-medium">
@@ -827,6 +908,7 @@ function TalkSetup({
 
 export function WhatsAppTalkSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
+  const messages = useMessages();
   const { canWrite } = useExtensionsEnvironment();
   const allowed = useAtomValue(whatsAppTalk.permissionAtom(environmentId));
   const send = useAtomCommand(whatsAppTalk, { reportFailure: false });
@@ -843,7 +925,7 @@ export function WhatsAppTalkSection({ environmentId }: { readonly environmentId:
     const result = await send({ environmentId, input });
     setBusy(null);
     if (result._tag !== "Success") {
-      setError(whatsAppFailureMessage(result));
+      setError(whatsAppFailureMessage(result, messages));
       return null;
     }
     if (input.action !== "groups" && input.action !== "test") setTalk(result.value);
@@ -855,9 +937,9 @@ export function WhatsAppTalkSection({ environmentId }: { readonly environmentId:
     inspected.current = environmentId;
     void send({ environmentId, input: { action: "inspect" } }).then((result) => {
       if (result._tag === "Success") setTalk(result.value);
-      else setError(whatsAppFailureMessage(result));
+      else setError(whatsAppFailureMessage(result, messages));
     });
-  }, [environmentId, permitted, send]);
+  }, [environmentId, permitted, send, messages]);
   const open = async (option: SetupOption = "setup") => {
     if (await run({ action: "setup" })) setEditing(option);
   };

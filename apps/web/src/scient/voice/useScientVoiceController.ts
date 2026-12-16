@@ -1,6 +1,6 @@
 import type { DictationVocabulary } from "@t3tools/contracts";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type {
   EnvironmentId,
@@ -8,14 +8,14 @@ import type {
   VoiceLanguagePreference,
 } from "@t3tools/contracts";
 
-import { m } from "../../i18n/messages.ts";
+import type { MessageResolver } from "../../i18n/messages.ts";
 import { randomUUID } from "../../lib/utils.ts";
 
 import { type VoiceRecorderErrorKind, useVoiceRecorder } from "./useVoiceRecorder.ts";
 import { SIGN_IN_TO_DICTATE_MESSAGE } from "./chatGptDictation.ts";
 import type { VoiceSetupClient, VoiceSetupSnapshot } from "./voiceClient.ts";
 import {
-  deliverVoiceTranscriptToDraft,
+  captureVoiceDraftDelivery,
   reportVoiceDraftFailure,
   type VoiceDraftOrigin,
 } from "./voiceDraftDelivery.ts";
@@ -44,7 +44,8 @@ export type VoicePhase =
   | "transcribing"
   | "correcting";
 
-const modelSetupFailedMessage = () => m(msg("Voice setup didn't finish. Try again."));
+const modelSetupFailedMessage = (m: MessageResolver) =>
+  m(msg("Voice setup didn't finish. Try again."));
 const ARM_DELAY_MS = 250;
 
 interface VoiceControllerOptions {
@@ -78,6 +79,7 @@ interface VoiceControllerOptions {
    * changes or closes first, the dictation ends with it.
    */
   readonly localFieldKey?: string | null;
+  readonly escapeHandledByShortcut?: boolean;
   readonly onTranscript: (text: string) => void;
   readonly onRequestSubmit?: () => void;
 }
@@ -133,7 +135,7 @@ export function formatVoiceTimer(ms: number): string {
   return `${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
 }
 
-function describeVoiceRecorderError(kind: VoiceRecorderErrorKind): string {
+function describeVoiceRecorderError(kind: VoiceRecorderErrorKind, m: MessageResolver): string {
   switch (kind) {
     case "permission-denied":
       return m(msg("Allow microphone access in your system privacy settings, then try again."));
@@ -151,6 +153,7 @@ function describeVoiceRecorderError(kind: VoiceRecorderErrorKind): string {
 export function describeMicrophoneAccessRefusal(
   access: "denied" | "restricted",
   platform: string | undefined,
+  m: MessageResolver,
 ): string {
   if (platform === "win32") {
     return m(
@@ -193,9 +196,12 @@ export function useScientVoiceController({
   environmentId,
   draftOrigin = null,
   localFieldKey = null,
+  escapeHandledByShortcut = false,
   onTranscript,
   onRequestSubmit,
 }: VoiceControllerOptions): ScientVoiceController {
+  // Stable: committed jobs and callbacks outlive this render and read the current language.
+  const m = useStableCallback(useMessages());
   // Not a parameter default: React Compiler cannot reorder a default that reads another parameter.
   const requestMicrophoneAccess = requestMicrophoneAccessOption ?? client?.requestMicrophoneAccess;
   const recordAnalytics = useStableCallback(useRecordScientAnalytics());
@@ -215,7 +221,7 @@ export function useScientVoiceController({
         | { type: "phase"; phase: VoicePhase }
         | { type: "error"; message: string | null }
         | { type: "permission"; denied: boolean }
-        | { type: "recorder-error"; kind: VoiceRecorderErrorKind },
+        | { type: "recorder-error"; kind: VoiceRecorderErrorKind; message: string },
     ) => {
       switch (action.type) {
         case "phase":
@@ -231,13 +237,13 @@ export function useScientVoiceController({
         case "recorder-error":
           return state.localPhase === "idle" &&
             state.microphonePermissionDenied === (action.kind === "permission-denied") &&
-            state.errorMessage === describeVoiceRecorderError(action.kind)
+            state.errorMessage === action.message
             ? state
             : {
                 ...state,
                 localPhase: "idle" as const,
                 microphonePermissionDenied: action.kind === "permission-denied",
-                errorMessage: describeVoiceRecorderError(action.kind),
+                errorMessage: action.message,
               };
       }
     },
@@ -338,8 +344,9 @@ export function useScientVoiceController({
       correction: correctionRequested ? { corrector: correctionClient, environmentId } : null,
       language: languagePreference === "auto" ? undefined : languagePreference,
       recordAnalytics: beginVoiceAnalytics(),
+      messages: m,
       deliver: origin
-        ? (text, sendText) => deliverVoiceTranscriptToDraft(origin, text, sendText)
+        ? captureVoiceDraftDelivery(origin)
         : (text, sendText) => {
             if (localFieldKeyRef.current !== fieldKey) return;
             routeCompletedVoiceTranscription(completionCallbacksRef, text, sendText);
@@ -381,7 +388,7 @@ export function useScientVoiceController({
         setPhase("idle");
         setMicrophonePermissionDenied(access === "denied");
         setErrorMessage(
-          describeMicrophoneAccessRefusal(access, window.desktopBridge?.getClientPlatform?.()),
+          describeMicrophoneAccessRefusal(access, window.desktopBridge?.getClientPlatform?.(), m),
         );
         recordAnalytics({
           name: "voice.recording.failed",
@@ -439,7 +446,7 @@ export function useScientVoiceController({
     } catch (error) {
       if (operation !== operationRef.current) return;
       if (!offerChatGpt) {
-        setErrorMessage(describeVoiceError(error));
+        setErrorMessage(describeVoiceError(error, m));
         return;
       }
       state = null;
@@ -487,7 +494,7 @@ export function useScientVoiceController({
       } catch (error) {
         if (operation !== operationRef.current) return;
         setPhase("idle");
-        setErrorMessage(describeVoiceError(error));
+        setErrorMessage(describeVoiceError(error, m));
         return;
       }
       if (operation !== operationRef.current) return;
@@ -512,7 +519,7 @@ export function useScientVoiceController({
             requestedModelId ?? snapshot.recommendation?.modelId ?? snapshot.models[0]?.id ?? null;
           if (!modelId) {
             setPhase("idle");
-            setErrorMessage(modelSetupFailedMessage());
+            setErrorMessage(modelSetupFailedMessage(m));
             break completeOperation;
           }
           downloadModelIdRef.current = modelId;
@@ -529,13 +536,13 @@ export function useScientVoiceController({
             setErrorMessage(
               state?.state === "error" || state?.state === "unavailable"
                 ? state.message
-                : modelSetupFailedMessage(),
+                : modelSetupFailedMessage(m),
             );
           }
         } catch (error) {
           if (operation !== operationRef.current) break completeOperation;
           setPhase("idle");
-          setErrorMessage(describeVoiceError(error));
+          setErrorMessage(describeVoiceError(error, m));
         }
       }
     } catch (error) {
@@ -612,7 +619,11 @@ export function useScientVoiceController({
   useEffect(() => {
     if (recorderStatus !== "error" || !recorderErrorKind) return;
     phaseRef.current = "idle";
-    dispatchController({ type: "recorder-error", kind: recorderErrorKind });
+    dispatchController({
+      type: "recorder-error",
+      kind: recorderErrorKind,
+      message: describeVoiceRecorderError(recorderErrorKind, m),
+    });
     recordAnalytics({
       name: "voice.recording.failed",
       properties: {
@@ -622,7 +633,7 @@ export function useScientVoiceController({
         failureClass: recorderErrorKind === "permission-denied" ? "permission" : "audio",
       },
     });
-  }, [recordAnalytics, recorderErrorKind, recorderStatus]);
+  }, [m, recordAnalytics, recorderErrorKind, recorderStatus]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- advances the elapsed-time display on an interval while recording
   useEffect(() => {
@@ -641,7 +652,8 @@ export function useScientVoiceController({
         event.preventDefault();
         event.stopPropagation();
         void stop(false);
-      } else if (event.key === "Escape") {
+      } else if (event.key === "Escape" && !escapeHandledByShortcut) {
+        // Citation comments have no shortcut. In chat, T3 may have left Escape to an open layer.
         event.preventDefault();
         event.stopPropagation();
         void cancel();
@@ -649,7 +661,7 @@ export function useScientVoiceController({
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [cancel, phase, stop]);
+  }, [cancel, escapeHandledByShortcut, phase, stop]);
 
   // A question appearing, changing or closing, or the draft changing, ends a
   // recording or permission request that started for another destination.

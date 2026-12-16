@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts";
@@ -142,22 +143,36 @@ describe("Python editor execution slices", () => {
           start: { line: 4, character: 8 },
           end: { line: 4, character: 12 },
         },
+        undefined,
+        mSource,
       ),
     ).toMatchObject({ kind: "selection", slice: { code: "math" } });
     expect(
-      resolveComputeRunTarget(source, null, {
-        start: { line: 5, character: 2 },
-        end: { line: 5, character: 2 },
-      }),
+      resolveComputeRunTarget(
+        source,
+        null,
+        {
+          start: { line: 5, character: 2 },
+          end: { line: 5, character: 2 },
+        },
+        undefined,
+        mSource,
+      ),
     ).toMatchObject({
       kind: "cell",
       slice: { code: "value = math.sqrt(9)\nprint(value)\n" },
     });
     expect(
-      resolveComputeRunTarget("value = 1\nprint(value)", null, {
-        start: { line: 0, character: 0 },
-        end: { line: 0, character: 0 },
-      }),
+      resolveComputeRunTarget(
+        "value = 1\nprint(value)",
+        null,
+        {
+          start: { line: 0, character: 0 },
+          end: { line: 0, character: 0 },
+        },
+        undefined,
+        mSource,
+      ),
     ).toMatchObject({ kind: "file", slice: { code: "value = 1\nprint(value)" } });
   });
 

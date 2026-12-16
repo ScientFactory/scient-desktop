@@ -1,4 +1,4 @@
-import { msg, T, useGT, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   DEFAULT_BROWSER_PROFILE_ID,
   GOOGLE_SITE,
@@ -19,6 +19,7 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { toastManager } from "~/components/ui/toast";
+import type { MessageResolver } from "~/i18n/messages";
 
 import {
   beginAccountBrowserObservation,
@@ -30,7 +31,6 @@ import {
 import { noteGoogleCopy } from "./googleCopyObservation";
 import { recordImportedSessions } from "./importedSessions";
 import { chromeSignInIntoMain } from "./mainFill";
-import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 
 const GOOGLE_SIGN_IN_URL = "https://accounts.google.com/";
@@ -78,7 +78,7 @@ function windowEvent(
 }
 
 /** What the person learns once the window has closed. */
-function report(result: DesktopChromeSignInResult, into: string) {
+function report(result: DesktopChromeSignInResult, into: string, m: MessageResolver) {
   const browser = "browser" in result ? result.browser : undefined;
   if (result.outcome === "copied") {
     const { copied, held, missed, google } = copyReport(result);
@@ -153,6 +153,7 @@ function report(result: DesktopChromeSignInResult, into: string) {
  */
 export function useChromeSignIn(environmentId: EnvironmentId) {
   const gt = useGT();
+  const m = useMessages();
   const accounts = window.desktopBridge?.accounts;
   const [open, setOpen] = useState<{
     readonly browser: string;
@@ -191,7 +192,7 @@ export function useChromeSignIn(environmentId: EnvironmentId) {
     if (!browser) {
       const result = { outcome: "no-browser" } as const;
       observation.record("accounts.browser_window", windowEvent(result, purpose, url));
-      report(result, profile.name);
+      report(result, profile.name, m);
       return;
     }
     const attemptId = randomUUID();
@@ -220,7 +221,7 @@ export function useChromeSignIn(environmentId: EnvironmentId) {
     setOpen((current) => (current?.attemptId === attemptId ? null : current));
     // Google and every row look again at what the window brought.
     window.dispatchEvent(new Event("scient-accounts-session-changed"));
-    report(result, profile.name);
+    report(result, profile.name, m);
     if (result.outcome === "copied") onCopied?.();
   };
   // Round 6m: back in Scient with the window open, Done is focused, so Enter finishes it.

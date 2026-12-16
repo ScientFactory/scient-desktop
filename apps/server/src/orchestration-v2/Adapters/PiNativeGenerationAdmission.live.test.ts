@@ -26,7 +26,7 @@ import { CommandReceiptV2 } from "../CommandReceiptStore.ts";
 import { OrchestratorDispatchError } from "../Orchestrator.ts";
 import type {
   ProviderAdapterV2InitiatedWorkIdentity,
-  ProviderAdapterV2SessionRuntime,
+  ProviderAdapterSessionRuntime,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import { binary, json, layer } from "./PiNativeTestHarness.ts";
 import {
@@ -68,7 +68,7 @@ const runAdmissionRace = (scenario: Scenario) =>
       const cleared = yield* Deferred.make<void>();
       let admissionIdentity: ProviderAdapterV2InitiatedWorkIdentity | undefined;
       let planningObserved = false;
-      let liveRuntime: ProviderAdapterV2SessionRuntime | undefined;
+      let liveRuntime: ProviderAdapterSessionRuntime | undefined;
       let sql: SqlClient.SqlClient | undefined;
       let nativeState: Effect.Effect<void> = Effect.die("Native state not opened");
       let nativeExited: Effect.Effect<number> = Effect.die("Native transport not opened");

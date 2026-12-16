@@ -22,24 +22,24 @@ import { ServerConfig } from "../config.ts";
 import { layerFromPath as makeSqlitePersistenceLive } from "../persistence/Sqlite.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { CodexOrchestratorReplayHarness } from "./Adapters/CodexAdapterV2.testkit.ts";
-import { awaitThreadProjection } from "./testkit/awaitThreadProjection.testkit.ts";
+import { CodexOrchestratorReplayHarness } from "./Adapters/CodexAdapter.testkit.ts";
+import { awaitThreadProjection } from "../../testkit/awaitThreadProjection.testkit.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import {
   layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry,
   makeReplayServerConfig,
-} from "./testkit/ProviderReplayHarness.ts";
+} from "../../testkit/ProviderReplayHarness.ts";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import {
   materializeReplayTranscriptWorkspace,
   readProviderReplayTranscript,
 } from "@t3tools/provider-testing/replayTranscript";
-import { WEB_SEARCH_PROMPT } from "./testkit/fixtures/shared.ts";
+import { WEB_SEARCH_PROMPT } from "../../testkit/fixtures/shared.ts";
 import { projectThreadProjectionForWire } from "./WireProjection.ts";
 import * as Snapshot from "../scient/conversationExport/ConversationSnapshotService.ts";
 import { prepareScicPackage, sha256Digest } from "../scient/conversationFile/ScicWriter.ts";
@@ -53,8 +53,8 @@ import {
   destination,
   principal,
 } from "../scient/conversationImport/conversationImport.test-fixtures.ts";
-import { forkConversation } from "./testkit/ConversationForkCommand.ts";
-import { materializeCodexThreadSetup } from "./testkit/CodexReplayThreadSetup.ts";
+import { forkConversation } from "../../testkit/ConversationForkCommand.ts";
+import { materializeCodexThreadSetup } from "../../testkit/CodexReplayThreadSetup.ts";
 
 const transcriptJson = Schema.fromJsonString(ProviderReplayTranscript);
 const encodeTranscriptJson = Schema.encodeEffect(transcriptJson);
@@ -142,7 +142,7 @@ it.live(
         const cwd = yield* checkpointWorkspace("citation-presentation");
         const config = yield* makeReplayServerConfig("citation-presentation");
         const recorded = yield* readProviderReplayTranscript(
-          new URL("./testkit/fixtures/web_search/codex_transcript.ndjson", import.meta.url),
+          new URL("../../testkit/fixtures/web_search/codex_transcript.ndjson", import.meta.url),
         );
         // Keep the recorded native request/acknowledgement and delivery protocol;
         // only the controlled answer and search result catalog are changed.

@@ -40,7 +40,7 @@ import type {
   ProjectionRecords,
   ProjectionStoreV2Shape,
 } from "../ProjectionStore.ts";
-import type { ProviderAdapterV2SessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderSessionManagerV2Shape } from "../ProviderSessionManager.ts";
 import type { RuntimePolicyV2Shape } from "../RuntimePolicy.ts";
 import type { Emit, EmitEvent, MapDispatchError } from "./DispatchDeps.ts";
@@ -353,7 +353,7 @@ export const makeDroidHeldSteer = ({
       readonly providerThread: OrchestrationV2ProviderThread;
       readonly providerSessionId: ProviderSessionId;
       readonly providerTurn: OrchestrationV2ProviderTurn;
-      readonly session: ProviderAdapterV2SessionRuntime;
+      readonly session: ProviderAdapterSessionRuntime;
       readonly executionThread: OrchestrationV2AppThread;
       readonly now: DateTime.Utc;
       readonly emitEvent: EmitEvent;

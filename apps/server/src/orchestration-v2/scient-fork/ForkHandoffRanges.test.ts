@@ -30,7 +30,7 @@ import { deliverContextHandoffs } from "../ContextHandoffDelivery.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
-import * as ProjectionReplay from "../testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import { selectContextHistory } from "./ContextHistorySource.ts";
 import {
   convertForkHandoffHistory,
@@ -253,6 +253,12 @@ const prepare = Effect.fn("ForkHandoffRanges.prepare")(function* (threadId: Thre
 const captureAsBefore = (sql: SqlClient.SqlClient, handoff: OrchestrationV2ContextHandoff) =>
   Effect.gen(function* () {
     const source = handoff.historySource!;
+    // Recreate the original physical layout for this reference implementation, including
+    // the old-table update trigger used to simulate a rewrite during conversion.
+    yield* sql`INSERT INTO scient_fork_history
+      SELECT s.thread_id,m.position,m.source_thread_id,m.source_item_id,m.item_type,m.message_id,
+        m.turn_start,m.user_turn FROM scient_fork_spans s JOIN scient_fork_members m ON m.block=s.block`;
+    yield* sql`DELETE FROM scient_fork_spans`;
     yield* sql`DELETE FROM scient_handoff_history WHERE source_id = ${source.id}`;
     yield* sql`DELETE FROM scient_handoff_history_ranges WHERE source_id = ${source.id}`;
     yield* sql`
@@ -669,7 +675,7 @@ it.effect("upgrades a database with per-item fork handoff rows and converts them
     const sql = yield* SqlClient.SqlClient;
     yield* runMigrations();
     yield* runScientMigrations(sql);
-    yield* sql`DELETE FROM scient_schema_migrations WHERE migration_id = 31`;
+    yield* sql`DELETE FROM scient_schema_migrations WHERE migration_id >= 31`;
     yield* sql`DROP TABLE scient_handoff_history_ranges`;
     yield* sql`INSERT INTO scient_fork_history
       (thread_id, position, source_thread_id, source_item_id, item_type, message_id, turn_start, user_turn)
@@ -684,7 +690,11 @@ it.effect("upgrades a database with per-item fork handoff rows and converts them
       SELECT * FROM (${handoffHistoryRowsSql(sql, sql`${"old"}`)}) ORDER BY position`;
     const before = yield* sql<HandoffHistoryRow>`
       SELECT * FROM scient_handoff_history ORDER BY position`;
-    assert.deepStrictEqual(yield* runScientMigrations(sql), [[31, "fork-handoff-history-ranges"]]);
+    assert.deepStrictEqual(yield* runScientMigrations(sql), [
+      [31, "fork-handoff-history-ranges"],
+      [32, "compact-history"],
+      [33, "purge-lookups"],
+    ]);
     assert.deepStrictEqual(yield* rows, before);
     assert.deepStrictEqual(yield* convertForkHandoffHistory(sql, Effect.void), {
       ranges: 1,
@@ -696,4 +706,41 @@ it.effect("upgrades a database with per-item fork handoff rows and converts them
       SELECT COUNT(*) AS count FROM scient_handoff_history`;
     assert.equal(left[0]!.count, 1);
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("seeks only the requested fork positions across ordinary rows and shared blocks", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO scient_fork_history VALUES
+      ('fork',30,'parent','before','assistant_message',NULL,0,0),
+      ('fork',31,'parent','first','assistant_message',NULL,0,0),
+      ('fork',64,'parent','last','assistant_message',NULL,0,0),
+      ('fork',65,'parent','after','assistant_message',NULL,0,0)`;
+    yield* sql`INSERT INTO scient_fork_spans VALUES ('fork',32,1),('unrelated',32,1)`;
+    yield* sql`INSERT INTO scient_fork_members
+      WITH RECURSIVE positions(p) AS (VALUES(32) UNION ALL SELECT p+1 FROM positions WHERE p<63)
+      SELECT 1,p,'parent','shared:'||p,'assistant_message',NULL,0,0 FROM positions`;
+    yield* sql`INSERT INTO scient_handoff_history_ranges VALUES ('source',5,36,'fork',30)`;
+    for (const window of [undefined, [6, 39], [38, 38]] as const) {
+      const rows = handoffHistoryRowsSql(sql, sql`${"source"}`, window);
+      const result = yield* sql<HandoffHistoryRow>`SELECT * FROM (${rows}) ORDER BY position`;
+      const ids = [
+        "before",
+        "first",
+        ...Array.from({ length: 32 }, (_, i) => "shared:" + (32 + i)),
+        "last",
+        "after",
+      ];
+      assert.deepEqual(
+        result.map((row) => row.source_item_id),
+        window ? ids.slice(window[0] - 5, window[1] - 4) : ids,
+      );
+      // SQLite can build a temporary index over every fork even for one requested position.
+      const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN SELECT * FROM (${rows})`;
+      const details = plan.map((row) => row.detail).join("\n");
+      assert.match(details, /SEARCH fork .*thread_id=\? AND position>\? AND position<\?/);
+      assert.match(details, /SEARCH s .*thread_id=\? AND base>\? AND base<\?/);
+      assert.match(details, /SEARCH m .*block=\? AND position>\? AND position<\?/);
+    }
+  }).pipe(Effect.provide(TestLayer)),
 );

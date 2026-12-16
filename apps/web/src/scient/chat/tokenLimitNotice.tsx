@@ -8,7 +8,7 @@ import {
   isThreadErrorBannerDismissedForSession,
   isTokenLimitError as isTokenLimitThreadError,
 } from "~/components/chat/ThreadErrorBanner";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 const EMPTY_TURN_ITEMS: Parameters<typeof getTruncationNoticeKey>[1] = [];
 
@@ -54,10 +54,9 @@ export function tokenLimitBannerItems(input: {
   readonly hasTokenLimitNotice: boolean;
   readonly tokenLimitNoticeKey: string | null;
   readonly onDismissed: () => void;
-  readonly resolve?: MessageResolver;
+  readonly resolve: MessageResolver;
 }): ComposerBannerStackItem[] {
-  const resolve = input.resolve ?? m;
-  const { hasTokenLimitNotice, tokenLimitNoticeKey, onDismissed } = input;
+  const { hasTokenLimitNotice, tokenLimitNoticeKey, onDismissed, resolve } = input;
   return hasTokenLimitNotice
     ? [
         {

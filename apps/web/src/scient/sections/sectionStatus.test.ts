@@ -42,3 +42,22 @@ it("counts each state most urgent first, including waiting, which folders leave 
     { kind: "waiting", count: 1 },
   ]);
 });
+
+it("counts a thread waiting on something only the user can do as needing attention", () => {
+  const needsAction = {
+    ...quiet,
+    hasPendingUserInput: true,
+    pendingBackgroundTasks: [
+      {
+        taskId: "login",
+        kind: "command" as const,
+        awaited: true as const,
+        needsUserAction: true as const,
+      },
+    ],
+  };
+  expect(summarizeSectionStatus([needsAction, working])).toEqual([
+    { kind: "attention", count: 1 },
+    { kind: "working", count: 1 },
+  ]);
+});

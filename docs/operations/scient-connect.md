@@ -58,6 +58,9 @@ Each account can hold `RELAY_DEFAULT_TUNNEL_LIMIT` computers at once (10 today).
 variable in the `scient-connect` environment and rerun the relay deploy; apps show the new cap
 without an app release. For one account, add a row to `relay_managed_tunnel_limits`
 (`user_id` is the Clerk user id, `max_tunnels` replaces the default) in the PlanetScale console.
+A linked T3 Chat Pro (10) or Premier (100) plan raises the cap only where its limit is above the
+default, and apps suggest only a plan that would raise it; an override replaces both. The relay and
+the apps read the same calculation, `packages/contracts/src/scient/managedTunnelCap.ts`.
 
 Idle tunnels are deleted by the relay's reaper (`RELAY_TUNNEL_CLEANUP_MODE=enabled`) and come back
 at the same address when the computer returns. Cloudflare charges per tunnel above 1,000 per

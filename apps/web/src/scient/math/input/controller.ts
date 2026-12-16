@@ -1,6 +1,5 @@
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
 import { customMathEdit } from "../../keyboard/customMath";
 import {
   commandEdit,
@@ -47,7 +46,8 @@ export interface MathInputAdapter {
 interface PanelState {
   readonly open: boolean;
   readonly query: string;
-  readonly notice: string;
+  /** A `msg()` message, resolved where the palette shows it; "" for none. */
+  readonly notice: string | Msg;
   readonly sequenceHint?: string;
   readonly version: number;
 }
@@ -98,10 +98,8 @@ export class MathInputController {
       this.update({
         open: true,
         query,
-        notice: m(
-          msg(
-            "Place the caret in editable prose or a supported equation. Code, comments, and ambiguous source are not rewritten.",
-          ),
+        notice: msg(
+          "Place the caret in editable prose or a supported equation. Code, comments, and ambiguous source are not rewritten.",
         ),
       });
   }
@@ -155,7 +153,7 @@ export class MathInputController {
         captured.selection.to !== current.snapshot.selection.to)
     ) {
       this.update({
-        notice: m(msg("The document or selection changed. Close and reopen the math palette.")),
+        notice: msg("The document or selection changed. Close and reopen the math palette."),
       });
       return false;
     }
@@ -166,7 +164,7 @@ export class MathInputController {
     );
     if (!applied) {
       this.update({
-        notice: m(msg("The equation changed. Place the caret again before inserting.")),
+        notice: msg("The equation changed. Place the caret again before inserting."),
       });
       return false;
     }
@@ -183,9 +181,7 @@ export class MathInputController {
     if (packages === null || packages.includes(name)) return true;
     this.update({
       open: true,
-      notice: m(
-        msg`This command requires ${{ name }}. Add ${{ command: `\\usepackage{${name}}` }} to the LaTeX preamble in Source, then insert it here.`,
-      ),
+      notice: msg`This command requires ${{ name }}. Add ${{ command: `\\usepackage{${name}}` }} to the LaTeX preamble in Source, then insert it here.`,
     });
     return false;
   }
@@ -358,7 +354,7 @@ export class MathInputController {
         if (!applied && !this.panel.notice)
           this.update({
             open: true,
-            notice: m(msg("This math command is unavailable. The source was not changed.")),
+            notice: msg("This math command is unavailable. The source was not changed."),
           });
         return applied;
       })

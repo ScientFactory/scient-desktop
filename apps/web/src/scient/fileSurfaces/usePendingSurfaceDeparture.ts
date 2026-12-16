@@ -1,10 +1,10 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useBlocker } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import { failedSaveHoldCopy } from "./pendingSurfaceDepartureCopy";
 
 export function pendingSurfaceBlocksActivation(input: {
   readonly activeSurfaceId: string | null;
@@ -36,6 +36,8 @@ export interface PendingSurfaceDepartureOptions {
   /** Read synchronous persistence truth before React has committed its snapshot. */
   readonly getPendingSurfaceIds?: () => ReadonlySet<string>;
   readonly getAttentionSurfaceIds?: () => ReadonlySet<string>;
+  /** Surfaces whose notice offers no working choice; the hold then names the failed save. */
+  readonly getNoChoiceSurfaceIds?: () => ReadonlySet<string>;
   readonly onFlush?: (surfaceIds: ReadonlyArray<string>) => void;
   readonly onAttention?: (surfaceId: string) => void;
 }
@@ -51,6 +53,7 @@ export function usePendingSurfaceDeparture(
   pendingSurfaceIds: ReadonlySet<string>,
   options: PendingSurfaceDepartureOptions = EMPTY_OPTIONS,
 ) {
+  const m = useMessages();
   const departureRef = useRef<PendingSurfaceDeparture | null>(null);
   const pendingSurfaceIdsRef = useRef(pendingSurfaceIds);
   const optionsRef = useRef(options);
@@ -131,6 +134,12 @@ export function usePendingSurfaceDeparture(
             description: m(msg("Scient will continue when your changes are on disk.")),
           });
         }, 1_000);
+      } else if (
+        surfaceIds.some(
+          (id) => pending.has(id) && options.getNoChoiceSurfaceIds?.().has(id) === true,
+        )
+      ) {
+        noticeIdRef.current = toastManager.add({ type: "warning", ...failedSaveHoldCopy(m) });
       } else {
         noticeIdRef.current = toastManager.add({
           type: "warning",

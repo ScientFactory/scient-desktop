@@ -50,9 +50,17 @@ import { editorCompositions } from "~/scient/editorFlush/editorComposition";
 // SCIENT-FORK:END
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
-import { CopyIcon, CheckIcon, Code2Icon, EyeIcon, QuoteIcon, Table2Icon } from "lucide-react";
+import {
+  CopyIcon,
+  CheckIcon,
+  Code2Icon,
+  EyeIcon,
+  PodcastIcon,
+  QuoteIcon,
+  Table2Icon,
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { Spinner } from "~/components/ui/spinner";
@@ -69,6 +77,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
+import { readPodcastDocument } from "@t3tools/shared/podcastDocument";
 import { AuthFilesystemWriteScope } from "@t3tools/contracts";
 import {
   normalizeLineBreaks,
@@ -103,7 +112,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 // SCIENT-FORK:START — FolderTree moved to the tab strip's Files button
-import { AlertTriangle, Download, Globe, WrapTextIcon } from "lucide-react";
+import { Download, Globe, WrapTextIcon } from "lucide-react";
 // SCIENT-FORK:END
 import { MarkdownDownloadMenu } from "~/scient/documentExport/MarkdownDownloadMenu";
 import {
@@ -140,7 +149,7 @@ import { useRemoteOpenState } from "~/remoteOpen";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 // SCIENT-FORK:START — the file list's state moved to usePanelFilesOpen
-import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useWindowPreference } from "~/scient/multiWindow/windowPreferences";
 // SCIENT-FORK:END
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
@@ -210,6 +219,7 @@ import {
   documentSessionIsCurrent,
 } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { workspacePdfSourceForPreview } from "~/scient/pdf/pdfSource";
+import { MissingFileNotice } from "~/scient/fileSurfaces/FileNotice";
 import {
   ScientFileFreshnessNotices,
   ScientFileFreshnessStatus,
@@ -354,6 +364,11 @@ interface FilePreviewPanelProps {
 
 const MermaidFilePreview = lazy(() =>
   import("./MermaidFilePreview").then((module) => ({ default: module.MermaidFilePreview })),
+);
+const PodcastFileView = lazy(() =>
+  import("~/scient/podcast/PodcastFileView").then((module) => ({
+    default: module.PodcastFileView,
+  })),
 );
 
 // SCIENT-FORK:START — the file list's storage key lives with usePanelFilesOpen
@@ -670,26 +685,30 @@ function WorkspaceVideoPreview(props: {
   );
 }
 
-function WorkspaceAudioPreview(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadRef: ScopedThreadRef;
-  readonly draft: boolean;
-  readonly absolutePath: string;
-  readonly workspaceRoot: string;
-  readonly name: string;
-  readonly workspaceMutationId: string | null;
-  /** Advances when the file's native watcher reports a change. */
-  readonly refreshKey: number;
-}) {
-  // SCIENT-FORK: failure copy in the active language.
+export function WorkspaceAudioPreview(
+  props: {
+    readonly environmentId: EnvironmentId;
+    readonly absolutePath: string;
+    readonly workspaceRoot: string;
+    readonly name: string;
+    readonly workspaceMutationId: string | null;
+    /** Advances when the file's native watcher reports a change. */
+    readonly refreshKey: number;
+  } & (
+    | { readonly threadRef: ScopedThreadRef; readonly draft: boolean }
+    | { readonly threadRef?: undefined; readonly draft: true }
+  ),
+) {
   const messages = useMessages();
-  const resource = workspaceAssetResource({
-    kind: "media-file",
-    threadRef: props.threadRef,
-    draft: props.draft,
-    workspaceRoot: props.workspaceRoot,
-    absolutePath: props.absolutePath,
-  });
+  const resource = props.threadRef
+    ? workspaceAssetResource({
+        kind: "media-file",
+        threadRef: props.threadRef,
+        draft: props.draft,
+        workspaceRoot: props.workspaceRoot,
+        absolutePath: props.absolutePath,
+      })
+    : { _tag: "draft-workspace-file" as const, cwd: props.workspaceRoot, path: props.absolutePath };
   const assetUrl = useAssetUrlState(
     props.environmentId,
     resource,
@@ -2096,15 +2115,21 @@ function FilePreviewPanelContent({
   const isMarkdownPreview = relativePath ? isMarkdownPreviewFile(relativePath) : false;
   const isRichMarkdown = relativePath ? isScientMarkdownDocumentPath(relativePath) : false;
   const isMarkdownDocument = isMarkdownPreview || isRichMarkdown;
+  const [podcastView, setPodcastView] = useState<{ path: string; podcast: boolean }>();
   // SCIENT-FORK:START — only a project notebook can use the cell editor.
   const isProjectNotebook = !isHostFile && isScientNotebookFile(relativePath);
   // SCIENT-FORK:END
   const {
     automaticRefreshUnavailable,
+    retryRead,
+    readableRevision,
     cancelReloadNotice,
     file: queriedFile,
+    editBase,
+    previewBinary,
     handleSaveConfirmed,
     handleSaveFailure,
+    handleSaveRefusalRestored,
     handleSaveResolutionApplied,
     reloadNotice,
     requestManualReload,
@@ -2191,17 +2216,17 @@ function FilePreviewPanelContent({
     explorerOpen: effectiveExplorerOpen,
     attachmentOpen: attachment !== undefined,
   });
-  const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
+  const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useWindowPreference(
     RENDER_MARKDOWN_STORAGE_KEY,
     SCIENT_DEFAULT_RENDER_MARKDOWN,
     Schema.Boolean,
   );
-  const [renderBrowserFilePreferred, setRenderBrowserFilePreferred] = useLocalStorage(
+  const [renderBrowserFilePreferred, setRenderBrowserFilePreferred] = useWindowPreference(
     RENDER_BROWSER_FILE_STORAGE_KEY,
     true,
     Schema.Boolean,
   );
-  const [renderTablePreferred, setRenderTablePreferred] = useLocalStorage(
+  const [renderTablePreferred, setRenderTablePreferred] = useWindowPreference(
     RENDER_TABLE_STORAGE_KEY,
     true,
     Schema.Boolean,
@@ -2212,7 +2237,7 @@ function FilePreviewPanelContent({
   );
   const breadcrumbRef = useRef<HTMLDivElement>(null);
   const isMermaid = previewPath !== null && /\.(mmd|mermaid)$/i.test(previewPath);
-  const [renderMermaidPreferred, setRenderMermaidPreferred] = useLocalStorage(
+  const [renderMermaidPreferred, setRenderMermaidPreferred] = useWindowPreference(
     "t3code.renderMermaid",
     true,
     Schema.Boolean,
@@ -2303,6 +2328,21 @@ function FilePreviewPanelContent({
     hostOs,
     m,
   );
+  // SCIENT-FORK:START — saved episodes are Markdown in Podcasts/ whose front matter is a podcast.
+  const isPodcastDocument =
+    attachment === undefined &&
+    !isHostFile &&
+    relativePath !== null &&
+    (relativePath.toLowerCase().endsWith(".podcast.md") ||
+      (/^Podcasts\/[^/]+\.md$/iu.test(relativePath) &&
+        file.data !== null &&
+        readPodcastDocument(file.data.contents) !== undefined));
+  const showPodcast =
+    isPodcastDocument &&
+    (podcastView && podcastView.path === relativePath
+      ? podcastView.podcast
+      : fileCitation === undefined && revealLine === null);
+  // SCIENT-FORK:END
   const compiledRevealRevision =
     latexSourceReveal?.id === revealRequestId ? latexSourceReveal.revision : null;
   const [rejectedCompiledReveal, setRejectedCompiledReveal] = useState<number | null>(null);
@@ -2342,8 +2382,7 @@ function FilePreviewPanelContent({
     setRejectedCompiledReveal(revealRequestId);
   // SCIENT-FORK:END
   // Document and binary file previews render their own actions, including the rendered toggle.
-  const rendersDocumentPreview =
-    !isMedia && !renderBrowserFile && (isDocument || file.readError?.failure === "binary_file");
+  const rendersDocumentPreview = !isMedia && !renderBrowserFile && (isDocument || previewBinary);
   // SCIENT-FORK:START — a delimited data file's table is Scient's data grid, which the panel's
   // toggle swaps in like HTML's browser preview, so the panel keeps that toggle.
   const panelChoosesDocumentView =
@@ -2399,7 +2438,7 @@ function FilePreviewPanelContent({
       toastManager.add({
         type: "error",
         title: gt`Could not copy file`,
-        description: error.message,
+        description: thrownErrorMessage(error, m) ?? error.message,
       }),
   });
   const isCopied = hasCopied && copiedPath === previewPath;
@@ -2782,24 +2821,25 @@ function FilePreviewPanelContent({
     attachment === undefined &&
     relativePath !== null &&
     ((isHostFile && sourcePending) ||
-      (queriedFile.authoritativeData !== null &&
-        !queriedFile.authoritativeData.truncated &&
-        !queriedFile.authoritativeData.readOnly) ||
+      (editBase !== null && !editBase.truncated && !editBase.readOnly) ||
       queriedFile.failureReason === "not_found");
   const genericSaveCoordinator = useFileSaveCoordinator({
     enabled: genericSaveEnabled,
     environmentId,
     cwd,
     relativePath: relativePath ?? "",
-    revision: queriedFile.authoritativeData?.revision ?? "",
-    initialSource: queriedFile.authoritativeData?.contents ?? "",
-    ...(queriedFile.authoritativeData?.publicationAttention === undefined
+    revision: editBase?.revision ?? "",
+    initialSource: editBase?.contents ?? "",
+    ...(editBase?.publicationAttention === undefined
       ? {}
-      : { publicationAttention: queriedFile.authoritativeData.publicationAttention }),
+      : { publicationAttention: editBase.publicationAttention }),
     onPendingChange: handlePendingChange,
     onSaveFailure: handleSaveFailure,
     onSaveConfirmed: handleSaveConfirmed,
     onSaveResolutionApplied: handleSaveResolutionApplied,
+    onSaveRefusalRestored: handleSaveRefusalRestored,
+    readableRevision,
+    readMissing: queriedFile.failureReason === "not_found",
     saveResolution,
   });
   const publicationAttention = markdownLease
@@ -2874,10 +2914,18 @@ function FilePreviewPanelContent({
     })();
   };
 
+  // The coordinator keeps its create-only guard until a replacement is accepted.
+  // Once the file returns, offer the choices for that copy instead of both notices.
+  const showMissingDraft =
+    !markdownLease &&
+    genericSaveCoordinator.currentMissing &&
+    (file.failureReason === "not_found" || (file.error === null && reloadNotice === null));
   const freshnessNoticeProps = {
     relativePath,
     notice: reloadNotice,
-    readError: isFolder ? null : file.error,
+    getDraftSource: genericSaveCoordinator.getDraftSource,
+    onRetryRead: retryRead,
+    readError: isFolder || showMissingDraft ? null : file.error,
     readFailureReason: file.failureReason,
     missingFileChoices: missingFile.paths,
     onOpenFile,
@@ -3070,7 +3118,27 @@ function FilePreviewPanelContent({
             // the buttons after it do not move when the view changes.
             <span aria-hidden="true" className="h-8 w-8 shrink-0 sm:h-7 sm:w-7" />
           ) : null}
-          {canToggleRenderedForSurface ? (
+          {isPodcastDocument && relativePath ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() =>
+                runAfterPendingSave([relativePath], () => {
+                  setPodcastView({ path: relativePath, podcast: !showPodcast });
+                })
+              }
+            >
+              {showPodcast ? (
+                <T>Markdown</T>
+              ) : (
+                <>
+                  <PodcastIcon />
+                  <T>Podcast</T>
+                </>
+              )}
+            </Button>
+          ) : null}
+          {canToggleRenderedForSurface && !showPodcast ? (
             <FileSurfaceAction
               label={renderedToggleLabel(renderedMode!, surfaceRendered, m)}
               pressed={surfaceRendered}
@@ -3233,32 +3301,14 @@ function FilePreviewPanelContent({
             ? { missingFileChoices: missingFile.paths }
             : {})}
         />
+      ) : showMissingDraft && !saveError?.attention ? (
+        <MissingFileNotice
+          disabled={!canWriteFiles || file.data === null}
+          onRecreate={() => genericSaveCoordinator.recreateMissingCurrent(file.data!.contents)}
+        />
       ) : !isHostFile && relativePath && isLatexPreviewFile(relativePath) ? null : (
         <ScientFileFreshnessNotices {...freshnessNoticeProps} />
       )}
-      {!markdownLease && genericSaveCoordinator.currentMissing ? (
-        <div
-          role="status"
-          className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-1.5 scient-reading-micro text-foreground"
-        >
-          <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
-          <p className="min-w-0 flex-1 leading-snug">
-            <span className="font-medium">
-              <T>This file is no longer on disk.</T>
-            </span>{" "}
-            <span className="text-muted-foreground">
-              <T>Your text is still here and hasn’t been saved anywhere.</T>
-            </span>
-          </p>
-          <Button
-            size="xs"
-            disabled={!canWriteFiles || file.data === null}
-            onClick={() => genericSaveCoordinator.recreateMissingCurrent(file.data!.contents)}
-          >
-            <T>Save it again</T>
-          </Button>
-        </div>
-      ) : null}
       {relativePath && !attachment && !isHostFile && !canWriteFiles && !fileAccess.isPending ? (
         <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
@@ -3455,10 +3505,7 @@ function FilePreviewPanelContent({
               wordWrap={wordWrap}
               onQuoteSelection={(selection) => quoteReadOnlySelection(relativePath, selection)}
             />
-          ) : relativePath &&
-            absolutePath &&
-            documentAsset &&
-            (isDocument || file.readError?.failure === "binary_file") ? (
+          ) : relativePath && absolutePath && documentAsset && (isDocument || previewBinary) ? (
             // SCIENT-FORK: an Office reader quotes this file into the panel's conversation, and is
             // kept hidden for a while once left.
             <ShelfItem shelfKey={documentShelfKey}>
@@ -3500,7 +3547,16 @@ function FilePreviewPanelContent({
               )
             )
           ) : relativePath && file.data ? (
-            renderMermaid ? (
+            showPodcast ? (
+              <Suspense fallback={<FileSurfaceLoading />}>
+                <PodcastFileView
+                  key={relativePath}
+                  path={relativePath}
+                  contents={file.data.contents}
+                  {...{ cwd, environmentId, projectId, threadRef, onOpenFile }}
+                />
+              </Suspense>
+            ) : renderMermaid ? (
               <Suspense fallback={<FileSurfaceLoading />}>
                 <MermaidFilePreview text={file.data.contents} />
               </Suspense>
@@ -3756,11 +3812,11 @@ function FilePreviewPanelContent({
                   relativePath={relativePath}
                   composerDraftTarget={composerDraftTarget}
                   contents={file.data.contents}
-                  initialSource={queriedFile.authoritativeData?.contents ?? ""}
-                  revision={queriedFile.authoritativeData?.revision ?? ""}
-                  {...(queriedFile.authoritativeData?.publicationAttention === undefined
+                  initialSource={editBase?.contents ?? ""}
+                  revision={editBase?.revision ?? ""}
+                  {...(editBase?.publicationAttention === undefined
                     ? {}
-                    : { publicationAttention: queriedFile.authoritativeData.publicationAttention })}
+                    : { publicationAttention: editBase.publicationAttention })}
                   resolvedTheme={resolvedTheme}
                   revealRequestId={revealRequestId}
                   wordWrap={wordWrap}
@@ -3877,6 +3933,7 @@ function LargeFileActions(props: {
   name: string;
   copyContents: RefObject<(() => Promise<string>) | null>;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
@@ -3886,7 +3943,7 @@ function LargeFileActions(props: {
       toastManager.add({
         type: "error",
         title: gt`Could not copy file`,
-        description: error.message,
+        description: thrownErrorMessage(error, m) ?? error.message,
       }),
   });
   const isCopied = hasCopied && copiedPath === props.name;
@@ -3938,6 +3995,7 @@ export function WorkspaceLargeTextPreview(props: {
   wordWrap: boolean;
   onQuoteSelection?: (selection: ReadOnlySourceQuoteSelection) => void;
 }) {
+  const m = useMessages();
   const isLocalFile = useAtomValue(clientHostEnvironmentAtom(props.environmentId));
   const resource = largeFileResource(props.threadRef, props.absolutePath, props.draftCwd);
   const gt = useGT();

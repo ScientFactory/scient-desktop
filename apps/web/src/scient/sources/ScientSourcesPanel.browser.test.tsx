@@ -7,9 +7,11 @@ import type {
   ScientSourceDetailResult,
   ThreadId,
 } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { filePapers, LibraryNavigator, type NavigatorProps } from "./NestedLibraries";
 import { ScientSourcesPanel } from "./ScientSourcesPanel";
 
 const mocks = vi.hoisted(() => ({
@@ -18,10 +20,12 @@ const mocks = vi.hoisted(() => ({
   personalNote: vi.fn(),
   accountCommand: vi.fn(async () => undefined),
   toast: vi.fn(),
+  organize: vi.fn(),
 }));
 vi.mock("./client", async (original) => ({
   ...(await original<typeof import("./client")>()),
   readScientSources: mocks.read,
+  organizeScientSources: mocks.organize,
   readScientSource: mocks.detail,
   updateScientSourcePersonalNote: mocks.personalNote,
 }));
@@ -200,3 +204,270 @@ it.each([false, true])(
     }
   },
 );
+
+it("shows a shared paper once, groups it by library and opens a child", async () => {
+  await page.viewport(680, 580);
+  window.localStorage.removeItem("scient.library.views.environment-1");
+  setup();
+  const sample = await mocks.read(null, null, "library");
+  const libraries = [
+    { id: ".", name: ".", parent: ".", root: "/project", sourceIds: [] },
+    ...["Cardiology", "Neurology"].map((name) => ({
+      name,
+      id: name,
+      parent: ".",
+      root: "/project/" + name,
+      sourceIds: ["paper"],
+    })),
+  ];
+  mocks.read.mockImplementation(async (_environment, root) => ({
+    ...sample,
+    libraries,
+    scopes: { listed: "project", project: 1, library: 1 },
+    records: sample.records.map((r: ScientSourcesOverviewResult["records"][number]) => ({
+      ...r,
+      pinned: root !== "/project",
+    })),
+  }));
+  await using screen = await render(
+    <div
+      className="bg-background text-foreground"
+      style={{ width: 580, height: 500, display: "flex", flexDirection: "column" }}
+    >
+      <ScientSourcesPanel
+        environmentId={"environment-1" as EnvironmentId}
+        threadId={"thread-1" as ThreadId}
+        projectTitle="Medicine"
+        root="/project"
+        onOpenPdf={() => {}}
+      />
+    </div>,
+    { router: false },
+  );
+  await expect.element(screen.getByText("Existing study")).toBeVisible();
+  const capture = async (name: string) => {
+    const dir = import.meta.env.VITE_SCIENT_NESTED_SHOTS;
+    if (!dir) return;
+    const root = document.documentElement;
+    const wasDark = root.classList.contains("dark");
+    const frame = screen.container.firstElementChild as HTMLElement;
+    const width = frame.style.width;
+    const prior = document.body.style.background;
+    document.body.style.background = "var(--background)";
+    try {
+      for (const [suffix, dark, narrow] of [
+        ["", false, false],
+        ["-dark", true, false],
+        ["-narrow", false, true],
+        ["-narrow-dark", true, true],
+      ] as const) {
+        root.classList.toggle("dark", dark);
+        frame.style.width = narrow ? "320px" : width;
+        await vi.waitFor(() => expect(frame.clientWidth).toBe(narrow ? 320 : 580));
+        await Promise.allSettled(
+          document
+            .getAnimations()
+            .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+            .map((a) => a.finished),
+        );
+        await page.screenshot({ path: dir + "/" + name + suffix + ".png" });
+      }
+    } finally {
+      document.body.style.background = prior;
+      frame.style.width = width;
+      root.classList.toggle("dark", wasDark);
+    }
+  };
+  await capture("combined");
+  await userEvent.click(screen.getByRole("button", { name: "More Library actions" }));
+  await userEvent.hover(page.getByRole("menuitem", { name: "Export", exact: true }));
+  await expect.element(page.getByText("Export 1 shown")).toBeVisible();
+  await expect
+    .element(page.getByText("Only this library, including PDFs and highlights"))
+    .toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await userEvent.keyboard("{Escape}");
+  mocks.organize
+    .mockReset()
+    .mockResolvedValueOnce({
+      outcome: "updated",
+      pinChanges: [
+        { outcome: "pinned", pin: { sourceId: "paper", citationKey: "Study", pinnedAt: "t1" } },
+      ],
+    })
+    .mockResolvedValueOnce({ outcome: "updated", pinChanges: [{ outcome: "unpinned" }] });
+  const item = screen.getByText("Existing study").element().closest('[draggable="true"]')!;
+  const dataTransfer = new DataTransfer();
+  const send = (el: Element, type: string) =>
+    el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+  send(item, "dragstart");
+  await expect.element(page.getByRole("checkbox", { name: "Add to Medicine" })).toBeVisible();
+  await vi.waitFor(() => {
+    const target = page.getByRole("checkbox", { name: "Add to Medicine" }).element();
+    const rect = target.getBoundingClientRect();
+    expect(
+      target.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
+    ).toBe(true);
+  });
+  await capture("filing");
+  send(page.getByRole("checkbox", { name: "Add to Medicine" }).element(), "drop");
+  send(item, "dragend");
+  await vi.waitFor(() =>
+    expect(mocks.organize).toHaveBeenCalledWith("environment-1", {
+      root: "/project",
+      change: {
+        action: "change-pins",
+        withUndo: true,
+        changes: [{ action: "pin", sourceId: "paper" }],
+      },
+    }),
+  );
+  await vi.waitFor(() =>
+    expect(mocks.toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Added to libraries" }),
+    ),
+  );
+  await mocks.toast.mock.calls
+    .find(([toast]) => toast.title === "Added to libraries")![0]
+    .actionProps.onClick();
+  expect(mocks.organize).toHaveBeenLastCalledWith("environment-1", {
+    root: "/project",
+    change: {
+      action: "change-pins",
+      changes: [
+        {
+          action: "unpin",
+          expectedSourceId: "paper",
+          expectedPinnedAt: "t1",
+          citationKey: "Study",
+        },
+      ],
+    },
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Medicine" }));
+  await capture("picker");
+  await userEvent.click(page.getByText("Group by library"));
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(screen.getByText("Existing study").elements()).toHaveLength(2));
+  await capture("groups");
+  await userEvent.click(screen.getByRole("button", { name: "Medicine" }));
+  await userEvent.click(page.getByRole("button", { name: /^Cardiology 1$/u }).last());
+  await expect
+    .element(screen.getByRole("button", { name: "Cardiology", exact: true }))
+    .toBeVisible();
+  await expect.element(screen.getByText("Existing study")).toBeVisible();
+  const read = mocks.read.getMockImplementation()!;
+  mocks.read.mockImplementation(async (...args) => {
+    if (args[1] === "/project/Neurology") throw new Error("Library no longer exists.");
+    return read(...args);
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Cardiology", exact: true }));
+  await userEvent.click(page.getByRole("button", { name: /^Neurology 1$/u }).last());
+  const back = screen.getByRole("button", { name: "Back to project library" });
+  await expect.element(back).toBeVisible();
+  await capture("recovery");
+  await userEvent.click(back);
+  await expect.element(screen.getByRole("button", { name: "Medicine", exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Existing study").first()).toBeVisible();
+});
+
+it("reports partial filing once and only undoes new pins", async () => {
+  setup();
+  mocks.organize
+    .mockReset()
+    .mockResolvedValueOnce({
+      pinChanges: [
+        { outcome: "pinned", pin: { sourceId: "paper", citationKey: "Study", pinnedAt: "t1" } },
+      ],
+    })
+    .mockRejectedValueOnce(new Error("Missing library"))
+    .mockResolvedValueOnce({ pinChanges: [] });
+  const refresh = vi.fn(async () => {});
+  await filePapers(
+    "environment-1" as EnvironmentId,
+    ["/a", "/b"],
+    ["paper"],
+    refresh,
+    {
+      added: "Added",
+      failed: "Check memberships",
+      undo: "Undo",
+      unchanged: "Kept",
+    },
+    mSource,
+  );
+  expect(mocks.toast).toHaveBeenCalledTimes(1);
+  const toast = mocks.toast.mock.calls[0]![0];
+  expect(toast).toMatchObject({ type: "error", title: "Check memberships" });
+  await toast.actionProps.onClick();
+  expect(mocks.organize).toHaveBeenLastCalledWith("environment-1", {
+    root: "/a",
+    change: {
+      action: "change-pins",
+      changes: [
+        {
+          action: "unpin",
+          citationKey: "Study",
+          expectedSourceId: "paper",
+          expectedPinnedAt: "t1",
+        },
+      ],
+    },
+  });
+});
+
+it("confirms both endpoints before a move and asks before converting a linked library", async () => {
+  setup();
+  mocks.organize.mockReset().mockResolvedValue({});
+  const config: NavigatorProps = {
+    environmentId: "environment-1" as EnvironmentId,
+    target: { owner: "/project", root: "/project", title: "Medicine" },
+    nodes: [
+      { id: ".", parent: ".", root: "/project", name: "Medicine", sourceIds: ["paper"] },
+      {
+        id: "course",
+        parent: ".",
+        root: "/child",
+        name: "Course",
+        folder: "Course",
+        sourceIds: [],
+      },
+    ],
+    direct: false,
+    group: false,
+    pinned: true,
+    write: true,
+    dragging: false,
+    selection: ["paper"],
+    refresh: vi.fn(async () => {}),
+    stop: vi.fn(),
+    select: vi.fn(),
+    toggleDirect: vi.fn(),
+    toggleGroup: vi.fn(),
+    togglePin: vi.fn(),
+  };
+  await using screen = await render(<LibraryNavigator config={config} inline />, { router: false });
+  const click = (name: string) =>
+    userEvent.click(screen.getByRole("button", { name, exact: true }));
+  await userEvent.click(screen.getByRole("checkbox", { name: "Add to Course" }));
+  await click("Move instead…");
+  expect(screen.container.textContent).toContain("from Medicine to Course");
+  expect(mocks.organize).not.toHaveBeenCalled();
+  await click("Move papers");
+  expect(mocks.organize).toHaveBeenCalledWith("environment-1", {
+    root: "/project",
+    change: { action: "move-papers", destination: "course", sourceIds: ["paper"] },
+  });
+  await click("Edit Course");
+  await click("Convert to project…");
+  expect(mocks.organize).toHaveBeenCalledTimes(1);
+  await click("Create project");
+  expect(mocks.organize).toHaveBeenLastCalledWith("environment-1", {
+    root: "/project",
+    change: { action: "promote-library", id: "course" },
+  });
+  await vi.waitFor(() =>
+    expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ type: "error" })),
+  );
+  expect(config.select).not.toHaveBeenCalled();
+});

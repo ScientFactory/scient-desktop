@@ -5,6 +5,7 @@
  * for the selected view, and marks owner-only entries read-only.
  */
 import * as NodeFSP from "node:fs/promises";
+import { inspectProjectInbox } from "./ProjectInbox.ts";
 
 import {
   ProjectDirectoryFailure,
@@ -15,6 +16,7 @@ import {
 import * as Effect from "effect/Effect";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { workspaceEntryDisposition, workspaceEntryVisibleInView } from "./WorkspaceEntryPolicy.ts";
@@ -181,7 +183,7 @@ export const makeListDirectory = (deps: {
         }),
     });
 
-    const entries: ProjectListDirectoryResult["entries"][number][] = [];
+    const entries: Array<Types.Mutable<ProjectListDirectoryResult["entries"][number]>> = [];
     for (const dirent of dirents) {
       const kind = dirent.isDirectory()
         ? ("directory" as const)
@@ -204,7 +206,6 @@ export const makeListDirectory = (deps: {
       ) {
         continue;
       }
-
       entries.push({
         name: dirent.name,
         relativePath,
@@ -215,9 +216,35 @@ export const makeListDirectory = (deps: {
           canonicalChildDisposition.mutation === "owner",
       });
     }
+    const inbox =
+      target.relativePath === "" &&
+      dirents.some((item) => item.name === ".scient" && item.isDirectory())
+        ? yield* Effect.promise(() => inspectProjectInbox(realTargetPath).catch(() => undefined))
+        : undefined;
+    const folder =
+      inbox?.path &&
+      entries.find((entry) => entry.kind === "directory" && entry.name === inbox.path);
+    if (folder && inbox) folder.inboxCount = inbox.count;
+    if (input.includeFileDates) {
+      yield* Effect.forEach(
+        entries.filter((entry) => entry.kind === "file"),
+        (entry) =>
+          Effect.promise(() =>
+            NodeFSP.lstat(path.join(realTargetPath, entry.name)).then(
+              (stat) => {
+                if (stat.isFile() && stat.birthtimeMs > 0) entry.createdAtMs = stat.birthtimeMs;
+              },
+              () => undefined,
+            ),
+          ),
+        // Bounds open file operations on large folders.
+        { concurrency: 32, discard: true },
+      );
+    }
 
     const kindRank = { directory: 0, file: 1, symlink: 2 } as const;
     return {
+      ...(inbox ? { inbox } : {}),
       entries: entries.toSorted(
         (left, right) =>
           kindRank[left.kind] - kindRank[right.kind] || left.name.localeCompare(right.name),

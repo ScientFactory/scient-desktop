@@ -1,7 +1,11 @@
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import { layerMemory } from "../../persistence/Sqlite.ts";
 import { describe, expect, it } from "@effect/vitest";
 import { MessageId, RunId, RuntimeRequestId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import {
+  readRollbackAttachmentOwners,
   retainedRollbackAttachmentIds,
   rollbackAttachmentCandidateIds,
 } from "./RollbackAttachmentRetention.ts";
@@ -34,6 +38,22 @@ describe("retainedRollbackAttachmentIds", () => {
     revertedRunIds: [runId],
     attachmentIds: ["source-file"],
   };
+
+  it.effect("skips unrelated tool output and archived summaries during owner discovery", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // Either attempted decode will throw. Neither item can own a rollback attachment.
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+      (turn_item_id,thread_id,ordinal,type,status,updated_at,payload_json,scient_packed)
+      VALUES ('tool','other',1,'dynamic_tool','completed','now','{}',zeroblob(40)),
+        ('handoff','other',2,'handoff','completed','now',json_object('scientSummaryBody',hex(zeroblob(32))),NULL)`;
+      yield* sql`INSERT INTO scient_history_bodies VALUES(zeroblob(32),70000,X'')`;
+      const retained = yield* readRollbackAttachmentOwners(sql, input, (id) =>
+        Effect.succeed(owner({ id, deleted: false, messageRunId: runId }).projection),
+      );
+      expect(retained).toEqual([]);
+    }).pipe(Effect.provide(layerMemory)),
+  );
 
   it("releases a rolled-back file that only a deleted fork still names", () => {
     expect(

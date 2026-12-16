@@ -41,6 +41,54 @@ usable. Neither a missing transcript nor a source failure is repaired by replaci
 Later source revisions reuse an existing recovered conflict version when its V1 content is unchanged;
 another V1 edit retains a separate recovered version without replacing the primary V2 content.
 
+## Storage after import
+
+The V2 server may remove a resolved, insertion-only message or activity change after transcript
+import and repair. The retained V1 snapshot must reproduce the same key, thread and serialized
+row. A pending revision on the thread or an import or refresh error blocks removal. The receipt
+counts retired identities per thread and revision. It cannot reconstruct content. Keep the copied
+source, before-images, event identities and reconciliation baselines for future repairs.
+
+Use `scient_read_turn_items` and `scient_read_context_handoffs` for full payloads. After packing,
+the projection tables alone may omit tool output or delivery details. Replacements must clear
+`scient_packed` in the same write. Shared summaries and archived messages can span frames.
+Use the page reader for streaming and `scient_read_history_bodies` for full-body comparisons. Register the history
+functions on every SQLite connection that needs to decode a payload. A decode failure must
+surface as an error, since the remaining metadata alone cannot reproduce a conversation.
+
+The recovery scan probes damaged frames separately so it can identify affected threads and
+continue checking the rest. Ordinary readers still reject any invalid payload. Keep tool results
+that can own pages, recordings, app documents or historical system messages inline. Attachment
+retention relies on this restriction. An edit or run completion queues earlier rows for the next
+pass. Resume continues the interrupted pass. Optimize now requests more throughput until the
+pass ends, the user pauses or the server restarts. Rescan uses the legacy optimize action
+to include skipped rows. Older clients retain their existing behavior.
+
+Only the database host schedules maintenance. A foreground lease or an active run prevents
+automatic acceleration. The host's power policy gates manual and automatic work. The worker
+measures time waiting for a SQLite connection separately from time using the writer. It
+shrinks batches on pressure and yields between writes. Compression and incremental vacuum
+track slow writes separately. Automatic cleanup keeps up to 4 MiB available for reuse.
+A boost also returns that reserve on databases that support incremental vacuum. A pressure
+stop or the end of a one-minute vacuum slice leaves the request pending.
+A short scan of recent settled tool
+results never advances the main cursor. The page counter reports space returned by incremental
+vacuum in this session. It can differ from net file shrink as other work allocates new pages.
+
+Set `SCIENT_ADAPTIVE_HISTORY=false` on the server and restart to disable acceleration,
+the extra tail scan and the new controls. The bounded queue delay, pressure checks, saved
+progress, existing pause control and recovery format still apply.
+
+Use `scient_read_fork_history` for positional membership, including during a partial conversion.
+Freeze and retention lookups must cover both ordinary rows and shared spans. Preserve the
+per-fork frozen version at its original position until its last owner is gone. A fork, handoff
+or range can still read a deleted thread.
+
+Before changing a format, exercise a mixed database across shutdown and reopen. Compare original
+bytes, window boundaries, fork freezes, delivery retries and snapshots. Verify an unchanged second
+pass and a refresh with a newer V1 edit. Keep matching readers in recovery builds. The main
+migration ledger prevents older servers opening the upgraded database.
+
 ## Imported data
 
 The shell import preserves the project and thread identifiers, title, provider and model selection,

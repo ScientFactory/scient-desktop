@@ -4,11 +4,13 @@ Scient can read credentials from a secret provider, so the credential stays in y
 manager and Scient saves only a reference to it. Agents can also ask you for a secret in a
 private card instead of in the chat.
 
-The Secrets settings page is in preview and is not in every build yet. Where
-[Accounts & secrets](./accounts.md) is available, it opens from **Accounts & secrets → Password
-stores → Secrets**. Secret requests from agents work everywhere.
+Secret providers are in preview and may be unavailable in your build.
+Agents can still ask for a secret in a private card.
 
 ## Secret providers
+
+Look for **Secrets** in Settings. If you use [Accounts & secrets](accounts.md),
+open **Password stores → Secrets** there.
 
 1Password is the supported provider. Scient reads secrets with the
 [1Password CLI](https://developer.1password.com/docs/cli/) (`op`), so `op` must be installed and
@@ -19,7 +21,7 @@ A desktop sign-in asks for approval on that machine, which a remote user cannot 
 or headless server, sign `op` in with a [service account](./secrets-1password-service-account.md) or a
 [Connect server](./secrets-1password-connect.md) instead.
 
-To add one, open **Settings → Secrets**, select **Add provider**, and enter a name and the
+To add one, open the **Secrets** page, select **Add provider**, and enter a name and the
 1Password account: the shorthand, sign-in address (without `https://`), or ID that
 `op account list` shows. Secret providers belong to the environment you are connected to. Each
 environment keeps its own list.
@@ -45,7 +47,7 @@ login.
 
 ## Remove a secret provider
 
-When you remove a secret provider in **Settings → Secrets**, Scient lists the fields that read
+When you remove a secret provider on the **Secrets** page, Scient lists the fields that read
 from it. Removing it clears those fields, so set them again before you need them. The secrets in
 1Password are not touched.
 

@@ -19,6 +19,9 @@ import * as Schema from "effect/Schema";
 import { parse as parseJsonc } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
 
+// SCIENT-FORK:START — agy's own home rule, for its user config below.
+import { resolveAntigravityUserHome } from "../provider/Drivers/AntigravitySkills.ts";
+// SCIENT-FORK:END
 import * as McpServerIcons from "./McpServerIcons.ts";
 
 /** One server as one config file states it. */
@@ -212,6 +215,9 @@ const configFiles = Effect.gen(function* () {
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
   const env = yield* HostProcess.Environment;
+  // SCIENT-FORK:START — agy resolves its home itself (USERPROFILE first on Windows).
+  const antigravityHome = resolveAntigravityUserHome(yield* HostProcess.Platform, env, home);
+  // SCIENT-FORK:END
   const dir = (variable: string, fallback: string) => {
     const value = env[variable]?.trim();
     return value === undefined || value.length === 0 ? path.join(home, fallback) : value;
@@ -247,6 +253,14 @@ const configFiles = Effect.gen(function* () {
       path: path.join(home, ".gemini", "antigravity", "mcp_config.json"),
       parse: parseMcpServersJson,
     },
+    // SCIENT-FORK:START — the agy CLI's user servers, which Scient Agent can reuse too.
+    {
+      agent: "Antigravity",
+      driver: ProviderDriverKind.make("antigravity"),
+      path: path.join(antigravityHome, ".gemini", "config", "mcp_config.json"),
+      parse: parseMcpServersJson,
+    },
+    // SCIENT-FORK:END
     {
       agent: "fx",
       driver: ProviderDriverKind.make("fx"),

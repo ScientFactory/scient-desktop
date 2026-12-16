@@ -4,7 +4,6 @@ import {
   dismissScientOnboarding,
   EMPTY_SCIENT_ONBOARDING_STATE,
   EMPTY_SCIENT_PERSONALIZATION_PROFILE,
-  moveScientOnboarding,
   SCIENT_ONBOARDING_STORAGE_KEY,
   SCIENT_PERSONALIZATION_STORAGE_KEY,
   ScientOnboardingStateSchema,
@@ -21,17 +20,8 @@ export function useScientOnboardingStorage() {
     EMPTY_SCIENT_ONBOARDING_STATE,
     ScientOnboardingStateSchema,
   );
-  const [profile, setProfile] = useLocalStorage(
-    SCIENT_PERSONALIZATION_STORAGE_KEY,
-    EMPTY_SCIENT_PERSONALIZATION_PROFILE,
-    ScientPersonalizationProfileSchema,
-  );
-
-  const start = (step: Parameters<typeof startScientOnboarding>[1]) => {
-    setState((current) => startScientOnboarding(current, step, nowIso()));
-  };
-  const move = (step: Parameters<typeof moveScientOnboarding>[1]) => {
-    setState((current) => moveScientOnboarding(current, step, nowIso()));
+  const start = () => {
+    setState((current) => startScientOnboarding(current, nowIso()));
   };
   const dismiss = () => {
     setState((current) => dismissScientOnboarding(current, nowIso()));
@@ -39,8 +29,18 @@ export function useScientOnboardingStorage() {
   const complete = () => {
     setState((current) => completeScientOnboarding(current, nowIso()));
   };
+  return { state, start, dismiss, complete };
+}
+
+export function useScientWorkProfile() {
+  const [profile, setProfile] = useLocalStorage(
+    SCIENT_PERSONALIZATION_STORAGE_KEY,
+    EMPTY_SCIENT_PERSONALIZATION_PROFILE,
+    ScientPersonalizationProfileSchema,
+  );
+
   const saveProfile = (
-    next: Pick<ScientPersonalizationProfile, "workKinds" | "fieldOrTopic" | "field" | "role">,
+    next: Pick<ScientPersonalizationProfile, "workKinds" | "fieldOrTopic" | "fields" | "roles">,
   ) => {
     const at = nowIso();
     setProfile({
@@ -48,14 +48,11 @@ export function useScientOnboardingStorage() {
       workKinds: next.workKinds,
       fieldOrTopic: next.fieldOrTopic.trim(),
       updatedAt: at,
-      ...(next.field === undefined ? {} : { field: next.field }),
-      ...(next.role === undefined ? {} : { role: next.role }),
+      fields: next.fields ?? [],
+      roles: next.roles ?? [],
       askedAt: at,
     });
   };
-  const skipProfileQuestion = () => {
-    setProfile((current) => ({ ...current, askedAt: nowIso() }));
-  };
 
-  return { state, profile, start, move, dismiss, complete, saveProfile, skipProfileQuestion };
+  return { profile, saveProfile };
 }

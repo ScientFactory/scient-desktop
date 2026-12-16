@@ -100,7 +100,7 @@ export function JoinDifferencesDialog(props: {
     } catch (cause) {
       // An answer to an older request leaves the newer one's state alone.
       if (asked !== latest.current) return;
-      setError(sourcesErrorMessage(cause));
+      setError(sourcesErrorMessage(cause, m));
       setLoading(false);
     }
   });
@@ -138,9 +138,9 @@ export function JoinDifferencesDialog(props: {
               operationId: `take_${randomUUID()}`,
             },
           });
-          setNotice(takeProblem(result.outcome));
+          setNotice(takeProblem(result.outcome, m));
         } catch (cause) {
-          setNotice(sourcesErrorMessage(cause));
+          setNotice(sourcesErrorMessage(cause, m));
         }
         await props.onChanged().catch(() => undefined);
         // The page the row is on is read again; a row elsewhere that this changed is refused

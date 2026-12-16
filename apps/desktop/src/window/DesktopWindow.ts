@@ -10,6 +10,7 @@ import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 
 import * as Electron from "electron";
+import { previewOwner } from "../scient/multiWindow/previewHostWindows.ts";
 import { msg } from "gt-i18n";
 
 import {
@@ -25,14 +26,18 @@ import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import { getDesktopOrigin, getDesktopUrl } from "../electron/ElectronProtocol.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { watchMusicPlayback } from "../electron/MusicPlayback.ts";
 import {
   MENU_ACTION_CHANNEL,
+  MUSIC_PLAYBACK_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
+  SYSTEM_RESUME_CHANNEL,
   TRACKPAD_SCROLL_BEGIN_CHANNEL,
   TRACKPAD_SCROLL_END_CHANNEL,
   WINDOW_FULLSCREEN_STATE_CHANNEL,
@@ -41,6 +46,7 @@ import {
   PASSKEY_BRIDGE_ARGUMENT,
   PRIMARY_PASTE_DISABLED_ARGUMENT,
 } from "../preview/GuestProtocol.ts";
+import { trackHostComposition } from "../preview/GuestInput.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -112,6 +118,7 @@ function parseMailtoAddress(rawUrl: string): Option.Option<string> {
   }
 }
 
+const altMenus = new WeakMap<Electron.WebContents, ReturnType<typeof makeAltMenuTap>>();
 function syncMacosWindowButtons(window: Electron.BrowserWindow): void {
   if (window.isDestroyed() || window.isFullScreen()) return;
   window.setWindowButtonPosition({
@@ -203,7 +210,10 @@ export class DesktopWindow extends Context.Service<
      */
     readonly openNewWindow: (
       route?: string,
-      options?: { readonly atCursor?: boolean | undefined },
+      options?: {
+        readonly atCursor?: boolean | undefined;
+        readonly dropPoint?: Electron.Point | undefined;
+      },
     ) => Effect.Effect<boolean, DesktopWindowError>;
     // SCIENT-FORK:END
   }
@@ -343,9 +353,9 @@ function buildConnectingSplashDataUrl(
   const accent = shouldUseDarkColors ? "#f8fafc" : "#1f2937";
   const track = shouldUseDarkColors ? "rgba(248,250,252,0.18)" : "rgba(31,41,55,0.18)";
   const message = progress
-    ? `Upgrading database (${progress.current} of ${progress.total})`
+    ? `Finishing update · step ${progress.current} of ${progress.total}<br><span${progress.long ? "" : ' style="visibility:hidden"'}>This step can take a while.</span>`
     : "Connecting to WSL…";
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;height:100%}body{background:${background};color:${label};font-family:system-ui,-apple-system,'Segoe UI',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;-webkit-user-select:none;user-select:none;-webkit-app-region:drag}.spinner{width:26px;height:26px;border:3px solid ${track};border-top-color:${accent};border-radius:50%;animation:spin .8s linear infinite}.label{font-size:13px}@keyframes spin{to{transform:rotate(360deg)}}</style></head><body><div class="spinner"></div><div class="label">${message}</div></body></html>`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;height:100%}body{background:${background};color:${label};font-family:system-ui,-apple-system,'Segoe UI',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;-webkit-user-select:none;user-select:none;-webkit-app-region:drag}.spinner{width:26px;height:26px;border:3px solid ${track};border-top-color:${accent};border-radius:50%;animation:spin .8s linear infinite}.label{font-size:13px;text-align:center;line-height:1.5}@keyframes spin{to{transform:rotate(360deg)}}</style></head><body><div class="spinner"></div><div class="label">${message}</div></body></html>`;
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
@@ -652,6 +662,8 @@ export const make = Effect.gen(function* () {
         nodeIntegration: false,
         sandbox: true,
         webviewTag: true,
+        // SCIENT-FORK: Secondary windows keep their layout through reloads in session storage.
+        ...(additionalWindow ? { additionalArguments: ["--scient-additional-window"] } : {}),
         // Guest fullscreen propagates to the embedder; both must opt out to keep it inside the webview.
         // The app's own fullscreen elements reach OS fullscreen through syncHtmlFullscreen.
         disableHtmlFullscreenWindowResize: true,
@@ -785,6 +797,9 @@ export const make = Effect.gen(function* () {
       yield* electronWindow.destroyAll;
       return Option.none();
     }
+    window.webContents.on("dom-ready", () => {
+      void trackHostComposition(window.webContents).catch(() => {});
+    });
     window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
       if (
         typeof params.partition !== "string" ||
@@ -822,7 +837,7 @@ export const make = Effect.gen(function* () {
 
     const contextMenuContents = new WeakSet<Electron.WebContents>();
     const installContextMenu = (
-      ownerWindow: Electron.BrowserWindow,
+      originalWindow: Electron.BrowserWindow,
       contents: Electron.WebContents,
       isBrowserContents = false,
     ): void => {
@@ -830,7 +845,10 @@ export const make = Effect.gen(function* () {
       contextMenuContents.add(contents);
       contents.on("context-menu", (event, params) => {
         event.preventDefault();
-        if (contents.isDestroyed() || ownerWindow.isDestroyed()) return;
+        if (contents.isDestroyed()) return;
+        const host = isBrowserContents ? previewOwner(contents) : null;
+        const ownerWindow = host ? Electron.BrowserWindow.fromWebContents(host) : originalWindow;
+        if (!ownerWindow || ownerWindow.isDestroyed()) return;
         // Right-clicking a guest may leave native editing roles targeting the host renderer.
         contents.focus();
 
@@ -1090,18 +1108,20 @@ export const make = Effect.gen(function* () {
             });
           });
     if (altMenuTap) {
+      altMenus.set(window.webContents, altMenuTap);
       window.on("blur", altMenuTap.reset);
       // A focused Browser page receives the keys instead of the app page.
       window.webContents.on("did-attach-webview", (_event, contents) => {
         contents.on("before-input-event", (_inputEvent, input) => {
           // Agent input reaches unfocused pages too; only a page holding keyboard focus counts.
-          if (window.isDestroyed() || !contents.isFocused() || contents.focusedFrame === null) {
+          if (!contents.isFocused() || contents.focusedFrame === null) {
             return;
           }
-          altMenuTap.onKey(input);
+          altMenus.get(previewOwner(contents) ?? contents)?.onKey(input);
         });
         contents.on("input-event", (_inputEvent, input) => {
-          if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap.disarm();
+          if (input.type === "mouseDown" || input.type === "mouseWheel")
+            altMenus.get(previewOwner(contents) ?? contents)?.disarm();
         });
       });
     }
@@ -1232,6 +1252,7 @@ export const make = Effect.gen(function* () {
       // SCIENT-FORK: a page that loaded (crash recovery included) needs no retry.
       failedLoads.delete(window);
       developmentLoadRetryIndex = 0;
+      if (musicPlaying) window.webContents.send(MUSIC_PLAYBACK_CHANNEL, true);
       if (environment.platform === "darwin") syncMacosWindowButtons(window);
     });
     window.webContents.on(
@@ -1551,7 +1572,7 @@ export const make = Effect.gen(function* () {
     { reveal = true }: { readonly reveal?: boolean } = {},
   ) {
     if (yield* Ref.get(desktopState.quitting)) return;
-    // Only the main renderer loads the app preload that listens on these channels.
+    // Menu and capture actions target a single app window.
     const existingWindow = yield* electronWindow.main;
     if (Option.isNone(existingWindow) && (!reveal || (yield* waitingForBackend))) return;
     const window = Option.isSome(existingWindow) ? existingWindow : yield* ensureMain;
@@ -1569,6 +1590,34 @@ export const make = Effect.gen(function* () {
       return;
     }
     yield* dispatch;
+  });
+
+  // macOS keeps the app alive without a window, and player notifications only report changes.
+  let musicPlaying = false;
+  const stopMusicPlayback = watchMusicPlayback(environment.platform, (playing) => {
+    if (musicPlaying === playing) return;
+    musicPlaying = playing;
+    runFork(dispatchRendererEvent(MUSIC_PLAYBACK_CHANNEL, playing, { reveal: false }));
+  });
+  if (stopMusicPlayback) yield* Effect.addFinalizer(() => Effect.sync(stopMusicPlayback));
+
+  const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
+  yield* powerMonitor.onSimpleEvent("resume", () => {
+    // SCIENT-FORK:START — each app window owns its connection. Wake them without taking focus.
+    runFork(
+      Effect.gen(function* () {
+        if (yield* Ref.get(desktopState.quitting)) return;
+        for (const window of yield* electronWindow.appWindows) {
+          const wake = () => {
+            if (!window.isDestroyed()) window.webContents.send(SYSTEM_RESUME_CHANNEL, undefined);
+          };
+          if (window.webContents.isLoadingMainFrame())
+            window.webContents.once("did-finish-load", wake);
+          else wake();
+        }
+      }),
+    );
+    // SCIENT-FORK:END
   });
 
   return DesktopWindow.of({
@@ -1730,6 +1779,7 @@ export const make = Effect.gen(function* () {
             route: parseAppWindowRoute(route),
             cascadeFrom: Option.getOrUndefined(source),
             atCursor: options?.atCursor === true,
+            dropPoint: options?.dropPoint,
           });
           if (Option.isNone(window)) return false;
           yield* electronWindow.setMain(window.value);

@@ -5,14 +5,16 @@ import type {
   ServerProvider,
   ServerProviderMcpServer,
 } from "@t3tools/contracts";
-import { msg, type Msg } from "gt-react";
+import { mSource, msg, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import type { ProviderInventoryView } from "./providerInventory";
 import CLAUDE_CONNECTORS from "./claudeConnectors.json" with { type: "json" };
 import {
   audienceReaches,
+  codexStoreReady,
+  installedStorePlugin,
   providerAvailable,
   providerLabel,
   providerStoreAudience,
@@ -63,7 +65,22 @@ export interface AccountService {
    * account or store: WhatsApp, linked as a device of this computer.
    */
   readonly scientSetup?: "whatsapp" | undefined;
+  /**
+   * Other ways to the same service, each a distinct extension named by its exact id and linked
+   * from the service's page: never matched by name.
+   */
+  readonly alternatives?: ReadonlyArray<AccountServiceAlternative> | undefined;
 }
+
+/**
+ * Another extension for a service, linked from its page. `catalog`: a Scient connector from the
+ * curated catalog, by its `scient.curated/` name, which every agent gets without an account.
+ * `claudeStore`: a Claude Code plugin by its `<plugin>@<marketplace>` id, distinct from the
+ * service's claude.ai connector. `label` is a `msg()` string.
+ */
+export type AccountServiceAlternative =
+  | { readonly catalog: string; readonly label: string | Msg }
+  | { readonly claudeStore: string; readonly label: string | Msg };
 
 const comparable = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
 
@@ -106,6 +123,9 @@ function claudeConnectorFor(
 
 /** Meta's WhatsApp Business Tools in the curated catalog: WhatsApp's page and its page link to each other. */
 export const WHATSAPP_BUSINESS_SERVER = "scient.curated/whatsapp-business";
+
+/** GhostPaw's Telegram bot server in the curated catalog (npm @ghostpaw/telegram). */
+export const TELEGRAM_BOT_SERVER = "scient.curated/telegram";
 
 export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
   {
@@ -211,12 +231,13 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
     name: "Telegram",
     tagline: msg("Chat with your agent through a Telegram bot"),
     description: msg(
-      "Claude and Scient Agent reach Telegram through Anthropic’s Telegram plugin for Claude Code, which works through a bot you create with @BotFather.",
+      "Use Anthropic’s plugin to chat with Claude through Telegram. The community bot by GhostPaw lets agents work with messages in chats you add it to.",
     ),
     categories: ["most-used", "communication"],
     categoryPageOnly: ["communication"],
     websiteUrl: "https://telegram.org",
     stores: { claude: "telegram@claude-plugins-official" },
+    alternatives: [{ catalog: TELEGRAM_BOT_SERVER, label: msg("Telegram bot by GhostPaw") }],
   },
   {
     id: "whatsapp",
@@ -251,6 +272,10 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
     websiteUrl: "https://www.figma.com",
     chatgptAppId: "connector_68df038e0ba48191908c8434991bbac2",
     claude: claudeConnectorFor("Figma"),
+    // Figma's own plugin in Anthropic's marketplace (github.com/figma/mcp-server-guide).
+    alternatives: [
+      { claudeStore: "figma@claude-plugins-official", label: msg("Figma for Claude Code") },
+    ],
   },
   {
     id: "capture",
@@ -331,8 +356,64 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
   },
 ];
 
+/** Where an alternative's link goes, once resolved against this environment's agents. */
+export type AccountServiceAlternativeLink = {
+  readonly label: string | Msg;
+} & (
+  | { readonly kind: "server"; readonly name: string }
+  | {
+      readonly kind: "store";
+      readonly instanceId: ServerProvider["instanceId"];
+      readonly entryId: string;
+    }
+  | {
+      readonly kind: "provider-plugin";
+      readonly instanceId: ServerProvider["instanceId"];
+      readonly pluginId: string;
+    }
+);
+
+/**
+ * The service's alternatives this environment can use, from what the agents already reported:
+ * a catalog connector always (its page shows it once added); a Claude Code plugin through the
+ * agent that has it installed, else the store of an agent that can add it, else nothing.
+ */
+export function accountServiceAlternatives(
+  service: AccountService,
+  providers: ReadonlyArray<ServerProvider>,
+): ReadonlyArray<AccountServiceAlternativeLink> {
+  return (service.alternatives ?? []).flatMap((alternative): AccountServiceAlternativeLink[] => {
+    if ("catalog" in alternative)
+      return [{ kind: "server", name: alternative.catalog, label: alternative.label }];
+    const id = alternative.claudeStore;
+    const loadsClaudePlugins = (provider: ServerProvider) =>
+      providerAvailable(provider) &&
+      (provider.driver === "claudeAgent" ||
+        (provider.driver === "scient" && audienceReaches({ layer: "shared" }, provider)));
+    const agents = providers.filter(loadsClaudePlugins);
+    for (const provider of agents) {
+      // Claude reports an installed plugin by its `<plugin>@<marketplace>` name.
+      const plugin = provider.plugins?.find((entry) => entry.name === id || entry.id === id);
+      if (plugin)
+        return [
+          {
+            kind: "provider-plugin",
+            instanceId: provider.instanceId,
+            pluginId: plugin.id,
+            label: alternative.label,
+          },
+        ];
+    }
+    const agent = agents.find((provider) => provider.driver === "claudeAgent") ?? agents[0];
+    const store = agent && storeInstallTarget(agent, "shared", providers);
+    return store
+      ? [{ kind: "store", instanceId: store.instanceId, entryId: id, label: alternative.label }]
+      : [];
+  });
+}
+
 /** A service's one-line tagline in the app's language; an app's own text stays as it came. */
-export function accountServiceTagline(service: AccountService, resolve: MessageResolver = m) {
+export function accountServiceTagline(service: AccountService, resolve: MessageResolver) {
   return ACCOUNT_SERVICES.includes(service) ? resolve(service.tagline) : service.tagline;
 }
 
@@ -469,7 +550,8 @@ export function installedAccountServices(
           chosen(provider.instanceId) &&
           (provider.mcpServers ?? []).some((server) => serverIsService(provider, server, service)),
       ) ||
-      accountServiceRoutes(service, providers).some(
+      // Only the routes' states are read here, never their text.
+      accountServiceRoutes(service, providers, () => true, mSource).some(
         (route) =>
           isAccountRoute(route) &&
           (route.state === "connected" || route.state === "off") &&
@@ -526,6 +608,10 @@ export function isAccountServiceStoreEntry(
       entry.id === service.stores?.claude ||
       entry.id === service.stores?.codex ||
       entry.id === service.stores?.antigravity ||
+      // A plugin the service's page links to as another option is listed there, by its exact id.
+      (service.alternatives ?? []).some(
+        (alternative) => "claudeStore" in alternative && alternative.claudeStore === entry.id,
+      ) ||
       (coversStore(service, entry.kind) &&
         (names.includes(service.name.toLowerCase()) ||
           names.includes(service.id) ||
@@ -642,11 +728,8 @@ export function accountServiceRoutes(
   service: AccountService,
   providers: ReadonlyArray<ServerProvider>,
   /** Whether an agent's inventory has been read; one not read yet without evidence is `checking`. */
-  inventoryRead: (
-    provider: ServerProvider,
-    route: AccountServiceRoute,
-  ) => boolean | "unavailable" = () => true,
-  resolve: MessageResolver = m,
+  inventoryRead: (provider: ServerProvider, route: AccountServiceRoute) => boolean | "unavailable",
+  resolve: MessageResolver,
 ): ReadonlyArray<AccountServiceRoute> {
   return accountServiceRoutesFromInventory(service, providers, resolve).map((route) => {
     const provider = providers.find((entry) => entry.instanceId === route.instanceId);
@@ -662,9 +745,6 @@ export function accountServiceRoutes(
       : { ...route, state: "checking", reason: resolve(msg("Checking its account…")) };
   });
 }
-
-/** A Scient Agent route's reason when it is signed in to nothing; RouteAction offers ChatGPT. */
-export const NOT_SIGNED_IN_REASON = msg("Not signed in");
 
 function signedInElsewhereReason(
   others: ReadonlyArray<string>,
@@ -717,7 +797,7 @@ function storeRoute(
   // Antigravity reports its plugins once its store answers; until then nothing is claimed.
   if (family === "antigravity-store" && provider.plugins === undefined)
     return { ...route, state: "checking" };
-  const plugin = (provider.plugins ?? []).find((entry) => entry.id === id || entry.name === id);
+  const plugin = installedStorePlugin(provider, id);
   if (plugin?.enabled === false)
     return {
       ...route,
@@ -787,13 +867,17 @@ function accountServiceRoutesFromInventory(
         // A Codex plugin reaches a Scient Agent that loads Codex's plugins from the same home,
         // installed through that home's Codex, when that agent loads it at all.
         const codexId = service.stores?.codex;
+        const home = provider.pluginHomes?.codex;
+        if (!codexId || !home || !scientAgentLoadsCodexPlugin(provider, codexId)) return [];
+        // Reading an existing copy needs no store session. Only new installs need one.
         const codex =
-          codexId && scientAgentLoadsCodexPlugin(provider, codexId)
-            ? storeInstallTarget(provider, "codex", providers)
-            : undefined;
-        return codex && codexId
-          ? [storeRoute(codex, base, "codex-store", codexId, service, resolve)]
-          : [];
+          live.find(
+            (item) =>
+              item.driver === "codex" &&
+              item.pluginHomes?.codex === home &&
+              installedStorePlugin(item, codexId),
+          ) ?? storeInstallTarget(provider, "codex", providers);
+        return codex ? [storeRoute(codex, base, "codex-store", codexId, service, resolve)] : [];
       }
       const chatgpt = chatgptRoute(appId);
       const chatGptSignedIn = (provider.connection?.accounts ?? []).some(
@@ -821,14 +905,19 @@ function accountServiceRoutesFromInventory(
             reason:
               others.length > 0
                 ? signedInElsewhereReason(others, service.name, resolve)
-                : resolve(NOT_SIGNED_IN_REASON),
+                : resolve(msg("Not signed in")),
           },
         ];
       }
       return [chatgptApp(chatgpt, scientHas(provider, service))];
     }
     if (provider.driver === "codex") {
-      if (appId === undefined) return fromStore("codex-store", service.stores?.codex);
+      if (appId === undefined) {
+        const id = service.stores?.codex;
+        return id && (installedStorePlugin(provider, id) || codexStoreReady(provider))
+          ? fromStore("codex-store", id)
+          : [];
+      }
       const chatgpt = chatgptRoute(appId);
       if (provider.auth.status !== "authenticated" || provider.auth.type !== "chatgpt")
         return [
@@ -917,6 +1006,7 @@ export function nextAccountServiceStep(
   return (
     pending.find((route) => route.family === "chatgpt") ??
     pending.find((route) => route.family === "claude-store") ??
+    pending.find((route) => route.family === "codex-store" && route.driver === "codex") ??
     pending[0]
   );
 }
@@ -950,6 +1040,6 @@ export function storeEntryAudience(
   const service =
     entry.kind === "codex" && entry.apps[0] ? accountServiceForApp(entry.apps[0]) : undefined;
   return service
-    ? accountServiceAudience(accountServiceRoutes(service, providers))
+    ? accountServiceAudience(accountServiceRoutes(service, providers, () => true, mSource))
     : providerStoreAudience(provider, entry.kind, providers, entry.id);
 }

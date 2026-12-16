@@ -7,21 +7,24 @@ import {
 } from "@t3tools/contracts";
 import { msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export type RoomMessageItem = Extract<OrchestrationV2TurnItem, { type: "room_message" }>;
 
-export function roomAuthorLabel(author: RoomAuthor, resolve: MessageResolver = m): string {
+export function roomAuthorLabel(author: RoomAuthor, resolve: MessageResolver): string {
   return author.kind === "owner"
     ? resolve(msg({ context: "author of a room message" })`You`)
     : author.name;
 }
 
-export function roomPostError(draft: {
-  readonly text: string;
-  readonly context?: { readonly records: ReadonlyArray<unknown> };
-  readonly attachments: ReadonlyArray<{ readonly sizeBytes: number }>;
-}): string | null {
+export function roomPostError(
+  draft: {
+    readonly text: string;
+    readonly context?: { readonly records: ReadonlyArray<unknown> };
+    readonly attachments: ReadonlyArray<{ readonly sizeBytes: number }>;
+  },
+  m: MessageResolver,
+): string | null {
   if (draft.context?.records.length)
     return m(msg("Added context only goes to the agent. Turn on Straight to agent, or remove it."));
   if (!draft.text.trim() && draft.attachments.length === 0) return m(msg("Add a message or file."));

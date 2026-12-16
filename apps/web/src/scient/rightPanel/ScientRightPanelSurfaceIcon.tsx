@@ -7,6 +7,7 @@ import {
   Image as ImageIcon,
   LayoutGrid,
   Library,
+  PodcastIcon,
   Sigma,
 } from "lucide-react";
 
@@ -33,6 +34,8 @@ function ComputeSurfaceIcon(props: { readonly contextId: ComputeContextId | unde
 
 export function ScientRightPanelSurfaceIcon(props: { readonly surface: ScientRightPanelSurface }) {
   switch (props.surface.module) {
+    case "podcast":
+      return <PodcastIcon className="size-3 shrink-0" />;
     case "recording":
     case "recordings":
       return <AudioLines className="size-3 shrink-0" />;

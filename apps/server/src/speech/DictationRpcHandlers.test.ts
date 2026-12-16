@@ -4,6 +4,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { dictationPcm, readDictationWav } from "./dictationAudio.ts";
 import {
   DictationError,
+  ProjectId,
   ProviderInstanceId,
   voiceLanguageRequestFields,
   WS_METHODS,
@@ -61,6 +62,7 @@ function harness() {
   });
   return {
     invoke: handlers[WS_METHODS.voiceDictate],
+    narrate: handlers[WS_METHODS.voiceNarrate],
     local,
     resolve,
     recognize,
@@ -68,6 +70,36 @@ function harness() {
     getInstance,
   };
 }
+
+it.effect(
+  "routes English narration to the selected local instance and rejects unsupported languages before rendering",
+  () =>
+    Effect.gen(function* () {
+      const { narrate, getInstance } = harness();
+      const audio = Uint8Array.of(1, 2, 3);
+      const render = vi.fn(() => Effect.succeed(audio));
+      getInstance.mockReturnValue(
+        Effect.succeed({
+          enabled: true,
+          narratePodcast: render,
+        } as unknown as ScientProviderInstance),
+      );
+      const passage = {
+        projectId: ProjectId.make("podcast"),
+        engineId: "scient_local",
+        provider: "phonon",
+        speaker: "second",
+        text: "The second host explains.",
+      } as const;
+      expect(yield* Effect.flip(narrate({ ...passage, language: "he" }))).toMatchObject({
+        _tag: "PodcastNarrationError",
+      });
+      expect(getInstance).not.toHaveBeenCalled();
+      expect(yield* narrate(passage)).toEqual({ audio });
+      expect(getInstance).toHaveBeenCalledWith(passage.engineId);
+      expect(render).toHaveBeenCalledWith(passage.text, "second");
+    }),
+);
 
 const wav = clip();
 const audioBase64 = wav.toString("base64");

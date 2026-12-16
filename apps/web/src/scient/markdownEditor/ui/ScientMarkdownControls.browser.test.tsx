@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { page, userEvent } from "vitest/browser";
 import "../../../index.css";
 import "../scient-markdown-editor.css";
@@ -46,6 +47,7 @@ describe("table size picker", () => {
     document.body.append(editorHost);
     resources.defer(() => editorHost.remove());
     const controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source: "A paragraph\n",
       revision: "r0",
       mode: "write",
@@ -120,6 +122,7 @@ async function mountDocumentPane(
   document.body.append(pane);
   resources.defer(() => pane.remove());
   const controller = new ScientMarkdownEditorView({
+    messages: () => mSource,
     source,
     revision: "r0",
     mode: "write",
@@ -944,6 +947,7 @@ describe("keyboard popups with the formatting row hidden", () => {
     document.body.append(pane);
     resources.defer(() => pane.remove());
     const controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source: "Notes\n",
       revision: "r0",
       mode: "write",

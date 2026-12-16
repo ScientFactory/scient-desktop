@@ -26,7 +26,7 @@ import { createPortal } from "react-dom";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 
 import { resolveAssetUrl, useAssetUrls } from "~/assets/assetUrls";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { previewBridge } from "~/components/preview/previewBridge";
 import {
@@ -95,7 +95,7 @@ const STATUS_LABELS: Readonly<Record<ArtifactDisplayStatus, string | Msg>> = {
   "failed-latest": msg("Last good · latest failed"),
 };
 
-function actionFailureMessage(result: AtomCommandFailure): string {
+function actionFailureMessage(result: AtomCommandFailure, m: MessageResolver): string {
   const error = squashAtomCommandFailure(result);
   return error instanceof Error ? error.message : m(msg("The artifact operation failed."));
 }
@@ -264,8 +264,8 @@ export function AnalysisArtifactStrip(props: {
         type: "error",
         title,
         description: result
-          ? actionFailureMessage(result)
-          : m(msg("The environment is unavailable.")),
+          ? actionFailureMessage(result, messages)
+          : messages(msg("The environment is unavailable.")),
       }),
     );
   };
@@ -277,11 +277,13 @@ export function AnalysisArtifactStrip(props: {
       input: { resource },
     });
     if (result._tag !== "Success") {
-      if (!isAtomCommandInterrupted(result)) reportFailure(m(msg("Unable to load figure")), result);
+      if (!isAtomCommandInterrupted(result)) {
+        reportFailure(messages(msg("Unable to load figure")), result);
+      }
       return null;
     }
     const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
-    if (url === null) reportFailure(m(msg("Unable to load figure")));
+    if (url === null) reportFailure(messages(msg("Unable to load figure")));
     return url;
   };
 
@@ -292,7 +294,7 @@ export function AnalysisArtifactStrip(props: {
     initialPosition?: { readonly x: number; readonly y: number },
   ) => {
     if (!representation) {
-      reportFailure(m(msg("Figure preview is unavailable")));
+      reportFailure(messages(msg("Figure preview is unavailable")));
       return;
     }
     const actionKey = `${mode}:${artifact.artifactId}`;
@@ -316,7 +318,7 @@ export function AnalysisArtifactStrip(props: {
           break completeOperation;
         }
         if (!isPreviewAvailableFor(props.environmentId)) {
-          reportFailure(m(msg("Figure preview is unavailable")));
+          reportFailure(messages(msg("Figure preview is unavailable")));
           break completeOperation;
         }
         const url = await createUrl(analysisArtifactResource(props.run, artifact, representation));
@@ -333,7 +335,7 @@ export function AnalysisArtifactStrip(props: {
         });
         if (result._tag !== "Success") {
           if (!isAtomCommandInterrupted(result)) {
-            reportFailure(m(msg("Unable to open figure")), result);
+            reportFailure(messages(msg("Unable to open figure")), result);
           }
           break completeOperation;
         }

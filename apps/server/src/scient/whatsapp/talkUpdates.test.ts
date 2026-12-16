@@ -245,6 +245,64 @@ it.effect("reports only runs that answer a WhatsApp request, in request order", 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a scheduled message that steered a running turn reports that turn when it joined", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* putTask("task:steer", { thread: talk, message: "wa-request-4" });
+    // A desktop turn opened by another prompt is running when the occurrence steers it.
+    yield* putRun({
+      id: "run:desk",
+      thread: talk,
+      ordinal: 1,
+      message: "message:desk",
+      requested: 30,
+    });
+    const steered = `scheduled-task-message:task:steer:${ms(40)}:schedule`;
+    yield* sql`INSERT INTO orchestration_v2_projection_messages ${sql.insert({
+      message_id: steered,
+      thread_id: talk,
+      run_id: "run:desk",
+      node_id: null,
+      role: "user",
+      streaming: 0,
+      created_at: at(40),
+      updated_at: at(40),
+      payload_json: JSON.stringify({
+        id: steered,
+        role: "user",
+        text: "",
+        scheduledTaskId: "task:steer",
+      }),
+    })}`;
+    const { updates } = yield* makeTalkUpdates;
+    const expected = {
+      threadId: talk,
+      runId: RunId.make("run:desk"),
+      at: ms(40),
+      origin: "wa-request-4",
+      kind: "schedule" as const,
+    };
+    assert.deepStrictEqual(yield* updates([talk], ms(0), 10), [expected]);
+    // A cursor past the turn's start but before the steer still finds it.
+    assert.deepStrictEqual(yield* updates([talk], ms(35), 10), [expected]);
+    assert.deepStrictEqual(yield* updates([talk], ms(40), 10), []);
+
+    // Send now moves a queued occurrence into the running turn: that turn answers it.
+    const queued = `scheduled-task-message:task:steer:${ms(50)}:schedule`;
+    yield* putRun({
+      id: "run:queued",
+      thread: talk,
+      ordinal: 2,
+      message: queued,
+      requested: 50,
+      scheduledTaskId: "task:steer",
+    });
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'cancelled' WHERE run_id = 'run:queued'`;
+    yield* sql`UPDATE orchestration_v2_projection_messages SET run_id = 'run:desk' WHERE message_id = ${queued}`;
+    assert.deepStrictEqual(yield* updates([talk], ms(40), 10), [{ ...expected, at: ms(50) }]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a scheduled task keeps the origin it was created with", () =>
   Effect.gen(function* () {
     const layer = ScheduledTaskService.layer.pipe(

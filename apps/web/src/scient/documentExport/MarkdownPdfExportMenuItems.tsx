@@ -2,11 +2,11 @@ import type { RefObject } from "react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useRef } from "react";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { scientDocumentPdfEnvironment } from "~/state/scientDocumentPdf";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -43,9 +43,10 @@ export function useMarkdownPdfExport(target: MarkdownPdfExportTarget) {
   const publish = usePublishMarkdownPdf();
   const runningRef = useRef(false);
   const navigate = useNavigate();
+  const m = useMessages();
 
   return () =>
-    createMarkdownPdfExport({ target, httpBaseUrl, prepare, publish, runningRef, navigate })();
+    createMarkdownPdfExport({ target, httpBaseUrl, prepare, publish, runningRef, navigate, m })();
 }
 
 /** Markdown editor → More actions → Export ▸ PDF / Word. */
@@ -71,6 +72,7 @@ function createMarkdownPdfExport({
   publish,
   runningRef,
   navigate,
+  m,
 }: {
   target: MarkdownPdfExportTarget;
   httpBaseUrl: ReturnType<typeof useEnvironmentHttpBaseUrl>;
@@ -78,6 +80,7 @@ function createMarkdownPdfExport({
   publish: ReturnType<typeof usePublishMarkdownPdf>;
   runningRef: RefObject<boolean>;
   navigate: ReturnType<typeof useNavigate>;
+  m: MessageResolver;
 }) {
   return async () => {
     if (runningRef.current) return;
@@ -150,7 +153,7 @@ function createMarkdownPdfExport({
       );
       if (delivery._tag === "delivered") {
         toastManager.add(
-          documentPdfSavedNotice({ delivery, published, threadRef: target.threadRef, navigate }),
+          documentPdfSavedNotice({ delivery, published, threadRef: target.threadRef, navigate, m }),
         );
       }
       finish("completed");

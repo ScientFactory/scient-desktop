@@ -8,11 +8,12 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { BookOpen, ListTree, Plus, Square, Variable } from "lucide-react";
-import { T, useGT, plural, part, n } from "gt-react";
+import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useStore } from "zustand";
 import { useAtomValue } from "@effect/atom-react";
 
+import { FileNotice } from "../fileSurfaces/FileNotice";
 import { Button } from "~/components/ui/button";
 import { ContextualConfirmation } from "~/components/ui/contextual-confirmation";
 import {
@@ -143,6 +144,7 @@ function useNotebookController(props: {
   const edit = useAtomCommand(computeEnvironment.notebookEdit, { reportFailure: false });
   const recordRun = useAtomCommand(computeEnvironment.notebookRecordRun, { reportFailure: false });
   const { environmentId, cwd, relativePath: path } = props;
+  const m = useStableCallback(useMessages());
   const [controller] = useState(() =>
     createNotebookController({
       read: async (knownRevision) => {
@@ -167,8 +169,7 @@ function useNotebookController(props: {
         const result = await recordRun({ environmentId, input: { cwd, path, ...input } });
         return result._tag === "Success" ? result.value : null;
       },
-      onError: (title) => toastManager.add({ type: "error", title }),
-      onNotice: (title) => toastManager.add({ type: "warning", title }),
+      onError: (title) => toastManager.add({ type: "error", title: m(title) }),
     }),
   );
   return controller;
@@ -244,6 +245,9 @@ export default function ScientNotebookSurface(props: {
     Object.fromEntries((savedSetup?.parameters ?? []).map(({ name, value }) => [name, value]));
   const inputs = draftInputs ?? savedSetup?.inputs;
   const status = useStore(controller.store, (state) => state.status);
+  const saveFailed = useStore(controller.store, (state) => state.saveFailed);
+  const readFailed = useStore(controller.store, (state) => state.readFailed);
+  const recoveredCell = useStore(controller.store, (state) => state.recoveredCell);
   const languageId = useStore(controller.store, (state) => state.language);
   const order = useStore(controller.store, (state) => state.order);
   const firstCodeCell = useStore(controller.store, (state) =>
@@ -825,6 +829,21 @@ export default function ScientNotebookSurface(props: {
 
   return (
     <div ref={observeNotebookWidth} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {saveFailed ? (
+        <FileNotice label={gt`Couldn’t save. Retrying…`} />
+      ) : readFailed ? (
+        <FileNotice label={gt`Couldn’t refresh notebook`}>
+          <Button size="xs" variant="outline" onClick={controller.reload}>{gt`Retry read`}</Button>
+        </FileNotice>
+      ) : recoveredCell ? (
+        <FileNotice info label={gt`Your edits are in a new cell.`}>
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={controller.dismissRecoveredCell}
+          >{gt`Dismiss`}</Button>
+        </FileNotice>
+      ) : null}
       <div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-border/60 bg-muted/20 px-2 py-1">
         <div ref={restartAnchor} className="min-w-22 flex-1">
           <ComputeFileActions

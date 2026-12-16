@@ -26,7 +26,6 @@ import {
 import { DiscoveryList } from "~/components/ui/discovery-list";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { pagesByDay } from "./browserHistoryDays";
@@ -110,7 +109,10 @@ export function BrowserHistoryDialog({
     const result = await remove({ environmentId, input: { profileId, urls: [url] } });
     if (result._tag === "Success") return;
     setFound(before);
-    toastManager.add({ type: "error", title: m(msg("Could not remove this from your history")) });
+    toastManager.add({
+      type: "error",
+      title: messages(msg("Could not remove this from your history")),
+    });
   };
 
   const clearAll = async () => {
@@ -122,7 +124,7 @@ export function BrowserHistoryDialog({
       setFound({ profileId, pages: [], next: undefined });
       return;
     }
-    toastManager.add({ type: "error", title: m(msg("Could not clear your history")) });
+    toastManager.add({ type: "error", title: messages(msg("Could not clear your history")) });
   };
 
   return (

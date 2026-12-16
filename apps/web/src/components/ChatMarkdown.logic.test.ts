@@ -1,5 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
+import { mSource } from "gt-react";
 
 import { resolveMarkdownFileLinkMeta } from "../markdown-links";
 
@@ -42,7 +43,7 @@ describe("markdownFileCopyMenuItems", () => {
     if (!meta) throw new Error(`Expected a file link for ${href}`);
     expect(meta.targetPath).toBe(full);
 
-    expect(markdownFileCopyMenuItems(meta)).toEqual([
+    expect(markdownFileCopyMenuItems(meta, mSource)).toEqual([
       ...(relative === null
         ? []
         : [

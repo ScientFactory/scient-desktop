@@ -89,7 +89,16 @@ describe("Scient skill management", () => {
           active: false,
           invocationPolicy: "explicit",
         });
-        expect(updated.skills.filter((skill) => skill.scope === "user")).toHaveLength(21);
+        const userSkills = updated.skills.filter((skill) => skill.scope === "user");
+        expect(userSkills).toHaveLength(23);
+        expect(userSkills.find((skill) => skill.name === "prepare-workspace")).toMatchObject({
+          active: true,
+          invocationPolicy: "automatic",
+        });
+        expect(userSkills.find((skill) => skill.name === "scient-guide")).toMatchObject({
+          active: true,
+          invocationPolicy: "automatic",
+        });
         yield* Effect.promise(() =>
           NodeFSP.appendFile(
             NodePath.join(projectRoot, ".scient", "skills", "project-method", "SKILL.md"),

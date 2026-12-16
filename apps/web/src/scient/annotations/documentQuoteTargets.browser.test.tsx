@@ -92,4 +92,16 @@ describe("Quote in my document", () => {
     await expect.element(first).toHaveValue(markdownQuote(quote).markdown);
     await expect.element(second).toHaveValue(markdownQuote(quote).markdown);
   });
+
+  it("says the copy failed when the page has no clipboard", async () => {
+    using _noClipboard = vi
+      .spyOn(navigator, "clipboard", "get")
+      .mockReturnValue(undefined as unknown as Clipboard);
+    using notices = vi.spyOn(toastManager, "add");
+    await quoteInDocument(EnvironmentId.make("remote-without-editor"), "/project", quote);
+    expect(notices).toHaveBeenCalledExactlyOnceWith({
+      type: "error",
+      title: "Couldn't copy the quote",
+    });
+  });
 });

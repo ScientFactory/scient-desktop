@@ -67,7 +67,7 @@ export const makeOpenCodeTurnAcceptance = <
     turn: Turn,
     response: { readonly id: string; readonly sessionID: string },
     offeredId: string,
-    turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+    turnInput: ProviderAdapter.ProviderAdapterTurnInput,
   ) =>
     lock.withPermit(
       Effect.gen(function* () {

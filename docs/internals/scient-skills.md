@@ -419,6 +419,9 @@ event.
 
 The built-in shipping policy is:
 
+- `prepare-workspace` is active with automatic selection for setup and organization
+  requests in any project. Its Study and Research guides load on demand. Choosing
+  a starter creates the initial files and folders without running the skill.
 - `workspace-readiness-review`: active, with automatic selection;
 - `improve-workspace-readiness`: active, with automatic selection, triggered only
   when the user asks for changes (so "yes, apply those findings" works after a review);
@@ -436,8 +439,8 @@ The built-in shipping policy is:
 - `statistics-review`, `check-reported-numbers`, `reviewer-response`,
   `ml-evaluation-audit`, `reporting-guideline-check` and `diagnose-analysis`
   (category Analysis): active, with automatic selection;
-- `grill-me` and `to-questionnaire` (category Planning and learning): active,
-  with automatic selection; `teach`: active, with explicit `$name` selection.
+- In Planning and learning, `grill-me`, `to-questionnaire` and `scient-guide` are
+  active with automatic selection. `teach` is active with explicit `$name` selection.
 
 `pdf-authoring` covers HTML-to-PDF through its `references/html-print.md`; the
 former `html-pdf-authoring` skill is retired. `grill-me`, `to-questionnaire`,

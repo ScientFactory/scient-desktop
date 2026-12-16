@@ -1,5 +1,5 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useLayoutEffect } from "react";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
@@ -7,6 +7,7 @@ import {
   ProjectFilePublicationAttention,
   type EnvironmentId,
   type ProjectFileWatchEvent,
+  type ProjectReadFileResult,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
@@ -14,18 +15,21 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useRef, useState } from "react";
 import type { DocumentPersistenceAttention } from "@scientfactory/scient-document";
 import { classifyMarkdownPersistenceFailure } from "~/scient/markdownEditor/persistence/markdownPersistenceTransport";
+import { documentPublicationOutcome } from "~/scient/markdownEditor/persistence/documentFailureReason";
+import { holdFileNoticeWithoutChoice } from "./fileNoticeWithoutChoice";
 
 import {
   clearProjectFileQueryData,
+  getProjectFileQueryAtom,
   useProjectFileQuery,
 } from "~/components/files/projectFilesQueryState";
-import { m } from "~/i18n/messages";
 import { projectEnvironment } from "~/state/projects";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 
 const isPublicationAttention = Schema.is(ProjectFilePublicationAttention);
 
 const isProjectWriteFileError = Schema.is(ProjectWriteFileError);
+const NO_FILE_READ_ATOM = Atom.make(AsyncResult.initial<ProjectReadFileResult, unknown>(false));
 const EMPTY_FILE_CHANGES_ATOM = Atom.make(
   AsyncResult.initial<ProjectFileWatchEvent, never>(false),
 ).pipe(Atom.withLabel("scient-file-changes:empty"));
@@ -72,7 +76,14 @@ export function useSessionFileWatch(
   return { refresh, unavailable };
 }
 
+/** Every choice gets its own id, so a choice is never mistaken for a later one. */
+let lastSaveResolutionId = 0;
+function nextSaveResolutionId() {
+  return ++lastSaveResolutionId;
+}
+
 export interface FileSaveResolution {
+  /** Unique within the page: the session applies each id at most once. */
   readonly id: number;
   readonly relativePath: string;
   readonly contents: string;
@@ -85,6 +96,10 @@ export interface FileReloadNotice {
   readonly relativePath: string;
   readonly contents: string | null;
   readonly revision: string;
+  /** Waiting, and the last read failed or the file is not text; the next read may work. */
+  readonly readFailed?: true;
+  /** Cancel returns to an unresolved conflict, using the latest read. */
+  readonly returnToConflict?: boolean;
 }
 
 export interface FileSaveErrorNotice {
@@ -109,6 +124,7 @@ export function useWorkspaceFileRefresh(input: {
   readonly workspaceMutationId: string | null;
   readonly watchChanges?: boolean;
 }) {
+  const m = useMessages();
   const file = useProjectFileQuery(
     input.environmentId,
     input.cwd,
@@ -124,6 +140,23 @@ export function useWorkspaceFileRefresh(input: {
   const [reloadNotice, setReloadNotice] = useState<FileReloadNotice | null>(null);
   const [saveError, setSaveError] = useState<FileSaveErrorNotice | null>(null);
   const [saveResolution, setSaveResolution] = useState<FileSaveResolution | null>(null);
+  /** The conflict last shown, so its replay to a remounted editor is known. */
+  const [conflictSeen, setConflictSeen] = useState<unknown>(null);
+  /** The notice waits for a read that settles after `from`, the query's result when it began. */
+  const [awaitedRead, setAwaitedRead] = useState<{ readonly from: unknown } | null>(null);
+  // Every settled read is a new result, also when it reuses the same file data.
+  // Only a pending draft needs its last editing base when the host rejects a refresh.
+  // A clean editor must disappear on deletion so an autosave cannot recreate the file.
+  const keepDraft = input.sourcePending && file.readError != null && !file.isNotFile;
+  const readAtom: Atom.Atom<AsyncResult.AsyncResult<ProjectReadFileResult, unknown>> =
+    input.relativePath !== null && (file.authoritativeData !== null || keepDraft)
+      ? getProjectFileQueryAtom(input.environmentId, input.cwd, input.relativePath)
+      : NO_FILE_READ_ATOM;
+  const readResult = useAtomValue(readAtom);
+  // Keep the editor and its save session together. The previous bytes never authorize a
+  // new save choice. Only a successful read can supply the current revision to a notice.
+  const editBase =
+    file.authoritativeData ?? (keepDraft ? Option.getOrNull(AsyncResult.value(readResult)) : null);
   const saveResolutionRef = useRef<FileSaveResolution | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the save resolution for async save handlers to read
   useLayoutEffect(() => {
@@ -163,6 +196,8 @@ export function useWorkspaceFileRefresh(input: {
     setReloadNotice(null);
     setSaveError(null);
     setSaveResolution(null);
+    setConflictSeen(null);
+    setAwaitedRead(null);
   }
   const observedPath = useRef(input.relativePath);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets observed-change and confirmed-save refs when the workspace path changes
@@ -208,19 +243,53 @@ export function useWorkspaceFileRefresh(input: {
   if (noticeSource !== file.authoritativeData) {
     const authoritative = file.authoritativeData;
     setNoticeSource(authoritative);
-    if (authoritative !== null)
+    if (authoritative !== null || keepDraft)
       setReloadNotice((current) =>
-        current !== null &&
-        current.relativePath === input.relativePath &&
-        !(current.kind === "confirm-overwrite" && current.contents !== null)
-          ? {
-              ...current,
-              contents: authoritative.contents,
-              revision: authoritative.revision,
-            }
-          : current,
+        current === null || current.relativePath !== input.relativePath
+          ? current
+          : current.kind === "confirm-overwrite" &&
+              current.contents !== null &&
+              current.revision === authoritative?.revision
+            ? current
+            : {
+                ...current,
+                // A confirmation shown for an older copy is not offered over the newer one.
+                ...(current.kind === "confirm-overwrite"
+                  ? { kind: "external-change" as const }
+                  : {}),
+                contents: authoritative?.contents ?? null,
+                revision: authoritative?.revision ?? "",
+              },
       );
   }
+  // The wait ends when a read settles readable, also when it returns the same file as before.
+  const readable = file.error === null ? file.authoritativeData : null;
+  if (awaitedRead !== null && readResult !== awaitedRead.from && !readResult.waiting) {
+    if (readable === null) setAwaitedRead({ from: readResult });
+    else {
+      setAwaitedRead(null);
+      setReloadNotice((current) =>
+        current?.relativePath === input.relativePath && current.contents === null
+          ? { ...current, contents: readable.contents, revision: readable.revision }
+          : current,
+      );
+    }
+  }
+
+  /** A refused save waits for the file to be read again, then offers the choices against it. */
+  const awaitCurrentFile = (path: string) => {
+    setSaveError(null);
+    setSaveResolution(null);
+    setReloadNotice({ kind: "external-change", relativePath: path, contents: null, revision: "" });
+    setAwaitedRead({ from: readResult });
+    refreshAuthoritativeFile();
+  };
+
+  const handleSaveRefusalRestored = useStableCallback((path: string) => {
+    if (path !== input.relativePath || publicationBlocked) return;
+    if (reloadNotice?.relativePath === path || saveError?.relativePath === path) return;
+    awaitCurrentFile(path);
+  });
 
   const handleSaveFailure = (path: string, error: unknown) => {
     if (path !== input.relativePath) return;
@@ -243,16 +312,38 @@ export function useWorkspaceFileRefresh(input: {
     ) {
       setSaveError(null);
       const authoritative = file.authoritativeData;
+      // Replayed to a remounted editor: a read on its way is left alone, a read settled since is current.
+      const replayed = error === conflictSeen;
+      const stillWaiting = replayed && awaitedRead !== null;
+      const copy =
+        replayed && !stillWaiting
+          ? readable
+          : authoritative?.revision === error.currentRevision
+            ? authoritative
+            : null;
+      setConflictSeen(error);
       setReloadNotice({
         kind: "external-change",
         relativePath: path,
-        contents: authoritative?.revision === error.currentRevision ? authoritative.contents : null,
-        revision: error.currentRevision,
+        contents: copy?.contents ?? null,
+        revision: copy?.revision ?? error.currentRevision,
       });
+      if (stillWaiting) return;
+      if (copy === null) setAwaitedRead({ from: readResult });
       refreshAuthoritativeFile();
       return;
     }
     const kind = classifyMarkdownPersistenceFailure(error);
+    // The server proved nothing was written: the choices come back against the file as it is now.
+    if (
+      kind !== "transient" &&
+      kind !== "conflict" &&
+      !isPublicationAttention(error) &&
+      documentPublicationOutcome(error) === "unchanged"
+    ) {
+      awaitCurrentFile(path);
+      return;
+    }
     setSaveError({
       relativePath: path,
       error,
@@ -290,10 +381,19 @@ export function useWorkspaceFileRefresh(input: {
     refreshAuthoritativeFile();
   };
 
-  const handleSaveResolutionApplied = useStableCallback(() => {
+  const handleSaveResolutionApplied = useStableCallback((action?: "discard" | "retry") => {
     const applied = saveResolutionRef.current;
     setSaveResolution(null);
     setSaveError(null);
+    // Only an accepted choice can retire the optimistic text. A matching disk copy
+    // settles without a click and must also let future watcher reads reach the editor.
+    if (action === "discard" && input.relativePath !== null) {
+      clearProjectFileQueryData(input.environmentId, input.cwd, input.relativePath);
+    }
+    if (action === "discard" && applied === null) {
+      // The shared session verified that disk and draft match, or a sibling view resolved it.
+      setReloadNotice(null);
+    }
     if (applied !== null) {
       setReloadNotice((current) =>
         current?.relativePath === applied.relativePath && current.revision === applied.revision
@@ -304,16 +404,23 @@ export function useWorkspaceFileRefresh(input: {
     refreshAuthoritativeFile();
   });
 
+  // A transport retry resends the original guarded request, even if the most recent
+  // read failed. A new overwrite or discard still needs the current file.
+  const retryBase =
+    file.authoritativeData ??
+    (saveError !== null && classifyMarkdownPersistenceFailure(saveError.error) === "transient"
+      ? editBase
+      : null);
   const requestRetrySave = () => {
     if (input.relativePath === null || saveError?.relativePath !== input.relativePath) return;
     if (publicationBlocked) return;
-    const authoritative = file.authoritativeData;
+    const authoritative = retryBase;
     if (authoritative === null) {
       refreshAuthoritativeFile();
       return;
     }
     setSaveResolution({
-      id: (saveResolution?.id ?? 0) + 1,
+      id: nextSaveResolutionId(),
       relativePath: input.relativePath,
       contents: authoritative.contents,
       revision: authoritative.revision,
@@ -333,6 +440,9 @@ export function useWorkspaceFileRefresh(input: {
     if (input.sourcePending && file.data !== null) {
       setReloadNotice({
         kind: "manual-reload",
+        returnToConflict:
+          reloadNotice !== null &&
+          (reloadNotice.kind !== "manual-reload" || reloadNotice.returnToConflict === true),
         relativePath: input.relativePath,
         contents: file.authoritativeData?.contents ?? null,
         revision: file.authoritativeData?.revision ?? file.data.revision,
@@ -349,23 +459,23 @@ export function useWorkspaceFileRefresh(input: {
     if (publicationBlocked) return;
     if (reloadNotice === null || reloadNotice.contents === null || input.relativePath === null)
       return;
+    // Close the comparison while the coordinator verifies the choice. If typing
+    // invalidates it, the review action remains available for the updated draft.
+    if (reloadNotice.kind === "confirm-overwrite") {
+      setReloadNotice({ ...reloadNotice, kind: "external-change" });
+    }
     setSaveResolution({
-      id: (saveResolution?.id ?? 0) + 1,
+      id: nextSaveResolutionId(),
       relativePath: input.relativePath,
       contents: reloadNotice.contents,
       revision: reloadNotice.revision,
       action,
     });
-    if (action === "discard") {
-      clearProjectFileQueryData(input.environmentId, input.cwd, input.relativePath);
-      setReloadNotice(null);
-      refreshViewer();
-    }
   };
 
   const cancelReloadNotice = useStableCallback(() => {
     setReloadNotice((current) => {
-      if (current?.kind === "confirm-overwrite") {
+      if (current?.kind === "confirm-overwrite" || current?.returnToConflict) {
         return { ...current, kind: "external-change" };
       }
       return null;
@@ -380,23 +490,58 @@ export function useWorkspaceFileRefresh(input: {
     );
   });
 
+  // A notice whose read failed offers no working choice; departures must not send the user to it.
+  const noticeWithoutChoice =
+    file.failureReason !== "not_found" &&
+    reloadNotice?.kind === "external-change" &&
+    reloadNotice.relativePath === input.relativePath &&
+    reloadNotice.contents === null &&
+    file.error !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this view's notice state to the app-wide departure guards, released when it changes or unmounts
+  useEffect(() => {
+    if (!noticeWithoutChoice || input.relativePath === null) return;
+    return holdFileNoticeWithoutChoice({
+      environmentId: input.environmentId,
+      cwd: input.cwd,
+      relativePath: input.relativePath,
+    });
+  }, [noticeWithoutChoice, input.environmentId, input.cwd, input.relativePath]);
+
   return {
     // A missing file has nothing to follow, which is not a paused watcher.
     automaticRefreshUnavailable: fileChanges.unavailable && file.failureReason !== "not_found",
     cancelReloadNotice,
-    file,
+    editBase,
+    // A failed read can change the preview type, but must not hide editable unsaved text.
+    previewBinary: file.readError?.failure === "binary_file" && editBase === null,
+    file: file.data === null && keepDraft && editBase !== null ? { ...file, data: editBase } : file,
     handleExternalConflict,
     handleSaveConfirmed,
     handleSaveFailure,
+    handleSaveRefusalRestored,
     handleSaveResolutionApplied,
-    reloadNotice,
+    // A file found gone has the missing-file notice instead: nothing is offered over a copy it lost.
+    reloadNotice:
+      file.failureReason === "not_found"
+        ? null
+        : noticeWithoutChoice
+          ? { ...reloadNotice, readFailed: true as const }
+          : reloadNotice,
+    retryRead: () => {
+      fileChanges.refresh();
+      refreshViewer();
+    },
+    readableRevision:
+      readable && !readable.truncated && !readable.publicationAttention
+        ? readable.revision
+        : undefined,
     requestRetrySave,
     requestManualReload,
     requestOverwrite,
     resolveReloadNotice,
     saveResolution,
     saveError,
-    saveRetryReady: file.authoritativeData !== null && !publicationBlocked,
+    saveRetryReady: retryBase !== null && !publicationBlocked,
     viewerRefreshKey,
     manualReloadKey,
   };

@@ -1,3 +1,4 @@
+import { initializeScientProject } from "@scientfactory/project-init";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect } from "@effect/vitest";
@@ -157,117 +158,207 @@ it.effect("a HEAD probe that never answers refuses the worktree default instead 
 );
 
 // regression: da6192a0125 unify managed scratch admission and allocation
-it.effect("refuses name-only projects through the real service while the Scient gate is off", () =>
-  Effect.gen(function* () {
-    const sourceThreadId = ThreadId.make("source-thread");
-    const createdProjectId = ProjectId.make("project:named");
-    const providerInstanceId = ProviderInstanceId.make("codex");
-    const caller = {
-      id: sourceThreadId,
-      projectId: ProjectId.make("project:caller"),
-      providerInstanceId,
-      modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      activeRunId: "active-run",
-      archivedAt: null,
-      deletedAt: null,
-    } as OrchestrationV2ThreadShell;
-    const registered: Array<string> = [];
-    const createdProject = {
-      id: createdProjectId,
-      title: "Pinball Stats",
-      workspaceRoot: "/projects/pinball-stats",
-      defaultModelSelection: null,
-      scripts: [],
-      createdAt: "2026-10-01T00:00:00.000Z",
-      updatedAt: "2026-10-01T00:00:00.000Z",
-      deletedAt: null,
-    };
-    const dependencies = Layer.mergeAll(
-      ServerSettings.layerTest(),
-      Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-      NodeCrypto.layer,
-      Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ get: () => Effect.succeed(null) }),
-      Layer.succeed(McpInvocationContext.McpInvocationContext, {
-        environmentId: EnvironmentId.make("environment"),
-        requestNamespace: "session",
-        thread: {
-          threadId: sourceThreadId,
-          providerSessionId: "session",
-          providerInstanceId,
-        },
-        client: undefined,
-        issuedAt: 0,
-        capabilities: new Set(["orchestration" as const]),
-      }),
-      Layer.mock(ThreadManagement.ThreadManagementService)({
-        getThreadShell: () => Effect.succeed(caller),
-      }),
-      Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
-      Layer.mock(Project.ProjectService)({
-        create: (input) =>
-          Effect.sync(() => {
-            registered.push(input.workspaceRoot);
-            return { ...createdProject, id: input.projectId, workspaceRoot: input.workspaceRoot };
-          }),
-        getById: (projectId) =>
-          Effect.succeed(
-            projectId === createdProjectId ? Option.some(createdProject) : Option.none(),
-          ),
-      }),
-      Layer.mock(GitWorkflow.GitWorkflowService)({ repositoryRoot: () => Effect.succeed(null) }),
-      Layer.mock(GitVcsDriver.GitVcsDriver)({}),
-      DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-named-project-" }).pipe(
-        Layer.provide(NodeServices.layer),
-      ),
-    );
-    const toolkit = yield* ProjectToolkit.pipe(
-      Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
-          Layer.provide(ManagedProjectFolders.layer),
-          Layer.provide(dependencies),
-        ),
-      ),
-    );
-    const handle = (params: Parameters<typeof toolkit.handle<"scient_project_create">>[1]) =>
-      toolkit
-        .handle("scient_project_create", params)
-        .pipe(
-          Stream.unwrap,
-          Stream.runCollect,
-          Effect.provide(ManagedProjectFolders.layer.pipe(Layer.provideMerge(dependencies))),
-        );
-
-    for (const extra of [{}, { scripts: [] }, { trackedFolders: [] }]) {
-      const result = yield* handle({ title: "Pinball Stats", ...extra });
-      expect(result.at(-1)?.result).toMatchObject({
-        code: "orchestration_error",
-        message: "Starting a project from just a name is not available on this environment.",
-      });
-    }
-    expect(registered).toEqual([]);
-
-    yield* handle({ title: "Existing", workspaceRoot: "/work/existing" });
-    expect(registered).toEqual(["/work/existing"]);
-
-    for (const extra of [
-      {
-        scripts: [
-          {
-            id: "setup",
-            name: "Setup",
-            command: "true",
-            icon: "configure" as const,
-            runOnWorktreeCreate: false,
+it.effect(
+  "honors the Scient gate and initializes agent-created projects through the real service",
+  () =>
+    Effect.gen(function* () {
+      const sourceThreadId = ThreadId.make("source-thread");
+      const createdProjectId = ProjectId.make("project:named");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const caller = {
+        id: sourceThreadId,
+        projectId: ProjectId.make("project:caller"),
+        providerInstanceId,
+        modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        activeRunId: "active-run",
+        archivedAt: null,
+        deletedAt: null,
+      } as OrchestrationV2ThreadShell;
+      const registered: Array<string> = [];
+      const createdProject = {
+        id: createdProjectId,
+        title: "Pinball Stats",
+        workspaceRoot: "/projects/pinball-stats",
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: "2026-10-01T00:00:00.000Z",
+        updatedAt: "2026-10-01T00:00:00.000Z",
+        deletedAt: null,
+      };
+      const stored = new Map<ProjectId, typeof createdProject>();
+      const dependencies = Layer.mergeAll(
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        NodeCrypto.layer,
+        Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ get: () => Effect.succeed(null) }),
+        Layer.succeed(McpInvocationContext.McpInvocationContext, {
+          environmentId: EnvironmentId.make("environment"),
+          requestNamespace: "session",
+          thread: {
+            threadId: sourceThreadId,
+            providerSessionId: "session",
+            providerInstanceId,
           },
-        ],
-      },
-      { defaultModelSelection: { instanceId: providerInstanceId, model: "gpt-5" } },
-    ]) {
-      const rejected = yield* handle({ title: "Configured", ...extra });
-      expect(rejected.at(-1)?.result).toMatchObject({ code: "invalid_request" });
-    }
-  }),
+          client: undefined,
+          issuedAt: 0,
+          capabilities: new Set(["orchestration" as const]),
+        }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: () => Effect.succeed(caller),
+        }),
+        Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
+        Layer.mock(Project.ProjectService)({
+          create: (input) =>
+            Effect.sync(() => {
+              registered.push(input.workspaceRoot);
+              const saved = {
+                ...createdProject,
+                id: input.projectId,
+                title: input.title,
+                workspaceRoot: input.workspaceRoot,
+              };
+              stored.set(input.projectId, saved);
+              return saved;
+            }),
+          getById: (projectId) => Effect.succeed(Option.fromNullishOr(stored.get(projectId))),
+        }),
+        Layer.mock(GitWorkflow.GitWorkflowService)({ repositoryRoot: () => Effect.succeed(null) }),
+        Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+        DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-named-project-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
+      );
+      const makeHandler = (namedProjectsEnabled: boolean) =>
+        Effect.gen(function* () {
+          const folders = ManagedProjectFolders.layerWithOptions({
+            namedProjectsEnabled,
+            scientProjects: true,
+          });
+          const toolkit = yield* ProjectToolkit.pipe(
+            Effect.provide(
+              McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+                Layer.provide(folders),
+                Layer.provide(dependencies),
+              ),
+            ),
+          );
+          const inbox = (params: Parameters<typeof toolkit.handle<"scient_project_inbox">>[1]) =>
+            toolkit
+              .handle("scient_project_inbox", params)
+              .pipe(
+                Stream.unwrap,
+                Stream.runCollect,
+                Effect.provide(folders.pipe(Layer.provideMerge(dependencies))),
+              );
+          const create = (params: Parameters<typeof toolkit.handle<"scient_project_create">>[1]) =>
+            toolkit
+              .handle("scient_project_create", params)
+              .pipe(
+                Stream.unwrap,
+                Stream.runCollect,
+                Effect.provide(folders.pipe(Layer.provideMerge(dependencies))),
+              );
+          const read = (projectId?: ProjectId) =>
+            toolkit
+              .handle("scient_project_read", projectId ? { projectId } : {})
+              .pipe(
+                Stream.unwrap,
+                Stream.runCollect,
+                Effect.provide(folders.pipe(Layer.provideMerge(dependencies))),
+              );
+          return { create, inbox, read };
+        });
+      const { create: handle } = yield* makeHandler(false);
+
+      for (const extra of [{}, { scripts: [] }, { trackedFolders: [] }]) {
+        const result = yield* handle({ title: "Pinball Stats", ...extra });
+        expect(result.at(-1)?.result).toMatchObject({
+          code: "orchestration_error",
+          message: "Starting a project from just a name is not available on this environment.",
+        });
+      }
+      expect(registered).toEqual([]);
+
+      yield* handle({ title: "Existing", workspaceRoot: "/work/existing" });
+      expect(registered).toEqual(["/work/existing"]);
+
+      for (const extra of [
+        {
+          scripts: [
+            {
+              id: "setup",
+              name: "Setup",
+              command: "true",
+              icon: "configure" as const,
+              runOnWorktreeCreate: false,
+            },
+          ],
+        },
+        { defaultModelSelection: { instanceId: providerInstanceId, model: "gpt-5" } },
+      ]) {
+        const rejected = yield* handle({ title: "Configured", ...extra });
+        expect(rejected.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+      }
+      const { create, inbox, read } = yield* makeHandler(true);
+      const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
+      const parentDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-mcp-create-" });
+      const result = yield* create({
+        title: "Pinball Stats",
+        parentDirectory,
+        startingPoint: "research",
+      });
+      const workspaceRoot = yield* fs.realPath(`${parentDirectory}/Pinball Stats`);
+      expect(result.at(-1)?.result).toMatchObject({ title: "Pinball Stats", workspaceRoot });
+      expect(yield* fs.readFileString(`${workspaceRoot}/PROJECT.md`)).toContain("Research");
+      const projectId = [...stored.values()].find((p) => p.workspaceRoot === workspaceRoot)!.id;
+      const folder = "Inbox - Pinball Stats";
+      expect((yield* read(projectId)).at(-1)?.encodedResult).toMatchObject({
+        inbox: { path: folder, count: 0, root: workspaceRoot },
+      });
+      const originalCaller = { ...caller };
+      Object.assign(caller, {
+        projectId,
+        interactionMode: "plan",
+        runtimeMode: "approval-required",
+      });
+      expect((yield* read()).at(-1)?.encodedResult).toMatchObject({ inbox: { path: folder } });
+      expect((yield* inbox({ action: "remove", folder })).at(-1)?.result).toMatchObject({
+        code: "capability_denied",
+      });
+      const worktreePath = yield* fs.makeTempDirectoryScoped({ prefix: "scient-inbox-worktree-" });
+      yield* Effect.promise(() =>
+        initializeScientProject({ root: worktreePath, title: "Checkout" }),
+      );
+      Object.assign(caller, { ...originalCaller, projectId, worktreePath });
+      expect((yield* read()).at(-1)?.encodedResult).toMatchObject({
+        inbox: { path: "Inbox - Checkout", root: worktreePath },
+      });
+      expect(
+        (yield* inbox({ action: "remove", folder: "Inbox - Checkout" })).at(-1)?.result,
+      ).toMatchObject({ path: null });
+      expect(yield* fs.exists(`${workspaceRoot}/${folder}/.scient-inbox`)).toBe(true);
+      Object.assign(caller, originalCaller);
+      expect((yield* inbox({ projectId, action: "remove", folder })).at(-1)?.result).toMatchObject({
+        path: null,
+      });
+      yield* fs.makeDirectory(`${workspaceRoot}/Courses/Incoming`, { recursive: true });
+      expect((yield* read(projectId)).at(-1)?.encodedResult).toMatchObject({
+        inbox: {
+          path: null,
+          count: 0,
+          root: workspaceRoot,
+          suggestions: ["Courses/Incoming", folder],
+        },
+      });
+      expect(
+        (yield* inbox({ projectId, action: "assign", folder: "Notes" })).at(-1)?.result,
+      ).toMatchObject({ path: "Notes" });
+      expect(yield* fs.exists(`${workspaceRoot}/Notes/.scient-inbox`)).toBe(true);
+      expect(
+        (yield* inbox({ projectId: ProjectId.make("unknown"), action: "create" })).at(-1)?.result,
+      ).toMatchObject({ code: "invalid_request" });
+    }).pipe(Effect.scoped),
 );

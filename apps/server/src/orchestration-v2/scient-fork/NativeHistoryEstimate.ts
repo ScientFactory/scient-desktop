@@ -26,8 +26,8 @@ export const readNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.read"
   sql: SqlClient.SqlClient,
   threadId: ThreadId,
 ) {
-  const body = sql`COALESCE(frozen.item_json, item.payload_json)`;
-  const small = sql`CASE json_extract(${body}, '$.type')
+  const shownBody = sql`COALESCE(frozen.item_json, item.payload_json)`;
+  const strip = (body: typeof shownBody) => sql`CASE json_extract(${body}, '$.type')
     WHEN 'user_message' THEN json_set(json_remove(${body}, '$.context'), '$.text', '')
     WHEN 'assistant_message' THEN json_set(json_remove(${body}, '$.context'), '$.text', '')
     WHEN 'reasoning' THEN json_set(${body}, '$.text', '')
@@ -37,6 +37,8 @@ export const readNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.read"
     WHEN 'proposed_plan' THEN json_set(${body}, '$.markdown', '')
     WHEN 'file_change' THEN json_remove(${body}, '$.diffStr', '$.oldStr', '$.newStr')
     ELSE ${body} END`;
+  // The offset prevents flattening. Stream each payload through a coroutine once
+  // instead of inlining a packed decode into every JSON expression.
   const rows = yield* sql<{
     readonly id: string;
     readonly position: number | null;
@@ -49,20 +51,20 @@ export const readNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.read"
     readonly image_count: number;
     readonly other_count: number;
   }>`
-    WITH shown AS (
-      SELECT history.position, history.source_item_id AS id, ${body} AS body, ${small} AS small,
+    WITH originals AS (
+      SELECT history.position, history.source_item_id AS id, ${shownBody} AS body,
         history.source_thread_id <> ${threadId} AS inherited
-      FROM scient_fork_history AS history
+      FROM scient_read_fork_history AS history
       LEFT JOIN scient_fork_frozen_items AS frozen ON frozen.thread_id = history.thread_id AND frozen.position = history.position
-      LEFT JOIN orchestration_v2_projection_turn_items AS item ON item.turn_item_id = history.source_item_id
+      LEFT JOIN scient_read_turn_items AS item ON item.turn_item_id = history.source_item_id
       WHERE history.thread_id = ${threadId}
       UNION ALL
-      SELECT NULL, item.turn_item_id, ${body}, ${small}, 0
-      FROM orchestration_v2_projection_turn_items AS item
-      LEFT JOIN scient_fork_frozen_items AS frozen ON 0
+      SELECT NULL, item.turn_item_id, item.payload_json, 0
+      FROM scient_read_turn_items AS item
       WHERE item.thread_id = ${threadId} AND NOT EXISTS (
-        SELECT 1 FROM scient_fork_history WHERE thread_id = ${threadId} AND source_item_id = item.turn_item_id)
-    )
+        SELECT 1 FROM scient_read_fork_history WHERE thread_id = ${threadId} AND source_item_id = item.turn_item_id)
+      LIMIT -1 OFFSET 0
+    ), shown AS (SELECT *,${strip(sql`body`)} AS small FROM originals)
     SELECT id, position, CASE WHEN inherited THEN NULL ELSE json_extract(body, '$.runId') END AS run_id,
       CASE WHEN inherited THEN NULL ELSE json_extract(body, '$.providerThreadId') END AS provider_thread_id,
       json_extract(body, '$.type') AS type, octet_length(body) AS raw_bytes, octet_length(small) AS small_bytes,
@@ -91,18 +93,18 @@ export const readNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.read"
     let textBytes = row.raw_bytes + 512;
     if (row.small_bytes <= 128_000) {
       const payload = yield* sql<{ readonly payload_json: string }>`
-        SELECT ${small} AS payload_json
-        FROM orchestration_v2_projection_turn_items AS item
+        SELECT ${strip(sql`body`)} AS payload_json FROM (
+        SELECT ${shownBody} AS body
+        FROM scient_read_turn_items AS item
         LEFT JOIN scient_fork_frozen_items AS frozen
           ON frozen.thread_id = ${threadId} AND frozen.position = ${row.position}
         WHERE item.turn_item_id = ${row.id}
         UNION ALL
-        SELECT ${small} AS payload_json
+        SELECT frozen.item_json AS body
         FROM scient_fork_frozen_items AS frozen
-        LEFT JOIN orchestration_v2_projection_turn_items AS item ON 0
         WHERE frozen.thread_id = ${threadId} AND frozen.position = ${row.position}
           AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${row.id})
-        LIMIT 1
+        LIMIT 1 OFFSET 0)
       `;
       const original = yield* decodeTurnItemRow(payload[0]!.payload_json);
       const item =

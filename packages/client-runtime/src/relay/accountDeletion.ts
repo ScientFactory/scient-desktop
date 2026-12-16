@@ -14,6 +14,9 @@ import type { AtomRegistry } from "effect/reactivity";
 import * as ManagedRelay from "./managedRelay.ts";
 import { managedRelaySessionAtom } from "./managedRelayState.ts";
 
+// managedRelay.ts keeps its own request timeout private; account deletion uses the same 10 s.
+const ACCOUNT_DELETION_REQUEST_TIMEOUT_MS = 10_000;
+
 const isRelayProtectedError = Schema.is(RelayProtectedError);
 
 export class ManagedRelayAccountDeletionError extends Schema.TaggedError<ManagedRelayAccountDeletionError>()(
@@ -76,7 +79,7 @@ export const deleteManagedRelayAccount = Effect.fn(
         })
         .pipe(
           withRelayClientTracing,
-          Effect.timeout(Duration.millis(ManagedRelay.MANAGED_RELAY_REQUEST_TIMEOUT_MS)),
+          Effect.timeout(Duration.millis(ACCOUNT_DELETION_REQUEST_TIMEOUT_MS)),
           Effect.as(true),
           Effect.catch((error) =>
             Effect.logWarning("Sign in with Apple revocation failed; deleting the account anyway", {
@@ -96,7 +99,7 @@ export const deleteManagedRelayAccount = Effect.fn(
         }),
     ),
     Effect.timeoutOrElse({
-      duration: Duration.millis(ManagedRelay.MANAGED_RELAY_REQUEST_TIMEOUT_MS),
+      duration: Duration.millis(ACCOUNT_DELETION_REQUEST_TIMEOUT_MS),
       orElse: () => Effect.fail(new ManagedRelayAccountDeletionError({ reason: "timed-out" })),
     }),
   );

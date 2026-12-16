@@ -3,13 +3,13 @@
  * the user in chat, and keys through Accounts' private card, linked to the connector. A hosted
  * one has nothing to set up here, so the agent hears what it needs and who gives it.
  */
-import { AccountsError, type LocalKeyInput } from "@t3tools/contracts";
+import { AccountsError, isConnectorAvailableIn, type LocalKeyInput } from "@t3tools/contracts";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
 
-import { nextStep } from "../../extensions/ConnectorAgentControl.ts";
+import { ambiguousName, matchConnector, nextStep } from "../../extensions/ConnectorAgentControl.ts";
 import { ConnectorRuntime } from "../../extensions/ExtensionsServices.ts";
 import { agentStatusOf } from "../../extensions/connectors/agentStatus.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
@@ -34,25 +34,36 @@ export const setUpConnector = Effect.fn("AccountsAgent.connectorSetup")(function
   if (Option.isNone(found)) return yield* unavailable("Connectors are unavailable here.");
   const runtime = found.value;
   const inventory = yield* runtime.list();
-  const named = inventory.connectors.filter(
-    (item) => item.serverName === input.connector || same(item.displayName, input.connector),
-  );
-  const connector = named.find((item) => item.local !== undefined) ?? named[0];
-  if (connector === undefined) {
+  const agent = (yield* AgentInvocationContext).providerInstanceId;
+  // A shared display name (two accounts of one service) is refused, not guessed; a local copy
+  // sharing a hosted one's name is still the one set up here.
+  const match = matchConnector(inventory.connectors, input.connector, agent);
+  const locals =
+    match.type === "ambiguous" ? match.candidates.filter((item) => item.local !== undefined) : [];
+  if (match.type === "ambiguous" && locals.length !== 1) {
+    const refused = ambiguousName(input.connector, match.candidates);
+    return yield* new AccountsError({ reason: "invalid-input", message: refused.message });
+  }
+  if (match.type === "none") {
     return yield* new AccountsError({
       reason: "invalid-input",
       message: `No connector is named ${input.connector}. scient_connector_list shows them.`,
     });
   }
   // Before any card, account or change: the person may have given it to other agents only.
-  const agent = (yield* AgentInvocationContext).providerInstanceId;
-  if (connector.agents !== undefined && !connector.agents.includes(agent)) {
+  if (match.type === "hidden") {
     return yield* new AccountsError({
       reason: "invalid-input",
       // The name the agent gave, not the saved one it may not know.
       message: `${input.connector} is not available to this agent. The person can choose this agent on its page in Settings → Extensions.`,
     });
   }
+  const connector = match.type === "ambiguous" ? locals[0]! : match.summary;
+  const scope = yield* accountSessionScope();
+  if (!isConnectorAvailableIn(connector, scope.projectId))
+    return yield* unavailable(
+      `${connector.serverName} isn't available in this project. Check its project access in Settings → Extensions.`,
+    );
   const local = connector.local;
   if (local === undefined) {
     // A hosted service has nothing set up here: say what it needs, and who gives it.
@@ -65,7 +76,6 @@ export const setUpConnector = Effect.fn("AccountsAgent.connectorSetup")(function
         }
       : { status: "needs" as const, missing: [], message: nextStep(connector, status) };
   }
-  const scope = yield* accountSessionScope();
   const fieldFor = (name: string) =>
     local.setup.find(({ field }) => field.key === name || same(field.title, name))?.field;
 

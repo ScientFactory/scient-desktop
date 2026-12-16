@@ -317,6 +317,7 @@ export interface ProviderConnectionActions {
   readonly start: (
     method: ProviderConnectionMethod,
     account?: string,
+    desktopReturn?: string,
   ) => Effect.Effect<ProviderConnectionAttempt, ProviderConnectionActionFailure, Scope.Scope>;
   readonly disconnect: Effect.Effect<void, ProviderConnectionActionFailure, Scope.Scope>;
   /**

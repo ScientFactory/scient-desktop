@@ -191,13 +191,15 @@ What the operating system asks for:
 
 - **macOS:** Scient needs **Screen & System Audio Recording** (to see windows) and
   **Accessibility** (to read windows and act in them). macOS asks on behalf of Scient, not the
-  agent. The provider's settings, and any step macOS refused, show both with an **Allow** button:
-  it asks macOS, which lists Scient in the pane, then opens the pane so you only turn Scient on.
+  agent. Select **Set up** in the provider’s settings or beside a step macOS refused.
+  Drag Scient from the helper into the list, or select **+** and choose Scient.
+  If Scient is already listed, turn on its switch.
+  **Not now** pauses setup. Select **Resume setup** to check which permissions remain.
   In Screen & System Audio Recording, use the top list; **System Audio Recording Only** does not
   let the agent see windows. When you turn on screen recording, macOS offers to quit and reopen
   Scient: choose **Later**. Scient and the agent see the permission at once, with no restart.
 - **Windows:** nothing to allow. The agent cannot act in windows of apps running as administrator
-  unless Scient does too.
+  when Scient runs normally. Complete that step yourself or reopen the other app normally.
 - **Linux (X11):** nothing to allow. Background input needs write access to `/dev/uinput`;
   without it the agent briefly brings a window forward instead. Apps expose their controls when
   the desktop's accessibility support (AT-SPI) is on.

@@ -5182,6 +5182,42 @@ describe("AccountsService profiles and evidence", () => {
       }),
   );
 
+  it.effect(
+    "applies the same independent access and project controls to shared Chrome profiles",
+    () =>
+      Effect.gen(function* () {
+        const { service } = yield* makeHarness();
+        const chrome = { type: "profile", profileId: "chrome-" + "a".repeat(32) } as const;
+        const other = { type: "profile", profileId: "chrome-" + "b".repeat(32) } as const;
+        const main = { type: "profile", profileId: "default" } as const;
+        const open = (target: typeof chrome | typeof main) =>
+          service.authorize(scope, target, "open-profile");
+        for (const target of [chrome, other, main]) {
+          expect(yield* open(target)).toEqual({ decision: "allowed" });
+        }
+        yield* service.setControls({ target: chrome, access: "ask" });
+        const pending = yield* open(chrome).pipe(Effect.forkChild);
+        const approval = yield* waitingApproval(service);
+        expect(approval.target).toEqual(chrome);
+        yield* service.respondApproval(approval.approvalId, "once");
+        expect(yield* Fiber.join(pending)).toEqual({ decision: "allowed" });
+        yield* service.setControls({ target: chrome, access: "off" });
+        expect(yield* open(chrome)).toEqual({ decision: "denied", reason: "off" });
+        expect(yield* open(other)).toEqual({ decision: "allowed" });
+        expect(yield* open(main)).toEqual({ decision: "allowed" });
+        yield* service.setControls({
+          target: chrome,
+          access: "allowed",
+          scope: { type: "projects", projectIds: [ProjectId.make("elsewhere")] },
+        });
+        expect(yield* open(chrome)).toEqual({ decision: "denied", reason: "out-of-scope" });
+        yield* service.setAgentAccess(false);
+        for (const target of [main, other]) {
+          expect(yield* open(target)).toEqual({ decision: "denied", reason: "off" });
+        }
+      }),
+  );
+
   it.effect("keeps a profile merged into Main from agents, by any id they hold", () =>
     Effect.gen(function* () {
       const profileId = BrowserProfileId.make("profile-made");

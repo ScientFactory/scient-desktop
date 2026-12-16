@@ -22,10 +22,10 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ServerConfig from "../../config.ts";
-import * as ScientTestProviderHost from "../testkit/ScientTestProviderHost.ts";
+import * as ScientTestProviderHost from "../../../testkit/ScientTestProviderHost.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type { PiAdapterV2Options } from "@t3tools/provider-pi/server";
+import type { PiAdapterOptions } from "@t3tools/provider-pi/server";
 import { makeScientPiAdapterV2 } from "../../provider/PiDriverComposition.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 
@@ -56,12 +56,12 @@ export const fixture = Effect.fnUntraced(function* (suffix: string, workspace?: 
   const instanceId = ProviderInstanceId.make(`pi-real-${suffix}`);
   const threadId = ThreadId.make(`pi-real-${suffix}`);
   const modelSelection = { instanceId, model: "scient-test/synthetic" };
-  const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  const policy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode: "full-access",
     interactionMode: "default",
     cwd: root,
   });
-  const adapterOptions: PiAdapterV2Options = {
+  const adapterOptions: PiAdapterOptions = {
     instanceId,
     settings: { enabled: true, binaryPath: binary!, launchArgs: "", customModels: [] },
     environment: {
@@ -84,9 +84,9 @@ export const fixture = Effect.fnUntraced(function* (suffix: string, workspace?: 
     });
   const cwd = root;
   const send = Effect.fnUntraced(function* (
-    session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+    session: ProviderAdapter.ProviderAdapterSessionRuntime,
     providerThread: Parameters<
-      ProviderAdapter.ProviderAdapterV2SessionRuntime["resumeThread"]
+      ProviderAdapter.ProviderAdapterSessionRuntime["resumeThread"]
     >[0]["providerThread"],
     ordinal = 1,
     text = "Reply with one short line.",
@@ -182,17 +182,17 @@ export const fixture = Effect.fnUntraced(function* (suffix: string, workspace?: 
   };
 });
 export const collect = Effect.fnUntraced(function* (
-  runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+  runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
 ) {
-  const events: ProviderAdapter.ProviderAdapterV2Event[] = [];
-  const queue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+  const events: ProviderAdapter.ProviderAdapterEvent[] = [];
+  const queue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
   yield* runtime.events.pipe(
     Stream.runForEach((event) =>
       Effect.sync(() => events.push(event)).pipe(Effect.andThen(Queue.offer(queue, event))),
     ),
     Effect.forkScoped({ startImmediately: true }),
   );
-  const take = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+  const take = (predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean) =>
     Queue.take(queue).pipe(Effect.repeat({ until: predicate }));
   return { events, take };
 });
@@ -222,7 +222,7 @@ export const serve = Effect.fnUntraced(function* (handler: NodeHttp.RequestListe
 });
 export const ensure = (
   h: Effect.Success<ReturnType<typeof fixture>>,
-  runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+  runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
 ) =>
   runtime.ensureThread({
     threadId: h.threadId,

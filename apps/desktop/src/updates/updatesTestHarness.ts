@@ -15,6 +15,8 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+// SCIENT-FORK: distinguish update snapshots from automatic restart notices.
+import { UPDATE_STATE_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
@@ -37,10 +39,12 @@ export interface UpdatesHarnessOptions {
   readonly prepareUpdate?: (
     expectedVersion: string,
   ) => Effect.Effect<void, ElectronUpdater.ElectronUpdaterPrepareUpdateError>;
+  readonly readyNativeVersion?: Effect.Effect<string | null>;
   readonly authorizedNativeVersion?: Effect.Effect<string | null>;
   readonly saveBeforeInstall?: Effect.Effect<boolean>;
   readonly lockBeforeInstall?: Effect.Effect<boolean>;
   readonly releaseAfterInstallFailure?: Effect.Effect<void>;
+  readonly prepareInstall?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterQuitAndInstallError>;
   readonly quitAndInstall?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterQuitAndInstallError>;
   readonly stopBackend?: Effect.Effect<void>;
   readonly startBackend?: Effect.Effect<void>;
@@ -51,6 +55,10 @@ export interface UpdatesHarnessOptions {
   readonly packageType?: string | undefined;
   readonly appUpdateYml?: string;
   readonly extractedAppImage?: boolean;
+  // SCIENT-FORK: slow window delivery and synthetic idle activity.
+  readonly beforeBroadcast?: (state: DesktopUpdateState) => Effect.Effect<void>;
+  readonly idleSeconds?: () => number;
+  readonly idleState?: () => ElectronPowerMonitor.ElectronIdleState;
   readonly installRecord?: string | undefined;
   readonly policy?: DesktopUpdatePolicy.UpdatePolicy;
   readonly appVersion?: string;
@@ -67,6 +75,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
     | DesktopEnvironment.DesktopEnvironment
     | DesktopState.DesktopState
     | DesktopUpdates.DesktopUpdates
+    // SCIENT-FORK: idle activity.
+    | ElectronPowerMonitor.ElectronPowerMonitor
     | ElectronUpdater.ElectronUpdater
     | ElectronWindow.ElectronWindow
     | NodeServices.NodeServices,
@@ -74,6 +84,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
     never
   >;
   readonly checkCount: () => number;
+  // SCIENT-FORK: verify the native relaunch flag.
+  readonly relaunches: boolean[];
   readonly quitAndInstalls: () => number;
   readonly installSteps: string[];
   readonly updateRestartMarkers: Set<string>;
@@ -91,6 +103,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
   readonly emit: (eventName: string, payload?: unknown) => void;
 } {
   let checkCount = 0;
+  // SCIENT-FORK: verify the native relaunch flag.
+  const relaunches: boolean[] = [];
   let quitAndInstallCount = 0;
   let downloadCount = 0;
   let allowDowngrade = false;
@@ -149,9 +163,14 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
       downloadCount += 1;
     }).pipe(Effect.andThen(options.downloadUpdate ?? Effect.void)),
     prepareUpdate: (version) => options.prepareUpdate?.(version) ?? Effect.void,
+    readyNativeVersion: options.readyNativeVersion ?? Effect.succeed(null),
     authorizedNativeVersion: options.authorizedNativeVersion ?? Effect.succeed(null),
-    quitAndInstall: () =>
+    prepareInstall: options.prepareInstall ?? Effect.void,
+    // SCIENT-FORK:START — verify the native relaunch flag.
+    quitAndInstall: ({ isForceRunAfter }) =>
       Effect.sync(() => {
+        relaunches.push(isForceRunAfter);
+        // SCIENT-FORK:END
         quitAndInstallCount += 1;
         installSteps.push("quitAndInstall");
       }).pipe(Effect.andThen(options.quitAndInstall ?? Effect.void)),
@@ -168,6 +187,15 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
   } satisfies ElectronUpdater.ElectronUpdater["Service"]);
 
   const layerPowerMonitor = Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor, {
+    // SCIENT-FORK:START — synthetic idle activity.
+    getSystemIdleTime: Effect.sync(() => options.idleSeconds?.() ?? 0),
+    getSystemIdleState: (seconds) =>
+      Effect.sync(
+        () =>
+          options.idleState?.() ??
+          ((options.idleSeconds?.() ?? 0) >= seconds ? ("idle" as const) : ("active" as const)),
+      ),
+    // SCIENT-FORK:END
     onSimpleEvent: (eventName, listener) =>
       Effect.acquireRelease(
         Effect.sync(() => addListener(eventName, listener)),
@@ -187,10 +215,14 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
     clearMain: () => Effect.void,
     prepareReveal: () => Effect.succeed(false),
     reveal: () => Effect.void,
-    sendAll: (_channel, state) =>
-      Effect.sync(() => {
-        sentStates.push(state as DesktopUpdateState);
-      }),
+    // SCIENT-FORK:START — hold one broadcast while a second update arrives.
+    sendAll: Effect.fn("updatesTestHarness.sendAll")(function* (channel: string, state: unknown) {
+      if (channel !== UPDATE_STATE_CHANNEL) return;
+      const snapshot = state as DesktopUpdateState;
+      if (options.beforeBroadcast) yield* options.beforeBroadcast(snapshot);
+      sentStates.push(snapshot);
+    }),
+    // SCIENT-FORK:END
     destroyAll: Effect.sync(() => {
       installSteps.push("destroyAll");
     }),
@@ -302,6 +334,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
           setCustomFrontend: () => Effect.die("unexpected custom frontend change"),
           setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
           // SCIENT-FORK: Scient background running.
+          setAutomaticUpdates: () => Effect.die("unexpected automatic updates toggle"),
           setKeepRunningInBackground: () => Effect.die("unexpected background running toggle"),
           setWslOnly: () => Effect.die("unexpected WSL-only toggle"),
           applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
@@ -409,6 +442,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
   return {
     layer,
     checkCount: () => checkCount,
+    // SCIENT-FORK: verify the native relaunch flag.
+    relaunches,
     quitAndInstalls: () => quitAndInstallCount,
     installSteps,
     updateRestartMarkers,

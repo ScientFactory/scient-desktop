@@ -513,7 +513,7 @@ import {
 } from "./useLatexVisualSearch";
 import {
   clampPdfPage,
-  stepPdfZoom,
+  applyPdfZoomStep,
   pdfFitWidthScale,
   PDF_FIT_WIDTH_PADDING,
 } from "../pdf/pdfReaderModel";
@@ -11441,8 +11441,8 @@ function LatexVisualEditorReady(
   };
   const runReaderAction = (command: string) => {
     if (command === "pdf.find") setSearchFocus((request) => request + 1);
-    else if (command === "pdf.zoomIn") changeZoom(stepPdfZoom(zoom, "in"));
-    else if (command === "pdf.zoomOut") changeZoom(stepPdfZoom(zoom, "out"));
+    else if (command === "pdf.zoomIn") applyPdfZoomStep(zoom, "in", changeZoom);
+    else if (command === "pdf.zoomOut") applyPdfZoomStep(zoom, "out", changeZoom);
     else if (command === "pdf.actualSize") changeZoom(1);
     else return false;
     return true;

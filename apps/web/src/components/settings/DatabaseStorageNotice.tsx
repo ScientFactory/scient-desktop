@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -11,12 +11,12 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, Var } from "gt-react";
+import { useMessages, msg, T, useGT, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { formatFixed } from "../../lib/formatBytes";
+import { formatBytes, formatFixed } from "../../lib/formatBytes";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -39,6 +39,18 @@ const reclaimPermissionsAtom = environmentAtomList(
   serverEnvironment.reclaimDatabaseSpace.permissionAtom,
 );
 
+// SCIENT-FORK:START — share the subscription with the offline reclaim notice.
+const databaseStatuses = environmentAtomList("web-history-storage", (environmentId) =>
+  serverEnvironment.databaseStorage({ environmentId, input: {} }),
+);
+const historyPermissions = environmentAtomList(
+  "web-history-permissions",
+  serverEnvironment.optimizeHistory.permissionAtom,
+);
+// SCIENT-FORK:END
+
+const storageAmount = (bytes: number) =>
+  bytes >= 1024 ** 3 ? formatGiB(bytes) : formatBytes(bytes);
 const formatGiB = (bytes: number) => `${formatFixed(bytes / 1024 ** 3, 1)} GiB`;
 
 /** Offers to reclaim the space on every machine whose database still holds at least 1 GiB of freed pages. */
@@ -77,17 +89,41 @@ export function DatabaseStorageNotice({
         recommendation.status.canReclaim === true &&
         permissions[environmentIds.indexOf(recommendation.environmentId)] === true,
     }));
-  if (visible.length === 0) return null;
+  // SCIENT-FORK:START
+  const key = environmentIdsKey(environmentIds);
+  const statuses = useAtomValue(databaseStatuses(key));
+  const allowed = useAtomValue(historyPermissions(key));
+  const online = environments.flatMap(({ environmentId, label }, i) => {
+    const result = statuses[i];
+    const status = result?._tag === "Success" ? result.value : null;
+    return status?.history
+      ? [
+          <HistoryRow
+            key={environmentId}
+            environmentId={environmentId}
+            label={label}
+            status={status}
+            history={status.history}
+            allowed={allowed[i] === true}
+          />,
+        ]
+      : [];
+  });
+  if (visible.length === 0 && online.length === 0) return null;
+  // SCIENT-FORK:END
   return (
     <SettingsSection id="storage-database" title={gt`Database`}>
-      <SettingsRow
-        title={gt`Reclaim freed database space`}
-        description={
-          visible.every((recommendation) => recommendation.reclaimable)
-            ? gt`These databases still hold space freed by history cleanup.`
-            : gt`These databases still hold space freed by history cleanup. Run the command on each machine to reclaim it. It restarts the background service. Quit the desktop app first if it hosts the environment.`
-        }
-      />
+      {online}
+      {visible.length > 0 && (
+        <SettingsRow
+          title={gt`Reclaim freed database space`}
+          description={
+            visible.every((recommendation) => recommendation.reclaimable)
+              ? gt`These databases still hold space freed by history cleanup.`
+              : gt`These databases still hold space freed by history cleanup. Run the command on each machine to reclaim it. It restarts the background service. Quit the desktop app first if it hosts the environment.`
+          }
+        />
+      )}
       {visible.map(({ environmentId, status, label, reclaimable }) => {
         const dismiss = (
           <Button
@@ -141,6 +177,7 @@ function ReclaimRow({
   readonly status: DatabaseStorageStatus;
   readonly dismiss: ReactNode;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const reclaim = useAtomCommand(serverEnvironment.reclaimDatabaseSpace);
   const [confirming, setConfirming] = useState(false);
@@ -223,3 +260,146 @@ function ReclaimRow({
     />
   );
 }
+
+// SCIENT-FORK:START
+function HistoryRow({
+  environmentId,
+  label,
+  status,
+  history,
+  allowed,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly status: DatabaseStorageStatus;
+  readonly history: NonNullable<DatabaseStorageStatus["history"]>;
+  readonly allowed: boolean;
+}) {
+  const gt = useGT();
+  const optimize = useAtomCommand(serverEnvironment.optimizeHistory);
+  const [pending, setPending] = useState(false);
+  const blocked = history.pacing?.blocked || history.powerBlocked;
+  const working = history.activity === "working" && !blocked;
+  const paused = history.activity === "paused";
+  const canPause =
+    history.activity === "working" ||
+    history.activity === "idle" ||
+    history.activity === "checkpoint" ||
+    history.activity === "low-space" ||
+    history.activity === "active" ||
+    history.activity === "unavailable" ||
+    history.activity === "retry";
+  const pace = history.pacing;
+  const change = async (action: "pause" | "optimize" | "boost" | "automatic") => {
+    setPending(true);
+    const result = await optimize({
+      environmentId,
+      input: { action },
+    }).finally(() => setPending(false));
+    if (result._tag !== "Success" && !isAtomCommandInterrupted(result))
+      toastManager.add({
+        type: "error",
+        title: gt`Could not change history optimization on ${{ environment: label }}`,
+      });
+  };
+  const activity = working
+    ? gt`Optimizing history`
+    : paused
+      ? gt`Paused`
+      : history.activity === "low-space"
+        ? gt`Waiting for free disk space`
+        : history.activity === "checkpoint"
+          ? gt`Waiting for database readers`
+          : history.activity === "unavailable"
+            ? gt`Disk space check unavailable`
+            : history.activity === "retry"
+              ? gt`Some records will retry later`
+              : history.activity === "complete"
+                ? gt`Up to date`
+                : gt`Automatic`;
+  const phase =
+    pace?.phase === "reclaim"
+      ? gt`Returning space to disk`
+      : pace?.phase === "summaries"
+        ? gt`Compressing archived messages`
+        : pace?.phase === "turn_items"
+          ? gt`Compressing tool results`
+          : pace?.phase === "forks"
+            ? gt`Sharing fork history`
+            : pace?.phase === "imports"
+              ? gt`Checking imported records`
+              : pace?.phase === "context_handoffs"
+                ? gt`Compressing handoffs`
+                : activity;
+  const labelText = paused
+    ? activity
+    : blocked
+      ? gt`Waiting for the host’s power settings`
+      : working
+        ? phase
+        : activity;
+  const speed = pace?.requested
+    ? pace.speed !== "background"
+      ? gt`Accelerated`
+      : pace.limited
+        ? gt`Running at reduced speed`
+        : undefined
+    : pace?.speed === "idle"
+      ? gt`Faster while idle`
+      : undefined;
+  return (
+    <SettingsRow
+      title={gt`History on ${{ environment: label }}`}
+      status={
+        <>
+          <span>{labelText}</span>
+          {working && speed && <> · {speed}</>}
+          {working && pace?.minutes !== undefined && (
+            <> · {gt`About ${{ minutes: pace.minutes }} min left in this step`}</>
+          )}
+        </>
+      }
+      description={
+        <>
+          {gt`${{ size: storageAmount(status.databaseBytes) }} database · ${{ free: storageAmount(status.reclaimableBytes) }} available for reuse`}
+          {history.packed + history.removed > 0 && (
+            <span className="block">{gt`${{ packed: history.packed.toLocaleString() }} records optimized · ${{ removed: history.removed.toLocaleString() }} import duplicates removed`}</span>
+          )}
+          {pace && pace.reclaimed > 0 && (
+            <span className="block">{gt`${{ size: storageAmount(pace.reclaimed) }} returned to disk this session`}</span>
+          )}
+        </>
+      }
+      control={
+        allowed && (
+          <div className="flex flex-wrap gap-2">
+            {pace &&
+              !paused &&
+              (history.activity !== "complete" ||
+                (status.incrementalVacuumEnabled && status.reclaimableBytes > 0)) && (
+                <Button
+                  focus="edge"
+                  disabled={pending}
+                  variant="outline"
+                  size="xs"
+                  onClick={() => change(pace.requested ? "automatic" : "boost")}
+                >
+                  {pace.requested ? gt`Return to automatic` : gt`Optimize now`}
+                </Button>
+              )}
+            <Button
+              focus="edge"
+              disabled={pending}
+              variant="outline"
+              size="xs"
+              onClick={() => change(canPause ? "pause" : "optimize")}
+            >
+              {canPause ? gt`Pause` : paused ? gt`Resume` : pace ? gt`Rescan` : gt`Optimize now`}
+            </Button>
+          </div>
+        )
+      }
+    />
+  );
+}
+// SCIENT-FORK:END

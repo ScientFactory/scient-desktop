@@ -1,5 +1,49 @@
 import type { BrowserWindow, WebContents } from "electron";
 
+// The guest stays attached to its original embedder when the native view changes windows.
+export const previewOwners = new WeakMap<WebContents, BrowserWindow>();
+
+export function activePreviewWindow(guest: WebContents) {
+  const container = guest.hostWebContents;
+  const owner = container && previewOwners.get(container);
+  return owner && !owner.isDestroyed() && owner.isFocused() ? owner : undefined;
+}
+
+// A background agent press must never activate its window. Remember a transfer
+// of keyboard focus until that same window next becomes active.
+const pendingReturns = new WeakMap<WebContents, WebContents>();
+
+export function deferAgentFocusReturn(guest: WebContents, host: WebContents) {
+  if (guest.isDestroyed() || host.isDestroyed() || previewOwner(guest) !== host) return;
+  if (guest.focusedFrame || guest.hostWebContents?.focusedFrame) pendingReturns.set(guest, host);
+}
+
+export function consumeAgentFocusReturn(guest: WebContents, host: WebContents) {
+  const pending = pendingReturns.get(guest);
+  pendingReturns.delete(guest);
+  return pending === host;
+}
+
+/** Focus the app only if this guest still owns the keyboard in the foreground window. */
+export function returnPreviewFocus(guest: WebContents, host: WebContents) {
+  if (guest.isDestroyed() || activePreviewWindow(guest)?.webContents !== host) return;
+  const container = guest.hostWebContents;
+  if (
+    (guest.isFocused() && guest.focusedFrame) ||
+    (container && !container.isDestroyed() && container.isFocused() && container.focusedFrame)
+  ) {
+    host.focus();
+  }
+}
+
+export function previewOwner(guest: WebContents | null | undefined): WebContents | null {
+  const host = guest?.hostWebContents;
+  if (!host) return null;
+  const owner = previewOwners.get(host);
+  if (!owner) return host;
+  return owner.isDestroyed() ? null : owner.webContents;
+}
+
 /**
  * The app windows that host browser preview guests, and the window hosting each tab's guest. A
  * tab's host is recorded when its guest registers, because a guest can be destroyed before its
@@ -42,7 +86,7 @@ export class PreviewHostWindows {
   hostOf(guest: WebContents | null | undefined): BrowserWindow | undefined {
     if (!guest || guest.isDestroyed()) return undefined;
     return [...this.#windows].find(
-      (window) => !window.isDestroyed() && guest.hostWebContents === window.webContents,
+      (window) => !window.isDestroyed() && previewOwner(guest) === window.webContents,
     );
   }
 

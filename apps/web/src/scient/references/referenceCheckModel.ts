@@ -4,9 +4,9 @@ import type {
 } from "@scientfactory/scient-sources";
 import { msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
-export function targetLabel(value: string, resolve: MessageResolver = m): string {
+export function targetLabel(value: string, resolve: MessageResolver): string {
   return value === "library"
     ? resolve(msg({ context: "the personal Library of sources" })`Library`)
     : value;
@@ -20,7 +20,7 @@ const GROUPS = [
 
 export function findingGroups(
   findings: ReadonlyArray<ScientReferenceFinding>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ) {
   return GROUPS.flatMap((group) => {
     const members = findings.filter((finding) => finding.severity === group.severity);
@@ -32,7 +32,7 @@ export function findingGroups(
 export function referenceCheckSummary(
   report: ScientReferenceCheckReport,
   active: ReadonlyArray<ScientReferenceFinding>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): { readonly headline: string; readonly details: ReadonlyArray<string> } {
   const problems = active.filter((finding) => finding.severity === "problem").length;
   const warnings = active.filter((finding) => finding.severity === "warning").length;

@@ -4,7 +4,7 @@ import { ProjectionStoreV2 } from "../../ProjectionStore.ts";
 import {
   ProjectionReplay,
   layer as projectionReplayLayer,
-} from "../../testkit/ProjectionReplay.ts";
+} from "../../../../testkit/ProjectionReplay.ts";
 import { fork, remove, run, seed } from "./stressHarness.ts";
 import { EventId, MessageId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";

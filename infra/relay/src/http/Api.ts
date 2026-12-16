@@ -1,4 +1,3 @@
-import { createClerkClient, verifyToken } from "@clerk/backend";
 import { sql as drizzleSql } from "drizzle-orm";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
@@ -68,11 +67,9 @@ import {
 import * as DeliveryAttempts from "../agentActivity/DeliveryAttempts.ts";
 import * as AgentActivityRows from "../agentActivity/AgentActivityRows.ts";
 import * as Devices from "../agentActivity/Devices.ts";
+import * as IdentityProvider from "../auth/IdentityProvider.ts";
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
-// SCIENT-FORK:START clerk-legacy-instance
-import * as ClerkInstances from "../auth/ClerkInstances.ts";
-// SCIENT-FORK:END clerk-legacy-instance
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
@@ -320,10 +317,11 @@ export const layerClientAuth = Layer.effect(
   RelayClientAuth,
   Effect.gen(function* () {
     const config = yield* RelayConfiguration.RelayConfiguration;
+    const identityProvider = yield* IdentityProvider.IdentityProvider;
     return {
       clientBearer: Effect.fn("relay.auth.client.bearer")(function* (httpEffect, { credential }) {
         const token = readHttpAuthorizationCredential(credential);
-        const verified = yield* verifyRelayClientBearerToken(config, token).pipe(
+        const verified = yield* verifyRelayClientBearerToken(config, identityProvider, token).pipe(
           Effect.tapError((error) =>
             Effect.annotateCurrentSpan(
               "relay.auth.clerk_verification_failure",
@@ -1318,6 +1316,7 @@ export const layerTokenApi = HttpApiBuilder.group(
   "token",
   Effect.fnUntraced(function* (handlers) {
     const config = yield* RelayConfiguration.RelayConfiguration;
+    const identityProvider = yield* IdentityProvider.IdentityProvider;
     const random = yield* SecureRandom.SecureRandom;
     const dpopProofs = yield* DpopProofs.DpopProofReplay;
     const relayTokens = yield* RelayTokens.RelayTokens;
@@ -1339,9 +1338,10 @@ export const layerTokenApi = HttpApiBuilder.group(
           return yield* new HttpApiError.Unauthorized({});
         }
 
-        const verified = yield* verifyClerkBearerToken(config, args.payload.subject_token).pipe(
-          Effect.catch(() => relayAuthInvalidError("invalid_bearer")),
-        );
+        const verified = yield* verifyClerkBearerToken(
+          identityProvider,
+          args.payload.subject_token,
+        ).pipe(Effect.catch(() => relayAuthInvalidError("invalid_bearer")));
         if (!verified.sub || !hasExpectedClerkAudience(verified.aud, config.clerkJwtAudience)) {
           return yield* relayAuthInvalidError("invalid_bearer");
         }
@@ -1993,91 +1993,39 @@ function hasExpectedClerkAudience(audience: unknown, expectedAudience: string): 
 }
 
 function verifyClerkBearerToken(
-  config: RelayConfiguration.RelayConfiguration["Service"],
+  identityProvider: IdentityProvider.IdentityProvider["Service"],
   token: string,
 ) {
-  // SCIENT-FORK:START clerk-legacy-instance — verify with the instance that issued the token.
-  const instance = ClerkInstances.clerkInstanceForJwt(config, token);
-  // SCIENT-FORK:END clerk-legacy-instance
-  return Effect.tryPromise({
-    try: () =>
-      verifyToken(token, {
-        // SCIENT-FORK:START clerk-legacy-instance
-        secretKey: Redacted.value(instance.secretKey),
-        // SCIENT-FORK:END clerk-legacy-instance
-        audience: config.clerkJwtAudience,
-      }),
-    catch: (cause) => new ClerkTokenVerificationFailed({ cause }),
-  }).pipe(
+  return identityProvider.verifySessionToken(token).pipe(
+    Effect.mapError((error) => new ClerkTokenVerificationFailed({ cause: error.cause })),
     Effect.withSpan("verify_clerk_bearer_token", {
-      attributes: {
-        "relay.auth.token_length": token.length,
-        // SCIENT-FORK:START clerk-legacy-instance
-        "relay.auth.clerk_instance": instance.name,
-        // SCIENT-FORK:END clerk-legacy-instance
-      },
+      attributes: { "relay.auth.token_length": token.length },
     }),
   );
 }
 
-// SCIENT-FORK:START clerk-legacy-instance — opaque tokens name no issuer: primary, then legacy.
 function verifyClerkOAuthBearerToken(
-  config: RelayConfiguration.RelayConfiguration["Service"],
+  identityProvider: IdentityProvider.IdentityProvider["Service"],
   token: string,
 ) {
-  const primary = verifyClerkOAuthBearerTokenWith(
-    config,
-    ClerkInstances.primaryClerkInstance(config),
-    token,
-  );
-  const legacy = ClerkInstances.legacyClerkInstance(config);
-  return legacy
-    ? primary.pipe(Effect.catch(() => verifyClerkOAuthBearerTokenWith(config, legacy, token)))
-    : primary;
-}
-
-function verifyClerkOAuthBearerTokenWith(
-  config: RelayConfiguration.RelayConfiguration["Service"],
-  instance: ClerkInstances.ClerkInstance,
-  token: string,
-) {
-  // SCIENT-FORK:END clerk-legacy-instance
-  return Effect.tryPromise({
-    try: async () => {
-      const client = createClerkClient({
-        // SCIENT-FORK:START clerk-legacy-instance
-        secretKey: Redacted.value(instance.secretKey),
-        publishableKey: instance.publishableKey,
-        // SCIENT-FORK:END clerk-legacy-instance
-      });
-      const state = await client.authenticateRequest(
-        new Request(config.relayIssuer, {
-          headers: { authorization: `Bearer ${token}` },
-        }),
-        { acceptsToken: "oauth_token" },
-      );
-      const auth = state.toAuth();
-      if (!state.isAuthenticated || !auth.userId) {
-        throw new Error("Clerk OAuth token is not authenticated.");
-      }
-      return { sub: auth.userId };
-    },
-    catch: (cause) => new ClerkTokenVerificationFailed({ cause }),
-  });
+  return identityProvider
+    .verifyOAuthToken(token)
+    .pipe(Effect.mapError((error) => new ClerkTokenVerificationFailed({ cause: error.cause })));
 }
 
 export function verifyRelayClientBearerToken(
   config: RelayConfiguration.RelayConfiguration["Service"],
+  identityProvider: IdentityProvider.IdentityProvider["Service"],
   token: string,
 ) {
-  return verifyClerkBearerToken(config, token).pipe(
+  return verifyClerkBearerToken(identityProvider, token).pipe(
     Effect.flatMap((verified) =>
       verified.sub && hasExpectedClerkAudience(verified.aud, config.clerkJwtAudience)
         ? Effect.succeed({ sub: verified.sub, mode: "clerk_session_bearer" as const })
         : Effect.fail(new ClerkTokenVerificationFailed({ cause: "missing_relay_audience" })),
     ),
     Effect.catch(() =>
-      verifyClerkOAuthBearerToken(config, token).pipe(
+      verifyClerkOAuthBearerToken(identityProvider, token).pipe(
         Effect.map((verified) => ({ ...verified, mode: "clerk_oauth_bearer" as const })),
       ),
     ),

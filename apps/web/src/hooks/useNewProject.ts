@@ -9,23 +9,23 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { type M, msg, useMessages } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { waitForProject } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
 
-function errorMessage(error: unknown): string {
+function errorMessage(error: unknown, m: M): string {
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
     : m(msg("An error occurred."));
 }
 
 export function useNewProject() {
+  const m = useMessages();
   const createNew = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
   const publishRepository = useAtomCommand(sourceControlEnvironment.publishRepository, {
     reportFailure: false,
@@ -53,7 +53,7 @@ export function useNewProject() {
             type: "error",
             title: m(msg`Could not create the ${{ label }} repository`),
             description: m(
-              msg`${{ error: errorMessage(squashAtomCommandFailure(result)) }} Use Publish Repository in the Git menu to try again.`,
+              msg`${{ error: errorMessage(squashAtomCommandFailure(result), m) }} Use Publish Repository in the Git menu to try again.`,
             ),
           }),
         );
@@ -74,13 +74,21 @@ export function useNewProject() {
     input: {
       readonly environmentId: EnvironmentId;
       readonly name: string;
+      readonly zipPath?: string;
+      readonly parentDirectory?: string;
+      readonly startingPoint?: "blank" | "study" | "research";
       readonly publishTo: NewProjectPublishTarget | null;
     },
     openProject: (projectRef: ScopedProjectRef, project: EnvironmentProject) => Promise<void>,
   ): Promise<boolean> => {
     const result = await createNew({
       environmentId: input.environmentId,
-      input: { name: input.name },
+      input: {
+        name: input.name,
+        ...(input.zipPath ? { zipPath: input.zipPath } : {}),
+        ...(input.parentDirectory ? { parentDirectory: input.parentDirectory } : {}),
+        ...(input.startingPoint ? { startingPoint: input.startingPoint } : {}),
+      },
     });
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
@@ -88,7 +96,7 @@ export function useNewProject() {
           stackedThreadToast({
             type: "error",
             title: m(msg("Could not create the project")),
-            description: errorMessage(squashAtomCommandFailure(result)),
+            description: errorMessage(squashAtomCommandFailure(result), m),
           }),
         );
       }
@@ -129,7 +137,7 @@ export function useNewProject() {
           type: "error",
           title: m(msg("Failed to open project")),
           description: m(
-            msg`${{ error: errorMessage(error) }} It will appear in the sidebar once this client catches up.`,
+            msg`${{ error: errorMessage(error, m) }} It will appear in the sidebar once this client catches up.`,
           ),
         }),
       );
@@ -141,7 +149,7 @@ export function useNewProject() {
         stackedThreadToast({
           type: "error",
           title: m(msg("Failed to open project")),
-          description: errorMessage(error),
+          description: errorMessage(error, m),
         }),
       );
     });

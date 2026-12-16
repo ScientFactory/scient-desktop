@@ -21,10 +21,8 @@ it("shows a French message's preview left to right in a Hebrew interface", async
   await using screen = await render(
     <div style={{ position: "relative", width: 600, height: 400 }}>
       <TimelineMinimap
-        hasPersistentGutter
-        hitStrip={{ left: 0, width: 24 }}
-        currentIndex={0}
-        atEnd={false}
+        gutter={24}
+        ref={null}
         items={[
           {
             id: "a",

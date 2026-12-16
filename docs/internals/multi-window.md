@@ -4,7 +4,7 @@ Scient Desktop can show several full app windows at once. Each window is its own
 renderer, with its own React tree, router and stores, loaded from the same
 origin and session as the others and talking to the same backend. Windows share
 no memory. They share state only through the backend (authoritative for
-threads, projects and settings), `localStorage`, Web Locks, and change notices
+threads, projects and settings), `localStorage`, BroadcastChannel, Web Locks, and change notices
 the main process broadcasts. All of these work because every window has the
 same origin and session partition; giving a window its own partition would break
 them.
@@ -77,7 +77,7 @@ unless this window marked the thread unread; the sidebar's project scope belongs
 to the window: adopting never changes it, and a save writes it only when this
 window chose a new one, so storage holds the latest choice for new windows and
 the next launch), compute context bindings, and the
-side panel's per-thread state (`rightPanelSync.ts`). With one window, the stored
+web client’s per-thread panel state (`rightPanelSync.ts`). With one window, the stored
 value always equals the window's own, so each store writes exactly what it wrote
 before. Another window's save is readable before its `storage` event arrives, so
 stashing, taking a stashed prompt and saving its images first adopt what is
@@ -85,14 +85,16 @@ stored, and act on that. Other persisted preferences already follow `storage`
 events or hold state where the last save is harmless. Check a new persisted
 store against this before several windows rely on it.
 
-The side panel splits each thread's entry. Its tabs (surfaces, dismissed device
-tabs, the proactive diff turn) are shared and merge as above. The view (selected
-tab, open, maximized, and the thread details panel) belongs to the window: a
-save writes this window's view over the other windows' tabs, and adopting
-another window's save keeps this window's view. When the tab a window shows was
-closed elsewhere, it selects the tab at the same index. Adopting saves too, so
-storage holds the view of the window that saved or adopted last, and a new or
-reloaded window starts from that.
+On desktop, the original window persists its panel in local storage. Additional
+windows use session storage. Each owns its whole tab list, including the preview
+slot, selection, order and navigation requests. A shared browser session
+snapshot can update a tab but only explicit opens and agent reveals add one.
+Window preferences take their initial value from saved settings. An existing
+window keeps its own file list, dimensions and reading controls.
+
+Closed tabs use a shared Web Lock to read, update and persist history, and a
+second lock to serialize restores. The time of the close request determines
+order even if a browser finishes closing late. Incognito entries remain local.
 
 Settings writes hold a Web Lock and re-read on the change notice. Connection
 catalog edits run under an exclusive Web Lock and invalidate the cached catalog
@@ -127,19 +129,25 @@ the tab's runtime id decide which window mounts it
   from closing a tab that another window still uses, and orders creation after
   a pending close.
 
-Moving the page between windows remounts the webview, so the page reloads and
-loses its scroll position and form input. Windows that do not host the tab keep
-its toolbar current and send commands to the tab, which acts on the host's guest;
-element picking and annotations appear in the host window.
+Each live guest stays attached to a sandboxed document in a WebContentsView.
+The main process reparents that view when the host changes. It checks the
+sender and mount token on updates so cleanup from the old host cannot hide
+the new one. The guest uses the existing partition checks and preload. Input,
+context menus and account requests resolve the current app window. The renderer
+supplies the clipped viewport and can show the last frame while a menu or
+drag preview covers the native view.
 
 ## A side panel tab in its own window
 
-The tab's menu and dragging a tab out of the window both open a window on the
-opener's current route with `panelThread` and `panelTab` search parameters
-(`panelTabWindow.ts`); a pending file save lands first. Before the router starts,
-the new window removes them from the address, selects the tab and maximizes the
-panel. For a browser tab it also takes the host lock once it displays the tab,
-even from a window that shows it, so the page moves to the new window.
+The menu and drag actions wait for pending file saves. A drop on another
+window’s exposed tab bar offers it the tab at the indicated position. Otherwise
+the app opens the conversation with a one-use `panelMove` ticket and maximizes
+the panel. The renderer strips the ticket before starting its router. The tab
+travels over a same-origin BroadcastChannel. Only the selected receiver can
+acknowledge the move, after it displays the tab and registers any live guest.
+A failed open or expired ticket leaves the source entry in place. The sender
+checks object identity before removing it, without closing the underlying
+resource or adding a history entry.
 
 `ChatView` gives the page in the active tab a way to open that tab
 (`PanelTabNewWindowItem.tsx`), so pages with their own menu offer **Open in new
@@ -150,8 +158,9 @@ outside the provider.
 
 dnd-kit reports only the movement its modifiers allow, which stays inside the
 tab strip, so `useTabDragOut` (`tabDragOut.ts`) follows the window's pointer
-events during a tab drag. A drag that ends outside the viewport opens the window
-`atCursor` instead of reordering.
+events during a tab drag. A vertical threshold detaches the tab. Returning close to
+the bar restores reordering. Desktop placement uses the release point, even if
+the pointer moves while the app waits for a save.
 
 ## Known limits
 
@@ -182,12 +191,10 @@ panel view, the side panel tab request from opener to new window, settings and
 catalog notices, the notification election, and preview host ownership. Browser
 tests drag a tab out of the window and back in, move a browser tab to the window
 opened for it, and open the shown tab from the PDF reader's menu except when
-LaTeX hosts that menu. A live check with
-two and three windows covered drafts in different threads, settings and side
-panel tabs updating in the other window, the browser tab placeholder, **Show
-here**, a host window closing, quitting with two windows open, and dragging a
-browser tab out (through synthetic DevTools input) so its page moved to a
-maximized new window. It also read the Dock menu and ran its **New Window** item
+LaTeX hosts that menu. A macOS check with synthetic input moved a live page to a new
+window and moved a tab into an existing strip. The page kept its Chromium
+identity, typed input and navigation state. An earlier check covered drafts,
+settings, the browser placeholder and **Show here**. It also read the Dock menu and ran its **New Window** item
 through the main process's inspector, with one window open and with none.
 **Open in new window** from the Files, PDF, Markdown, LaTeX (Source, PDF and
 Visual) and browser page menus opened that tab maximized in a new window; the

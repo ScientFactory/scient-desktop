@@ -1,7 +1,7 @@
 import type { ProjectFileErrorReason, ProjectFileFailure } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /** What a file surface says when it cannot show a file. */
 export interface FileFailureCopy {
@@ -50,6 +50,14 @@ function readDeniedDescription(input: {
   /** Operating system of the environment that owns the file, e.g. `darwin`. */
   readonly hostOs: string | null;
 }): string {
+  if (
+    input.hostOs === "win32" &&
+    (input.osErrorCode === "EACCES" || input.osErrorCode === "EPERM")
+  ) {
+    return msg(
+      "On the PC that holds the file, check Properties → Security for the file and its folders. If your organization manages access, ask your administrator.",
+    );
+  }
   if (input.osErrorCode === "EACCES") {
     return msg(
       "The operating system denied access to this file. Check the permissions of the file and its folders on the computer that holds it.",
@@ -77,9 +85,9 @@ export function fileReadFailureCopy(input: {
   readonly message: string | null;
   /** How many workspace files the missing path may have meant. */
   readonly candidateCount?: number;
-  readonly resolve?: MessageResolver;
+  readonly resolve: MessageResolver;
 }): FileFailureCopy {
-  const resolve = input.resolve ?? m;
+  const resolve = input.resolve;
   const details = input.message?.trim() || null;
   const copy = (title: string, description: string, retryable = true): FileFailureCopy => ({
     title: resolve(title),
@@ -146,7 +154,7 @@ export function fileReadFailureCopy(input: {
  */
 export function staleCopyNotice(
   reason: ProjectFileErrorReason | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   switch (reason) {
     case "not_found":
@@ -171,7 +179,7 @@ export function staleCopyNotice(
 export function refreshFailureNoticeCopy(
   failure: { readonly reason: ProjectFileErrorReason; readonly osErrorCode: string | null } | null,
   hostOs: string | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): { readonly title: string; readonly description: string } | null {
   switch (failure?.reason) {
     case "not_found":
@@ -193,7 +201,7 @@ export function refreshFailureNoticeCopy(
   }
 }
 
-export function readOnlyNotice(resolve: MessageResolver = m): string {
+export function readOnlyNotice(resolve: MessageResolver): string {
   return resolve(msg("This file is read-only in Files."));
 }
 
@@ -228,7 +236,7 @@ export const MEDIA_FAILURE_COPY: Readonly<
 /** `MEDIA_FAILURE_COPY[kind]` resolved; components pass `useMessages()`. */
 export function mediaFailureCopy(
   kind: MediaFailureKind,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): Pick<FileFailureCopy, "title" | "description"> {
   const copy = MEDIA_FAILURE_COPY[kind];
   return { title: resolve(copy.title), description: resolve(copy.description) };

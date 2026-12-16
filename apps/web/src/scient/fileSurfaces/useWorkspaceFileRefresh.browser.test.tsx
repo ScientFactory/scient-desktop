@@ -39,6 +39,7 @@ vi.mock("~/state/projects", () => ({
 }));
 vi.mock("~/components/files/projectFilesQueryState", () => ({
   clearProjectFileQueryData: mocks.clearFile,
+  getProjectFileQueryAtom: vi.fn(),
   // Markdown persistence, which the refresh hook reaches, also imports these.
   confirmProjectFileQueryData: vi.fn(),
   setProjectFileQueryData: vi.fn(),
@@ -153,21 +154,27 @@ describe("workspace refresh ownership", () => {
       revision: "r1",
     });
 
-    // Confirmation freezes the exact snapshot even if another read completes.
+    // A newer read ends that confirmation: the choice is made again over the newer snapshot.
     mocks.file = {
       ...mocks.file,
       authoritativeData: file("Newer external", "r2"),
     };
     await render(_fixture, { sourcePending: true });
     result = await render(_fixture, { sourcePending: true });
-    expect(result.reloadNotice).toMatchObject({ contents: "External", revision: "r1" });
+    expect(result.reloadNotice).toMatchObject({
+      kind: "external-change",
+      contents: "Newer external",
+      revision: "r2",
+    });
 
+    await act(() => result.requestOverwrite());
+    result = await render(_fixture, { sourcePending: true });
     await act(() => result.resolveReloadNotice("retry"));
     result = await render(_fixture, { sourcePending: true });
     expect(result.saveResolution).toMatchObject({
       action: "retry",
-      contents: "External",
-      revision: "r1",
+      contents: "Newer external",
+      revision: "r2",
     });
     await act(() => result.handleSaveResolutionApplied());
     result = await render(_fixture, { sourcePending: true });
@@ -242,7 +249,7 @@ describe("workspace refresh ownership", () => {
     expect(mocks.file.data?.contents).toBe("My draft");
   });
 
-  it("keeps proven unchanged refusals blocked until their owner completes an ordered review", async () => {
+  it("offers no choice after a proven unchanged refusal until the file is read again", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
@@ -263,21 +270,18 @@ describe("workspace refresh ownership", () => {
     const first = await render(_fixture, { sourcePending: true });
     await act(() => first.handleSaveFailure("report.md", refusal));
     let result = await render(_fixture, { sourcePending: true });
-    await act(() =>
-      result.handleSaveFailure("report.md", Cause.fail(new Error("review read disconnected"))),
-    );
-    result = await render(_fixture, { sourcePending: true });
+    // The notice waits for the read it asked for; until then it has no copy to choose against.
+    expect(result.saveError).toBeNull();
+    expect(result.reloadNotice).toMatchObject({ kind: "external-change", contents: null });
+    expect(mocks.refreshFile).toHaveBeenCalled();
     await act(() => {
       result.requestRetrySave();
-      result.requestManualReload();
       result.resolveReloadNotice("discard");
+      result.resolveReloadNotice("retry");
     });
     result = await render(_fixture, { sourcePending: true });
     expect(result.saveResolution).toBeNull();
-    expect(result.saveError).toMatchObject({ attention: "target_changed", error: refusal });
     expect(mocks.clearFile).not.toHaveBeenCalled();
-    await act(() => result.handleSaveResolutionApplied());
-    expect((await render(_fixture, { sourcePending: true })).saveError).toBeNull();
     expect(mocks.file.data?.contents).toBe("My draft");
   });
 
@@ -347,6 +351,8 @@ describe("workspace refresh ownership", () => {
       contents: "Disk",
       revision: "r1",
     });
+    expect(mocks.clearFile).not.toHaveBeenCalled();
+    await act(() => result.handleSaveResolutionApplied("discard"));
     expect(mocks.clearFile).toHaveBeenCalledWith(
       input.environmentId,
       input.cwd,
@@ -368,11 +374,26 @@ describe("workspace refresh ownership", () => {
     let result = await render(_fixture, { sourcePending: true });
     vi.clearAllMocks();
 
+    await act(() => result.retryRead());
+    result = await render(_fixture, { sourcePending: true });
+    expect(mocks.refreshWatcher).toHaveBeenCalledOnce();
+    expect(mocks.refreshFile).toHaveBeenCalledOnce();
+    expect(result.reloadNotice).toBeNull();
+    expect(mocks.clearFile).not.toHaveBeenCalled();
+
     await act(() => result.requestManualReload());
     result = await render(_fixture, { sourcePending: true });
 
     expect(mocks.clearFile).not.toHaveBeenCalled();
     expect(result.reloadNotice).toMatchObject({ kind: "manual-reload", contents: "Disk" });
+
+    mocks.file.authoritativeData = null;
+    await act(() => result.cancelReloadNotice());
+    result = await render(_fixture, { sourcePending: true });
+    await act(() => result.requestManualReload());
+    result = await render(_fixture, { sourcePending: true });
+    expect(result.reloadNotice).toMatchObject({ kind: "manual-reload", contents: null });
+    expect(result.reloadNotice?.readFailed).toBeUndefined();
   });
 });
 

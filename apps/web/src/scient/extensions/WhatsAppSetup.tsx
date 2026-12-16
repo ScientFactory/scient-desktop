@@ -1,3 +1,4 @@
+import { useScientAnalyticsView } from "../analytics/client";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type EnvironmentId,
@@ -218,7 +219,7 @@ function useDeviceLink(
     setPending(true);
     const result = await command({ environmentId, input: {} });
     setPending(false);
-    setError(whatsAppFailureMessage(result));
+    setError(whatsAppFailureMessage(result, messages));
   };
 
   const state = status?.state;
@@ -381,6 +382,12 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
   const gt = useGT();
   const messages = useMessages();
   const { environmentId, canWrite } = useExtensionsEnvironment();
+  useScientAnalyticsView(
+    canWrite ? { name: "feature.viewed", properties: { feature: "whatsapp.setup" } } : null,
+    environmentId,
+    undefined,
+    true,
+  );
   const { status, error: statusError } = useWhatsAppStatus(canWrite ? environmentId : null);
   const elsewhere = useElsewhereLabel(environmentId);
   const link = useDeviceLink(environmentId, status, elsewhere);

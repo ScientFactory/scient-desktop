@@ -97,13 +97,16 @@ it.layer(NodeServices.layer)("Cursor WSL packaged fallback", (it) => {
               };
             });
           },
-          readDirectory: (target) => {
+          readDirectoryEntries: (target) => {
             const member = archiveMember(target);
-            if (member === undefined) return fs.readDirectory(target);
+            if (member === undefined) return fs.readDirectoryEntries(target);
             return Effect.sync(() => {
               const entry = archiveEntry(member);
               if (!("files" in entry)) throw new Error(`Expected archive directory: ${member}`);
-              return Object.keys(entry.files);
+              return Object.entries(entry.files).map(([name, child]) => ({
+                name,
+                type: "files" in child ? "Directory" : "link" in child ? "SymbolicLink" : "File",
+              }));
             });
           },
           readFile: (target) => {

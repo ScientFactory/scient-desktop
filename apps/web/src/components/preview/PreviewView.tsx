@@ -1,6 +1,7 @@
+import { useBrowserQuotes, useBrowserQuoteFind } from "~/scient/chat/browserQuote";
 import { isElectron } from "~/env";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
@@ -211,7 +212,9 @@ function ServerTabFileNotShown(props: {
 
 function focusPreviewWebview(runtimeTabId: string) {
   document
-    .querySelector<HTMLElement>(`[data-preview-viewport="${CSS.escape(runtimeTabId)}"] webview`)
+    .querySelector<HTMLElement>(
+      `[data-preview-viewport="${CSS.escape(runtimeTabId)}"] [data-preview-tab]`,
+    )
     ?.focus();
 }
 
@@ -237,7 +240,11 @@ export function PreviewView({
   const gt = useGT();
   const messages = useMessages();
   const urlInputRef = useRef<HTMLInputElement | null>(null);
-  const [find, setFind] = useState<{ tabId: string; requestId: number } | null>(null);
+  const [find, setFind] = useState<{
+    tabId: string;
+    requestId: number;
+    quote?: { tabId: string; query: string };
+  } | null>(null);
   const [pickActive, setPickActive] = useState(false);
   // SCIENT-FORK:START — a guessed address that can't be reached offers a search for what was typed.
   const [typedGuess, setTypedGuess] = useState<{
@@ -334,6 +341,14 @@ export function PreviewView({
     visible && showEmptyState && !isServerTab ? (runtimeTabId ?? null) : null,
   );
   // SCIENT-FORK:END
+  useBrowserQuotes(
+    threadRef,
+    tabId ?? null,
+    showPage && desktopOverlay?.hasWebContents && !showEmptyState && !isUnreachable && !pickActive
+      ? runtimeTabId
+      : null,
+    url,
+  );
   const serverStreamPending =
     isServerTab && !showEmptyState && !isUnreachable && serverStreamSettledTabId !== runtimeTabId;
   const controller = desktopOverlay?.controller ?? "none";
@@ -439,7 +454,7 @@ export function PreviewView({
         title: gt`Could not open this address`,
         description: isPreviewUrlNormalizationError(error)
           ? gt`Enter an http or https URL.`
-          : (thrownErrorMessage(error, m) ?? gt`An error occurred.`),
+          : (thrownErrorMessage(error, messages) ?? gt`An error occurred.`),
       });
     }
   };
@@ -461,7 +476,7 @@ export function PreviewView({
         title: gt`Could not open this address`,
         description: isPreviewUrlNormalizationError(error)
           ? gt`Enter an http or https URL.`
-          : (thrownErrorMessage(error, m) ?? gt`An error occurred.`),
+          : (thrownErrorMessage(error, messages) ?? gt`An error occurred.`),
       });
     }
   };
@@ -487,7 +502,7 @@ export function PreviewView({
       toastManager.add({
         type: "error",
         title: gt`Unable to change the browser tab`,
-        description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+        description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
       });
       return;
     }
@@ -513,6 +528,19 @@ export function PreviewView({
     !isServerTab &&
     !showEmptyState &&
     !isUnreachable;
+  // SCIENT-FORK:START — use Chromium Find to revisit an open browser quote.
+  const quoteFind = useBrowserQuoteFind(({ request }) =>
+    visible && canFindInPage && request?.tabId === runtimeTabId ? request : null,
+  );
+  if (quoteFind && quoteFind !== find?.quote) {
+    setFind({ tabId: quoteFind.tabId, requestId: (find?.requestId ?? 0) + 1, quote: quoteFind });
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- acknowledge only the activation this view consumed.
+  useEffect(() => {
+    if (quoteFind && useBrowserQuoteFind.getState().request === quoteFind)
+      useBrowserQuoteFind.setState({ request: null });
+  }, [quoteFind]);
+  // SCIENT-FORK:END
   const handleFind = () => {
     if (!canFindInPage) {
       toastManager.add({ type: "info", title: gt`Find on page isn't available for this page` });
@@ -616,7 +644,7 @@ export function PreviewView({
       toastManager.add({
         type: "error",
         title: gt`Unable to move the browser tab`,
-        description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+        description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
       });
       return;
     }
@@ -687,7 +715,7 @@ export function PreviewView({
       toastManager.add({
         type: "error",
         title: gt`Unable to update popped-out preview`,
-        description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+        description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
       });
     });
   };
@@ -725,7 +753,7 @@ export function PreviewView({
       if (artifact.blob === undefined || artifact.sizeBytes > maxBytes) {
         return "error" in limit
           ? limit.error
-          : fileAttachmentTooLargeMessage(name, artifact.blob ? maxBytes : readableBytes, m);
+          : fileAttachmentTooLargeMessage(name, artifact.blob ? maxBytes : readableBytes, messages);
       }
       if (composerRef?.current?.getAttachmentTargetKey() !== draftKey) return wrongChat;
       file = new File([artifact.blob], name, { type: artifact.mimeType });
@@ -791,7 +819,7 @@ export function PreviewView({
       renderCaptureToast();
     };
     const failureDescription = (error: unknown) =>
-      thrownErrorMessage(error, m) ?? gt`An error occurred.`;
+      thrownErrorMessage(error, messages) ?? gt`An error occurred.`;
 
     function attachToChat() {
       if (attaching) return;
@@ -854,7 +882,7 @@ export function PreviewView({
           toastManager.add({
             type: "error",
             title: gt`Unable to stop recording`,
-            description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+            description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
           });
         },
       );
@@ -862,7 +890,7 @@ export function PreviewView({
     }
     if (record) {
       void startBrowserRecording(runtimeTabId, threadRef, tabId).catch((error) => {
-        const description = thrownErrorMessage(error, m) ?? gt`An error occurred.`;
+        const description = thrownErrorMessage(error, messages) ?? gt`An error occurred.`;
         if (isBrowserRecordingStartCancelledError(error)) return;
         toastManager.add({
           type: "error",
@@ -878,7 +906,7 @@ export function PreviewView({
         toastManager.add({
           type: "error",
           title: gt`Unable to capture screenshot`,
-          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
         });
       },
     );
@@ -1068,6 +1096,10 @@ export function PreviewView({
   const desktopSlotShown = Boolean(
     runtimeTabId && snapshot && !isServerTab && !showEmptyState && previewBridge,
   );
+  // SCIENT-FORK:START — Native views paint above DOM controls. Leave room for Find.
+  const nativePage = desktopSlotShown && Boolean(window.desktopBridge?.previewSurface);
+  const nativeFind = nativePage && find && canFindInPage && find.tabId === runtimeTabId;
+  // SCIENT-FORK:END
   const pageOverlays = (
     <>
       {runtimeTabId &&
@@ -1082,13 +1114,19 @@ export function PreviewView({
         />
       ) : null}
       {controller === "agent" ? (
-        <div className="pointer-events-none absolute start-3 top-3 z-40 rounded-full border border-border/70 bg-background/90 px-2.5 py-1 text-[11px] font-medium shadow-sm backdrop-blur">
+        <div
+          // SCIENT-FORK:START — Mirror the translated label in the native container.
+          data-preview-agent=""
+          // SCIENT-FORK:END
+          className="pointer-events-none absolute start-3 top-3 z-40 rounded-full border border-border/70 bg-background/90 px-2.5 py-1 text-[11px] font-medium shadow-sm backdrop-blur"
+        >
           <T>Agent controlling browser</T>
         </div>
       ) : null}
       {find && canFindInPage && find.tabId === runtimeTabId ? (
         <PreviewFindBar
-          key={find.tabId}
+          key={find.quote ? find.tabId + find.requestId : find.tabId}
+          initialQuery={find.quote?.query}
           tabId={find.tabId}
           focusRequestId={find.requestId}
           onClose={closeFind}
@@ -1326,9 +1364,13 @@ export function PreviewView({
               key={runtimeTabId}
               tabId={runtimeTabId}
               visible={showPage && !isUnreachable}
-              className="absolute inset-0 h-full w-full"
+              // SCIENT-FORK:START — Native Find stays in the host, above the page.
+              className={
+                nativeFind ? "absolute inset-x-0 top-14 bottom-0" : "absolute inset-0 h-full w-full"
+              }
             >
-              {pageOverlays}
+              {nativePage ? null : pageOverlays}
+              {/* SCIENT-FORK:END */}
             </BrowserSurfaceSlot>
           ) : (
             <div className="flex h-full items-center justify-center p-8 text-center">
@@ -1368,7 +1410,9 @@ export function PreviewView({
         {snapshot && desktopOverlay ? (
           <ZoomIndicator zoomFactor={desktopOverlay.zoomFactor} />
         ) : null}
-        {desktopSlotShown ? null : pageOverlays}
+        {/* SCIENT-FORK:START — Native overlays use the full panel, including Find. */}
+        {desktopSlotShown && !nativePage ? null : pageOverlays}
+        {/* SCIENT-FORK:END */}
         {navStatus._tag === "LoadFailed" && navStatus.download ? (
           <div className="absolute inset-0 z-10 bg-background">
             <ServerTabFileNotShown

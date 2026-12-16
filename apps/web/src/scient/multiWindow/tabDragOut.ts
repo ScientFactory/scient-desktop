@@ -6,6 +6,7 @@ import type { RightPanelSurface } from "~/rightPanelStore";
 interface Point {
   readonly x: number;
   readonly y: number;
+  readonly detached: boolean;
 }
 
 interface TrackedDrag {
@@ -16,16 +17,54 @@ interface TrackedDrag {
 const outsideWindow = (point: Point) =>
   point.x < 0 || point.y < 0 || point.x >= window.innerWidth || point.y >= window.innerHeight;
 
-function trackPointer(): TrackedDrag {
+function trackPointer(start: Event): TrackedDrag {
+  const tab =
+    start.target instanceof Element ? start.target.closest<HTMLElement>("[data-active-tab]") : null;
+  const strip = tab?.closest("[data-right-panel-tabbar]")?.getBoundingClientRect();
+  const pointer = "pointerId" in start ? start.pointerId : undefined;
+  const shadow = document.createElement("div");
+  shadow.className =
+    "pointer-events-none fixed top-0 z-[2147483647] max-w-60 truncate rounded-lg border border-border bg-background px-4 py-2 text-sm text-foreground shadow-xl";
+  shadow.style.left = "0";
+  shadow.textContent = tab?.innerText.trim() ?? "";
+  shadow.setAttribute("aria-hidden", "true");
+  shadow.dataset.detachedTab = "";
+  if (tab && typeof pointer === "number" && tab.hasPointerCapture(pointer) === false) {
+    try {
+      tab.setPointerCapture(pointer);
+    } catch {
+      /* No active pointer for synthetic inputs. */
+    }
+  }
   let point: Point | null = null;
   const follow = (event: PointerEvent) => {
-    point = { x: event.clientX, y: event.clientY };
+    if (pointer !== undefined && event.pointerId !== pointer) return;
+    const y = event.clientY;
+    const threshold = point?.detached ? 10 : 42;
+    const detached = !!strip && (y < strip.top - threshold || y > strip.bottom + threshold);
+    point = {
+      x: event.clientX,
+      y,
+      detached,
+    };
+    if (detached && tab) {
+      if (!shadow.isConnected) document.body.append(shadow);
+      shadow.style.transform = `translate3d(${event.clientX + 10}px,${y + 8}px,0)`;
+      tab.style.opacity = "0.35";
+    } else {
+      shadow.remove();
+      tab?.style.removeProperty("opacity");
+    }
   };
   window.addEventListener("pointermove", follow, true);
   window.addEventListener("pointerup", follow, true);
   return {
     point: () => point,
     stop: () => {
+      shadow.remove();
+      tab?.style.removeProperty("opacity");
+      if (tab && typeof pointer === "number" && tab.hasPointerCapture(pointer))
+        tab.releasePointerCapture(pointer);
       window.removeEventListener("pointermove", follow, true);
       window.removeEventListener("pointerup", follow, true);
     },
@@ -40,7 +79,10 @@ function trackPointer(): TrackedDrag {
 export function useTabDragOut(
   surfaces: readonly RightPanelSurface[],
   onOpen:
-    | ((surface: RightPanelSurface, options: { readonly atCursor: boolean }) => void)
+    | ((
+        surface: RightPanelSurface,
+        options: { readonly atCursor: boolean; readonly dropPoint?: { x: number; y: number } },
+      ) => void)
     | undefined,
 ) {
   const drag = useRef<TrackedDrag | null>(null);
@@ -63,9 +105,9 @@ export function useTabDragOut(
   return {
     /** The tab strip's drag handlers; a tab dropped inside the window goes to `onDragEnd`. */
     handlers: (onDragEnd: (event: DragEndEvent) => void) => ({
-      onDragStart: () => {
+      onDragStart: (start: Event) => {
         finish();
-        if (onOpen) drag.current = trackPointer();
+        if (onOpen) drag.current = trackPointer(start);
       },
       onDragCancel: () => {
         finish();
@@ -73,10 +115,16 @@ export function useTabDragOut(
       onDragEnd: (event: DragEndEvent) => {
         const point = finish();
         const surface =
-          onOpen && point !== null && outsideWindow(point)
+          onOpen && point !== null && (outsideWindow(point) || point.detached)
             ? surfaces.find((entry) => entry.id === String(event.active.id))
             : undefined;
-        if (surface) onOpen?.(surface, { atCursor: true });
+        if (surface && point)
+          onOpen?.(surface, {
+            atCursor: true,
+            ...(window.desktopBridge?.additionalAppWindow !== undefined
+              ? { dropPoint: { x: point.x, y: point.y } }
+              : {}),
+          });
         else onDragEnd(event);
       },
     }),

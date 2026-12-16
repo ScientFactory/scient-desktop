@@ -24,7 +24,6 @@ import { Label } from "../../components/ui/label";
 import { Radio, RadioGroup } from "../../components/ui/radio-group";
 import { Switch } from "../../components/ui/switch";
 import { toastManager } from "../../components/ui/toast";
-import { m } from "../../i18n/messages";
 import {
   exportConversation,
   prepareConversationExport,
@@ -112,20 +111,22 @@ function ConversationExportDialog({ request }: { readonly request: OpenRequest }
         setState(initialExportDialogState(registrations, request.format));
       },
       (cause: unknown) => {
-        if (!cancelled) setLoading({ _tag: "failed", message: exportErrorMessage(cause) });
+        if (!cancelled) {
+          setLoading({ _tag: "failed", message: exportErrorMessage(cause, messages) });
+        }
       },
     );
     return () => {
       cancelled = true;
     };
-  }, [registrations, request, threadRef.environmentId, threadRef.threadId]);
+  }, [messages, registrations, request, threadRef.environmentId, threadRef.threadId]);
 
   // The format became available here (Word, once Pandoc is installed): read
   // the conversation again so the options appear.
   const formatAvailable = () => {
     prepareConversationExport(threadRef.environmentId, threadRef.threadId).then(
       (preparation) => setLoading({ _tag: "ready", preparation }),
-      (cause: unknown) => setError(exportErrorMessage(cause)),
+      (cause: unknown) => setError(exportErrorMessage(cause, messages)),
     );
   };
 
@@ -168,7 +169,7 @@ function ConversationExportDialog({ request }: { readonly request: OpenRequest }
                 ? {}
                 : {
                     actionProps: {
-                      children: m(msg({ context: "verb, opens the exported file" })`Open`),
+                      children: messages(msg({ context: "verb, opens the exported file" })`Open`),
                       // A sidebar export's conversation may not be the one on screen.
                       onClick: () => showInOwningThread(navigate, threadRef, open),
                     },
@@ -177,7 +178,7 @@ function ConversationExportDialog({ request }: { readonly request: OpenRequest }
               produced.warnings.length > 0
                 ? {
                     type: "warning",
-                    title: m(msg`${{ title: produced.title }} with notes`),
+                    title: messages(msg`${{ title: produced.title }} with notes`),
                     description: produced.warnings.map((warning) => warning.message).join("\n"),
                     ...openAction,
                   }
@@ -207,25 +208,28 @@ function ConversationExportDialog({ request }: { readonly request: OpenRequest }
             const saved = await saveConversationExport(threadRef.environmentId, result.file);
             if (saved._tag === "cancelled") break completeOperation;
             if (saved._tag === "failed") {
-              setError(saveFailureMessage(saved));
+              setError(saveFailureMessage(saved, messages));
               break completeOperation;
             }
             toastManager.add({
               type: "success",
-              title: saved._tag === "saved" ? m(msg("Export saved")) : m(msg("Download started")),
+              title:
+                saved._tag === "saved"
+                  ? messages(msg("Export saved"))
+                  : messages(msg("Download started")),
               description: saved._tag === "saved" ? saved.path : result.file.fileName,
             });
           }
           if (result.warnings.length > 0) {
             toastManager.add({
               type: "warning",
-              title: m(msg("Exported with notes")),
+              title: messages(msg("Exported with notes")),
               description: result.warnings.map((warning) => warning.message).join("\n"),
             });
           }
           closeRequest();
         } catch (cause) {
-          setError(exportErrorMessage(cause));
+          setError(exportErrorMessage(cause, messages));
           // A Pandoc that no longer starts makes Word unavailable with a reinstall
           // offer; read availability again so the dialog shows it.
           if (exportRequest.format === "docx") formatAvailable();

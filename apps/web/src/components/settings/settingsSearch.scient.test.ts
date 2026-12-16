@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { mFallback, type Msg } from "gt-react";
+import { mSource, type Msg } from "gt-react";
 
 import { searchSettings, SETTINGS_SEARCH_ITEMS, type SettingsSearchItem } from "./settingsSearch";
 
@@ -38,7 +38,7 @@ describe("searchSettings in a right-to-left translation", () => {
       { id: "word-wrap", title: "Word wrap", to: "/settings/general" },
     ];
     const hebrew = (message: string | Msg) =>
-      message === "Word wrap" ? "גלישת שורות ב־\u2068fixture-project\u2069" : mFallback(message);
+      message === "Word wrap" ? "גלישת שורות ב־\u2068fixture-project\u2069" : mSource(message);
     expect(searchSettings("שורות ב־fixture", items, hebrew).map((item) => item.id)).toEqual([
       "word-wrap",
     ]);
