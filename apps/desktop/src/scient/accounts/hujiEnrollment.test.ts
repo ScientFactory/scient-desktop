@@ -136,7 +136,10 @@ it.each([true, false])(
       expect(host.closed).toBe(success);
       finishHujiTrial(22, { ...input, success: true });
       expect(host.closed).toBe(success);
-      if (!success) expect(host.messages.at(-1)).toContain("wasn’t confirmed");
+      if (!success) {
+        expect(host.messages.at(-1)).toContain("wasn’t confirmed");
+        expect(host.messages.at(-1)).toContain("Close this window for details");
+      }
     } finally {
       if (!host.closed) host.destroy();
     }

@@ -328,6 +328,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await screen.rerender(dialog(9));
   await guide.click();
   await page.getByRole("button", { name: /Continue with HUJI/ }).click();
+  await expect.element(page.getByLabelText("University email")).toHaveFocus();
   const proceed = page.getByRole("button", { name: "Continue", exact: true });
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByRole("button", { name: /Continue with HUJI/ }).click();

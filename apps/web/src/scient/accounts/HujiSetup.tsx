@@ -213,6 +213,8 @@ export function HujiSetup({
     <Input
       id={identityId}
       ref={id}
+      autoFocus={step === "enroll" && !editEmail}
+      focusTone="neutral"
       className={numericField}
       type="text"
       dir="ltr"
@@ -338,6 +340,7 @@ export function HujiSetup({
                       >{gt`University email`}</label>
                       <Input
                         id={emailId}
+                        autoFocus
                         type="email"
                         dir="ltr"
                         value={email}

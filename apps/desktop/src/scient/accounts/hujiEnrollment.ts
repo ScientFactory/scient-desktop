@@ -34,15 +34,96 @@ if(!email.value)email.value=${JSON.stringify(input.email)};
 id.scrollIntoView({block:"center",inline:"nearest"});
 })()`;
 
+const guideHeight = 116;
+// Only fixed, localized copy belongs in the guide. Never interpolate HUJI page data.
+const guideCopy = (hebrew: boolean) =>
+  hebrew
+    ? ({
+        details: ["אימות במסרון", "בדקו את הפרטים והזינו באתר את הקוד שקיבלתם במסרון."],
+        unknown: [
+          "השלימו את האימות במסרון",
+          "אם קוד ה־QR כבר מוצג, שמרו אותו ואת הקוד האישי לפני הסגירה.",
+        ],
+        blocked: [
+          "לא ניתן לקרוא את העמוד",
+          "אם מופיע קוד QR, שמרו אותו ואת הקוד האישי ובחרו בשימוש בהגדרה קיימת.",
+        ],
+        show: ["הציגו את קוד ה־QR", "אם הקוד מוסתר, בחרו בהצגת הקוד. אין צורך לסרוק בטלפון."],
+        recover: [
+          "קוד ה־QR לא זוהה",
+          "אם הקוד מוסתר, הציגו אותו. אם הוא גלוי, שמרו אותו ואת הקוד האישי ובחרו בשימוש בהגדרה קיימת.",
+        ],
+        pin: ["רשמו את הקוד האישי", "בחרו בהמשך כדי להזין אותו ב־Scient."],
+        testing: ["הכניסה נבדקת…", "אין צורך לסרוק. החלון ייסגר אם הבדיקה תצליח."],
+        failed: [
+          "הכניסה לא אושרה",
+          "שמרו את הקוד האישי ואת קוד ה־QR במקום בטוח וסגרו את החלון לפרטים.",
+        ],
+        unreadable: [
+          "לא ניתן לקרוא את פרטי ההגדרה",
+          "שמרו את הקוד האישי ואת קוד ה־QR, סגרו את החלון ובחרו בשימוש בהגדרה קיימת.",
+        ],
+      } as const)
+    : ({
+        details: [
+          "Verify by text message",
+          "Check your details below and enter the code HUJI sends you.",
+        ],
+        unknown: [
+          "Finish SMS verification",
+          "If a QR is already visible, keep it and your PIN before closing.",
+        ],
+        blocked: [
+          "Scient can’t read this page",
+          "If you see a QR, keep it and your PIN, then close and choose Use existing setup.",
+        ],
+        show: [
+          "Choose Show QR if the code is hidden",
+          "Scient will read it. No phone scan needed.",
+        ],
+        recover: [
+          "Scient hasn’t found the QR yet",
+          "Choose Show QR if hidden. If visible, keep it and your PIN, then close and choose Use existing setup.",
+        ],
+        pin: ["Note the PIN on this page", "Choose Continue to enter it in Scient."],
+        testing: ["Testing sign-in…", "No phone scan needed. This window closes on success."],
+        failed: [
+          "Sign-in wasn’t confirmed",
+          "Keep your PIN and QR secure. Close this window for details.",
+        ],
+        unreadable: [
+          "Couldn’t read the setup",
+          "Keep your PIN and QR, then close this window and choose Use existing setup.",
+        ],
+      } as const);
+
 // The guide and HUJI have separate web contents. The website cannot access the desktop bridge, other profiles or the person's conversations.
-const guide = (
-  hebrew: boolean,
-) => `<!doctype html><html dir="${hebrew ? "rtl" : "ltr"}"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'">
-<style>:root{color-scheme:light dark}body{margin:0;padding:12px 18px;font:14px/1.5 system-ui;display:flex;gap:24px;align-items:center}
-div{flex:1}p{margin:4px 0;opacity:.82}a{align-self:flex-start;display:grid;place-items:center;width:32px;height:32px;color:inherit;border-radius:8px;text-decoration:none;font-size:22px}a[hidden]{display:none}#continue{font-size:14px;width:auto;padding-inline:10px;align-self:center;border:1px solid currentColor}a:hover{background:color-mix(in srgb,currentColor 9%,transparent)}</style>
-<div><b>${hebrew ? "האוניברסיטה העברית" : "Hebrew University"} · gauth.huji.ac.il</b><p role="status">${hebrew ? "בדקו את הפרטים והשלימו את האימות במסרון." : "Check your details and verify by text message."}</p></div>
+const guide = (hebrew: boolean, [title, detail]: readonly [string, string]) => `<!doctype html>
+<html lang="${hebrew ? "he" : "en"}" dir="${hebrew ? "rtl" : "ltr"}">
+<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'">
+<style>
+:root{color-scheme:light dark;--line:light-dark(#dedee2,#414144);--muted:light-dark(#525257,#c6c6cb)}
+body{margin:0;font:15px/20px system-ui;background:light-dark(#f7f7f8,#171719);color:light-dark(#18181b,#fafafa)}
+header{height:${guideHeight}px;display:grid;place-items:center;padding-inline:52px}
+section{box-sizing:border-box;width:100%;max-width:650px;padding:8px 14px;display:flex;align-items:center;gap:12px;border-radius:14px;border:1px solid var(--line);background:light-dark(white,#242426);box-shadow:0 1px 3px #00000009}
+div{flex:1;text-align:center;text-wrap:balance}
+small{display:block;color:var(--muted);font-size:12px;line-height:16px}
+h1{margin:2px 0;font-size:19px;line-height:24px;font-weight:620;letter-spacing:-.02em}
+p{margin:0;color:var(--muted)}
+a{color:inherit;text-decoration:none;border-radius:8px;display:grid;place-items:center;min-height:32px}
+a:hover{background:color-mix(in srgb,currentColor 8%,transparent)}
+#close{position:absolute;inset-inline-end:10px;top:10px;width:32px;font-size:22px}
+#continue{border:1px solid var(--line);padding-inline:12px;font-weight:550}
+[hidden]{display:none}
+</style>
+<header>
+<section>
+<div><small>${hebrew ? "האוניברסיטה העברית" : "Hebrew University"} · <bdi dir="ltr">gauth.huji.ac.il</bdi></small>
+<div role="status" aria-atomic="true"><h1>${title}</h1><p>${detail}</p></div></div>
 <a hidden id="continue" href="https://scient.invalid/continue">${hebrew ? "המשך" : "Continue"}</a>
-<a href="https://scient.invalid/close" aria-label="${hebrew ? "סגירה" : "Close"}">×</a>`;
+</section>
+<a id="close" href="https://scient.invalid/close" aria-label="${hebrew ? "סגירה" : "Close"}">×</a>
+</header>`;
 
 // Only these fixed labels can leave the enrollment window as diagnostics.
 // Never trace the page, an exception, a URL, the capture or the person's input.
@@ -131,7 +212,7 @@ export async function enrollHuji(
   host.contentView.addChildView(view);
   const layout = () => {
     const { width, height } = host.getContentBounds();
-    view.setBounds({ x: 0, y: 116, width, height: height - 116 });
+    view.setBounds({ x: 0, y: guideHeight, width, height: height - guideHeight });
   };
   layout();
   host.on("resize", layout);
@@ -142,13 +223,16 @@ export async function enrollHuji(
   const { promise: ended, resolve: complete } = Promise.withResolvers<Result>();
   let waitingForTrial = false;
   let manualPin: Result = null;
+  const copy = guideCopy(!!input.hebrew);
   let writingGuide = false;
-  const message = async (text: string) => {
+  const message = async (step: keyof typeof copy) => {
+    const [title, detail] = copy[step];
     if (host.isDestroyed()) return;
     writingGuide = true;
     try {
       await host.webContents.executeJavaScript(
-        `document.querySelector("p").textContent=${JSON.stringify(text)};
+        `document.querySelector("h1").textContent=${JSON.stringify(title)};
+      document.querySelector("p").textContent=${JSON.stringify(detail)};
       document.querySelector("#continue").hidden=${!manualPin};`,
       );
     } finally {
@@ -165,18 +249,10 @@ export async function enrollHuji(
     if (warned || now() - blockedSince < graceMs) return;
     warned = true;
     if (reason === "unrecognized") {
-      await message(
-        input.hebrew
-          ? "השלימו את האימות במסרון. אם קוד ה־QR כבר מוצג, Scient לא זיהתה אותו. שמרו אותו ואת הקוד האישי לפני הסגירה."
-          : "Finish SMS verification. If a QR is already visible, Scient couldn’t recognize it. Keep it and your PIN before closing.",
-      );
+      await message("unknown");
       return;
     }
-    await message(
-      input.hebrew
-        ? "Scient לא מצליחה לקרוא את העמוד. אם קוד ה־QR מוצג, שמרו אותו ואת הקוד האישי לפני הסגירה ובחרו בשימוש בהגדרה קיימת."
-        : "Scient can’t read this page. If you see a QR, keep it and your PIN before closing, then choose Use existing setup.",
-    );
+    await message("blocked");
   };
   let firstSeen: number | undefined;
   let waitingSince: number | undefined;
@@ -235,36 +311,24 @@ export async function enrollHuji(
         waitingSince ??= now();
         const elapsed = now() - waitingSince;
         if (elapsed >= graceMs && guidance !== "recover") {
-          await message(
-            input.hebrew
-              ? "אם קוד ה־QR מוסתר, בחרו בהצגת הקוד. אם הוא כבר מוצג, שמרו אותו ואת הקוד האישי ובחרו בשימוש בהגדרה קיימת."
-              : "Choose Show QR if hidden. If the QR is already visible, keep it and your PIN, then close this window and choose Use existing setup.",
-          );
+          await message("recover");
           guidance = "recover";
         } else if (elapsed >= 1800 && !guidance) {
-          await message(
-            input.hebrew
-              ? "אם קוד ה־QR מוסתר, בחרו בהצגת הקוד. אין צורך לסרוק בטלפון."
-              : "If the QR is hidden, choose Show QR. No phone scan needed.",
-          );
+          await message("show");
           guidance = "show";
         }
         return;
       }
       waitingSince = undefined;
-      guidance = undefined;
       if (raw === "details") {
         firstSeen = undefined;
         record("details");
-        if (warned)
-          await message(
-            input.hebrew
-              ? "בדקו את הפרטים והשלימו את האימות במסרון."
-              : "Check your details and verify by text message.",
-          );
+        if (warned || guidance) await message("details");
         warned = false;
+        guidance = undefined;
         return;
       }
+      guidance = undefined;
       record("image");
       firstSeen ??= now();
       failure = "capture-invalid";
@@ -298,19 +362,11 @@ export async function enrollHuji(
         clearInterval(timer);
         record("manual-pin");
         manualPin = result;
-        await message(
-          input.hebrew
-            ? "רשמו את הקוד האישי שמופיע בעמוד. בחרו בהמשך כדי להזין אותו ב־Scient."
-            : "Note the PIN on this page, then choose Continue to enter it in Scient.",
-        );
+        await message("pin");
         return;
       }
       // Keep the original page available for recovery until the test succeeds.
-      await message(
-        input.hebrew
-          ? "הכניסה נבדקת. החלון ייסגר אוטומטית אם הבדיקה תצליח."
-          : "Testing sign-in… This window will close automatically on success.",
-      );
+      await message("testing");
       if (host.isDestroyed()) return;
       record("trial");
       waitingForTrial = true;
@@ -320,12 +376,7 @@ export async function enrollHuji(
         clearTimeout(timeout);
         if (host.isDestroyed()) return;
         if (success) host.destroy();
-        else
-          void message(
-            input.hebrew
-              ? "הכניסה לא אושרה. שמרו את הקוד האישי ואת קוד ה־QR לפני סגירת החלון."
-              : "Sign-in wasn’t confirmed. Keep your PIN and QR before closing this window.",
-          ).catch(() => undefined);
+        else void message("failed").catch(() => undefined);
       };
       // @effect-diagnostics-next-line globalTimers:off -- Recover the native guide if the renderer disconnects during a trial.
       const timeout = setTimeout(() => finish(false), 75000);
@@ -347,11 +398,7 @@ export async function enrollHuji(
       )
         return;
       clearInterval(timer);
-      await message(
-        input.hebrew
-          ? "לא ניתן לקרוא את פרטי ההגדרה. שמרו את הקוד האישי ואת קוד ה־QR ובחרו באפשרות להשתמש בהגדרה קיימת."
-          : "Couldn’t read the setup. Keep your PIN and QR, then close this window and choose Use existing setup.",
-      );
+      await message("unreadable");
     } finally {
       checkingSince = undefined;
     }
@@ -389,7 +436,9 @@ export async function enrollHuji(
     } else if (url === "https://scient.invalid/close") host.destroy();
   });
   try {
-    await host.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(guide(!!input.hebrew)));
+    await host.loadURL(
+      "data:text/html;charset=utf-8," + encodeURIComponent(guide(!!input.hebrew, copy.details)),
+    );
     host.show();
     await page.loadURL(origin + (input.hebrew ? "/" : "/?lang=en"));
   } catch {

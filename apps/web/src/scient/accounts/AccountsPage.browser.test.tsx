@@ -94,6 +94,7 @@ vi.mock("./useAccounts", () => ({
   useAccounts: () => ({
     data: {
       accountsProtocol: state.protocol,
+      pendingFeatures: ["page-seal"],
       accounts: state.rows,
       profiles: [],
       agentAccess: true,
@@ -965,6 +966,10 @@ it("opens automatic sign-in and verification codes directly from Accounts", asyn
   const primary = state.primary;
   state.primary = "synthetic";
   state.protocol = 9;
+  Object.defineProperty(window, "desktopBridge", {
+    configurable: true,
+    value: { accounts: { enrollHuji: vi.fn(), signedInSites: async () => [] } },
+  });
   state.results["accounts:plainKeys"] = [];
   state.rows = [
     {
@@ -1014,6 +1019,13 @@ it("opens automatic sign-in and verification codes directly from Accounts", asyn
     await userEvent.keyboard("{Escape}");
     await page.getByRole("button", { name: "Set up automatic sign-in", exact: true }).click();
     await expect.element(page.getByText("Automatic HUJI sign-in", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: /Continue with HUJI/ }).click();
+    const id = page.getByLabelText("ID number (ת״ז)", { exact: true });
+    await userEvent.keyboard("0123");
+    await expect.element(id).toHaveValue("0123");
+    await page.getByRole("button", { name: "Change", exact: true }).click();
+    await expect.element(page.getByLabelText("University email")).toHaveFocus();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.getByRole("button", { name: "Show verification codes" }).click();
     await expect.element(page.getByText("••• •••")).toBeVisible();

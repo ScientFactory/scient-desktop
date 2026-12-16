@@ -6,6 +6,7 @@ import { cn } from "~/lib/utils";
 type InputProps = Omit<InputPrimitive.Props & React.RefAttributes<HTMLInputElement>, "size"> & {
   size?: "sm" | "compact" | "default" | "lg" | "inline" | "title" | number;
   font?: "default" | "mono";
+  focusTone?: "default" | "neutral";
   unstyled?: boolean;
   nativeInput?: boolean;
 };
@@ -14,6 +15,7 @@ function Input({
   className,
   size = "default",
   font = "default",
+  focusTone = "default",
   unstyled = false,
   nativeInput = false,
   ...props
@@ -69,6 +71,10 @@ function Input({
           !unstyled &&
             size === "compact" &&
             "rounded-[var(--control-radius)] before:rounded-[calc(var(--control-radius)-1px)]",
+          // SCIENT-FORK: opt-in neutral focus border for compact forms.
+          !unstyled &&
+            focusTone === "neutral" &&
+            "has-focus-visible:border-black dark:has-focus-visible:border-white",
           font === "mono" && "font-mono tabular-nums",
           className,
         ) || undefined
