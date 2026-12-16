@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./scientFeedbackInstallation": {
+      "types": "./src/scientFeedbackInstallation.ts",
+      "import": "./src/scientFeedbackInstallation.ts"
+    },
     "./podcastDocument": {
       "types": "./src/podcastDocument.ts",
       "import": "./src/podcastDocument.ts"

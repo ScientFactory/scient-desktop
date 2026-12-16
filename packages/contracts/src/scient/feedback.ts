@@ -27,7 +27,14 @@ export const FeedbackReportId = Schema.String.check(
 );
 export type FeedbackReportId = typeof FeedbackReportId.Type;
 
-/** 32 random bytes, base64url; one per installation, separate from analytics. */
+/** The analytics worker's public identifier. Never use this client-supplied value for authorization. */
+export const FeedbackInstallationId = Schema.String.check(
+  Schema.isPattern(
+    /^installation:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  ),
+);
+
+/** Independent feedback credential for status access, retries and rate limits. */
 export const FeedbackClientId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/));
 export type FeedbackClientId = typeof FeedbackClientId.Type;
 
@@ -120,7 +127,10 @@ const FeedbackReportFields = Schema.Struct({
   source: FeedbackSource,
   screen: FeedbackScreen,
   contactEmail: Schema.optionalKey(FeedbackEmail),
-  app: FeedbackAppDetails,
+  app: Schema.Struct({
+    ...FeedbackAppDetails.fields,
+    installationId: Schema.optionalKey(FeedbackInstallationId),
+  }),
   error: Schema.optionalKey(FeedbackErrorContext),
   attachments: Schema.Array(FeedbackAttachmentSummary).check(Schema.isMaxLength(3)),
 });
@@ -168,6 +178,8 @@ export interface FeedbackScreenshot {
 }
 
 export interface FeedbackPreparation {
+  /** The renderer can disclose the link without receiving the installation ID. */
+  readonly includeInstallationId: boolean;
   readonly details: FeedbackAppDetails;
   /** The email the person used last time, if any. */
   readonly lastContactEmail: string | null;
@@ -178,6 +190,7 @@ export interface FeedbackPreparation {
 }
 
 export interface FeedbackSubmitRequest {
+  readonly includeInstallationId: boolean;
   readonly message: string;
   readonly source: FeedbackSource;
   readonly screen: FeedbackScreen;

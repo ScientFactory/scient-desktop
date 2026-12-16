@@ -4,6 +4,7 @@
  * subject. The response lists the ids the outbox holds, which the desktop may then forget.
  */
 import { DESKTOP_UPDATE_FACTS_HTTP_PATH, DesktopUpdateFactsHttpRequest } from "@t3tools/contracts";
+import { feedbackInstallationId } from "@t3tools/shared/scientFeedbackInstallation";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,7 +15,7 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { ingestDesktopUpdateFacts } from "./DesktopUpdateFacts.ts";
-import { ScientRecordedAnalyticsIngest } from "./ScientAnalytics.ts";
+import { ScientAnalyticsAvailability, ScientRecordedAnalyticsIngest } from "./ScientAnalytics.ts";
 
 /** The subject of sessions exchanged from the desktop bootstrap credential (PairingGrantStore). */
 const DESKTOP_BOOTSTRAP_SUBJECT = "desktop-bootstrap";
@@ -28,6 +29,7 @@ export const layer = Layer.unwrap(
     if (config.mode !== "desktop" || config.desktopTelemetryControlFd !== undefined) {
       return Layer.empty;
     }
+    const analytics = yield* ScientAnalyticsAvailability;
     const recorded = yield* ScientRecordedAnalyticsIngest;
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     return HttpRouter.add(
@@ -56,7 +58,10 @@ export const layer = Layer.unwrap(
           return HttpServerResponse.text("Bad Request", { status: 400 });
         }
         const ids = yield* ingestDesktopUpdateFacts(recorded, parsed.value.facts);
-        return HttpServerResponse.jsonUnsafe({ ids });
+        const installationId = parsed.value.includeInstallationId
+          ? feedbackInstallationId(config.stateDir, analytics.available)
+          : undefined;
+        return HttpServerResponse.jsonUnsafe({ ids, installationId });
       }),
     );
   }),
