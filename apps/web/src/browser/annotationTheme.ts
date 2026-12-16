@@ -1,3 +1,5 @@
+import { getMessages, msg, mSource } from "gt-react";
+import { currentInterfaceDirection } from "~/scient/bidi/interfaceDirection";
 import type { DesktopPreviewAnnotationTheme } from "@t3tools/contracts";
 
 const readVariable = (styles: CSSStyleDeclaration, name: string, fallback: string): string =>
@@ -7,6 +9,7 @@ export function readPreviewAnnotationTheme(): DesktopPreviewAnnotationTheme {
   const root = document.documentElement;
   const styles = getComputedStyle(root);
   return {
+    direction: currentInterfaceDirection(),
     colorScheme: root.classList.contains("dark") ? "dark" : "light",
     radius: readVariable(styles, "--radius", "0.625rem"),
     background: readVariable(styles, "--background", "white"),
@@ -25,4 +28,45 @@ export function readPreviewAnnotationTheme(): DesktopPreviewAnnotationTheme {
     fontSans: readVariable(styles, "--font-sans", styles.fontFamily || "system-ui, sans-serif"),
     fontMono: readVariable(styles, "--font-mono", "ui-monospace, monospace"),
   };
+}
+
+// The isolated guest cannot load the app catalog. Keep the English preload
+// labels as the keys and as the fallback before the first theme arrives.
+export async function readAnnotationLabels() {
+  const m = await getMessages();
+  const labels = [
+    msg("Cancel"),
+    msg("Send"),
+    msg("Attach"),
+    msg("Describe the change…"),
+    msg("Font"),
+    msg("Font size"),
+    msg("Font weight"),
+    msg("Line height"),
+    msg("Text color"),
+    msg("Background"),
+    msg("Opacity"),
+    msg("Radius"),
+    msg("Border color"),
+    msg("Border width"),
+    msg("Width"),
+    msg("Height"),
+    msg("Padding"),
+    msg("Margin"),
+    msg("Gap"),
+    msg("Select"),
+    msg("Region"),
+    msg("Draw"),
+    msg("Erase"),
+    msg("Capturing…"),
+    msg("Skip"),
+    msg("Start voice input"),
+    msg("Stop voice input"),
+    msg("Open voice settings"),
+    msg("Expand annotation editor"),
+    msg("Collapse annotation editor"),
+    msg("Move annotation editor"),
+    msg("Lock aspect ratio"),
+  ];
+  return Object.fromEntries(labels.map((label) => [mSource(label), m(label)]));
 }

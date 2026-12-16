@@ -49,7 +49,7 @@ export function installBrowserQuotes(input: {
     const bottom = fraction(rect.bottom / innerHeight);
     const menu = document.createElement("div");
     menu.popover = "manual";
-    menu.setAttribute("dir", "ltr");
+    menu.dir = "ltr";
     menu.setAttribute("role", "group");
     menu.style.cssText =
       "position:fixed;inset:auto;margin:0;padding:0;border:none;background:transparent;overflow:visible;max-width:calc(100vw - 12px)";
@@ -57,16 +57,17 @@ export function installBrowserQuotes(input: {
     const root = menu.attachShadow({ mode: "closed" });
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(`
-      div { display:flex; flex-wrap:wrap; direction:ltr; border-radius:8px; overflow:hidden; background:var(--t3-popover,white);
+      div { display:flex; flex-wrap:wrap; border-radius:8px; overflow:hidden; background:var(--t3-popover,white);
         border:1px solid var(--t3-border,#ddd); box-shadow:0 2px 8px #0002 }
       button { color:var(--t3-foreground,#222); background:transparent; font:500 12px var(--t3-font-sans,system-ui);
         min-height:28px; padding:0 10px; cursor:pointer; border:0 }
-      button + button { border-left:1px solid var(--t3-border,#ddd) }
+      button + button { border-inline-start:1px solid var(--t3-border,#ddd) }
       button:hover,button:focus-visible { background:var(--t3-accent,#eee); outline-offset:-2px }
       button:disabled { color:var(--t3-muted-foreground,#777); cursor:default }
     `);
     root.adoptedStyleSheets = [sheet];
     const row = document.createElement("div");
+    row.dir = menu.dir;
     root.append(row);
     const add = (label: string, side: boolean) => {
       const button = document.createElement("button");

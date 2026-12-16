@@ -5,6 +5,7 @@ import { use, useEffect, useEffectEvent, useId, type ReactElement } from "react"
 import { msg, useGT } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { textDirection } from "~/textDirection";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { previewBridge } from "~/components/preview/previewBridge";
@@ -206,8 +207,13 @@ export function BrowserCitationHoverCard({
     <Tooltip>
       <TooltipTrigger render={trigger} aria-describedby={id} />
       <TooltipPopup id={id} side="top" className="max-w-72">
-        <span className="block truncate font-medium">{citation.source}</span>
-        <span className="line-clamp-4 whitespace-pre-wrap text-muted-foreground" dir="auto">
+        <span className="block truncate font-medium" dir="auto">
+          {citation.source}
+        </span>
+        <span
+          className="line-clamp-4 whitespace-pre-wrap text-muted-foreground"
+          dir={textDirection(citation.text)}
+        >
           {citation.text}
         </span>
       </TooltipPopup>

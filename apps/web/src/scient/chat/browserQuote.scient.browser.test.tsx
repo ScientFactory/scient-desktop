@@ -1,5 +1,8 @@
 import { EnvironmentId, ThreadId, type BrowserQuoteSelection } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import { setLocale } from "gt-react";
+import { readAnnotationLabels, readPreviewAnnotationTheme } from "~/browser/annotationTheme";
+import { I18nProvider } from "~/i18n/I18nProvider";
 import { render } from "../../../test/render";
 import { useBrowserQuotes } from "./browserQuote";
 import { SideChatCitationContext } from "./sideChatCitation";
@@ -64,4 +67,28 @@ it("routes only the owning tab to the requested draft and warns on a stale addre
   bridge.cite.mockReturnValueOnce(false);
   receive("owner", selection, url, "Page");
   expect(bridge.warn).toHaveBeenCalledTimes(2);
+});
+
+it("uses the app language for guest controls even on an English page", async () => {
+  const previous = document.documentElement.dir;
+  try {
+    await setLocale("he");
+    await using _screen = await render(
+      <I18nProvider>
+        <Tab />
+      </I18nProvider>,
+      { locale: false, router: false },
+    );
+    expect(readPreviewAnnotationTheme().direction).toBe("rtl");
+    expect(await readAnnotationLabels()).toMatchObject({
+      Cancel: "ביטול",
+      Attach: "צירוף",
+      Send: "שליחה",
+      Select: "בחירה",
+      "Font size": "גודל גופן",
+    });
+  } finally {
+    await setLocale("en");
+    document.documentElement.dir = previous;
+  }
 });

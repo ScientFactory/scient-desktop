@@ -771,6 +771,8 @@ export const DesktopPreviewWebviewConfigSchema: Schema.Codec<DesktopPreviewWebvi
   });
 
 export interface DesktopPreviewAnnotationTheme {
+  direction?: "ltr" | "rtl";
+  labels?: Readonly<Record<string, string>>;
   colorScheme: "light" | "dark";
   radius: string;
   background: string;
@@ -792,6 +794,8 @@ export interface DesktopPreviewAnnotationTheme {
 
 export const DesktopPreviewAnnotationThemeSchema: Schema.Codec<DesktopPreviewAnnotationTheme> =
   Schema.Struct({
+    direction: Schema.optionalKey(Schema.Literals(["ltr", "rtl"])),
+    labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     colorScheme: Schema.Literals(["light", "dark"]),
     radius: Schema.String,
     background: Schema.String,

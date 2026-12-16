@@ -28,7 +28,9 @@ it("only an explicit choice sends a selection and annotation mode owns its gestu
   const dismiss = installBrowserQuotes({
     ipc: { send, on },
     annotating: () => annotating,
-    theme: () => {},
+    theme: (host) => {
+      host.dir = "rtl";
+    },
   });
   const release = () => {
     const listener = events.mock.calls.find(([type]) => type === "pointerup")![1] as EventListener;
@@ -44,6 +46,7 @@ it("only an explicit choice sends a selection and annotation mode owns its gestu
     annotating = false;
     release();
     const menu: ShadowRoot = shadow.mock.results.at(-1)!.value;
+    expect(menu.querySelector("div")?.dir).toBe("rtl");
     const buttons = menu.querySelectorAll("button");
     expect(Array.from(buttons, (b) => b.textContent)).toEqual(["Ask", "Side"]);
     buttons[1]!.click();

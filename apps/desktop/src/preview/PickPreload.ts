@@ -1,5 +1,6 @@
 // @effect-diagnostics globalDate:off globalTimers:off - This isolated Electron preload does not run inside an Effect runtime.
 import { ipcRenderer } from "electron";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { matchesKeybindingShortcut } from "@t3tools/shared/keybindingMatching";
 import type {
   DesktopPreviewAnnotationTheme,
@@ -175,6 +176,7 @@ const applyAnnotationTheme = (
   host: HTMLElement,
   theme: DesktopPreviewAnnotationTheme | null,
 ): void => {
+  host.dir = theme?.direction ?? "ltr";
   if (!theme) return;
   host.style.colorScheme = theme.colorScheme;
   const variables = {
@@ -526,18 +528,26 @@ async function captureElement(element: Element): Promise<PickedElementPayload> {
   };
 }
 
+const annotationLabel = (source: string) => annotationTheme?.labels?.[source] ?? source;
+
+function labelControl(element: HTMLElement, source: string) {
+  element.dataset.annotationLabel = source;
+  element.textContent = annotationLabel(source);
+}
+
 function createButton(label: string, title: string): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
-  button.textContent = label;
-  button.title = title;
+  if (label) labelControl(button, label);
+  button.title = annotationLabel(title);
   button.className =
     "inline-flex h-7 cursor-pointer items-center justify-center rounded-md border border-transparent px-2 font-sans text-xs font-medium text-foreground outline-none hover:bg-accent disabled:pointer-events-none disabled:opacity-60";
   return button;
 }
 
 function styleControl(input: HTMLInputElement | HTMLSelectElement): void {
-  input.setAttribute("aria-label", input.getAttribute("aria-label") ?? "Style value");
+  // CSS lengths, colors and shorthand values retain CSS order in RTL layouts.
+  if (input.type !== "range") input.dir = "ltr";
   input.className =
     "h-7 min-w-0 w-full appearance-none rounded-md border border-input bg-background px-2 font-mono text-xs text-foreground shadow-xs outline-none";
 }
@@ -561,7 +571,7 @@ function createField(
   label.className =
     "grid min-h-7 grid-cols-[82px_minmax(0,1fr)] items-center gap-2 font-sans text-xs font-medium text-muted-foreground";
   const text = document.createElement("span");
-  text.textContent = labelText;
+  labelControl(text, labelText);
   styleControl(input);
   label.append(
     text,
@@ -594,7 +604,6 @@ function startAnnotation(
   let finished = false;
   const host = document.createElement("div");
   host.setAttribute(OVERLAY_ATTRIBUTE, "");
-  host.setAttribute("dir", "ltr");
   host.popover = "manual";
   // Resets the UA popover box (fit-content size, auto margin, border, padding, Canvas background).
   host.style.cssText = `position:fixed;inset:0;width:auto;height:auto;margin:0;border:0;padding:0;overflow:visible;background:transparent;color:inherit;z-index:${Z_INDEX_OVERLAY};pointer-events:none`;
@@ -607,7 +616,9 @@ function startAnnotation(
 
   const root = document.createElement("div");
   root.setAttribute(OVERLAY_ATTRIBUTE, "");
-  root.setAttribute("dir", "ltr");
+  // Boxes and element labels translate from the viewport's top-left origin.
+  // Only the controls follow the interface direction.
+  root.dir = "ltr";
   root.className = "fixed inset-0 font-sans text-foreground";
   root.style.cssText = "pointer-events:none";
   const cursorSheet = new CSSStyleSheet();
@@ -635,6 +646,7 @@ function startAnnotation(
   root.appendChild(svg);
 
   const toolbar = document.createElement("div");
+  toolbar.dir = host.dir;
   toolbar.setAttribute(OVERLAY_ATTRIBUTE, "");
   toolbar.className =
     "pointer-events-auto fixed top-2.5 left-1/2 flex -translate-x-1/2 gap-0.5 rounded-lg border border-border bg-popover/95 p-1 text-popover-foreground shadow-lg backdrop-blur-xl";
@@ -642,6 +654,7 @@ function startAnnotation(
   root.appendChild(toolbar);
 
   const editor = document.createElement("div");
+  editor.dir = host.dir;
   editor.setAttribute(OVERLAY_ATTRIBUTE, "");
   editor.className =
     "pointer-events-auto fixed hidden max-h-[calc(100vh-16px)] w-[min(360px,calc(100vw-16px))] flex-col overflow-auto rounded-xl border border-border bg-popover/96 text-popover-foreground shadow-lg backdrop-blur-xl";
@@ -652,11 +665,11 @@ function startAnnotation(
   composerRow.className = "flex flex-wrap items-center justify-end gap-2 px-3 pb-3 pt-2";
 
   const adjust = createButton("", "Expand annotation editor");
-  adjust.setAttribute("aria-label", "Expand annotation editor");
+  adjust.setAttribute("aria-label", adjust.title);
   adjust.setAttribute("aria-expanded", "false");
   adjust.classList.remove("px-2");
   adjust.className +=
-    " mr-auto w-7 shrink-0 p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground";
+    " me-auto w-7 shrink-0 p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground";
   adjust.replaceChildren(
     createSvg(document, [
       "svg",
@@ -678,10 +691,10 @@ function startAnnotation(
   composerRow.appendChild(adjust);
 
   const comment = document.createElement("textarea");
-  comment.placeholder = "Describe the change…";
-  comment.setAttribute("dir", "auto");
+  comment.placeholder = annotationLabel("Describe the change…");
+  comment.dir = host.dir;
   comment.rows = 2;
-  comment.setAttribute("aria-label", "Describe the change");
+  comment.setAttribute("aria-label", comment.placeholder);
   comment.className =
     "block min-h-16 max-h-40 min-w-0 resize-none overflow-y-hidden border-0 bg-transparent px-1 py-1.5 font-sans text-sm leading-5 text-foreground outline-none ring-0 placeholder:text-muted-foreground focus:outline-none focus:ring-0";
   // The textarea keeps its place and height under the level bars; only its text hides.
@@ -731,7 +744,7 @@ function startAnnotation(
   voiceButton.classList.remove("px-2");
   voiceButton.className += " w-7 shrink-0 p-0 text-muted-foreground";
   voiceButton.hidden = true;
-  voiceButton.setAttribute("aria-label", "Start voice input");
+  voiceButton.setAttribute("aria-label", voiceButton.title);
   composerRow.appendChild(voiceButton);
   const voiceSkip = createButton("Skip", "Skip transcript cleanup");
   voiceSkip.className += " h-8 shrink-0 px-2.5";
@@ -742,7 +755,7 @@ function startAnnotation(
   voiceRow.className = "flex min-w-0 items-center justify-end gap-1 px-2 pb-2";
   voiceRow.hidden = true;
   const voiceStatusText = document.createElement("span");
-  voiceStatusText.className = "min-w-0 flex-1 truncate text-right text-sm";
+  voiceStatusText.className = "min-w-0 flex-1 truncate text-end text-sm";
   voiceStatusText.style.color = "var(--t3-destructive)";
   voiceStatusText.setAttribute("role", "status");
   const voiceCancel = createButton("", "Dismiss voice input error");
@@ -894,12 +907,12 @@ function startAnnotation(
     voiceButton.disabled = active && !recording;
     voiceButton.setAttribute("aria-busy", String(active && !recording));
     const label = voiceSettings
-      ? "Open voice settings"
+      ? annotationLabel("Open voice settings")
       : recording
-        ? "Stop voice input"
+        ? annotationLabel("Stop voice input")
         : active
           ? (state.status ?? "Voice input is busy")
-          : "Start voice input";
+          : annotationLabel("Start voice input");
     voiceButton.title =
       (!active || recording) && !voiceSettings && state.shortcutLabel
         ? `${label} (${state.shortcutLabel})`
@@ -955,7 +968,7 @@ function startAnnotation(
     levelCanvas.hidden = !covers;
     comment.style.color = covers ? "transparent" : "";
     comment.style.caretColor = covers ? "transparent" : "";
-    comment.placeholder = covers ? "" : "Describe the change…";
+    comment.placeholder = covers ? "" : annotationLabel("Describe the change…");
     if (covers && !wasCovered) levelHistory.fill(0);
     // After Stop the bars hold their last shape, dimmed, until the transcript takes their place.
     levelCanvas.style.opacity = recording ? "1" : "0.5";
@@ -976,7 +989,7 @@ function startAnnotation(
 
   const dragHandle = document.createElement("button");
   dragHandle.type = "button";
-  dragHandle.setAttribute("aria-label", "Move annotation editor");
+  dragHandle.setAttribute("aria-label", annotationLabel("Move annotation editor"));
   dragHandle.setAttribute("aria-description", "Drag or use the arrow keys to move.");
   dragHandle.title = "Drag annotation editor";
   dragHandle.className =
@@ -1055,6 +1068,7 @@ function startAnnotation(
   let editorLayoutFrame: number | null = null;
 
   const resizeComment = (): void => {
+    comment.dir = textDirection(comment.value) ?? host.dir;
     const maxHeight = 160;
     comment.style.height = "auto";
     const nextHeight = Math.min(comment.scrollHeight, maxHeight);
@@ -1238,18 +1252,19 @@ function startAnnotation(
     row.className =
       "grid min-h-7 grid-cols-[82px_minmax(0,1fr)] items-center gap-2 font-sans text-xs font-medium text-muted-foreground";
     const label = document.createElement("span");
-    label.textContent = labelText;
+    labelControl(label, labelText);
     const control = document.createElement("div");
     control.className =
       "grid h-7 grid-cols-[22px_minmax(0,1fr)] items-center gap-1 rounded-md border border-input bg-background px-1 shadow-xs";
     const color = document.createElement("input");
     color.type = "color";
-    color.setAttribute("aria-label", labelText);
+    color.setAttribute("aria-label", annotationLabel(labelText));
     color.style.cssText =
       "width:20px;height:20px;padding:0;border:0;border-radius:5px;overflow:hidden;background:transparent;cursor:pointer";
     const text = document.createElement("input");
     text.type = "text";
-    text.setAttribute("aria-label", `${labelText} value`);
+    text.dir = "ltr";
+    text.setAttribute("aria-label", annotationLabel(labelText));
     text.className =
       "min-w-0 w-full border-0 bg-transparent font-mono text-xs text-foreground outline-none";
     color.addEventListener("input", () => {
@@ -1309,19 +1324,22 @@ function startAnnotation(
   dimensionLabel.className = "grid gap-2 font-sans text-xs font-medium text-muted-foreground";
   for (const text of ["Width", "Height"]) {
     const span = document.createElement("span");
-    span.textContent = text;
+    labelControl(span, text);
     dimensionLabel.appendChild(span);
   }
   const dimensionControls = document.createElement("div");
-  dimensionControls.style.cssText = "position:relative;display:grid;gap:3px;padding-left:22px";
+  dimensionControls.style.cssText =
+    "position:relative;display:grid;gap:3px;padding-inline-start:22px";
   const widthInput = createUnitInput("px", "auto");
   const heightInput = createUnitInput("px", "auto");
+  widthInput.setAttribute("aria-label", annotationLabel("Width"));
+  heightInput.setAttribute("aria-label", annotationLabel("Height"));
   styleControl(widthInput);
   styleControl(heightInput);
   const aspectLock = createButton("", "Lock aspect ratio");
   aspectLock.setAttribute("aria-pressed", "true");
   aspectLock.style.cssText +=
-    ";position:absolute;left:0;top:50%;transform:translateY(-50%);width:18px;height:38px;padding:0";
+    ";position:absolute;inset-inline-start:0;top:50%;transform:translateY(-50%);width:18px;height:38px;padding:0";
   aspectLock.className += " bg-primary/10 text-primary";
   dimensionControls.append(
     createUnitControl(widthInput),
@@ -1530,16 +1548,16 @@ function startAnnotation(
       editorPosition = { left: rect.left, top: rect.top };
       stylePanel.style.display = selected.size > 0 ? "grid" : "none";
       adjust.setAttribute("aria-expanded", "true");
-      adjust.title = "Collapse annotation editor";
-      adjust.setAttribute("aria-label", "Collapse annotation editor");
+      adjust.title = annotationLabel("Collapse annotation editor");
+      adjust.setAttribute("aria-label", adjust.title);
       if (selected.size > 0) syncStyleControls();
     } else {
       editorExpanded = false;
       editorPosition = null;
       stylePanel.style.display = "none";
       adjust.setAttribute("aria-expanded", "false");
-      adjust.title = "Expand annotation editor";
-      adjust.setAttribute("aria-label", "Expand annotation editor");
+      adjust.title = annotationLabel("Expand annotation editor");
+      adjust.setAttribute("aria-label", adjust.title);
     }
     queueEditorLayout();
   });
@@ -1950,7 +1968,7 @@ function startAnnotation(
     pendingCapture = true;
     submit.disabled = true;
     send.disabled = true;
-    submit.textContent = "Capturing…";
+    labelControl(submit, "Capturing…");
     // Snapshot the submitted comment before context lookup lets the user edit it.
     const submittedComment = comment.value.trim();
     const submittedRegions = [...regions];
@@ -2062,7 +2080,17 @@ function startAnnotation(
   sendVoice(document.hasFocus() ? "focus" : "sync");
   activeSession = {
     teardown,
-    applyTheme: (theme) => applyAnnotationTheme(host, theme),
+    applyTheme: (theme) => {
+      applyAnnotationTheme(host, theme);
+      toolbar.dir = host.dir;
+      editor.dir = host.dir;
+      for (const element of root.querySelectorAll<HTMLElement>("[data-annotation-label]")) {
+        element.textContent = annotationLabel(element.dataset.annotationLabel!);
+      }
+      if (comment.placeholder) comment.placeholder = annotationLabel("Describe the change…");
+      comment.setAttribute("aria-label", annotationLabel("Describe the change…"));
+      resizeComment();
+    },
     setSendEnabled: (enabled) => {
       sendEnabled = enabled;
       updateSendHint();

@@ -2,6 +2,7 @@ import type { PreviewAnnotationPayload } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
+  ANNOTATION_THEME_CHANNEL,
   ANNOTATION_SEND_ENABLED_CHANNEL,
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
@@ -133,6 +134,37 @@ it("keeps Attach alongside conditional Send and shows style controls only for el
   } finally {
     element.remove();
     for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+  }
+});
+it("mirrors the annotation card independently of the page and the language of its draft", () => {
+  const theme = (direction: string, labels: Record<string, string>) => {
+    for (const listener of ipcListeners.get(ANNOTATION_THEME_CHANNEL) ?? [])
+      listener({}, { direction, labels });
+  };
+  const root = startAnnotation();
+  try {
+    const comment = root.querySelector("textarea")!;
+    theme("rtl", { Attach: "צירוף", "Describe the change…": "תיאור השינוי…" });
+    expect(root.querySelector("div")?.dir).toBe("ltr");
+    expect(comment.closest("[dir]:not(textarea)")?.getAttribute("dir")).toBe("rtl");
+    expect(root.textContent).toContain("צירוף");
+    expect(comment.placeholder).toBe("תיאור השינוי…");
+    expect(comment.dir).toBe("rtl");
+    for (const [value, dir] of [
+      ["English question", "ltr"],
+      ["HTML זה טקסט בעברית", "rtl"],
+    ] as const) {
+      comment.value = value;
+      comment.dispatchEvent(new Event("input"));
+      expect(comment.dir).toBe(dir);
+    }
+    theme("ltr", {});
+    expect(comment.dir).toBe("rtl");
+    expect(root.textContent).toContain("Attach");
+    expect(root.querySelector("select")?.dir).toBe("ltr");
+  } finally {
+    for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+    for (const listener of ipcListeners.get(ANNOTATION_THEME_CHANNEL) ?? []) listener({}, null);
   }
 });
 it.each(["Cancel", "Send"])(
