@@ -30959,6 +30959,7 @@
   ],
   "a6de3c4b360890e9": "En tidigare sändning fick aldrig något svar. Scient försöker aldrig igen med den, och Overleaf visar fortfarande inte om den kom fram; den här synkningen kan innehålla några av samma ändringar igen.",
   "6066fcccc409c056": "Projektet är större än vad Overleaf rekommenderar.",
+  "f231e21a2669553c": "Textfilerna överskrider tillsammans Overleafs gräns för redigering.",
   "c25a15d36f1cc961": [["path"], " är för stor för att redigeras på Overleaf."],
   "0e835167c7e331f0": [
     [

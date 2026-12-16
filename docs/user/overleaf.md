@@ -310,8 +310,11 @@ the project.
 - Overleaf shows synced edits as made "via Git".
 - Overleaf treats a rename as a new file: comments and tracked changes on a
   renamed file are dropped.
-- Overleaf recommends against very large projects, and won't take a file over
-  50 MB.
+- Overleaf rejects individual files over 50 MB. It recommends keeping the whole
+  project under 100 MB.
+- Overleaf can edit text files up to 2 MB each and 7 MB in total. Scient warns
+  when the text files exceed either editing limit. These warnings and the project
+  size recommendation allow the sync to continue.
 - Overleaf allows about 40 Git requests a minute. A sync or link that meets this
   limit waits for up to 40 seconds, then stops without losing anything.
 
@@ -430,6 +433,7 @@ say which folder it belongs to, that applies to every project.
 | Renamed _a_ to _b_. Overleaf drops comments and tracked changes.              | Nothing to do; re-add comments on Overleaf if you need them.               |
 | Sent older versions of N files.                                               | Expected after switching to an older branch or restoring a checkpoint.     |
 | The project is bigger than Overleaf recommends.                               | Consider moving large files out of the folder.                             |
+| The text files together exceed Overleaf's editing limit.                      | Reduce the total size of text files or move data files out of the folder.  |
 | Another agent is working in this copy.                                        | Nothing to do; its edits go with a later sync.                             |
 | Scient couldn't check whether other agents are working in this copy.          | Nothing to do.                                                             |
 | Synced the main copy. Your edits in this worktree aren't in it.               | Merge the worktree's branch, then sync again.                              |
