@@ -1271,14 +1271,144 @@ const fileHandoffLayer = Layer.unwrap(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-handoff-" });
-    const database = layerFromPath(path.join(directory, "statev2.sqlite"));
-    return Layer.mergeAll(
-      ProjectionStore.layer.pipe(Layer.provideMerge(database)),
-      ContextHandoffService.layer.pipe(
-        Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
-      ),
-    );
+    return handoffDatabase(path.join(directory, "statev2.sqlite"));
   }),
+);
+
+const handoffDatabase = (filename: string) =>
+  Layer.mergeAll(
+    ProjectionStore.layer.pipe(Layer.provideMerge(layerFromPath(filename))),
+    ContextHandoffService.layer.pipe(
+      Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
+    ),
+  );
+
+it.effect("reopens overlapping full and delta handoffs and records delivery once per owner", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-retry-" });
+    const open = () => handoffDatabase(path.join(directory, "retry.sqlite"));
+    const items = [
+      item(0, "/clear Earlier question"),
+      item(1, "Shared answer"),
+      item(2, "Last detail"),
+    ];
+    const delta = ContextHandoffId.make("retry-delta");
+    const full = yield* Effect.gen(function* () {
+      const { store, handoff } = yield* fixture(items);
+      yield* store.apply({
+        id: EventId.make("delta"),
+        type: "context-handoff.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...handoff,
+          id: delta,
+          strategy: "delta_since_target_last_seen",
+          historySource: {
+            id: delta,
+            itemCount: 2,
+            entries: items.slice(1).map(({ id }) => ({ threadId, itemId: id })),
+          },
+        },
+      });
+      return handoff.id;
+    }).pipe(Effect.provide(open()));
+    // Simulate a restart before delivery, then a refused prompt and a successful retry.
+    yield* Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const read = () =>
+        store
+          .getThreadRecords(threadId, ["contextHandoffs"])
+          .pipe(Effect.map((r) => r.contextHandoffs));
+      let sequence = 0;
+      const send = () =>
+        Effect.gen(function* () {
+          const handoffs = yield* read();
+          return yield* deliverContextHandoffs({
+            handoffs,
+            providerThread: providerThread(full),
+            budget: 16_000,
+            alreadyDeliveredItemIds: new Set(),
+            resolveHistory: store.resolveContextHistory,
+            persist: (payload) =>
+              store.apply({
+                id: EventId.make(`delivery:${sequence++}`),
+                type: "context-handoff.updated",
+                threadId,
+                occurredAt: now,
+                payload,
+              }),
+          });
+        });
+      const refused = yield* send();
+      yield* refused.unsent;
+      const retry = yield* send();
+      assert.equal(retry.context, refused.context);
+      assert.include(retry.context, "/\u2060clear Earlier question");
+      assert.match(retry.context, /Earlier question[\s\S]*Shared answer[\s\S]*Last detail/);
+      assert.equal(retry.context.split("Shared answer").length, 2);
+      yield* retry.delivered;
+      const saved = yield* read();
+      for (const id of [full, delta]) {
+        const receipt = saved.find((h) => h.id === id)?.delivery;
+        assert.equal(receipt?.status, "inline");
+        assert.deepEqual(
+          receipt?.itemIds,
+          items.slice(id === full ? 0 : 1).map((i) => i.id),
+        );
+      }
+      assert.equal((yield* send()).context, "");
+    }).pipe(Effect.provide(open()));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("batches captured bodies under row and byte limits without changing selection", () =>
+  Effect.gen(function* () {
+    const items = Array.from({ length: 190 }, (_, i) =>
+      item(i, i % 9 === 0 ? "x".repeat(100_000) : "item " + i),
+    );
+    const { store, handoff } = yield* fixture(items);
+    const pages: number[][] = [];
+    const observe: Statement.Transformer = (statement) => {
+      const [query, params] = statement.compile();
+      if (query.includes("scient_read_turn_items") && query.includes("AS requested")) {
+        const rows = JSON.parse(String(params[0])) as Array<{ bytes: number }>;
+        pages.push(rows.map((r) => r.bytes));
+      }
+      return Effect.succeed(statement);
+    };
+    const coverage = "Earlier history";
+    for (const budget of [80_000, 3_000, 3_100, 3_200]) {
+      pages.length = 0;
+      const result = yield* store
+        .resolveContextHistory({
+          handoffs: [handoff],
+          budget,
+          coverage,
+          alreadyDeliveredItemIds: new Set(),
+        })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+      const expected = selectHistory({
+        messages: items.map((i) => historicalMessage(i)!),
+        budget,
+        coverage,
+      });
+      assert.deepEqual(result.messages, expected.messages);
+      assert.deepEqual(result.omittedItemIds, expected.omittedItemIds);
+      assert.equal(result.context, expected.context);
+      if (budget === 80_000) assert.isAbove(pages.length, 1);
+      assert.isBelow(pages.length, 15);
+      for (const page of pages) {
+        assert.isAtMost(page.length, 64);
+        assert.isAtMost(
+          page.reduce((a, b) => a + b, 0),
+          512 * 1024,
+        );
+      }
+    }
+  }).pipe(Effect.provide(TestLayer)),
 );
 
 it.effect("lets unrelated writes commit while selecting captured handoff bodies", () =>

@@ -513,17 +513,9 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         }),
       }));
   }
-  const index = yield* sql<{
-    readonly position: number;
-    readonly source_item_id: string;
-    readonly kind: string;
-    readonly view_thread_id: string;
-    readonly fork_position: number | null;
-    readonly run_status: OrchestrationV2HistoricalMessage["runStatus"] | null;
-    readonly bytes: number | null;
-  }>`
-    SELECT history.position, history.source_item_id, history.view_thread_id,
-      history.fork_position, history.run_status,
+  const index = yield* sql<CapturedItem>`
+    SELECT history.source_thread_id, history.source_item_id, history.view_thread_id,
+      history.fork_position, history.body_id, history.run_status,
       COALESCE(json_extract(COALESCE(frozen.item_json, body.item_json, item.payload_json), '$.type'), '') AS kind,
       CASE WHEN frozen.item_json IS NULL AND body.item_json IS NULL AND item.scient_packed IS NOT NULL
         THEN (
@@ -566,35 +558,61 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
   return visible.map((row) => ({
     itemId: row.source_item_id,
     kind: row.kind,
-    // The full row includes metadata, so it is not a context-cost estimate.
-    // Its bounded read is followed by the shared exact serialized-cost check.
+    // Full payload bytes bound the read, not the eventual message cost.
     bytes: 0,
-    read: Effect.fn("ContextHistorySource.read")(function* () {
-      if (row.bytes! > readLimit) return null;
-      const body = yield* sql<{ readonly payload_json: string }>`
-        SELECT CASE WHEN frozen.item_json IS NULL AND body.item_json IS NULL AND item.packed_output
-          THEN item.payload_json
-          ELSE ${contextItemSql(sql, sql`COALESCE(frozen.item_json, body.item_json, item.payload_json)`)}
-        END AS payload_json
-        FROM (${handoffHistoryRowsSql(sql, sql`${source.id}`, [row.position, row.position])}) AS history
-        LEFT JOIN scient_handoff_frozen_items AS body ON body.body_id = history.body_id
-        LEFT JOIN scient_fork_frozen_items AS frozen
-          ON frozen.thread_id = history.view_thread_id AND frozen.position = history.fork_position
-        LEFT JOIN scient_read_turn_items AS item
-          ON item.turn_item_id = history.source_item_id AND item.thread_id = history.source_thread_id
-      `;
-      const original = yield* decodeTurnItemRow(body[0]!.payload_json);
-      const item =
-        row.fork_position === null || original.threadId === row.view_thread_id
-          ? original
-          : presentInheritedItem(original, row.fork_position, ThreadId.make(row.view_thread_id));
-      // Like T3's own handoffs, a cited reply names where the agent can read it.
-      const message = historicalMessage(limitCommandOutput(withReplySources(item)));
-      return message === null
-        ? null
-        : { ...message, ...(row.run_status === null ? {} : { runStatus: row.run_status }) };
-    }),
+    row,
   }));
+});
+
+interface CapturedItem {
+  readonly source_thread_id: string;
+  readonly source_item_id: string;
+  readonly kind: string;
+  readonly view_thread_id: string;
+  readonly fork_position: number | null;
+  readonly body_id: string | null;
+  readonly run_status: OrchestrationV2HistoricalMessage["runStatus"] | null;
+  readonly bytes: number | null;
+}
+
+const PAGE_ITEMS = 64;
+const PAGE_BYTES = 512 * 1024;
+
+// The index and these lookups share one snapshot. Use the resolved addresses
+// directly, even when selection jumps between forks or overlapping handoffs.
+const readCapturedPage = (
+  sql: SqlClient.SqlClient,
+  page: ReadonlyArray<{ readonly row: CapturedItem }>,
+) => sql<{ readonly payload_json: string }>`
+  SELECT CASE WHEN frozen.item_json IS NULL AND body.item_json IS NULL AND item.packed_output
+    THEN item.payload_json
+    ELSE ${contextItemSql(sql, sql`COALESCE(frozen.item_json, body.item_json, item.payload_json)`)}
+  END AS payload_json
+  FROM json_each(${encodeJson(page.map(({ row }) => row))}) AS requested
+  LEFT JOIN scient_handoff_frozen_items AS body
+    ON body.body_id = json_extract(requested.value, '$.body_id')
+  LEFT JOIN scient_fork_frozen_items AS frozen
+    ON frozen.thread_id = json_extract(requested.value, '$.view_thread_id')
+    AND frozen.position = json_extract(requested.value, '$.fork_position')
+  LEFT JOIN scient_read_turn_items AS item
+    ON item.turn_item_id = json_extract(requested.value, '$.source_item_id')
+    AND item.thread_id = json_extract(requested.value, '$.source_thread_id')
+  ORDER BY requested.key
+`;
+
+const capturedMessage = Effect.fn("ContextHistorySource.read")(function* (
+  row: CapturedItem,
+  payload: string,
+) {
+  const original = yield* decodeTurnItemRow(payload);
+  const item =
+    row.fork_position === null || original.threadId === row.view_thread_id
+      ? original
+      : presentInheritedItem(original, row.fork_position, ThreadId.make(row.view_thread_id));
+  const message = historicalMessage(limitCommandOutput(withReplySources(item)));
+  return message === null
+    ? null
+    : { ...message, ...(row.run_status === null ? {} : { runStatus: row.run_status }) };
 });
 
 const readContextSummaryPage = Effect.fn("ContextHistory.readSummaryPage")(function* <E = never>(
@@ -646,8 +664,8 @@ const readContextSummaryPage = Effect.fn("ContextHistory.readSummaryPage")(funct
   });
 });
 
-/** One shared allowance across all pending handoffs. Only selected whole bodies
- * remain live; omitted bodies are released before the next candidate is read. */
+/** One shared allowance across all pending handoffs. Only selected messages
+ * and one bounded page of candidate bodies remain live. */
 const selectCapturedContextHistory = Effect.fn("ContextHistory.selectCaptured")(function* (
   sql: SqlClient.SqlClient,
   input: {
@@ -703,14 +721,44 @@ const selectCapturedContextHistory = Effect.fn("ContextHistory.selectCaptured")(
     ),
     omittedItemIds: input.handoffs.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
   });
+  const page: Array<{ index: number; row: CapturedItem }> = [];
+  let bytes = 0;
+  const readLimit = Math.max(128_000, input.budget * 2);
+  const admit = (index: number, message: OrchestrationV2HistoricalMessage | null) =>
+    message !== null &&
+    selection.tryAdd(index, { ...message, text: quoteSlashCommands(message.text) });
+  const flush = Effect.gen(function* () {
+    if (page.length === 0) return;
+    const bodies = yield* readCapturedPage(sql, page);
+    for (const [offset, { index, row }] of page.entries()) {
+      if (!selection.canRead(0)) break;
+      const message = yield* capturedMessage(row, bodies[offset]!.payload_json);
+      admit(index, message);
+    }
+    page.length = 0;
+    bytes = 0;
+    yield* Effect.yieldNow;
+  });
   for (const index of selection.order) {
     const candidate = candidates[index]!;
-    if (!selection.canRead(candidate.bytes)) continue;
-    const message = yield* candidate.read();
-    if (message === null) continue;
-    if (selection.tryAdd(index, { ...message, text: quoteSlashCommands(message.text) }))
-      yield* Effect.yieldNow;
+    if (!selection.canRead(0)) break;
+    if ("row" in candidate) {
+      const size = candidate.row.bytes!;
+      if (size > readLimit) continue;
+      // Larger eligible items retain the existing single-item limit.
+      if (bytes + size > PAGE_BYTES) yield* flush;
+      if (!selection.canRead(0)) break;
+      page.push({ index, row: candidate.row });
+      bytes += size;
+      if (page.length === PAGE_ITEMS || bytes >= PAGE_BYTES) yield* flush;
+    } else {
+      // Inline and legacy messages participate in the same selection order.
+      yield* flush;
+      if (selection.canRead(candidate.bytes) && admit(index, yield* candidate.read()))
+        yield* Effect.yieldNow;
+    }
   }
+  yield* flush;
   return { ...selection.finish(), itemIdsByHandoff };
 });
 

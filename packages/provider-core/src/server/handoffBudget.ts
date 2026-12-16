@@ -270,6 +270,11 @@ const MAX_LISTED_OMITTED_ITEMS = 20;
 const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
 
 // SCIENT-FORK:START — use the same reservations and admission rules for deferred reads.
+// tryAdd prices each item in isolation, so even an empty message pays for
+// the full source labels (never "same thread and run") in at least a user envelope.
+const minimumItemCost =
+  jsonByteLength(historyResponseItems([], "thread=; run=; provider-thread=")[0]) + 1;
+
 interface HistorySelectionInput<Message> {
   readonly messages: ReadonlyArray<Message>;
   readonly coverage: string;
@@ -322,7 +327,7 @@ export function createHistorySelection<ItemId extends string>(
   // SCIENT-FORK:START — callers choose how to fetch each body. Only admitted messages stay live.
   return {
     order: historySelectionOrder(messages),
-    canRead: (minimumBytes: number) => remaining > 0 && minimumBytes <= remaining,
+    canRead: (minimumBytes: number) => remaining >= minimumItemCost && minimumBytes <= remaining,
     tryAdd(index: number, message: OrchestrationV2HistoricalMessage) {
       if (message.text.length > remaining || selected.has(index)) return false;
       // Selection visits items out of order. Reserve full IDs until we know which items are adjacent.
