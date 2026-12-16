@@ -246,6 +246,7 @@ export const materializePiT3McpExtension = Effect.fn("materializePiT3McpExtensio
   cacheDir: string,
   // SCIENT-FORK:START — a host may supply policy text while the package default remains unchanged.
   orchestrationInstructions?: string,
+  delegateOnlyInstructions?: string,
   // SCIENT-FORK:END
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -255,7 +256,7 @@ export const materializePiT3McpExtension = Effect.fn("materializePiT3McpExtensio
   const source =
     orchestrationInstructions === undefined
       ? PI_T3_MCP_EXTENSION_SOURCE
-      : makePiMcpExtensionSource(orchestrationInstructions);
+      : makePiMcpExtensionSource(orchestrationInstructions, delegateOnlyInstructions);
   const existing = yield* fs.readFileString(dest).pipe(Effect.orElseSucceed(() => ""));
   if (existing !== source) {
     // Concurrent pi launches read this file: stage it in a per-call directory

@@ -40,7 +40,10 @@ import { makePiManagedRuntimeResolution } from "../scient/providerLifecycle/PiMa
 import { turnStartErrorKeepingReceipt } from "../orchestration-v2/scient-provider/NativeTurnReceipts.ts";
 import { buildScientAwareness } from "./ScientAwareness.ts";
 import { scientToolProjectionForProvider } from "./ScientToolProjection.ts";
-import { SCIENT_ORCHESTRATION_INSTRUCTIONS } from "./ScientProviderInstructions.ts";
+import {
+  SCIENT_ORCHESTRATION_INSTRUCTIONS,
+  scientOrchestrationSections,
+} from "./ScientProviderInstructions.ts";
 import type { ScientProviderDriver, ScientProviderInstance } from "./ScientProviderInstance.ts";
 
 const PI_DRIVER = ProviderDriverKind.make("pi");
@@ -81,6 +84,7 @@ export const mapPiTurnStartError = (
 const scientPiAdapterOptions = {
   runtimeGuidance: buildPiRuntimeGuidance,
   orchestrationInstructions: SCIENT_ORCHESTRATION_INSTRUCTIONS,
+  delegateOnlyInstructions: scientOrchestrationSections(false).join("\n\n"),
   // Omit toolNameMap: Pi's MCP extension defaults to each canonical tool name.
   mapTurnStartError: mapPiTurnStartError,
 } satisfies NonNullable<PiRuntimeResolution["adapterOptions"]>;

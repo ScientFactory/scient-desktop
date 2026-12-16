@@ -354,7 +354,7 @@ import { toastManager } from "../ui/toast";
 import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
-import { openAssistantCitation } from "../../lib/assistantCitationNavigation";
+import { openAssistantCitation, sideChatParentId } from "../../lib/assistantCitationNavigation";
 import { Button } from "../ui/button";
 import { closeOpenPopups } from "../ui/open-popups";
 import { Spinner } from "../ui/spinner";
@@ -416,6 +416,7 @@ import { isQueuedFileAttachment, isQueuedImageAttachment } from "./queuedMessage
 import {
   cancelHeldComposerSend,
   countPreparingComposerImages,
+  invalidatePendingSubmit,
   useComposerSendHeld,
   usePreparingComposerImages,
   useSubmitAfterPreparingImages,
@@ -440,6 +441,7 @@ export interface ChatComposerHandle {
   focusAtEnd: () => void;
   focusAt: (cursor: number) => void;
   addDroppedFiles: (files: File[]) => void;
+  readonly acceptsNewAttachments: boolean;
   /**
    * Stages files only when this composer belongs to `threadRef`: null for another thread, else
    * whether intake staged any of them (it reports its own rejections).
@@ -447,7 +449,7 @@ export interface ChatComposerHandle {
   attachFilesToThread: (
     threadRef: ScopedThreadRef,
     files: File[],
-    options?: { readonly focus?: boolean },
+    options?: { readonly focus?: boolean; readonly reservedDraftKey?: string },
   ) => Promise<boolean> | null;
   getAttachmentTargetKey: () => string;
   /** The largest such file `threadRef`'s composer stages, or why it can't; null for another thread. */
@@ -1239,13 +1241,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     promptInjectionState: getComposerPromptInjectionState(prompt),
     threadStarted: threadHasStarted(activeThread),
     candidateInstanceIds: [
-      activeThread?.runtime?.providerInstanceId,
       activeThreadModelSelection?.instanceId,
+      activeThread?.runtime?.providerInstanceId,
       activeProjectDefaultModelSelection?.instanceId,
     ],
     lockedProvider,
     lockedInstanceId:
-      activeThread?.runtime?.providerInstanceId ?? activeThreadModelSelection?.instanceId,
+      activeThreadModelSelection?.instanceId ?? activeThread?.runtime?.providerInstanceId,
   });
   // SCIENT-FORK:START — managed runtime updates and provider connection state
   const providerRuntimeUpdate = useComposerProviderRuntimeUpdate({
@@ -2432,6 +2434,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     options?: {
       expectedText?: string;
       expandedCursorAfterReplace?: number;
+      selectionAfterReplace?: { start: number; end: number };
       focusEditorAfterReplace?: boolean;
       citationComment?: {
         start: number;
@@ -2456,16 +2459,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return false;
     }
     const next = replaceTextRange(promptRef.current, rangeStart, rangeEnd, replacement);
+    const selection = options?.selectionAfterReplace;
     const nextCursor = collapseExpandedComposerCursor(
       next.text,
-      options?.expandedCursorAfterReplace ?? next.cursor,
+      selection?.start ?? options?.expandedCursorAfterReplace ?? next.cursor,
       isLiteralPendingAnswer,
     );
-    const nextExpandedCursor = expandCollapsedComposerCursor(
-      next.text,
-      nextCursor,
-      isLiteralPendingAnswer,
-    );
+    const nextExpandedCursor =
+      selection?.start ??
+      expandCollapsedComposerCursor(next.text, nextCursor, isLiteralPendingAnswer);
+    if (selection) composerEditorRef.current?.requestSelectionRange(next.text, selection);
     if (options?.citationComment) {
       composerEditorRef.current?.requestCitationComment({
         previousValue: currentText,
@@ -3528,7 +3531,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 const source = readThreadShell(
                   scopeThreadRef(citation.environmentId, citation.threadId),
                 );
-                openAssistantCitation(navigate, citation, source);
+                openAssistantCitation(navigate, citation, sideChatParentId(source));
               }}
             >
               {assistantCitationLabel(replyTo.citation)}
@@ -3615,6 +3618,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     options?: {
       ensureLeadingBoundary?: boolean;
       citationCommentAnchor?: AssistantCitationSourceAnchor;
+      reservedDraftKey?: string;
       clipboardPaste?: PastedComposerClipboard;
       focus?: boolean;
     },
@@ -3822,31 +3826,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         : { insertedCount: 0, failedEntries: entries };
     }
     cancelHeldComposerSend(options.originTargetKey);
-    pendingDraftWork.begin(options.originTargetKey);
-    return Promise.all(entries.map((entry) => resolveBackendPath(entry.path, target)))
-      .then((converted) => {
-        if (
-          !composerMountedRef.current ||
-          attachmentTargetKeyRef.current !== options.originTargetKey
-        ) {
-          return draftLeft;
-        }
-        const paths = converted.filter((path): path is string => path !== null);
-        const failedEntries = entries.filter((_, index) => converted[index] === null);
-        if (paths.length === 0) return { insertedCount: 0, failedEntries };
-        const selection = promptRef.current === promptBeforeConvert ? initialSelection : undefined;
-        const inserted = commitLocalFileFallbackPathsStable(paths, {
-          originTargetKey: options.originTargetKey,
-          ...(selection === undefined ? {} : { selection }),
-          ...(options.focus === undefined ? {} : { focus: options.focus }),
-        });
-        return inserted
-          ? { insertedCount: paths.length, failedEntries }
-          : { insertedCount: 0, failedEntries: entries };
-      })
-      .finally(() => {
-        pendingDraftWork.end(options.originTargetKey);
-      });
+    const converted = await Promise.all(
+      entries.map((entry) => resolveBackendPath(entry.path, target)),
+    );
+    if (!composerMountedRef.current || attachmentTargetKeyRef.current !== options.originTargetKey) {
+      return draftLeft;
+    }
+    const paths = converted.filter((path): path is string => path !== null);
+    const failedEntries = entries.filter((_, index) => converted[index] === null);
+    if (paths.length === 0) return { insertedCount: 0, failedEntries };
+    const selection = promptRef.current === promptBeforeConvert ? initialSelection : undefined;
+    const inserted = commitLocalFileFallbackPathsStable(paths, {
+      originTargetKey: options.originTargetKey,
+      ...(selection === undefined ? {} : { selection }),
+      ...(options.focus === undefined ? {} : { focus: options.focus }),
+    });
+    return inserted
+      ? { insertedCount: paths.length, failedEntries }
+      : { insertedCount: 0, failedEntries: entries };
   };
   const insertLocalFileFallbackPathsStable = useStableCallback(insertLocalFileFallbackPaths);
 
@@ -3898,7 +3895,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     () => resolveActiveComposerTrigger().trigger?.kind === "path",
   );
 
-  const insertComposerTextAtEnd: ChatComposerHandle["insertTextAtEnd"] = (text, options) => {
+  const insertComposerTextAtEnd = (
+    text: string,
+    // SCIENT-FORK: agent requests mark the receiving draft as agent-only.
+    options?: Parameters<typeof insertComposerText>[2] & { readonly agentRequest?: boolean },
+  ) => {
     const inserted = insertComposerText(text, "end", options);
     // Marks the draft that took the text, which may be a queued edit's rather than the thread's.
     if (inserted && options?.agentRequest) {
@@ -3979,11 +3980,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     target: FolderDropTarget,
     draftKey: string,
   ) => {
-    let insertedAny = false;
+    let insertedCount = 0;
     for (const folder of folders) {
       const path = folder.path === null ? null : await resolveBackendPath(folder.path, target);
       // ChatView is reused across threads, so a slow conversion must not land in the next draft.
-      if (!composerMountedRef.current || attachmentTargetKeyRef.current !== draftKey) return;
+      if (!composerMountedRef.current || attachmentTargetKeyRef.current !== draftKey) return false;
       if (path === null) {
         toastManager.add({
           type: "error",
@@ -3994,6 +3995,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       const inserted = insertComposerTextAtEndStable(`${serializeComposerFileLink(path)} `, {
         ensureLeadingBoundary: true,
+        reservedDraftKey: draftKey,
       });
       if (!inserted) {
         toastManager.add({
@@ -4003,23 +4005,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         break;
       }
-      insertedAny = true;
+      insertedCount += 1;
     }
     // An insert focuses the editor next frame; focusing now would write the old prompt back.
-    if (!insertedAny) focusComposer();
+    if (insertedCount === 0) focusComposer();
+    return insertedCount === folders.length;
   };
 
-  const addFolderPaths = (
-    folders: readonly { readonly name: string; readonly path: string | null }[],
-    target: FolderDropTarget,
-    draftKey: string,
-  ) => {
-    // Hold send until every conversion lands, or the folder misses the message.
-    pendingDraftWork.begin(draftKey);
-    void insertComposerFolders(folders, target, draftKey).finally(() =>
-      pendingDraftWork.end(draftKey),
-    );
-  };
+  const addFolderPaths = useStableCallback(
+    (
+      folders: readonly { readonly name: string; readonly path: string | null }[],
+      target: FolderDropTarget,
+      draftKey: string,
+    ) => {
+      if (attachmentTargetKeyRef.current !== draftKey) return;
+      // Hold send until every conversion lands, or the folder misses the message.
+      void pendingDraftWork.stageAttachment(draftKey, () =>
+        insertComposerFolders(folders, target, draftKey).catch(() => false),
+      );
+    },
+  );
 
   const addComposerFolders = (folders: File[]) => {
     const target = resolveFolderTarget();
@@ -4191,7 +4196,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
   });
 
-  const attachDroppedThreadFile = useEffectEvent((file: File) => addComposerAttachments([file]));
+  const attachDroppedThreadFile = useEffectEvent(
+    async (file: File) => (await stageComposerAttachments([file])).staged > 0,
+  );
   const importDroppedThread = useEffectEvent(
     async (ref: ScopedThreadRef, isActive: () => boolean) => {
       const targetKey = attachmentTargetKey;
@@ -4235,6 +4242,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           },
         }),
       );
+      if (importResult._tag === "Failure" || !importResult.value)
+        invalidatePendingSubmit(targetKey);
       if (importResult._tag === "Failure" && isActive()) {
         const error = squashAtomCommandFailure(importResult);
         toastManager.add({
@@ -4417,6 +4426,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         composerEditorRef.current?.focusAt(cursor);
       },
       addDroppedFiles: addComposerAttachmentsAndFocus,
+      // SCIENT-FORK: Scient's dictation never locks the draft's attachments.
+      acceptsNewAttachments: true,
       attachFilesToThread: (threadRef, files, options) => {
         if (!composerBelongsToThread(threadRef)) return null;
         const draftKey = attachmentTargetKeyRef.current;
@@ -4443,9 +4454,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (!composerBelongsToThread(threadRef)) return null;
         // The caller can upload instead, so the backend must be known to share this disk.
         if (resolveFolderTarget(false) === "remote") return Promise.resolve(false);
-        return insertLocalFileFallbackPathsStable([{ path, fallbackError: "" }], {
-          originTargetKey: attachmentTargetKeyRef.current,
-        }).then(({ insertedCount }) => insertedCount > 0);
+        const draftKey = attachmentTargetKeyRef.current;
+        return pendingDraftWork.stageAttachment(draftKey, async () => {
+          const result = await insertLocalFileFallbackPathsStable([{ path, fallbackError: "" }], {
+            originTargetKey: draftKey,
+          });
+          return result.insertedCount > 0;
+        });
       },
       addDroppedFolders: addComposerFoldersStable,
       hasPendingAttachments: () =>

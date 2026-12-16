@@ -50,6 +50,10 @@ exposeClerkBridge({ passkeys: true });
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Electron exposes the client platform in its sandboxed preload process.
 const clientPlatform = process.platform;
 
+ipcRenderer.on(IpcChannels.MUSIC_PLAYBACK_CHANNEL, (_, playing: boolean) => {
+  document.documentElement?.toggleAttribute("data-music-playing", playing);
+});
+
 // SCIENT-FORK:START — spelling dictionaries follow the language being written.
 if (clientPlatform !== "darwin") {
   const spellingSampler = installSpellingSampler((sample): Promise<SampleOutcome> =>

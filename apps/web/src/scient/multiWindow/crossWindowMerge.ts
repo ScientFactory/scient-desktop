@@ -81,6 +81,7 @@ export function mergeWindowEntries<V>(
       local: V | undefined,
       synced: V | undefined,
       stored: V | undefined,
+      key: string,
     ) => V | undefined;
     readonly isLocalOnly?: (key: string) => boolean;
   } = {},
@@ -94,7 +95,7 @@ export function mergeWindowEntries<V>(
     const value = sameJson(own, base)
       ? theirs
       : options.resolveChanged
-        ? options.resolveChanged(own, base, theirs)
+        ? options.resolveChanged(own, base, theirs, key)
         : own;
     if (sameJson(value, own)) continue;
     next ??= { ...local };

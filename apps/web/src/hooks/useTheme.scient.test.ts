@@ -40,6 +40,8 @@ describe("theme failure handling", () => {
       }),
       matchMedia: () => ({ matches: false }),
     });
+    // A failed startup read retries once on the next frame.
+    vi.stubGlobal("requestAnimationFrame", () => 0);
     vi.stubGlobal("document", {
       documentElement: {
         dataset: {},

@@ -18,22 +18,26 @@ const UI_STATE_FIELDS = [
   "pullRequestMergeMethod",
 ] as const satisfies ReadonlyArray<keyof UiState>;
 
-/** A visit in either window counts; marking a thread unread here still saves. */
-function resolveThreadVisit(
-  local: string | undefined,
-  synced: string | undefined,
-  stored: string | undefined,
-): string | undefined {
-  if (local === undefined || stored === undefined) return local;
-  const visitedHere = synced === undefined || Date.parse(local) > Date.parse(synced);
-  return visitedHere && Date.parse(stored) > Date.parse(local) ? stored : local;
-}
+/** A visit in either window counts; a thread marked unread here since the last save stays unread. */
+const resolveThreadVisit =
+  (unreadHere: ReadonlySet<string>) =>
+  (
+    local: string | undefined,
+    synced: string | undefined,
+    stored: string | undefined,
+    threadId: string,
+  ): string | undefined => {
+    if (local === undefined || stored === undefined || unreadHere.has(threadId)) return local;
+    const visitedHere = synced === undefined || Date.parse(local) > Date.parse(synced);
+    return visitedHere && Date.parse(stored) > Date.parse(local) ? stored : local;
+  };
 
 function mergeUiState(
   local: UiState,
   synced: UiState,
   stored: UiState,
   localOnlyProjectExpansionKeys: ReadonlySet<string>,
+  unreadHere: ReadonlySet<string>,
 ): UiState {
   const value = <K extends keyof UiState>(field: K) =>
     mergeWindowValue(local[field], synced[field], stored[field]);
@@ -50,7 +54,7 @@ function mergeUiState(
       local.threadLastVisitedAtById,
       synced.threadLastVisitedAtById,
       stored.threadLastVisitedAtById,
-      { resolveChanged: resolveThreadVisit },
+      { resolveChanged: resolveThreadVisit(unreadHere) },
     ),
     defaultAdvertisedEndpointKey: value("defaultAdvertisedEndpointKey"),
     pullRequestMergeMethod: value("pullRequestMergeMethod"),
@@ -71,6 +75,8 @@ export function createUiStateWindowSync(options: {
   readonly localOnlyProjectExpansionKeys: ReadonlyArray<string>;
 }) {
   const localOnlyKeys = new Set(options.localOnlyProjectExpansionKeys);
+  // Threads marked unread here since the last save; that mark beats another window's visit.
+  const unreadHere = new Set<string>();
   // Each window keeps its own project scope. Storage holds the latest one chosen in any
   // window, which new windows and the next launch start from.
   const desktop =
@@ -103,6 +109,7 @@ export function createUiStateWindowSync(options: {
         },
         stored,
         localOnlyKeys,
+        unreadHere,
       ),
     adopt: (local, synced, stored) =>
       mergeUiState(
@@ -114,10 +121,16 @@ export function createUiStateWindowSync(options: {
           sidebarProjectScopeKeys: local.sidebarProjectScopeKeys,
         },
         localOnlyKeys,
+        unreadHere,
       ),
   });
 
   return {
+    /** Records why this window last changed a thread's visit marker. */
+    markVisit: (threadId: string, action: "visit" | "unread"): void => {
+      if (action === "unread") unreadHere.add(threadId);
+      else unreadHere.delete(threadId);
+    },
     persist: (state: UiState): void => {
       const local = pickUiState(state);
       const before = readRaw();
@@ -126,6 +139,7 @@ export function createUiStateWindowSync(options: {
       // `persist` swallows write errors (a full quota); a failed write leaves storage as it was.
       if (after !== before) {
         sync.didWrite(local);
+        unreadHere.clear();
         if (desktop) ownExpanded = local.projectExpandedById;
       }
       // Storage can already hold this window's choice, so the bytes need not change.

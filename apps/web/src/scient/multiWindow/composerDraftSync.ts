@@ -90,7 +90,14 @@ export function createComposerDraftCrossWindowSync<
   readonly key: string;
   readonly version: number;
 }) {
-  const baseStorage = resolveStorage(options.storage);
+  // Unwrapped, unlike resolveStorage: a failed read must reach mergeForWrite, and the
+  // caller's storage adapter handles failed writes.
+  const baseStorage: StateStorage =
+    typeof options.storage?.getItem === "function" &&
+    typeof options.storage.setItem === "function" &&
+    typeof options.storage.removeItem === "function"
+      ? (options.storage as StateStorage)
+      : resolveStorage(options.storage);
   const dirty = Object.fromEntries(
     KEYED_SECTIONS.map((section) => [section, new Set<string>()]),
   ) as Record<KeyedSection, Set<string>>;
@@ -116,18 +123,22 @@ export function createComposerDraftCrossWindowSync<
     dirtyWhole: WholeSection[];
   } | null = null;
 
-  function readStored(): P | null {
-    let raw: unknown;
-    try {
-      raw = baseStorage.getItem(options.key);
-    } catch {
-      return null;
-    }
+  /** Throws when storage cannot be read. */
+  function readStoredOrThrow(): P | null {
+    const raw: unknown = baseStorage.getItem(options.key);
     if (typeof raw !== "string") return null;
     if (lastSeen?.raw === raw) return lastSeen.state;
     const state = parseStoredState(raw, options.version) as P | null;
     lastSeen = { raw, state };
     return state;
+  }
+
+  function readStored(): P | null {
+    try {
+      return readStoredOrThrow();
+    } catch {
+      return null;
+    }
   }
 
   function markThreadKey(threadKey: string | undefined): void {
@@ -179,8 +190,20 @@ export function createComposerDraftCrossWindowSync<
     return [...keys];
   }
 
-  function mergeForWrite(partialize: (baseline: P | null, stored: P | null) => P): P {
-    const stored = readStored();
+  /**
+   * Throws when storage cannot be read: a full write then could drop other windows' drafts.
+   * `keepsSavedAttachments` decides whether a draft whose images this window left alone takes
+   * the images storage holds; by default only a draft that has images of its own does.
+   */
+  function mergeForWrite(
+    partialize: (baseline: P | null, stored: P | null) => P,
+    keepsSavedAttachments: (
+      key: string,
+      draft: P["draftsByThreadKey"][string],
+      previous: P["draftsByThreadKey"][string],
+    ) => boolean = (_key, draft) => (entriesOf(draft).attachments as unknown[]).length > 0,
+  ): P {
+    const stored = readStoredOrThrow();
     const ours = partialize(lastOurs, stored);
     if (!pullFromStorage) return ours;
     const snapshot = {
@@ -198,6 +221,8 @@ export function createComposerDraftCrossWindowSync<
       const own = entriesOf(ours[section]);
       const next: Record<string, unknown> = { ...entriesOf(stored[section]) };
       for (const key of snapshot.dirty[section]) {
+        // An entry changed back to what this window last synced (undo, failed send) is unedited.
+        if (sameJson(own[key], synced[section].get(key))) continue;
         if (!Object.hasOwn(own, key)) {
           delete next[key];
           continue;
@@ -208,8 +233,13 @@ export function createComposerDraftCrossWindowSync<
           const previous = entriesOf(synced[section].get(key));
           if (
             Array.isArray(draft.attachments) &&
-            draft.attachments.length > 0 &&
-            sameJson(draft.attachments, previous.attachments)
+            Array.isArray(previous.attachments) &&
+            sameJson(draft.attachments, previous.attachments) &&
+            keepsSavedAttachments(
+              key,
+              own[key] as P["draftsByThreadKey"][string],
+              synced[section].get(key) as P["draftsByThreadKey"][string],
+            )
           ) {
             const saved = entriesOf(next[key]).attachments;
             if (!sameJson(saved, previous.attachments)) {

@@ -1,3 +1,6 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NetService from "@t3tools/shared/Net";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -185,7 +188,15 @@ const runSetup = (host: {
     Effect.provideService(HostProcess.UserId, host.root ? 0 : 1000),
     // Root through sudo from a regular user, so setup reports ready instead of the root warning.
     Effect.provideService(HostProcess.Environment, host.root ? { SUDO_USER: "alice" } : {}),
-    Effect.provide(Layer.mergeAll(NodeServices.layer, TestConsole.layer)),
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        FetchHttpClient.layer,
+        TestConsole.layer,
+      ),
+    ),
   );
 };
 

@@ -225,14 +225,13 @@ export const awaitHomeAvailable = Effect.fn("DesktopHomeOwner.awaitHomeAvailable
 // SCIENT-FORK:START — Scient branding; upstream's advice names the t3 CLI and T3 Code.
 export const HOME_OWNED_TITLE = msg("This Scient data directory is unavailable");
 
-export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
+/** Scient's advice names no CLI command, so it needs no home path. */
+export const unknownHomeOwnerMessage = (_baseDir: string | null): string =>
+  m(msg("Another Scient server is using this data directory. Stop that server and reopen Scient."));
+
+export const homeOwnedMessage = (owner: Option.Option<HomeOwner>, baseDir: string): string =>
   Option.match(owner, {
-    onNone: () =>
-      m(
-        msg(
-          "Another Scient server is using this data directory. Stop that server and reopen Scient.",
-        ),
-      ),
+    onNone: () => unknownHomeOwnerMessage(baseDir),
     onSome: (owner) => {
       const variables = {
         pid: String(owner.pid),

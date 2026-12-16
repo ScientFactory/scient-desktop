@@ -2,6 +2,7 @@ import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts";
 import { type M, mSource, msg } from "gt-react";
 
 import { trackSafePolygon, type SafePolygonSide } from "./lib/safePolygon";
+import { focusedThreadPopout } from "./threadPopoutStore";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -238,16 +239,15 @@ function createIconElement(name: string, tone: "neutral" | "destructive"): SVGSV
   return svg;
 }
 
-function clampMenuPosition(menu: HTMLDivElement, preferredLeft: number, preferredTop: number) {
+function clampMenuPosition(
+  menu: HTMLDivElement,
+  preferredLeft: number,
+  preferredTop: number,
+  view: Window,
+) {
   const rect = menu.getBoundingClientRect();
-  const left = Math.min(
-    Math.max(4, preferredLeft),
-    Math.max(4, window.innerWidth - rect.width - 4),
-  );
-  const top = Math.min(
-    Math.max(4, preferredTop),
-    Math.max(4, window.innerHeight - rect.height - 4),
-  );
+  const left = Math.min(Math.max(4, preferredLeft), Math.max(4, view.innerWidth - rect.width - 4));
+  const top = Math.min(Math.max(4, preferredTop), Math.max(4, view.innerHeight - rect.height - 4));
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
 }
@@ -256,14 +256,15 @@ function clampMenuPosition(menu: HTMLDivElement, preferredLeft: number, preferre
 // Menus live in <body> and read in its direction. Right to left, they open from the pointer toward
 // the left, submenus open on the left, their chevrons point left, and the arrow keys that open and
 // close a submenu swap.
-function menusReadRightToLeft() {
-  return document.body.matches(":dir(rtl)");
+function menusReadRightToLeft(ownerDocument: Document) {
+  return ownerDocument.body.matches(":dir(rtl)");
 }
 // SCIENT-FORK:END
 
 function isNodeWithinMenuStack(target: EventTarget | null, menuStack: readonly HTMLDivElement[]) {
-  if (typeof Node !== "undefined" && target instanceof Node) {
-    return menuStack.some((menu) => menu.contains(target));
+  // Not `instanceof Node`: a thread pop-out's own nodes belong to its window.
+  if (typeof Node !== "undefined" && target !== null && "nodeType" in target) {
+    return menuStack.some((menu) => menu.contains(target as Node));
   }
   if (!target || typeof target !== "object") {
     return false;
@@ -315,11 +316,17 @@ export function showContextMenuFallback<T extends string>(
 ): Promise<T | null> {
   dismissContextMenu();
   return new Promise<T | null>((resolve) => {
-    let focusedElement = document.activeElement;
+    // A thread pop-out's chat runs in this page, so the globals name the main window.
+    const popout = focusedThreadPopout();
+    const view = popout?.window ?? window;
+    const ownerDocument = popout?.window.document ?? document;
+    let focusedElement = ownerDocument.activeElement;
     while (focusedElement?.shadowRoot?.activeElement) {
       focusedElement = focusedElement.shadowRoot.activeElement;
     }
-    const previouslyFocusedElement = focusedElement instanceof HTMLElement ? focusedElement : null;
+    // Not `instanceof HTMLElement`: markup parsed in a pop-out belongs to its window.
+    const previouslyFocusedElement =
+      focusedElement !== null && "focus" in focusedElement ? (focusedElement as HTMLElement) : null;
     const menuStack: HTMLDivElement[] = [];
     const submenuTriggerStack: Array<HTMLButtonElement | undefined> = [];
     const safePolygonByLevel: Array<SubmenuSafePolygon | undefined> = [];
@@ -327,15 +334,15 @@ export function showContextMenuFallback<T extends string>(
     let canDismissFromPointer = false;
     // SCIENT-FORK:START — menus are placed in reading order: an x counts from the window's
     // reading-start edge (the right edge right to left), and a menu's x is its reading-start edge.
-    const rightToLeft = menusReadRightToLeft();
-    const readingX = (x: number) => (rightToLeft ? window.innerWidth - x : x);
+    const rightToLeft = menusReadRightToLeft(ownerDocument);
+    const readingX = (x: number) => (rightToLeft ? view.innerWidth - x : x);
     const readingSpan = (rect: DOMRect) =>
       rightToLeft
         ? { start: readingX(rect.right), end: readingX(rect.left) }
         : { start: rect.left, end: rect.right };
     const placeMenu = (menu: HTMLDivElement, start: number, top: number) => {
       const { width } = menu.getBoundingClientRect();
-      clampMenuPosition(menu, rightToLeft ? readingX(start) - width : start, top);
+      clampMenuPosition(menu, rightToLeft ? readingX(start) - width : start, top, view);
     };
     // SCIENT-FORK:END
 
@@ -360,13 +367,13 @@ export function showContextMenuFallback<T extends string>(
       if (activeContextMenuDismiss === dismiss) {
         activeContextMenuDismiss = null;
       }
-      document.removeEventListener("keydown", onKeyDown, true);
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("contextmenu", onContextMenu, true);
-      document.removeEventListener("focusin", onFocusIn);
-      window.removeEventListener("blur", onWindowBlur);
+      ownerDocument.removeEventListener("keydown", onKeyDown, true);
+      ownerDocument.removeEventListener("pointerdown", onPointerDown, true);
+      ownerDocument.removeEventListener("contextmenu", onContextMenu, true);
+      ownerDocument.removeEventListener("focusin", onFocusIn);
+      view.removeEventListener("blur", onWindowBlur);
       const shouldRestoreFocus =
-        restoreFocus && isNodeWithinMenuStack(document.activeElement, menuStack);
+        restoreFocus && isNodeWithinMenuStack(ownerDocument.activeElement, menuStack);
       for (const menu of menuStack) {
         menu.remove();
       }
@@ -386,14 +393,14 @@ export function showContextMenuFallback<T extends string>(
       )
         return;
       const level = menuStack.findIndex((menu) =>
-        isNodeWithinMenuStack(document.activeElement, [menu]),
+        isNodeWithinMenuStack(ownerDocument.activeElement, [menu]),
       );
       if (level < 0) return;
       const menu = menuStack[level]!;
       const buttons = [...menu.querySelectorAll<HTMLButtonElement>("button")].filter(
         (button) => !button.disabled,
       );
-      const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const index = buttons.indexOf(ownerDocument.activeElement as HTMLButtonElement);
       let target: HTMLButtonElement | undefined;
       // SCIENT-FORK:START — the keys that open and close a submenu follow the reading direction.
       const forwardKey = rightToLeft ? "ArrowLeft" : "ArrowRight";
@@ -475,7 +482,7 @@ export function showContextMenuFallback<T extends string>(
       if (
         level > 0 &&
         menuStack.length > level &&
-        isNodeWithinMenuStack(document.activeElement, menuStack.slice(level))
+        isNodeWithinMenuStack(ownerDocument.activeElement, menuStack.slice(level))
       ) {
         menuStack[level - 1]?.focus({ preventScroll: true });
       }
@@ -496,7 +503,7 @@ export function showContextMenuFallback<T extends string>(
 
       const menu = document.createElement("div");
       menu.className =
-        "dropdown-glass fixed z-[10000] min-w-32 max-w-sm overflow-hidden rounded-lg bg-clip-padding text-popover-foreground outline-none";
+        "dropdown-glass fixed z-[10000] min-w-32 max-w-sm overflow-hidden rounded-lg bg-clip-padding text-popover-foreground outline-none [-webkit-app-region:no-drag]";
       menu.style.cssText =
         "position:fixed;z-index:10000;min-width:8rem;max-width:24rem;overflow:hidden;border-radius:var(--radius-lg);background-clip:padding-box;color:var(--contrast-popover-foreground);outline:none;pointer-events:auto;";
       menu.style.left = `${readingX(preferredStart)}px`;
@@ -791,7 +798,7 @@ export function showContextMenuFallback<T extends string>(
       menu.addEventListener("mousedown", swallowThumbButton);
       menu.addEventListener("mouseup", swallowThumbButton);
 
-      document.body.appendChild(menu);
+      ownerDocument.body.appendChild(menu);
       menuStack[level] = menu;
       submenuTriggerStack[level] = parentTrigger;
 
@@ -806,15 +813,15 @@ export function showContextMenuFallback<T extends string>(
         const { width } = menu.getBoundingClientRect();
         // Room before the parent menu and after it, in reading order.
         const roomBefore = readingSpan(parentTrigger.getBoundingClientRect()).start - 4;
-        const roomAfter = window.innerWidth - preferredStart;
+        const roomAfter = view.innerWidth - preferredStart;
         const flipBack = width > roomAfter && roomBefore > roomAfter;
         placeMenu(menu, flipBack ? roomBefore - width : preferredStart, preferredTop);
       });
     };
 
-    document.addEventListener("keydown", onKeyDown, true);
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("contextmenu", onContextMenu, true);
+    ownerDocument.addEventListener("keydown", onKeyDown, true);
+    ownerDocument.addEventListener("pointerdown", onPointerDown, true);
+    ownerDocument.addEventListener("contextmenu", onContextMenu, true);
     openMenu(items, readingX(position?.x ?? 0), position?.y ?? 0, 0);
     activeContextMenuDismiss = dismiss;
     // A keyboard-opened menu starts on its first action, a pointer-opened one on the menu itself.
@@ -828,8 +835,8 @@ export function showContextMenuFallback<T extends string>(
       ? menuStack[0]?.querySelector<HTMLButtonElement>("button:not(:disabled)")
       : null;
     (firstAction ?? menuStack[0])?.focus({ preventScroll: true });
-    document.addEventListener("focusin", onFocusIn);
-    window.addEventListener("blur", onWindowBlur);
+    ownerDocument.addEventListener("focusin", onFocusIn);
+    view.addEventListener("blur", onWindowBlur);
 
     requestAnimationFrame(() => {
       canDismissFromPointer = true;

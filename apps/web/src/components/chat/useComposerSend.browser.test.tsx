@@ -205,6 +205,7 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
     const handle: ChatComposerHandle = {
       // SCIENT-FORK: Scient's handle reports active dictation.
       isVoiceInputActive: () => false,
+      acceptsNewAttachments: true,
       focusAtEnd: noop,
       focusAt: noop,
       addDroppedFiles: noop,
