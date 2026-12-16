@@ -2,13 +2,14 @@
 import * as NodeBuffer from "node:buffer";
 import { AccountId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { enrollHuji, finishHujiTrial } from "./hujiEnrollment.ts";
+import { enrollHuji, finishHujiTrial, type HujiStage } from "./hujiEnrollment.ts";
 
 const fixture = vi.hoisted(() => ({
   uri: "",
   now: 10000,
   pin: true,
   waiting: false,
+  check: undefined as (() => Promise<unknown>) | undefined,
   current: undefined as
     | undefined
     | {
@@ -37,12 +38,14 @@ vi.mock("electron", async () => {
     setWindowOpenHandler = vi.fn();
     close = vi.fn();
     executeJavaScriptInIsolatedWorld = async () =>
-      fixture.waiting
-        ? "waiting"
-        : {
-            setup: { uris: [], images: [{ width: 1, height: 1, bits: "0" }] },
-            ...(fixture.pin ? { pin: "1234" } : {}),
-          };
+      fixture.check
+        ? fixture.check()
+        : fixture.waiting
+          ? "manual-reveal"
+          : {
+              setup: { uris: [], images: [{ width: 1, height: 1, bits: "0" }] },
+              ...(fixture.pin ? { pin: "1234" } : {}),
+            };
   }
   class BrowserWindow extends EventEmitter {
     webContents = Object.assign(new Contents(), {
@@ -100,6 +103,7 @@ const open = async (period: string) => {
   fixture.pin = true;
   fixture.uri = "otpauth://totp/Synthetic?secret=JBSWY3DPEHPK3PXP" + period;
   const owner = { webContents: { id: 22 } } as Parameters<typeof enrollHuji>[0];
+  const stages = new Set<HujiStage>();
   const result = enrollHuji(
     owner,
     {
@@ -110,11 +114,12 @@ const open = async (period: string) => {
     },
     NodeBuffer.Buffer.alloc(32, 42),
     () => fixture.now,
+    (stage) => stages.add(stage),
   );
   await vi.waitFor(() => expect(fixture.current).toBeDefined());
   const host = fixture.current as (typeof fixture)["current"];
   if (!host) throw Error("Missing window");
-  return { host, result };
+  return { host, result, stages };
 };
 it.each([true, false])(
   "keeps the QR available until the owner reports trial success (%s)",
@@ -229,3 +234,96 @@ it("guides a manual reveal without repeating the SMS prompt or abandoning the tr
     vi.useRealTimers();
   }
 });
+
+it.each(["throws", "stalls"])(
+  "reports a page check that %s, then accepts a late result once",
+  async (mode) => {
+    vi.useFakeTimers();
+    try {
+      const pending = Promise.withResolvers<unknown>();
+      fixture.check = vi.fn(async () => {
+        if (mode === "throws") throw new Error("private page text");
+        return pending.promise;
+      });
+      const { host, result, stages } = await open("");
+      await vi.advanceTimersByTimeAsync(450);
+      fixture.now += 9500;
+      await vi.advanceTimersByTimeAsync(1800);
+      expect(host.messages).toHaveLength(1);
+      expect(host.messages[0]).toContain("can’t read this page");
+      expect([...stages]).toEqual([mode === "throws" ? "page-error" : "page-stalled"]);
+      if (mode === "stalls") expect(fixture.check).toHaveBeenCalledTimes(1);
+      fixture.check = undefined;
+      pending.resolve({
+        setup: { uris: [], images: [{ width: 1, height: 1, bits: "0" }] },
+        pin: "1234",
+      });
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(host.messages).toHaveLength(2);
+      expect(host.messages[1]).toContain("Testing sign-in");
+      expect([...stages].slice(1)).toEqual(["image", "trial"]);
+      const data = await result;
+      finishHujiTrial(22, { trialId: data!.trialId!, success: true });
+      expect(host.closed).toBe(true);
+    } finally {
+      fixture.check = undefined;
+      fixture.current?.destroy();
+      vi.useRealTimers();
+    }
+  },
+);
+it("never puts page responses into diagnostics", async () => {
+  vi.useFakeTimers();
+  try {
+    fixture.check = async () => "private page response";
+    const { host, result, stages } = await open("");
+    await vi.advanceTimersByTimeAsync(1800);
+    expect([...stages]).toEqual(["unrecognized"]);
+    expect(host.messages).toHaveLength(0);
+    fixture.now += 9500;
+    await vi.advanceTimersByTimeAsync(900);
+    expect(host.messages).toHaveLength(1);
+    expect(host.messages[0]).toContain("Finish SMS verification");
+    expect(host.messages[0]).not.toContain("private");
+    fixture.check = async () => "details";
+    await vi.advanceTimersByTimeAsync(900);
+    expect(host.messages.at(-1)).toContain("Check your details");
+    expect([...stages]).toEqual(["unrecognized", "details"]);
+    host.dismiss(false);
+    expect(await result).toBeNull();
+  } finally {
+    fixture.check = undefined;
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  ["capture-invalid", { setup: "private response" }],
+  ["no-pixels", { setup: { uris: [], images: [] }, pin: "1234" }],
+  [
+    "unreadable",
+    { setup: { uris: [], images: [{ width: 1, height: 1, bits: "0" }] }, pin: "1234" },
+  ],
+] as const)(
+  "identifies %s without exposing the page response or starting a trial",
+  async (reason, response) => {
+    vi.useFakeTimers();
+    try {
+      fixture.check = async () => response;
+      const { host, result, stages } = await open("");
+      fixture.uri = "";
+      await vi.advanceTimersByTimeAsync(450);
+      fixture.now += 9500;
+      await vi.advanceTimersByTimeAsync(900);
+      expect([...stages]).toEqual(["image", reason]);
+      expect(host.messages).toHaveLength(1);
+      expect(host.messages[0]).toContain("Couldn’t read the setup");
+      host.dismiss(false);
+      expect(await result).toBeNull();
+    } finally {
+      fixture.check = undefined;
+      fixture.current?.destroy();
+      vi.useRealTimers();
+    }
+  },
+);

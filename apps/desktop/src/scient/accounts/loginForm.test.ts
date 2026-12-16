@@ -590,12 +590,42 @@ it.each([
   // leave both automatic and manual reveal available.
   expect(look()?.qr).toBe(form.children[1]);
   expect(click).not.toHaveBeenCalled();
-  expect(look()).toBe("waiting");
-  expect(look()).toBe("waiting");
+  const expected = automatic ? "reveal-requested" : "manual-reveal";
+  expect(look()).toBe(expected);
+  expect(look()).toBe(expected);
   expect(click).toHaveBeenCalledTimes(automatic ? 1 : 0);
   expect(submit).not.toHaveBeenCalled();
   expect(control.scrollIntoView).toHaveBeenCalledTimes(1);
   qr.hidden = false;
   expect(look()).toEqual({ qr, pin: "1234" });
   expect(click).toHaveBeenCalledTimes(automatic ? 1 : 0);
+});
+
+it("distinguishes a retained read-only HUJI ID from an active form on the scan page", () => {
+  using f = fixture('<form id="frm"><input id="tz9"><button type="button">Show QR</button></form>');
+  const id = f.inputs[0]!;
+  const button = document.querySelector("button")!;
+  const click = vi.fn();
+  button.innerText = "Show QR";
+  button.addEventListener("click", click);
+  button.scrollIntoView = vi.fn();
+  button.getClientRects = () => ({ length: 1 }) as DOMRectList;
+  button.checkVisibility = id.checkVisibility = () => true;
+  let text = "Scan the QR code";
+  using _text = vi.spyOn(document.body, "innerText", "get").mockImplementation(() => text);
+  const run = window.eval(`(location,globalThis)=>${scanStep}(true)`);
+  const world = {};
+  const look = () => run({ origin: "https://gauth.huji.ac.il" }, world);
+  id.readOnly = true;
+  expect(look()).toBe("id-pin-count");
+  text = "PIN: 1234";
+  expect(look()).toBe("id-no-heading");
+  text = "Scan the QR code. PIN: 1234";
+  id.readOnly = false;
+  expect(look()).toBe("id-editable");
+  expect(click).not.toHaveBeenCalled();
+  id.readOnly = true;
+  expect(look()).toBe("reveal-requested");
+  expect(look()).toBe("reveal-requested");
+  expect(click).toHaveBeenCalledTimes(1);
 });

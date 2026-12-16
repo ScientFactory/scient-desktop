@@ -44,6 +44,40 @@ div{flex:1}p{margin:4px 0;opacity:.82}a{align-self:flex-start;display:grid;place
 <a hidden id="continue" href="https://scient.invalid/continue">${hebrew ? "המשך" : "Continue"}</a>
 <a href="https://scient.invalid/close" aria-label="${hebrew ? "סגירה" : "Close"}">×</a>`;
 
+// Only these fixed labels can leave the enrollment window as diagnostics.
+// Never trace the page, an exception, a URL, the capture or the person's input.
+const waitingStages = [
+  "id-editable",
+  "id-no-heading",
+  "id-pin-count",
+  "multiple-images",
+  "reveal-requested",
+  "no-control",
+  "pin-unclear",
+  "manual-reveal",
+] as const;
+export type HujiStage =
+  | (typeof waitingStages)[number]
+  | "details"
+  | "unrecognized"
+  | "loading"
+  | "outside-page"
+  | "page-changed"
+  | "page-error"
+  | "page-stalled"
+  | "guide-error"
+  | "fill-error"
+  | "image"
+  | "missing-pin"
+  | "capture-invalid"
+  | "no-pixels"
+  | "guide-stalled"
+  | "unreadable"
+  | "unsupported"
+  | "seal-failed"
+  | "manual-pin"
+  | "trial";
+
 type Result = { sealed: string; hasPin: boolean; needsSample: boolean; trialId?: string } | null;
 // The desktop receives only a completion signal, scoped to the requesting app window.
 // Neither the enrollment page nor another window can close a different trial.
@@ -58,6 +92,7 @@ export async function enrollHuji(
   input: Input,
   key: Buffer,
   now: () => number,
+  record: (stage: HujiStage) => void,
 ): Promise<Result> {
   const partition = "huji-" + NodeCrypto.randomUUID();
   const prefs = {
@@ -107,14 +142,42 @@ export async function enrollHuji(
   const { promise: ended, resolve: complete } = Promise.withResolvers<Result>();
   let waitingForTrial = false;
   let manualPin: Result = null;
+  let writingGuide = false;
   const message = async (text: string) => {
     if (host.isDestroyed()) return;
-    await host.webContents.executeJavaScript(
-      `document.querySelector("p").textContent=${JSON.stringify(text)};
+    writingGuide = true;
+    try {
+      await host.webContents.executeJavaScript(
+        `document.querySelector("p").textContent=${JSON.stringify(text)};
       document.querySelector("#continue").hidden=${!manualPin};`,
+      );
+    } finally {
+      writingGuide = false;
+    }
+  };
+  let reachedHuji = false;
+  let checkingSince: number | undefined;
+  let blockedSince: number | undefined;
+  let warned = false;
+  const blocked = async (reason: "unrecognized" | "page-error" | "page-stalled" | "loading") => {
+    record(reason);
+    blockedSince ??= checkingSince ?? now();
+    if (warned || now() - blockedSince < graceMs) return;
+    warned = true;
+    if (reason === "unrecognized") {
+      await message(
+        input.hebrew
+          ? "השלימו את האימות במסרון. אם קוד ה־QR כבר מוצג, Scient לא זיהתה אותו. שמרו אותו ואת הקוד האישי לפני הסגירה."
+          : "Finish SMS verification. If a QR is already visible, Scient couldn’t recognize it. Keep it and your PIN before closing.",
+      );
+      return;
+    }
+    await message(
+      input.hebrew
+        ? "Scient לא מצליחה לקרוא את העמוד. אם קוד ה־QR מוצג, שמרו אותו ואת הקוד האישי לפני הסגירה ובחרו בשימוש בהגדרה קיימת."
+        : "Scient can’t read this page. If you see a QR, keep it and your PIN before closing, then choose Use existing setup.",
     );
   };
-  let checking = false;
   let firstSeen: number | undefined;
   let waitingSince: number | undefined;
   let guidance: "show" | "recover" | undefined;
@@ -122,18 +185,52 @@ export async function enrollHuji(
   // The person authorizes one trial before opening HUJI. SMS can finish
   // without navigation. Check and capture the visible QR in the same page task.
   const updateGuide = async () => {
-    if (checking || waitingForTrial || !trusted() || page.isLoadingMainFrame()) return;
-    checking = true;
+    if (waitingForTrial || host.isDestroyed()) return;
+    if (!trusted()) {
+      if (reachedHuji) record("outside-page");
+      return;
+    }
+    reachedHuji = true;
+    if (checkingSince !== undefined) {
+      if (now() - checkingSince >= graceMs) {
+        if (writingGuide) record("guide-stalled");
+        else await blocked("page-stalled");
+      }
+      return;
+    }
+    if (page.isLoadingMainFrame()) return blocked("loading");
+    checkingSince = now();
+    let failure: HujiStage = "page-error";
     try {
       const frame = page.mainFrame;
       const raw = await run(`(()=>{
        const step=${scanStep}(true);
-       if(!step || step==="waiting")return step;
+       if(!step || typeof step==="string")return step;
        return {setup:${setupImageScript}(step.qr),pin:step.pin};
-     })()`).catch(() => undefined);
-      if (!trusted() || page.mainFrame !== frame || page.isLoadingMainFrame() || host.isDestroyed())
+     })()`).catch(() => "page-error");
+      if (
+        !trusted() ||
+        page.mainFrame !== frame ||
+        page.isLoadingMainFrame() ||
+        host.isDestroyed()
+      ) {
+        record("page-changed");
         return;
-      if (raw === "waiting") {
+      }
+      if (raw === "page-error" || !raw) {
+        await blocked("page-error");
+        return;
+      }
+      failure = "guide-error";
+      const waiting = waitingStages.find((stage) => stage === raw);
+      if (typeof raw === "string" && !waiting && raw !== "details") {
+        firstSeen = undefined;
+        await blocked("unrecognized");
+        return;
+      }
+      blockedSince = undefined;
+      if (waiting) {
+        record(waiting);
         firstSeen = undefined;
         waitingSince ??= now();
         const elapsed = now() - waitingSince;
@@ -156,17 +253,33 @@ export async function enrollHuji(
       }
       waitingSince = undefined;
       guidance = undefined;
-      if (!raw) {
+      if (raw === "details") {
         firstSeen = undefined;
+        record("details");
+        if (warned)
+          await message(
+            input.hebrew
+              ? "בדקו את הפרטים והשלימו את האימות במסרון."
+              : "Check your details and verify by text message.",
+          );
+        warned = false;
         return;
       }
+      record("image");
       firstSeen ??= now();
+      failure = "capture-invalid";
       const data = capture(raw);
+      if (!data.pin) record("missing-pin");
       // A late PIN can still arrive without another page load.
       if (!data.pin && now() - firstSeen < graceMs) return;
       const [image] = data.setup.images;
+      failure = image ? "unreadable" : "no-pixels";
       const uri = image && readQr(image);
-      if (!uri || !uri.startsWith("otpauth://totp/")) throw Error();
+      if (!uri || !uri.startsWith("otpauth://totp/")) {
+        if (uri) failure = "unsupported";
+        throw Error();
+      }
+      failure = "seal-failed";
       const sealed = sealPageSecrets(
         key,
         {
@@ -179,9 +292,11 @@ export async function enrollHuji(
         JSON.stringify({ ...data, id: input.id }),
       );
       if (!sealed) throw Error();
+      failure = "guide-error";
       const result = { sealed, hasPin: data.pin !== undefined, needsSample: false };
       if (!result.hasPin) {
         clearInterval(timer);
+        record("manual-pin");
         manualPin = result;
         await message(
           input.hebrew
@@ -197,6 +312,7 @@ export async function enrollHuji(
           : "Testing sign-in… This window will close automatically on success.",
       );
       if (host.isDestroyed()) return;
+      record("trial");
       waitingForTrial = true;
       clearInterval(timer);
       const finish = (success: boolean) => {
@@ -217,10 +333,13 @@ export async function enrollHuji(
       trials.set(trialId, { owner: parent.webContents.id, finish });
       complete({ ...result, trialId });
     } catch {
+      if (host.isDestroyed()) return;
+      if (failure === "page-error") return blocked("page-error");
+      record(failure);
+      if (failure === "guide-error") return;
       // A canvas may appear before its pixels. Never retry a sign-in or
       // keep prompting on an unreadable image.
       if (
-        host.isDestroyed() ||
         !trusted() ||
         page.isLoadingMainFrame() ||
         firstSeen === undefined ||
@@ -234,11 +353,11 @@ export async function enrollHuji(
           : "Couldn’t read the setup. Keep your PIN and QR, then close this window and choose Use existing setup.",
       );
     } finally {
-      checking = false;
+      checkingSince = undefined;
     }
   };
   // @effect-diagnostics-next-line globalTimers:off -- The native window owns the timer until it closes, outside Effect.
-  const timer = setInterval(() => void updateGuide().catch(() => undefined), 450);
+  const timer = setInterval(() => void updateGuide().catch(() => record("guide-error")), 450);
   host.once("closed", () => {
     trials.delete(trialId);
     clearInterval(timer);
@@ -259,7 +378,7 @@ export async function enrollHuji(
     if (URL.parse(url)?.origin !== origin) event.preventDefault();
   });
   page.on("dom-ready", () => {
-    if (trusted()) void run(fillEnrollment(input)).catch(() => undefined);
+    if (trusted()) void run(fillEnrollment(input)).catch(() => record("fill-error"));
   });
   host.webContents.on("will-navigate", (event, url) => {
     event.preventDefault();

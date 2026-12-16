@@ -7,10 +7,18 @@ export const scanStep = String.raw`((reveal)=>{
   const text=clean(document.body?.innerText);
   const pins=[...new Set(Array.from(text.matchAll(/(?:\bPIN(?: code)?|קוד קבוע|קוד אישי)\s*[:–-]?\s*(\d{4})(?!\d)/gi),m=>m[1]))];
   const id=document.querySelector("form#frm #tz9");
-  if(id && shown(id))return;
   const scan=/\bscan (?:the )?QR\b|סר[יק]\S* (?:את )?(?:קוד )?(?:ה[־-]?)?QR/i;
-  const stage=pins.length>0 || scan.test(text);
-  if(!stage && !/\bQR\b/i.test(text))return;
+  const headingPresent=scan.test(text);
+  const stage=pins.length>0 || headingPresent;
+  // A read-only summary of the ID is not an active enrollment form.
+  // Require both scan instructions and one unambiguous PIN to make that distinction.
+  if(id && shown(id)){
+    if(!stage)return "details";
+    if(!(id.readOnly || id.disabled))return "id-editable";
+    if(!headingPresent)return "id-no-heading";
+    if(pins.length!==1)return "id-pin-count";
+  }
+  if(!stage && !/\bQR\b/i.test(text))return "unrecognized";
   const controls=Array.from(document.querySelectorAll('button, input[type=button], input[type=submit], a, [role=button], [data-toggle=collapse], [data-bs-toggle=collapse], summary, .btn, [onclick]')).filter(el=>{
     if(!shown(el))return false;
     const name=clean(el.innerText || el.value || el.getAttribute("aria-label"));
@@ -52,7 +60,11 @@ export const scanStep = String.raw`((reveal)=>{
         control.addEventListener("click",event=>event.preventDefault(),{capture:true,once:true});
       control.click();
     }
-    return "waiting";
+    if(codes.length>1)return "multiple-images";
+    if(globalThis.scientRevealed)return "reveal-requested";
+    if(!controls.length)return "no-control";
+    if(pins.length!==1)return "pin-unclear";
+    return "manual-reveal";
   }
   if(qr && reveal && globalThis.scientScrolled!==qr){
     if(!globalThis.scientScrolled)window.addEventListener("resize",()=>{
@@ -63,4 +75,5 @@ export const scanStep = String.raw`((reveal)=>{
     qr.scrollIntoView({block:"center",inline:"nearest"});
   }
   if(qr)return {qr,pin:pins.length===1?pins[0]:undefined};
+  return "unrecognized";
 })`;

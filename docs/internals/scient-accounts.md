@@ -2251,6 +2251,9 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   The window stays open for recovery during the trial. A missing PIN requires manual confirmation. Only the owning
   window can signal completion for that trial. Success closes the guide. Failure leaves the
   original page open until the person closes it, subject to HUJI's own expiration.
+  When the guide closes or hands off to a trial, the desktop trace for `DesktopAccounts.enrollHuji`
+  records distinct stages in first-seen order (`huji.stages`) and the last observation (`huji.lastStage`).
+  These use fixed labels only. Never include page content, URLs, errors or account details.
   The setup thread uses an isolated server browser context, even with the desktop open.
   On the HUJI login page the trial may choose **With OTP** once, then checks the form
   again. A private trial stops at a handoff. It allows 30 seconds to submit and up to a minute

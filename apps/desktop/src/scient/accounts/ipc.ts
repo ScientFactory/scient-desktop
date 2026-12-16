@@ -1,4 +1,4 @@
-import { Enrollment, enrollHuji, finishHujiTrial } from "./hujiEnrollment.ts";
+import { Enrollment, enrollHuji, finishHujiTrial, type HujiStage } from "./hujiEnrollment.ts";
 import { previewOwner } from "../multiWindow/previewHostWindows.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Local restart request binds the vault marker to a native confirmation.
 import {
@@ -1099,13 +1099,31 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
         : undefined;
       if (!secret) return null;
       const clock = yield* Clock.Clock;
+      const stages = new Set<HujiStage>();
+      let lastStage: HujiStage | undefined;
       return yield* Effect.tryPromise({
         try: () =>
-          enrollHuji(owner, input.value, pageSealKey(secret), () =>
-            clock.currentTimeMillisUnsafe(),
+          enrollHuji(
+            owner,
+            input.value,
+            pageSealKey(secret),
+            () => clock.currentTimeMillisUnsafe(),
+            (stage) => {
+              stages.add(stage);
+              lastStage = stage;
+            },
           ),
         catch: unavailable,
-      });
+      }).pipe(
+        Effect.ensuring(
+          Effect.suspend(() =>
+            Effect.annotateCurrentSpan({
+              "huji.stages": [...stages].join(","),
+              "huji.lastStage": lastStage ?? "starting",
+            }),
+          ),
+        ),
+      );
     }),
   });
   yield* ipc.handle({
