@@ -372,8 +372,17 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await expect.element(page.getByRole("alert")).toHaveTextContent("This setup expired.");
   await page.getByRole("button", { name: /Continue with HUJI/ }).click();
   await idField.fill("123456789");
-  browser.setupError.mockReturnValueOnce({ ok: false, conflict: true, message: "Busy" });
+  browser.setupError.mockReturnValueOnce({
+    ok: false,
+    hujiTrialStop: "form",
+    message: "No code was sent.",
+  });
   await proceed.click();
+  expect(finishHujiTrial).toHaveBeenLastCalledWith({
+    trialId: "trial",
+    success: false,
+    stop: "form",
+  });
   await page.getByRole("button", { name: "Replace imported PIN" }).click();
   await page.getByLabelText("Fixed HUJI PIN").fill("9876");
   await submit.click();

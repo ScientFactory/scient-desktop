@@ -673,10 +673,11 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
       ),
     );
     if (result.outcome !== "signed-in" || !result.tabId)
-      return yield* fail(
-        "unavailable",
-        result.message ?? "Could not verify the HUJI setup. Nothing was saved.",
-      );
+      return yield* new AccountsError({
+        reason: "unavailable",
+        message: result.message ?? "Could not verify the HUJI setup. Nothing was saved.",
+        hujiTrialStop: result.hujiTrialStop,
+      });
     return { tabId: result.tabId, threadId: HUJI_TRIAL_THREAD, finished: true as const };
   }
   const quiet = input.quietUniversity && !input.tabId && universityDetails(account.details);

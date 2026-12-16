@@ -4,6 +4,7 @@ import {
   AccountsError,
   BrowserProfileId,
   DEFAULT_BROWSER_PROFILE_ID,
+  type HujiTrialStop,
   type AccountHandoff,
   type AccountId,
   type AccountKeepTypedInput,
@@ -141,8 +142,18 @@ export type SignInCaller =
       readonly afterSignIn?: Effect.Effect<void>;
     };
 
+const hujiStopMessage: Record<HujiTrialStop, string> = {
+  form: "Scient couldn’t identify HUJI’s “With OTP” form. No code was sent. Sign in manually for now.",
+  interaction:
+    "HUJI needs an extra step in the browser. No code was sent. Sign in manually for now.",
+  loading: "HUJI’s sign-in page didn’t load. No code was sent. Check your connection.",
+  redirect: "HUJI redirected to a different site. Scient stopped before sending a code.",
+  limited: "HUJI is limiting sign-ins. No code was sent. Try again later.",
+};
+
 /** How one attempt on one row ended. */
 export interface SignInAttempt {
+  readonly hujiTrialStop?: HujiTrialStop;
   readonly outcome: AccountSignInOutcome;
   readonly message?: string;
   readonly tabId?: PreviewTabId;
@@ -1062,19 +1073,31 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         ),
       ),
     );
-    if (result.outcome !== "signed-in" || !("savedHujiUsed" in result) || !result.savedHujiUsed)
+    if (result.outcome !== "signed-in" || !("savedHujiUsed" in result) || !result.savedHujiUsed) {
+      if (!submitted) {
+        const stop =
+          result.outcome === "limited"
+            ? "limited"
+            : "hujiStop" in result
+              ? result.hujiStop
+              : undefined;
+        if (!stop)
+          return {
+            outcome: "failed",
+            message:
+              "The private HUJI sign-in could not start. No code was sent. Nothing was saved.",
+          };
+        yield* Effect.annotateCurrentSpan("huji.trialStop", stop);
+        return { outcome: "failed", hujiTrialStop: stop, message: hujiStopMessage[stop] };
+      }
       return {
         outcome: "failed",
-        message: !submitted
-          ? result.outcome === "limited"
-            ? "HUJI is limiting sign-ins. No code was sent. Try again later."
-            : result.outcome === "needs-user"
-              ? "Scient could not complete “With OTP” privately. No code was sent. Sign in manually if HUJI needs another step."
-              : "The private HUJI sign-in could not start. No code was sent. Check your connection and try again."
-          : result.outcome === "password-rejected"
+        message:
+          result.outcome === "password-rejected"
             ? "HUJI declined the code. Check your PIN and ID. Nothing was saved."
             : "HUJI did not confirm the new codes. Check your setup before trying again. Nothing was saved.",
       };
+    }
     hujiRetryAt.delete(key);
     yield* accounts.save(
       {

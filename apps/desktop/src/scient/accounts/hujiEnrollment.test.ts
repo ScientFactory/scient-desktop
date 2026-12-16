@@ -213,17 +213,23 @@ it("guides a manual reveal without repeating the SMS prompt or abandoning the tr
   vi.useFakeTimers();
   try {
     fixture.waiting = true;
-    const { host, result } = await open("");
+    fixture.check = async () => "verification";
+    const { host, result, stages } = await open("");
+    await vi.advanceTimersByTimeAsync(900);
+    expect(host.messages).toHaveLength(1);
+    expect(host.messages[0]).toContain("phone or email");
+    fixture.check = undefined;
     await vi.advanceTimersByTimeAsync(450);
-    expect(host.messages).toHaveLength(0);
+    expect(host.messages.at(-1)).toContain("Scroll down and click “Show QR”");
+    expect([...stages]).toEqual(["verification", "manual-reveal"]);
     fixture.now += 2000;
     await vi.advanceTimersByTimeAsync(3000);
-    expect(host.messages).toHaveLength(1);
-    expect(host.messages[0]).toContain("Show QR");
+    expect(host.messages).toHaveLength(2);
+    expect(host.messages[1]).toContain("Show QR");
     fixture.now += 8000;
     await vi.advanceTimersByTimeAsync(1000);
     expect(host.messages).toHaveLength(2);
-    expect(host.messages[1]).toContain("Use existing setup");
+    expect(host.messages[1]).toContain("Scroll down");
     fixture.waiting = false;
     await vi.advanceTimersByTimeAsync(1800);
     expect(host.messages).toHaveLength(3);
@@ -233,6 +239,7 @@ it("guides a manual reveal without repeating the SMS prompt or abandoning the tr
     expect(host.closed).toBe(true);
   } finally {
     fixture.waiting = false;
+    fixture.check = undefined;
     fixture.current?.destroy();
     vi.useRealTimers();
   }
@@ -275,6 +282,19 @@ it.each(["throws", "stalls"])(
     }
   },
 );
+it("distinguishes a stopped test from a rejected code and keeps the setup page open", async () => {
+  const { host, result } = await open("");
+  try {
+    const trialId = (await result)!.trialId!;
+    finishHujiTrial(22, { trialId, success: false, stop: "form" });
+    expect(host.closed).toBe(false);
+    expect(host.messages.at(-1)).toContain("With OTP");
+    expect(host.messages.at(-1)).toContain("No code was sent");
+  } finally {
+    host.destroy();
+  }
+});
+
 it("never puts page responses into diagnostics", async () => {
   vi.useFakeTimers();
   try {
@@ -286,11 +306,12 @@ it("never puts page responses into diagnostics", async () => {
     fixture.now += 9500;
     await vi.advanceTimersByTimeAsync(900);
     expect(host.messages).toHaveLength(1);
-    expect(host.messages[0]).toContain("Finish SMS verification");
+    expect(host.messages[0]).toContain("Follow HUJI’s instructions");
     expect(host.messages[0]).not.toContain("private");
     fixture.check = async () => "details";
     await vi.advanceTimersByTimeAsync(900);
-    expect(host.messages.at(-1)).toContain("Check your details");
+    expect(host.messages.at(-1)).toContain("Verify your identity with HUJI");
+    expect(host.messages.at(-1)).toContain("Send verification code");
     expect([...stages]).toEqual(["unrecognized", "details"]);
     host.dismiss(false);
     expect(await result).toBeNull();

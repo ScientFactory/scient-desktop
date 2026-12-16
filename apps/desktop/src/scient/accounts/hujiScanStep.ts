@@ -10,6 +10,18 @@ export const scanStep = String.raw`((reveal)=>{
   const scan=/\bscan (?:the )?QR\b|סר[יק]\S* (?:את )?(?:קוד )?(?:ה[־-]?)?QR/i;
   const headingPresent=scan.test(text);
   const stage=pins.length>0 || headingPresent;
+  // Only look at field labels and metadata. The first page also mentions
+  // verification, but it has no input for a code yet.
+  if(!stage){
+    const codeField=Array.from(document.querySelectorAll('input')).find(el=>{
+      if(el===id || el.id==="email" || el.readOnly || el.disabled ||
+         !["text","tel","number","password"].includes(el.type) || !shown(el))return false;
+      const label=clean([el.autocomplete,el.name,el.id,el.placeholder,el.getAttribute("aria-label"),
+        ...Array.from(el.labels??[],l=>l.textContent)].join(" "));
+      return /one-time-code|verification[ _-]*code|sms|otp|\bcode\b|קוד (?:אימות|אישור)|קוד שנשלח/i.test(label);
+    });
+    if(codeField)return "verification";
+  }
   // A read-only summary of the ID is not an active enrollment form.
   // Require both scan instructions and one unambiguous PIN to make that distinction.
   if(id && shown(id)){
@@ -38,17 +50,27 @@ export const scanStep = String.raw`((reveal)=>{
   if(reveal && stage && !before)globalThis.scientBeforeQr=new WeakSet(squares);
   // A manual reveal can also load a new document. If Show QR is still
   // present, check an existing square just once before trying the control.
+  const heading=()=>Array.from(document.querySelectorAll("h1,h2,h3,h4,[role=heading]")).find(el=>shown(el)&&scan.test(clean(el.innerText)));
   if(!codes.length && (!controls.length || (!before && pins.length===1))){
-    const heading=Array.from(document.querySelectorAll("h1,h2,h3,h4,[role=heading]")).find(el=>shown(el)&&scan.test(clean(el.innerText)));
-    const below=heading && squares.filter(el=>heading.compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING);
+    const title=heading();
+    const below=title && squares.filter(el=>title.compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING);
     if(below?.length===1)codes=below;
   }
   const qr=codes.length===1 ? codes[0] : undefined;
   if(!qr && reveal && stage){
     const control=controls.length===1 ? controls[0] : undefined;
-    if(control && globalThis.scientShowControl!==control){
-      globalThis.scientShowControl=control;
-      control.scrollIntoView({block:"center",inline:"nearest"});
+    // The large header photo can finish loading after the first scroll.
+    // Recenter once if layout pushes the action away, never on user scroll alone.
+    const target=control??heading();
+    if(target){
+      const rect=target.getBoundingClientRect();
+      const top=Math.round(rect.top+window.scrollY);
+      const prev=globalThis.scientShowControl;
+      if(prev?.target!==target || (!prev.adjusted && Math.abs(prev.top-top)>8 &&
+         (rect.top<0 || rect.bottom>window.innerHeight))){
+        globalThis.scientShowControl={target,top,adjusted:prev?.target===target};
+        target.scrollIntoView({block:"center",inline:"nearest"});
+      }
     }
     if(!codes.length && control && pins.length===1 && !globalThis.scientRevealed &&
        !control.closest('a[href]:not([href^="#"]),label,[formaction],[type="submit" i],[type="reset" i],:disabled,[aria-disabled=true],[aria-expanded=true]') &&

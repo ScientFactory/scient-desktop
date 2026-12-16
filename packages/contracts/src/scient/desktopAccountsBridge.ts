@@ -1,5 +1,5 @@
 import type { BrowserImportResult, BrowserImportSourceId } from "../browserImport.ts";
-import type { AccountPageOffer, SessionCookie } from "./accounts.ts";
+import type { AccountPageOffer, HujiTrialStop, SessionCookie } from "./accounts.ts";
 
 /** A profile found in another browser on this machine; metadata only, never its sign-ins. */
 export interface DesktopSourceProfileDetails {
@@ -453,7 +453,11 @@ export interface DesktopAccountsBridge {
     needsSample?: boolean;
     trialId?: string;
   } | null>;
-  readonly finishHujiTrial?: (input: { trialId: string; success: boolean }) => Promise<void>;
+  readonly finishHujiTrial?: (input: {
+    trialId: string;
+    success: boolean;
+    stop?: HujiTrialStop;
+  }) => Promise<void>;
   readonly pageSecrets?: (
     tabId: string,
     offer: AccountPageOffer,

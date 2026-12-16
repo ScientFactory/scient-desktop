@@ -601,6 +601,50 @@ it.each([
   expect(click).toHaveBeenCalledTimes(automatic ? 1 : 0);
 });
 
+it("guides the verification step only when its field is visible, without reading its value", () => {
+  using f = fixture(
+    '<form id="frm"><input id="tz9"><input id="email"><label>Verification code<input hidden></label></form>',
+  );
+  const code = f.inputs[2]!;
+  for (const input of f.inputs) {
+    input.checkVisibility = () => !input.hidden;
+    input.getClientRects = () => ({ length: 1 }) as DOMRectList;
+  }
+  using value = vi.spyOn(code, "value", "get");
+  using _text = vi
+    .spyOn(document.body, "innerText", "get")
+    .mockReturnValue("Generate QR for Google Authenticator. Send verification code");
+  const look = window.eval(`(location)=>${scanStep}(true)`);
+  expect(look({ origin: "https://gauth.huji.ac.il" })).toBe("details");
+  code.hidden = false;
+  expect(look({ origin: "https://gauth.huji.ac.il" })).toBe("verification");
+  expect(value).not.toHaveBeenCalled();
+});
+
+it("recenters Show QR after a late layout shift without fighting manual scrolling", () => {
+  using _f = fixture('<button type="submit">Show QR</button>');
+  const control = document.querySelector("button")!;
+  control.innerText = "Show QR";
+  control.checkVisibility = () => true;
+  control.getClientRects = () => ({ length: 1 }) as DOMRectList;
+  control.scrollIntoView = vi.fn();
+  let top = 160;
+  control.getBoundingClientRect = () => ({ top, bottom: top + 30 }) as DOMRect;
+  using _text = vi
+    .spyOn(document.body, "innerText", "get")
+    .mockReturnValue("Scan the QR code. PIN code: 1234");
+  const world = {};
+  const run = window.eval(`(location,globalThis)=>${scanStep}(true)`);
+  const look = () => run({ origin: "https://gauth.huji.ac.il" }, world);
+  expect(look()).toBe("manual-reveal");
+  top = window.innerHeight + 120;
+  expect(look()).toBe("manual-reveal");
+  expect(control.scrollIntoView).toHaveBeenCalledTimes(2);
+  top += 120;
+  look();
+  expect(control.scrollIntoView).toHaveBeenCalledTimes(2);
+});
+
 it("distinguishes a retained read-only HUJI ID from an active form on the scan page", () => {
   using f = fixture('<form id="frm"><input id="tz9"><button type="button">Show QR</button></form>');
   const id = f.inputs[0]!;

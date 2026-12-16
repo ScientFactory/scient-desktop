@@ -2362,7 +2362,15 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
   Effect.gen(function* () {
     const origin = "https://idp.cc.huji.ac.il";
     const base = university("trial", origin + "/entity");
-    for (const scenario of ["accepted", "declined", "existing", "manual"]) {
+    for (const scenario of [
+      "accepted",
+      "declined",
+      "existing",
+      "manual",
+      "challenge",
+      "broken",
+      "limited",
+    ]) {
       const saved: string[] = [];
       const attempt = world([base], undefined, new Set(), undefined, "incognito", () => {
         const sent = attempt.operations.includes("click");
@@ -2372,6 +2380,9 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
               ...signInPage(origin),
               url: origin + "/simplesaml/module.php/hujicc/login",
               hujiForm: scenario === "manual" ? undefined : true,
+              ...(scenario === "challenge" ? { challenge: "captcha" as const } : {}),
+              ...(scenario === "broken" ? { broken: true as const } : {}),
+              ...(scenario === "limited" ? { limited: true as const } : {}),
               refused: sent,
             };
       });
@@ -2400,6 +2411,19 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
         }),
       );
       expect(result.outcome, scenario).toBe(scenario === "accepted" ? "signed-in" : "failed");
+      const stop = new Map([
+        ["manual", "form"],
+        ["challenge", "interaction"],
+        ["broken", "loading"],
+        ["limited", "limited"],
+      ]).get(scenario);
+      if (stop) {
+        expect(result).toMatchObject({
+          hujiTrialStop: stop,
+          message: expect.stringContaining("No code was sent"),
+        });
+        expect(attempt.operations).not.toContain("type");
+      } else expect(result).not.toHaveProperty("hujiTrialStop");
       if (scenario === "manual") {
         expect(attempt.operations.filter((op) => op === "evaluate").length).toBeLessThan(6);
         expect(result).toMatchObject({ message: expect.stringContaining("With OTP") });
@@ -2411,7 +2435,7 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
       }
       expect(saved).toHaveLength(scenario === "accepted" ? 1 : 0);
       expect(attempt.operations.filter((op) => op === "click")).toHaveLength(
-        scenario === "existing" || scenario === "manual" ? 0 : 1,
+        scenario === "existing" || stop ? 0 : 1,
       );
       expect(attempt.operations).toContain("close");
     }

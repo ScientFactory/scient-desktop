@@ -1,6 +1,11 @@
 import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
-import { AccountsError, AuthSettingsWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AccountsError,
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  type HujiTrialStop,
+} from "@t3tools/contracts";
 import type { AtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -48,6 +53,7 @@ export function useAccountCommand<A, E, I>(
         ok: false;
         conflict?: boolean;
         resetHujiSetup?: boolean;
+        hujiTrialStop?: HujiTrialStop;
         invalidInput?: boolean;
         message?: string;
       }
@@ -78,6 +84,9 @@ export function useAccountCommand<A, E, I>(
       ok: false,
       ...(isAccountsError(error) ? { message: error.message } : {}),
       invalidInput: isAccountsError(error) && error.reason === "invalid-input",
+      ...(isAccountsError(error) && error.hujiTrialStop
+        ? { hujiTrialStop: error.hujiTrialStop }
+        : {}),
       resetHujiSetup: isAccountsError(error) && error.resetHujiSetup === true,
       conflict: isAccountsError(error) && error.reason === "conflict",
     };

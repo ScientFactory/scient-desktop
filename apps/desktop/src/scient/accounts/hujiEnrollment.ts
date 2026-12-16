@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Each enrollment has a unique in-memory browser partition.
 import * as NodeCrypto from "node:crypto";
-import { AccountId, AccountSetupPage } from "@t3tools/contracts";
+import { AccountId, AccountSetupPage, type HujiTrialStop } from "@t3tools/contracts";
 import { readQr } from "@t3tools/shared/scientSetupQr";
 import { setupImageScript } from "@t3tools/shared/scientSetupPage";
 import { sealPageSecrets } from "@t3tools/shared/scientPageSeal";
@@ -39,22 +39,34 @@ const guideHeight = 116;
 const guideCopy = (hebrew: boolean) =>
   hebrew
     ? ({
-        details: ["אימות במסרון", "בדקו את הפרטים והזינו באתר את הקוד שקיבלתם במסרון."],
+        details: ["הזדהו באתר האוניברסיטה", "לחצו על ״שליחת קוד אימות״."],
+        verification: [
+          "הזינו את קוד האימות",
+          "בדקו את ההודעות בטלפון או במייל והזינו את הקוד באתר האוניברסיטה.",
+        ],
         unknown: [
-          "השלימו את האימות במסרון",
-          "אם קוד ה־QR כבר מוצג, שמרו אותו ואת הקוד האישי לפני הסגירה.",
+          "פעלו לפי ההנחיות באתר האוניברסיטה",
+          "אם נדרש קוד אימות, חפשו אותו בהודעות בטלפון או במייל.",
         ],
         blocked: [
           "לא ניתן לקרוא את העמוד",
           "אם מופיע קוד QR, שמרו אותו ואת הקוד האישי ובחרו בשימוש בהגדרה קיימת.",
         ],
-        show: ["הציגו את קוד ה־QR", "אם הקוד מוסתר, בחרו בהצגת הקוד. אין צורך לסרוק בטלפון."],
+        show: ["גללו למטה ובחרו בהצגת קוד ה־QR", "Scient יקרא את הקוד. אין צורך לסרוק בטלפון."],
         recover: [
           "קוד ה־QR לא זוהה",
-          "אם הקוד מוסתר, הציגו אותו. אם הוא גלוי, שמרו אותו ואת הקוד האישי ובחרו בשימוש בהגדרה קיימת.",
+          "גללו למטה ובחרו בהצגת קוד ה־QR. אם הוא כבר גלוי, בחרו בשימוש בהגדרה קיימת.",
         ],
         pin: ["רשמו את הקוד האישי", "בחרו בהמשך כדי להזין אותו ב־Scient."],
         testing: ["הכניסה נבדקת…", "אין צורך לסרוק. החלון ייסגר אם הבדיקה תצליח."],
+        form: ["טופס הכניסה של האוניברסיטה לא זוהה", "לא נשלח קוד. סגרו את החלון והיכנסו ידנית."],
+        interaction: [
+          "נדרש שלב נוסף באתר האוניברסיטה",
+          "לא נשלח קוד. סגרו את החלון והיכנסו ידנית.",
+        ],
+        loading: ["עמוד הכניסה לא נטען", "לא נשלח קוד. בדקו את החיבור לאינטרנט."],
+        redirect: ["האוניברסיטה הפנתה לאתר אחר", "לא נשלח קוד. סגרו את החלון והיכנסו ידנית."],
+        limited: ["האוניברסיטה מגבילה כניסות כרגע", "לא נשלח קוד. נסו שוב מאוחר יותר."],
         failed: [
           "הכניסה לא אושרה",
           "שמרו את הקוד האישי ואת קוד ה־QR במקום בטוח וסגרו את החלון לפרטים.",
@@ -65,28 +77,43 @@ const guideCopy = (hebrew: boolean) =>
         ],
       } as const)
     : ({
-        details: [
-          "Verify by text message",
-          "Check your details below and enter the code HUJI sends you.",
+        details: ["Verify your identity with HUJI", "Click “Send verification code” below."],
+        verification: [
+          "Enter your verification code",
+          "Check your phone or email, then enter the code below.",
         ],
         unknown: [
-          "Finish SMS verification",
-          "If a QR is already visible, keep it and your PIN before closing.",
+          "Follow HUJI’s instructions below",
+          "If HUJI asks for a code, check your phone or email.",
         ],
         blocked: [
           "Scient can’t read this page",
           "If you see a QR, keep it and your PIN, then close and choose Use existing setup.",
         ],
-        show: [
-          "Choose Show QR if the code is hidden",
-          "Scient will read it. No phone scan needed.",
-        ],
+        show: ["Scroll down and click “Show QR”", "Scient will read it. No phone scan needed."],
         recover: [
           "Scient hasn’t found the QR yet",
-          "Choose Show QR if hidden. If visible, keep it and your PIN, then close and choose Use existing setup.",
+          "Scroll down and click “Show QR”. If it’s already visible, choose Use existing setup in Scient.",
         ],
         pin: ["Note the PIN on this page", "Choose Continue to enter it in Scient."],
         testing: ["Testing sign-in…", "No phone scan needed. This window closes on success."],
+        form: [
+          "Scient couldn’t identify HUJI’s “With OTP” form",
+          "No code was sent. Close this window and sign in manually.",
+        ],
+        interaction: [
+          "HUJI needs another sign-in step",
+          "No code was sent. Close this window and sign in manually.",
+        ],
+        loading: [
+          "HUJI’s sign-in page didn’t load",
+          "No code was sent. Check your internet connection.",
+        ],
+        redirect: [
+          "HUJI redirected to another site",
+          "No code was sent. Close this window and sign in manually.",
+        ],
+        limited: ["HUJI is limiting sign-ins", "No code was sent. Try again later."],
         failed: [
           "Sign-in wasn’t confirmed",
           "Keep your PIN and QR secure. Close this window for details.",
@@ -140,6 +167,7 @@ const waitingStages = [
 export type HujiStage =
   | (typeof waitingStages)[number]
   | "details"
+  | "verification"
   | "unrecognized"
   | "loading"
   | "outside-page"
@@ -162,10 +190,16 @@ export type HujiStage =
 type Result = { sealed: string; hasPin: boolean; needsSample: boolean; trialId?: string } | null;
 // The desktop receives only a completion signal, scoped to the requesting app window.
 // Neither the enrollment page nor another window can close a different trial.
-const trials = new Map<string, { owner: number; finish: (success: boolean) => void }>();
-export function finishHujiTrial(sender: number, result: { trialId: string; success: boolean }) {
+const trials = new Map<
+  string,
+  { owner: number; finish: (success: boolean, stop?: HujiTrialStop) => void }
+>();
+export function finishHujiTrial(
+  sender: number,
+  result: { trialId: string; success: boolean; stop?: HujiTrialStop },
+) {
   const trial = trials.get(result.trialId);
-  if (trial?.owner === sender) trial.finish(result.success);
+  if (trial?.owner === sender) trial.finish(result.success, result.stop);
 }
 
 export async function enrollHuji(
@@ -224,6 +258,7 @@ export async function enrollHuji(
   let waitingForTrial = false;
   let manualPin: Result = null;
   const copy = guideCopy(!!input.hebrew);
+  let displayed: keyof typeof copy = "details";
   let writingGuide = false;
   const message = async (step: keyof typeof copy) => {
     const [title, detail] = copy[step];
@@ -235,6 +270,7 @@ export async function enrollHuji(
       document.querySelector("p").textContent=${JSON.stringify(detail)};
       document.querySelector("#continue").hidden=${!manualPin};`,
       );
+      displayed = step;
     } finally {
       writingGuide = false;
     }
@@ -256,7 +292,6 @@ export async function enrollHuji(
   };
   let firstSeen: number | undefined;
   let waitingSince: number | undefined;
-  let guidance: "show" | "recover" | undefined;
   const graceMs = 9000;
   // The person authorizes one trial before opening HUJI. SMS can finish
   // without navigation. Check and capture the visible QR in the same page task.
@@ -299,7 +334,7 @@ export async function enrollHuji(
       }
       failure = "guide-error";
       const waiting = waitingStages.find((stage) => stage === raw);
-      if (typeof raw === "string" && !waiting && raw !== "details") {
+      if (typeof raw === "string" && !waiting && raw !== "details" && raw !== "verification") {
         firstSeen = undefined;
         await blocked("unrecognized");
         return;
@@ -310,25 +345,21 @@ export async function enrollHuji(
         firstSeen = undefined;
         waitingSince ??= now();
         const elapsed = now() - waitingSince;
-        if (elapsed >= graceMs && guidance !== "recover") {
-          await message("recover");
-          guidance = "recover";
-        } else if (elapsed >= 1800 && !guidance) {
-          await message("show");
-          guidance = "show";
+        warned = false;
+        if (waiting === "manual-reveal" || elapsed >= 1800) {
+          const next = waiting !== "manual-reveal" && elapsed >= graceMs ? "recover" : "show";
+          if (displayed !== next) await message(next);
         }
         return;
       }
       waitingSince = undefined;
-      if (raw === "details") {
+      if (raw === "details" || raw === "verification") {
         firstSeen = undefined;
-        record("details");
-        if (warned || guidance) await message("details");
+        record(raw);
+        if (displayed !== raw) await message(raw);
         warned = false;
-        guidance = undefined;
         return;
       }
-      guidance = undefined;
       record("image");
       firstSeen ??= now();
       failure = "capture-invalid";
@@ -371,12 +402,12 @@ export async function enrollHuji(
       record("trial");
       waitingForTrial = true;
       clearInterval(timer);
-      const finish = (success: boolean) => {
+      const finish = (success: boolean, stop?: HujiTrialStop) => {
         if (!trials.delete(trialId)) return;
         clearTimeout(timeout);
         if (host.isDestroyed()) return;
         if (success) host.destroy();
-        else void message("failed").catch(() => undefined);
+        else void message(stop ?? "failed").catch(() => undefined);
       };
       // @effect-diagnostics-next-line globalTimers:off -- Recover the native guide if the renderer disconnects during a trial.
       const timeout = setTimeout(() => finish(false), 75000);

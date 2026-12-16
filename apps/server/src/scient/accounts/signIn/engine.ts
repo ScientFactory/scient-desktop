@@ -906,8 +906,33 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       }
       if (action.type === "needs-user") {
         // A private setup trial has no visible tab in which to finish a handoff.
-        if (options.beforeHujiSubmit)
-          return { outcome: "needs-user" as const, message: action.message, tabId: target };
+        if (options.beforeHujiSubmit) {
+          // Report only the type of stop. Never trace a URL, selector or page text.
+          const stop =
+            page.broken || page.blank
+              ? "loading"
+              : !anySiteMatches(details.sites, page.origin)
+                ? "redirect"
+                : page.challenge || page.managedDevice || page.accountChoices?.length
+                  ? "interaction"
+                  : "form";
+          yield* Effect.annotateCurrentSpan({
+            "huji.page": stop,
+            "huji.form": page.hujiForm
+              ? "recognized"
+              : page.hujiTab
+                ? "tab"
+                : page.password || page.username || page.otp
+                  ? "other"
+                  : "none",
+          });
+          return {
+            outcome: "needs-user",
+            message: action.message,
+            tabId: target,
+            hujiStop: stop,
+          } as const;
+        }
         // During a limit only the person's own sign-in goes on, by hand: Scient submits nothing.
         if (page.limited && !options.person)
           return { outcome: "limited" as const, message: action.message, tabId: target };

@@ -190,6 +190,7 @@ export function HujiSetup({
       void window.desktopBridge?.accounts
         ?.finishHujiTrial?.({
           trialId: capture.trialId,
+          ...(result && !result.ok && result.hujiTrialStop ? { stop: result.hujiTrialStop } : {}),
           success: !!(result?.ok && result.value.finished),
         })
         .catch(() => undefined);
@@ -390,7 +391,7 @@ export function HujiSetup({
                     </Button>
                   </div>
                 </div>
-                <p className="col-span-full mt-1 text-muted-foreground">{gt`After SMS verification, Scient tests one sign-in before saving.`}</p>
+                <p className="col-span-full mt-1 text-muted-foreground">{gt`After verification, Scient tests one sign-in before saving.`}</p>
               </form>
             )}
             {step === "existing" && (

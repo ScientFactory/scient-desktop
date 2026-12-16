@@ -2766,6 +2766,16 @@ export const ConnectorToolFailureClass = Schema.Literals([
 ]);
 export type ConnectorToolFailureClass = typeof ConnectorToolFailureClass.Type;
 
+/** Why a private HUJI setup check stopped before submitting a code. */
+export const HujiTrialStop = Schema.Literals([
+  "form",
+  "interaction",
+  "loading",
+  "redirect",
+  "limited",
+]);
+export type HujiTrialStop = typeof HujiTrialStop.Type;
+
 export class AccountsError extends Schema.TaggedError<AccountsError>()("AccountsError", {
   reason: Schema.Literals([
     "not-found",
@@ -2778,6 +2788,7 @@ export class AccountsError extends Schema.TaggedError<AccountsError>()("Accounts
   message: TrimmedNonEmptyString,
   /** A HUJI setup capture can no longer be submitted. */
   resetHujiSetup: Schema.optional(Schema.Literal(true)),
+  hujiTrialStop: Schema.optional(HujiTrialStop),
   /** A connector tool's own reason, so analytics keep the real cause. */
   failureClass: Schema.optional(ConnectorToolFailureClass),
 }) {}

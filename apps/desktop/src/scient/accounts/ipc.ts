@@ -4,6 +4,7 @@ import { previewOwner } from "../multiWindow/previewHostWindows.ts";
 import {
   AccountPageOffer,
   AccountSetupPage,
+  HujiTrialStop,
   BrowserProfileId,
   BrowserImportSourceId,
   ProfileOperationId,
@@ -141,7 +142,11 @@ const Capture = Schema.Struct({
 });
 
 const decodeTrialResult = Schema.decodeUnknownOption(
-  Schema.Struct({ trialId: Schema.String, success: Schema.Boolean }),
+  Schema.Struct({
+    trialId: Schema.String,
+    success: Schema.Boolean,
+    stop: Schema.optionalKey(HujiTrialStop),
+  }),
 );
 const decodeEnrollment = Schema.decodeUnknownOption(Enrollment);
 const decodeFill = Schema.decodeUnknownOption(Fill);
