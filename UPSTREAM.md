@@ -3191,3 +3191,20 @@ Since T3 #54053 every late steer follow-up names its source run, and T3 drops it
 that run. Scient keeps it: a steer sent before Stop, declined or arriving after the turn ended,
 waits held in its place ahead of later queued messages until Send or Resume. It never starts a run
 on a stopped thread. The seam is the `steerFollowUpOfRunId` branch of `Orchestrator.ts`.
+
+## Background activity power switches
+
+T3's Background Activity dialog offers "Pause on host low power" and "Pause on client low power",
+and its profile copy promises pauses for low power mode and for a client on battery. Nothing
+reports those signals: no web, desktop or mobile client sends `lowPowerMode` in its activity
+report, which has no battery field, and the desktop app reports the host's `lowPowerMode` as
+`unknown` (Electron exposes none). Only the desktop app reports the host's lock and battery state;
+a server started without it reports neither. The `background-activity power signals` seam in
+`apps/web/src/components/settings/BackgroundActivitySettings.tsx` shows only the host lock and
+host battery switches and describes only those pauses. The low-power settings, their presets and
+`BackgroundPolicy`'s handling stay, so stored choices round-trip and a client or host that starts
+reporting low power is honored at once; give the switch back then. Tests:
+`BackgroundActivitySettings.scient.test.ts`, the low-power cases in
+`SettingsPanels.logic.scient.test.ts` and
+`apps/server/src/background/BackgroundPolicy.scient.test.ts`. When T3 changes these switches or
+this copy, compare, then take its version and drop the seam.
