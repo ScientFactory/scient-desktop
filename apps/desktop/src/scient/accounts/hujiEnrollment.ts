@@ -1,10 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Each enrollment has a unique in-memory browser partition.
 import * as NodeCrypto from "node:crypto";
 import { AccountId, AccountSetupPage } from "@t3tools/contracts";
-import { setupPageScript } from "@t3tools/shared/scientSetupPage";
+import { readQr } from "@t3tools/shared/scientSetupQr";
+import { setupImageScript } from "@t3tools/shared/scientSetupPage";
 import { sealPageSecrets } from "@t3tools/shared/scientPageSeal";
 import * as Schema from "effect/Schema";
 import * as Electron from "electron";
+import { scanStep } from "./hujiScanStep.ts";
 import { PRELOAD_WORLD_ID } from "./loginFields.ts";
 
 const origin = "https://gauth.huji.ac.il";
@@ -38,7 +40,9 @@ const guide = (
 ) => `<!doctype html><html dir="${hebrew ? "rtl" : "ltr"}"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'">
 <style>:root{color-scheme:light dark}body{margin:0;padding:16px 22px;font:14px/1.5 system-ui;display:flex;gap:24px;align-items:center}
 div{flex:1}p{margin:4px 0;opacity:.82}a{color:light-dark(white,#121212);background:light-dark(#135b46,#9ae5c5);padding:9px 14px;border-radius:9px;text-decoration:none;font-weight:550}a:focus-visible{outline-offset:3px}</style>
-<div><b>${hebrew ? "האוניברסיטה העברית" : "Hebrew University"} · gauth.huji.ac.il</b><p>${hebrew ? "בדקו את הפרטים, בקשו מסרון והזינו את הקוד בעמוד למטה. שמרו את הקוד האישי וסרקו את קוד ה־QR בטלפון." : "Check your details and request a text. Enter the SMS code below. Keep your PIN, then scan the QR with your phone."}</p></div><a href="https://scient.invalid/import">${hebrew ? "ייבוא הקוד האישי וה־QR ל־Scient" : "Use PIN and QR in Scient"}</a>`;
+<div id="wait"><b>${hebrew ? "האוניברסיטה העברית" : "Hebrew University"} · gauth.huji.ac.il</b><p>${hebrew ? "בדקו את הפרטים, בקשו מסרון והזינו את הקוד למטה. שמרו את הקוד האישי. אם קוד ה־QR מוסתר, לחצו על הצגת QR." : "Check your details, request a text and enter the SMS code below. Keep your PIN. If the QR stays hidden, choose Show QR."}</p></div>
+<div id="scan" hidden><b>${hebrew ? "סרקו את קוד ה־QR בטלפון" : "Scan this QR code with your phone"}</b><p>${hebrew ? "ב־Google Authenticator לחצו על + ואז על סריקת קוד QR. שמרו את הקוד האישי והמשיכו כשיופיע קוד בן שש ספרות." : "In Google Authenticator, tap +, then Scan a QR code. Keep your PIN. Continue when you see six digits on your phone."}</p></div>
+<a hidden href="https://scient.invalid/import">${hebrew ? "סרקתי, ייבוא ל־Scient" : "I’ve scanned it · Import to Scient"}</a>`;
 
 type Result = { sealed: string; hasPin: boolean } | null;
 export async function enrollHuji(
@@ -92,8 +96,29 @@ export async function enrollHuji(
     page.executeJavaScriptInIsolatedWorld(PRELOAD_WORLD_ID, [{ code }]);
   const trusted = () => !page.isDestroyed() && URL.parse(page.getURL())?.origin === origin;
   let result: Result = null;
+  let importing = false;
+  let checking = false;
+  let ready = false;
+  // HUJI can reveal the QR in place after an SMS, without another navigation.
+  // Only a boolean crosses into the guide. Recheck on the actual import too.
+  const updateGuide = async () => {
+    if (checking || importing || !trusted() || page.isLoadingMainFrame()) return;
+    checking = true;
+    try {
+      const visible = (await run(`!!${scanStep}(true)`)) === true;
+      if (host.isDestroyed() || visible === ready) return;
+      await host.webContents.executeJavaScript(`document.querySelector("#wait").hidden=${visible};
+        document.querySelector("#scan").hidden=document.querySelector("a").hidden=${!visible};`);
+      ready = visible;
+    } finally {
+      checking = false;
+    }
+  };
+  // @effect-diagnostics-next-line globalTimers:off -- The native window owns the timer until it closes, outside Effect.
+  const timer = setInterval(() => void updateGuide().catch(() => undefined), 450);
   const ended = new Promise<Result>((resolve) =>
     host.once("closed", () => {
+      clearInterval(timer);
       if (!page.isDestroyed()) page.close();
       session.webRequest.onBeforeRequest(null);
       void session.clearStorageData().catch(() => undefined);
@@ -107,21 +132,22 @@ export async function enrollHuji(
   page.on("dom-ready", () => {
     if (trusted()) void run(fillEnrollment(input)).catch(() => undefined);
   });
-  let importing = false;
   const take = async () => {
     if (importing || !trusted()) return;
     importing = true;
     try {
       const frame = page.mainFrame;
       const raw = await run(`(()=>{
-       if(location.origin!=="https://gauth.huji.ac.il" || document.querySelector("form#frm #tz9")?.getClientRects().length)return;
+       const qr=${scanStep}(false);
+       if(!qr)return;
        const text=document.body.innerText;
-       const pins=Array.from(text.matchAll(/(?:\\bPIN(?: code)?|קוד קבוע)\\s*[:–-]?\\s*(\\d{4})(?!\\d)/gi),m=>m[1]);
-       return {setup:${setupPageScript},...(pins.length===1?{pin:pins[0]}:{})};
+       const pins=Array.from(text.matchAll(/(?:\\bPIN(?: code)?|קוד קבוע|קוד אישי)\\s*[:–-]?\\s*(\\d{4})(?!\\d)/gi),m=>m[1]);
+       return {setup:${setupImageScript}(qr),...(pins.length===1?{pin:pins[0]}:{})};
      })()`);
       if (!trusted() || page.mainFrame !== frame || host.isDestroyed()) return;
       const data = capture(raw);
-      if (!data.setup.uris.length && !data.setup.images.length) throw Error();
+      const [image] = data.setup.images;
+      if (!image || !readQr(image)?.startsWith("otpauth://totp/")) throw Error();
       const sealed = sealPageSecrets(
         key,
         {

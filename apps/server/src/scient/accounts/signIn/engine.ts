@@ -38,7 +38,9 @@ import {
 import {
   SignInDetection,
   SignInStop,
-  detectionScriptFor,
+  hujiDetectionScript,
+  selectHujiOtpScript,
+  signInDetectionScript as passwordDetectionScript,
   signInStopScript,
   tickRememberScript,
 } from "./detection.ts";
@@ -281,7 +283,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   const details = account.details;
   const university = universityDetails(details);
   const period = details.hujiOtp;
-  const signInDetectionScript = detectionScriptFor(period ? "id" : undefined);
+  const signInDetectionScript = period ? hujiDetectionScript : passwordDetectionScript;
   let hujiSecrets = secrets;
   // Don't use an email on the ID form, or substitute a username for an unavailable saved ID.
   const hujiId = () =>
@@ -748,8 +750,27 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         Effect.orElseSucceed(() => true),
       );
     });
+    let selectedHujiTab = false;
     for (let step = 0; step <= MAX_SIGN_IN_STEPS; step++) {
       let { page, timestamp, otpPeriod, continuation } = yield* inspect(step);
+      if (
+        period &&
+        hujiAccount(details) &&
+        !selectedHujiTab &&
+        !submissions.length &&
+        !options.handsOff &&
+        !options.codeOnly &&
+        !page.signedIn &&
+        !page.challenge &&
+        !page.limited &&
+        page.hujiTab &&
+        page.origin === "https://idp.cc.huji.ac.il"
+      ) {
+        selectedHujiTab = true;
+        yield* invoke("evaluate", { expression: selectHujiOtpScript, world: "accounts" }, target);
+        yield* invoke("accountWaitForLoad", { settleMs: 350 }, target);
+        ({ page, timestamp, otpPeriod, continuation } = yield* inspect(step));
+      }
       // Script-submitted logins answer after "load"; a field still on screen is only a
       // rejection once the page has had a few seconds to respond.
       for (
@@ -884,6 +905,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         };
       }
       if (action.type === "needs-user") {
+        // A private setup trial has no visible tab in which to finish a handoff.
+        if (options.beforeHujiSubmit)
+          return { outcome: "needs-user" as const, message: action.message, tabId: target };
         // During a limit only the person's own sign-in goes on, by hand: Scient submits nothing.
         if (page.limited && !options.person)
           return { outcome: "limited" as const, message: action.message, tabId: target };
@@ -1539,6 +1563,22 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               : PROMPT_MOVED,
             tabId: target,
           };
+        }
+      }
+      if (period && action.fields.some(({ field }) => field === "password")) {
+        const current = (yield* inspect(step)).page;
+        if (
+          !canCombine(current) ||
+          current.document !== page.document ||
+          current.password !== page.password ||
+          current.username !== page.username ||
+          current.submit !== page.submit ||
+          current.challenge ||
+          current.limited
+        ) {
+          if ((yield* clearTyped(filled)).length > 0) cleanupFailed = true;
+          filled = [];
+          return { outcome: "needs-user" as const, message: PROMPT_MOVED, tabId: target };
         }
       }
       // The page as submitted: a look that still finds it has seen nothing new yet.

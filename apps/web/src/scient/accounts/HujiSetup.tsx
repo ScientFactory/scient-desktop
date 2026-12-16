@@ -143,17 +143,20 @@ export function HujiSetup({
     setBusy(true);
     setError("");
     if (sample.current) sample.current.value = "";
-    const result = await test({
-      accountId: account.accountId,
-      threadId: ThreadId.make("scient-accounts-check"),
-      hujiSetup: {
-        updatedAt: account.updatedAt,
-        id: value,
-        ...(fixed ? { pin: fixed } : {}),
-        sample: code,
-        ...(captured ? { sealed: captured.sealed } : { key: setupKey! }),
+    const result = await test(
+      {
+        accountId: account.accountId,
+        threadId: ThreadId.make("scient-accounts-check"),
+        hujiSetup: {
+          updatedAt: account.updatedAt,
+          id: value,
+          ...(fixed ? { pin: fixed } : {}),
+          sample: code,
+          ...(captured ? { sealed: captured.sealed } : { key: setupKey! }),
+        },
       },
-    }).catch(() => undefined);
+      { quiet: true },
+    ).catch(() => undefined);
     setBusy(false);
     if (result?.ok && result.value.finished) {
       qr.current = "";
@@ -162,8 +165,16 @@ export function HujiSetup({
       go("done");
     } else if (captured && result && (result.ok || result.resetHujiSetup)) {
       reset();
-      setError(gt`Nothing was confirmed. Use your authenticator to import the setup again.`);
-    } else setError(gt`Setup wasn’t confirmed. Check the details before trying again.`);
+      setError(
+        [
+          !result.ok && result.message,
+          gt`Use my authenticator to import your HUJI entry again. You don’t need to enroll again.`,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
+    } else if (result && !result.ok && result.message) setError(result.message);
+    else setError(gt`Setup wasn’t confirmed. Check the details before trying again.`);
   };
   const identity = (
     <label className="grid gap-1.5 text-sm">
@@ -171,6 +182,18 @@ export function HujiSetup({
       <Input
         ref={id}
         type="password"
+        inputMode="numeric"
+        autoComplete="new-password"
+        disabled={busy}
+      />
+    </label>
+  );
+  const pinInput = (
+    <label className="grid gap-1.5">
+      {gt`Fixed HUJI PIN`}
+      <Input
+        type="password"
+        ref={pin}
         inputMode="numeric"
         autoComplete="new-password"
         disabled={busy}
@@ -198,7 +221,11 @@ export function HujiSetup({
       >
         <DialogHeader>
           <DialogTitle>
-            {step === "done" ? gt`Automatic sign-in is ready` : gt`Set up automatic HUJI sign-in`}
+            {step === "done"
+              ? gt`Automatic sign-in is ready`
+              : step === "review"
+                ? gt`Verify your authenticator`
+                : gt`Set up automatic HUJI sign-in`}
           </DialogTitle>
           <p className="truncate text-sm text-muted-foreground">
             {account.name}
@@ -277,7 +304,9 @@ export function HujiSetup({
                 {captured || hasQr ? (
                   <p className="flex items-center gap-2">
                     <CheckCircle2Icon className="size-4" />
-                    {captured ? gt`Setup received from HUJI` : gt`QR image received`}
+                    {captured?.hasPin
+                      ? gt`QR code and PIN received from HUJI`
+                      : gt`QR image received`}
                   </p>
                 ) : (
                   <label className="grid gap-1.5">
@@ -286,16 +315,7 @@ export function HujiSetup({
                   </label>
                 )}
                 {!captured && identity}
-                <label className="grid gap-1.5">
-                  {captured?.hasPin ? gt`Replace imported PIN (optional)` : gt`Fixed HUJI PIN`}
-                  <Input
-                    type="password"
-                    ref={pin}
-                    inputMode="numeric"
-                    autoComplete="new-password"
-                    disabled={busy}
-                  />
-                </label>
+                {!captured?.hasPin && pinInput}
                 <label className="grid gap-1.5">
                   {gt`Current code from your authenticator`}
                   <Input
@@ -306,7 +326,20 @@ export function HujiSetup({
                     disabled={busy}
                   />
                 </label>
-                <p className="text-muted-foreground">{gt`Scient checks the timing against your phone, then tries one private sign-in. Only a successful test saves your ID, PIN and key in Scient and replaces any previous setup. Your password stays separate.`}</p>
+                <p className="text-muted-foreground" role="status">
+                  {busy
+                    ? gt`Trying one private sign-in. This can take up to 30 seconds.`
+                    : gt`Enter the six digits next to HUJI on your phone. Scient saves this setup only if sign-in succeeds. Your password stays separate.`}
+                </p>
+                {captured?.hasPin && (
+                  <details className="text-muted-foreground">
+                    <summary className="cursor-pointer">
+                      {" "}
+                      {gt`Replace imported PIN (optional)`}
+                    </summary>
+                    <div className="mt-2 text-foreground">{pinInput}</div>
+                  </details>
+                )}
               </>
             )}
             {step === "done" && (

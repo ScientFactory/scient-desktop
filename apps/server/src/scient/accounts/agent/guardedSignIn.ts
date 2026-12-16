@@ -1009,6 +1009,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       hujiKey: Redacted.make(draft.key),
     };
     let opened: PreviewTabId | undefined;
+    let submitted = false;
     const result = yield* signIn(session, trial, values, undefined, {
       userRun: true,
       newTab: true,
@@ -1021,6 +1022,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
             reason: "conflict",
             message: "Scient already tried this setup.",
           });
+        submitted = true;
         hujiRetryAt.set(key, at + 60000);
       }),
       stopAtCode: true,
@@ -1041,6 +1043,18 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       personSubmitted: () => (typedIn.get(attemptId)?.submitted ?? 0) > 0,
     }).pipe(
       Effect.provideService(AgentInvocationContext, invocation),
+      Effect.timeoutOrElse({
+        duration: "30 seconds",
+        orElse: () =>
+          Effect.fail(
+            new AccountsError({
+              reason: "unavailable",
+              message: submitted
+                ? "HUJI did not answer in time. Nothing was saved. Wait a minute before trying again."
+                : "The HUJI page took too long to open. Check your connection and try a fresh phone code.",
+            }),
+          ),
+      }),
       Effect.ensuring(
         Effect.suspend(() => (opened ? closeTab(invocation, opened) : Effect.void)).pipe(
           Effect.ensuring(endAttempt(attemptId)),
@@ -1050,8 +1064,9 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     if (result.outcome !== "signed-in" || !("savedHujiUsed" in result) || !result.savedHujiUsed)
       return {
         outcome: "failed",
-        message:
-          result.outcome === "password-rejected"
+        message: !submitted
+          ? "Scient could not use “With OTP” on the HUJI page. No code was sent. Try a fresh phone code or sign in manually."
+          : result.outcome === "password-rejected"
             ? "HUJI declined the code. Check your PIN and ID. Nothing was saved."
             : "HUJI did not confirm the new codes. Check your setup before trying again. Nothing was saved.",
       };

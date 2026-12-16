@@ -98,7 +98,6 @@
     "hyparquet": "1.31.5",
     "hyparquet-compressors": "1.1.2",
     "jsonc-parser": "catalog:",
-    "jsqr": "1.4.0",
     "katex": "^0.18.2",
     "koffi": "3.3.6",
     "node-pty": "^1.2.0-beta.15",

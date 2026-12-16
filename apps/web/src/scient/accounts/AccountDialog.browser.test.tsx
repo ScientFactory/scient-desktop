@@ -321,7 +321,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await page.getByRole("button", { name: /No, help me get started/ }).click();
   await page.getByLabelText("ID number (ת״ז)", { exact: true }).fill("123456789");
   await page.getByRole("button", { name: "Open HUJI and fill details" }).click();
-  await expect.element(page.getByText("Setup received from HUJI")).toBeVisible();
+  await expect.element(page.getByText("QR code and PIN received from HUJI")).toBeVisible();
   expect(enrollHuji).toHaveBeenCalledWith({
     accountId: account.accountId,
     id: "123456789",
@@ -330,21 +330,30 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   });
   const phone = page.getByLabelText("Current code from your authenticator");
   const submit = page.getByRole("button", { name: "Test and save" });
-  browser.setupError.mockReturnValueOnce({ ok: false, conflict: true });
+  await expect.element(page.getByLabelText("Fixed HUJI PIN")).not.toBeVisible();
+  browser.setupError.mockReturnValueOnce({
+    ok: false,
+    conflict: true,
+    message: "No code was sent.",
+  });
   await phone.fill("123456");
   await submit.click();
-  await expect.element(page.getByText("Setup received from HUJI")).toBeVisible();
+  await expect.element(page.getByText("QR code and PIN received from HUJI")).toBeVisible();
   await expect.element(phone).toHaveValue("");
+  await expect.element(page.getByRole("alert")).toHaveTextContent("No code was sent.");
   browser.setupError.mockReturnValueOnce({ ok: false, conflict: true, resetHujiSetup: true });
   await phone.fill("234567");
   await submit.click();
   await expect
     .element(page.getByRole("alert"))
-    .toHaveTextContent("Nothing was confirmed. Use your authenticator to import the setup again.");
+    .toHaveTextContent(
+      "Use my authenticator to import your HUJI entry again. You don’t need to enroll again.",
+    );
   await page.getByRole("button", { name: /No, help me get started/ }).click();
   await page.getByLabelText("ID number (ת״ז)", { exact: true }).fill("123456789");
   await page.getByRole("button", { name: "Open HUJI and fill details" }).click();
-  await page.getByLabelText("Replace imported PIN (optional)").fill("9876");
+  await page.getByText("Replace imported PIN (optional)").click();
+  await page.getByLabelText("Fixed HUJI PIN").fill("9876");
   await page.getByLabelText("Current code from your authenticator").fill("123456");
   await page.getByRole("button", { name: "Test and save" }).click();
   await expect.element(page.getByText("Automatic sign-in is ready")).toBeVisible();

@@ -2362,7 +2362,7 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
   Effect.gen(function* () {
     const origin = "https://idp.cc.huji.ac.il";
     const base = university("trial", origin + "/entity");
-    for (const scenario of ["accepted", "declined", "existing"]) {
+    for (const scenario of ["accepted", "declined", "existing", "manual"]) {
       const saved: string[] = [];
       const attempt = world([base], undefined, new Set(), undefined, "incognito", () => {
         const sent = attempt.operations.includes("click");
@@ -2371,7 +2371,7 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
           : {
               ...signInPage(origin),
               url: origin + "/simplesaml/module.php/hujicc/login",
-              hujiForm: true,
+              hujiForm: scenario === "manual" ? undefined : true,
               refused: sent,
             };
       });
@@ -2400,6 +2400,10 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
         }),
       );
       expect(result.outcome, scenario).toBe(scenario === "accepted" ? "signed-in" : "failed");
+      if (scenario === "manual") {
+        expect(attempt.operations.filter((op) => op === "evaluate").length).toBeLessThan(6);
+        expect(result).toMatchObject({ message: expect.stringContaining("With OTP") });
+      }
       if (scenario === "declined") {
         const retry = yield* Effect.result(attempt.run(base, caller));
         expect(retry._tag).toBe("Failure");
@@ -2407,7 +2411,7 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
       }
       expect(saved).toHaveLength(scenario === "accepted" ? 1 : 0);
       expect(attempt.operations.filter((op) => op === "click")).toHaveLength(
-        scenario === "existing" ? 0 : 1,
+        scenario === "existing" || scenario === "manual" ? 0 : 1,
       );
       expect(attempt.operations).toContain("close");
     }

@@ -568,8 +568,10 @@ For Hebrew University of Jerusalem, edit your saved university entry and choose
 In **ID number (ת״ז)**, enter the nine-digit ID number you use to sign in to HUJI.
 
 - **No, help me get started** opens HUJI inside the desktop app. Review the ID and email,
-  request the text and enter the SMS code on HUJI’s page. Keep your PIN and scan the QR
-  with your phone. Choose **Use PIN and QR in Scient** when the QR is visible.
+  request the text and enter the SMS code on HUJI’s page. Keep your PIN. Scient tries to show
+  the QR code. If it stays hidden, choose **Show QR**. In Google Authenticator tap **+**,
+  then **Scan a QR code**. When six digits appear next to HUJI on your phone, choose
+  **I’ve scanned it · Import to Scient**.
 - **Use my authenticator** lets you paste or choose a setup QR image, export just the HUJI
   entry from Google Authenticator, or enter the original setup key. A rotating code alone
   cannot replace the key. Choose this route if you already receive codes.

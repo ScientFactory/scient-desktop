@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 
 export const SignInDetection = Schema.Struct({
   origin: Schema.String,
+  hujiTab: Schema.optional(Schema.Literal(true)),
   hujiForm: Schema.optional(Schema.Literal(true)),
   /** The whole address, where the path tells a finished sign-in from its start. */
   url: Schema.optional(Schema.String),
@@ -153,6 +154,27 @@ const NOTICE_SELECTOR = [
   ".text-danger",
   "#error",
 ].join(", ");
+
+// Recheck the tab in the same browser task as the click. Never follow a link,
+// submit a form, or use a lookalike on a different identity provider.
+const hujiOtpTab = String.raw`(() => {
+  if(location.origin!=="https://idp.cc.huji.ac.il" || !location.pathname.startsWith("/simplesaml/module.php/hujicc/"))return;
+  const user=document.getElementById("hujicc-otp-username"), pass=document.getElementById("hujicc-otp-password");
+  if(!user?.form || user.form!==pass?.form || pass.type!=="password" || user.getClientRects().length || pass.getClientRects().length)return;
+  const candidates=Array.from(document.querySelectorAll('button, [role=tab], a, input[type=button], [data-toggle=tab], [data-bs-toggle=tab]')).filter(el=>{
+    if(!el.getClientRects().length || el.matches(':disabled,[aria-selected=true],[aria-disabled=true]') || el.closest('[inert], [hidden]'))return false;
+    if(el.closest('a[href]:not([href^="#"]), [formaction], button[type=submit], input[type=submit]') || (el.form && el.type!=="button"))return false;
+    return /^(?:with |עם |באמצעות )?OTP$/i.test((el.innerText || el.value || el.getAttribute("aria-label") || "").trim().replace(/\s+/g," "));
+  });
+  return candidates.length===1 ? candidates[0] : undefined;
+})()`;
+
+export const selectHujiOtpScript = `(() => {
+  const tab=${hujiOtpTab};
+  if(!tab)return false;
+  tab.click();
+  return true;
+})()`;
 
 export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
   const login = ${loginFieldsKitSource};
@@ -578,6 +600,7 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
     ...(otpTouched ? { otpTouched: true } : {}),
     ...(otpBox ? { otpBox, otpField, otpContainer } : {}),
     ...(submitInstance ? { submitInstance } : {}),
+    ...(hujiPage && !hujiPair && ${hujiOtpTab} ? {hujiTab:true} : {}),
     ...(hujiPair && submit && submit.form===form && !submit.hasAttribute("formaction") &&
       !submit.hasAttribute("formmethod") ? {hujiForm:true} : {}),
     origin: location.origin,
@@ -590,6 +613,7 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
 })()`;
 
 export const signInDetectionScript = detectionScriptFor();
+export const hujiDetectionScript = detectionScriptFor("id");
 
 /** Ticks a detected checkbox with the page's own click, so its form sees the change. */
 export const tickRememberScript = (selector: string) =>

@@ -10,7 +10,13 @@ import {
   type CdpSend,
 } from "@t3tools/shared/scientSessionCookies";
 import type { CDPSession, Page, Request } from "playwright-core";
-import { DELIVERY_CHANNELS, VERIFY_NAME, signInDetectionScript } from "../signIn/detection.ts";
+import {
+  DELIVERY_CHANNELS,
+  VERIFY_NAME,
+  signInDetectionScript,
+  hujiDetectionScript,
+  selectHujiOtpScript,
+} from "../signIn/detection.ts";
 
 const TypeInput = Schema.Struct({
   origin: Schema.String,
@@ -181,7 +187,10 @@ export async function evaluateInAccountsWorld(
 /** The sign-in detection in the accounts world, asked for with `world: "accounts"`; else undefined. */
 export const accountsWorldEvaluation = (cdp: CDPSession, input: unknown, timeoutMs: number) => {
   const { expression, world } = (input ?? {}) as { expression?: unknown; world?: unknown };
-  return world === "accounts" && expression === signInDetectionScript
+  if (world === "accounts" && expression === selectHujiOtpScript)
+    return evaluateInAccountsWorld(cdp, expression, timeoutMs);
+  return world === "accounts" &&
+    (expression === signInDetectionScript || expression === hujiDetectionScript)
     ? evaluateInAccountsWorld(cdp, expression, timeoutMs).then(async (read) => {
         if (typeof read !== "object" || read === null) return read;
         let seen: Record<string, unknown> = { ...read };
@@ -1089,7 +1098,9 @@ export const accountsOwnRequest = (request: {
   };
   if (world !== "accounts") return false;
   return operation === "evaluate"
-    ? expression === signInDetectionScript
+    ? expression === signInDetectionScript ||
+        expression === hujiDetectionScript ||
+        expression === selectHujiOtpScript
     : (operation === "click" || operation === "press") && instance !== undefined;
 };
 

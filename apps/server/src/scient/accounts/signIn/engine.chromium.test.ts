@@ -765,8 +765,11 @@ it.live("HUJI combines the private PIN with a fresh code only on the chosen sign
     const page = yield* Effect.promise(() => browser.newPage());
     const cdp = yield* Effect.promise(() => page.context().newCDPSession(page));
     const origin = "https://idp.cc.huji.ac.il";
-    const fixture = `<form method="post"><input id="hujicc-username"><input type="password" id="hujicc-password-input"><button>Sign in</button></form>
-  <form method="post"><input id="hujicc-otp-username"><input type="password" id="hujicc-otp-password"><button>Sign in</button></form>
+    const fixture = `<div role="alert">Incorrect username or password</div>
+  <button type="button" onclick="document.querySelectorAll('form').forEach(f=>f.hidden=f.id!=='codes')">With OTP</button>
+  <form hidden method="post" id="temporary"><input type="password" aria-label="ID number (9 digits)"><input type="email"><button>Send code</button></form>
+  <form method="post"><input id="hujicc-username"><input type="password" id="hujicc-password-input"><button>Sign in</button></form>
+  <form method="post" id="codes"><input id="hujicc-otp-username"><input type="password" id="hujicc-otp-password"><button>Sign in</button></form>
   <script>document.addEventListener("submit",e=>{e.preventDefault();document.title=document.getElementById("hujicc-otp-username").value==="123456789"&&!document.getElementById("hujicc-username").value?document.getElementById("hujicc-otp-password").value:"wrong login";document.body.innerHTML="<button>Sign out</button>"})</script>`;
     yield* Effect.promise(async () => {
       await page.route("**/*", (route) =>
@@ -799,6 +802,23 @@ it.live("HUJI combines the private PIN with a fresh code only on the chosen sign
         .locator("form")
         .last()
         .evaluate((form) => form.removeAttribute("action"));
+      await page.locator("#codes").evaluate((form) => (form.hidden = true));
+      expect(await page.evaluate(detectionScriptFor())).toMatchObject({
+        password: expect.any(String),
+      });
+      await page.evaluate(
+        "document.querySelector('#hujicc-username').form.hidden=true;document.querySelector('#temporary').hidden=false",
+      );
+      expect(await page.evaluate(detectionScriptFor())).toMatchObject({
+        password: null,
+        username: null,
+        otp: null,
+      });
+      await page.evaluate("document.querySelector('button').type='submit'");
+      expect(await page.evaluate(detectionScriptFor("id"))).not.toHaveProperty("hujiTab");
+      await page.evaluate("document.querySelector('button').type='button'");
+      expect(await page.evaluate(detectionScriptFor("id"))).toHaveProperty("hujiTab");
+      expect(await page.evaluate(detectionScriptFor())).not.toHaveProperty("hujiTab");
     });
     const { broker } = tabBroker(page, cdp);
     const fake = fakeAccounts({ profiles: [defaultBrowserProfileRecord(profileId)] });

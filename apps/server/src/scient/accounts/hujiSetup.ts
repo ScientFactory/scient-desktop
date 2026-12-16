@@ -8,7 +8,7 @@ import { openPageSecrets } from "@t3tools/shared/scientPageSeal";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
 import * as Schema from "effect/Schema";
-import { readQr } from "./twoFactorSetup.ts";
+import { readQr } from "@t3tools/shared/scientSetupQr";
 import { parseAuthenticatorExport, isAuthenticatorExport } from "./authenticatorImport.ts";
 import { hujiAuthenticator, parseTotp } from "./signIn/totp.ts";
 

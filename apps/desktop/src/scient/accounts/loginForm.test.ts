@@ -9,6 +9,7 @@ import {
   submitPageLookScript,
 } from "./loginFields.ts";
 import { installLoginFormDetection } from "./autofill.ts";
+import { scanStep } from "./hujiScanStep.ts";
 import { installSignInCapture } from "./capture.ts";
 
 function fixture(
@@ -495,4 +496,44 @@ it("reports a code step on its own, as a code and never as a form to fill", () =
     reports('<form><input type="password"><input autocomplete="one-time-code"></form>')?.code,
   ).toBeUndefined();
   expect(reports('<main><input type="search" name="q"></main>')).toBeUndefined();
+});
+
+it("reveals HUJI’s QR once after the PIN and waits for a visible scan target", () => {
+  using _form = fixture(
+    '<button type="button">Show QR code</button><canvas hidden id="qr"></canvas>',
+  );
+  const button = document.querySelector("button")!;
+  const qr = document.querySelector("canvas")!;
+  const show = vi.fn();
+  button.addEventListener("click", show);
+  button.innerText = "Show QR code";
+  for (const element of [button, qr]) {
+    element.checkVisibility = () => !element.hidden;
+    element.getClientRects = () => ({ length: element.hidden ? 0 : 1 }) as DOMRectList;
+  }
+  qr.getBoundingClientRect = () => ({ width: 185, height: 185 }) as DOMRect;
+  qr.scrollIntoView = vi.fn();
+  const world = {};
+  const run = window.eval(`(location, globalThis, reveal)=>${scanStep}(reveal)`);
+  const origin = "https://gauth.huji.ac.il";
+  const look = (reveal = true) => run({ origin }, world, reveal);
+  let text = "Show QR code";
+  using _text = vi.spyOn(document.body, "innerText", "get").mockImplementation(() => text);
+  look();
+  text = "PIN: 1234";
+  button.type = "submit";
+  look();
+  button.type = "button";
+  run({ origin: "https://example.org" }, world, true);
+  look(false);
+  expect(show).not.toHaveBeenCalled();
+  expect(look()).toBeUndefined();
+  expect(look()).toBeUndefined();
+  expect(show).toHaveBeenCalledTimes(1);
+  qr.hidden = false;
+  expect(look()).toBe(qr);
+  expect(look(false)).toBe(qr);
+  expect(qr.scrollIntoView).toHaveBeenCalledTimes(1);
+  qr.hidden = true;
+  expect(look(false)).toBeUndefined();
 });
