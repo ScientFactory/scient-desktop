@@ -1,6 +1,6 @@
 # Saving workspace files
 
-Document saves keep retrying after failure. A failed disk write does not disable
+Ordinary document saves retry after failure. A failed disk write does not disable
 typing. Source conversion, recovery choices and durable publication admission
 are separate boundaries; visible input is not proof that a save reached disk.
 
@@ -71,8 +71,9 @@ confirmation paths; they can prevent an immediate flush.
   changes merge if they can. Otherwise the person's text is saved, the other
   version goes to history, and a small line offers **Use the other version**.
   `flushNow({ stopOnConflict: true })` is the exception for a caller that must not
-  overwrite, such as LaTeX build preparation: that flush ends unsaved on the
-  conflict, then the session goes on as above.
+  overwrite, such as LaTeX build preparation. A conflict waits for the next
+  edit or ordinary save. A failed write retains its intent and sets `savePaused`.
+  The shared notice offers **Retry**. A timer or reconnect cannot resume it.
 - A draft restored from an earlier session that conflicts with the file writes
   nothing. A small line offers **Keep my draft** and **Use the file**, and typing on
   counts as keeping it. This restored-draft choice is distinct from the

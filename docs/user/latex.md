@@ -3,7 +3,7 @@
 Status: Draft
 Owner: Yaacov
 Created: 2026-08-14
-Last updated: 2026-11-10
+Last updated: 2026-12-17
 Purpose: Explain creating, editing, compiling and reviewing LaTeX documents in Scient Desktop.
 Doc type: Operational procedure
 
@@ -1534,12 +1534,15 @@ Source and Visual use the same per-file document session and save queue, includi
 a chapter also open in another tab. Source updates from object/math fields are
 coalesced while typing and finished when leaving the field. Ctrl/Cmd+S requests
 an immediate save and, according to the compilation preference, a PDF build.
-Changing views does not create a separate saved document. Accepted source edits
-autosave. A failed save retries automatically; choosing Save requests another
-attempt without waiting for the retry delay. You can continue writing while an
-ordinary save retries. Visible text is not proof that it has reached the file.
+Changing views does not create a separate saved document. Scient saves accepted edits
+automatically. If an ordinary save fails, Scient keeps trying while you write.
+Choose **Save** to try immediately.
 
-The shared save notice explains a lasting failure and offers **Save a copy**.
+A save for a build or export stops on the first failure or conflict. Earlier
+files may already be saved. Open the affected file to check the draft and any
+outside changes. After a failed write, choose **Retry** in the save notice,
+save the file yourself or continue editing to resume saving. **Save a copy**
+lets you keep your work separately.
 It copies the accepted source; preserve any refused or unfinished field text
 separately. Use it while the original save problem is unresolved.
 **File status** in the file toolbar points you to that notice for its options.
@@ -1892,13 +1895,15 @@ edits in included files, and waits for a running build to finish before requesti
 the latest source. On save is the default: Ctrl/Cmd+S saves and rebuilds from any
 view, and opening a stale PDF requests a build. Manual saves without compiling
 until you choose Rebuild. These preferences are remembered on this device.
-Before building, Scient asks
-open document fields to finish and waits for the root and included files to save,
-even if you have only used Source. Unresolved field input, save errors or conflicts
-must be resolved first. Preparation refuses while linked bibliography changes
-are unsaved; save them in References or their Source tab before continuing.
-Preparation does not save those bibliography files. The last successful PDF stays
-readable while building.
+
+Before building, Scient asks open fields to finish and saves the selected file,
+the root and the files it can identify as part of the document. It stops if a
+field still needs your attention. Save linked bibliography edits in References
+or Source. If Scient cannot tell exactly which files the compiler needs, an
+unsaved file elsewhere in the workspace can also delay the build. This can
+happen with figures, bibliographies and computed file names.
+The last successful PDF stays readable while building.
+
 A failed unchanged revision is not retried automatically; change the source or
 choose Rebuild. Compile errors leave the last successful PDF readable.
 

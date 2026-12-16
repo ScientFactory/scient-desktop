@@ -30,10 +30,10 @@ function setup(initial: Record<string, string>) {
   const writes: string[] = [];
   const fail = new Set<string>();
   const denied = new Set<string>();
-  const readGate = new Map<string, Promise<void>>();
+  const readGate = new Map<string, () => Promise<void>>();
   const writeGate = new Map<string, () => Promise<void>>();
   const read = async (file: MarkdownPersistenceTarget) => {
-    await readGate.get(file.relativePath);
+    await readGate.get(file.relativePath)?.();
     const source = disk.get(file.relativePath);
     // As the server reports it: a file that is not there, or one it may not read.
     if (source === undefined || denied.has(file.relativePath))
@@ -268,14 +268,10 @@ describe("document preparation without a mounted Visual editor", () => {
         "last.tex": "End.",
         ...initial,
       });
-      let changed = false;
-      h.readGate.set("last.tex", {
-        then: (resolve: () => void) => {
-          if (!changed) change(h.disk);
-          changed = true;
-          resolve();
-        },
-      } as unknown as Promise<void>);
+      h.readGate.set("last.tex", async () => {
+        h.readGate.delete("last.tex");
+        change(h.disk);
+      });
       return prepareLatexDocument(target, h.options);
     };
     // Not prepared: a build reads the files as sampled, or not at all.
@@ -320,6 +316,50 @@ describe("document preparation without a mounted Visual editor", () => {
     second.release();
   });
 
+  it.each(["disk check", "first save", "edit then undo"])(
+    "stops before saving another chapter when the root changes during %s",
+    async (stage) => {
+      const h = setup({ "main.tex": "Original", "first.tex": "First", "last.tex": "Last" });
+      const root = await h.open("main.tex");
+      const first = await h.open("first.tex");
+      const last = await h.open("last.tex");
+      const includes = "\\input{first}\\input{last}";
+      root.change(includes, root.getSnapshot().editVersion);
+      first.change("Saving", first.getSnapshot().editVersion);
+      last.change("Draft", last.getSnapshot().editVersion);
+      const gate = Promise.withResolvers<void>();
+      if (stage === "first save") h.writeGate.set("first.tex", () => gate.promise);
+      else h.readGate.set("last.tex", () => gate.promise);
+      const preparing = prepareLatexDocument(target, { ...h.options, selected: root });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.writes).toEqual(stage === "first save" ? ["main.tex"] : []);
+      root.change("No chapters", root.getSnapshot().editVersion);
+      if (stage === "edit then undo") root.change(includes, root.getSnapshot().editVersion);
+      gate.resolve();
+      expect((await preparing).ok).toBe(false);
+      expect(h.writes).toEqual(stage === "first save" ? ["main.tex", "first.tex"] : []);
+      expect(last.getSnapshot().draftSource).toBe("Draft");
+      for (const lease of [root, first, last]) lease.release();
+    },
+  );
+
+  it("does not save a chapter if the unopened root gains a draft during preflight", async () => {
+    const h = setup({ "main.tex": "\\input{chapter}", "chapter.tex": "Old" });
+    const chapter = await h.open("chapter.tex");
+    chapter.change("Draft", chapter.getSnapshot().editVersion);
+    const gate = Promise.withResolvers<void>();
+    h.readGate.set("chapter.tex", () => gate.promise);
+    const preparing = prepareLatexDocument(target, h.options);
+    await vi.advanceTimersByTimeAsync(0);
+    const root = await h.open("main.tex");
+    root.change("No chapter", root.getSnapshot().editVersion);
+    gate.resolve();
+    expect((await preparing).ok).toBe(false);
+    expect(h.writes).toEqual([]);
+    chapter.release();
+    root.release();
+  });
+
   it("stops when a session's baseline moves after its file was sampled", async () => {
     const h = setup({
       "main.tex": "\\input{a}\\input{gate}",
@@ -328,16 +368,11 @@ describe("document preparation without a mounted Visual editor", () => {
       "last.tex": "End.",
     });
     const chapter = await h.open("a.tex");
-    let moved = false;
-    h.readGate.set("last.tex", {
-      then: (resolve: () => void) => {
-        if (!moved) {
-          moved = true;
-          h.disk.set("a.tex", "New");
-          void chapter.refresh().then(resolve);
-        } else resolve();
-      },
-    } as unknown as Promise<void>);
+    h.readGate.set("last.tex", async () => {
+      h.readGate.delete("last.tex");
+      h.disk.set("a.tex", "New");
+      await chapter.refresh();
+    });
     expect((await prepareLatexDocument(target, h.options)).ok).toBe(false);
     expect(h.writes).toEqual([]);
     chapter.release();
@@ -366,7 +401,7 @@ describe("document preparation without a mounted Visual editor", () => {
   it("waits for a chapter's admission already in flight", async () => {
     const h = setup({ "main.tex": "\\input{chapter}", "chapter.tex": "old" });
     const gate = Promise.withResolvers<void>();
-    h.readGate.set("chapter.tex", gate.promise);
+    h.readGate.set("chapter.tex", () => gate.promise);
     const opening = h.open("chapter.tex").then((lease) => {
       lease.change("new", lease.getSnapshot().editVersion);
       return lease;

@@ -172,6 +172,8 @@ export interface DocumentPersistenceSnapshot extends DocumentSession {
   /** Includes a queued read waiting for reconnect or another owned operation. */
   readonly reading: boolean;
   readonly retrying: boolean;
+  /** A failed project write waits for the next edit or explicit save. */
+  readonly savePaused: boolean;
   readonly error: unknown | null;
   /** Terminal mutation outcome; no watcher, equal read, or reconnect may dismiss it. */
   readonly attention: DocumentPersistenceAttention | null;
@@ -349,6 +351,7 @@ export class DocumentPersistenceCoordinator<
       inFlight: false,
       reading: false,
       retrying: false,
+      savePaused: false,
       error: options.initialPublicationAttention
         ? new Error(options.initialPublicationAttention.message)
         : options.initialAttention
@@ -928,6 +931,7 @@ export class DocumentPersistenceCoordinator<
       editingBlocked: this.renameHold !== null,
       inFlight: this.writeOperation !== null,
       reading: this.readOperation !== null || this.readRequest !== null,
+      savePaused: this.stoppedWrite !== null && this.snapshot.error === this.stoppedWrite.error,
       retrying:
         this.snapshot.attention === null &&
         (this.retryTimer !== null || (!this.connected && needsPublication && !this.stoppedWrite)),
