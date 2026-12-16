@@ -1445,23 +1445,6 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
   );
   // Builds and exports being prepared: their files are named by the old path.
   const preparing = useRef(0);
-  const prepareDocument = async () => {
-    if (!target || props.truncated) return null;
-    preparing.current += 1;
-    const result = await prepareLatexDocument(
-      target,
-      persistence ? { selected: persistence } : {},
-    ).finally(() => {
-      preparing.current -= 1;
-    });
-    if (!ownsDocument()) return null;
-    if (!result.ok) {
-      setSyncNotice({ label: gt`Document not ready`, message: result.message });
-      return null;
-    }
-    setSyncNotice(null);
-    return { ...result, isCurrent: () => ownsDocument() && result.isCurrent() };
-  };
   const pdfVisible = activePreview === "pdf";
   const compilerState = useLatexDocumentCompiler({
     target,
@@ -1501,6 +1484,23 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       current.target.relativePath === target.relativePath &&
       current.persistence === persistence
     );
+  };
+  const prepareDocument = async () => {
+    if (!target || props.truncated) return null;
+    preparing.current += 1;
+    const result = await prepareLatexDocument(
+      target,
+      persistence ? { selected: persistence } : {},
+    ).finally(() => {
+      preparing.current -= 1;
+    });
+    if (!ownsDocument()) return null;
+    if (!result.ok) {
+      setSyncNotice({ label: gt`Document not ready`, message: result.message });
+      return null;
+    }
+    setSyncNotice(null);
+    return { ...result, isCurrent: () => ownsDocument() && result.isCurrent() };
   };
   const buildRequestInFlight = useRef(false);
   const saveAndBuild = async (reprobe = false, compile = true) => {

@@ -316,6 +316,30 @@ describe("document preparation without a mounted Visual editor", () => {
     second.release();
   });
 
+  it.each(["disk check", "root save"])(
+    "accepts the sampled chapter's autosave during %s",
+    async (stage) => {
+      const h = setup({ "main.tex": "Original", "chapter.tex": "Old" });
+      const root = await h.open("main.tex");
+      const chapter = await h.open("chapter.tex");
+      root.change("\\input{chapter}", root.getSnapshot().editVersion);
+      chapter.change("Updated", chapter.getSnapshot().editVersion);
+      const gate = Promise.withResolvers<void>();
+      if (stage === "disk check") h.readGate.set("chapter.tex", () => gate.promise);
+      h.writeGate.set("main.tex", () => gate.promise);
+      const preparing = prepareLatexDocument(target, { ...h.options, selected: root });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.writes).toEqual(["chapter.tex"]);
+      gate.resolve();
+      const result = await preparing;
+      expect(result.ok && result.isCurrent()).toBe(true);
+      if (result.ok) expect(result.revisions.get("chapter.tex")).toBe(revision("Updated"));
+      expect(h.writes).toEqual(["chapter.tex", "main.tex"]);
+      root.release();
+      chapter.release();
+    },
+  );
+
   it.each(["disk check", "first save", "edit then undo"])(
     "stops before saving another chapter when the root changes during %s",
     async (stage) => {

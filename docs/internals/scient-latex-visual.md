@@ -2144,7 +2144,9 @@ pending workspace edits can also block preparation.
 
 When writes are needed, preparation checks disk revisions and absent paths
 before starting. Before each flush it checks session paths, edit versions,
-baseline revisions and pending input again. A change to the root during one
+baseline revisions and pending input again. If a session autosaved exactly
+the sampled draft at the same edit version, preparation takes its new
+revision and skips the redundant write. A change to the root during one
 write cannot authorize the next chapter. Earlier saves stand. A failed
 `stopOnConflict` flush waits for an ordinary save or edit, as described in
 [file saving](scient-file-saving.md). The final disk check also runs for

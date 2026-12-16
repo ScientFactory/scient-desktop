@@ -107,16 +107,21 @@ export async function prepareLatexDocument(
       : registry.getTargetSnapshot(file);
   const blocked = (message: string): LatexDocumentPreparation => ({ ok: false, message });
   // The revision each path was first sampled at, null when nothing was there, or the one this
-  // preparation's own save made. A later attempt that finds another stops.
+  // session saved for the exact draft we sampled.
   const sampled = new Map<string, string | null>();
   // An absent path must still be absent. Read errors other than "not found" stop the build.
-  const onDisk = async (paths: ReadonlySet<string>, absent: ReadonlySet<string>) => {
+  const onDisk = async (
+    paths: ReadonlySet<string>,
+    absent: ReadonlySet<string>,
+    acceptSave?: (path: string, revision: string) => boolean,
+  ) => {
     const matches = await Promise.all(
       [...paths, ...absent].map(async (relativePath) => {
         const file = { ...target, relativePath };
         const expected = sampled.get(relativePath);
         try {
-          return (await read(file)).revision === expected;
+          const { revision } = await read(file);
+          return revision === expected || acceptSave?.(relativePath, revision);
         } catch (error) {
           if (latexReadFoundNothing(error, file)) return expected === null;
           throw error;
@@ -139,7 +144,10 @@ export async function prepareLatexDocument(
     for (let attempt = 0; attempt < 4; attempt++) {
       release();
       const files = new Map<string, VisualProjectFile>();
-      const sessions = new Map<string, { lease: MarkdownPersistenceLease; version: number }>();
+      const sessions = new Map<
+        string,
+        { lease: MarkdownPersistenceLease; version: number; dirty: boolean }
+      >();
       // Paths TeX looks for that are not there: the document keeps their commands.
       const absent = new Set<string>();
       /**
@@ -159,7 +167,7 @@ export async function prepareLatexDocument(
           if (clean(lease.getSnapshot()) && !(await lease.refresh()))
             throw new Error(`Resolve the unsaved changes in ${path} before continuing.`);
           const snapshot = lease.getSnapshot();
-          sessions.set(path, { lease, version: snapshot.editVersion });
+          sessions.set(path, { lease, version: snapshot.editVersion, dirty: !clean(snapshot) });
           files.set(path, {
             contents: snapshot.draftSource,
             revision: snapshot.baselineRevision,
@@ -265,9 +273,25 @@ export async function prepareLatexDocument(
       // looked for is still not there. A read refused now stops here, not after a save.
       const writes = [...proved].flatMap((path) => {
         const session = sessions.get(path);
-        return session && !clean(session.lease.getSnapshot()) ? [session.lease] : [];
+        return session?.dirty ? [session.lease] : [];
       });
-      if (writes.length && !(await onDisk(paths, absent))) return moved();
+      // A chapter's own timer can publish the sampled draft during a disk read
+      // or another file's flush. Accept only that same edit, now fully saved.
+      const acceptSave = (path: string, revision: string) => {
+        const session = sessions.get(path);
+        if (!session?.dirty) return false;
+        const current = session.lease.getSnapshot();
+        if (
+          current.editVersion !== session.version ||
+          current.baselineRevision !== revision ||
+          !clean(current) ||
+          current.draftSource !== files.get(path)?.contents
+        )
+          return false;
+        sampled.set(path, revision);
+        return true;
+      };
+      if (writes.length && !(await onDisk(paths, absent, acceptSave))) return moved();
       // Only the sessions sampled during discovery may write. Recheck before each
       // flush, since a previous save can outlive an edit to the root or a package.
       const stillOwned = () => {
@@ -277,7 +301,8 @@ export async function prepareLatexDocument(
           if (
             lease.target.relativePath !== path ||
             current.editVersion !== version ||
-            current.baselineRevision !== sampled.get(path) ||
+            (current.baselineRevision !== sampled.get(path) &&
+              !acceptSave(path, current.baselineRevision)) ||
             lease.getPendingInput() !== null
           )
             return false;
@@ -286,6 +311,7 @@ export async function prepareLatexDocument(
       };
       for (const lease of writes) {
         if (!stillOwned()) return moved();
+        if (clean(lease.getSnapshot())) continue;
         if (!(await lease.flushNow({ stopOnConflict: true })))
           return blocked(m(msg("Resolve the unsaved changes in this document before continuing.")));
         sampled.set(lease.target.relativePath, lease.getSnapshot().baselineRevision);
@@ -309,7 +335,6 @@ export async function prepareLatexDocument(
         return pending === null || pending === files.get(path)!.contents;
       };
       if (![...paths].every((path) => fileMatches(path))) continue;
-      // Only a file this preparation saved moves from the revision sampled.
       const revisions = new Map([...paths].map((path) => [path, sampled.get(path)!]));
       const isCurrent = () =>
         !unknownPending() &&
