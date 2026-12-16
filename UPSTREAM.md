@@ -3055,6 +3055,12 @@ refusals T3 also has, the non-Git destination message, and the clean check on tr
 before a conversation-only move. Do not bring back `requireSingleCheckout` or the nested-checkout
 refusals.
 
+An explicit **Move conversation only** (`conversationOnly` on `threadHandoff.options` and
+`threadHandoff.start`, kept on the move's state for retries and Try again) packs no checkout and
+sends no Git bundle or subagent branch, so it skips that clean check and the missing-checkout
+refusal. A move without it keeps both. Clients send the flag only to a server whose options reply
+echoes it, because an older server would drop it and move the code.
+
 On the same day the owner had Accounts, connectors and WhatsApp turned on for full-access links. A
 link paired with full access gets the `whatsapp` grant (`McpOAuth.ts`), and WhatsApp tools forward
 over links with `environmentId`, as long as the caller also holds `whatsapp` on its own machine.
