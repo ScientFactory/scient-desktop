@@ -2,6 +2,7 @@ import type { PreviewAnnotationPayload } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
+  ANNOTATION_SEND_ENABLED_CHANNEL,
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
   START_PICK_CHANNEL,
@@ -134,6 +135,73 @@ it("keeps Attach alongside conditional Send and shows style controls only for el
     for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
   }
 });
+it.each(["Cancel", "Send"])(
+  "keeps the compact card movable and handles %s after a send permission change",
+  async (action) => {
+    ipcSend.calls.length = 0;
+    using listeners = vi.spyOn(HTMLButtonElement.prototype, "addEventListener");
+    const root = startAnnotation();
+    const element = document.createElement("div");
+    document.body.append(element);
+    try {
+      document.elementsFromPoint = () => [element];
+      element.dispatchEvent(
+        new PointerEvent("pointerdown", { button: 0, clientX: 100, clientY: 100, bubbles: true }),
+      );
+      const grip = root.querySelector<HTMLButtonElement>('[aria-label="Move annotation editor"]')!;
+      const card = grip.parentElement!;
+      grip.setPointerCapture = vi.fn();
+      grip.hasPointerCapture = () => false;
+      for (const [type, x] of [
+        ["pointerdown", 10],
+        ["pointermove", 110],
+        ["pointerup", 110],
+      ] as const) {
+        grip.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: 1,
+            button: 0,
+            clientX: x,
+            clientY: 50,
+            bubbles: true,
+            composed: true,
+          }),
+        );
+      }
+      expect(card.style.left).toBe("100px");
+      using _bounds = vi
+        .spyOn(card, "getBoundingClientRect")
+        .mockReturnValue(new DOMRect(100, 50, 360, 130));
+      grip.focus();
+      grip.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, composed: true }),
+      );
+      expect(card.style.left).toBe("110px");
+
+      const buttons = [...root.querySelectorAll("button")];
+      const send = buttons.find((button) => button.textContent === "Send")!;
+      for (const enabled of [true, false, true]) {
+        for (const listener of ipcListeners.get(ANNOTATION_SEND_ENABLED_CHANNEL) ?? [])
+          listener({}, enabled);
+        expect(send.hidden).toBe(!enabled);
+      }
+      const button = buttons.find((button) => button.textContent === action)!;
+      const index = listeners.mock.contexts.findIndex(
+        (target, i) => target === button && listeners.mock.calls[i]?.[0] === "click",
+      );
+      const click = listeners.mock.calls[index]?.[1] as EventListener;
+      click.call(button, { isTrusted: true } as MouseEvent);
+      await vi.waitFor(() => {
+        const picked = ipcSend.calls.find(([channel]) => channel === ELEMENT_PICKED_CHANNEL);
+        if (action === "Cancel") expect(picked).toEqual([ELEMENT_PICKED_CHANNEL, null]);
+        else expect(picked?.[3]).toBe("send");
+      });
+    } finally {
+      element.remove();
+      for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+    }
+  },
+);
 // SCIENT-FORK:END
 
 it("starts on pages that require Trusted Types", () => {
