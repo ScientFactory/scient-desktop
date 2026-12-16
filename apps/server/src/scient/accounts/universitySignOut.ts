@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_CONNECTION_THREAD,
   DEFAULT_BROWSER_PROFILE_ID,
   type AccountSummary,
   type EnvironmentId,
@@ -20,8 +21,8 @@ import { withdrawUniversityFetches } from "../papers/universityFetches.ts";
 import { retirePendingAttempts } from "./agent/guardedSignIn.ts";
 import { AccountsService, fail } from "./AccountsService.ts";
 
-/** Scient's own hidden tabs: papers' page loads and quiet looks, in their own threads. */
-const SCIENT_THREADS = [PAPERS_THREAD, CHECK_THREAD];
+/** Sign-out also clears a matching connection that was left open outside a conversation. */
+const SCIENT_THREADS = [PAPERS_THREAD, CHECK_THREAD, ACCOUNT_CONNECTION_THREAD];
 
 /** Closes every tab Scient runs in a target's profile that is on that target's site or host. */
 const closeScientTabs = Effect.fn("Accounts.universitySignOut.closeTabs")(function* (

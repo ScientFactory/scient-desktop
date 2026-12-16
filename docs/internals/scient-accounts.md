@@ -2193,7 +2193,8 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   conversation. The dialog presents the same tab, profile, saved logins and code choices. A resumed
   attempt keeps its original owner. Closing the dialog closes only a dedicated connection tab.
   A sign-in started while browsing stays in its tab. Older servers retain the panel flow.
-  The client asks for `quietUniversity` in the dialog flow or an existing conversation. The reply names the tab at the first handoff, or carries
+  The client asks for `quietUniversity` in the dialog flow or an existing conversation.
+  The reply names the tab at the first handoff, or carries
   `finished` when no interaction was needed. Only a matching handoff offers Continue sign-in.
   A redirector without a directory entry gets a two-second lookup for a unique OpenAthens
   entity on the exact domain. This changes only the entry URL for that visit. An OpenAthens university (`usesOpenAthens`: its directory entity is an OpenAthens one)

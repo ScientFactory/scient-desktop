@@ -112,7 +112,10 @@ export function useSignIn(environmentId: EnvironmentId) {
     const resumed = owner !== thread.threadId;
     if (placeholder && (resumed || backgroundThread(owner)))
       panels.closeSurface(thread, "browser:new");
-    if (backgroundThread(owner) || (!dialog && pending && owner !== options.threadId)) {
+    if (
+      backgroundThread(owner) ||
+      (!dialog && started.value.threadId && pending && owner !== options.threadId)
+    ) {
       present(owner, started.value.tabId);
       return true;
     }

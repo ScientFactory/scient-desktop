@@ -246,12 +246,14 @@ const world = (
     signIn: AccountSummary | { readonly find: string },
     caller: SignInCaller,
     accounts = service,
+    threadId = scope.threadId,
   ) =>
     guardedSignIn({ page: { tabId: "tab-fixture" }, signIn, caller }).pipe(
       Effect.provideService(AccountsService, accounts),
       Effect.provideService(PreviewAutomationBroker, broker),
       Effect.provideService(AgentInvocationContext, {
         ...scope,
+        threadId,
         environmentId: EnvironmentId.make("env-fixture"),
         providerSessionId: "session-fixture",
         providerInstanceId: ProviderInstanceId.make("scient"),
@@ -1259,6 +1261,25 @@ const codeSite = (rows: Array<AccountSummary>) => {
     store: fake.service.signInAttempts,
   };
 };
+
+it.effect("only a failed connection leaves a website tab to retire on retry", () =>
+  Effect.gen(function* () {
+    for (const owner of [scope.threadId, ACCOUNT_CONNECTION_THREAD]) {
+      const login = row("retry");
+      const fixture = world([login], undefined, new Set(["click"]));
+      const run = () => fixture.run(login, { kind: "person" }, fixture.service, owner);
+      const result = yield* run();
+      expect(result.outcome).toBe("failed");
+      const { keptFailures } = yield* fixture.service.signInAttempts;
+      const previous = keptFailures.get(login.accountId);
+      expect(previous !== undefined).toBe(owner === ACCOUNT_CONNECTION_THREAD);
+      if (!previous) continue;
+      keptFailures.set(login.accountId, { ...previous, tabId: PreviewTabId.make("tab-earlier") });
+      yield* run();
+      expect(fixture.operations.filter((op) => op === "close")).toHaveLength(1);
+    }
+  }),
+);
 
 it.effect(
   "a successful website connection closes its dialog tab but leaves browsing tabs open",

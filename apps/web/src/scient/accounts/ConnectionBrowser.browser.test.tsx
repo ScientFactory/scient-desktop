@@ -317,3 +317,27 @@ it("fills the desktop connection on its original profile and runtime tab", async
   await dismiss();
   await expect.element(dialog).not.toBeInTheDocument();
 });
+
+it("dismisses even when the server cannot close the connection tab", async () => {
+  reset();
+  state.close.mockResolvedValueOnce({ _tag: "Failure" });
+  await using _screen = await render(app(), { router: false });
+  await connect();
+  await expect.element(dialog).toBeVisible();
+  await dismiss();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(state.close).toHaveBeenCalledTimes(1);
+});
+
+it("does not offer a second server fill during the same sign-in", async () => {
+  reset();
+  state.attempts = [{ accountId, threadId: ACCOUNT_CONNECTION_THREAD, tabId, state: "person" }];
+  await using _screen = await render(app(), { router: false });
+  await connect();
+  await page.getByRole("button", { name: "Saved sign-ins for idp.example.edu" }).click();
+  await expect
+    .element(page.getByRole("button", { name: "Fill student@example.edu" }))
+    .toBeDisabled();
+  await dismiss();
+  await expect.element(dialog).not.toBeInTheDocument();
+});

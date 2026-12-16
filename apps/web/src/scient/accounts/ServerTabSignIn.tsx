@@ -62,6 +62,11 @@ export function ServerTabSignIn({
         rows={choices.map(({ account, copies }) => ({
           accountId: account.accountId,
           username: labels.get(account.accountId) ?? "",
+          // Repeating this request would join the existing attempt without filling anything.
+          signingIn:
+            data.attempts?.some(
+              (attempt) => attempt.state === "person" && attempt.accountId === account.accountId,
+            ) ?? false,
           ...loginState(copies),
         }))}
         filledId={filled?.accountId}

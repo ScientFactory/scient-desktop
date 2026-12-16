@@ -1695,12 +1695,13 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   // press an agent asked for keeps its tab too, its words shown to nobody.
   const failure = result.outcome !== "signed-in" && result.outcome !== "needs-user";
   const said = failure && personAction(caller) ? siteSaid(lastPage, username) : undefined;
+  // Retry may replace a failed dialog after a reload. Retire only the same account's
+  // previous tab, provided it still shows the site where this attempt ended.
   if (
     caller.kind === "person" &&
-    university &&
-    failure &&
-    visible &&
-    said === undefined &&
+    (university
+      ? failure && visible && said === undefined
+      : invocation.threadId === ACCOUNT_CONNECTION_THREAD && result.outcome !== "signed-in") &&
     !kept &&
     finalUrl !== undefined
   )

@@ -73,20 +73,18 @@ export function ConnectionBrowser({
   );
   const title =
     data?.accounts.find((row) => row.accountId === accountId)?.name || name || gt`Sign in`;
-  const dismiss = async () => {
-    // A resumed paper or renewal owns its tab. Only close tabs created for this dialog.
-    if (threadId === ACCOUNT_CONNECTION_THREAD) {
-      const result = await close({ environmentId, input: { threadId, tabId } });
-      if (result._tag === "Failure") return;
-    }
+  const dismiss = () => {
+    // The dialog must close even when a remote computer is offline. The command reports failures.
     onDismiss();
+    if (threadId === ACCOUNT_CONNECTION_THREAD)
+      void close({ environmentId, input: { threadId, tabId } });
   };
   return (
     <Dialog
       open
       disablePointerDismissal
       onOpenChange={(open) => {
-        if (!open) void dismiss();
+        if (!open) dismiss();
       }}
     >
       <DialogPopup
