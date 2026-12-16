@@ -45,6 +45,7 @@ const { disk, diskChanges, denied, optimistic, visual, saveProject, projectState
         sourceSnapshot: LatexEditorSourceSnapshot;
         fileRevision: string;
         projectRecovery: ProjectRecovery;
+        prepareIncludedFiles: (paths: readonly string[]) => Promise<boolean>;
         onEdit: (request: LatexVisualEditRequest) => LatexVisualEditOutcome;
         flushReferenceEdits: () => Promise<boolean>;
         confirmedReferenceSource: () => string | null;
@@ -147,12 +148,7 @@ import { latexBlockReplacement } from "./latexBlockConversion";
 import type { ResolveLatexSourceOwner } from "./latexVisualSelection";
 import type { JSONContent } from "@tiptap/core";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
-import {
-  checkpointVisualDraft,
-  clearVisualDraft,
-  flushVisualDraft,
-  readPersistedVisualDraft,
-} from "./visualDrafts";
+import { clearVisualDraft, flushVisualDraft, readPersistedVisualDraft } from "./visualDrafts";
 import { canApplyRecovery, readStartupRecovery, type ProjectRecovery } from "./visualRecovery";
 
 const environmentId = EnvironmentId.make("project-retirement");
@@ -639,6 +635,33 @@ describe("retiring the project's recovery copy", () => {
     expect(writes).toBe(0);
   });
 
+  it("keeps the newly included chapter out of root-only recovery before the render catches up", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const original = tex("Intro.");
+    disk.set(path, { source: original, revision: "r1" });
+    disk.set("chapter.tex", { source: "Short.", revision: "c1" });
+    await mount(_fixture, <Surface lease={acquire(path)} />);
+    let loaded!: Promise<boolean>;
+    await act(() => {
+      loaded = visual.props!.prepareIncludedFiles(["chapter.tex"]);
+    });
+    await settle(20);
+    expect(await loaded).toBe(true);
+    await act(() => {
+      const props = visual.props!;
+      const result = replaceVisualText(props.source, "Intro.", "Intro.\n\n\\input{chapter}");
+      if (!result.accepted) throw new Error(result.reason);
+      expect(result.snapshot.source).toContain("Short.");
+      props.projectRecovery.checkpoint(result.snapshot);
+      expect(flushVisualDraft(KEY)).toBe(true);
+      const offer = readStartupRecovery(KEY, { source: original }).recovery!;
+      expect(offer.source).toContain("Short.");
+      expect(canApplyRecovery(offer, original, { source: original, singleFile: true })).toBe(false);
+    });
+  });
+
   it("recovers both physical edits before the file timers and retires only after both receipts", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -657,12 +680,7 @@ describe("retiring the project's recovery copy", () => {
       const result = replaceVisualText(props.source, from, to);
       if (!result.accepted) throw new Error(result.reason);
       // As Visual does before retiring typing or on exit, before the React echo.
-      checkpointVisualDraft(
-        KEY,
-        result.snapshot.source,
-        props.fileRevision,
-        props.projectRecovery.pendingFiles(result.snapshot.id),
-      );
+      props.projectRecovery.checkpoint(result.snapshot);
       expect(flushVisualDraft(KEY)).toBe(true);
       return result.snapshot.source;
     };

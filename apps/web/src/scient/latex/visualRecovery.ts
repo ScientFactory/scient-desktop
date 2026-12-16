@@ -6,6 +6,7 @@ import {
   holdPersistedVisualDraft,
   isProjectDraft,
   type ProjectDraft,
+  type VisualCheckpoint,
   readPersistedVisualDraft,
   releasePersistedVisualDraft,
   removePersistedVisualDraft,
@@ -44,7 +45,7 @@ export interface LatexVisualRecovery {
 }
 
 export interface ProjectRecovery {
-  readonly pendingFiles: (snapshotId: string) => ProjectDraft["files"] | undefined;
+  readonly checkpoint: (snapshot: { id: string; source: string }) => VisualCheckpoint | null;
   /** Match the open files themselves, even when an include hides a change. */
   readonly matches: (draft: ProjectDraft) => boolean;
   readonly compare: (draft: ProjectDraft) => string | null;
@@ -321,7 +322,7 @@ export function readStartupRecovery(
   readonly typingIdentity: string | null;
   readonly recovery: LatexVisualRecovery | null;
 } {
-  const fields = parkVisualFieldDrafts(key, true);
+  const fields = parkVisualFieldDrafts(key, true, current.project);
   // Read once: the identity and the content must be the same stored version.
   const stored = typingDraftIdentity(key);
   const typing = stored === null ? null : parseTypingDraft(stored);
@@ -371,7 +372,11 @@ export function readStartupRecovery(
 
 /** Saved field positions may belong to an older projection. Offer exact input
  * for review instead of silently installing it into a different object. */
-export function parkVisualFieldDrafts(key: string, retire = false): LatexVisualRecovery | null {
+export function parkVisualFieldDrafts(
+  key: string,
+  retire = false,
+  project?: ProjectRecovery,
+): LatexVisualRecovery | null {
   const prefix = `scient.latex.field:${key}:`;
   const slots: string[] = [];
   try {
@@ -415,7 +420,7 @@ export function parkVisualFieldDrafts(key: string, retire = false): LatexVisualR
   } catch {
     window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
   }
-  return readStoredRecovery(key);
+  return readStoredRecovery(key, project);
 }
 
 /**
@@ -428,10 +433,11 @@ export function parkUninstalledTypingDraft(
   // The snapshot the editor read and tried to put back. Storage may hold
   // another view's newer one by now; that one is not this editor's to move.
   captured?: { readonly draft: TypingDraft; readonly identity: string },
+  project?: ProjectRecovery,
 ): LatexVisualRecovery | null {
   const typing = captured?.draft ?? readTypingDraft(key);
   const identity = captured?.identity ?? typingDraftIdentity(key);
-  if (!typing || identity === null) return readStoredRecovery(key);
+  if (!typing || identity === null) return readStoredRecovery(key, project);
   const entry = typingEntry(typing, identity);
   if (!park(key, entry)) {
     if (typingDraftIdentity(key) === identity) return offered(entry, LIVE_TYPING + identity, false);
@@ -441,7 +447,7 @@ export function parkUninstalledTypingDraft(
     return offered(entry, UNSTORED + serialize(entry), false);
   }
   discardTypingDraft(key, identity);
-  return readStoredRecovery(key);
+  return readStoredRecovery(key, project);
 }
 
 /**
@@ -453,6 +459,7 @@ export function parkUnpublishedSource(
   key: string,
   source: string,
   baseRevision: string,
+  project?: ProjectRecovery,
 ): LatexVisualRecovery | null {
   const entry: ParkedEntry = {
     origin: "source",
@@ -461,7 +468,7 @@ export function parkUnpublishedSource(
     baseRevision,
     snapshot: null,
   };
-  if (park(key, entry)) return readStoredRecovery(key);
+  if (park(key, entry)) return readStoredRecovery(key, project);
   // The live slot is used only when it is free: a different record there may
   // be the only copy of other unsaved work.
   const draft = { source, baseRevision };

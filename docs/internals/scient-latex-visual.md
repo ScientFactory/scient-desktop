@@ -2192,6 +2192,8 @@ another view's work.
 Visual keeps a project checkpoint independently of the timers for each
 physical file. It records the revision vector and the complete source of
 each pending file whose owner, version and text match the accepted snapshot.
+Both encodings take the file list from that snapshot. Adding the first
+include changes the list before the surface shows the new document.
 It uses the original assembled text if the binding is uncertain, no pending
 file is found or that encoding is smaller. One synchronous storage replacement
 and readback cover the record. Confirming a compact checkpoint requires a
@@ -2416,7 +2418,10 @@ budgets remain in [performance](scient-latex-visual-performance.md).
   scaling across every shadow root.
 - Large initial projection, quiet ordinary-text conversion and large reference
   work can use the serial Visual-processing worker. Requests retain document,
-  source, projection and setup identity. Cancelled/failed work cannot publish.
+  source, projection and setup identity. Opening reuses an in-flight parse
+  when just a chapter owner changes. A different editor, source or declaration
+  setup invalidates that parse. Editing still requires the current owner and
+  edit version. Cancelled or failed work cannot publish.
   The worker retains up to four projections within an eight MiB budget,
   estimated from serialized size. The renderer sends changed blocks only
   after the worker confirms it kept the base. Eviction triggers one retry

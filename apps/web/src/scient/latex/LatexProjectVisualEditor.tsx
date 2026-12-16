@@ -106,6 +106,10 @@ function absentPaths(states: ReadonlyMap<string, FileState>): ReadonlySet<string
   return result;
 }
 
+function projectRevision(paths: readonly string[], files: ReadonlyMap<string, VisualProjectFile>) {
+  return JSON.stringify(paths.map((path) => [path, files.get(path)?.revision]));
+}
+
 const notLive = () => null;
 const nothingUnsaved = () => false;
 const refuseEdit = (): DocumentSourceEditOutcome => ({ accepted: false, reason: "unavailable" });
@@ -628,7 +632,7 @@ export function LatexProjectVisualEditor(props: Props) {
     stateChanged({ pending: isPending, error: saveError, sourceKey });
   }, [stateChanged, isPending, saveError, sourceKey]);
   const draftKey = `${props.environmentId}\0${props.cwd}\0project-visual:${root ?? props.relativePath}`;
-  const fileRevision = JSON.stringify(paths.map((path) => [path, files.get(path)?.revision]));
+  const fileRevision = projectRevision(paths, files);
   const fileLease = (path: string, sessions: ReadonlyMap<string, FileState>) =>
     path === props.relativePath
       ? props.documentPersistence?.find((item) => item.target.relativePath === path)
@@ -730,16 +734,16 @@ export function LatexProjectVisualEditor(props: Props) {
     editorSnapshot,
   ]);
   const projectRecovery: ProjectRecovery = {
-    pendingFiles: (id) => {
-      // An accepted edit precedes its React echo. Sample the bound sessions
-      // now, including the open file (whose lease lives on the surface).
+    checkpoint: ({ id, source }) => {
+      // A new include can change the file list before the React echo.
+      // Stamp both encodings with the accepted graph, even if a lease
+      // cannot be verified and only the assembled source is available.
       const current = snapshot.current;
-      if (
-        !current?.document ||
-        current.editorSnapshot.id !== id ||
-        current.document.paths.length < 2
-      )
-        return undefined;
+      if (!current?.document || current.editorSnapshot.id !== id)
+        return checkpointVisualDraft(draftKey, source, fileRevision);
+      const revision = projectRevision(current.document.paths, current.files);
+      if (current.document.paths.length < 2)
+        return checkpointVisualDraft(draftKey, source, revision);
       const changed: ProjectDraft["files"][number][] = [];
       for (const path of current.document.paths) {
         const file = current.files.get(path);
@@ -752,12 +756,17 @@ export function LatexProjectVisualEditor(props: Props) {
           live.editVersion !== file.owner.editVersion ||
           live.draftSource !== file.contents
         )
-          return undefined;
+          return checkpointVisualDraft(draftKey, source, revision);
         if (live.pending || live.baselineSource !== file.contents)
           changed.push({ path, source: file.contents, baseRevision: live.baselineRevision });
       }
       const [first, ...others] = changed;
-      return first ? [first, ...others] : undefined;
+      return checkpointVisualDraft(
+        draftKey,
+        source,
+        revision,
+        first ? [first, ...others] : undefined,
+      );
     },
     matches: (draft) =>
       draft.files.every(

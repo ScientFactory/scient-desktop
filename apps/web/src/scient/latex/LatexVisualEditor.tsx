@@ -7984,12 +7984,9 @@ function LatexVisualEditorReady(
 
   const projectCheckpoint = useRef<VisualCheckpoint | null>(null);
   const checkpointSource = useStableCallback((snapshot: LatexEditorSourceSnapshot) => {
-    projectCheckpoint.current = checkpointVisualDraft(
-      draftKeyRef.current,
-      snapshot.source,
-      sourceRevision.current,
-      props.projectRecovery?.pendingFiles(snapshot.id),
-    );
+    projectCheckpoint.current = props.projectRecovery
+      ? props.projectRecovery.checkpoint(snapshot)
+      : checkpointVisualDraft(draftKeyRef.current, snapshot.source, sourceRevision.current);
   });
 
   const flushSourceEdit = useStableCallback(() => {
@@ -8161,7 +8158,8 @@ function LatexVisualEditorReady(
     cancelTyping.current?.();
     cancelConversion.current?.();
     cancelTyping.current = cancelConversion.current = null;
-    if (recoveryUnpublished.current) setRecovery(parkUninstalledTypingDraft(props.draftKey));
+    if (recoveryUnpublished.current)
+      setRecovery(parkUninstalledTypingDraft(props.draftKey, undefined, props.projectRecovery));
     recoveryUnpublished.current = false;
     const revert = () => {
       pendingTyping.current = null;
@@ -9520,8 +9518,11 @@ function LatexVisualEditorReady(
     applying.current = false;
     // Not loadable into this editor: keep it as readable text in the
     // recovery line, where ordinary editing cannot clear it.
-    if (!installed) setRecovery(parkUninstalledTypingDraft(props.draftKey, typingRecovery));
-  }, [editor, endLoading, props.draftKey, queueTyping, typingRecovery]);
+    if (!installed)
+      setRecovery(
+        parkUninstalledTypingDraft(props.draftKey, typingRecovery, props.projectRecovery),
+      );
+  }, [editor, endLoading, props.draftKey, props.projectRecovery, queueTyping, typingRecovery]);
 
   const fieldContext = {
     reportDraft,
@@ -9643,7 +9644,7 @@ function LatexVisualEditorReady(
       window.dispatchEvent(
         new CustomEvent("scient-latex-checkpoint-fields", { detail: props.draftKey }),
       );
-      const fields = parkVisualFieldDrafts(draftKeyRef.current);
+      const fields = parkVisualFieldDrafts(draftKeyRef.current, false, props.projectRecovery);
       if (fields) setRecovery(fields);
 
       setNotice(sourceNotice);
@@ -9657,7 +9658,12 @@ function LatexVisualEditorReady(
     const unpublished = pendingSourceEdit.current;
     if (unpublished && unpublished.change.source !== props.source)
       setRecovery(
-        parkUnpublishedSource(props.draftKey, unpublished.change.source, sourceRevision.current),
+        parkUnpublishedSource(
+          props.draftKey,
+          unpublished.change.source,
+          sourceRevision.current,
+          props.projectRecovery,
+        ),
       );
     else {
       // Structural edits are admitted synchronously, but their checkpoint may
@@ -9670,7 +9676,12 @@ function LatexVisualEditorReady(
       );
       if (checkpoint && checkpoint.source !== props.source)
         setRecovery(
-          parkUnpublishedSource(props.draftKey, checkpoint.source, checkpoint.baseRevision),
+          parkUnpublishedSource(
+            props.draftKey,
+            checkpoint.source,
+            checkpoint.baseRevision,
+            props.projectRecovery,
+          ),
         );
     }
     pendingSourceEdit.current = null;
