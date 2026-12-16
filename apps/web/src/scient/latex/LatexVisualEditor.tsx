@@ -161,6 +161,7 @@ import {
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -310,7 +311,11 @@ import {
   latexListingDefaults,
   type LatexListingPresentation,
 } from "./latexLiteral";
-import { useLatexTableSelection, tableSelectionContains } from "./useLatexTableSelection";
+import {
+  useLatexTableSelection,
+  tableSelectionContains,
+  type LatexTableSelection,
+} from "./useLatexTableSelection";
 import { installLatexTableEditingGuides } from "./latexTableEditingGuides";
 import { latexDocumentObjectSelection } from "./latexDocumentObjectSelection";
 import {
@@ -461,6 +466,7 @@ import { renameLatexLabel } from "./latexLabelAuthoring";
 import { latexDisplayWithoutComments } from "./latexFrontMatter";
 import {
   editLatexTable,
+  type LatexTableAction,
   latexTableColumnTypes,
   latexTableRulePresentation,
 } from "./latexTableAuthoring";
@@ -1104,6 +1110,11 @@ function LatexMathView({
     moveFocus(() => (editor.isDestroyed ? null : editor.view));
   };
 
+  const releaseToDocumentSelection = () => {
+    activeMath.deactivate(activationId);
+    setEditing(false);
+    setPaletteRequest(0);
+  };
   const extendOutside = (direction: -1 | 1) => {
     const position = getPos();
     if (position === undefined || editor.isDestroyed) return false;
@@ -1117,9 +1128,7 @@ function LatexMathView({
     suppressSelectedActivation.current = nextSelection instanceof NodeSelection;
     mathField.current?.clearSelection();
     editor.view.dispatch(editor.state.tr.setSelection(nextSelection));
-    activeMath.deactivate(activationId);
-    setEditing(false);
-    setPaletteRequest(0);
+    releaseToDocumentSelection();
     moveFocus(() => (editor.isDestroyed ? null : editor.view));
     return true;
   };
@@ -1178,9 +1187,7 @@ function LatexMathView({
         mathField.current?.cancelPointerSelection();
         mathField.current?.clearSelection();
         setDragOutside(false);
-        activeMath.deactivate(activationId);
-        setEditing(false);
-        setPaletteRequest(0);
+        releaseToDocumentSelection();
         editor.view.focus();
       }
     };
@@ -1251,9 +1258,7 @@ function LatexMathView({
     }
     if (!externalSelection.current) {
       mathField.current?.clearSelection();
-      activeMath.deactivate(activationId);
-      setEditing(false);
-      setPaletteRequest(0);
+      releaseToDocumentSelection();
       editor.view.focus();
     }
     externalSelection.current = { id: event.pointerId, anchor };
@@ -1270,11 +1275,8 @@ function LatexMathView({
       commandContext.macros,
       commandContext.source,
     );
-    const parsed = parseLatexVisualMathSource(
-      latexVisualMathSource({ ...attributes, tex }, display),
-      display,
-    );
-    if (!parsed) {
+    const source = latexVisualMathSource({ ...attributes, tex }, display);
+    if (!parseLatexVisualMathSource(source, display)) {
       setSourceError(
         gt`Not saved: numbering, labels and command definitions belong in the document source.`,
       );
@@ -1282,9 +1284,7 @@ function LatexMathView({
     }
     // Keep half-typed delimiters local instead of sending a rejected edit to
     // the document and showing a document-wide warning on every keystroke.
-    const projected = projectLatexVisualDocument(
-      latexVisualMathSource({ ...attributes, tex }, display),
-    ).content.content;
+    const projected = projectLatexVisualDocument(source).content.content;
     const formula = display ? projected?.[0] : projected?.[0]?.content?.[0];
     if (
       projected?.length !== 1 ||
@@ -1408,6 +1408,18 @@ function LatexMathView({
     }
   };
 
+  const openSymbols = () => {
+    setSourceOpen(false);
+    setPaletteRequest((value) => value + 1);
+  };
+  const runMathShortcut = (id: string) => {
+    if (id === "math.palette") openSymbols();
+    else if (id === "math.inline" || id === "math.display")
+      changeType(id === "math.inline" ? "inline-paren" : "display-bracket");
+    else return false;
+    return true;
+  };
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this active-math editor record into the active-math registry
   useLayoutEffect(() => {
     const next: ActiveMathEditor = {
@@ -1428,10 +1440,7 @@ function LatexMathView({
       undo: (redo) => {
         mathField.current?.command(redo ? "redo" : "undo");
       },
-      symbols: () => {
-        setSourceOpen(false);
-        setPaletteRequest((value) => value + 1);
-      },
+      symbols: openSymbols,
     };
     controls.current = next;
     activeMath.update(next);
@@ -1441,15 +1450,7 @@ function LatexMathView({
   const runSourceShortcut = (id: string) => {
     const field = sourceEditor.current;
     if (!field || !editor.isEditable) return false;
-    if (id === "math.palette") {
-      setSourceOpen(false);
-      setPaletteRequest((value) => value + 1);
-      return true;
-    }
-    if (id === "math.inline" || id === "math.display") {
-      changeType(id === "math.inline" ? "inline-paren" : "display-bracket");
-      return true;
-    }
+    if (runMathShortcut(id)) return true;
     const source = field.value;
     const selection = { from: field.selectionStart, to: field.selectionEnd };
     const custom = getKeyboardPreferences().preferences.customMath?.find(
@@ -1502,15 +1503,18 @@ function LatexMathView({
   const numberingProtected = Boolean(
     attributes.numberingSource && withMathNumbering(equationSource, !numbered) === null,
   );
-  const changeNumbering = () => {
-    if (sourceError || numberingProtected || !mathField.current?.flush()) return;
+  // Numbering and labels must edit the live equation, including the field's last keystroke.
+  const flushEquationSource = () => {
+    if (!mathField.current?.flush()) return null;
     const position = getPos();
     const current = position === undefined ? null : editor.state.doc.nodeAt(position);
-    if (!current) return;
-    const source = latexVisualMathSource(
-      { ...current.attrs, tex: String(current.attrs.tex ?? "") },
-      true,
-    );
+    if (!current) return null;
+    return latexVisualMathSource({ ...current.attrs, tex: String(current.attrs.tex ?? "") }, true);
+  };
+  const changeNumbering = () => {
+    if (sourceError || numberingProtected) return;
+    const source = flushEquationSource();
+    if (source === null) return;
     const next = withMathNumbering(source, !numbered);
     const parsed = next === null ? null : parseLatexVisualMathSource(next, true);
     if (parsed) {
@@ -1533,14 +1537,8 @@ function LatexMathView({
   };
   const changeReferenceLabel = (label: string) => {
     if (sourceError || label === referenceLabel) return;
-    if (!mathField.current?.flush()) return;
-    const position = getPos();
-    const current = position === undefined ? null : editor.state.doc.nodeAt(position);
-    if (!current) return;
-    const source = latexVisualMathSource(
-      { ...current.attrs, tex: String(current.attrs.tex ?? "") },
-      true,
-    );
+    const source = flushEquationSource();
+    if (source === null) return;
     const next = withMathReferenceLabel(source, label);
     const parsed = next === null ? null : parseLatexVisualMathSource(next, true);
     if (parsed) updateAttributes({ numbering: null, numberingSource: null, ...parsed });
@@ -1854,18 +1852,7 @@ function LatexMathView({
             : null;
         }}
         onShortcutHint={setShortcutHint}
-        onShortcut={(command) => {
-          if (command === "math.palette") {
-            setSourceOpen(false);
-            setPaletteRequest((value) => value + 1);
-            return true;
-          }
-          if (command === "math.inline" || command === "math.display") {
-            changeType(command === "math.inline" ? "inline-paren" : "display-bracket");
-            return true;
-          }
-          return false;
-        }}
+        onShortcut={runMathShortcut}
         onFocus={() => activate(false)}
         onExit={finish}
         onExtendOutside={extendOutside}
@@ -2053,6 +2040,24 @@ function focusInlineField(field: HTMLElement | null | undefined, at: "start" | "
   } else field?.focus({ preventScroll: true });
 }
 
+// Read the current root after openFieldNow has mounted the field.
+function fieldByLabel<T extends HTMLElement = HTMLElement>(
+  root: RefObject<HTMLElement | null>,
+  label: string,
+) {
+  return () => root.current?.querySelector<T>(`[aria-label=${JSON.stringify(label)}]`);
+}
+
+function openStatementTitle(
+  root: RefObject<HTMLElement | null>,
+  setEditing: (editing: boolean) => void,
+) {
+  const field = () =>
+    root.current?.querySelector<HTMLTextAreaElement>(".scient-latex-statement-title textarea");
+  if (openFieldNow(() => setEditing(true), field, { preventScroll: true }))
+    field()?.setSelectionRange(0, 0);
+}
+
 function inlineReferenceTarget(state: EditorState, name: string, argument: string) {
   if (!LATEX_REFERENCE_COMMANDS.has(name)) return null;
   const references = latexEquationReferencesKey.getState(state);
@@ -2079,7 +2084,8 @@ function LatexInlineCommandView({
   const [textEditing, setTextEditing] = useState(false);
   const [editingText, setEditingText] = useState<string | null>(null);
   const argument = String(node.attrs.argument ?? "");
-  const citation = latexCitationParts(String(node.attrs.raw ?? ""));
+  const originalSource = String(node.attrs.raw ?? "");
+  const citation = latexCitationParts(originalSource);
   const referenceManager = useContext(LatexReferencesContext);
   const citationOpener = citation ? (referenceManager?.citationOpener ?? null) : null;
   const pendingCitation = useRef<ReadonlyArray<CitationItem> | null>(null);
@@ -2226,14 +2232,9 @@ function LatexInlineCommandView({
   const editFootnoteText = () => {
     const position = getPos();
     if (typeof position === "number") navigateToFootnote(editor.view, position, false);
-    openFieldNow(
-      () => setTextEditing(true),
-      () =>
-        root.current?.querySelector<HTMLElement>(
-          `[aria-label=${JSON.stringify(gt`Footnote text`)}]`,
-        ),
-      { preventScroll: true },
-    );
+    openFieldNow(() => setTextEditing(true), fieldByLabel(root, gt`Footnote text`), {
+      preventScroll: true,
+    });
   };
   const openFootnoteText = useEffectEvent(editFootnoteText);
   // Listening from layout, the note hears Insert › Footnote in the task that mounted it.
@@ -2245,12 +2246,15 @@ function LatexInlineCommandView({
     element.addEventListener(LATEX_EDIT_FOOTNOTE_TEXT, open);
     return () => element.removeEventListener(LATEX_EDIT_FOOTNOTE_TEXT, open);
   }, [name]);
-  const leaveFootnote = (direction: -1 | 1) => {
-    setTextEditing(false);
+  const focusBesideCommand = (direction: -1 | 1) => {
     const position = getPos();
     if (typeof position === "number")
       editor.commands.setTextSelection(position + (direction > 0 ? node.nodeSize : 0));
     editor.commands.focus(undefined, { scrollIntoView: false });
+  };
+  const leaveInlineText = (direction: -1 | 1) => {
+    setTextEditing(false);
+    focusBesideCommand(direction);
   };
   if (name === LATEX_SOURCE_PIECE)
     return <LatexSourcePieceView node={node} editor={editor} getPos={getPos} selected={selected} />;
@@ -2304,7 +2308,7 @@ function LatexInlineCommandView({
             const position = getPos();
             const raw = inlineLatexLiteralSource(
               value,
-              String(node.attrs.raw ?? ""),
+              originalSource,
               typeof position === "number" &&
                 inlineLiteralOutsideArguments(editor.state.doc.resolve(position), node),
             );
@@ -2313,16 +2317,49 @@ function LatexInlineCommandView({
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === "Escape") {
               event.preventDefault();
-              const position = getPos();
-              if (typeof position === "number")
-                editor.commands.setTextSelection(position + node.nodeSize);
-              editor.commands.focus(undefined, { scrollIntoView: false });
+              focusBesideCommand(1);
             }
           }}
         />
       </NodeViewWrapper>
     );
   }
+  const editLinkText = (offset?: number) => {
+    const field = fieldByLabel<HTMLTextAreaElement>(root, gt`Link text`);
+    openFieldNow(
+      () => {
+        if (offset !== undefined) setEditingText(null);
+        setTextEditing(true);
+      },
+      field,
+      { preventScroll: true },
+    );
+    if (offset !== undefined) field()?.setSelectionRange(offset, offset);
+  };
+  const setArgument = (argument: string) =>
+    updateAttributes({
+      argument,
+      raw: latexInlineCommandSource(name, argument, linkText, originalSource),
+    });
+  const citationKey = (target: EventTarget) =>
+    target instanceof Element ? target.closest<HTMLElement>("[data-citation-key]") : null;
+  const toolbar = isLink
+    ? { position: gt({ context: "LaTeX object" })`Link`, label: gt`Link options` }
+    : citation
+      ? { position: gt({ context: "LaTeX object" })`Citation`, label: gt`Citation options` }
+      : name === "footnote"
+        ? { position: gt({ context: "LaTeX object" })`Footnote`, label: gt`Footnote options` }
+        : name === "label"
+          ? {
+              position: gt({ context: "LaTeX object" })`Label`,
+              name: gt`Reference label`,
+              label: gt`Reference label options`,
+            }
+          : {
+              position: gt({ context: "LaTeX object" })`Reference`,
+              name: gt`Cross-reference`,
+              label: gt`Cross-reference options`,
+            };
   return (
     <NodeViewWrapper
       as="span"
@@ -2340,10 +2377,7 @@ function LatexInlineCommandView({
       onMouseDownCapture={(event: MouseEvent<HTMLElement>) => {
         pendingCitation.current = null;
         if (!citation || !citationOpener) return;
-        const key =
-          event.target instanceof Element
-            ? event.target.closest<HTMLElement>("[data-citation-key]")
-            : null;
+        const key = citationKey(event.target);
         // Read-only, a plain click opens the source unless it already goes to a reference.
         const reading =
           !editable &&
@@ -2365,10 +2399,7 @@ function LatexInlineCommandView({
       onClickCapture={(event: MouseEvent<HTMLElement>) => {
         let items = pendingCitation.current;
         pendingCitation.current = null;
-        const key =
-          event.target instanceof Element
-            ? event.target.closest<HTMLElement>("[data-citation-key]")
-            : null;
+        const key = citationKey(event.target);
         // Enter or Space on a citation while reading: a click with no press before it.
         if (!items && event.detail === 0 && !editable && citation && citationOpener) {
           const keyed = latexCitationOpenItems(
@@ -2436,8 +2467,8 @@ function LatexInlineCommandView({
                     history,
                   );
                 }}
-                onTab={leaveFootnote}
-                onExit={leaveFootnote}
+                onTab={leaveInlineText}
+                onExit={leaveInlineText}
               />
             ) : (
               <LatexTextField
@@ -2463,12 +2494,7 @@ function LatexInlineCommandView({
                   const next = escapeText(value);
                   updateAttributes({
                     linkText: next,
-                    raw: latexInlineCommandSource(
-                      name,
-                      argument,
-                      next,
-                      String(node.attrs.raw ?? ""),
-                    ),
+                    raw: latexInlineCommandSource(name, argument, next, originalSource),
                   });
                 }}
                 onKeyDown={(event) => {
@@ -2477,11 +2503,7 @@ function LatexInlineCommandView({
                     event.preventDefault();
                     event.stopPropagation();
                     event.currentTarget.blur();
-                    setTextEditing(false);
-                    const position = getPos();
-                    if (typeof position === "number")
-                      editor.commands.setTextSelection(position + node.nodeSize);
-                    editor.commands.focus(undefined, { scrollIntoView: false });
+                    leaveInlineText(1);
                   }
                 }}
               />
@@ -2551,19 +2573,7 @@ function LatexInlineCommandView({
                 event.clientY,
               );
               preserveLatexCaret(editor.view);
-              const field = () =>
-                root.current?.querySelector<HTMLTextAreaElement>(
-                  `[aria-label=${JSON.stringify(gt`Link text`)}]`,
-                );
-              openFieldNow(
-                () => {
-                  setEditingText(null);
-                  setTextEditing(true);
-                },
-                field,
-                { preventScroll: true },
-              );
-              field()?.setSelectionRange(offset, offset);
+              editLinkText(offset);
               return;
             }
             const position = getPos();
@@ -2575,17 +2585,7 @@ function LatexInlineCommandView({
             if (equationReference) {
               const liveTarget = inlineReferenceTarget(referenceEditor.state, name, argument);
               if (liveTarget) navigateToEquation(referenceEditor.view, liveTarget);
-              return;
             }
-            if (hasLinkText && linkPlain !== null && editable)
-              openFieldNow(
-                () => setTextEditing(true),
-                () =>
-                  root.current?.querySelector<HTMLTextAreaElement>(
-                    `[aria-label=${JSON.stringify(gt`Link text`)}]`,
-                  ),
-                { preventScroll: true },
-              );
           }}
         >
           {name === "footnote" ? (
@@ -2605,17 +2605,13 @@ function LatexInlineCommandView({
               >
                 {referenceValue == null
                   ? `[${argument}]`
-                  : name === "pageref"
-                    ? referencePage
-                    : name === "autoref" || name === "Cref"
-                      ? `${equationReference.title ?? "Equation"} ${equationReference.number}`
-                      : name === "cref"
-                        ? `${(equationReference.title ?? "Equation").toLowerCase()} ${equationReference.number}`
-                        : name === "subref"
-                          ? equationReference.panelNumber
-                          : name === "eqref"
-                            ? `(${equationReference.number})`
-                            : equationReference.number}
+                  : name === "autoref" || name === "Cref"
+                    ? `${equationReference.title ?? "Equation"} ${referenceValue}`
+                    : name === "cref"
+                      ? `${(equationReference.title ?? "Equation").toLowerCase()} ${referenceValue}`
+                      : name === "eqref"
+                        ? `(${referenceValue})`
+                        : referenceValue}
               </span>
             </ScientTooltip>
           ) : (
@@ -2641,55 +2637,16 @@ function LatexInlineCommandView({
         root={root}
         selected={selected}
         inline
-        position={
-          isLink
-            ? gt({ context: "LaTeX object" })`Link`
-            : citation
-              ? gt({ context: "LaTeX object" })`Citation`
-              : name === "footnote"
-                ? gt({ context: "LaTeX object" })`Footnote`
-                : name === "label"
-                  ? gt({ context: "LaTeX object" })`Label`
-                  : gt({ context: "LaTeX object" })`Reference`
-        }
-        name={
-          isLink
-            ? gt({ context: "LaTeX object" })`Link`
-            : citation
-              ? gt({ context: "LaTeX object" })`Citation`
-              : name === "footnote"
-                ? gt({ context: "LaTeX object" })`Footnote`
-                : name === "label"
-                  ? gt`Reference label`
-                  : gt`Cross-reference`
-        }
-        label={
-          isLink
-            ? gt`Link options`
-            : citation
-              ? gt`Citation options`
-              : name === "footnote"
-                ? gt`Footnote options`
-                : name === "label"
-                  ? gt`Reference label options`
-                  : gt`Cross-reference options`
-        }
+        position={toolbar.position}
+        name={toolbar.name ?? toolbar.position}
+        label={toolbar.label}
       >
         {hasLinkText && (
           <button
             type="button"
             className={dockButtonClass()}
             disabled={!editable || linkPlain === null}
-            onClick={() => {
-              openFieldNow(
-                () => setTextEditing(true),
-                () =>
-                  root.current?.querySelector<HTMLTextAreaElement>(
-                    `[aria-label=${JSON.stringify(gt`Link text`)}]`,
-                  ),
-                { preventScroll: true },
-              );
-            }}
+            onClick={() => editLinkText()}
           >
             <T>Link text</T>
           </button>
@@ -2715,7 +2672,7 @@ function LatexInlineCommandView({
             notes={citation.notes}
             onPresentation={(command, notes) => {
               // Only the changed form or note is written; the rest stays as typed.
-              const raw = latexCitationSource(String(node.attrs.raw ?? ""), {
+              const raw = latexCitationSource(originalSource, {
                 name: command,
                 notes,
               });
@@ -2729,12 +2686,7 @@ function LatexInlineCommandView({
             disabled={!editable}
             onOpen={referenceManager?.open}
             onKeys={(keys) => {
-              const raw = latexInlineCommandSource(
-                name,
-                keys.join(","),
-                linkText,
-                String(node.attrs.raw ?? ""),
-              );
+              const raw = latexInlineCommandSource(name, keys.join(","), linkText, originalSource);
               // The argument keeps the source's separators, as the source does.
               updateAttributes({
                 argument: latexCitationParts(raw)?.argument ?? keys.join(","),
@@ -2748,18 +2700,8 @@ function LatexInlineCommandView({
             editor={referenceEditor}
             command={name}
             value={argument}
-            disabled={!editable || !latexReferenceRetargetable(String(node.attrs.raw ?? ""))}
-            onChange={(argument) =>
-              updateAttributes({
-                argument,
-                raw: latexInlineCommandSource(
-                  name,
-                  argument,
-                  linkText,
-                  String(node.attrs.raw ?? ""),
-                ),
-              })
-            }
+            disabled={!editable || !latexReferenceRetargetable(originalSource)}
+            onChange={setArgument}
           />
         )}
         {isExternalLink && (
@@ -2781,12 +2723,7 @@ function LatexInlineCommandView({
             allowEmpty={false}
             disabled={!editable}
             rename={name !== "hypertarget"}
-            onCommit={(value) =>
-              updateAttributes({
-                argument: value,
-                raw: latexInlineCommandSource(name, value, linkText, String(node.attrs.raw ?? "")),
-              })
-            }
+            onCommit={setArgument}
           />
         )}
       </LatexObjectToolbar>
@@ -3385,9 +3322,10 @@ function LatexRichPreviewView({
     );
     editor.view.focus();
   };
-  const tableHasCaption = latexVisualFloatHasCaption({ attrs: node.attrs });
+  const hasCaption = latexVisualFloatHasCaption({ attrs: node.attrs });
   const tableLabel = String(node.attrs.label ?? "");
   const structureEditable = node.attrs.editable === true;
+  const editable = editorEditable && structureEditable;
   const controlsVisible = kind === "table" ? objectActive : selected || objectActive;
   const tableEditable = kind === "table" && structureEditable;
   const tablePresentation = latexVisualTablePresentation(
@@ -3551,6 +3489,13 @@ function LatexRichPreviewView({
     tableEditable &&
     sourceMeta !== null &&
     (sourceMeta.labelRange !== null || (canAddTableMetadata && captionEditable));
+  const selectionEdges = ({ anchor, head }: LatexTableSelection) =>
+    [
+      Math.min(anchor.row, head.row),
+      Math.max(anchor.row, head.row),
+      Math.min(anchor.column, head.column),
+      Math.max(anchor.column, head.column),
+    ] as const;
   const tableSelection = useLatexTableSelection({
     root: tableRoot,
     editor,
@@ -3566,13 +3511,7 @@ function LatexRichPreviewView({
     },
     normalizeSelection: (selection) => {
       if (!tableLayout.length || selection.whole) return selection;
-      const bounds = latexTableSelectionBounds(
-        tableLayout,
-        Math.min(selection.anchor.row, selection.head.row),
-        Math.max(selection.anchor.row, selection.head.row),
-        Math.min(selection.anchor.column, selection.head.column),
-        Math.max(selection.anchor.column, selection.head.column),
-      );
+      const bounds = latexTableSelectionBounds(tableLayout, ...selectionEdges(selection));
       return {
         ...selection,
         anchor: { row: bounds.firstRow, column: bounds.firstColumn },
@@ -3621,13 +3560,7 @@ function LatexRichPreviewView({
       const current = typeof position === "number" ? editor.state.doc.nodeAt(position) : null;
       if (!current) return null;
       if (selection.whole) return serializeLatexVisualBlock(current.toJSON());
-      return latexVisualTableCellsClipboard(
-        current.toJSON(),
-        Math.min(selection.anchor.row, selection.head.row),
-        Math.max(selection.anchor.row, selection.head.row),
-        Math.min(selection.anchor.column, selection.head.column),
-        Math.max(selection.anchor.column, selection.head.column),
-      );
+      return latexVisualTableCellsClipboard(current.toJSON(), ...selectionEdges(selection));
     },
   });
   const firstSelectedTableCell = tableSelection.selection
@@ -3866,212 +3799,76 @@ function LatexRichPreviewView({
     types: latexTableColumnTypes(tablePreamble),
     locked: (_cell: string, row: number, column: number) => tableCellLocked(row, column),
   };
-  /**
-   * Rows and columns change through source patches, so rules, spacing,
-   * comments and other cells keep their bytes. A refused patch leaves the
-   * source as it is. Returns null only for a grid Visual already rewrote.
-   */
-  const narrowTableStructure = (
-    kind: "row" | "column-structure",
-    operation: "insert-before" | "insert-after" | "delete" | "previous" | "next",
-    row: number,
-    column: number,
+  const changeTableAxis = (
+    axis: "row" | "column",
+    operation: Extract<LatexTableAction, { kind: "row" | "column-structure" }>["operation"],
+    index = selectedCell[axis],
   ) => {
-    if (tableRebuildable) return null;
-    if (!editorEditable || !tableEditable) return false;
-    if (!authoring.prepare()) return false;
-    replacedTableAt.current = getPos();
-    const bounds = { firstRow: row, lastRow: row, firstColumn: column, lastColumn: column };
-    const error = editLatexObjectSource(editor, getPos(), authoring.source, (value) =>
-      editLatexTable(value, bounds, { kind, operation }, tableEditOptions),
-    );
-    authoring.reportError?.(error);
-    return error === null;
-  };
-  const addTableRow = (
-    requested?: number,
-    operation: "insert-before" | "insert-after" = "insert-after",
-  ) => {
-    const index = requested ?? selectedCell.row;
-    const insertion = operation === "insert-before" ? index : index + 1;
-    const narrow = narrowTableStructure("row", operation, index, selectedCell.column);
-    if (narrow !== null) {
-      if (!narrow) return;
-      setSelectedCell({ row: insertion, column: 0 });
-      focusTableCell(insertion, 0);
-      return;
+    const isRow = axis === "row";
+    const size = isRow ? rows.length : (rows[0]?.length ?? 0);
+    const inserting = operation === "insert-before" || operation === "insert-after";
+    let target: number;
+    if (inserting) {
+      target = operation === "insert-before" ? index : index + 1;
+    } else if (operation === "delete") {
+      if (size <= 1) return;
+      index = Math.min(index, size - 1);
+      target = Math.min(index, size - 2);
+    } else {
+      target = index + (operation === "previous" ? -1 : 1);
+      if (target < 0 || target >= size) return;
     }
-    if (!editorEditable || !tableStructureEditable || rows.length === 0) return;
-    const nextRows = rows.map((row) => [...row]);
-    const nextRowIds = [...rowIds];
-    nextRows.splice(
-      Math.min(rows.length, Math.max(0, insertion)),
-      0,
-      Array.from({ length: rows[0]!.length }, () => ""),
-    );
-    nextRowIds.splice(
-      Math.min(rows.length, Math.max(0, insertion)),
-      0,
-      nextGeneratedId("table-row-new"),
-    );
-    if (!updateTableStructure({ rows: nextRows, rowIds: nextRowIds })) return;
-    setSelectedCell({ row: insertion, column: 0 });
-    focusTableCell(insertion, 0);
-  };
-  const removeTableRow = () => {
-    if (rows.length <= 1) return;
-    const row = Math.min(selectedCell.row, rows.length - 1);
-    const narrow = narrowTableStructure("row", "delete", row, selectedCell.column);
-    if (narrow !== null) {
-      if (!narrow) return;
-      const next = { row: Math.min(row, rows.length - 2), column: selectedCell.column };
-      setSelectedCell(next);
-      focusTableCell(next.row, next.column);
-      return;
+
+    if (!tableRebuildable) {
+      // A refused source patch must never fall back to rewriting the grid.
+      if (!editorEditable || !tableEditable || !authoring.prepare()) return;
+      replacedTableAt.current = getPos();
+      const row = isRow ? index : selectedCell.row;
+      const column = isRow ? selectedCell.column : index;
+      const bounds = { firstRow: row, lastRow: row, firstColumn: column, lastColumn: column };
+      const kind = isRow ? "row" : "column-structure";
+      const error = editLatexObjectSource(editor, getPos(), authoring.source, (value) =>
+        editLatexTable(value, bounds, { kind, operation }, tableEditOptions),
+      );
+      authoring.reportError?.(error);
+      if (error !== null) return;
+    } else {
+      if (inserting && (rows.length === 0 || (isRow && !editorEditable))) return;
+      const insertion = Math.min(size, Math.max(0, target));
+      // Apply the same operation to the cells, their stable IDs and their formatting.
+      function change<T>(values: T[], create: () => T): T[] {
+        if (operation === "delete") return values.filter((_, at) => at !== index);
+        const next = [...values];
+        if (inserting) next.splice(insertion, 0, create());
+        else [next[index], next[target]] = [next[target]!, next[index]!];
+        return next;
+      }
+      const attributes = isRow
+        ? {
+            rows: change(rows, () => Array.from({ length: rows[0]!.length }, () => "")),
+            rowIds: change(rowIds, () => nextGeneratedId("table-row-new")),
+          }
+        : {
+            rows: rows.map((row) => change(row, () => "")),
+            columnIds: change(columnIds, () => nextGeneratedId("table-column-new")),
+            columnAlignments: change(columnAlignments, () => "left"),
+          };
+      if (!updateTableStructure(attributes)) return;
+      if (!isRow && inserting) target = insertion;
     }
-    if (!tableStructureEditable) return;
-    const nextRows = rows.filter((_, index) => index !== row);
-    const nextRowIds = rowIds.filter((_, index) => index !== row);
-    const nextSelection = { row: Math.min(row, nextRows.length - 1), column: selectedCell.column };
-    if (!updateTableStructure({ rows: nextRows, rowIds: nextRowIds })) return;
-    setSelectedCell(nextSelection);
-    focusTableCell(nextSelection.row, nextSelection.column);
-  };
-  const addTableColumn = (
-    requested?: number,
-    operation: "insert-before" | "insert-after" = "insert-after",
-  ) => {
-    const index = requested ?? selectedCell.column;
-    const target = operation === "insert-before" ? index : index + 1;
-    const narrow = narrowTableStructure("column-structure", operation, selectedCell.row, index);
-    if (narrow !== null) {
-      if (!narrow) return;
-      setSelectedCell({ row: selectedCell.row, column: target });
-      focusTableCell(selectedCell.row, target);
-      return;
-    }
-    if (!tableStructureEditable || rows.length === 0) return;
-    const insertion = Math.min(rows[0]!.length, Math.max(0, target));
-    const nextRows = rows.map((row) => {
-      const next = [...row];
-      next.splice(insertion, 0, "");
-      return next;
-    });
-    const nextColumnIds = [...columnIds];
-    const nextAlignments = [...columnAlignments];
-    nextColumnIds.splice(insertion, 0, nextGeneratedId("table-column-new"));
-    nextAlignments.splice(insertion, 0, "left");
-    if (
-      !updateTableStructure({
-        rows: nextRows,
-        columnIds: nextColumnIds,
-        columnAlignments: nextAlignments,
-      })
-    )
-      return;
-    setSelectedCell({ row: selectedCell.row, column: insertion });
-    focusTableCell(selectedCell.row, insertion);
-  };
-  const removeTableColumn = () => {
-    const width = rows[0]?.length ?? 0;
-    if (width <= 1) return;
-    const column = Math.min(selectedCell.column, width - 1);
-    const narrow = narrowTableStructure("column-structure", "delete", selectedCell.row, column);
-    if (narrow !== null) {
-      if (!narrow) return;
-      const next = { row: selectedCell.row, column: Math.min(column, width - 2) };
-      setSelectedCell(next);
-      focusTableCell(next.row, next.column);
-      return;
-    }
-    if (!tableStructureEditable) return;
-    const nextRows = rows.map((row) => row.filter((_, index) => index !== column));
-    const nextColumnIds = columnIds.filter((_, index) => index !== column);
-    const nextAlignments = columnAlignments.filter((_, index) => index !== column);
-    const nextSelection = { row: selectedCell.row, column: Math.min(column, width - 2) };
-    if (
-      !updateTableStructure({
-        rows: nextRows,
-        columnIds: nextColumnIds,
-        columnAlignments: nextAlignments,
-      })
-    )
-      return;
-    setSelectedCell(nextSelection);
-    focusTableCell(nextSelection.row, nextSelection.column);
-  };
-  const moveTableRow = (direction: -1 | 1) => {
-    const from = selectedCell.row;
-    const to = from + direction;
-    if (to < 0 || to >= rows.length) return;
-    const narrow = narrowTableStructure(
-      "row",
-      direction < 0 ? "previous" : "next",
-      from,
-      selectedCell.column,
-    );
-    if (narrow !== null) {
-      if (!narrow) return;
-      setSelectedCell({ row: to, column: selectedCell.column });
-      focusTableCell(to, selectedCell.column);
-      return;
-    }
-    if (!tableStructureEditable) return;
-    const nextRows = rows.map((row) => [...row]);
-    const nextRowIds = [...rowIds];
-    [nextRows[from], nextRows[to]] = [nextRows[to]!, nextRows[from]!];
-    [nextRowIds[from], nextRowIds[to]] = [nextRowIds[to]!, nextRowIds[from]!];
-    if (!updateTableStructure({ rows: nextRows, rowIds: nextRowIds })) return;
-    setSelectedCell({ row: to, column: selectedCell.column });
-    focusTableCell(to, selectedCell.column);
-  };
-  const moveTableColumn = (direction: -1 | 1) => {
-    const from = selectedCell.column;
-    const to = from + direction;
-    const width = rows[0]?.length ?? 0;
-    if (to < 0 || to >= width) return;
-    const narrow = narrowTableStructure(
-      "column-structure",
-      direction < 0 ? "previous" : "next",
-      selectedCell.row,
-      from,
-    );
-    if (narrow !== null) {
-      if (!narrow) return;
-      setSelectedCell({ row: selectedCell.row, column: to });
-      focusTableCell(selectedCell.row, to);
-      return;
-    }
-    if (!tableStructureEditable) return;
-    const nextRows = rows.map((row) => {
-      const next = [...row];
-      [next[from], next[to]] = [next[to]!, next[from]!];
-      return next;
-    });
-    const nextColumnIds = [...columnIds];
-    const nextAlignments = [...columnAlignments];
-    [nextColumnIds[from], nextColumnIds[to]] = [nextColumnIds[to]!, nextColumnIds[from]!];
-    const movedAlignment = nextAlignments[from]!;
-    nextAlignments[from] = nextAlignments[to]!;
-    nextAlignments[to] = movedAlignment;
-    if (
-      !updateTableStructure({
-        rows: nextRows,
-        columnIds: nextColumnIds,
-        columnAlignments: nextAlignments,
-      })
-    )
-      return;
-    setSelectedCell({ row: selectedCell.row, column: to });
-    focusTableCell(selectedCell.row, to);
+    const row = isRow ? target : selectedCell.row;
+    const column = isRow ? (inserting ? 0 : selectedCell.column) : target;
+    setSelectedCell({ row, column });
+    focusTableCell(row, column);
   };
   const tableShortcut = useRef<(id: string) => boolean>(() => false);
   const runTableShortcut = (id: string) => {
     if (!editorEditable || !tableStructureEditable) return false;
-    if (id === "table.addRow") addTableRow();
-    else if (id === "table.deleteRow" && rows.length > 1) removeTableRow();
-    else if (id === "table.addColumn") addTableColumn();
-    else if (id === "table.deleteColumn" && (rows[0]?.length ?? 0) > 1) removeTableColumn();
+    if (id === "table.addRow") changeTableAxis("row", "insert-after");
+    else if (id === "table.deleteRow" && rows.length > 1) changeTableAxis("row", "delete");
+    else if (id === "table.addColumn") changeTableAxis("column", "insert-after");
+    else if (id === "table.deleteColumn" && (rows[0]?.length ?? 0) > 1)
+      changeTableAxis("column", "delete");
     else return false;
     return true;
   };
@@ -4092,6 +3889,23 @@ function LatexRichPreviewView({
       execute: (id) => tableShortcut.current(id),
     });
   }, [tableEditable, editor, tableShortcut]);
+  const bodyField = () => ({
+    draftKey: fieldDraft("body"),
+    rows: 1,
+    disabled: !editable,
+    value: String(node.attrs.body ?? ""),
+    onValueChange: (body: string) => updateAttributes({ body }),
+  });
+  const openCaption = (
+    root: RefObject<HTMLElement | null>,
+    label: string,
+    options?: FocusOptions,
+  ) => {
+    openFieldNow(() => setCaptionEditing(true), fieldByLabel(root, label), options);
+  };
+  const leaveOnEscape = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Escape" && !event.nativeEvent.isComposing) leaveObject(1);
+  };
   if (kind === "title") {
     return (
       <LatexTitleView
@@ -4113,15 +3927,7 @@ function LatexRichPreviewView({
         contentEditable={false}
       >
         <h2>{languageLabels.abstract}</h2>
-        <LatexTextField
-          aria-label={gt`Abstract`}
-          prose
-          draftKey={fieldDraft("body")}
-          disabled={!editorEditable || !structureEditable}
-          rows={1}
-          value={String(node.attrs.body ?? "")}
-          onValueChange={(body) => updateAttributes({ body })}
-        />
+        <LatexTextField aria-label={gt`Abstract`} prose {...bodyField()} />
       </NodeViewWrapper>
     );
   }
@@ -4157,13 +3963,13 @@ function LatexRichPreviewView({
             editor={editor}
             getPos={getPos}
             fallback={node.attrs.unnumbered !== true}
-            disabled={!editorEditable || !structureEditable}
+            disabled={!editable}
             updateAttributes={updateAttributes}
           />
           <LatexFooterLabel
             label={gt`Part reference label`}
             value={String(node.attrs.label ?? "")}
-            disabled={!editorEditable || !structureEditable}
+            disabled={!editable}
             draftKey={fieldDraft("label")}
             onCommit={(label) => updateAttributes({ label })}
           />
@@ -4177,12 +3983,10 @@ function LatexRichPreviewView({
         <LatexTextField
           aria-label={gt`Part title`}
           prose
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && !event.nativeEvent.isComposing) leaveObject(1);
-          }}
+          onKeyDown={leaveOnEscape}
           rows={1}
           draftKey={fieldDraft("title")}
-          disabled={!editorEditable || !structureEditable}
+          disabled={!editable}
           value={String(node.attrs.title ?? "")}
           onValueChange={(title) => updateAttributes({ title })}
         />
@@ -4244,18 +4048,12 @@ function LatexRichPreviewView({
                 value={String(node.attrs.title)}
                 source={escapeText(String(node.attrs.title))}
                 editing={statementTitleEditing}
-                editable={editorEditable && structureEditable}
+                editable={editable}
                 draftKey={fieldDraft("title")}
                 onEditing={setStatementTitleEditing}
                 onChange={(title) => updateAttributes({ title })}
                 onExit={() =>
-                  moveFocus(
-                    () =>
-                      objectRoot.current?.querySelector<HTMLTextAreaElement>(
-                        `[aria-label=${JSON.stringify(gt`Code listing`)}]`,
-                      ),
-                    { preventScroll: true },
-                  )
+                  moveFocus(fieldByLabel(objectRoot, gt`Code listing`), { preventScroll: true })
                 }
               />
             </div>
@@ -4271,7 +4069,7 @@ function LatexRichPreviewView({
             presentation={
               (sourceMeta.listingPresentation ?? null) as LatexListingPresentation | null
             }
-            disabled={!editorEditable || !structureEditable}
+            disabled={!editable}
             bodyDraftKey={fieldDraft("body")}
             captionDraftKey={fieldDraft("caption")}
             onBodyChange={(body, kept) =>
@@ -4305,18 +4103,11 @@ function LatexRichPreviewView({
                 editor={editor}
                 getPos={getPos}
                 updateAttributes={updateAttributes}
-                editable={editorEditable && structureEditable}
+                editable={editable}
                 draftKey={fieldDraft("label")}
-                onCaption={() => {
-                  openFieldNow(
-                    () => setCaptionEditing(true),
-                    () =>
-                      objectRoot.current?.querySelector<HTMLTextAreaElement>(
-                        `[aria-label=${JSON.stringify(gt`Listing caption`)}]`,
-                      ),
-                    { preventScroll: true },
-                  );
-                }}
+                onCaption={() =>
+                  openCaption(objectRoot, gt`Listing caption`, { preventScroll: true })
+                }
               />
             </LatexObjectToolbar>
           )}
@@ -4351,11 +4142,8 @@ function LatexRichPreviewView({
             event.preventDefault();
             leaveObject(1);
           }}
+          {...bodyField()}
           rows={environment === "quotation" ? 2 : 1}
-          draftKey={fieldDraft("body")}
-          disabled={!editorEditable || !structureEditable}
-          value={String(node.attrs.body ?? "")}
-          onValueChange={(body) => updateAttributes({ body })}
         />
       </NodeViewWrapper>
     );
@@ -4574,11 +4362,8 @@ function LatexRichPreviewView({
         {printedName ? <span>{printedName}: </span> : null}
         <LatexTextField
           aria-label={printedName ?? line}
-          draftKey={fieldDraft("body")}
-          disabled={!editorEditable || !structureEditable || sourceMeta?.bodyEditable !== true}
-          rows={1}
-          value={String(node.attrs.body ?? "")}
-          onValueChange={(body) => updateAttributes({ body })}
+          {...bodyField()}
+          disabled={!editable || sourceMeta?.bodyEditable !== true}
         />
         {signature ? <div className="scient-latex-letter-signature">{signature}</div> : null}
       </NodeViewWrapper>
@@ -4602,7 +4387,7 @@ function LatexRichPreviewView({
         <LatexFieldPiecesView
           aria-label={label}
           draftKey={fieldDraft("body")}
-          disabled={!editorEditable || !structureEditable}
+          disabled={!editable}
           pieces={Array.isArray(node.attrs.pieces) ? node.attrs.pieces : []}
           onPiecesChange={(pieces) =>
             updateAttributes({ pieces, body: pieces.map((piece) => piece.text).join("") })
@@ -4674,7 +4459,6 @@ function LatexRichPreviewView({
       caption: string;
       label: string;
     }[];
-    const editable = editorEditable && structureEditable;
     const changeItem = (
       index: number,
       field: "body" | "caption" | "label" | "path",
@@ -4697,12 +4481,10 @@ function LatexRichPreviewView({
     const focusCaption = (index?: number) =>
       openFieldNow(
         () => {},
-        () =>
-          objectRoot.current?.querySelector<HTMLTextAreaElement>(
-            index === undefined
-              ? `[aria-label=${JSON.stringify(gt`Figure caption`)}]`
-              : `[aria-label=${JSON.stringify(gt`Panel ${{ number: index + 1 }} caption`)}]`,
-          ),
+        fieldByLabel(
+          objectRoot,
+          index === undefined ? gt`Figure caption` : gt`Panel ${{ number: index + 1 }} caption`,
+        ),
         { preventScroll: true },
       );
     return (
@@ -4905,9 +4687,30 @@ function LatexRichPreviewView({
       </NodeViewWrapper>
     );
   }
+  // Clearing the text keeps the caption command and its label. Removing it is separate.
+  const textCaption = (label: string, disabled: boolean) => (
+    <LatexTextField
+      aria-label={label}
+      prose
+      onKeyDown={leaveOnEscape}
+      rows={1}
+      disabled={disabled}
+      onRemoveEmpty={removeEmptyCaption}
+      draftKey={fieldDraft("caption")}
+      value={caption}
+      onFocus={() => setCaptionEditing(true)}
+      onBlur={(event) => {
+        // A first figure caption the source refused stays shown with its text.
+        if (kind !== "figure" || hasCaption || !event.currentTarget.value) setCaptionEditing(false);
+      }}
+      onValueChange={(caption) => updateAttributes({ caption })}
+    />
+  );
   if (kind === "figure") {
-    const figureEditable = structureEditable && editorEditable;
-    const hasCaption = latexVisualFloatHasCaption({ attrs: node.attrs });
+    const leaveCaption = (direction: -1 | 1) => {
+      setCaptionEditing(false);
+      leaveObject(direction);
+    };
     const captionPosition = String(node.attrs.figureCaptionPosition ?? "below");
     const figureCaption =
       hasCaption || captionEditing ? (
@@ -4932,7 +4735,7 @@ function LatexRichPreviewView({
               cell="caption"
               width="paragraph"
               extensions={inlineFieldExtensions}
-              disabled={!figureEditable}
+              disabled={!editable}
               draftKey={fieldDraft("caption")}
               onFocus={() => setCaptionEditing(true)}
               onChange={(value, edit, history) => {
@@ -4948,35 +4751,11 @@ function LatexRichPreviewView({
                 );
               }}
               onRemoveEmpty={removeEmptyCaption}
-              onTab={(direction) => {
-                setCaptionEditing(false);
-                leaveObject(direction);
-              }}
-              onExit={(direction) => {
-                setCaptionEditing(false);
-                leaveObject(direction);
-              }}
+              onTab={leaveCaption}
+              onExit={leaveCaption}
             />
           ) : (
-            <LatexTextField
-              aria-label={gt`Figure caption`}
-              prose
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && !event.nativeEvent.isComposing) leaveObject(1);
-              }}
-              rows={1}
-              disabled={!figureEditable}
-              onRemoveEmpty={removeEmptyCaption}
-              draftKey={fieldDraft("caption")}
-              value={caption}
-              onFocus={() => setCaptionEditing(true)}
-              // A first caption the source refused stays shown with its text.
-              onBlur={(event) => {
-                if (hasCaption || !event.currentTarget.value) setCaptionEditing(false);
-              }}
-              // Deleting the text leaves an empty caption; removing it is a separate step.
-              onValueChange={(caption) => updateAttributes({ caption })}
-            />
+            textCaption(gt`Figure caption`, !editable)
           )}
         </figcaption>
       ) : null;
@@ -4991,7 +4770,7 @@ function LatexRichPreviewView({
           editor={editor}
           root={objectRoot}
           selected={selected}
-          editable={figureEditable}
+          editable={editable}
           workspace={workspace}
           width={String(node.attrs.figureWidth ?? "")}
           alignment={String(node.attrs.figureAlignment ?? "center")}
@@ -5004,15 +4783,7 @@ function LatexRichPreviewView({
           onReplace={(path) => updateAttributes({ path })}
           onAppearance={(attrs) => updateAttributes(attrs)}
           onLabel={(label) => updateAttributes({ label })}
-          onCaption={() => {
-            openFieldNow(
-              () => setCaptionEditing(true),
-              () =>
-                objectRoot.current?.querySelector<HTMLTextAreaElement>(
-                  `[aria-label=${JSON.stringify(gt`Figure caption`)}]`,
-                ),
-            );
-          }}
+          onCaption={() => openCaption(objectRoot, gt`Figure caption`)}
           onDelete={deleteNode}
         />
         <figure data-align={String(node.attrs.figureAlignment ?? "center")}>
@@ -5030,7 +4801,6 @@ function LatexRichPreviewView({
     );
   }
   if (kind === "scientific") {
-    const scientificEditable = structureEditable && editorEditable;
     const environment = String(node.attrs.environment ?? "theorem");
     const title = String(node.attrs.title ?? "");
     const proof = environment === "proof";
@@ -5047,7 +4817,7 @@ function LatexRichPreviewView({
         value={title}
         source={escapeText(title)}
         editing={statementTitleEditing}
-        editable={scientificEditable}
+        editable={editable}
         draftKey={fieldDraft("title")}
         onEditing={setStatementTitleEditing}
         onChange={(title) => updateAttributes({ title, titleRemoved: title === "" })}
@@ -5066,7 +4836,7 @@ function LatexRichPreviewView({
           editor={editor}
           root={objectRoot}
           selected={selected}
-          editable={scientificEditable}
+          editable={editable}
           environment={environment}
           proof={proof}
           hasTitle={Boolean(title)}
@@ -5074,14 +4844,7 @@ function LatexRichPreviewView({
             { id: "label", value: String(node.attrs.label ?? ""), draftKey: fieldDraft("label") },
           ]}
           onType={(environment) => updateAttributes({ environment })}
-          onTitle={() => {
-            const field = () =>
-              objectRoot.current?.querySelector<HTMLTextAreaElement>(
-                ".scient-latex-statement-title textarea",
-              );
-            if (openFieldNow(() => setStatementTitleEditing(true), field, { preventScroll: true }))
-              field()?.setSelectionRange(0, 0);
-          }}
+          onTitle={() => openStatementTitle(objectRoot, setStatementTitleEditing)}
           onLabel={(_id, label) => updateAttributes({ label })}
         />
         <div className="scient-latex-scientific-heading">
@@ -5092,50 +4855,30 @@ function LatexRichPreviewView({
             {!proof && (title || statementTitleEditing) ? <> ({titleField})</> : null}.
           </strong>
         </div>
-        <LatexTextField
-          aria-label={gt`Scientific statement body`}
-          disabled={!scientificEditable}
-          rows={1}
-          draftKey={fieldDraft("body")}
-          value={String(node.attrs.body ?? "")}
-          onValueChange={(body) => updateAttributes({ body })}
-        />
+        <LatexTextField aria-label={gt`Scientific statement body`} {...bodyField()} />
       </NodeViewWrapper>
     );
   }
+  const bandProps = {
+    editor,
+    rootSource: tablePreamble,
+    columns: Math.max(1, rows[0]?.length ?? 1),
+    alignments: columnAlignments,
+    number: tableNumber ?? null,
+  };
   const tableCaption =
     kind === "table" &&
-    (tableHasCaption || captionEditing ? (
+    (hasCaption || captionEditing ? (
       <figcaption
         data-placement={tablePresentation.captionAfter ? "below" : "above"}
         data-numbered={tableNumber !== null || undefined}
       >
-        {tableHasCaption && tableNumber !== null ? (
+        {hasCaption && tableNumber !== null ? (
           <span className="scient-latex-table-caption-number">
             {languageLabels.table} {tableNumber}:{" "}
           </span>
         ) : null}
-        {captionEditable ? (
-          <LatexTextField
-            aria-label={gt`Table caption`}
-            prose
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && !event.nativeEvent.isComposing) leaveObject(1);
-            }}
-            draftKey={fieldDraft("caption")}
-            onRemoveEmpty={removeEmptyCaption}
-            onFocus={() => setCaptionEditing(true)}
-            onBlur={() => setCaptionEditing(false)}
-            rows={1}
-            disabled={!editorEditable}
-            value={caption}
-            // Clearing the text keeps the command, its short caption and label; removing the
-            // caption is a separate action.
-            onValueChange={(nextCaption) => updateAttributes({ caption: nextCaption })}
-          />
-        ) : (
-          caption
-        )}
+        {captionEditable ? textCaption(gt`Table caption`, !editorEditable) : caption}
       </figcaption>
     ) : null);
   return (
@@ -5259,13 +5002,7 @@ function LatexRichPreviewView({
               if (!authoring.prepare()) return;
               const selection = tableSelection.selection;
               const bounds = selection
-                ? latexTableSelectionBounds(
-                    tableLayout,
-                    Math.min(selection.anchor.row, selection.head.row),
-                    Math.max(selection.anchor.row, selection.head.row),
-                    Math.min(selection.anchor.column, selection.head.column),
-                    Math.max(selection.anchor.column, selection.head.column),
-                  )
+                ? latexTableSelectionBounds(tableLayout, ...selectionEdges(selection))
                 : {
                     firstRow: selectedCell.row,
                     lastRow: selectedCell.row,
@@ -5298,30 +5035,24 @@ function LatexRichPreviewView({
             style={String(node.attrs.tableStyle ?? "plain")}
             width={String(node.attrs.tableKind ?? "fixed")}
             header={node.attrs.hasHeader === true}
-            hasCaption={tableHasCaption}
+            hasCaption={hasCaption}
             label={tableLabel}
             draftKey={fieldDraft("label")}
             captionEditable={captionEditable}
             labelEditable={labelEditable}
             onActiveChange={setObjectActive}
-            onAddRow={addTableRow}
-            onRemoveRow={removeTableRow}
-            onMoveRow={moveTableRow}
-            onAddColumn={addTableColumn}
-            onRemoveColumn={removeTableColumn}
-            onMoveColumn={moveTableColumn}
+            onAddRow={(index, operation) => changeTableAxis("row", operation, index)}
+            onRemoveRow={() => changeTableAxis("row", "delete")}
+            onMoveRow={(direction) => changeTableAxis("row", direction < 0 ? "previous" : "next")}
+            onAddColumn={(index, operation) => changeTableAxis("column", operation, index)}
+            onRemoveColumn={() => changeTableAxis("column", "delete")}
+            onMoveColumn={(direction) =>
+              changeTableAxis("column", direction < 0 ? "previous" : "next")
+            }
             onStyle={(tableStyle) => updateTableStructure({ tableStyle })}
             onWidth={(tableKind) => updateTableStructure({ tableKind })}
             onHeader={() => updateTableStructure({ hasHeader: node.attrs.hasHeader !== true })}
-            onEditCaption={() => {
-              openFieldNow(
-                () => setCaptionEditing(true),
-                () =>
-                  tableRoot.current?.querySelector<HTMLTextAreaElement>(
-                    `[aria-label=${JSON.stringify(gt`Table caption`)}]`,
-                  ),
-              );
-            }}
+            onEditCaption={() => openCaption(tableRoot, gt`Table caption`)}
             onLabel={(label) => {
               updateAttributes({ label });
             }}
@@ -5380,24 +5111,8 @@ function LatexRichPreviewView({
                   data-paged-measurement="true"
                   className="scient-latex-longtable-measurements"
                 >
-                  <LatexLongTableBand
-                    band={longtable.head}
-                    editor={editor}
-                    rootSource={tablePreamble}
-                    kind="head"
-                    columns={Math.max(1, rows[0]?.length ?? 1)}
-                    alignments={columnAlignments}
-                    number={tableNumber ?? null}
-                  />
-                  <LatexLongTableBand
-                    band={longtable.foot}
-                    editor={editor}
-                    rootSource={tablePreamble}
-                    kind="foot"
-                    columns={Math.max(1, rows[0]?.length ?? 1)}
-                    alignments={columnAlignments}
-                    number={tableNumber ?? null}
-                  />
+                  <LatexLongTableBand {...bandProps} band={longtable.head} kind="head" />
+                  <LatexLongTableBand {...bandProps} band={longtable.foot} kind="foot" />
                 </tbody>
               ) : null}
               <tbody>
@@ -5406,22 +5121,18 @@ function LatexRichPreviewView({
                     {longtable && pageBreaks.some((part) => part.row === rowIndex) ? (
                       <>
                         <LatexLongTableBand
+                          {...bandProps}
                           repeat
-                          editor={editor}
-                          rootSource={tablePreamble}
                           left={pageLeft.get(rowIndex - 1) ?? 0}
                           band={longtable.foot}
                           kind="foot"
-                          columns={Math.max(1, rows[0]?.length ?? 1)}
-                          alignments={columnAlignments}
-                          number={tableNumber ?? null}
                         />
                         <tr
                           className="scient-latex-table-page-gap"
                           data-paged-repeat="true"
                           aria-hidden="true"
                         >
-                          <td colSpan={Math.max(1, rows[0]?.length ?? 1)}>
+                          <td colSpan={bandProps.columns}>
                             <div
                               style={{
                                 height: pageBreaks.find((part) => part.row === rowIndex)!.height,
@@ -5430,15 +5141,11 @@ function LatexRichPreviewView({
                           </td>
                         </tr>
                         <LatexLongTableBand
+                          {...bandProps}
                           repeat
-                          editor={editor}
-                          rootSource={tablePreamble}
                           left={pageLeft.get(rowIndex) ?? 0}
                           band={longtable.head}
                           kind="head"
-                          columns={Math.max(1, rows[0]?.length ?? 1)}
-                          alignments={columnAlignments}
-                          number={tableNumber ?? null}
                         />
                       </>
                     ) : null}
@@ -5556,7 +5263,8 @@ function LatexRichPreviewView({
                               );
                               const next = tableCells[current + direction];
                               if (next) focusTableCell(next.row, next.column);
-                              else if (direction > 0 && tableEditable) addTableRow(rows.length - 1);
+                              else if (direction > 0 && tableEditable)
+                                changeTableAxis("row", "insert-after", rows.length - 1);
                               else leaveObject(direction);
                             }}
                             onExit={leaveObject}
@@ -5564,8 +5272,9 @@ function LatexRichPreviewView({
                         ) : (
                           cell
                         );
-                        return node.attrs.hasHeader === true && rowIndex === 0 ? (
-                          <th
+                        const Cell = node.attrs.hasHeader === true && rowIndex === 0 ? "th" : "td";
+                        return (
+                          <Cell
                             data-paragraph-column={justified || undefined}
                             colSpan={layout?.colSpan}
                             rowSpan={layout?.rowSpan}
@@ -5587,36 +5296,10 @@ function LatexRichPreviewView({
                                 : undefined
                             }
                             key={cellKey}
-                            scope="col"
+                            scope={Cell === "th" ? "col" : undefined}
                           >
                             {content}
-                          </th>
-                        ) : (
-                          <td
-                            data-paragraph-column={justified || undefined}
-                            colSpan={layout?.colSpan}
-                            rowSpan={layout?.rowSpan}
-                            style={cellStyle}
-                            data-cell-selection={
-                              tableSelectionContains(
-                                tableSelection.selection,
-                                rowIndex,
-                                cellIndex,
-                              ) || undefined
-                            }
-                            onMouseDownCapture={focusCellWhitespace}
-                            data-align={layout?.alignment ?? columnAlignments[cellIndex] ?? "left"}
-                            data-selected={
-                              controlsVisible &&
-                              selectedCell.row === rowIndex &&
-                              selectedCell.column === cellIndex
-                                ? true
-                                : undefined
-                            }
-                            key={cellKey}
-                          >
-                            {content}
-                          </td>
+                          </Cell>
                         );
                       })}
                     </tr>
@@ -5624,14 +5307,10 @@ function LatexRichPreviewView({
                 ))}
                 {longtable ? (
                   <LatexLongTableBand
+                    {...bandProps}
                     left={pageLeft.get(rows.length - 1) ?? 0}
-                    editor={editor}
-                    rootSource={tablePreamble}
                     band={longtable.lastFoot}
                     kind="lastfoot"
-                    columns={Math.max(1, rows[0]?.length ?? 1)}
-                    alignments={columnAlignments}
-                    number={tableNumber ?? null}
                   />
                 ) : null}
               </tbody>
@@ -5676,6 +5355,16 @@ function stopMathControlEvent({ event }: { event: Event }): boolean {
     );
 }
 
+function mathNodeView(
+  { readingContext }: MathReadingNodeOptions,
+  sourceFor: (node: ProseMirrorNode) => string,
+): NodeViewRenderer {
+  const interactive = ReactNodeViewRenderer(LatexMathView, { stopEvent: stopMathControlEvent });
+  return readingContext
+    ? (props) => mathReadingNodeView(props, interactive, readingContext, sourceFor)
+    : interactive;
+}
+
 const LatexInlineMath = Node.create<MathReadingNodeOptions>({
   name: "latexInlineMath",
   group: "inline",
@@ -5700,12 +5389,7 @@ const LatexInlineMath = Node.create<MathReadingNodeOptions>({
     return ["span", { ...HTMLAttributes, "data-latex-inline-math": "" }];
   },
   addNodeView() {
-    const interactive = ReactNodeViewRenderer(LatexMathView, { stopEvent: stopMathControlEvent });
-    const context = this.options.readingContext;
-    return context
-      ? (props) =>
-          mathReadingNodeView(props, interactive, context, (node) => String(node.attrs.tex ?? ""))
-      : interactive;
+    return mathNodeView(this.options, (node) => String(node.attrs.tex ?? ""));
   },
 });
 
@@ -5737,18 +5421,12 @@ const LatexDisplayMath = Node.create<MathReadingNodeOptions>({
     return ["div", { ...HTMLAttributes, "data-latex-display-math": "" }];
   },
   addNodeView() {
-    const interactive = ReactNodeViewRenderer(LatexMathView, { stopEvent: stopMathControlEvent });
-    const context = this.options.readingContext;
-    const reading: NodeViewRenderer = context
-      ? (props) =>
-          mathReadingNodeView(props, interactive, context, (node) =>
-            mathFieldSource(
-              String(node.attrs.tex ?? ""),
-              node.attrs.environment ? String(node.attrs.environment) : null,
-            ),
-          )
-      : interactive;
-    return reading;
+    return mathNodeView(this.options, (node) =>
+      mathFieldSource(
+        String(node.attrs.tex ?? ""),
+        node.attrs.environment ? String(node.attrs.environment) : null,
+      ),
+    );
   },
 });
 
@@ -5954,39 +5632,25 @@ function LatexScientificView(props: NodeViewProps) {
         <NodeViewContent className="scient-latex-abstract-body" aria-label={gt`Abstract`} />
       </NodeViewWrapper>
     );
-  if (node.attrs.layout?.kind === "algorithm")
-    return (
-      <LatexAlgorithmView
-        node={node}
-        editor={editor}
-        selected={selected}
-        getPos={getPos}
-        updateAttributes={updateAttributes}
-        deleteNode={deleteNode}
-        editable={editable}
-        draftKey={
-          documentEditing
-            ? `${documentEditing.draftKey}:algorithm:${fieldSourceId(editor, node, getPos())}`
-            : undefined
-        }
-      />
+  if (node.attrs.layout?.kind === "algorithm" || node.attrs.layout?.kind === "colorBox") {
+    const algorithm = node.attrs.layout.kind === "algorithm";
+    const fields = {
+      node,
+      editor,
+      selected,
+      getPos,
+      updateAttributes,
+      editable,
+      draftKey: documentEditing
+        ? `${documentEditing.draftKey}:${algorithm ? "algorithm" : "box"}:${fieldSourceId(editor, node, getPos())}`
+        : undefined,
+    };
+    return algorithm ? (
+      <LatexAlgorithmView {...fields} deleteNode={deleteNode} />
+    ) : (
+      <LatexColorBoxView {...fields} />
     );
-  if (node.attrs.layout?.kind === "colorBox")
-    return (
-      <LatexColorBoxView
-        node={node}
-        editor={editor}
-        selected={selected}
-        getPos={getPos}
-        updateAttributes={updateAttributes}
-        editable={editable}
-        draftKey={
-          documentEditing
-            ? `${documentEditing.draftKey}:box:${fieldSourceId(editor, node, getPos())}`
-            : undefined
-        }
-      />
-    );
+  }
   if (node.attrs.layout?.kind === "boxRegion")
     return (
       <NodeViewWrapper
@@ -6190,13 +5854,7 @@ function LatexScientificView(props: NodeViewProps) {
               type="button"
               className={dockButtonClass()}
               disabled={!editable}
-              onClick={() =>
-                moveFocus(() =>
-                  root.current?.querySelector<HTMLTextAreaElement>(
-                    `[aria-label=${JSON.stringify(gt`Figure caption`)}]`,
-                  ),
-                )
-              }
+              onClick={() => moveFocus(fieldByLabel(root, gt`Figure caption`))}
             >
               <T>Caption</T>
             </button>
@@ -6312,6 +5970,14 @@ function LatexScientificStatementView({
     const position = getPos();
     if (typeof position === "number") enterLatexObjectBody(editor.view, position);
   };
+  const enterBody = (event: MouseEvent<HTMLElement> | globalThis.MouseEvent) => {
+    if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+    enterStatementBody();
+  };
+  const fieldDraft = (field: string) =>
+    documentEditing
+      ? `${documentEditing.draftKey}:scientific:${fieldSourceId(editor, node, getPos())}:${field}`
+      : undefined;
   const titleField = (
     <LatexStatementTitle
       editor={editor}
@@ -6319,11 +5985,7 @@ function LatexScientificStatementView({
       source={node.attrs.titleSource ?? escapeText(title)}
       editing={titleEditing}
       editable={editable}
-      draftKey={
-        documentEditing
-          ? `${documentEditing.draftKey}:scientific:${fieldSourceId(editor, node, getPos())}:title`
-          : undefined
-      }
+      draftKey={fieldDraft("title")}
       onEditing={setTitleEditing}
       onChange={(title) =>
         updateAttributes({ title, titleSource: null, titleRemoved: title === "" })
@@ -6364,38 +6026,26 @@ function LatexScientificStatementView({
     } else return;
     editor.view.dispatch(tr);
   };
-  const enterBody = (event: MouseEvent<HTMLElement>) => {
-    if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
-    const position = getPos();
-    if (typeof position === "number") enterLatexObjectBody(editor.view, position);
+  const headingVisible = Boolean(!quoted || displayTitle);
+  const attributes = {
+    "data-environment": environment,
+    "data-theorem-style": statement?.style,
+    "data-quote-wrapper": quoted || undefined,
+    "data-bold-prefix": statement?.boldPrefix || undefined,
+    "data-proof": statement?.proof || undefined,
+    "data-proof-end": statement?.proofEnd ? "square" : undefined,
+    "data-run-in": node.firstChild?.type.name === "paragraph" || undefined,
   };
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs presentation data attributes onto the node view DOM wrapper
   useLayoutEffect(() => {
-    if (!updatePresentation) return;
-    const attributes = {
-      "data-environment": environment,
-      "data-theorem-style": statement?.style,
-      "data-quote-wrapper": quoted || undefined,
-      "data-bold-prefix": statement?.boldPrefix || undefined,
-      "data-proof": statement?.proof || undefined,
-      "data-proof-end": statement?.proofEnd ? "square" : undefined,
-      "data-run-in": node.firstChild?.type.name === "paragraph" || undefined,
-    };
-    updatePresentation(attributes, Boolean(!quoted || displayTitle));
-  }, [updatePresentation, environment, statement, quoted, displayTitle, node]);
+    updatePresentation?.(attributes, headingVisible);
+  }, [updatePresentation, attributes, headingVisible]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for clicks on the statement heading DOM node to enter the object body
   useEffect(() => {
     if (!statementHeading) return;
-    const enter = (event: globalThis.MouseEvent) => {
-      if (!event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        const position = getPos();
-        if (typeof position === "number") enterLatexObjectBody(editor.view, position);
-      }
-    };
-    statementHeading.addEventListener("click", enter);
-    return () => statementHeading.removeEventListener("click", enter);
-  }, [statementHeading, editor, getPos]);
+    statementHeading.addEventListener("click", enterBody);
+    return () => statementHeading.removeEventListener("click", enterBody);
+  }, [statementHeading, enterBody]);
   const heading = (
     <span>
       {statement?.proof && (title || titleEditing) ? titleField : displayTitle}
@@ -6423,20 +6073,11 @@ function LatexScientificStatementView({
         ({ id, argument }) => ({
           id,
           value: argument,
-          draftKey: documentEditing
-            ? `${documentEditing.draftKey}:scientific:${fieldSourceId(editor, node, getPos())}:label:${id}`
-            : undefined,
+          draftKey: fieldDraft(`label:${id}`),
         }),
       )}
       onType={(environment) => updateAttributes({ environment })}
-      onTitle={() => {
-        const field = () =>
-          root.current?.querySelector<HTMLTextAreaElement>(
-            ".scient-latex-statement-title textarea",
-          );
-        if (openFieldNow(() => setTitleEditing(true), field, { preventScroll: true }))
-          field()?.setSelectionRange(0, 0);
-      }}
+      onTitle={() => openStatementTitle(root, setTitleEditing)}
       onLabel={setLabel}
     />
   ) : (
@@ -6470,18 +6111,8 @@ function LatexScientificStatementView({
       </>
     );
   return (
-    <NodeViewWrapper
-      ref={root}
-      className="scient-latex-scientific-structure"
-      data-environment={environment}
-      data-theorem-style={statement?.style}
-      data-quote-wrapper={quoted || undefined}
-      data-bold-prefix={statement?.boldPrefix || undefined}
-      data-proof={statement?.proof || undefined}
-      data-proof-end={statement?.proofEnd ? "square" : undefined}
-      data-run-in={node.firstChild?.type.name === "paragraph" || undefined}
-    >
-      {(!quoted || displayTitle) && (
+    <NodeViewWrapper ref={root} className="scient-latex-scientific-structure" {...attributes}>
+      {headingVisible && (
         <div
           className="scient-latex-scientific-heading"
           contentEditable={false}
