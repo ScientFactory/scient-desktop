@@ -888,16 +888,18 @@ function TaskForm({
       ...(draft.threadId === null && draft.task?.threadId != null ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
       ...(draft.sendMode === (draft.task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
+      // SCIENT-FORK:START — the checkout path names an existing folder, so it is kept as given.
       workspaceStrategy:
         draft.workspace === "root"
           ? { type: "root" }
           : draft.workspace === "existing_worktree"
-            ? { type: "existing_worktree", worktreePath: draft.checkoutPath.trim() }
+            ? { type: "existing_worktree", worktreePath: draft.checkoutPath }
             : {
                 type: "worktree",
                 baseRef: worktreeBaseRef,
                 startFromOrigin: draft.startFromOrigin,
               },
+      // SCIENT-FORK:END
       // Tasks have no mode picker; a mode above the administrator's ceiling is refused.
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode,
