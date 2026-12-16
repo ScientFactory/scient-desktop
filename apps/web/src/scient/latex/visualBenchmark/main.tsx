@@ -1,10 +1,10 @@
+import "~/i18n/initializeI18n";
 import { useLayoutEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { Editor } from "@tiptap/core";
 import { GTProvider } from "gt-react";
 
 import "~/index.css";
-import { initializeI18n } from "~/i18n/initializeI18n";
 import { DEFAULT_LOCALE } from "~/i18n/locales";
 import "../scient-latex.css";
 import { LatexVisualEditor } from "../LatexVisualEditor";
@@ -94,6 +94,4 @@ const benchmark = {
   },
   synthetic: latexBenchmarkDocument,
 };
-// The app initializes GT at startup; the editor's strings need the same here.
-initializeI18n();
 Object.assign(window, { latexBenchmark: benchmark });

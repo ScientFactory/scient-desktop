@@ -1,6 +1,7 @@
 // @effect-diagnostics console:off -- Qualification output records where the time of a key goes.
 import "../../index.css";
 import "./scient-latex.css";
+import { mSource } from "gt-react";
 import { Profiler, useState } from "react";
 import type { Editor } from "@tiptap/core";
 import type { EditorView } from "prosemirror-view";
@@ -258,6 +259,7 @@ async function measureMarkdown(source: string, paragraphText: string) {
     revision: "sha256:typing-speed",
     mode: "write",
     ariaLabel: "Typing speed document",
+    messages: () => mSource,
   });
   const view = controller.mount(host);
   const caret = findCaret(view, paragraphText);
