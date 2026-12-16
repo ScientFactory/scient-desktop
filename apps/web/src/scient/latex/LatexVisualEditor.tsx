@@ -376,6 +376,7 @@ import {
   readStoredRecovery,
   removeRecovery,
   type LatexVisualRecovery,
+  type ProjectRecovery,
 } from "./visualRecovery";
 import {
   discardTypingDraft,
@@ -548,7 +549,12 @@ import { latexDocumentLinkColors } from "./latexDocumentLinks";
 import { pagedSheetAt, pagedSheetTop } from "./latexPagedSheets";
 import { readLatexGraphicsPhysicalSize } from "./latexGraphicsImage";
 import { useAssetUrlState } from "~/assets/assetUrls";
-import { checkpointVisualDraft, flushVisualDraft, readVisualDraftForSource } from "./visualDrafts";
+import {
+  checkpointVisualDraft,
+  flushVisualDraft,
+  readVisualDraftForSource,
+  type VisualCheckpoint,
+} from "./visualDrafts";
 import type { LatexInputState } from "./latexDocumentInputs";
 
 import {
@@ -7016,6 +7022,7 @@ export interface LatexVisualEditorProps {
   readonly canEditRoot?: boolean;
   /** False when the document is assembled from several files; recovery is then offered to read and copy only. */
   readonly singleFileDocument?: boolean;
+  readonly projectRecovery?: ProjectRecovery;
   readonly onEditingChange: (editing: boolean) => void;
   readonly onOpenSource: () => void;
   readonly onOpenSourceAt?: (offset: number) => void;
@@ -7457,7 +7464,9 @@ function LatexVisualEditorReady(
   // A typing snapshot is reinstalled only over the source it was typed on.
   // Other unsaved work is parked apart from the live draft slots and waits for
   // the user's choice, so writing continues meanwhile.
-  const [startup] = useState(() => readStartupRecovery(props.draftKey, { source: props.source }));
+  const [startup] = useState(() =>
+    readStartupRecovery(props.draftKey, { source: props.source, project: props.projectRecovery }),
+  );
   // A snapshot to put back, with the stored version it was read from, so this
   // editor later removes exactly that version and no other.
   const typingToReinstall = (next: typeof startup) =>
@@ -7988,6 +7997,16 @@ function LatexVisualEditorReady(
     },
   );
 
+  const projectCheckpoint = useRef<VisualCheckpoint | null>(null);
+  const checkpointSource = useStableCallback((snapshot: LatexEditorSourceSnapshot) => {
+    projectCheckpoint.current = checkpointVisualDraft(
+      draftKeyRef.current,
+      snapshot.source,
+      sourceRevision.current,
+      props.projectRecovery?.pendingFiles(snapshot.id),
+    );
+  });
+
   const flushSourceEdit = useStableCallback(() => {
     cancelSourcePublish.current?.();
     cancelSourcePublish.current = null;
@@ -8009,7 +8028,7 @@ function LatexVisualEditorReady(
       }
       queuedSourceHistory.current = [];
       adoptAcceptedProjection(change, outcome, pending.document, snapshot);
-      checkpointVisualDraft(props.draftKey, outcome.snapshot.source, sourceRevision.current);
+      checkpointSource(outcome.snapshot);
       setUnsynced(false);
       return true;
     }
@@ -8759,7 +8778,7 @@ function LatexVisualEditorReady(
         snapshot,
         nativeEdit?.physical?.[0]?.documentId,
       );
-      checkpointVisualDraft(draftKeyRef.current, outcome.snapshot.source, sourceRevision.current);
+      checkpointSource(outcome.snapshot);
       setUnsynced(false);
       setNotice(change?.materializedGenerator ? gt`The edited loop is now ordinary LaTeX.` : null);
     } else refusedChanges.current++;
@@ -9659,7 +9678,11 @@ function LatexVisualEditorReady(
       // Structural edits are admitted synchronously, but their checkpoint may
       // still be queued or waiting for a disk acknowledgement. Preserve that
       // buffer before installing an unrelated outside revision.
-      const checkpoint = readVisualDraftForSource(props.draftKey, currentSource.current);
+      const checkpoint = readVisualDraftForSource(
+        props.draftKey,
+        currentSource.current,
+        projectCheckpoint.current,
+      );
       if (checkpoint && checkpoint.source !== props.source)
         setRecovery(
           parkUnpublishedSource(props.draftKey, checkpoint.source, checkpoint.baseRevision),
@@ -9730,7 +9753,10 @@ function LatexVisualEditorReady(
   // stored work is judged against.
   const rereadStartupRecovery = useEffectEvent((..._changes: readonly unknown[]) => {
     if (!rereadStartup || props.source !== currentSource.current) return;
-    const next = readStartupRecovery(props.draftKey, { source: props.source });
+    const next = readStartupRecovery(props.draftKey, {
+      source: props.source,
+      project: props.projectRecovery,
+    });
     setRereadStartup(false);
     setTypingRecovery(typingToReinstall(next));
     setRecovery(next.recovery);
@@ -11778,7 +11804,7 @@ function LatexVisualEditorReady(
   // Show what storage holds after a choice.
   const settleRecovery = (shown: LatexVisualRecovery, resolved: boolean) => {
     if (shown.parked) {
-      setRecovery(readStoredRecovery(props.draftKey));
+      setRecovery(readStoredRecovery(props.draftKey, props.projectRecovery));
       return;
     }
     // Still waiting in its live slot: the editor stays read-only.
@@ -11930,7 +11956,9 @@ function LatexVisualEditorReady(
     // A quota failure exposes the in-memory copy in the recovery bar.
     // Cancelling that exact draft must also release its read-only fallback.
     setRecovery((shown) =>
-      shown?.identity === retained.identity ? readStoredRecovery(props.draftKey) : shown,
+      shown?.identity === retained.identity
+        ? readStoredRecovery(props.draftKey, props.projectRecovery)
+        : shown,
     );
   };
   const finishRawInputCheckpoint = () => {
@@ -12045,8 +12073,7 @@ function LatexVisualEditorReady(
         return;
       }
       // Do not retire unapplied input until the accepted source has a durable copy.
-      const saved = currentSnapshot.current.source;
-      checkpointVisualDraft(props.draftKey, saved, sourceRevision.current);
+      checkpointSource(currentSnapshot.current);
       rawInputAccepted.current = true;
       setRawCheckpointPending(true);
       if (!finishRawCheckpoint.current())
@@ -12142,7 +12169,9 @@ function LatexVisualEditorReady(
     if (persisted && persisted !== retained) removeRecovery(props.draftKey, persisted);
     if (retained)
       setRecovery((shown) =>
-        shown?.identity === retained.identity ? readStoredRecovery(props.draftKey) : shown,
+        shown?.identity === retained.identity
+          ? readStoredRecovery(props.draftKey, props.projectRecovery)
+          : shown,
       );
   };
   const pieceShown = (draft: { position: number }) => {
@@ -12211,10 +12240,9 @@ function LatexVisualEditorReady(
       }
       if (!applySourcePiece(active.position, active.original, active.draft, "piece-source"))
         return false;
-      // The accepted source now holds the draft; its parked copy is no longer needed.
-      checkpointVisualDraft(props.draftKey, currentSnapshot.current.source, sourceRevision.current);
-      flushVisualDraft(props.draftKey);
-      releasePieceInput(false);
+      // A failed transfer must leave the exact input available for View/Copy.
+      checkpointSource(currentSnapshot.current);
+      releasePieceInput(!flushVisualDraft(props.draftKey));
       return true;
     },
     remove: (position: number, original: string) => {
@@ -13444,7 +13472,7 @@ function LatexVisualEditorReady(
                                         key={recovery.identity}
                                         recovery={recovery}
                                         currentSource={props.source}
-                                        applicable={singleFile}
+                                        applicable={singleFile && !recovery.project}
                                         disabled={props.disabled}
                                         onApply={applyRecovery}
                                         onDiscard={discardRecovery}
@@ -13525,7 +13553,7 @@ function LatexVisualEditorReady(
                                     key={recovery.identity}
                                     recovery={recovery}
                                     currentSource={props.source}
-                                    applicable={singleFile}
+                                    applicable={singleFile && !recovery.project}
                                     disabled={props.disabled}
                                     onApply={applyRecovery}
                                     onDiscard={discardRecovery}

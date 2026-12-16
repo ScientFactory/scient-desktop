@@ -5,7 +5,17 @@ import {
   removeLocalStorageItem,
 } from "~/hooks/useLocalStorage";
 
-const Draft = Schema.Struct({ source: Schema.String, baseRevision: Schema.String });
+const SourceDraft = Schema.Struct({ source: Schema.String, baseRevision: Schema.String });
+// One atomic replacement for all unsaved physical sources, independent of
+// their own coalesced timers. A project is never a single writable source.
+const ProjectDraft = Schema.Struct({
+  source: Schema.Null,
+  baseRevision: Schema.String,
+  files: Schema.NonEmptyArray(Schema.Struct({ path: Schema.String, ...SourceDraft.fields })),
+});
+export type ProjectDraft = typeof ProjectDraft.Type;
+export const isProjectDraft = Schema.is(ProjectDraft);
+const Draft = Schema.Union([SourceDraft, ProjectDraft]);
 type Draft = typeof Draft.Type;
 const DraftJson = Schema.fromJsonString(Draft);
 const encodeDraft = Schema.encodeSync(DraftJson);
@@ -13,44 +23,63 @@ const decodeDraft = Schema.decodeSync(DraftJson);
 
 // This window's checkpoints that are not written yet. Anything written is read
 // from storage each time, because other windows share it.
-const drafts = new Map<string, Draft>();
+export interface VisualCheckpoint {
+  readonly source: string;
+  readonly draft: Draft;
+}
+const drafts = new Map<string, VisualCheckpoint>();
 // Only a successful write or adoption of accepted source owns a stored identity.
 // Observing another window's record does not authorize replacing it.
 const written = new Map<string, string | null>();
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
 // Stored records that wait in their slot for the user's choice.
 const held = new Map<string, Draft>();
-const same = (a: Draft, b: Draft) => a.source === b.source && a.baseRevision === b.baseRevision;
+const same = Schema.toEquivalence(Draft);
 const storageKey = (key: string) => `scient:latex-visual-draft:source:${key}`;
 
 /** One source copy, coalesced off the input path. Workspace saving owns durability. */
-export function checkpointVisualDraft(key: string, source: string, baseRevision: string): void {
-  drafts.set(key, { source, baseRevision });
-  if (pending.has(key)) return;
-  pending.set(
-    key,
-    setTimeout(() => flushVisualDraft(key), 200),
-  );
+export function checkpointVisualDraft(
+  key: string,
+  source: string,
+  baseRevision: string,
+  files?: ProjectDraft["files"],
+): VisualCheckpoint | null {
+  const draft = files ? { source: null, baseRevision, files } : { source, baseRevision };
+  const checkpoint = { source, draft };
+  drafts.set(key, checkpoint);
+  if (!pending.has(key))
+    pending.set(
+      key,
+      setTimeout(() => flushVisualDraft(key), 200),
+    );
+  return files ? checkpoint : null;
 }
 
 /** Flush on exit, or before handing an unconverted typing draft to source recovery. */
 export function flushVisualDraft(key: string): boolean {
   clearTimeout(pending.get(key));
   pending.delete(key);
-  const draft = drafts.get(key);
-  if (!draft) return true;
-  // The slot holds work the user has not decided about. The checkpoint stays
-  // unwritten, in memory, until that work is resolved.
-  if (occupiedByHeldDraft(key, draft)) return false;
+  const checkpoint = drafts.get(key);
+  if (!checkpoint) return true;
   try {
+    let { draft } = checkpoint;
+    let nextIdentity = encodeDraft(draft);
+    // A nearly all-dirty book may cost more as separate files. Only then
+    // encode the assembly too, and never require more quota than before.
+    if (draft.source === null && nextIdentity.length > checkpoint.source.length) {
+      const full = { source: checkpoint.source, baseRevision: draft.baseRevision };
+      const encoded = encodeDraft(full);
+      if (encoded.length < nextIdentity.length) {
+        draft = full;
+        nextIdentity = encoded;
+      }
+    }
+    if (occupiedByHeldDraft(key, draft)) return false;
     const identity = localStorage.getItem(storageKey(key));
-    const persisted = identity === null ? null : decodeDraft(identity);
-    const expected = written.get(key);
-    if (identity !== null && identity !== expected && (!persisted || !same(persisted, draft))) {
+    if (identity !== null && identity !== written.get(key) && !same(decodeDraft(identity), draft)) {
       window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
       return false;
     }
-    const nextIdentity = encodeDraft(draft);
     localStorage.setItem(storageKey(key), nextIdentity);
     written.set(key, nextIdentity);
     // Another window's replacement is not an acknowledgement of our write.
@@ -129,7 +158,7 @@ export function clearVisualDraft(key: string): void {
  * because the other matched, and neither stays because the other did not.
  */
 function clearMatching(key: string, matches: (draft: Draft) => boolean): boolean {
-  const unwritten = drafts.get(key);
+  const unwritten = drafts.get(key)?.draft;
   const persisted = readPersistedVisualDraft(key);
   const unwrittenMatches = unwritten !== undefined && matches(unwritten);
   const persistedMatches = persisted !== null && matches(persisted);
@@ -138,8 +167,16 @@ function clearMatching(key: string, matches: (draft: Draft) => boolean): boolean
   return unwrittenMatches || removed;
 }
 
-export function confirmVisualDraft(key: string, source: string): boolean {
-  return clearMatching(key, (draft) => draft.source === source);
+export function confirmVisualDraft(
+  key: string,
+  source: string,
+  saved?: (path: string, source: string) => boolean,
+): boolean {
+  return clearMatching(key, (draft) =>
+    draft.source !== null
+      ? draft.source === source
+      : draft.files.every((file) => saved?.(file.path, file.source)),
+  );
 }
 
 export function discardVisualDraft(key: string, discarded: Draft): boolean {
@@ -175,10 +212,16 @@ export function adoptPersistedVisualDraft(key: string, draft: Draft): void {
 }
 
 /** Find the checkpoint for the buffer being replaced, including a queued write. */
-export function readVisualDraftForSource(key: string, source: string): Draft | null {
+export function readVisualDraftForSource(
+  key: string,
+  source: string,
+  projection?: VisualCheckpoint | null,
+): typeof SourceDraft.Type | null {
   const unwritten = drafts.get(key);
-  if (unwritten?.source === source) return unwritten;
+  if (unwritten?.source === source) return { source, baseRevision: unwritten.draft.baseRevision };
   const persisted = readPersistedVisualDraft(key);
+  if (persisted && projection?.source === source && same(persisted, projection.draft))
+    return { source, baseRevision: persisted.baseRevision };
   return persisted?.source === source ? persisted : null;
 }
 

@@ -1582,9 +1582,10 @@ unsaved-work button to open the same comparison. When the recovered source can b
 parked safely, you can keep writing while the offer remains. Other recovery
 states pause editing until you use or discard it.
 
-For a document assembled from several files, recovery offers comparison and Copy;
-it cannot apply the recovered assembled document to all files automatically.
-Source and Split provide recovery for the individual file being edited. Linked
+For a document with several files, compare the recovered text and copy the
+parts you want to keep. If the project has changed, **View** may show each
+recovered file by name instead. You can still copy its text. To restore a
+single file, open it in Source or Split. Linked
 `.bib` source and References form drafts have no ordinary recovery offer after an
 app restart.
 

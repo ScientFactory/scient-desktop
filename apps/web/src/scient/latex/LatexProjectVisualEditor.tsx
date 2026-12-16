@@ -36,7 +36,8 @@ import {
   type MarkdownPersistenceLease,
 } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { latexReadFoundNothing } from "./prepareLatexDocument";
-import { checkpointVisualDraft, confirmVisualDraft } from "./visualDrafts";
+import { checkpointVisualDraft, confirmVisualDraft, type ProjectDraft } from "./visualDrafts";
+import type { ProjectRecovery } from "./visualRecovery";
 import {
   createLatexEditorSourceSnapshot,
   invertLatexSourcePatches,
@@ -627,6 +628,11 @@ export function LatexProjectVisualEditor(props: Props) {
     stateChanged({ pending: isPending, error: saveError, sourceKey });
   }, [stateChanged, isPending, saveError, sourceKey]);
   const draftKey = `${props.environmentId}\0${props.cwd}\0project-visual:${root ?? props.relativePath}`;
+  const fileRevision = JSON.stringify(paths.map((path) => [path, files.get(path)?.revision]));
+  const fileLease = (path: string, sessions: ReadonlyMap<string, FileState>) =>
+    path === props.relativePath
+      ? props.documentPersistence?.find((item) => item.target.relativePath === path)
+      : sessions.get(path)?.persistence;
   const saversReady = paths.every((path) => reportedPaths.has(path));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- confirms the visual draft in the recovery registry once all savers are idle
   useEffect(() => {
@@ -641,8 +647,13 @@ export function LatexProjectVisualEditor(props: Props) {
       !document.missing.length &&
       !paths.some((path) => states.get(path)?.unsaved())
     )
-      confirmVisualDraft(draftKey, document.source);
-  }, [document, draftKey, saversReady, isPending, error, paths, states]);
+      confirmVisualDraft(draftKey, document.source, (path, source) => {
+        if (!paths.includes(path)) return false;
+        const lease = fileLease(path, states);
+        const saved = lease?.getSnapshot();
+        return !!saved && !saved.pending && saved.baselineSource === source;
+      });
+  }, [document, draftKey, saversReady, isPending, error, paths, states, fileLease]);
   const snapshot = useRef<{
     root: string | null;
     document: VisualProjectDocument | null;
@@ -718,6 +729,76 @@ export function LatexProjectVisualEditor(props: Props) {
     props.sourceSnapshot,
     editorSnapshot,
   ]);
+  const projectRecovery: ProjectRecovery = {
+    pendingFiles: (id) => {
+      // An accepted edit precedes its React echo. Sample the bound sessions
+      // now, including the open file (whose lease lives on the surface).
+      const current = snapshot.current;
+      if (
+        !current?.document ||
+        current.editorSnapshot.id !== id ||
+        current.document.paths.length < 2
+      )
+        return undefined;
+      const changed: ProjectDraft["files"][number][] = [];
+      for (const path of current.document.paths) {
+        const file = current.files.get(path);
+        if (!file?.owner) continue;
+        const lease = fileLease(path, current.states);
+        const live = lease?.getSnapshot();
+        if (
+          !live ||
+          lease?.documentId !== file.owner.documentId ||
+          live.editVersion !== file.owner.editVersion ||
+          live.draftSource !== file.contents
+        )
+          return undefined;
+        if (live.pending || live.baselineSource !== file.contents)
+          changed.push({ path, source: file.contents, baseRevision: live.baselineRevision });
+      }
+      const [first, ...others] = changed;
+      return first ? [first, ...others] : undefined;
+    },
+    matches: (draft) =>
+      draft.files.every(
+        (file) => paths.includes(file.path) && files.get(file.path)?.contents === file.source,
+      ),
+    compare: (draft) => {
+      // Only reconstruct the old projection over unchanged neighbours. A
+      // changed graph still offers the original physical text for copying.
+      if (!root || paths.length < 2 || draft.baseRevision !== fileRevision) return null;
+      const restored = new Map(files);
+      // A sibling may already have a different live draft over that same revision.
+      const changed = new Set(draft.files.map((file) => file.path));
+      for (const path of paths) {
+        const file = files.get(path);
+        if (
+          file?.owner &&
+          !changed.has(path) &&
+          fileLease(path, states)?.getSnapshot().baselineSource !== file.contents
+        )
+          return null;
+      }
+      for (const file of draft.files) {
+        const current = files.get(file.path);
+        if (!current || !paths.includes(file.path)) return null;
+        restored.set(file.path, { ...current, contents: file.source });
+      }
+      const recovered = assembleLatexProject(root, restored, {
+        absent,
+        unreadable,
+        fragment,
+      }).document;
+      if (
+        recovered.errors.length ||
+        recovered.missing.length ||
+        recovered.source === document?.source ||
+        !draft.files.every((file) => recovered.spans.some((span) => span.path === file.path))
+      )
+        return null;
+      return recovered.source;
+    },
+  };
   const resolveSourceOwner: ResolveLatexSourceOwner = (source, from, to) => {
     const current = snapshot.current;
     if (!root || !current || current.document?.source !== source || from >= to) return null;
@@ -1027,7 +1108,8 @@ export function LatexProjectVisualEditor(props: Props) {
           singleFileDocument={paths.length === 1}
           relativePath={root!}
           draftKey={draftKey}
-          fileRevision={JSON.stringify(paths.map((path) => [path, files.get(path)?.revision]))}
+          fileRevision={fileRevision}
+          projectRecovery={projectRecovery}
           onEdit={onEdit}
           prepareIncludedFiles={prepareIncludedFiles}
           flushReferenceEdits={async () => {

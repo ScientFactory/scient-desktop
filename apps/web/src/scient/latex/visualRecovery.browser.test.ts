@@ -112,6 +112,81 @@ function withoutRoomToPark<T>(run: () => T): T {
 }
 
 describe("recovery when a document opens", () => {
+  it("keeps two large projects recoverable without serializing their unchanged chapters", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const unchanged = "Ordinary text. ".repeat(185000);
+    const keys = ["book-a", "book-b"];
+    try {
+      for (const key of keys) {
+        checkpointVisualDraft(key, unchanged + key, "r1", [
+          { path: "chapter.tex", source: key, baseRevision: "c1" },
+        ]);
+        expect(flushVisualDraft(key)).toBe(true);
+      }
+      for (const key of keys) {
+        const { recovery } = readStartupRecovery(key, { source: "Changed outside" });
+        expect(recovery).toMatchObject({
+          source: null,
+          text: "% chapter.tex\n" + key,
+          parked: true,
+        });
+        expect(readStoredRecovery(key)).toEqual(recovery);
+      }
+    } finally {
+      for (const key of keys) clearVisualDraft(key);
+    }
+  });
+
+  it("retains the last project on failure and never overwrites or confirms a competing chapter", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const book = (source: string) => tex("Other chapter. ".repeat(20) + source);
+    const checkpoint = (source: string) =>
+      checkpointVisualDraft(KEY, book(source), "r1", [
+        { path: "chapter.tex", source, baseRevision: "c1" },
+      ]);
+    checkpointVisualDraft(KEY, "Tiny.", "r1", [
+      { path: "chapter.tex", source: "Tiny.", baseRevision: "c1" },
+    ]);
+    expect(flushVisualDraft(KEY)).toBe(true);
+    expect(readVisualDraft(KEY)?.source).toBe("Tiny.");
+    checkpoint("First");
+    expect(flushVisualDraft(KEY)).toBe(true);
+    const first = localStorage.getItem(SOURCE)!;
+    const draft = checkpoint("Second")!;
+    const warn = vi.fn();
+    window.addEventListener("scient-latex-recovery-error", warn);
+    try {
+      {
+        using _refused = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+          throw new Error("quota");
+        });
+        expect(flushVisualDraft(KEY)).toBe(false);
+      }
+      expect(warn).toHaveBeenCalledOnce();
+      expect(localStorage.getItem(SOURCE)).toBe(first);
+      expect(readVisualDraftForSource(KEY, book("Second"), draft)?.source).toBe(book("Second"));
+      const theirs = first.replace("First", "Theirs");
+      localStorage.setItem(SOURCE, theirs);
+      expect(flushVisualDraft(KEY)).toBe(false);
+      expect(warn).toHaveBeenCalledTimes(2);
+      const shown = withoutRoomToPark(() =>
+        readStartupRecovery(KEY, { source: tex("File") }),
+      ).recovery!;
+      expect(shown).toMatchObject({ source: null, parked: false, text: "% chapter.tex\nTheirs" });
+      expect(isRecoveryStored(KEY, shown)).toBe(true);
+      expect(flushVisualDraft(KEY)).toBe(false);
+      expect(confirmVisualDraft(KEY, tex("Second"), (_, source) => source === "Second")).toBe(true);
+      expect(localStorage.getItem(SOURCE)).toBe(theirs);
+      localStorage.setItem(SOURCE, first);
+      expect(removeRecovery(KEY, shown)).toBe(false);
+      expect(localStorage.getItem(SOURCE)).toBe(first);
+    } finally {
+      window.removeEventListener("scient-latex-recovery-error", warn);
+    }
+  });
+
   it("reinstalls a typing snapshot only over the source it was typed on", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -793,6 +868,20 @@ describe("the check made when recovered work is applied", () => {
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
     expect(canApplyRecovery(recovery, tex("Base"), file(tex("Base"), false))).toBe(false);
+
+    // A small book can use the original whole-source encoding. Removing
+    // the include before reopening must not turn the book into a root edit.
+    const revision = JSON.stringify([
+      ["root.tex", "r1"],
+      ["chapter.tex", "c1"],
+    ]);
+    checkpointVisualDraft(KEY, "Book", revision, [
+      { path: "chapter.tex", source: "Book", baseRevision: "c1" },
+    ]);
+    expect(flushVisualDraft(KEY)).toBe(true);
+    const offered = readStartupRecovery(KEY, { source: "Root" }).recovery!;
+    expect(offered.source).toBe("Book");
+    expect(canApplyRecovery(offered, "Root", file("Root"))).toBe(false);
   });
 
   it("never applies writing that has no source form", async () => {

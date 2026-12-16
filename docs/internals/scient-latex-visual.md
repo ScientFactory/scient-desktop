@@ -2189,12 +2189,21 @@ has been published. A record already equal to the file can compare as no
 difference. Apply/Discard re-read and act on the exact offered record, preserving
 another view's work.
 
-A multi-file assembled recovery cannot be applied as one physical-file save;
-it is offered for comparison/copying. If storage cannot park an offer, that live
-slot remains the recovery source and editing can remain read-only until resolved,
-so new checkpoints do not overwrite it. An applied copy remains live until save
-acknowledgement. Storage failures report a notice rather than becoming permission
-to overwrite a file.
+Visual keeps a project checkpoint independently of the timers for each
+physical file. It records the revision vector and the complete source of
+each pending file whose owner, version and text match the accepted snapshot.
+It uses the original assembled text if the binding is uncertain, no pending
+file is found or that encoding is smaller. One synchronous storage replacement
+and readback cover the record. Confirming a compact checkpoint requires a
+matching saved baseline for every recorded file.
+
+A compact offer can rebuild a comparison over unchanged neighbours. Otherwise
+View and Copy show the pending files by name. Even if only the root remains,
+a multi-file revision vector makes a whole-source offer comparison-only.
+Storage can still fill up, particularly with large pending files. A failure
+leaves the last stored copy in place and raises a notice. If parking fails,
+editing can stay read-only to protect that live slot. An abrupt exit before
+the coalesced write can lose the newest changes.
 
 A source checkpoint gains ownership through a successful write or explicit
 adoption of an exact stored copy already accepted on opening or recovery.

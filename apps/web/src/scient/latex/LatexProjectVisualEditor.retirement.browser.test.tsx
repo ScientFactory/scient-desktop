@@ -43,6 +43,8 @@ const { disk, diskChanges, denied, optimistic, visual, saveProject, projectState
         source: string;
         disabled: boolean;
         sourceSnapshot: LatexEditorSourceSnapshot;
+        fileRevision: string;
+        projectRecovery: ProjectRecovery;
         onEdit: (request: LatexVisualEditRequest) => LatexVisualEditOutcome;
         flushReferenceEdits: () => Promise<boolean>;
         confirmedReferenceSource: () => string | null;
@@ -145,7 +147,13 @@ import { latexBlockReplacement } from "./latexBlockConversion";
 import type { ResolveLatexSourceOwner } from "./latexVisualSelection";
 import type { JSONContent } from "@tiptap/core";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
-import { clearVisualDraft } from "./visualDrafts";
+import {
+  checkpointVisualDraft,
+  clearVisualDraft,
+  flushVisualDraft,
+  readPersistedVisualDraft,
+} from "./visualDrafts";
+import { canApplyRecovery, readStartupRecovery, type ProjectRecovery } from "./visualRecovery";
 
 const environmentId = EnvironmentId.make("project-retirement");
 const path = "main.tex";
@@ -629,6 +637,81 @@ describe("retiring the project's recovery copy", () => {
     expect(selected.getSnapshot().draftSource).toBe(original);
     expect(selected.getSnapshot().pending).toBe(false);
     expect(writes).toBe(0);
+  });
+
+  it("recovers both physical edits before the file timers and retires only after both receipts", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const original = tex("Intro.\n\n\\input{chapter}\n\n\\input{other}");
+    disk.set(path, { source: original, revision: "r1" });
+    disk.set("chapter.tex", { source: "Chapter.", revision: "c1" });
+    disk.set("other.tex", { source: "Unchanged.".repeat(3000), revision: "o1" });
+    const root = acquire(path);
+    const chapter = acquire("chapter.tex");
+    await mount(_fixture, <Surface lease={root} />);
+    await settle(20);
+    const before = visual.props!;
+    const edit = (from: string, to: string) => {
+      const props = visual.props!;
+      const result = replaceVisualText(props.source, from, to);
+      if (!result.accepted) throw new Error(result.reason);
+      // As Visual does before retiring typing or on exit, before the React echo.
+      checkpointVisualDraft(
+        KEY,
+        result.snapshot.source,
+        props.fileRevision,
+        props.projectRecovery.pendingFiles(result.snapshot.id),
+      );
+      expect(flushVisualDraft(KEY)).toBe(true);
+      return result.snapshot.source;
+    };
+    await act(async () => {
+      edit("Intro.", "Root edit.");
+    });
+    const first = localStorage.getItem(SLOT)!;
+    expect(first).toContain("Root edit.");
+    expect(first).not.toContain("Unchanged.");
+    let edited = "";
+    await act(async () => {
+      edited = edit("Chapter.", "Second edit.");
+    });
+    const second = localStorage.getItem(SLOT)!;
+    expect(second).not.toContain("Unchanged.");
+    expect(writes).toBe(0);
+    const reload = (value: string) => {
+      const key = KEY + "-reload";
+      localStorage.setItem("scient:latex-visual-draft:source:" + key, value);
+      return readStartupRecovery(key, { source: before.source, project: before.projectRecovery })
+        .recovery;
+    };
+    expect(reload(first)?.source).toBe(before.source.replace("Intro.", "Root edit."));
+    const recovered = reload(second)!;
+    expect(recovered.source).toBe(edited);
+    expect(
+      canApplyRecovery(recovered, before.source, { source: before.source, singleFile: true }),
+    ).toBe(false);
+    // Reopen after an outside revision. Never mix that text into the recovered book.
+    const stale = reload(second.replace("o1", "o2"));
+    expect(stale?.source).toBeNull();
+    expect(stale?.text).toContain(original.replace("Intro.", "Root edit."));
+    expect(stale?.text).toContain("Second edit.");
+    expect(readPersistedVisualDraft(KEY)).toMatchObject({
+      files: [
+        { path, source: original.replace("Intro.", "Root edit."), baseRevision: "r1" },
+        { path: "chapter.tex", source: "Second edit.", baseRevision: "c1" },
+      ],
+    });
+    for (const lease of [root, chapter]) {
+      await act(async () => {
+        const saving = lease.flushNow();
+        await acknowledge();
+        expect(await saving).toBe(true);
+      });
+      await settle(1);
+      if (lease === root) expect(localStorage.getItem(SLOT)).toBe(second);
+    }
+    expect(localStorage.getItem(SLOT)).toBeNull();
   });
 
   it("clears a stored copy that equals a file with nothing unsaved", async () => {
