@@ -950,7 +950,7 @@ describe("rendered Markdown select all", () => {
     ).join("\n");
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, contents, "long.md")}
+        {markdownPreview(false, contents, "/outside/long.md", true)}
       </div>,
     );
     const heading = await vi.waitFor(() => {
@@ -988,7 +988,7 @@ describe("rendered Markdown select all", () => {
     ).join("\n");
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, contents, "dragged.md")}
+        {markdownPreview(false, contents, "/outside/dragged.md", true)}
       </div>,
     );
     const paragraphText = (index: number) =>
@@ -1068,7 +1068,7 @@ describe("rendered Markdown keyboard scrolling", () => {
     using _style = withAppCss();
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, longMarkdown, "long.md")}
+        {markdownPreview(false, longMarkdown, "/outside/long.md", true)}
       </div>,
     );
     const heading = await vi.waitFor(() => {
@@ -1093,7 +1093,7 @@ describe("rendered Markdown keyboard scrolling", () => {
     };
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, longMarkdown, "long.md")}
+        {markdownPreview(false, longMarkdown, "/outside/long.md", true)}
       </div>,
     );
     window.addEventListener("keydown", redirect, true);
@@ -1133,7 +1133,7 @@ describe("rendered Markdown keyboard scrolling", () => {
         style={{ height: 600, display: "flex", flexDirection: "column" }}
       >
         <div data-right-panel-surface-content style={{ display: "contents" }}>
-          {markdownPreview(false, longMarkdown, "long.md")}
+          {markdownPreview(false, longMarkdown, "/outside/long.md", true)}
         </div>
       </div>,
     );
