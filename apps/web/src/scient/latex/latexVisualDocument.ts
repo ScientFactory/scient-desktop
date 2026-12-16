@@ -1122,6 +1122,20 @@ function applyPatches(source: string, patches: { from: number; to: number; value
   return result;
 }
 
+/** Field ranges must not overlap. Equal offsets are applied in array order. */
+function patchDisjointFields(
+  source: string,
+  patches: { from: number; to: number; value: string }[],
+) {
+  let boundary = source.length;
+  for (const { from, to, value } of patches.sort((a, b) => b.from - a.from)) {
+    if (from < 0 || to < from || to > boundary) return null;
+    source = source.slice(0, from) + value + source.slice(to);
+    boundary = from;
+  }
+  return source;
+}
+
 type FieldTypes = { number: number; string: string; boolean: boolean; unknown: unknown };
 
 /** Checks that `value` is an object whose fields exist and, unless "unknown", have that type. */
@@ -2868,8 +2882,6 @@ function patchedChildBlock(
   if (setup && block.node.type === "blockquote" && child.type === "blockquote") {
     const quote = patchedBlockquote(block, child, setup);
     if (quote !== undefined) return quote;
-    const body = patchQuoteBody(block.source, child, setup);
-    if (body !== null) return body;
   }
   // Written anew, the child would respell its untouched source or lose its wrapper: refuse.
   return (
@@ -2883,9 +2895,9 @@ function patchedChildBlock(
 
 /**
  * A quote whose blocks keep their places: each changed block is patched in
- * its own source range and the gaps between blocks stay. Undefined when the
- * blocks were added, removed or cannot be mapped, so the quote is written
- * whole; null refuses the edit.
+ * its own source range and the gaps between blocks stay. A structural change
+ * edits the body as a document. Undefined leaves the caller's usual fallback
+ * available, while null refuses a mapped child edit.
  */
 function patchedBlockquote(
   block: LatexVisualSourceBlock,
@@ -2906,8 +2918,10 @@ function patchedBlockquote(
       (child, index) =>
         latexVisualNodeSignature(child.node) !== latexVisualNodeSignature(before[index]!),
     )
-  )
-    return undefined;
+  ) {
+    const changed = withFrontmatterBody(false, 0, () => patchNestedBody(body, node, setup, null));
+    return changed === null ? undefined : opening + changed + ending;
+  }
   const patches: { from: number; to: number; value: string }[] = [];
   for (const [index, child] of projected.blocks.entries()) {
     const value = patchedChildBlock(child, after[index]!, setup);
@@ -5673,14 +5687,7 @@ function serializeFigureLayout(node: JSONContent): string | null {
     !patch(meta.labelRange, node.attrs?.label, true)
   )
     return null;
-  let result = raw;
-  let boundary = raw.length;
-  for (const patch of patches.sort((a, b) => b.from - a.from)) {
-    if (patch.to > boundary) return null;
-    result = result.slice(0, patch.from) + patch.value + result.slice(patch.to);
-    boundary = patch.from;
-  }
-  return result;
+  return patchDisjointFields(raw, patches);
 }
 
 function parseFigurePreview(source: string): JSONContent | null {
@@ -6073,6 +6080,21 @@ function minipageRowRanges(source: string) {
   return ranges.length > 1 ? ranges : null;
 }
 
+/** The optional top-alignment spacer belongs to the minipage, outside its editable body. */
+function pageLayoutBody(source: string, setup: LatexVisualSetup) {
+  const opening = latexPageLayoutOpening(source, setup.language);
+  if (!opening) return null;
+  const end = matchingEnvironmentEnd(source, 0);
+  if (end !== source.length) return null;
+  const to = end - `\\end{${opening.environment}}`.length;
+  const zeroSpace =
+    opening.layout.kind === "minipage"
+      ? /^\s*\\vspace\{0pt\}\s*/u.exec(source.slice(opening.from, to))
+      : null;
+  const bodyFrom = opening.from + (zeroSpace?.[0].length ?? 0);
+  return { ...opening, from: bodyFrom, to };
+}
+
 function parsePageLayoutStructure(
   source: string,
   depth: number,
@@ -6274,16 +6296,9 @@ function parsePageLayoutStructure(
       content: content as JSONContent[],
     };
   }
-  const opening = latexPageLayoutOpening(source, setup.language);
+  const opening = pageLayoutBody(source, setup);
   if (!opening) return null;
-  const end = matchingEnvironmentEnd(source, 0);
-  if (end !== source.length) return null;
-  const to = end - `\\end{${opening.environment}}`.length;
-  const zeroSpace =
-    opening.layout.kind === "minipage"
-      ? /^\s*\\vspace\{0pt\}\s*/u.exec(source.slice(opening.from, to))
-      : null;
-  const bodyFrom = opening.from + (zeroSpace?.[0].length ?? 0);
+  const { from: bodyFrom, to } = opening;
   const body = projectLatexVisualDocument(source.slice(bodyFrom, to), depth + 1, setup);
   // Minipage footnotes have independent numbering and placement, not page footnotes.
   const containsFootnote = (node: JSONContent): boolean =>
@@ -6297,6 +6312,29 @@ function parsePageLayoutStructure(
   };
 }
 
+/** Apply the nested edit with its own origins and the enclosing document's declarations. */
+function patchNestedBody(
+  source: string,
+  next: JSONContent,
+  setup: LatexVisualSetup,
+  rootSource: string | null,
+  live?: JSONContent,
+): string | null {
+  const parsed = projectLatexVisualDocument(source, 0, setup);
+  const before =
+    live && roundTripSignature(live) === roundTripSignature(parsed.content)
+      ? adoptLatexVisualContent(source, live, parsed)
+      : parsed;
+  return (
+    applyLatexVisualDocumentChange(
+      source,
+      before,
+      { type: "doc", content: next.content ?? [] },
+      { rootSource, allowRootUpdates: false, origins: latexInnerOrigins(next) },
+    )?.source ?? null
+  );
+}
+
 function patchPageLayoutStructure(
   raw: string,
   next: JSONContent,
@@ -6308,6 +6346,33 @@ function patchPageLayoutStructure(
     return patchEnvironmentContainer(raw, next, setup, rootSource, previous);
   if (isLatexSlideLayout(next.attrs?.layout?.kind))
     return patchLatexBeamerBlock(raw, next, setup.beamer, beamerHooks(0, setup, rootSource));
+  const patchBody = (source: string, node = next) =>
+    patchNestedBody(source, node, setup, rootSource);
+  const patchRange = (range: {
+    from: number;
+    to: number;
+    caption?: ReturnType<typeof latexSourceArgument>;
+    label?: ReturnType<typeof latexSourceArgument>;
+  }) => {
+    const { from, to } = range;
+    const value = patchBody(raw.slice(from, to));
+    if (value === null) return null;
+    const patches = [{ from, to, value }];
+    if ("caption" in range) {
+      const caption = String(next.attrs?.caption ?? "");
+      const label = safeLatexLabel(next.attrs?.label ?? "");
+      if (label === null || (!range.caption && caption) || (!range.label && label)) return null;
+      if (range.caption && caption !== metadataText(range.caption.value))
+        patches.push({
+          from: range.caption.from,
+          to: range.caption.to,
+          value: escapeText(caption),
+        });
+      if (range.label && label !== range.label.value)
+        patches.push({ from: range.label.from, to: range.label.to, value: label });
+    }
+    return applyPatches(raw, patches);
+  };
   if (
     ["contentGroup", "fullWidthTitle", "macroHeading", "sourceColumns", "contentFloat"].includes(
       String(next.attrs?.layout?.kind),
@@ -6326,30 +6391,7 @@ function patchPageLayoutStructure(
         owned = { from: argument.from, to: argument.to, layout: next.attrs.layout };
     }
     if (!owned || JSON.stringify(owned.layout) !== JSON.stringify(next.attrs?.layout)) return null;
-    const body = raw.slice(owned.from, owned.to);
-    const changed = applyLatexVisualDocumentChange(
-      body,
-      projectLatexVisualDocument(body, 0, setup),
-      { type: "doc", content: next.content ?? [] },
-      { rootSource, allowRootUpdates: false, origins: latexInnerOrigins(next) },
-    );
-    if (!changed) return null;
-    const patches = [{ from: owned.from, to: owned.to, value: changed.source }];
-    if (next.attrs?.layout?.kind === "contentFloat") {
-      const float = latexContentFloat(raw)!;
-      const caption = String(next.attrs.caption ?? ""),
-        label = safeLatexLabel(next.attrs.label ?? "");
-      if (label === null || (!float.caption && caption) || (!float.label && label)) return null;
-      if (float.caption && caption !== metadataText(float.caption.value))
-        patches.push({
-          from: float.caption.from,
-          to: float.caption.to,
-          value: escapeText(caption),
-        });
-      if (float.label && label !== float.label.value)
-        patches.push({ from: float.label.from, to: float.label.to, value: label });
-    }
-    return applyPatches(raw, patches);
+    return patchRange(owned);
   }
   // Property commands reproject an explicitly changed wrapper before dispatch.
   // Accept its retained source only when it represents the entire requested node.
@@ -6469,30 +6511,14 @@ function patchPageLayoutStructure(
         )
       )
         return null;
-      const parts = [expanded.source.slice(0, split.from), expanded.source.slice(split.to)];
-      const changed = parts.map((part, index) =>
-        applyLatexVisualDocumentChange(
-          part,
-          projectLatexVisualDocument(part, 0, setup),
-          { type: "doc", content: next.content![index]!.content ?? [] },
-          {
-            rootSource,
-            allowRootUpdates: false,
-            origins: latexInnerOrigins(next.content![index]!),
-          },
-        ),
-      );
-      if (changed.some((part) => !part)) return null;
-      body = changed[0]!.source + expanded.source.slice(split.from, split.to) + changed[1]!.source;
+      const upper = patchBody(expanded.source.slice(0, split.from), next.content[0]!);
+      const lower = patchBody(expanded.source.slice(split.to), next.content[1]!);
+      if (upper === null || lower === null) return null;
+      body = upper + expanded.source.slice(split.from, split.to) + lower;
     } else {
-      const changed = applyLatexVisualDocumentChange(
-        expanded.source,
-        projectLatexVisualDocument(expanded.source, 0, setup),
-        { type: "doc", content: next.content ?? [] },
-        { rootSource, allowRootUpdates: false, origins: latexInnerOrigins(next) },
-      );
-      if (!changed) return null;
-      body = changed.source;
+      const changed = patchBody(expanded.source);
+      if (changed === null) return null;
+      body = changed;
     }
     // The node's retained source also lets document undo recover a materialized loop.
     const retained = String(next.attrs.raw ?? "");
@@ -6520,27 +6546,11 @@ function patchPageLayoutStructure(
     }
     return head + body + raw.slice(box.to);
   }
-  if (next.attrs?.layout?.kind === "boxRegion") {
-    return (
-      applyLatexVisualDocumentChange(
-        raw,
-        projectLatexVisualDocument(raw, 0, setup),
-        { type: "doc", content: next.content ?? [] },
-        { rootSource, allowRootUpdates: false, origins: latexInnerOrigins(next) },
-      )?.source ?? null
-    );
-  }
+  if (next.attrs?.layout?.kind === "boxRegion") return patchBody(raw);
   if (next.attrs?.layout?.kind === "basicBox") {
     const box = latexBasicBoxOpening(raw);
     if (!box || JSON.stringify(box.layout) !== JSON.stringify(next.attrs.layout)) return null;
-    const body = raw.slice(box.from, box.to);
-    const changed = applyLatexVisualDocumentChange(
-      body,
-      projectLatexVisualDocument(body, 0, setup),
-      { type: "doc", content: next.content ?? [] },
-      { rootSource, allowRootUpdates: false, origins: latexInnerOrigins(next) },
-    );
-    return changed ? raw.slice(0, box.from) + changed.source + raw.slice(box.to) : null;
+    return patchRange(box);
   }
   if (next.attrs?.layout?.kind === "framedFigure") {
     const figure = latexFramedFigureOpening(raw);
@@ -6550,27 +6560,7 @@ function patchPageLayoutStructure(
       next.attrs.layout.captioned !== !!figure.caption
     )
       return null;
-    const body = raw.slice(figure.from, figure.to);
-    const changed = applyLatexVisualDocumentChange(
-      body,
-      projectLatexVisualDocument(body, 0, setup),
-      { type: "doc", content: next.content ?? [] },
-      { rootSource, allowRootUpdates: false, origins: latexInnerOrigins(next) },
-    );
-    const caption = String(next.attrs.caption ?? "");
-    const label = safeLatexLabel(next.attrs.label ?? "");
-    if (!changed || label === null || (!figure.caption && caption) || (!figure.label && label))
-      return null;
-    const patches = [{ from: figure.from, to: figure.to, value: changed.source }];
-    if (figure.caption && caption !== metadataText(figure.caption.value))
-      patches.push({
-        from: figure.caption.from,
-        to: figure.caption.to,
-        value: escapeText(caption),
-      });
-    if (figure.label && label !== figure.label.value)
-      patches.push({ from: figure.label.from, to: figure.label.to, value: label });
-    return applyPatches(raw, patches);
+    return patchRange(figure);
   }
   const row = minipageRowRanges(raw);
   if (next.attrs?.layout?.kind === "row") {
@@ -6589,7 +6579,7 @@ function patchPageLayoutStructure(
     }
     return result;
   }
-  const opening = latexPageLayoutOpening(raw, setup.language);
+  const opening = pageLayoutBody(raw, setup);
   const replacement =
     opening?.layout.kind === "direction"
       ? latexPageLayoutOpening(String(next.attrs?.raw ?? ""), setup.language)
@@ -6609,27 +6599,14 @@ function patchPageLayoutStructure(
         JSON.stringify(requestedLayout) !== JSON.stringify(opening.layout)))
   )
     return null;
-  const end = matchingEnvironmentEnd(raw, 0);
-  if (end !== raw.length) return null;
-  const to = end - `\\end{${opening.environment}}`.length;
-  const zeroSpace =
-    opening.layout.kind === "minipage"
-      ? /^\s*\\vspace\{0pt\}\s*/u.exec(raw.slice(opening.from, to))
-      : null;
-  const from = opening.from + (zeroSpace?.[0].length ?? 0);
-  const original = raw.slice(from, to);
-  const changed = applyLatexVisualDocumentChange(
-    original,
-    projectLatexVisualDocument(original, 0, setup),
-    { type: "doc", content: next.content ?? [] },
-    { rootSource, allowRootUpdates: false, origins: latexInnerOrigins(next) },
-  );
-  if (!changed) return null;
+  const { from, to } = opening;
+  const changed = patchBody(raw.slice(from, to));
+  if (changed === null) return null;
   return renameDirection
     ? String(next.attrs!.raw).slice(0, replacement.from) +
-        changed.source +
+        changed +
         `\\end{${replacement.environment}}`
-    : raw.slice(0, from) + changed.source + raw.slice(to);
+    : raw.slice(0, from) + changed + raw.slice(to);
 }
 
 /** A letter also shows what the class prints above it: the sender, the date and the recipient. */
@@ -6761,7 +6738,6 @@ function patchEnvironmentContainer(
     return null;
   const body = raw.slice(range.from, range.to);
   const changed = withFrontmatterBody(range.environment === "frontmatter", 0, () => {
-    const parsed = projectLatexVisualDocument(body, 0, setup);
     // Frontmatter fields may still show accepted spaces that TeX collapses. Use the
     // accepted content of this exact container so the next edit changes just one field.
     const live =
@@ -6770,19 +6746,10 @@ function patchEnvironmentContainer(
       previous.attrs.sourceId === next.attrs?.sourceId &&
       previous.content
         ? { type: "doc", content: previous.content }
-        : null;
-    const before =
-      live && roundTripSignature(live) === roundTripSignature(parsed.content)
-        ? adoptLatexVisualContent(body, live, parsed)
-        : parsed;
-    return applyLatexVisualDocumentChange(
-      body,
-      before,
-      { type: "doc", content: next.content ?? [] },
-      { rootSource, allowRootUpdates: false, origins: latexInnerOrigins(next) },
-    );
+        : undefined;
+    return patchNestedBody(body, next, setup, rootSource, live);
   });
-  return changed ? raw.slice(0, range.from) + changed.source + raw.slice(range.to) : null;
+  return changed === null ? null : raw.slice(0, range.from) + changed + raw.slice(range.to);
 }
 
 function parseScientificStructure(
@@ -7637,10 +7604,7 @@ function beamerHooks(
       ),
     parseInline: (source) => parseInline(source, setup),
     patchInline: (source, previous, next) =>
-      minimallyPatchedBlock(
-        { id: "", from: 0, to: source.length, source, editable: true, node: paragraph(previous) },
-        paragraph(next),
-      ),
+      minimallyPatchedBlock({ source, node: paragraph(previous) }, paragraph(next)),
     signature: latexVisualNodeSignature,
   };
 }
@@ -8638,6 +8602,18 @@ export function latexInlineCommandSource(
   return `\\${name}${first}${["href", "hyperref", "hyperlink", "hypertarget"].includes(name) ? `{${linkText}}` : ""}`;
 }
 
+/** A literal text edit inside an existing argument must keep its inline source spelling. */
+function patchArgumentText(source: string, text: string): string | null {
+  const content = parseInline(source);
+  return (
+    content &&
+    minimallyPatchedBlock(
+      { source, node: paragraph(content) },
+      paragraph(text ? [{ type: "text", text }] : []),
+    )
+  );
+}
+
 /**
  * Writes a nested field's new inline content over its source, keeping the
  * authored spelling of unchanged text (`~`, `--`, `\\ae{}`). Null when the
@@ -8667,15 +8643,7 @@ function patchedFieldSource(source: string, next: readonly JSONContent[] | null)
       return `${empty![1]}\\${empty![2]}{${inner}}${empty![3]}`;
     }
   }
-  const block: LatexVisualSourceBlock = {
-    id: "field",
-    from: 0,
-    to: source.length,
-    node: { type: "paragraph", content },
-    source,
-    editable: true,
-  };
-  return minimallyPatchedBlock(block, { type: "paragraph", content: [...next] });
+  return minimallyPatchedBlock({ source, node: paragraph(content) }, paragraph([...next]));
 }
 
 /**
@@ -9421,17 +9389,7 @@ function algorithmRowPatches(
       )
         continue;
       const value = original
-        ? minimallyPatchedBlock(
-            {
-              id: "algorithm-row",
-              from: 0,
-              to: original.length,
-              source: original,
-              editable: true,
-              node: { type: "paragraph", content: parsed },
-            },
-            { type: "paragraph", content: group },
-          )
+        ? minimallyPatchedBlock({ source: original, node: paragraph(parsed) }, paragraph(group))
         : serializeInline(group);
       if (value === null) return false;
       patches.push({ from: slot.from, to: slot.to, value });
@@ -10076,13 +10034,8 @@ function spliceFigureAppearance(node: JSONContent): string | null | undefined {
       patches.push({ from: caption.to, to: caption.to, value: `\\label{${label}}` });
     }
   }
-  let changed = raw;
-  let boundary = raw.length;
-  for (const patch of patches.sort((left, right) => right.from - left.from)) {
-    if (patch.to > boundary) return null;
-    changed = changed.slice(0, patch.from) + patch.value + changed.slice(patch.to);
-    boundary = patch.from;
-  }
+  const changed = patchDisjointFields(raw, patches);
+  if (changed === null) return null;
   // Caption, label and path text changes in the same edit patch their own text.
   const figureOptions = parseFigurePreview(changed)?.attrs?.figureOptions;
   const fields = patchFigurePreviewFields({
@@ -10292,22 +10245,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         } else if ((node.attrs.caption ?? null) !== (originalCaption?.display ?? null)) {
           if (originalCaption && typeof node.attrs.caption === "string") {
             const original = raw.slice(originalCaption.from, originalCaption.to);
-            const content = parseInline(original);
-            if (!content) return null;
-            const value = minimallyPatchedBlock(
-              {
-                id: "caption",
-                from: 0,
-                to: original.length,
-                source: original,
-                editable: true,
-                node: { type: "paragraph", content },
-              },
-              {
-                type: "paragraph",
-                content: node.attrs.caption ? [{ type: "text", text: node.attrs.caption }] : [],
-              },
-            );
+            const value = patchArgumentText(original, node.attrs.caption);
             if (value === null) return null;
             patches.push({ from: originalCaption.from, to: originalCaption.to, value });
           }
@@ -10484,55 +10422,20 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
           })
         )
           return null;
-        const label =
-          item.label === original.label
-            ? null
-            : patchedPlainFieldSource(
-                original.raw.slice(original.labelFrom, original.labelTo),
-                item.label,
-              );
-        const body =
-          item.body === original.body
-            ? null
-            : patchedPlainFieldSource(
-                original.raw.slice(original.bodyFrom, original.bodyTo),
-                item.body,
-              );
-        if (
-          (item.label !== original.label && label === null) ||
-          (item.body !== original.body && body === null)
-        )
-          return null;
-        const replacements = [
-          ...(item.label === original.label
-            ? []
-            : [
-                {
-                  from: original.labelFrom,
-                  to: original.labelTo,
-                  value: label!,
-                },
-              ]),
-          ...(item.body === original.body
-            ? []
-            : [
-                {
-                  from: original.bodyFrom,
-                  to: original.bodyTo,
-                  value: body!,
-                },
-              ]),
-        ].sort((left, right) => right.from - left.from);
+        const replacements = [];
+        for (const [field, from, to] of [
+          ["label", original.labelFrom, original.labelTo],
+          ["body", original.bodyFrom, original.bodyTo],
+        ] as const) {
+          if (item[field] === original[field]) continue;
+          const value = patchedPlainFieldSource(original.raw.slice(from, to), item[field]);
+          if (value === null) return null;
+          replacements.push({ from, to, value });
+        }
         let chunk = original.raw;
-        for (const replacement of replacements) {
-          if (
-            replacement.from < 0 ||
-            replacement.to < replacement.from ||
-            replacement.to > chunk.length
-          )
-            return null;
-          chunk =
-            chunk.slice(0, replacement.from) + replacement.value + chunk.slice(replacement.to);
+        for (const { from, to, value } of replacements.sort((a, b) => b.from - a.from)) {
+          if (from < 0 || to < from || to > chunk.length) return null;
+          chunk = chunk.slice(0, from) + value + chunk.slice(to);
         }
         chunks.push(chunk);
       }
@@ -10543,54 +10446,19 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
     const ranges = Array.isArray(node.attrs.cellRanges) ? node.attrs.cellRanges : null;
     const sourceMeta = node.attrs.sourceMeta;
     if (!rows) return null;
-    if (sourceMeta?.longtable) {
-      const meta = sourceMeta.longtable;
+    const longtable = sourceMeta?.longtable;
+    if (longtable) {
       if (
         !ranges ||
         rows.length !== ranges.length ||
         node.attrs.tableCanonical ||
-        typeof meta.virtualRaw !== "string" ||
-        !Array.isArray(meta.expansions)
+        typeof longtable.virtualRaw !== "string" ||
+        !Array.isArray(longtable.expansions)
       )
         return null;
-      for (const [key, value] of Object.entries(meta.originalAttributes ?? {}))
+      for (const [key, value] of Object.entries(longtable.originalAttributes ?? {}))
         if (JSON.stringify(node.attrs[key]) !== JSON.stringify(value)) return null;
-      const patches = tableMetadataPatches(node, meta.virtualRaw);
-      if (patches === null) return null;
-      const columnKinds = sourceMeta.columnKinds ?? undefined;
-      for (const [rowIndex, row] of rows.entries()) {
-        if (row.length !== ranges[rowIndex]?.length) return null;
-        for (const [cellIndex, value] of row.entries()) {
-          const range = ranges[rowIndex][cellIndex];
-          const locked = sourceMeta.lockedCells?.[rowIndex]?.[cellIndex];
-          if (range === null && typeof locked === "string") {
-            if (value !== locked) return null;
-            continue;
-          }
-          if (range === null && value === "") continue;
-          if (
-            !range ||
-            typeof range.from !== "number" ||
-            typeof range.to !== "number" ||
-            typeof range.original !== "string"
-          )
-            return null;
-          if (value === range.original) continue;
-          const patched = tableCellPatchValue(
-            meta.virtualRaw,
-            range,
-            value,
-            latexFieldChange(node, ["rows", rowIndex, cellIndex]),
-          );
-          if (patched === null) return null;
-          if (numericCellRefuses(columnKinds, cellIndex, meta.virtualRaw, range, patched))
-            return null;
-          patches.push({ from: range.from, to: range.to, value: patched });
-        }
-      }
-      return physicalLongTablePatches(raw, meta.virtualRaw, meta.expansions, patches);
-    }
-    if (sourceMeta?.preserveStructure === true) {
+    } else if (sourceMeta?.preserveStructure === true) {
       // The layout was read with the document's colors and column types; reading
       // the block alone would differ. The metadata must belong to this source.
       const original = sourceMeta.originalAttributes;
@@ -10677,25 +10545,28 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
       }
       return serialized;
     }
+    if (!ranges || rows.length < ranges.length) return null;
     if (
-      !ranges ||
-      rows.length < ranges.length ||
-      !hasFields(sourceMeta, {
+      !longtable &&
+      (!hasFields(sourceMeta, {
         originalRowCount: "number",
         insertAt: "number",
         captionRange: "unknown",
       }) ||
-      sourceMeta.originalRowCount !== ranges.length ||
-      sourceMeta.insertAt < 0 ||
-      sourceMeta.insertAt > raw.length
+        sourceMeta.originalRowCount !== ranges.length ||
+        sourceMeta.insertAt < 0 ||
+        sourceMeta.insertAt > raw.length)
     )
       return null;
-    const replacements = tableMetadataPatches(node, raw);
+    // Longtable cells refer to expanded rows. Map their patches back only after
+    // all unchanged and locked fields have been accounted for in that source.
+    const cellSource = longtable ? longtable.virtualRaw : raw;
+    const replacements = tableMetadataPatches(node, cellSource);
     if (replacements === null) return null;
     const columnKinds = sourceMeta.columnKinds ?? undefined;
     for (const [rowIndex, row] of rows.slice(0, ranges.length).entries()) {
       const rowRanges = ranges[rowIndex];
-      if (!Array.isArray(row) || !Array.isArray(rowRanges) || row.length !== rowRanges.length)
+      if ((!longtable && !Array.isArray(rowRanges)) || row.length !== rowRanges?.length)
         return null;
       for (const [cellIndex, value] of row.entries()) {
         const range = rowRanges[cellIndex];
@@ -10705,23 +10576,26 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
           if (value !== locked) return null;
           continue;
         }
-        if (range === null && sourceMeta.preserveStructure === true && value === "") continue;
+        if (range === null && (longtable || sourceMeta.preserveStructure === true) && value === "")
+          continue;
         if (
           !hasFields(range, { from: "number", to: "number", original: "string" }) ||
-          range.from < 0 ||
-          range.to < range.from ||
-          range.to > raw.length ||
-          typeof value !== "string"
+          (!longtable && (range.from < 0 || range.to < range.from || range.to > raw.length))
         )
           return null;
         if (value === range.original) continue;
         const escaped = tableCellPatchValue(
-          raw,
+          cellSource,
           range,
           value,
           latexFieldChange(node, ["rows", rowIndex, cellIndex]),
         );
         if (escaped === null) return null;
+        if (longtable) {
+          if (numericCellRefuses(columnKinds, cellIndex, cellSource, range, escaped)) return null;
+          replacements.push({ from: range.from, to: range.to, value: escaped });
+          continue;
+        }
         const layout = sourceMeta.tableLayout?.[rowIndex]?.[cellIndex];
         if (
           (!layout || layout.colSpan === 1) &&
@@ -10752,19 +10626,13 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         });
       }
     }
-    const width = Array.isArray(rows[0]) ? rows[0].length : 0;
+    if (longtable)
+      return physicalLongTablePatches(raw, cellSource, longtable.expansions, replacements);
     const addedRows = rows.slice(ranges.length);
-    if (width === 0) return null;
     if (addedRows.length > 0) {
       const eol = raw.includes("\r\n") ? "\r\n" : "\n";
       const lines: string[] = [];
       for (const row of addedRows) {
-        if (
-          !Array.isArray(row) ||
-          row.length !== width ||
-          row.some((cell) => typeof cell !== "string")
-        )
-          return null;
         lines.push(`${row.map((cell) => serializeTableCellValue(cell)).join(" & ")} \\\\`);
       }
       replacements.push({
@@ -11960,8 +11828,10 @@ function retainedAtom(nodes: readonly JSONContent[] | undefined, marks: readonly
   );
 }
 
+type InlineSourceBlock = Pick<LatexVisualSourceBlock, "node" | "source">;
+
 function blockInlineSourceUnits(
-  block: LatexVisualSourceBlock,
+  block: InlineSourceBlock,
   source = block.source,
   offset = 0,
   literalSpaces = false,
@@ -12190,16 +12060,8 @@ export function latexVisualNodeSourceRange(
     const range = scientific ?? content ?? box ?? frame ?? basic!;
     return mapBody(range.from, range.to, children, 1);
   }
-  const opening = latexPageLayoutOpening(block.source, setup.language);
-  if (!opening) return null;
-  const end = matchingEnvironmentEnd(block.source, 0);
-  if (end !== block.source.length) return null;
-  const bodyTo = end - `\\end{${opening.environment}}`.length;
-  const zeroSpace =
-    opening.layout.kind === "minipage"
-      ? /^\s*\\vspace\{0pt\}\s*/u.exec(block.source.slice(opening.from, bodyTo))
-      : null;
-  return mapBody(opening.from + (zeroSpace?.[0].length ?? 0), bodyTo, children, 1);
+  const range = pageLayoutBody(block.source, setup);
+  return range ? mapBody(range.from, range.to, children, 1) : null;
 }
 
 /** A paragraph split keeps each surviving token's original TeX spelling. */
@@ -12410,10 +12272,7 @@ export function latexAuthoredHeadingSource(node: JSONContent): string | null {
   if (typeof source !== "string") return serializeLatexVisualBlock(node);
   const authored = parseHeading(source);
   if (!authored) return null;
-  return minimallyPatchedBlock(
-    { id: "", from: 0, to: source.length, node: authored, source, editable: true },
-    node,
-  );
+  return minimallyPatchedBlock({ source, node: authored }, node);
 }
 
 /**
@@ -12956,7 +12815,7 @@ const SOURCE_WRAPPERS = new Set(["heading", "blockquote", "bulletList", "ordered
  * Prose whose source the serializer would not write back byte for byte: written anew, its
  * untouched comments, spaces and commands would change.
  */
-function respellsProse(block: { readonly node: JSONContent; readonly source: string }) {
+function respellsProse(block: InlineSourceBlock) {
   if (!["paragraph", ...SOURCE_WRAPPERS].includes(block.node.type ?? "")) return false;
   const eol = block.source.includes("\r\n") ? "\r\n" : "\n";
   return serializeLatexVisualBlock(block.node)?.replace(/\r?\n/gu, eol) !== block.source;
@@ -13071,14 +12930,7 @@ export function patchLatexInlineSource(
   );
   if (edged !== undefined) return edged;
   const content = latexTableInlineContent(source);
-  const block = {
-    id: "inline",
-    from: 0,
-    to: source.length,
-    source,
-    editable: true,
-    node: { type: "paragraph", content: content ?? [] },
-  };
+  const block = { source, node: { type: "paragraph", content: content ?? [] } };
   const patched = content ? minimallyPatchedBlock(block, paragraph) : null;
   if (patched !== null) return patched;
   // Written anew, the field would respell its untouched source.
@@ -13115,7 +12967,7 @@ function legacyFontGroup(
  * whose reparse proves it. Null when no such patch gives the editor's paragraph.
  */
 function latexSlicedPatch(
-  block: LatexVisualSourceBlock,
+  block: InlineSourceBlock,
   from: number,
   to: number,
   oldUnits: readonly InlineSourceUnit[],
@@ -13191,7 +13043,7 @@ function latexSlicedPatch(
 }
 
 function minimallyPatchedBlock(
-  block: LatexVisualSourceBlock,
+  block: InlineSourceBlock,
   next: JSONContent,
   preserveIslands = true,
   onCommandPart?: () => void,
@@ -13701,20 +13553,6 @@ function minimallyPatchedBlock(
 }
 
 /** A quote edit changes only its body; the wrapper and unchanged lines keep their bytes. */
-function patchQuoteBody(source: string, next: JSONContent, setup: LatexVisualSetup): string | null {
-  if (!source.startsWith("\\begin{quote}") || !source.endsWith("\\end{quote}")) return null;
-  const body = source.slice(13, -11);
-  const changed = withFrontmatterBody(false, 0, () =>
-    applyLatexVisualDocumentChange(
-      body,
-      projectLatexVisualDocument(body, 0, setup),
-      { type: "doc", content: next.content ?? [] },
-      { allowRootUpdates: false, origins: latexInnerOrigins(next) },
-    ),
-  );
-  return changed ? source.slice(0, 13) + changed.source + source.slice(-11) : null;
-}
-
 function patchScientificStructure(
   block: LatexVisualSourceBlock,
   next: JSONContent,
@@ -13777,17 +13615,8 @@ function patchScientificStructure(
         head.slice(ranges.titleRange.end);
     } else if (ranges.title) {
       const raw = head.slice(ranges.title.from, ranges.title.to);
-      const content = parseInline(raw);
-      const patched =
-        content &&
-        minimallyPatchedBlock(
-          { ...block, source: raw, node: { type: "paragraph", content } },
-          {
-            type: "paragraph",
-            content: title ? [{ type: "text", text: title }] : [],
-          },
-        );
-      if (patched === null || patched === undefined) return null;
+      const patched = patchArgumentText(raw, title);
+      if (patched === null) return null;
       head = head.slice(0, ranges.title.from) + patched + head.slice(ranges.title.to);
     } else if (title) head += "[" + escapeText(title) + "]";
   }
@@ -13842,12 +13671,7 @@ function patchRichTextBlock(block: LatexVisualSourceBlock, next: JSONContent): s
       });
       continue;
     }
-    const content = parseInline(raw);
-    if (!content) return null;
-    const changed = minimallyPatchedBlock(
-      { ...block, source: raw, node: { type: "paragraph", content } },
-      { type: "paragraph", content: value ? [{ type: "text", text: value }] : [] },
-    );
+    const changed = patchArgumentText(raw, value);
     if (changed === null) return null;
     patches.push({ from: range.from, to: range.to, value: changed });
   }
@@ -13880,17 +13704,8 @@ function patchRichTextBlock(block: LatexVisualSourceBlock, next: JSONContent): s
       }
     }
   }
-  const ordered = patches
-    .map((patch, order) => ({ ...patch, order }))
-    .sort((left, right) => right.from - left.from || right.order - left.order);
-  let changed = block.source;
-  let boundary = block.source.length;
-  for (const patch of ordered) {
-    if (patch.from < 0 || patch.to > boundary || patch.to < patch.from) return null;
-    changed = changed.slice(0, patch.from) + patch.value + changed.slice(patch.to);
-    boundary = patch.from;
-  }
-  return changed;
+  // Apply a label before a title at the same offset so the title prints first.
+  return patchDisjointFields(block.source, patches.reverse());
 }
 
 /** Validate an owned edit with its adjacent source blocks, not the full thesis.
@@ -14828,48 +14643,25 @@ function planLatexVisualDocumentChange(
   const newChanged = next.slice(prefix, next.length - suffix);
   if (oldChanged.some((block) => !block.editable)) return null;
   if (newChanged.some(nestsOuterDisplay)) return null;
-  if (
-    !keepsLockedMath(
-      oldChanged.map((block) => block.node),
-      newChanged,
-    )
-  )
-    return null;
-  if (
-    !keepsLockedAtoms(
-      oldChanged.map((block) => block.node),
-      newChanged,
-      context?.pasted === true,
-    )
-  )
-    return null;
+  const previousNodes = oldChanged.map((block) => block.node);
+  if (!keepsLockedMath(previousNodes, newChanged)) return null;
+  if (!keepsLockedAtoms(previousNodes, newChanged, context?.pasted === true)) return null;
   // Body definitions change how later blocks read: revalidate the whole document.
   const definitions = previous.some((block) => isLatexBodyDefinition(block.node));
-  if (
-    !latexProtectedSourceKept(
-      oldChanged.map((block) => block.node),
-      newChanged,
-      latexVisualNodeSignature,
-    )
-  )
-    return null;
+  if (!latexProtectedSourceKept(previousNodes, newChanged, latexVisualNodeSignature)) return null;
   const retainedLocked = lockedBeamerSources(newChanged);
-  for (const raw of lockedBeamerSources(oldChanged.map((block) => block.node))) {
+  for (const raw of lockedBeamerSources(previousNodes)) {
     const at = retainedLocked.indexOf(raw);
     if (at < 0) return null;
     retainedLocked.splice(at, 1);
   }
   if (
     !latexBeamerLocksRetained(
-      oldChanged.map((block) => block.node),
+      previousNodes,
       newChanged,
       latexVisualNodeSignature,
       oldChanged.flatMap((block) => latexEmptyWrapperLocks(block.source)),
-      () =>
-        latexKeptOnly(
-          oldChanged.map((block) => block.node),
-          newChanged,
-        ),
+      () => latexKeptOnly(previousNodes, newChanged),
     )
   )
     return null;
@@ -14949,7 +14741,7 @@ function planLatexVisualDocumentChange(
         ? [node.attrs.referenceLabel]
         : [],
     );
-  const previousLabels = headingLabels(oldChanged.map((block) => block.node));
+  const previousLabels = headingLabels(previousNodes);
   const nextLabels = headingLabels(newChanged);
   const count = (labels: readonly string[], label: string) =>
     labels.filter((item) => item === label).length;
@@ -15146,10 +14938,6 @@ function planLatexVisualDocumentChange(
           { ...node.attrs, tex: String(node.attrs?.tex ?? "") },
           previousBlock.source,
         );
-      if (previousBlock?.node.type === "blockquote" && node.type === "blockquote") {
-        const quote = patchQuoteBody(previousBlock.source, node, setup);
-        if (quote !== null) return quote;
-      }
       let commandPart = false;
       const patched = previousBlock ?? edge;
       const minimal = patched
@@ -15347,7 +15135,7 @@ function planLatexVisualDocumentChange(
         replacement,
         eol,
         source.slice(to) + (context?.after ?? ""),
-        movablePieces(oldChanged.map((block) => block.node)),
+        movablePieces(previousNodes),
       );
   // A lifted or joined list item keeps its comments in place or not at all.
   if (!deletion && authoredParagraphs.length && withComments !== replacement) return null;
@@ -15390,10 +15178,9 @@ function planLatexVisualDocumentChange(
     delimited = true;
   }
   let rootEdit: LatexSourceEdit["root"];
-  const previousNodes = oldChanged.map((block) => block.node);
   const ownPreamble = latexDocumentBoundary(source) !== null;
   const root = context?.rootSource ?? (ownPreamble ? source : null);
-  let setupSource = context?.setupSource ?? context?.rootSource ?? (ownPreamble ? source : null);
+  let setupSource = context?.setupSource ?? root;
   let preamblePatches: readonly LatexOwnedSourcePatch[] = [];
   const previousEnvironments = scientificEnvironments(previousNodes);
   const addedEnvironments = new Set(
@@ -15403,31 +15190,24 @@ function planLatexVisualDocumentChange(
   );
   // Inspect newly introduced source and structures. Existing commands must not
   // make an ordinary text edit depend on resolving the root document.
-  const previousSource = oldChanged.map((block) => block.source).join(eol + eol);
+  const beforeCommands = activeLatexSource(oldChanged.map((block) => block.source).join(eol + eol));
   const previousPackages = requiredObjectPackages(previousNodes);
   // A command the source already has needs nothing new, even one that shows no text (an
   // emptied \colorbox{red}{} typed into again).
-  const previousCommands = newLatexCommandPackages(
-    "",
-    activeLatexSource(previousSource),
-    root ?? undefined,
-  );
+  const afterCommands = activeLatexSource(replacement);
+  const previousCommands = newLatexCommandPackages("", beforeCommands, root ?? undefined);
   const requiredPackages = new Set([
     ...[...requiredObjectPackages(newChanged)].filter(
       (name) => !previousPackages.has(name) && !previousCommands.has(name),
     ),
-    ...newMathSymbolPackages(activeLatexSource(previousSource), activeLatexSource(replacement)),
-    ...newLatexCommandPackages(
-      activeLatexSource(previousSource),
-      activeLatexSource(replacement),
-      root ?? undefined,
-    ),
+    ...newMathSymbolPackages(beforeCommands, afterCommands),
+    ...newLatexCommandPackages(beforeCommands, afterCommands, root ?? undefined),
   ]);
   const needsDirectionSetup =
     introducesLatexParagraphDirection(previousNodes, newChanged) &&
     !latexParagraphDirectionSupported(setupSource ?? "");
   if (addedEnvironments.size || requiredPackages.size || needsDirectionSetup) {
-    if (!setupSource || latexDocumentBoundary(setupSource) === null) {
+    const missingRoot = () => {
       context?.onMissingRequirement?.(
         m(
           msg(
@@ -15436,91 +15216,56 @@ function planLatexVisualDocumentChange(
         ),
       );
       return null;
-    }
-    let preparedSetup = ensureScientificEnvironmentDeclarations(
-      ensureMathSymbolDefinitions(
-        ensureLatexMenuColors(
-          ensureLatexPackages(setupSource, requiredPackages, eol),
-          replacement,
-          eol,
-        ),
-        replacement,
-        eol,
-      ),
-      addedEnvironments,
-      eol,
-    );
-    if (needsDirectionSetup) {
-      const directionSetup = prepareLatexParagraphDirectionSetup(preparedSetup);
-      if (!directionSetup) return null;
-      preparedSetup = directionSetup.source;
-    }
-    if (preparedSetup !== setupSource && (!root || latexDocumentBoundary(root) === null)) {
-      context?.onMissingRequirement?.(
-        m(
-          msg(
-            "Choose the root document before inserting content that needs LaTeX packages or declarations.",
-          ),
-        ),
-      );
-      return null;
-    }
-    // Already assembled declarations satisfy requirements; never duplicate a
-    // package into the physical root merely because an include supplies it.
-    let prepared = root ?? "";
-    const stages: (readonly DocumentSourcePatch[])[] = [];
-    const record = (patches: readonly DocumentSourcePatch[]) => {
-      stages.push(patches);
     };
-    if (preparedSetup !== setupSource) {
-      prepared = ensureScientificEnvironmentDeclarations(
-        ensureMathSymbolDefinitions(
-          ensureLatexMenuColors(
-            ensureLatexPackages(prepared, requiredPackages, eol, record, setupSource),
-            replacement,
-            eol,
-            record,
-            setupSource,
-          ),
-          replacement,
-          eol,
-          record,
-          setupSource,
-        ),
+    if (!setupSource || latexDocumentBoundary(setupSource) === null) return missingRoot();
+    // Preparing the assembled setup reads each stage's output. Writing the physical
+    // root checks the assembled declarations, including those supplied by other files.
+    const prepare = (
+      destination: string,
+      declarations?: string,
+      record?: (patches: readonly DocumentSourcePatch[]) => void,
+    ) => {
+      let result = ensureLatexPackages(destination, requiredPackages, eol, record, declarations);
+      result = ensureLatexMenuColors(result, replacement, eol, record, declarations);
+      result = ensureMathSymbolDefinitions(result, replacement, eol, record, declarations);
+      result = ensureScientificEnvironmentDeclarations(
+        result,
         addedEnvironments,
         eol,
         record,
-        setupSource,
+        declarations,
       );
-      if (needsDirectionSetup) {
-        const directionSetup = prepareLatexParagraphDirectionSetup(prepared);
-        if (!directionSetup) return null;
-        prepared = directionSetup.source;
-        record(directionSetup.patches);
-      }
-      preamblePatches = declarationPatches(root!, stages);
-    }
-    if (
-      !ownPreamble &&
-      preparedSetup !== setupSource &&
-      prepared !== root &&
-      !context?.allowRootUpdates
-    ) {
-      context?.onMissingRequirement?.(
-        "This insertion needs packages or declarations in the root document. Add them in the root's Source view, then try again.",
-      );
-      return null;
-    }
-    if (preparedSetup !== setupSource && prepared !== root) {
-      if (ownPreamble && root === source) {
-        // Declaration patches and the body range share original coordinates.
-        changedSource = applyDocumentSourcePatches(source, [
-          ...preamblePatches,
-          { start: from, end: to, replacement, expected: source.slice(from, to) },
-        ]);
-      } else {
-        rootEdit = { source: root!, patches: preamblePatches };
-        preamblePatches = [];
+      if (!needsDirectionSetup) return result;
+      const direction = prepareLatexParagraphDirectionSetup(result);
+      if (!direction) return null;
+      record?.(direction.patches);
+      return direction.source;
+    };
+    const preparedSetup = prepare(setupSource);
+    if (preparedSetup === null) return null;
+    if (preparedSetup !== setupSource) {
+      if (!root || latexDocumentBoundary(root) === null) return missingRoot();
+      const stages: (readonly DocumentSourcePatch[])[] = [];
+      const prepared = prepare(root, setupSource, (patches) => stages.push(patches));
+      if (prepared === null) return null;
+      preamblePatches = declarationPatches(root, stages);
+      if (prepared !== root) {
+        if (!ownPreamble && !context?.allowRootUpdates) {
+          context?.onMissingRequirement?.(
+            "This insertion needs packages or declarations in the root document. Add them in the root's Source view, then try again.",
+          );
+          return null;
+        }
+        if (ownPreamble && root === source) {
+          // Declaration patches and the body range share original coordinates.
+          changedSource = applyDocumentSourcePatches(source, [
+            ...preamblePatches,
+            { start: from, end: to, replacement, expected: source.slice(from, to) },
+          ]);
+        } else {
+          rootEdit = { source: root, patches: preamblePatches };
+          preamblePatches = [];
+        }
       }
     }
     setupSource = preparedSetup;
