@@ -654,6 +654,13 @@
   },
   {
     "path": "apps/web/src/components/cloud/TunnelUsage.tsx",
+    "line": "return resolve(msg`Link T3 Chat Premier for up to ${{ premier }} tunnels.`);",
+    "rules": ["bare-t3"],
+    "kind": "relay-gated",
+    "reason": "T3 Chat Premier names the external subscription. This advice is only shown when the relay offers T3 Chat and Pro would not raise the cap."
+  },
+  {
+    "path": "apps/web/src/components/cloud/TunnelUsage.tsx",
     "line": "msg`Link T3 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,",
     "rules": ["bare-t3"],
     "kind": "relay-gated",
