@@ -46,22 +46,28 @@ export function HujiSetup({
   onClose,
   onSaved,
   canEnroll,
+  reuseId = false,
 }: {
   account: AccountSummary;
   environmentId: EnvironmentId;
   onClose: () => void;
   onSaved: () => void;
   canEnroll: boolean;
+  reuseId?: boolean;
 }) {
   const gt = useGT();
   const hebrew = useLocale().startsWith("he");
+  const reuse = useAccountCommand(accountsState.reveal, environmentId);
   const test = useAccountCommand(accountsState.signInAsPerson, environmentId);
   const [step, setStep] = useState<Stage>("start");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [captured, setCaptured] = useState<Capture | null>(null);
   const [hasQr, setHasQr] = useState(false);
-  const id = useRef<HTMLInputElement>(null);
+  // Undefined means the form has not tried the saved value yet. An intentional
+  // empty edit must stay empty on Back.
+  const [draftId, setDraftId] = useState<string>();
+  const currentId = draftId?.trim() ?? "";
   const pin = useRef<HTMLInputElement>(null);
   const sample = useRef<HTMLInputElement>(null);
   const emailId = useId();
@@ -78,6 +84,25 @@ export function HujiSetup({
   const [needsSample, setNeedsSample] = useState(false);
   const [showPin, setShowPin] = useState(false);
   const [enrolledId, setEnrolledId] = useState("");
+  const [revision, setRevision] = useState(account.updatedAt);
+  // Never transfer a capture or draft to a changed login. A successful save
+  // also advances the revision while the request is still in flight.
+  if (!busy && revision !== account.updatedAt) {
+    setRevision(account.updatedAt);
+    if (step !== "done") {
+      setCaptured(null);
+      setEnrolledId("");
+      setDraftId(undefined);
+      setShowPin(false);
+      setHasQr(false);
+      setNeedsSample(false);
+      const suggested = /^\S+@(?:[a-z0-9-]+\.)*huji\.ac\.il$/i.test(username) ? username : "";
+      setEmail(suggested);
+      setEditEmail(!suggested);
+      setStep("start");
+      setError(gt`This account changed. Check the details and start again.`);
+    }
+  }
   const go = (next: Stage) => {
     setError("");
     setStep(next);
@@ -119,8 +144,33 @@ export function HujiSetup({
     setHasQr(true);
     go("review");
   };
+  const start = async (next: "enroll" | "existing") => {
+    if (busy) return;
+    recordAccountBrowserEvent(environmentId, "accounts.huji_setup", {
+      variant: next === "enroll" ? "guided" : "import",
+      stage: "started",
+    });
+    if (
+      draftId !== undefined ||
+      !reuseId ||
+      !account.secrets.hujiKey?.verifiedAt ||
+      account.secrets.hujiId?.source.type !== "scient"
+    ) {
+      go(next);
+      return;
+    }
+    setBusy(true);
+    const result = await reuse(
+      { accountId: account.accountId, field: "huji-enrollment", version: revision },
+      { quiet: true },
+    ).catch(() => undefined);
+    setBusy(false);
+    go(next);
+    if (result?.ok && /^\d{9}$/.test(result.value.value)) setDraftId(result.value.value);
+    else setError((result && !result.ok && result.message) || badId);
+  };
   const open = async () => {
-    const value = id.current?.value.trim() ?? "";
+    const value = currentId;
     if (!/^\d{9}$/.test(value)) {
       setError(badId);
       return;
@@ -160,6 +210,7 @@ export function HujiSetup({
     }
     observation.record("accounts.huji_setup", {
       variant: "guided",
+      ...(data.reveal ? { reveal: data.reveal } : {}),
       stage: !data.hasPin ? "manual_pin" : data.needsSample ? "sample_required" : "captured",
     });
     setEnrolledId(value);
@@ -169,9 +220,9 @@ export function HujiSetup({
     if (data.hasPin && !data.needsSample) await verify(data, value);
   };
   const verify = async (capture = captured, enteredId = enrolledId) => {
-    const value = enteredId || id.current?.value.trim() || "";
+    const value = enteredId || currentId;
     const fixed = pin.current?.value.trim();
-    const setupKey = qr.current || key.current?.value.trim();
+    const setupKey = hasQr ? qr.current : key.current?.value.trim();
     const code = sample.current?.value.trim() ?? "";
     if (!/^\d{9}$/.test(value)) {
       setError(badId);
@@ -224,6 +275,7 @@ export function HujiSetup({
       qr.current = "";
       setCaptured(null);
       setEnrolledId("");
+      setDraftId("");
       go("done");
     } else if (capture && result && (result.ok || result.resetHujiSetup)) {
       reset();
@@ -238,7 +290,8 @@ export function HujiSetup({
   const idInput = (
     <Input
       id={identityId}
-      ref={id}
+      value={draftId ?? ""}
+      onChange={(event) => setDraftId(event.target.value)}
       autoFocus={step === "enroll" && !editEmail}
       focusTone="neutral"
       className={numericField}
@@ -295,7 +348,7 @@ export function HujiSetup({
               >
                 <ChevronLeftIcon className="rtl:rotate-180" />
               </Button>
-              <DialogTitle size="large">{gt`Automatic HUJI sign-in`}</DialogTitle>
+              <DialogTitle size="large">{gt`Sign in with HUJI`}</DialogTitle>
               <div className="ms-auto">
                 <DialogClose
                   aria-label={gt({ context: "button, closes the dialog" })`Close`}
@@ -308,7 +361,7 @@ export function HujiSetup({
             </div>
           ) : (
             <DialogTitle>
-              {step === "done" ? gt`Automatic sign-in is ready` : gt`Automatic HUJI sign-in`}
+              {step === "done" ? gt`Automatic sign-in is ready` : gt`Sign in with HUJI`}
             </DialogTitle>
           )}
           {step === "start" && (
@@ -329,26 +382,14 @@ export function HujiSetup({
                       icon={<GraduationCapIcon />}
                       title={gt`Continue with HUJI`}
                       description={gt`Use Scient as your authenticator`}
-                      onClick={() => {
-                        recordAccountBrowserEvent(environmentId, "accounts.huji_setup", {
-                          variant: "guided",
-                          stage: "started",
-                        });
-                        go("enroll");
-                      }}
+                      onClick={() => void start("enroll")}
                     />
                   )}
                   <DiscoveryListRow
                     icon={<SmartphoneIcon />}
                     title={gt`Use existing setup`}
                     description={gt`Import a QR image or setup key`}
-                    onClick={() => {
-                      recordAccountBrowserEvent(environmentId, "accounts.huji_setup", {
-                        variant: "import",
-                        stage: "started",
-                      });
-                      go("existing");
-                    }}
+                    onClick={() => void start("existing")}
                   />
                 </DiscoveryList>
                 <details className="text-muted-foreground">
@@ -384,7 +425,9 @@ export function HujiSetup({
                         value={email}
                         autoComplete="off"
                         disabled={busy}
-                        onChange={(event) => setEmail(event.target.value)}
+                        onChange={(event) => {
+                          setEmail(event.target.value);
+                        }}
                       />
                     </>
                   ) : (
@@ -399,7 +442,10 @@ export function HujiSetup({
                           size="xs"
                           variant="ghost-inset"
                           disabled={busy}
-                          onClick={() => setEditEmail(true)}
+                          onClick={() => {
+                            setDraftId("");
+                            setEditEmail(true);
+                          }}
                         >
                           <span className="text-primary">{gt`Change`}</span>
                         </Button>

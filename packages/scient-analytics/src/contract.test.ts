@@ -1050,6 +1050,13 @@ it("only sends fixed HUJI facts, even if arbitrary setup fields are supplied", (
     {
       feature: "accounts.huji_setup",
       variant: "guided",
+      stage: "captured",
+      reveal: "prompted",
+      browserPlatform: "macos",
+    },
+    {
+      feature: "accounts.huji_setup",
+      variant: "guided",
       stage: "closed",
       closedAt: "capture",
       browserPlatform: "macos",

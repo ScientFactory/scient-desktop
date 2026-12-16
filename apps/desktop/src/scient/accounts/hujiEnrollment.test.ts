@@ -5,6 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { enrollHuji, finishHujiTrial, hujiClosedAt, type HujiStage } from "./hujiEnrollment.ts";
 
 const fixture = vi.hoisted(() => ({
+  openMessages: vi.fn(async () => ""),
   uri: "",
   now: 10000,
   pin: true,
@@ -13,6 +14,7 @@ const fixture = vi.hoisted(() => ({
   current: undefined as
     | undefined
     | {
+        messagesLink: () => void;
         proceed: () => void;
         dismiss: (escape: boolean) => void;
         destroy: () => void;
@@ -62,6 +64,13 @@ vi.mock("electron", async () => {
     show() {
       fixture.current = this;
     }
+    messagesLink() {
+      this.webContents.emit(
+        "will-navigate",
+        { preventDefault: vi.fn() },
+        "https://scient.invalid/messages",
+      );
+    }
     proceed() {
       this.webContents.emit(
         "will-navigate",
@@ -90,6 +99,7 @@ vi.mock("electron", async () => {
     }
   }
   return {
+    shell: { openPath: fixture.openMessages },
     BrowserWindow,
     WebContentsView: class {
       webContents = new Contents();
@@ -97,7 +107,7 @@ vi.mock("electron", async () => {
     },
   };
 });
-const open = async (period: string) => {
+const open = async (period: string, platform: NodeJS.Platform = "darwin") => {
   fixture.current = undefined;
   fixture.now = 10000;
   fixture.pin = true;
@@ -115,6 +125,7 @@ const open = async (period: string) => {
     NodeBuffer.Buffer.alloc(32, 42),
     () => fixture.now,
     (stage) => stages.add(stage),
+    platform,
   );
   await vi.waitFor(() => expect(fixture.current).toBeDefined());
   const host = fixture.current as (typeof fixture)["current"];
@@ -149,7 +160,7 @@ it("starts one trial without a scan or click when the HUJI QR omits timing", asy
   const { host, result } = await open("");
   try {
     const data = await result;
-    expect(data).toMatchObject({ needsSample: false, hasPin: true });
+    expect(data).toMatchObject({ needsSample: false, hasPin: true, reveal: "visible" });
     expect(data?.trialId).toBeDefined();
     expect(host.messages).toHaveLength(1);
     expect(host.messages[0]).toContain("Testing sign-in");
@@ -235,6 +246,7 @@ it("guides a manual reveal without repeating the SMS prompt or abandoning the tr
     expect(host.messages).toHaveLength(3);
     expect(host.messages[2]).toContain("Testing sign-in");
     const data = await result;
+    expect(data?.reveal).toBe("prompted");
     finishHujiTrial(22, { trialId: data!.trialId!, success: true });
     expect(host.closed).toBe(true);
   } finally {
@@ -364,3 +376,35 @@ it("groups early exits by the step reached without any page data", () => {
   expect(hujiClosedAt("page-changed")).toBe("loading");
   expect(hujiClosedAt("fill-error")).toBe("internal");
 });
+
+it.each(["darwin", "linux"] as const)(
+  "only opens Messages from the Mac verification guide on request (%s)",
+  async (platform) => {
+    vi.useFakeTimers();
+    fixture.openMessages.mockClear();
+    try {
+      fixture.check = async () => "verification";
+      const { host, result } = await open("", platform);
+      host.messagesLink();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(fixture.openMessages).not.toHaveBeenCalled();
+      host.messagesLink();
+      if (platform === "darwin")
+        expect(fixture.openMessages).toHaveBeenCalledWith("/System/Applications/Messages.app");
+      else expect(fixture.openMessages).not.toHaveBeenCalled();
+      fixture.check = async () => "reveal-requested";
+      await vi.advanceTimersByTimeAsync(500);
+      fixture.check = undefined;
+      await vi.advanceTimersByTimeAsync(500);
+      host.messagesLink();
+      expect(fixture.openMessages).toHaveBeenCalledTimes(platform === "darwin" ? 1 : 0);
+      const data = await result;
+      expect(data?.reveal).toBe("requested");
+      finishHujiTrial(22, { trialId: data!.trialId!, success: true });
+    } finally {
+      fixture.check = undefined;
+      if (fixture.current && !fixture.current.closed) fixture.current.destroy();
+      vi.useRealTimers();
+    }
+  },
+);

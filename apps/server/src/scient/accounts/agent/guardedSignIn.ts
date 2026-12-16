@@ -31,7 +31,7 @@ import {
   loginCopies,
   HUJI_SIGN_IN_FIELDS,
   universityPassword,
-  hujiAccount,
+  hujiSetupDetails,
 } from "@t3tools/shared/scientLoginIdentity";
 import { accountHandoffInstruction } from "@t3tools/shared/scientSignInPage";
 import {
@@ -986,13 +986,8 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   };
   if (caller.kind === "person" && caller.hujiSetup) {
     const draft = caller.hujiSetup;
-    if (
-      !draft.pin ||
-      !draft.key ||
-      account.updatedAt !== draft.updatedAt ||
-      account.details.kind !== "website" ||
-      !hujiAccount(account.details)
-    )
+    const setupDetails = hujiSetupDetails(account.details);
+    if (!draft.pin || !draft.key || account.updatedAt !== draft.updatedAt || !setupDetails)
       return yield* new AccountsError({
         reason: "conflict",
         resetHujiSetup: true,
@@ -1013,7 +1008,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         reason: "invalid-input",
         message: "Unsupported code interval.",
       });
-    const details = { ...account.details, hujiOtp: period as 30 | 60 };
+    const details = { ...setupDetails, hujiOtp: period as 30 | 60 };
     const trial = { ...account, details: { ...details, profileId: INCOGNITO_BROWSER_PROFILE_ID } };
     const values = {
       hujiId: Redacted.make(draft.id),

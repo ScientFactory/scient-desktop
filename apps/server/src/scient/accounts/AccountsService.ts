@@ -879,11 +879,12 @@ export interface AccountsServiceShape {
   }) => Effect.Effect<void, AccountsError>;
   /**
    * The person's own Show or Copy of a website password, of the one it replaced, or of an earlier
-   * one in its history (`version`); recorded.
+   * one in its history (`version`), or a verification code. The HUJI form may request the verified
+   * ID for its current account revision. Each request is recorded.
    */
   readonly reveal: (
     accountId: AccountId,
-    field: "password" | "previous" | "version" | "verification",
+    field: "password" | "previous" | "version" | "verification" | "huji-enrollment",
     version?: string,
   ) => Effect.Effect<{ readonly value: string; readonly remainingMs?: number }, AccountsError>;
   /** The person puts an earlier password from the login's history (`version`) back as its own. */

@@ -464,6 +464,7 @@ export interface DesktopAccountsBridge {
     | {
         sealed: string;
         hasPin: boolean;
+        reveal?: "requested" | "prompted" | "visible";
         needsSample?: boolean;
         trialId?: string;
       }

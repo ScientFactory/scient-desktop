@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import {
   ACCOUNTS_PROTOCOL_9,
+  ACCOUNTS_PROTOCOL_10,
   ACCOUNTS_PROTOCOL_1,
   ACCOUNTS_PROTOCOL_2,
   AuthOrchestrationReadScope,
@@ -81,7 +82,7 @@ import { formatRelativeTimeLabel, formatShortTimestamp } from "~/timestampFormat
 import { orderSavedLogins, possibleDuplicates, savedLogins, type SavedLogin } from "./savedLogins";
 import { HujiSetup } from "./HujiSetup";
 import { VerificationCode } from "./VerificationCode";
-import { hujiAccount, loginSiteKey } from "@t3tools/shared/scientLoginIdentity";
+import { hujiAccount, hujiSetupDetails, loginSiteKey } from "@t3tools/shared/scientLoginIdentity";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { signInStopped } from "@t3tools/shared/scientAccountSignIn";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
@@ -1664,8 +1665,10 @@ export function SignInCodesDialog({
   const change = async (next: AccountCodeSources) => {
     setChosen(next);
     const result = await set(next);
-    if (result.ok) setSwitched(result.value.messagesNeedAccess);
-    else setChosen(sources);
+    if (result.ok) {
+      setSwitched(result.value.messagesNeedAccess);
+      refresh();
+    } else setChosen(sources);
   };
   const relaunch = window.desktopBridge?.accounts?.relaunch;
   const title = host ? gt`Codes from ${{ computer: host.computer }}` : gt`Codes from this Mac`;
@@ -1688,7 +1691,19 @@ export function SignInCodesDialog({
       {macRow ? (
         <SettingsRow
           title={title}
-          description={gt`Messages and Mail. Needs Full Disk Access.`}
+          description={
+            !chosen.messages || !host
+              ? gt`Messages and Mail`
+              : needsAccess
+                ? gt`Messages and Mail. Needs Full Disk Access.`
+                : host.messages === false && host.mail
+                  ? gt`Mail is available. Messages is unavailable.`
+                  : host.mail === false && host.messages
+                    ? gt`Messages is available. Mail is unavailable.`
+                    : host.mail && host.messages
+                      ? gt`Messages and Mail are available.`
+                      : gt`Messages and Mail`
+          }
           control={
             <Switch
               aria-label={title}
@@ -1777,7 +1792,12 @@ function AccountsContent({
     | null
   >(linkedDialog);
   const [editing, setEditing] = useState<AccountSummary | null>(linked);
-  const [guided, setGuided] = useState<AccountSummary | null>(null);
+  const [guidedId, setGuided] = useState<AccountId | null>(null);
+  const expandedHuji = (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_10;
+  const setupEligible = expandedHuji ? hujiSetupDetails : hujiAccount;
+  const guided = snapshot.accounts.find(
+    (row) => row.accountId === guidedId && setupEligible(row.details),
+  );
   const localEnrollment =
     useAtomValue(sameHostEnvironmentIdsAtom).has(environmentId) &&
     !!window.desktopBridge?.accounts?.enrollHuji &&
@@ -2127,13 +2147,17 @@ function AccountsContent({
               canWrite={canWrite}
               onEdit={() => setEditing(selected)}
               aside={
-                university && supportsCodes && hujiAccount(selected.details) && canWrite ? (
-                  <Button size="xs" variant="ghost-primary" onClick={() => setGuided(selected)}>
+                university && supportsCodes && setupEligible(selected.details) && canWrite ? (
+                  <Button
+                    size="xs"
+                    variant="ghost-primary"
+                    onClick={() => setGuided(selected.accountId)}
+                  >
                     {selected.secrets.hujiKey?.refusedAt
-                      ? gt`Fix automatic sign-in`
+                      ? gt`Fix sign-in`
                       : selected.secrets.hujiKey?.verifiedAt
-                        ? gt`Change automatic sign-in`
-                        : gt`Set up automatic sign-in`}
+                        ? gt`Manage sign-in`
+                        : gt`Sign in automatically`}
                   </Button>
                 ) : undefined
               }
@@ -2325,6 +2349,7 @@ function AccountsContent({
         <HujiSetup
           key={guided.accountId}
           account={guided}
+          reuseId={expandedHuji}
           environmentId={environmentId}
           canEnroll={localEnrollment}
           onClose={() => setGuided(null)}

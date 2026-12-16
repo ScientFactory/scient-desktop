@@ -965,7 +965,7 @@ it("opens automatic sign-in and verification codes directly from Accounts", asyn
   const protocol = state.protocol;
   const primary = state.primary;
   state.primary = "synthetic";
-  state.protocol = 9;
+  state.protocol = 10;
   Object.defineProperty(window, "desktopBridge", {
     configurable: true,
     value: { accounts: { enrollHuji: vi.fn(), signedInSites: async () => [] } },
@@ -979,7 +979,7 @@ it("opens automatic sign-in and verification codes directly from Accounts", asyn
       details: {
         kind: "website",
         username: "reader@mail.huji.ac.il",
-        sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+        sites: ["huji.ac.il"],
         institution: {
           name: "Hebrew University of Jerusalem",
           domain: "huji.ac.il",
@@ -1017,14 +1017,18 @@ it("opens automatic sign-in and verification codes directly from Accounts", asyn
     await page.getByRole("button", { name: "Add", exact: true }).first().click();
     await expect.element(page.getByRole("menuitem", { name: "Add university" })).toBeVisible();
     await userEvent.keyboard("{Escape}");
-    await page.getByRole("button", { name: "Set up automatic sign-in", exact: true }).click();
-    await expect.element(page.getByText("Automatic HUJI sign-in", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Sign in automatically", exact: true }).click();
+    await expect.element(page.getByText("Sign in with HUJI", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: /Continue with HUJI/ }).click();
     const id = page.getByLabelText("ID number (ת״ז)", { exact: true });
     await userEvent.keyboard("0123");
     await expect.element(id).toHaveValue("0123");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: /Continue with HUJI/ }).click();
+    await expect.element(id).toHaveValue("0123");
     await page.getByRole("button", { name: "Change", exact: true }).click();
     await expect.element(page.getByLabelText("University email")).toHaveFocus();
+    await expect.element(id).toHaveValue("");
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.getByRole("button", { name: "Show verification codes" }).click();
@@ -1035,4 +1039,22 @@ it("opens automatic sign-in and verification codes directly from Accounts", asyn
     state.protocol = protocol;
     state.primary = primary;
   }
+});
+
+it("reports access for each Mac source without prompting again after a grant", async () => {
+  using _fixture = fixture();
+  const dialog = (messages: boolean) => (
+    <SignInCodesDialog
+      sources={{ messages: true }}
+      host={{ computer: "Lab Mac", readable: true, mail: true, messages }}
+      environmentId={EnvironmentId.make("synthetic")}
+      canWrite
+      onClose={() => undefined}
+    />
+  );
+  await using screen = await render(dialog(false));
+  await expect.element(page.getByText("Mail is available. Messages is unavailable.")).toBeVisible();
+  await screen.rerender(dialog(true));
+  await expect.element(page.getByText("Messages and Mail are available.")).toBeVisible();
+  await expect.element(page.getByText(/Needs Full Disk Access/)).not.toBeInTheDocument();
 });

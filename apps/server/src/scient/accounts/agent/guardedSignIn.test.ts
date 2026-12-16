@@ -2363,7 +2363,9 @@ it.effect("a returned university form stays private and editable until the perso
 it.effect("guided HUJI setup only saves after its own submission succeeds", () =>
   Effect.gen(function* () {
     const origin = "https://idp.cc.huji.ac.il";
-    const base = university("trial", origin + "/entity");
+    const known = university("trial", origin + "/entity");
+    if (known.details.kind !== "website") throw Error("fixture");
+    const fresh = { ...known, details: { ...known.details, sites: ["huji.ac.il"] } };
     for (const scenario of [
       "accepted",
       "declined",
@@ -2375,6 +2377,7 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
       "limited",
     ]) {
       const saved: string[] = [];
+      const base = scenario === "accepted" ? fresh : known;
       const attempt = world([base], undefined, new Set(), undefined, "incognito", () => {
         const sent = attempt.operations.includes("click");
         return scenario === "existing" || (sent && scenario === "accepted")
@@ -2428,7 +2431,11 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
               save: (input, version) =>
                 Effect.sync(() => {
                   expect(version).toBe(base.updatedAt);
-                  expect(input.details).toMatchObject({ hujiOtp: 60 });
+                  expect(input.secrets.hujiId).toEqual({ type: "scient", value: "123456789" });
+                  expect(input.details).toMatchObject({
+                    hujiOtp: 60,
+                    sites: ["huji.ac.il", origin],
+                  });
                   saved.push(input.name);
                   return { accountId: base.accountId };
                 }),
@@ -2585,5 +2592,63 @@ it.effect("a sign-in page's words keep no number, email or username, in any scri
     // Redacted whole, then cut: the detector leaves the cut to this.
     const kept = yield* said(`${"x".repeat(190)} fixture.user@mail.example.edu`);
     expect(kept).toBe(`${"x".repeat(190)} …`);
+  }),
+);
+
+it.effect("an expired HUJI session renews only with verified codes and renewal enabled", () =>
+  Effect.gen(function* () {
+    const origin = "https://idp.cc.huji.ac.il";
+    const base = university("renewHUJI", origin + "/entity");
+    if (base.details.kind !== "website") throw Error("fixture");
+    const field = { source: { type: "scient" as const } };
+    const account: AccountSummary = {
+      ...base,
+      details: { ...base.details, hujiOtp: 30 },
+      secrets: { hujiId: field, hujiPin: field, hujiKey: { ...field, verifiedAt: iso(0) } },
+      signIn: { state: "signed-out", at: iso(0), by: "look" },
+    };
+    const rows = [account];
+    const attempt = world(rows, undefined, new Set(), undefined, "default", () =>
+      attempt.operations.includes("click")
+        ? {
+            ...signedInPage,
+            origin,
+            document: 2,
+            // The independent library check must also reach the publisher.
+            finalUrl: "https://www.nature.com/",
+            title: "",
+            passwordField: false,
+            deniedText: false,
+          }
+        : {
+            ...signInPage(origin),
+            url: origin + "/simplesaml/module.php/hujicc/login",
+            hujiForm: true,
+            document: 1,
+          },
+    );
+    const service = AccountsService.of({
+      ...attempt.service,
+      signInFactors: Effect.succeed({ [account.accountId]: "none" }),
+      resolveSecrets: (_id, fields) =>
+        Effect.sync(() => {
+          expect(fields).toEqual(["hujiId", "hujiPin", "hujiKey"]);
+          return {
+            hujiId: Redacted.make("123456789"),
+            hujiPin: Redacted.make("1234"),
+            hujiKey: Redacted.make("JBSWY3DPEHPK3PXP"),
+          };
+        }),
+    });
+    const caller = { kind: "renewal" } as const;
+    expect(
+      yield* attempt.run(account, caller, {
+        ...service,
+        renewAutomatically: Effect.succeed(false),
+      }),
+    ).toMatchObject({ block: "renewal-off" });
+    expect(attempt.operations).not.toContain("click");
+    expect(yield* attempt.run(account, caller, service)).toMatchObject({ outcome: "signed-in" });
+    expect(attempt.operations.filter((op) => op === "click")).toHaveLength(1);
   }),
 );

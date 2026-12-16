@@ -1110,6 +1110,7 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
         : undefined;
       if (!secret) return null;
       const clock = yield* Clock.Clock;
+      const platform = yield* HostProcess.Platform;
       const stages = new Set<HujiStage>();
       let lastStage: HujiStage | undefined;
       return yield* Effect.tryPromise({
@@ -1123,6 +1124,7 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
               stages.add(stage);
               lastStage = stage;
             },
+            platform,
           ),
         catch: unavailable,
       }).pipe(

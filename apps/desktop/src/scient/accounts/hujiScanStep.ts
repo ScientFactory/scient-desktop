@@ -20,7 +20,18 @@ export const scanStep = String.raw`((reveal)=>{
         ...Array.from(el.labels??[],l=>l.textContent)].join(" "));
       return /one-time-code|verification[ _-]*code|sms|otp|\bcode\b|קוד (?:אימות|אישור)|קוד שנשלח/i.test(label);
     });
-    if(codeField)return "verification";
+    if(codeField){
+      // Make native one-time-code suggestions available on supported systems.
+      // Leave the user's edits and focus alone on subsequent checks.
+      if(reveal && globalThis.scientVerification!==codeField){
+        globalThis.scientVerification=codeField;
+        if(!codeField.hasAttribute("autocomplete"))codeField.autocomplete="one-time-code";
+        codeField.scrollIntoView?.({block:"center",inline:"nearest"});
+        if(document.activeElement===document.body || document.activeElement===id ||
+           document.activeElement?.matches("button,input[type=submit]"))codeField.focus({preventScroll:true});
+      }
+      return "verification";
+    }
   }
   // A read-only summary of the ID is not an active enrollment form.
   // Require both scan instructions and one unambiguous PIN to make that distinction.
@@ -31,11 +42,14 @@ export const scanStep = String.raw`((reveal)=>{
     if(pins.length!==1)return "id-pin-count";
   }
   if(!stage && !/\bQR\b/i.test(text))return "unrecognized";
-  const controls=Array.from(document.querySelectorAll('button, input[type=button], input[type=submit], a, [role=button], [data-toggle=collapse], [data-bs-toggle=collapse], summary, .btn, [onclick]')).filter(el=>{
+  const matches=Array.from(document.querySelectorAll('button, input[type=button], input[type=submit], a, [role=button], [data-toggle=collapse], [data-bs-toggle=collapse], summary, .btn, [onclick]')).filter(el=>{
     if(!shown(el))return false;
     const name=clean(el.innerText || el.value || el.getAttribute("aria-label"));
     return /^(?:show (?:the |my )?QR(?:[ -]?code)?|(?:הצג(?:ת)?|הראה) (?:את )?(?:קוד )?(?:ה[־-]?)?QR)$/i.test(name);
   });
+  // A styled wrapper and its button describe the same action. Ignore the
+  // wrapper, but leave separate actions and submit controls to the person.
+  const controls=matches.filter(parent=>!matches.some(child=>parent!==child && parent.contains(child)));
   const squares=Array.from(document.querySelectorAll("img,canvas,svg")).filter(el=>{
     if(!shown(el) || (el.tagName==="IMG" && !el.naturalWidth))return false;
     const {width,height}=el.getBoundingClientRect();
@@ -86,6 +100,9 @@ export const scanStep = String.raw`((reveal)=>{
     if(globalThis.scientRevealed)return "reveal-requested";
     if(!controls.length)return "no-control";
     if(pins.length!==1)return "pin-unclear";
+    if(!control)return "multiple-controls";
+    if(control.matches('[type="submit" i]'))return "submit-control";
+    if(control.closest('a[href]:not([href^="#"])'))return "link-control";
     return "manual-reveal";
   }
   if(qr && reveal && globalThis.scientScrolled!==qr){

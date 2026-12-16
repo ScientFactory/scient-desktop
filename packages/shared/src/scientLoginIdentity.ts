@@ -167,7 +167,21 @@ export function hujiAccount(details: AccountDetails): boolean {
   );
 }
 
-function localPassword(row: AccountSummary) {
+/** A directory entry starts with just the university domain. Only the private
+ * setup trial may add HUJI's fixed service, persisted on verified success. */
+export function hujiSetupDetails(details: AccountDetails) {
+  if (details.kind !== "website") return;
+  if (hujiAccount(details)) return details;
+  if (
+    details.institution?.domain.toLowerCase() !== "huji.ac.il" ||
+    details.proxyUrl ||
+    !details.sites.includes("huji.ac.il")
+  )
+    return;
+  return { ...details, sites: [...details.sites, "https://idp.cc.huji.ac.il"] };
+}
+
+export function localPassword(row: AccountSummary) {
   const password = row.secrets.password;
   return (
     password?.source.type === "scient" &&

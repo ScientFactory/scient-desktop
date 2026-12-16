@@ -146,13 +146,19 @@ p{margin:0;color:var(--muted)}
 a{color:inherit;text-decoration:none;border-radius:8px;display:grid;place-items:center;min-height:32px}
 a:hover{background:color-mix(in srgb,currentColor 8%,transparent)}
 #close{position:absolute;inset-inline-end:10px;top:10px;width:32px;font-size:22px}
-#continue{border:1px solid var(--line);padding-inline:12px;font-weight:550}
-[hidden]{display:none}
+#continue{white-space:nowrap;border:1px solid var(--line);padding-inline:12px;font-weight:550}
+section:has(#messages:not([hidden])){flex-direction:column;gap:3px;padding-block:5px}
+#messages{display:flex;gap:5px;min-height:28px;padding-inline:9px;font-size:13px;font-weight:500;color:light-dark(#075cbe,#8ac0ff)}
+#messages:hover{background:light-dark(#eeeef0,#39393d)}
+#messages svg{width:14px;height:14px}
+[dir=rtl] #messages svg{transform:scaleX(-1)}
+[hidden],#messages[hidden]{display:none}
 </style>
 <header>
 <section>
 <div><small>${hebrew ? "האוניברסיטה העברית" : "Hebrew University"} · <bdi dir="ltr">gauth.huji.ac.il</bdi></small>
 <div role="status" aria-atomic="true"><h1>${title}</h1><p>${detail}</p></div></div>
+<a hidden id="messages" href="https://scient.invalid/messages">${hebrew ? "פתיחת הודעות" : "Open Messages"}<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7M21 3 10 14M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg></a>
 <a hidden id="continue" href="https://scient.invalid/continue">${hebrew ? "המשך" : "Continue"}</a>
 </section>
 <a id="close" href="https://scient.invalid/close" aria-label="${hebrew ? "סגירה" : "Close"}">×</a>
@@ -168,6 +174,9 @@ const waitingStages = [
   "reveal-requested",
   "no-control",
   "pin-unclear",
+  "multiple-controls",
+  "submit-control",
+  "link-control",
   "manual-reveal",
 ] as const;
 export type HujiStage =
@@ -222,7 +231,14 @@ export function hujiClosedAt(stage: HujiStage | undefined): HujiClosedAt {
   }
 }
 
-type Result = { sealed: string; hasPin: boolean; needsSample: boolean; trialId?: string } | null;
+type Reveal = "requested" | "prompted" | "visible";
+type Result = {
+  reveal: Reveal;
+  sealed: string;
+  hasPin: boolean;
+  needsSample: boolean;
+  trialId?: string;
+} | null;
 // The desktop receives only a completion signal, scoped to the requesting app window.
 // Neither the enrollment page nor another window can close a different trial.
 const trials = new Map<
@@ -243,6 +259,7 @@ export async function enrollHuji(
   key: Buffer,
   now: () => number,
   record: (stage: HujiStage) => void,
+  platform: NodeJS.Platform,
 ): Promise<Result> {
   const partition = "huji-" + NodeCrypto.randomUUID();
   const prefs = {
@@ -291,6 +308,8 @@ export async function enrollHuji(
   const trialId = NodeCrypto.randomUUID();
   const { promise: ended, resolve: complete } = Promise.withResolvers<Result>();
   let waitingForTrial = false;
+  // Record what the guide did. A click alone cannot prove what revealed the QR.
+  let reveal: Reveal = "visible";
   let manualPin: Result = null;
   const copy = guideCopy(!!input.hebrew);
   let displayed: keyof typeof copy = "details";
@@ -303,6 +322,7 @@ export async function enrollHuji(
       await host.webContents.executeJavaScript(
         `document.querySelector("h1").textContent=${JSON.stringify(title)};
       document.querySelector("p").textContent=${JSON.stringify(detail)};
+      document.querySelector("#messages").hidden=${step !== "verification" || platform !== "darwin"};
       document.querySelector("#continue").hidden=${!manualPin};`,
       );
       displayed = step;
@@ -377,13 +397,20 @@ export async function enrollHuji(
       blockedSince = undefined;
       if (waiting) {
         record(waiting);
+        if (waiting === "reveal-requested") reveal = "requested";
         firstSeen = undefined;
         waitingSince ??= now();
         const elapsed = now() - waitingSince;
         warned = false;
-        if (waiting === "manual-reveal" || elapsed >= 1800) {
-          const next = waiting !== "manual-reveal" && elapsed >= graceMs ? "recover" : "show";
+        const manual =
+          waiting === "manual-reveal" ||
+          waiting === "multiple-controls" ||
+          waiting === "submit-control" ||
+          waiting === "link-control";
+        if (manual || elapsed >= 1800) {
+          const next = !manual && elapsed >= graceMs ? "recover" : "show";
           if (displayed !== next) await message(next);
+          if (displayed === "show" && reveal === "visible") reveal = "prompted";
         }
         return;
       }
@@ -423,7 +450,7 @@ export async function enrollHuji(
       );
       if (!sealed) throw Error();
       failure = "guide-error";
-      const result = { sealed, hasPin: data.pin !== undefined, needsSample: false };
+      const result = { reveal, sealed, hasPin: data.pin !== undefined, needsSample: false };
       if (!result.hasPin) {
         clearInterval(timer);
         record("manual-pin");
@@ -496,6 +523,17 @@ export async function enrollHuji(
   host.webContents.on("will-navigate", (event, url) => {
     event.preventDefault();
     if (host.isDestroyed()) return;
+    if (
+      url === "https://scient.invalid/messages" &&
+      displayed === "verification" &&
+      platform === "darwin" &&
+      !waitingForTrial &&
+      trusted()
+    ) {
+      // Only the local guide can open the system app. No recipient or content.
+      void Electron.shell.openPath("/System/Applications/Messages.app").catch(() => undefined);
+      return;
+    }
     if (url === "https://scient.invalid/continue" && manualPin) {
       complete(manualPin);
       host.destroy();

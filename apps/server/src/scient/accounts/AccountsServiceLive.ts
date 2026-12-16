@@ -2956,7 +2956,12 @@ export const layer = Layer.effect(
                   signIn: {
                     state: "unknown" as const,
                     at: timestamp,
-                    detail: hujiChanged ? "Sign-in method changed" : "Password changed",
+                    detail:
+                      verifiedHujiVersion !== undefined
+                        ? "HUJI sign-in verified"
+                        : hujiChanged
+                          ? "Sign-in method changed"
+                          : "Password changed",
                     by: "action" as const,
                   },
                 }
@@ -9018,6 +9023,39 @@ export const layer = Layer.effect(
         Effect.sync(() => filledTabs.get(`${threadId}\u0000${tabId}`)),
       ),
       reveal: Effect.fn("AccountsService.reveal")(function* (accountId, field, version) {
+        // Only a settings request from the HUJI form can display this ID.
+        // Keep it out of the account list and re-check the exact revision.
+        if (field === "huji-enrollment") {
+          return yield* locked(
+            Effect.gen(function* () {
+              const row = findAccount(accountId);
+              if (
+                !row ||
+                !version ||
+                row.summary.updatedAt !== version ||
+                !hujiAccount(row.summary.details) ||
+                !row.summary.secrets.hujiKey?.verifiedAt ||
+                row.summary.secrets.hujiId?.source.type !== "scient" ||
+                !row.values.hujiId
+              ) {
+                return yield* fail(
+                  "conflict",
+                  "The HUJI login changed. Reopen it before continuing.",
+                );
+              }
+              const id = yield* readValue(row.values.hujiId);
+              if (!/^\d{9}$/.test(Redacted.value(id)))
+                return yield* fail("invalid-input", "Enter your HUJI ID again.");
+              yield* appendActivity({
+                target: { type: "account", accountId },
+                action: "credentials",
+                decision: "allowed",
+                detail: "HUJI ID shown",
+              });
+              return { value: Redacted.value(id) };
+            }),
+          );
+        }
         const { account, earlier } = yield* locked(
           Effect.sync(() => {
             const row = findAccount(accountId);

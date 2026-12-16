@@ -2092,6 +2092,13 @@ function normalizeEvent(
           "multiple_entries",
           "ready",
         ]),
+        ...(variant === "guided" &&
+        (input.stage === "captured" ||
+          input.stage === "manual_pin" ||
+          input.stage === "sample_required") &&
+        input.reveal !== undefined
+          ? { reveal: closedCategory(input.reveal, ["requested", "prompted", "visible"]) }
+          : {}),
         ...(input.stage === "closed" && input.closedAt !== undefined
           ? {
               closedAt: closedCategory(input.closedAt, [

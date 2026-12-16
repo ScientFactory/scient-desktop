@@ -7439,6 +7439,16 @@ it.effect(
       )!.updatedAt;
       const tested = yield* service.save({ ...input, accountId }, version);
       expect(tested.account?.secrets.hujiKey?.verifiedAt).toBeDefined();
+      expect(tested.account?.signIn?.detail).toBe("HUJI sign-in verified");
+      expect(
+        (yield* service.reveal(accountId, "huji-enrollment", tested.account!.updatedAt)).value,
+      ).toBe("123456789");
+      expect(
+        (yield* Effect.result(service.reveal(accountId, "huji-enrollment", version)))._tag,
+      ).toBe("Failure");
+      expect((yield* Effect.result(service.reveal(accountId, "huji-enrollment")))._tag).toBe(
+        "Failure",
+      );
       expect((yield* service.signInFactors)[accountId]).toBe("none");
       expect((yield* Effect.result(service.save({ ...input, accountId }, version)))._tag).toBe(
         "Failure",
@@ -7458,6 +7468,12 @@ it.effect(
       yield* service.save({ ...base, accountId, details: { ...details, passwordPeers: [peer] } });
       const changed = website();
       const { service: reloaded } = yield* makeHarness({ storage });
+      const afterRestart = (yield* reloaded.snapshot).accounts.find(
+        (row) => row.accountId === accountId,
+      )!;
+      expect(
+        (yield* reloaded.reveal(accountId, "huji-enrollment", afterRestart.updatedAt)).value,
+      ).toBe("123456789");
       yield* reloaded.save({
         ...changed,
         accountId: web.accountId,
@@ -7567,12 +7583,18 @@ it.effect("HUJI readiness and refusal follow the tested setup through reload and
       });
     expect(blocked(yield* current(again))).toContain("code-rejected");
     yield* again.recordCheck(accountId, { state: "signed-in" });
-    yield* again.save({ ...login, accountId, secrets: { ...website().secrets, hujiPin: pin } });
+    expect((yield* current(again)).updatedAt).toBe(verified.updatedAt);
+    const ordinary = website().secrets;
+    yield* again.save({ ...login, accountId, secrets: { ...ordinary, hujiPin: pin } });
     expect(blocked(yield* current(again))).toContain("code-rejected");
     const renamed = { ...login, details: { ...details, username: "new@example.org" } };
     yield* again.save({ ...renamed, accountId, secrets: {} });
     const untouched = yield* current(again);
     expect(blocked(untouched)).toContain("code-rejected");
+    // A refused HUJI method pauses automatic submission, not filling the ordinary password.
+    const filled = yield* again.fillValues(accountId, origin, undefined, undefined, true);
+    expect(filled.password).toBe(ordinary.password.value);
+    expect(filled.submit).toBeUndefined();
     // Completing the sign-in by hand does not vindicate the rejected setup.
     yield* result(again, untouched.updatedAt, "signed-in", false);
     expect(blocked(yield* current(again))).toContain("code-rejected");
@@ -7586,6 +7608,9 @@ it.effect("HUJI readiness and refusal follow the tested setup through reload and
     yield* again.save({ ...moved, accountId, secrets: {} });
     const movedRow = yield* current(again);
     expect(movedRow.secrets.hujiKey?.verifiedAt).toBeUndefined();
+    expect(
+      (yield* Effect.result(again.reveal(accountId, "huji-enrollment", movedRow.updatedAt)))._tag,
+    ).toBe("Failure");
     expect(blocked(movedRow)).toContain("code-rejected");
     yield* again.save({ ...moved, accountId, secrets: { hujiPin: field("another-test-pin") } });
     yield* result(again, untouched.updatedAt, "signed-in");

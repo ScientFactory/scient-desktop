@@ -1926,7 +1926,7 @@ export const AccountConnectedCodeSource = Schema.Struct({
 export type AccountConnectedCodeSource = typeof AccountConnectedCodeSource.Type;
 
 export const AccountCodeSourcesResult = Schema.Struct({
-  /** macOS refused to open Messages; Scient needs Full Disk Access. */
+  /** Neither local source is readable on this Mac. */
   messagesNeedAccess: Schema.Boolean,
 });
 
@@ -1936,7 +1936,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; later
  * changes are listed by version below.
  */
-export const ACCOUNTS_PROTOCOL = 9;
+export const ACCOUNTS_PROTOCOL = 10;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -1968,6 +1968,8 @@ export const ACCOUNTS_PROTOCOL_7 = 7;
 export const ACCOUNTS_PROTOCOL_8 = 8;
 /** Test a HUJI setup before committing it. */
 export const ACCOUNTS_PROTOCOL_9 = 9;
+/** HUJI setup from a new directory row and reuse of the same login's ID. */
+export const ACCOUNTS_PROTOCOL_10 = 10;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,
@@ -2058,7 +2060,12 @@ export const AccountsSnapshot = Schema.Struct({
   codeNotices: Schema.optional(Schema.Array(AccountCodeNotice)),
   /** The server's Mac, where codes are read; absent when the server isn't a Mac. */
   codeSourcesHost: Schema.optional(
-    Schema.Struct({ computer: TrimmedNonEmptyString, readable: Schema.Boolean }),
+    Schema.Struct({
+      computer: TrimmedNonEmptyString,
+      readable: Schema.Boolean,
+      messages: Schema.optional(Schema.Boolean),
+      mail: Schema.optional(Schema.Boolean),
+    }),
   ),
   /** Mailboxes and WhatsApp on the server's computer, whatever it runs on; absent when none. */
   connectedCodeSources: Schema.optional(Schema.Array(AccountConnectedCodeSource)),
@@ -2622,11 +2629,12 @@ export const AccountNeverAskInput = Schema.Struct({
 
 /**
  * The person's own Show or Copy of a saved website password, the one it replaced, or one of its
- * earlier versions (`version`, from `AccountSecretSummary.history`).
+ * earlier versions (`version`, from `AccountSecretSummary.history`). For HUJI enrollment,
+ * `version` must match the account's updatedAt before the settings form can display its ID.
  */
 export const AccountRevealInput = Schema.Struct({
   accountId: AccountId,
-  field: Schema.Literals(["password", "previous", "version", "verification"]),
+  field: Schema.Literals(["password", "previous", "version", "verification", "huji-enrollment"]),
   version: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
 });
 export const AccountRevealResult = Schema.Struct({

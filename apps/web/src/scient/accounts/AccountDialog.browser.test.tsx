@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { render, stubGlobal } from "../../../test/render";
 import { VerificationCode } from "./VerificationCode";
+import { HujiSetup } from "./HujiSetup";
 import { AccountDialog } from "./AccountDialog";
 
 const emptySnapshot: AccountsSnapshot = {
@@ -82,6 +83,8 @@ vi.mock("./useAccounts", async (original) => ({
     browser.saved.push(input);
     const error = browser.setupError();
     if (error) return error;
+    if (input && typeof input === "object" && "field" in input && input.field === "huji-enrollment")
+      return { ok: true, value: { value: "012345678" } };
     return { ok: true, value: { accountId: "acc_synthetic_added", finished: true } };
   },
 }));
@@ -333,7 +336,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   const method = page.getByLabelText("University sign-in method");
   await expect.element(method).not.toBeInTheDocument();
   await screen.rerender(dialog(8));
-  const guide = page.getByRole("button", { name: "Set up automatic HUJI sign-in" });
+  const guide = page.getByRole("button", { name: "Sign in automatically" });
   await expect.element(guide).not.toBeInTheDocument();
   await screen.rerender(dialog(9));
   await guide.click();
@@ -347,6 +350,12 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await expect.element(idField).toHaveStyle({ textAlign: "center" });
   await expect.element(idField).not.toHaveAttribute("maxlength");
   await page.getByLabelText("University email").fill("reader@mail.huji.ac.il");
+  await idField.fill("saved");
+  await proceed.click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("Enter all nine digits of your ID number.");
+  expect(enrollHuji).not.toHaveBeenCalled();
   await page.getByLabelText("ID number (ת״ז)", { exact: true }).fill("023456789");
   browser.setupError.mockReturnValueOnce({
     ok: false,
@@ -568,6 +577,90 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
     version: "earlier",
     sharedWith: [other.accountId, copy.accountId],
   });
+  const paused = { ...linked, controls: { ...linked.controls, access: "off" as const } };
+  await screen.rerender(
+    <AccountDialog
+      key="paused"
+      environmentId={EnvironmentId.make("synthetic")}
+      snapshot={{ ...emptySnapshot, accountsProtocol: 10, accounts: [paused, other, copy] }}
+      account={paused}
+      canWrite
+      onClose={() => undefined}
+    />,
+  );
+  await expect
+    .element(page.getByText("Password sharing is paused while access is off."))
+    .toBeVisible();
+});
+
+it("prefills an editable ID for the same HUJI version and discards edits when the account changes", async () => {
+  const field = { source: { type: "scient" as const } };
+  const account: AccountSummary = {
+    accountId: AccountId.make("acc_synthetic01"),
+    name: "Example library",
+    details: {
+      kind: "website",
+      sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+      username: "reader@mail.huji.ac.il",
+      institution: {
+        name: "Example",
+        domain: "huji.ac.il",
+        entityId: "https://idp.cc.huji.ac.il/fixture",
+      },
+      hujiOtp: 30,
+    },
+    secrets: {
+      hujiKey: { ...field, verifiedAt: "2026-10-26T00:00:00.000Z" },
+      hujiId: field,
+      hujiPin: field,
+    },
+    controls: defaultAccountControls("website"),
+    status: "ready",
+    createdAt: "2026-10-26T00:00:00.000Z",
+    updatedAt: "2026-10-26T00:00:00.000Z",
+  };
+  const enrollHuji = vi.fn(async () => null);
+  using _bridge = stubGlobal("desktopBridge", { accounts: { enrollHuji } });
+  const dialog = (row: AccountSummary) => (
+    <HujiSetup
+      environmentId={EnvironmentId.make("synthetic")}
+      account={row}
+      canEnroll
+      reuseId
+      onSaved={() => undefined}
+      onClose={() => undefined}
+    />
+  );
+  await using screen = await render(dialog(account));
+  const start = page.getByRole("button", { name: /Continue with HUJI/ });
+  await start.click();
+  const input = page.getByLabelText("ID number (ת״ז)", { exact: true });
+  await expect.element(input).toHaveValue("012345678");
+  expect(browser.saved.at(-1)).toEqual({
+    accountId: account.accountId,
+    field: "huji-enrollment",
+    version: account.updatedAt,
+  });
+  await input.fill("023456789");
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  expect(enrollHuji).toHaveBeenCalledWith(expect.objectContaining({ id: "023456789" }));
+  await start.click();
+  await expect.element(input).toHaveValue("023456789");
+  await screen.rerender(dialog({ ...account, updatedAt: "2026-10-27T00:00:00.000Z" }));
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("This account changed. Check the details and start again.");
+  browser.setupError.mockReturnValueOnce({
+    ok: false,
+    conflict: true,
+    message: "The HUJI login changed. Reopen it before continuing.",
+  });
+  await start.click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("The HUJI login changed. Reopen it before continuing.");
+  await expect.element(input).toHaveValue("");
+  expect(enrollHuji).toHaveBeenCalledTimes(1);
 });
 
 it("only requests a verification code on demand and hides it on blur", async () => {

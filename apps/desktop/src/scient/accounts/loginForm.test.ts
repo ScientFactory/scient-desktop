@@ -590,7 +590,13 @@ it.each([
   // leave both automatic and manual reveal available.
   expect(look()?.qr).toBe(form.children[1]);
   expect(click).not.toHaveBeenCalled();
-  const expected = automatic ? "reveal-requested" : "manual-reveal";
+  const expected = automatic
+    ? "reveal-requested"
+    : control.matches('[type="submit"]')
+      ? "submit-control"
+      : control.matches("a")
+        ? "link-control"
+        : "manual-reveal";
   expect(look()).toBe(expected);
   expect(look()).toBe(expected);
   expect(click).toHaveBeenCalledTimes(automatic ? 1 : 0);
@@ -617,8 +623,14 @@ it("guides the verification step only when its field is visible, without reading
   const look = window.eval(`(location)=>${scanStep}(true)`);
   expect(look({ origin: "https://gauth.huji.ac.il" })).toBe("details");
   code.hidden = false;
+  code.scrollIntoView = vi.fn();
   expect(look({ origin: "https://gauth.huji.ac.il" })).toBe("verification");
   expect(value).not.toHaveBeenCalled();
+  expect(code.autocomplete).toBe("one-time-code");
+  expect(code.scrollIntoView).toHaveBeenCalledOnce();
+  f.inputs[0]!.focus();
+  look({ origin: "https://gauth.huji.ac.il" });
+  expect(document.activeElement).toBe(f.inputs[0]);
 });
 
 it("recenters Show QR after a late layout shift without fighting manual scrolling", () => {
@@ -636,9 +648,9 @@ it("recenters Show QR after a late layout shift without fighting manual scrollin
   const world = {};
   const run = window.eval(`(location,globalThis)=>${scanStep}(true)`);
   const look = () => run({ origin: "https://gauth.huji.ac.il" }, world);
-  expect(look()).toBe("manual-reveal");
+  expect(look()).toBe("submit-control");
   top = window.innerHeight + 120;
-  expect(look()).toBe("manual-reveal");
+  expect(look()).toBe("submit-control");
   expect(control.scrollIntoView).toHaveBeenCalledTimes(2);
   top += 120;
   look();
@@ -672,4 +684,31 @@ it("distinguishes a retained read-only HUJI ID from an active form on the scan p
   expect(look()).toBe("reveal-requested");
   expect(look()).toBe("reveal-requested");
   expect(click).toHaveBeenCalledTimes(1);
+});
+
+it("counts a wrapper and its HUJI reveal button once without touching a separate control", () => {
+  using _f = fixture(
+    '<div class="btn"><button type="button"></button></div><button type="button"></button>',
+  );
+  const nodes = [...document.querySelectorAll<HTMLElement>(".btn,button")];
+  for (const node of nodes) {
+    Object.defineProperty(node, "innerText", { value: "Show QR" });
+    node.scrollIntoView = vi.fn();
+    node.checkVisibility = () => !node.hidden;
+    node.getClientRects = () => ({ length: 1 }) as DOMRectList;
+  }
+  using _text = vi
+    .spyOn(document.body, "innerText", "get")
+    .mockReturnValue("Scan the QR code. PIN: 1234");
+  const click = vi.fn();
+  nodes[1]!.addEventListener("click", click);
+  const world = {};
+  const run = window.eval(`(location,globalThis)=>${scanStep}(true)`);
+  const look = () => run({ origin: "https://gauth.huji.ac.il" }, world);
+  expect(look()).toBe("multiple-controls");
+  expect(click).not.toHaveBeenCalled();
+  nodes[2]!.hidden = true;
+  expect(look()).toBe("reveal-requested");
+  look();
+  expect(click).toHaveBeenCalledOnce();
 });

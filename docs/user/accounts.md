@@ -576,18 +576,25 @@ resolve it in the university entry first. A shared restore updates all listed pa
 Choose **Undo** to put each one back.
 
 In **Settings → Accounts & secrets**, choose **Connect university** if needed. Use **+ → Add university**
-to add another. Choose **Set up automatic sign-in** beside Hebrew University of Jerusalem.
+to add another. Choose **Sign in automatically** beside Hebrew University of Jerusalem.
+If you’ve already set it up, choose **Manage sign-in**. If a code was refused, choose **Fix sign-in**.
 
 - Choose **Continue with HUJI**, confirm your university email and enter your nine-digit
-  **ID number (ת״ז)**. Select **Continue**. Check the details and enter
-  the SMS code on HUJI’s page. Scient reads the setup and tests one sign-in automatically.
-  If the QR stays hidden, choose **Show QR**. You don’t need to scan it. If Scient can’t read the PIN, note it on the page and choose **Continue** to enter it.
+  **ID number (ת״ז)**. After a successful setup, Scient fills in the saved ID for this
+  login. You can edit it before continuing. Select **Continue**.
+  On HUJI’s page, select **Send verification code**. Enter the code sent to your phone or email.
+  On a Mac, **Open Messages** opens the app so you can find the code. You enter it yourself.
+  Scient reads the setup and tests one sign-in automatically.
+  If the QR stays hidden, scroll down and choose **Show QR**. You don’t need to scan it. If Scient can’t read the PIN, note it on the page and choose **Continue** to enter it.
   On success, the window closes and **Automatic sign-in is ready** appears. To leave the
   HUJI window, choose **×** or press **Escape**. Closing it won’t undo a test already underway.
 - **Use existing setup** accepts the original QR image, a Google Authenticator export of just
   the HUJI entry, or the original key under **Advanced → Enter setup key**. If the timing is
   missing, Scient asks for a current code from that entry. A changing code on its own cannot set up
   another authenticator. If that is all you have, keep your entry and sign in manually. Enrolling again may replace it at HUJI.
+
+Your university session can expire. With automatic renewal enabled, Scient can use a verified setup
+to sign in again when needed. If you sign out yourself, choose **Sign in** to reconnect.
 
 Scient tests one private sign-in before saving the setup. A failed test leaves your previous
 setup in Scient intact. Changes at HUJI are separate. To remove the ID, PIN and key from

@@ -10,6 +10,7 @@ import {
   ACCOUNTS_PROTOCOL_7,
   ACCOUNTS_PROTOCOL_8,
   ACCOUNTS_PROTOCOL_9,
+  ACCOUNTS_PROTOCOL_10,
   defaultAccountControls,
   type AccountAccess,
   ACCOUNTS_PROTOCOL_1,
@@ -58,6 +59,8 @@ import {
 import { DiscoveryList, DiscoveryListRow } from "~/components/ui/discovery-list";
 import {
   hujiAccount,
+  hujiSetupDetails,
+  localPassword,
   universityChoices,
   samePeer,
   HUJI_SIGN_IN_FIELDS,
@@ -256,7 +259,7 @@ function SecretField({
         ) : null}
       </div>
       {source === "scient" ? (
-        <div className="relative">
+        <div className="flex min-w-0 items-center gap-1">
           <Input
             ref={inputRef}
             onPaste={(event) => {
@@ -280,9 +283,7 @@ function SecretField({
             }}
           />
           {reveal && !editingValue && (
-            <div className="absolute inset-y-0 end-1 flex max-w-[calc(100%-1rem)] items-center">
-              {reveal}
-            </div>
+            <div className="flex max-w-[60%] shrink-0 items-center">{reveal}</div>
           )}
         </div>
       ) : source === "keychain" ? (
@@ -797,6 +798,9 @@ export function AccountDialog({
     );
     setName(entry?.name ?? query.trim());
   };
+  const expandedHuji = (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_10;
+  const setupEligible = expandedHuji ? hujiSetupDetails : hujiAccount;
+  const currentAccount = snapshot.accounts.find((row) => row.accountId === account?.accountId);
   const choices =
     account && details?.kind === "website" && details.institution
       ? universityChoices(details, account.accountId, snapshot.accounts)
@@ -828,7 +832,14 @@ export function AccountDialog({
     }
     if (details.kind === "website" && details.hujiOtp) {
       const id = fieldSecrets.hujiId;
-      if (id ? id.type !== "scient" || !/^\d+$/.test(id.value) : !account?.secrets.hujiId) {
+      const legacyId =
+        account?.details.kind === "website" &&
+        account.details.hujiOtp &&
+        details.username === account.details.username &&
+        /^\d+$/.test(details.username ?? "");
+      if (
+        id ? id.type !== "scient" || !/^\d+$/.test(id.value) : !account?.secrets.hujiId && !legacyId
+      ) {
         setError(messages(msg("Enter your ID number using digits only.")));
         return;
       }
@@ -1240,10 +1251,10 @@ export function AccountDialog({
                 details.kind === "website" &&
                 details.institution ? (
                   <>
-                    {hujiAccount(details) || details.hujiOtp ? (
+                    {setupEligible(details) || details.hujiOtp ? (
                       <>
                         {(snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_9 &&
-                        hujiAccount(account.details) ? (
+                        setupEligible(account.details) ? (
                           <>
                             <Button
                               variant="outline"
@@ -1265,14 +1276,15 @@ export function AccountDialog({
                               }}
                             >
                               {account.secrets.hujiKey
-                                ? gt`Change automatic HUJI sign-in`
-                                : gt`Set up automatic HUJI sign-in`}
+                                ? gt`Manage sign-in`
+                                : gt`Sign in automatically`}
                             </Button>
-                            {guiding ? (
+                            {guiding && currentAccount && setupEligible(currentAccount.details) ? (
                               <HujiSetup
                                 key={account.accountId}
                                 environmentId={environmentId}
-                                account={account}
+                                account={currentAccount}
+                                reuseId={expandedHuji}
                                 canEnroll={
                                   local &&
                                   !!window.desktopBridge?.accounts?.enrollHuji &&
@@ -1289,7 +1301,7 @@ export function AccountDialog({
                           </>
                         ) : null}
                         {(snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_9 &&
-                        hujiAccount(account.details) ? (
+                        setupEligible(account.details) ? (
                           account.details.kind === "website" && account.details.hujiOtp ? (
                             details.hujiOtp ? (
                               <Button
@@ -1346,6 +1358,7 @@ export function AccountDialog({
                                       }
                                     >
                                       <Input
+                                        focusTone={field === "hujiId" ? "neutral" : "default"}
                                         type={field === "hujiId" ? "text" : "password"}
                                         autoComplete={field === "hujiId" ? "off" : "new-password"}
                                         inputMode={field === "hujiKey" ? undefined : "numeric"}
@@ -1377,6 +1390,13 @@ export function AccountDialog({
                     {details.hujiOtp ? (
                       <p className="text-xs text-muted-foreground">{gt`Your regular password and 2FA key below stay separate from HUJI codes.`}</p>
                     ) : null}
+                    {selectedPeers.length > 0 && !localPassword(account) && (
+                      <p role="status" className="text-xs text-muted-foreground">
+                        {account.controls.access === "off"
+                          ? gt`Password sharing is paused while access is off.`
+                          : gt`Password sharing is paused. Check this account or uncheck the linked logins.`}
+                      </p>
+                    )}
                     {stalePeers.length ? (
                       <Button
                         variant="outline"

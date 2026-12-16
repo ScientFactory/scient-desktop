@@ -2237,6 +2237,12 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   of unused vault names for cleanup. Activity and external copy failures after a committed
   restore return warnings.
   A new link requires entering the password. Imports do not propagate.
+  Protocol 10 lets the person start HUJI setup from a directory entry before the login service
+  is known. The private trial adds only HUJI’s fixed sign-in origin and saves it on success.
+  Opening the HUJI form requests the verified ID for that account revision through the settings
+  reveal command. The form displays it in an editable field. The activity log records the action
+  without the ID. A changed account invalidates the draft. On macOS the guide can open Messages on request during verification.
+  The person enters the code. The Mac status reports Messages and Mail separately when available.
   Protocol 9 adds a person-only HUJI setup trial. On the home desktop a temporary isolated
   window fills the ID and email on the HUJI enrollment form. The person approves import and one
   trial before opening HUJI, then handles SMS. Scient centers the visible QR after either a manual
@@ -2256,6 +2262,8 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   When the guide closes or hands off to a trial, the desktop trace for `DesktopAccounts.enrollHuji`
   records distinct stages in first-seen order (`huji.stages`) and the last observation (`huji.lastStage`).
   These use fixed labels only. Never include page content, URLs, errors or account details.
+  On capture, the setup event can report whether the guide requested reveal, prompted the person,
+  or saw the QR without either. This measures guide behavior. It cannot prove who revealed the QR.
   The server trace for `Accounts.hujiTrial` pairs `huji.interval` with `huji.timingSource` (explicit, local sample,
   HUJI default or unknown). It records the trial stage, outcome, whether a refusal appeared
   before dispatch, the last page category afterward and whether the document changed. A

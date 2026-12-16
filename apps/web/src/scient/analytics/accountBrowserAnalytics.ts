@@ -88,6 +88,7 @@ export type AccountBrowserEvents = {
       | "multiple_entries"
       | "ready";
     readonly closedAt?: HujiClosedAt;
+    readonly reveal?: "requested" | "prompted" | "visible";
   };
   /**
    * Scient's browser stopped a Google sign-in page before it ran. `site`: the tab's page, so
