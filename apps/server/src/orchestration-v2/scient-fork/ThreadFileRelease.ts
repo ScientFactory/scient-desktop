@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { attachmentStoragePaths } from "../../attachmentPaths.ts";
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { ServerConfig } from "../../config.ts";
 import { AttachmentFileArbitration, attachmentHasReservations } from "../AttachmentFileUse.ts";
@@ -62,7 +63,10 @@ export const layer = Layer.effect(
               reserved = true;
               continue;
             }
-            yield* fs.remove(`${path}.txt`, { force: true });
+            // Keep the original discoverable by ID if deleting a sidecar needs a retry.
+            for (const stored of attachmentStoragePaths(path)) {
+              if (stored !== path) yield* fs.remove(stored, { force: true });
+            }
             yield* fs.remove(path, { force: true });
           }
           if (reserved)

@@ -51,6 +51,7 @@ import { layerFromPath as makeSqlitePersistenceLive } from "../../persistence/Sq
 import { ServerConfig } from "../../config.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ProjectStoreV2 } from "../../orchestration-v2/ProjectStore.ts";
+import { attachmentStoragePaths } from "../../attachmentPaths.ts";
 import { createAttachmentId, resolveAttachmentPath } from "../../attachmentStore.ts";
 import { ConversationImporter, type ConversationImportLease } from "./ConversationImporter.ts";
 import { readConversationImportJournal } from "./ConversationImportJournal.ts";
@@ -925,9 +926,29 @@ it.live(
         // keeps it for the source and fork, and frees the conversation's own file.
         const otherId = ThreadId.make("reuse-release-other");
         const own = { ...file, id: ChatAttachmentId.make(createAttachmentId(otherId, "png")!) };
-        yield* conversation(otherId, [file, own]);
+        const notes = {
+          type: "file",
+          id: ChatAttachmentId.make(createAttachmentId(otherId, "rtf")!),
+          name: "notes.rtf",
+          mimeType: "application/rtf",
+          sizeBytes: 5,
+        } as const;
+        const { attachmentsDir } = yield* ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const paths = attachmentStoragePaths(
+          resolveAttachmentPath({ attachmentsDir, attachment: notes })!,
+        );
+        for (const path of paths) yield* fileSystem.writeFileString(path, "notes");
+        yield* conversation(otherId, [file, own, notes]);
         yield* remove(otherId);
-        assert.deepEqual(yield* released(otherId), [own.id.toLowerCase()]);
+        assert.sameMembers(yield* released(otherId), [
+          own.id.toLowerCase(),
+          notes.id.toLowerCase(),
+        ]);
+        yield* (yield* ThreadFileRelease.pipe(Effect.provide(threadFileReleaseLayer))).release(
+          otherId,
+        );
+        for (const path of paths) assert.isFalse(yield* fileSystem.exists(path), path);
 
         // A conversation that reused the file forks; deleting it leaves its fork
         // showing the file through history only.
