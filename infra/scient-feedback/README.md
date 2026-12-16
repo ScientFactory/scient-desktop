@@ -20,6 +20,19 @@ separate from analytics: reports never reach the analytics database or PostHog. 
   `reports/<id>/<kind>`, written before the row so a row never names a missing file. Admin
   downloads are `content-disposition: attachment`, `nosniff`, sandboxed.
 
+## Installation identity
+
+New reports may include `app.installationId`, the exact `installation:<uuid>` used as the analytics
+event's `distinct_id`. The desktop reads the local analytics outbox only when analytics is enabled.
+The ID can link the report to account emails even without a reply address. Treat the value as a
+client claim. It cannot authenticate a sender or establish who used a shared machine. The analytics
+token stays local to analytics.
+
+The feedback client ID and its own token still govern status access, rate limits and retries.
+Never use that credential to infer analytics identity for older or unlinked reports. The link is
+part of the queued report. Retries never add one. The optional field lives in the existing JSON,
+so no D1 migration is needed. Update the Worker before publishing the desktop client.
+
 ## Limits
 
 - A request needs `content-length` and at most 4 MiB; screenshot 2 MiB, logs 256 KiB,

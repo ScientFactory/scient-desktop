@@ -471,9 +471,12 @@ export type DesktopUpdateFact = typeof DesktopUpdateFact.Type;
  */
 export const DESKTOP_UPDATE_FACTS_HTTP_PATH = "/api/scient/desktop-update-facts/v1";
 export const DesktopUpdateFactsHttpRequest = Schema.Struct({
+  /** The desktop can ask its WSL primary for the installation ID without sending any facts. */
+  includeInstallationId: Schema.optionalKey(Schema.Boolean),
   facts: Schema.Array(DesktopUpdateFact).check(Schema.isMaxLength(DESKTOP_UPDATE_FACTS_LIMIT)),
 });
 export const DesktopUpdateFactsHttpResponse = Schema.Struct({
+  installationId: Schema.optionalKey(Schema.String),
   ids: Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(DESKTOP_UPDATE_FACTS_LIMIT)),
 });
 // SCIENT-FORK:END

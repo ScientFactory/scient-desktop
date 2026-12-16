@@ -296,6 +296,7 @@ function FeedbackDialog() {
         source: draft.source,
         screen,
         contactEmail: draft.email.trim() || null,
+        includeInstallationId: preparation.includeInstallationId,
         details: preparation.details,
         error: draft.error,
         screenshot: draft.screenshot?.jpeg ?? null,
@@ -328,6 +329,7 @@ function FeedbackDialog() {
             source: draft.source,
             screen,
             email: emailInvalid ? "" : draft.email,
+            includeInstallationId: preparation.includeInstallationId,
             details: preparation.details,
             error: draft.error,
             screenshot: draft.screenshot !== null,
@@ -487,6 +489,13 @@ function FeedbackDialog() {
             />
           </div>
 
+          {preparation?.includeInstallationId && preparation.canSend ? (
+            <p className="text-muted-foreground text-xs">
+              <T>
+                Your installation ID lets Scient link this report to usage data and account emails.
+              </T>
+            </p>
+          ) : null}
           {preparation !== null ? (
             <Collapsible>
               <CollapsibleTrigger className="group flex items-center gap-1 text-muted-foreground text-xs hover:text-foreground">

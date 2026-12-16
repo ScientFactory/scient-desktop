@@ -32,9 +32,10 @@ const DETAILS: FeedbackAppDetails = {
   recentFailures: [{ name: "provider.turn", at: "2026-11-17T11:58:00.000Z", traceId: "abc123" }],
 };
 
-function installBridge() {
+function installBridge(includeInstallationId = false) {
   const bridge = {
     prepare: vi.fn(async () => ({
+      includeInstallationId,
       details: DETAILS,
       lastContactEmail: null,
       canSend: true,
@@ -79,6 +80,7 @@ describe("Send feedback to Scient", () => {
     await act(() => requestFeedback({ source: "turn-error", error: { message: "Codex exited" } }));
 
     await vi.waitFor(() => expect(button("Send")?.disabled).toBe(false));
+    expect(document.body.textContent).not.toContain("Your installation ID");
     await press("Send");
 
     await vi.waitFor(() => expect(bridge.submit).toHaveBeenCalledTimes(1));
@@ -87,6 +89,7 @@ describe("Send feedback to Scient", () => {
       source: "turn-error",
       screen: "other",
       contactEmail: null,
+      includeInstallationId: false,
       details: DETAILS,
       error: { message: "Codex exited" },
       screenshot: null,
@@ -95,6 +98,22 @@ describe("Send feedback to Scient", () => {
     });
     await vi.waitFor(() =>
       expect(toastAdd).toHaveBeenCalledWith(expect.objectContaining({ title: "Feedback sent" })),
+    );
+  });
+
+  it("discloses the analytics link before sending even without a reply email", async () => {
+    using fixture = installBridge(true);
+    await using _screen = await render(<FeedbackDialogHost />);
+    await act(async () => requestFeedback({ source: "turn-error", error: { message: "Stopped" } }));
+    await vi.waitFor(() => expect(button("Send")?.disabled).toBe(false));
+    expect(document.body.textContent).toContain(
+      "link this report to usage data and account emails",
+    );
+    await press("What's sent");
+    await expect.element(page.getByText("The same ID used for analytics")).toBeVisible();
+    await press("Send");
+    expect(fixture.bridge.submit).toHaveBeenCalledWith(
+      expect.objectContaining({ includeInstallationId: true, contactEmail: null }),
     );
   });
 

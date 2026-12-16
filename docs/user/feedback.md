@@ -27,7 +27,11 @@ dialog from, how many times a Scient window stopped in the last day, and up to f
 failed in the last day, by their name in Scient's code and an ID the team can look up. **What's
 sent** in the dialog lists every item before you press Send.
 
-Nothing else is attached unless you add it:
+When analytics is on and an installation ID is available, the dialog tells you before you send.
+The ID lets the team connect your report to [usage data](./telemetry.md) and account emails
+associated with this installation, even if you leave the reply email blank.
+
+You can also include these items:
 
 - **Screenshot**: a picture of this Scient window. The dialog hides while it is taken. Panels
   that show other web pages may appear blank.
@@ -55,8 +59,8 @@ version with the fix. If you left an email, the team may also reply to you there
 
 ## Privacy
 
-Feedback is separate from [product usage data](./telemetry.md) and works whether or not that is
-collected. Reports are stored privately by ScientFactory and read only by the Scient team. To ask
+Feedback still works when analytics is off. ScientFactory stores reports separately from usage
+data. Only the Scient team can read them. To ask
 for a report to be deleted, email support@scientfactory.com with the report ID (press **Copy ID**
 after sending).
 
