@@ -8,6 +8,7 @@ import type { LatexSourceRange } from "@scientfactory/scient-document/latex";
 export {
   latexSourceArgument,
   latexSourceCommands,
+  latexLexicalFacts,
   latexCommentRanges,
   maskLatexSource,
   latexWithoutComments,

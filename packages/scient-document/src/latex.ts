@@ -109,7 +109,7 @@ export function latexVerbatimArgumentEnd(source: string, opening: number): numbe
 }
 
 /** Bounded lexical facts only: alltt retains active TeX unless a display consumer opts out. */
-function lexicalFacts(
+export function latexLexicalFacts(
   source: string,
   literalAlltt = false,
   opaqueEnvironments: readonly string[] = ["comment"],
@@ -120,20 +120,22 @@ function lexicalFacts(
     uncertain: LatexSourceRange[] = [];
   let depth = 0;
   let definitionTo = 0;
-  for (let at = 0; at < source.length; at++) {
+  // Skip runs of ordinary prose. A command consumes its escaped character
+  // before it can be mistaken for a comment or a brace.
+  const syntax = /[%{}]|\\([A-Za-z@]+|[^\r\n])/gu;
+  for (let token; (token = syntax.exec(source));) {
+    const at = token.index;
     const ch = source[at];
     if (ch === "%") {
       const end = source.slice(at).search(/[\r\n]/u);
       const to = end < 0 ? source.length : at + end;
       comments.push({ from: at, to });
-      at = to - 1;
+      syntax.lastIndex = to;
     } else if (ch === "{") depth++;
     else if (ch === "}") depth--;
-    else if (ch === "\\") {
-      const token = /^\\([A-Za-z@]+|[^\r\n])/u.exec(source.slice(at));
-      if (!token) continue;
+    else {
       const name = token[1]!,
-        end = at + token[0].length;
+        end = syntax.lastIndex;
       commands.push({ name, from: at, to: end, depth });
       if (at >= definitionTo) {
         const to = latexDefinitionEnd(source, end, name);
@@ -145,7 +147,7 @@ function lexicalFacts(
         const close = latexVerbatimArgumentEnd(source, end);
         if (close !== null) {
           literals.push({ from: end + 1, to: close });
-          at = close;
+          syntax.lastIndex = close + 1;
           continue;
         }
       }
@@ -185,7 +187,7 @@ function lexicalFacts(
         // Masking to the line end is a guess; operations that need every use refuse it.
         if (!bounded) uncertain.push({ from: at, to });
         literals.push({ from: at, to });
-        at = to - 1;
+        syntax.lastIndex = to;
         continue;
       }
       if (name === "begin" && at >= definitionTo) {
@@ -202,11 +204,10 @@ function lexicalFacts(
           const close = source.indexOf(closing, env.end);
           const to = close < 0 ? source.length : close + closing.length;
           literals.push({ from: at, to });
-          at = to - 1;
+          syntax.lastIndex = to;
           continue;
         }
       }
-      at = end - 1;
     }
   }
   return { commands, comments, literals, uncertain };
@@ -214,16 +215,16 @@ function lexicalFacts(
 
 /** Inline code commands this scanner cannot bound; a scan that must be complete refuses them. */
 export function latexUncertainLiterals(source: string): LatexSourceRange[] {
-  return lexicalFacts(source).uncertain;
+  return latexLexicalFacts(source).uncertain;
 }
 
 /** Comments and literal source are never command uses or declaration locations. */
 export function latexSourceCommands(source: string) {
-  return lexicalFacts(source).commands;
+  return latexLexicalFacts(source).commands;
 }
 
 export function latexCommentRanges(source: string, literalAlltt = false): LatexSourceRange[] {
-  return lexicalFacts(source, literalAlltt).comments;
+  return latexLexicalFacts(source, literalAlltt).comments;
 }
 
 /** Masks preserve both UTF-16 offsets and line endings. */
@@ -235,7 +236,7 @@ export function maskLatexSource(
     opaqueEnvironments?: readonly string[];
   } = {},
 ): string {
-  const facts = lexicalFacts(source, options.literalAlltt, options.opaqueEnvironments);
+  const facts = latexLexicalFacts(source, options.literalAlltt, options.opaqueEnvironments);
   const ranges = [...facts.comments, ...(options.literals ? facts.literals : [])].sort(
     (left, right) => left.from - right.from,
   );
@@ -260,9 +261,10 @@ export function latexCommands(source: string) {
 
 export function latexDocumentBoundary(
   source: string,
+  commands = latexSourceCommands(source),
 ): { from: number; bodyFrom: number; bodyTo: number } | null {
   let boundary: { from: number; bodyFrom: number; bodyTo: number } | null = null;
-  for (const command of latexSourceCommands(source)) {
+  for (const command of commands) {
     if (command.depth !== 0) continue;
     if (boundary && command.name === "endinput") {
       boundary.bodyTo = command.from;

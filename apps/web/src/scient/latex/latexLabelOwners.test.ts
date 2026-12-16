@@ -112,6 +112,31 @@ describe("a referenced label keeps what numbers it", () => {
     );
   });
 
+  function moves(body: string, edited: string, preamble = "") {
+    const before = document(body, preamble);
+    const after = document(edited, preamble);
+    return latexMovesReferencedLabel(before, after, [
+      { start: 0, end: before.length, replacement: after },
+    ]);
+  }
+
+  it("protects a label when a literal could hide its only reference", () => {
+    for (const command of ["\\verb", "\\lstinline", "\\mintinline{py}"]) {
+      for (const close of ["|", ""]) {
+        const body = `\\section{A}\\label{s}\n${command}|\\ref{s}${close}`;
+        expect(moves(body, body.replace("{A}", "*{A}")), body).toBe(!close);
+      }
+    }
+  });
+
+  it("uses the current theorem setup and only counts owners in the document body", () => {
+    const body = "\\section{A}\\begin{lemma}X\\label{s}\\end{lemma}\\ref{s}\\endinput\\label{s}";
+    for (const star of ["", "*", ""]) {
+      const preamble = `\\newtheorem${star}{lemma}{Lemma}\n\\newcommand{\\example}{\\begin{document}}\\label{s}\n`;
+      expect(moves(body, body.replace("{A}", "*{A}"), preamble), preamble).toBe(!!star);
+    }
+  });
+
   it("reads an item's marker past a comment or a long run of spaces", () => {
     // TeX looks for the marker past spaces and comments, however far they run.
     const base = "\\begin{enumerate}\\item A\\label{s}\\end{enumerate}\\ref{s}";
@@ -125,20 +150,6 @@ describe("a referenced label keeps what numbers it", () => {
   });
 
   it("reads what TeX attaches a label to", () => {
-    const moves = (before: string, after: string) => {
-      let start = 0;
-      while (before[start] === after[start]) start += 1;
-      let end = 0;
-      while (before.at(-1 - end) === after.at(-1 - end) && end < before.length - start) end += 1;
-      const patch = {
-        start,
-        end: before.length - end,
-        replacement: after.slice(start, after.length - end),
-      };
-      return latexMovesReferencedLabel(document(before), document(after), [
-        { ...patch, start: patch.start, end: patch.end },
-      ]);
-    };
     // A starred heading numbers nothing; a marker item steps no counter.
     expect(moves("\\section{A}\n\\label{s}\\ref{s}", "\\section*{A}\n\\label{s}\\ref{s}")).toBe(
       true,

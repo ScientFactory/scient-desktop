@@ -1,10 +1,9 @@
 import type { JSONContent } from "@tiptap/core";
-import { latexLabelInventory } from "./latexLabelAuthoring";
+import { latexLabelFacts } from "./latexLabelAuthoring";
 import {
-  latexDocumentBoundary,
   latexSourceArgument as argument,
-  latexSourceCommands,
   latexSpacesEnd,
+  latexDocumentBoundary,
 } from "./latexSourceSyntax";
 
 /**
@@ -42,16 +41,20 @@ const PLAIN = new Set(
     .split(" "),
 );
 
-const cache: { source: string; owners: ReadonlyMap<string, Owner> }[] = [];
+type LabelFacts = ReturnType<typeof latexLabelFacts>;
+const cache = new WeakMap<LabelFacts, ReadonlyMap<string, Owner>>();
 
 /** Each label key in the document body and what numbers it; a repeated key is "unknown". */
-function labelOwners(source: string): ReadonlyMap<string, Owner> {
-  const cached = cache.find((entry) => entry.source === source);
-  if (cached) return cached.owners;
-  const commands = latexSourceCommands(source);
+function labelOwners(facts: LabelFacts): ReadonlyMap<string, Owner> {
+  const cached = cache.get(facts);
+  if (cached) return cached;
+  const { source, commands } = facts;
   // \newtheorem{name} environments step their counter; \newtheorem*{name} ones step none.
   const theorems = new Set<string>();
   const unnumbered = new Set<string>();
+  const boundary = latexDocumentBoundary(source, commands);
+  const from = boundary?.bodyFrom ?? 0;
+  const to = boundary?.bodyTo ?? source.length;
   for (const command of commands) {
     if (command.name !== "newtheorem" && command.name !== "declaretheorem") continue;
     const starred = command.name === "newtheorem" && source[command.to] === "*";
@@ -59,26 +62,23 @@ function labelOwners(source: string): ReadonlyMap<string, Owner> {
     const name = argument(source, argument(source, at, "[", "]")?.end ?? at);
     if (name) (starred ? unnumbered : theorems).add(name.value);
   }
-  const boundary = latexDocumentBoundary(source);
-  const [from, to] = boundary ? [boundary.bodyFrom, boundary.bodyTo] : [0, source.length];
   const owners = new Map<string, Owner>();
   const scopes: { name: string; outer: Owner }[] = [];
   const notes: { to: number; owner: Owner }[] = [];
   let current: Owner = "none";
   for (const command of commands) {
     if (command.from < from || command.from >= to) continue;
-    const token = { from: command.from, to: command.to };
     const { name } = command;
     if (name === "begin" || name === "end") {
       const environment = argument(source, command.to)?.value;
       if (!environment) continue;
       if (name === "end") {
-        const at = scopes.map((scope) => scope.name).lastIndexOf(environment);
+        const at = scopes.findLastIndex((scope) => scope.name === environment);
         if (at >= 0) current = scopes.splice(at)[0]!.outer;
         continue;
       }
       scopes.push({ name: environment, outer: current });
-      if (NUMBERED_MATH.has(environment) || theorems.has(environment)) current = token;
+      if (NUMBERED_MATH.has(environment) || theorems.has(environment)) current = command;
       else if (
         !PLAIN.has(environment) &&
         !unnumbered.has(environment) &&
@@ -87,19 +87,19 @@ function labelOwners(source: string): ReadonlyMap<string, Owner> {
       )
         current = "unknown";
     } else if (HEADINGS.has(name)) {
-      if (source[command.to] !== "*") current = token;
-    } else if (STEPS.has(name)) current = token;
+      if (source[command.to] !== "*") current = command;
+    } else if (STEPS.has(name)) current = command;
     else if (name === "item") {
       const list = scopes.findLast(
         (scope) => NUMBERED_LISTS.has(scope.name) || OTHER_LISTS.has(scope.name),
       );
       const marker = source[latexSpacesEnd(source, command.to)] === "[";
-      if (list && NUMBERED_LISTS.has(list.name) && !marker) current = token;
+      if (list && NUMBERED_LISTS.has(list.name) && !marker) current = command;
     } else if (name === "\\") {
-      if (ROWS.has(scopes.at(-1)?.name ?? "")) current = token;
+      if (ROWS.has(scopes.at(-1)?.name ?? "")) current = command;
     } else if (name === "footnote") {
       const text = argument(source, command.to);
-      if (text) notes.push({ to: text.to, owner: token });
+      if (text) notes.push({ to: text.to, owner: command });
     } else if (name === "label") {
       const key = argument(source, command.to)?.value;
       if (!key) continue;
@@ -107,8 +107,7 @@ function labelOwners(source: string): ReadonlyMap<string, Owner> {
       owners.set(key, owners.has(key) ? "unknown" : (note?.owner ?? current));
     }
   }
-  cache.unshift({ source, owners });
-  cache.length = Math.min(cache.length, 4);
+  cache.set(facts, owners);
   return owners;
 }
 
@@ -128,10 +127,14 @@ export function latexMovesReferencedLabel(
   }[],
 ): boolean {
   if (!patches.length) return false;
-  const referenced = referencedLabels(before);
-  if (!latexLabelInventory(before).targets.some((target) => referenced(target.key))) return false;
-  const was = labelOwners(before);
-  const now = labelOwners(after);
+  const facts = latexLabelFacts(before);
+  const { targets, incomplete } = facts.inventory;
+  // Other files may refer to any label in a fragment or an incomplete document.
+  const all = incomplete || !/\\begin\s*\{document\}/u.test(before);
+  const referenced = (key: string) => all || (facts.definitions.has(key) && facts.uses.has(key));
+  if (!targets.some((target) => referenced(target.key))) return false;
+  const was = labelOwners(facts);
+  const now = labelOwners(latexLabelFacts(after));
   // Each patch without the text it writes back as it was.
   const changed = patches.map(({ start, end, replacement }) => {
     const old = before.slice(start, end);
@@ -182,15 +185,6 @@ function moved(
     if (patch.end <= token.from) shift += patch.replacement.length - (patch.end - patch.start);
   }
   return token.from + shift;
-}
-
-/** Whether a reference may print a label's number: one in `source`, or any when other files of
- * its project can hold one. */
-function referencedLabels(source: string): (key: string) => boolean {
-  const { targets, incomplete } = latexLabelInventory(source);
-  if (incomplete || !/\\begin\s*\{document\}/u.test(source)) return () => true;
-  const used = new Set(targets.flatMap((target) => (target.uses ? [target.key] : [])));
-  return (key) => used.has(key);
 }
 
 const isLabel = (node: JSONContent) =>
