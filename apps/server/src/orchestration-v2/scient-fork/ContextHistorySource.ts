@@ -10,6 +10,7 @@ import {
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
+import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -727,7 +728,7 @@ class UncommittedContextHistorySelection extends Schema.TaggedError<UncommittedC
 
 /** A plan whose handoff event is not committed yet (a fit check before a start)
  * reads its membership from a capture that is rolled back after selection. */
-export const selectContextHistory = Effect.fn("ContextHistory.select")(function* (
+const selectWithWriter = Effect.fn("ContextHistory.selectWithWriter")(function* (
   sql: SqlClient.SqlClient,
   input: Parameters<typeof selectCapturedContextHistory>[1],
 ) {
@@ -748,6 +749,29 @@ export const selectContextHistory = Effect.fn("ContextHistory.select")(function*
       UncommittedContextHistorySelection: ({ selected }) => Effect.succeed(selected),
     }),
   );
+});
+
+/** Keep membership and body reads on one snapshot. Unconverted legacy sources
+ * may need indexing and provisional captures need temporary writes. Recheck
+ * membership on the writer in case the source was committed while waiting. */
+export const selectContextHistory = Effect.fn("ContextHistory.select")(function* (
+  sql: SqlClient.SqlClient,
+  input: Parameters<typeof selectCapturedContextHistory>[1],
+) {
+  const selected = yield* Effect.gen(function* () {
+    for (const { historySource: source } of input.handoffs) {
+      if (!source) continue;
+      if (source.entries?.length && !(yield* hasHandoffHistory(sql, source.id))) return;
+      const unconverted = yield* sql`
+        SELECT 1 FROM scient_handoff_legacy_sources AS legacy
+        WHERE legacy.source_id = ${source.id} AND NOT EXISTS (
+          SELECT 1 FROM scient_handoff_shared_sources WHERE source_id = legacy.source_id)`;
+      if (unconverted.length > 0) return;
+    }
+    return yield* selectCapturedContextHistory(sql, input);
+  }).pipe(sql.withTransaction, readOnly);
+  if (selected !== undefined) return selected;
+  return yield* selectWithWriter(sql, input).pipe(sql.withTransaction);
 });
 
 /** The requesting thread must own the handoff or retain its frozen timeline identity.

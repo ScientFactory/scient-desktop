@@ -13693,7 +13693,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         ),
       resolveContextHistory: (input) =>
         selectContextHistory(sql, input).pipe(
-          sql.withTransaction,
           Effect.mapError(
             (cause) =>
               new ProjectionStoreReadError({ threadId: input.handoffs[0]!.threadId, cause }),

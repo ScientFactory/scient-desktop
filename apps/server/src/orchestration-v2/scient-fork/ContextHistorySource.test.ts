@@ -30,6 +30,9 @@ import { historyCost, selectHistory } from "@t3tools/provider-core/server/handof
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as Statement from "effect/sql/Statement";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -1263,68 +1266,152 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
   );
 });
 
-it.effect("validates cold legacy history on the writer of a file-backed database", () =>
+const fileHandoffLayer = Layer.unwrap(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-cold-legacy-" });
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-handoff-" });
     const database = layerFromPath(path.join(directory, "statev2.sqlite"));
-    const stores = Layer.mergeAll(ProjectionStore.layer, EventStore.layer).pipe(
-      Layer.provideMerge(database),
-    );
-    const dependencies = Layer.mergeAll(
-      stores,
+    return Layer.mergeAll(
+      ProjectionStore.layer.pipe(Layer.provideMerge(database)),
       ContextHandoffService.layer.pipe(
         Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
       ),
     );
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const text = "Original cold legacy constraints 🧪";
-      const original = item(0, text);
-      const { store, handoff } = yield* fixture([original]);
-      const { historySource: _source, ...legacy } = handoff;
-      const body = encodeHandoff({
-        ...legacy,
-        history: { ...legacy.history!, messages: [historicalMessage(original)!] },
-      });
-      const sourceId = `legacy-projection:${handoff.id}`;
-      yield* sql`UPDATE orchestration_v2_projection_context_handoffs
-        SET payload_json = ${body} WHERE context_handoff_id = ${handoff.id}`;
-      yield* sql`INSERT INTO scient_handoff_legacy_sources (source_id, payload_json)
-        VALUES (${sourceId}, ${body})`;
-      const cold = yield* sql`SELECT messages_indexed, shape_json
-        FROM scient_handoff_legacy_sources WHERE source_id = ${sourceId}`;
-      assert.deepEqual(cold, [{ messages_indexed: 0, shape_json: null }]);
+  }),
+);
 
-      assert.deepEqual(yield* store.getUnreadableThreadIds(), []);
-      const indexed = yield* sql<{
-        readonly messages_indexed: number;
-        readonly shape_json: string | null;
-        readonly payload_json: string;
-      }>`
+it.effect("lets unrelated writes commit while selecting captured handoff bodies", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { store, handoff } = yield* fixture([item(0, "Original")]);
+    // Converted legacy sources keep their marker, but no longer need lazy indexing.
+    const { history: _history, historySource: _source, ...base } = handoff;
+    yield* store.apply({
+      id: EventId.make("legacy:converted"),
+      type: "context-handoff.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...base, id: ContextHandoffId.make("earlier"), summaryText: "Shared summary" },
+    });
+    assert.equal((yield* shareLegacyContextHistories(sql, Effect.void)).converted, 1);
+    const { contextHandoffs } = yield* store.getThreadRecords(threadId, ["contextHandoffs"]);
+    yield* sql`CREATE TABLE unrelated (value INTEGER)`;
+    const reading = yield* Deferred.make<void>();
+    const writer = yield* Effect.forkChild(
+      Deferred.await(reading).pipe(Effect.andThen(sql`INSERT INTO unrelated VALUES (1)`)),
+    );
+    const observe: Statement.Transformer = (statement) =>
+      Effect.gen(function* () {
+        if (statement.compile()[0].includes("scient_read_turn_items")) {
+          yield* Deferred.succeed(reading, undefined);
+          const committed = yield* Fiber.await(writer).pipe(
+            Effect.timeoutOption("3 seconds"),
+            TestClock.withLive,
+          );
+          assert.equal(committed._tag, "Some", "The handoff held the writer while reading a body");
+        }
+        return statement;
+      });
+    const result = yield* store
+      .resolveContextHistory({
+        handoffs: contextHandoffs,
+        budget: 16_000,
+        coverage: "Earlier",
+        alreadyDeliveredItemIds: new Set(),
+      })
+      .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+    assert.isTrue(yield* Deferred.isDone(reading));
+    yield* Fiber.join(writer);
+    assert.include(result.context, "Shared summary");
+    assert.deepEqual(
+      result.messages.map((m) => m.text),
+      ["Original"],
+    );
+  }).pipe(Effect.provide(fileHandoffLayer), Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("rolls back provisional history after a file-backed handoff fit check", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const original = item(0, "Provisional");
+    const { store, handoff } = yield* fixture([original]);
+    const id = ContextHandoffId.make("not-yet-committed");
+    const result = yield* store.resolveContextHistory({
+      handoffs: [
+        {
+          ...handoff,
+          id,
+          historySource: {
+            ...handoff.historySource!,
+            id,
+            entries: [{ threadId, itemId: original.id }],
+          },
+        },
+      ],
+      budget: 16_000,
+      coverage: "Earlier",
+      alreadyDeliveredItemIds: new Set(),
+    });
+    assert.deepEqual(
+      result.messages.map((m) => m.text),
+      ["Provisional"],
+    );
+    assert.deepEqual(yield* sql`SELECT 1 FROM scient_handoff_history WHERE source_id=${id}`, []);
+  }).pipe(Effect.provide(fileHandoffLayer), Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("validates cold legacy history on the writer of a file-backed database", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const text = "Original cold legacy constraints 🧪";
+    const original = item(0, text);
+    const { store, handoff } = yield* fixture([original]);
+    const { historySource: _source, ...legacy } = handoff;
+    const body = encodeHandoff({
+      ...legacy,
+      history: { ...legacy.history!, messages: [historicalMessage(original)!] },
+    });
+    const sourceId = `legacy-projection:${handoff.id}`;
+    yield* sql`UPDATE orchestration_v2_projection_context_handoffs
+        SET payload_json = ${body} WHERE context_handoff_id = ${handoff.id}`;
+    yield* sql`INSERT INTO scient_handoff_legacy_sources (source_id, payload_json)
+        VALUES (${sourceId}, ${body})`;
+    const cold = yield* sql`SELECT messages_indexed, shape_json
+        FROM scient_handoff_legacy_sources WHERE source_id = ${sourceId}`;
+    assert.deepEqual(cold, [{ messages_indexed: 0, shape_json: null }]);
+
+    assert.deepEqual(yield* store.getUnreadableThreadIds(), []);
+    const indexed = yield* sql<{
+      readonly messages_indexed: number;
+      readonly shape_json: string | null;
+      readonly payload_json: string;
+    }>`
         SELECT messages_indexed, shape_json, payload_json FROM scient_handoff_legacy_sources
         WHERE source_id = ${sourceId}`;
-      assert.equal(indexed[0]!.messages_indexed, 1);
-      assert.isNotNull(indexed[0]!.shape_json);
-      assert.equal(indexed[0]!.payload_json, body);
-      const records = yield* store.getThreadRecords(threadId, ["contextHandoffs"]);
-      const compact = records.contextHandoffs.find((candidate) => candidate.id === handoff.id)!;
-      const recovered = yield* store.resolveContextHistory({
-        handoffs: [compact],
-        budget: 16_000,
-        coverage: "Cold recovery",
-        alreadyDeliveredItemIds: new Set(),
-      });
-      assert.deepEqual(
-        recovered.messages.map((message) => message.text),
-        [text],
-      );
-      yield* sql`UPDATE scient_handoff_legacy_messages SET metadata_json = 'null'
+    assert.equal(indexed[0]!.messages_indexed, 1);
+    assert.isNotNull(indexed[0]!.shape_json);
+    assert.equal(indexed[0]!.payload_json, body);
+    const records = yield* store.getThreadRecords(threadId, ["contextHandoffs"]);
+    const compact = records.contextHandoffs.find((candidate) => candidate.id === handoff.id)!;
+    // Exercise delivery before the startup scan has indexed the source, too.
+    yield* sql`DELETE FROM scient_handoff_legacy_messages WHERE source_id = ${sourceId}`;
+    yield* sql`UPDATE scient_handoff_legacy_sources SET messages_indexed = 0, shape_json = NULL
+      WHERE source_id = ${sourceId}`;
+    const recovered = yield* store.resolveContextHistory({
+      handoffs: [compact],
+      budget: 16_000,
+      coverage: "Cold recovery",
+      alreadyDeliveredItemIds: new Set(),
+    });
+    assert.deepEqual(
+      recovered.messages.map((message) => message.text),
+      [text],
+    );
+    yield* sql`UPDATE scient_handoff_legacy_messages SET metadata_json = 'null'
         WHERE source_id = ${sourceId}`;
-      assert.deepEqual(yield* store.getUnreadableThreadIds(), [threadId]);
-    }).pipe(Effect.provide(dependencies));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    assert.deepEqual(yield* store.getUnreadableThreadIds(), [threadId]);
+  }).pipe(Effect.provide(fileHandoffLayer), Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("serves a legacy handoff summary and history after pruning deletes its event", () =>
