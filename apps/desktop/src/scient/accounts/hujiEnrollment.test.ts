@@ -2,7 +2,7 @@
 import * as NodeBuffer from "node:buffer";
 import { AccountId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { enrollHuji, finishHujiTrial, type HujiStage } from "./hujiEnrollment.ts";
+import { enrollHuji, finishHujiTrial, hujiClosedAt, type HujiStage } from "./hujiEnrollment.ts";
 
 const fixture = vi.hoisted(() => ({
   uri: "",
@@ -351,3 +351,13 @@ it.each([
     }
   },
 );
+
+it("groups early exits by the step reached without any page data", () => {
+  expect(hujiClosedAt(undefined)).toBe("starting");
+  expect(hujiClosedAt("details")).toBe("details");
+  expect(hujiClosedAt("verification")).toBe("verification");
+  expect(hujiClosedAt("manual-reveal")).toBe("reveal");
+  expect(hujiClosedAt("unreadable")).toBe("capture");
+  expect(hujiClosedAt("manual-pin")).toBe("manual_pin");
+  expect(hujiClosedAt("page-error")).toBe("blocked");
+});

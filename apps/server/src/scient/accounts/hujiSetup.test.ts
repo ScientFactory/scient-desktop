@@ -5,8 +5,11 @@ import { sealPageSecrets } from "@t3tools/shared/scientPageSeal";
 import { it, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
+import { TestClock } from "effect/testing";
 import { TOTP } from "otpauth";
 import { consumeHujiCapture, reportHujiFailure, matchedHujiKey, prepareHuji } from "./hujiSetup.ts";
+import { HujiTrial, observeHujiTrial } from "./hujiDiagnostics.ts";
+import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
 import { parseTotp } from "./signIn/totp.ts";
 
 it("checks timing locally, including keys without an interval", () => {
@@ -76,6 +79,18 @@ it.effect("binds a HUJI capture to the login, ID, revision and time, and consume
     const omitted = new URL(
       `otpauth://totp/OTP?secret=${token.secret.base32}&issuer=Hebrew%20University`,
     );
+    const timing = (uri: string) =>
+      observeHujiTrial(
+        undefined,
+        "guided",
+        Effect.gen(function* () {
+          yield* fromHuji(uri);
+          return (yield* HujiTrial)?.timing;
+        }),
+      );
+    expect(yield* timing(omitted.href)).toBe("default");
+    for (const period of [30, 60])
+      expect(yield* timing(omitted.href + "&period=" + period)).toBe("explicit");
     const direct = yield* fromHuji(omitted.href);
     expect(parseTotp(direct.hujiSetup!.key!)).toMatchObject({
       period: 60,
@@ -116,3 +131,70 @@ it("uses enrollment timing without a phone, but never guesses for an unlabelled 
   }
   expect(() => matchedHujiKey(new TOTP({ period: 120 }).toString(), undefined, now)).toThrow();
 });
+
+it.effect("reports local setup failures without the input and isolates failed telemetry", () =>
+  Effect.gen(function* () {
+    const events: unknown[] = [];
+    const analytics = AnalyticsService.of({
+      recordOwners: () => Effect.void,
+      flush: Effect.void,
+      record: (name, properties) =>
+        Effect.sync(() => {
+          events.push({ name, properties });
+          throw Error("synthetic analytics failure");
+        }),
+    });
+    const input = {
+      accountId: AccountId.make("acc_synthetic01"),
+      threadId: ThreadId.make("scient-accounts-check"),
+      hujiSetup: {
+        id: "123456789",
+        pin: "1234",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+        key: "JBSWY3DPEHPK3PXP",
+      },
+    };
+    const failed = yield* Effect.flip(
+      observeHujiTrial(analytics, "import", prepareHuji(input, undefined)),
+    );
+    expect(failed.message).toContain("confirm the timing");
+    expect(events).toEqual([
+      {
+        name: "feature.used",
+        properties: {
+          feature: "accounts.huji_trial",
+          variant: "import",
+          stage: "sample_required",
+          timing: "unknown",
+          interval: "unknown",
+          outcome: "error",
+          response: "none",
+          refusalBefore: false,
+          navigation: "unknown",
+        },
+      },
+    ]);
+    yield* TestClock.adjust("1 hour");
+    const now = yield* Clock.currentTimeMillis;
+    const sample = new TOTP({ period: 30, secret: input.hujiSetup.key }).generate({
+      timestamp: now,
+    });
+    const source = yield* observeHujiTrial(
+      analytics,
+      "import",
+      Effect.gen(function* () {
+        yield* prepareHuji({ ...input, hujiSetup: { ...input.hujiSetup, sample } }, undefined);
+        return yield* Effect.currentSpan.pipe(Effect.orDie);
+      }),
+    );
+    expect(source.name).toBe("Accounts.hujiTrial");
+    expect(Object.fromEntries(source.attributes)).toMatchObject({
+      "huji.route": "import",
+      "huji.stage": "preflight",
+      "huji.timingSource": "sample",
+    });
+    expect(JSON.stringify(Object.fromEntries(source.attributes))).not.toContain(
+      input.hujiSetup.key,
+    );
+  }),
+);

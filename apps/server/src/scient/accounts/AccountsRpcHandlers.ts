@@ -53,6 +53,7 @@ import * as Queue from "effect/Queue";
 import { makeSignInAttempts } from "./agent/signInAttempts.ts";
 import { AccountsService, type AccountsServiceShape } from "./AccountsService.ts";
 import { checkKey } from "./keyCheck.ts";
+import { observeHujiTrial } from "./hujiDiagnostics.ts";
 import { prepareHuji, reportHujiFailure, type PreparedSignIn } from "./hujiSetup.ts";
 import { keepFromPage } from "./twoFactorSetup.ts";
 import { RemoteSessions, type AccountsCallerSession } from "./remoteSessions.ts";
@@ -234,14 +235,18 @@ export const makeAccountsRpcHandlers = ({
       ? Effect.map(speechConsumers, (consumers) => ({ ...snapshot, speechConsumers: consumers }))
       : Effect.succeed(snapshot);
   };
-  const signInAsPerson = (input: PreparedSignIn) =>
-    prepareHuji(input, pageSealKey).pipe(
+  const signInAsPerson = (input: PreparedSignIn) => {
+    const attempt = prepareHuji(input, pageSealKey).pipe(
       Effect.flatMap((ready) =>
         papers
           .signInAsPerson(ready)
           .pipe(Effect.mapError((error) => reportHujiFailure(ready, error))),
       ),
     );
+    return input.hujiSetup
+      ? observeHujiTrial(analytics, input.hujiSetup.sealed ? "guided" : "import", attempt)
+      : attempt;
+  };
   const observedSessions = new Set<string>();
   const attributes = { "rpc.aggregate": "accounts" };
   const observe = <A, E, R>(method: string, effect: Effect.Effect<A, E, R>) =>

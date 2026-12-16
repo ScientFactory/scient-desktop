@@ -28,6 +28,10 @@ import {
   DialogFooter,
 } from "~/components/ui/dialog";
 import { DiscoveryList, DiscoveryListRow } from "~/components/ui/discovery-list";
+import {
+  beginAccountBrowserObservation,
+  recordAccountBrowserEvent,
+} from "../analytics/accountBrowserAnalytics";
 import { readImageQr } from "./imageQr";
 import { useAccountCommand } from "./useAccounts";
 import { accountsState } from "./accountsState";
@@ -91,18 +95,26 @@ export function HujiSetup({
   const read = async (image: File) => {
     setBusy(true);
     setError("");
+    const observation = beginAccountBrowserObservation(environmentId);
     const data =
       image.size <= 10_000_000 ? await readImageQr(image).catch(() => undefined) : undefined;
     setBusy(false);
     if (!data || !/^otpauth(?:-migration)?:\/\//.test(data)) {
+      observation.record("accounts.huji_setup", { variant: "import", stage: "invalid_image" });
       setError(gt`Choose a clear image of the HUJI setup QR under 10 MB.`);
       return;
     }
     if (!singleAuthenticatorEntry(data)) {
+      observation.record("accounts.huji_setup", { variant: "import", stage: "multiple_entries" });
       setError(gt`Export only the HUJI entry from your authenticator.`);
       return;
     }
-    setNeedsSample(!hasAuthenticatorPeriod(data));
+    const needsCode = !hasAuthenticatorPeriod(data);
+    observation.record("accounts.huji_setup", {
+      variant: "import",
+      stage: needsCode ? "sample_required" : "ready",
+    });
+    setNeedsSample(needsCode);
     qr.current = data;
     setHasQr(true);
     go("review");
@@ -119,8 +131,11 @@ export function HujiSetup({
     }
     setBusy(true);
     setError("");
+    const observation = beginAccountBrowserObservation(environmentId);
+    observation.record("accounts.huji_setup", { variant: "guided", stage: "opening" });
     const data = await window.desktopBridge?.accounts
       ?.enrollHuji?.({
+        reportClose: true,
         accountId: account.accountId,
         updatedAt: account.updatedAt,
         email: email.trim(),
@@ -130,13 +145,23 @@ export function HujiSetup({
       .catch(() => undefined);
     setBusy(false);
     if (data === undefined) {
+      observation.record("accounts.huji_setup", { variant: "guided", stage: "unavailable" });
       setError(gt`Could not open HUJI. Try importing your setup QR instead.`);
       return;
     }
-    if (!data) {
+    if (!data || "closedAt" in data) {
+      observation.record("accounts.huji_setup", {
+        variant: "guided",
+        stage: "closed",
+        ...(data ? { closedAt: data.closedAt } : {}),
+      });
       go("start");
       return;
     }
+    observation.record("accounts.huji_setup", {
+      variant: "guided",
+      stage: !data.hasPin ? "manual_pin" : data.needsSample ? "sample_required" : "captured",
+    });
     setEnrolledId(value);
     setCaptured(data);
     setNeedsSample(!!data.needsSample);
@@ -304,14 +329,26 @@ export function HujiSetup({
                       icon={<GraduationCapIcon />}
                       title={gt`Continue with HUJI`}
                       description={gt`Use Scient as your authenticator`}
-                      onClick={() => go("enroll")}
+                      onClick={() => {
+                        recordAccountBrowserEvent(environmentId, "accounts.huji_setup", {
+                          variant: "guided",
+                          stage: "started",
+                        });
+                        go("enroll");
+                      }}
                     />
                   )}
                   <DiscoveryListRow
                     icon={<SmartphoneIcon />}
                     title={gt`Use existing setup`}
                     description={gt`Import a QR image or setup key`}
-                    onClick={() => go("existing")}
+                    onClick={() => {
+                      recordAccountBrowserEvent(environmentId, "accounts.huji_setup", {
+                        variant: "import",
+                        stage: "started",
+                      });
+                      go("existing");
+                    }}
                   />
                 </DiscoveryList>
                 <details className="text-muted-foreground">

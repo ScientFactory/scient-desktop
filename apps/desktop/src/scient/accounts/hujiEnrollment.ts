@@ -1,6 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Each enrollment has a unique in-memory browser partition.
 import * as NodeCrypto from "node:crypto";
-import { AccountId, AccountSetupPage, type HujiTrialStop } from "@t3tools/contracts";
+import {
+  AccountId,
+  AccountSetupPage,
+  type HujiClosedAt,
+  type HujiTrialStop,
+} from "@t3tools/contracts";
 import { readQr } from "@t3tools/shared/scientSetupQr";
 import { setupImageScript } from "@t3tools/shared/scientSetupPage";
 import { sealPageSecrets } from "@t3tools/shared/scientPageSeal";
@@ -12,6 +17,7 @@ import { PRELOAD_WORLD_ID } from "./loginFields.ts";
 const origin = "https://gauth.huji.ac.il";
 export const Enrollment = Schema.Struct({
   accountId: AccountId,
+  reportClose: Schema.optional(Schema.Literal(true)),
   hebrew: Schema.optional(Schema.Literal(true)),
   updatedAt: Schema.String.check(Schema.isMaxLength(64)),
   id: Schema.String.check(Schema.isPattern(/^\d{9}$/)),
@@ -186,6 +192,28 @@ export type HujiStage =
   | "seal-failed"
   | "manual-pin"
   | "trial";
+
+export function hujiClosedAt(stage: HujiStage | undefined): HujiClosedAt {
+  switch (stage) {
+    case undefined:
+      return "starting";
+    case "details":
+    case "verification":
+      return stage;
+    case "manual-pin":
+      return "manual_pin";
+    case "image":
+    case "missing-pin":
+    case "capture-invalid":
+    case "no-pixels":
+    case "unreadable":
+    case "unsupported":
+    case "seal-failed":
+      return "capture";
+    default:
+      return waitingStages.some((item) => item === stage) ? "reveal" : "blocked";
+  }
+}
 
 type Result = { sealed: string; hasPin: boolean; needsSample: boolean; trialId?: string } | null;
 // The desktop receives only a completion signal, scoped to the requesting app window.

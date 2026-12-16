@@ -1,6 +1,16 @@
 import type { BrowserImportResult, BrowserImportSourceId } from "../browserImport.ts";
 import type { AccountPageOffer, HujiTrialStop, SessionCookie } from "./accounts.ts";
 
+/** The last broad step when a HUJI window closed without handing off a setup. */
+export type HujiClosedAt =
+  | "starting"
+  | "details"
+  | "verification"
+  | "reveal"
+  | "capture"
+  | "blocked"
+  | "manual_pin";
+
 /** A profile found in another browser on this machine; metadata only, never its sign-ins. */
 export interface DesktopSourceProfileDetails {
   readonly sourceId: BrowserImportSourceId;
@@ -442,17 +452,22 @@ export interface DesktopAccountsBridge {
    */
   /** Only a sealed enrollment may leave the dedicated HUJI window. */
   readonly enrollHuji?: (input: {
+    reportClose?: true;
     hebrew?: true;
     accountId: string;
     updatedAt: string;
     email: string;
     id: string;
-  }) => Promise<{
-    sealed: string;
-    hasPin: boolean;
-    needsSample?: boolean;
-    trialId?: string;
-  } | null>;
+  }) => Promise<
+    | {
+        sealed: string;
+        hasPin: boolean;
+        needsSample?: boolean;
+        trialId?: string;
+      }
+    | { closedAt: HujiClosedAt }
+    | null
+  >;
   readonly finishHujiTrial?: (input: {
     trialId: string;
     success: boolean;

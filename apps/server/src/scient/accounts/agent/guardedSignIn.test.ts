@@ -25,6 +25,8 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
 import { signInStopScript } from "../signIn/detection.ts";
+import { HujiTrial, observeHujiTrial } from "../hujiDiagnostics.ts";
+import { AnalyticsService } from "../../../telemetry/AnalyticsService.ts";
 import { CredentialAnalytics } from "../../../telemetry/CredentialAnalytics.ts";
 import { BackgroundPolicy } from "../../../background/BackgroundPolicy.ts";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
@@ -2365,6 +2367,7 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
     for (const scenario of [
       "accepted",
       "declined",
+      "returned",
       "existing",
       "manual",
       "challenge",
@@ -2375,7 +2378,7 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
       const attempt = world([base], undefined, new Set(), undefined, "incognito", () => {
         const sent = attempt.operations.includes("click");
         return scenario === "existing" || (sent && scenario === "accepted")
-          ? { ...signedInPage, origin }
+          ? { ...signedInPage, origin, document: 2 }
           : {
               ...signInPage(origin),
               url: origin + "/simplesaml/module.php/hujicc/login",
@@ -2383,7 +2386,9 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
               ...(scenario === "challenge" ? { challenge: "captcha" as const } : {}),
               ...(scenario === "broken" ? { broken: true as const } : {}),
               ...(scenario === "limited" ? { limited: true as const } : {}),
-              refused: sent,
+              document: sent ? 2 : 1,
+              refused: sent && scenario !== "returned",
+              ...(sent ? { notice: "synthetic private notice" } : {}),
             };
       });
       const caller: SignInCaller = {
@@ -2396,18 +2401,39 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
           sample: "",
         },
       };
-      const result = yield* attempt.run(
-        base,
-        caller,
-        AccountsService.of({
-          ...attempt.service,
-          save: (input, version) =>
-            Effect.sync(() => {
-              expect(version).toBe(base.updatedAt);
-              expect(input.details).toMatchObject({ hujiOtp: 60 });
-              saved.push(input.name);
-              return { accountId: base.accountId };
+      const events: unknown[] = [];
+      const analytics = AnalyticsService.of({
+        recordOwners: () => Effect.void,
+        flush: Effect.void,
+        record: (name, properties) =>
+          Effect.sync(() => {
+            events.push({ name, properties });
+            return true;
+          }),
+      });
+      const result = yield* observeHujiTrial(
+        analytics,
+        "guided",
+        Effect.gen(function* () {
+          const trial = yield* HujiTrial;
+          if (trial) {
+            trial.stage = "preflight";
+            trial.timing = "explicit";
+          }
+          return yield* attempt.run(
+            base,
+            caller,
+            AccountsService.of({
+              ...attempt.service,
+              save: (input, version) =>
+                Effect.sync(() => {
+                  expect(version).toBe(base.updatedAt);
+                  expect(input.details).toMatchObject({ hujiOtp: 60 });
+                  saved.push(input.name);
+                  return { accountId: base.accountId };
+                }),
             }),
+          );
         }),
       );
       expect(result.outcome, scenario).toBe(scenario === "accepted" ? "signed-in" : "failed");
@@ -2417,6 +2443,37 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
         ["broken", "loading"],
         ["limited", "limited"],
       ]).get(scenario);
+      const dispatched = !stop && scenario !== "existing";
+      expect(events, scenario).toEqual([
+        {
+          name: "feature.used",
+          properties: {
+            feature: "accounts.huji_trial",
+            variant: "guided",
+            timing: "explicit",
+            interval: 60,
+            outcome: scenario === "accepted" ? "ok" : "error",
+            stage:
+              stop ??
+              (scenario === "accepted"
+                ? "saved"
+                : scenario === "declined"
+                  ? "refused"
+                  : scenario === "returned"
+                    ? "form_returned"
+                    : "preflight"),
+            refusalBefore: false,
+            navigation: dispatched ? "changed" : "unknown",
+            response: !dispatched
+              ? "none"
+              : scenario === "declined"
+                ? "refusal"
+                : scenario === "returned"
+                  ? "form"
+                  : "other",
+          },
+        },
+      ]);
       if (stop) {
         expect(result).toMatchObject({
           hujiTrialStop: stop,
@@ -2429,6 +2486,7 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
         expect(result).toMatchObject({ message: expect.stringContaining("With OTP") });
       }
       if (scenario === "declined") {
+        expect(result).toMatchObject({ message: expect.stringContaining("couldn’t tell") });
         const retry = yield* Effect.result(attempt.run(base, caller));
         expect(retry._tag).toBe("Failure");
         if (retry._tag === "Failure") expect(retry.failure.message).toContain("Wait a minute");

@@ -17,6 +17,7 @@ const SERVER_OBSERVED_OPERATIONS: ReadonlySet<string> = new Set([
 const FENCED_FEATURES: ReadonlySet<string> = new Set([
   "accounts.google_signin.blocked",
   "accounts.browser_window",
+  "accounts.huji_setup",
   "accounts.browser_import",
   "accounts.google_copy.checked",
   "accounts.google_copy.ended",

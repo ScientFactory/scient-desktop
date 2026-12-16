@@ -1,4 +1,10 @@
-import { Enrollment, enrollHuji, finishHujiTrial, type HujiStage } from "./hujiEnrollment.ts";
+import {
+  Enrollment,
+  enrollHuji,
+  finishHujiTrial,
+  hujiClosedAt,
+  type HujiStage,
+} from "./hujiEnrollment.ts";
 import { previewOwner } from "../multiWindow/previewHostWindows.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Local restart request binds the vault marker to a native confirmation.
 import {
@@ -1120,6 +1126,12 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
           ),
         catch: unavailable,
       }).pipe(
+        // Older renderers expect null on close.
+        Effect.map((result) =>
+          result === null && input.value.reportClose
+            ? { closedAt: hujiClosedAt(lastStage) }
+            : result,
+        ),
         Effect.ensuring(
           Effect.suspend(() =>
             Effect.annotateCurrentSpan({

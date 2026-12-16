@@ -2254,6 +2254,10 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   When the guide closes or hands off to a trial, the desktop trace for `DesktopAccounts.enrollHuji`
   records distinct stages in first-seen order (`huji.stages`) and the last observation (`huji.lastStage`).
   These use fixed labels only. Never include page content, URLs, errors or account details.
+  The server trace for `Accounts.hujiTrial` pairs `huji.interval` with `huji.timingSource` (explicit, local sample,
+  HUJI default or unknown). It records the trial stage, outcome, whether a refusal appeared
+  before dispatch, the last page category afterward and whether the document changed. A
+  general refusal does not establish which detail failed. A saved setup requires a verified trial.
   The setup thread uses an isolated server browser context, even with the desktop open.
   On the HUJI login page the trial may choose **With OTP** once, then checks the form
   again. A private trial stops at a handoff. It allows 30 seconds to submit and up to a minute

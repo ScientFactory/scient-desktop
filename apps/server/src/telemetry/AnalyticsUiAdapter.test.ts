@@ -118,6 +118,27 @@ describe("UI operation collection context", () => {
     }).pipe(Effect.provide(NodeCrypto.layer)),
   );
 
+  it.effect("accepts HUJI setup stages only in the original collection context", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const ui = makeAnalyticsUiAdapter(f.service, { available: true });
+      const context = (yield* ui.status).collectionContext;
+      const event = {
+        name: "feature.used",
+        properties: { feature: "accounts.huji_setup", stage: "closed", variant: "guided" },
+      };
+      expect(yield* ui.record(event)).toEqual({ accepted: false });
+      expect(yield* ui.record({ ...event, collectionContext: context })).toEqual({
+        accepted: true,
+      });
+      const restarted = makeAnalyticsUiAdapter(f.service, { available: true });
+      expect(yield* restarted.record({ ...event, collectionContext: context })).toEqual({
+        accepted: false,
+      });
+      expect(f.events).toEqual([event]);
+    }).pipe(Effect.provide(NodeCrypto.layer)),
+  );
+
   it.effect("drops a repair answer whose consent context is gone", () =>
     Effect.gen(function* () {
       const f = fixture();

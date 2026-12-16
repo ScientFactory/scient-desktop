@@ -44,6 +44,7 @@ import {
   signInReturn,
   universityDetails,
 } from "@t3tools/shared/scientPaperLinks";
+import { HujiTrial } from "../hujiDiagnostics.ts";
 import { type PreparedSignIn, checkHujiCapture, consumeHujiCapture } from "../hujiSetup.ts";
 import { parseTotp } from "../signIn/totp.ts";
 import * as Clock from "effect/Clock";
@@ -1021,9 +1022,30 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     };
     let opened: PreviewTabId | undefined;
     let submitted = false;
+    const diagnostic = yield* HujiTrial;
+    if (diagnostic) diagnostic.interval = period;
+    let previousDocument: number | undefined;
     const result = yield* signIn(session, trial, values, undefined, {
       userRun: true,
       newTab: true,
+      onPage: (page) => {
+        if (!diagnostic) return;
+        if (!submitted) {
+          previousDocument = page.document;
+          diagnostic.refusalBefore = page.refused;
+          return;
+        }
+        diagnostic.stage = "checking";
+        diagnostic.response = page.captcha
+          ? "challenge"
+          : page.refused
+            ? "refusal"
+            : page.password
+              ? "form"
+              : "other";
+        if (previousDocument !== undefined && page.document !== undefined)
+          diagnostic.navigation = page.document === previousDocument ? "same" : "changed";
+      },
       beforeHujiSubmit: Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis;
         const error = consumeHujiCapture(draft.capture, at);
@@ -1034,6 +1056,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
             message: "Scient already tried this setup.",
           });
         submitted = true;
+        if (diagnostic) diagnostic.stage = "dispatch";
         hujiRetryAt.set(key, at + 60000);
       }),
       stopAtCode: true,
@@ -1059,6 +1082,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         Effect.gen(function* () {
           yield* Effect.sleep("30 seconds");
           if (submitted) yield* Effect.sleep("30 seconds");
+          if (diagnostic) diagnostic.stage = "timeout";
           return yield* new AccountsError({
             reason: "unavailable",
             message: submitted
@@ -1087,18 +1111,29 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
             message:
               "The private HUJI sign-in could not start. No code was sent. Nothing was saved.",
           };
+        if (diagnostic) diagnostic.stage = stop;
         yield* Effect.annotateCurrentSpan("huji.trialStop", stop);
         return { outcome: "failed", hujiTrialStop: stop, message: hujiStopMessage[stop] };
       }
+      if (diagnostic)
+        diagnostic.stage =
+          result.outcome === "limited"
+            ? "limited"
+            : result.outcome === "password-rejected"
+              ? "refused"
+              : "passwordReturned" in result && result.passwordReturned
+                ? "form_returned"
+                : "unconfirmed";
       return {
         outcome: "failed",
         message:
           result.outcome === "password-rejected"
-            ? "HUJI declined the code. Check your PIN and ID. Nothing was saved."
-            : "HUJI did not confirm the new codes. Check your setup before trying again. Nothing was saved.",
+            ? "HUJI didn’t accept the sign-in. Scient couldn’t tell which detail failed. Nothing was saved."
+            : "HUJI didn’t confirm the sign-in. Nothing was saved.",
       };
     }
     hujiRetryAt.delete(key);
+    if (diagnostic) diagnostic.stage = "saving";
     yield* accounts.save(
       {
         accountId,
@@ -1112,6 +1147,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       },
       draft.updatedAt,
     );
+    if (diagnostic) diagnostic.stage = "saved";
     return { outcome: "signed-in", tabId: result.tabId, accountId };
   }
 

@@ -13,6 +13,7 @@ import * as Clock from "effect/Clock";
 import * as Schema from "effect/Schema";
 import { readQr } from "@t3tools/shared/scientSetupQr";
 import { parseAuthenticatorExport, isAuthenticatorExport } from "./authenticatorImport.ts";
+import { HujiTrial } from "./hujiDiagnostics.ts";
 import { hujiAuthenticator, parseTotp } from "./signIn/totp.ts";
 
 type Setup = NonNullable<AccountSignInAsPersonInput["hujiSetup"]>;
@@ -76,8 +77,9 @@ function enrollment(
   // Only this authenticated capture has that provenance. Respect explicit
   // settings, and retain local matching for older clients supplying a sample.
   const uri = new URL([...choices][0]!);
-  if (!setup.sample && !uri.searchParams.has("period")) uri.search += "&period=60";
-  return { key: uri.href, pin: setup.pin ?? data.pin, seal: h };
+  const assumed = !setup.sample && !uri.searchParams.has("period");
+  if (assumed) uri.search += "&period=60";
+  return { key: uri.href, pin: setup.pin ?? data.pin, seal: h, assumed };
 }
 
 const phoneCodeRequired = new Error("Phone code required");
@@ -155,6 +157,7 @@ export const prepareHuji = Effect.fn("Accounts.prepareHuji")(function* (
 ): Effect.fn.Return<PreparedSignIn, AccountsError> {
   const setup = input.hujiSetup;
   if (!setup) return input;
+  const trial = yield* HujiTrial;
   const now = yield* Clock.currentTimeMillis;
   const data = yield* Effect.try({
     try: () => enrollment(input, setup, sealKey, now),
@@ -163,7 +166,16 @@ export const prepareHuji = Effect.fn("Accounts.prepareHuji")(function* (
   return yield* Effect.try({
     try: () => {
       if (!data.key || !data.pin || input.tabId || input.discardIfUnfinished) throw Error();
+      if (trial)
+        trial.timing = data.assumed
+          ? "default"
+          : hasAuthenticatorPeriod(data.key)
+            ? "explicit"
+            : setup.sample
+              ? "sample"
+              : "unknown";
       const key = matchedHujiKey(data.key, setup.sample, now);
+      if (trial) trial.stage = "preflight";
       return {
         accountId: input.accountId,
         threadId: input.threadId,
@@ -178,8 +190,10 @@ export const prepareHuji = Effect.fn("Accounts.prepareHuji")(function* (
         },
       };
     },
-    catch: (error) =>
-      new AccountsError({
+    catch: (error) => {
+      if (trial && error === phoneCodeRequired) trial.stage = "sample_required";
+      if (trial && error === phoneCodeMismatch) trial.stage = "sample_mismatch";
+      return new AccountsError({
         reason: "invalid-input",
         message:
           error === phoneCodeRequired
@@ -187,6 +201,7 @@ export const prepareHuji = Effect.fn("Accounts.prepareHuji")(function* (
             : error === phoneCodeMismatch
               ? "This code doesn’t match. Try the next code from the same HUJI entry. Nothing was sent."
               : "Couldn’t read this setup. Choose the original HUJI QR or key. Nothing was sent.",
-      }),
+      });
+    },
   });
 });

@@ -62,10 +62,15 @@ const browser = vi.hoisted(() => ({
   open: vi.fn(),
   signIn: vi.fn(),
   setupError: vi.fn(),
+  record: vi.fn(),
   saved: [] as unknown[],
 }));
 vi.mock("~/scient/sameHost", async () => ({
   sameHostEnvironmentIdsAtom: (await import("effect/reactivity")).Atom.make(new Set(["synthetic"])),
+}));
+vi.mock("../analytics/accountBrowserAnalytics", async (original) => ({
+  ...(await original<typeof import("../analytics/accountBrowserAnalytics")>()),
+  beginAccountBrowserObservation: () => ({ record: browser.record }),
 }));
 vi.mock("./useAccountBrowser", () => ({ useAccountBrowser: () => browser.open }));
 vi.mock("./useSignIn", () => ({ useSignIn: () => browser.signIn }));
@@ -295,12 +300,15 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   };
   const finishHujiTrial = vi.fn(async () => undefined);
   const enrollHuji = vi.fn(
-    async (): Promise<{
-      sealed: string;
-      hasPin: boolean;
-      needsSample?: boolean;
-      trialId?: string;
-    }> => ({ sealed: "synthetic-capture", hasPin: true, trialId: "trial" }),
+    async (): Promise<
+      | { closedAt: "capture" }
+      | {
+          sealed: string;
+          hasPin: boolean;
+          needsSample?: boolean;
+          trialId?: string;
+        }
+    > => ({ sealed: "synthetic-capture", hasPin: true, trialId: "trial" }),
   );
   using _bridge = stubGlobal("desktopBridge", {
     accounts: { enrollHuji, finishHujiTrial, signedInSites: vi.fn(async () => []) },
@@ -345,7 +353,12 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   });
   await proceed.click();
   await expect.element(page.getByText("QR code and PIN received from HUJI")).toBeVisible();
+  expect(browser.record.mock.calls.slice(-2)).toEqual([
+    ["accounts.huji_setup", { variant: "guided", stage: "opening" }],
+    ["accounts.huji_setup", { variant: "guided", stage: "captured" }],
+  ]);
   expect(enrollHuji).toHaveBeenCalledWith({
+    reportClose: true,
     accountId: account.accountId,
     id: "023456789",
     email: "reader@mail.huji.ac.il",
@@ -403,6 +416,31 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   expect(finishHujiTrial).toHaveBeenLastCalledWith({ trialId: "trial", success: true });
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await guide.click();
+  const beforeClose = browser.saved.length;
+  enrollHuji.mockResolvedValueOnce({ closedAt: "capture" });
+  await page.getByRole("button", { name: /Continue with HUJI/ }).click();
+  await idField.fill("023456789");
+  await page.getByLabelText("University email").fill("reader@mail.huji.ac.il");
+  await proceed.click();
+  await expect.element(page.getByRole("button", { name: /Continue with HUJI/ })).toBeVisible();
+  expect(browser.saved).toHaveLength(beforeClose);
+  expect(browser.record).toHaveBeenLastCalledWith("accounts.huji_setup", {
+    variant: "guided",
+    stage: "closed",
+    closedAt: "capture",
+  });
+  browser.setupError.mockReturnValueOnce({
+    ok: false,
+    resetHujiSetup: true,
+    message:
+      "HUJI didn’t accept the sign-in. Scient couldn’t tell which detail failed. Nothing was saved.",
+  });
+  await page.getByRole("button", { name: /Continue with HUJI/ }).click();
+  await idField.fill("023456789");
+  await proceed.click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("Scient couldn’t tell which detail failed. Nothing was saved.");
   // Older desktop bridges can still request a sample.
   enrollHuji.mockResolvedValueOnce({
     sealed: "synthetic-no-interval",

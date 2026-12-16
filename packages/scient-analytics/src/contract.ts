@@ -2066,9 +2066,78 @@ function normalizeEvent(
     Object.hasOwn(input, "provider") ? input.provider : undefined,
   );
 
+  const feature = input.feature;
+  // No open fields on authenticator setup events, even if a caller passes an entire response.
+  if (
+    name === "feature.used" &&
+    (feature === "accounts.huji_setup" || feature === "accounts.huji_trial")
+  ) {
+    closedEvent(input);
+    const variant = closedCategory(input.variant, ["guided", "import"]);
+    if (feature === "accounts.huji_setup")
+      return event(name, "product", "summary", {
+        feature,
+        variant,
+        browserPlatform: closedCategory(input.browserPlatform, ["macos", "windows", "linux"]),
+        stage: closedCategory(input.stage, [
+          "started",
+          "opening",
+          "unavailable",
+          "closed",
+          "captured",
+          "manual_pin",
+          "sample_required",
+          "invalid_image",
+          "multiple_entries",
+          "ready",
+        ]),
+        ...(input.stage === "closed" && input.closedAt !== undefined
+          ? {
+              closedAt: closedCategory(input.closedAt, [
+                "starting",
+                "details",
+                "verification",
+                "reveal",
+                "capture",
+                "blocked",
+                "manual_pin",
+              ]),
+            }
+          : {}),
+      });
+    return event(name, "product", "summary", {
+      feature,
+      variant,
+      outcome: closedCategory(input.outcome, ["ok", "cancelled", "error"]),
+      stage: closedCategory(input.stage, [
+        "prepare",
+        "sample_required",
+        "sample_mismatch",
+        "preflight",
+        "form",
+        "interaction",
+        "loading",
+        "redirect",
+        "limited",
+        "dispatch",
+        "checking",
+        "timeout",
+        "refused",
+        "form_returned",
+        "unconfirmed",
+        "saving",
+        "saved",
+      ]),
+      timing: closedCategory(input.timing, ["explicit", "sample", "default"]),
+      interval: input.interval === 30 || input.interval === 60 ? input.interval : "unknown",
+      response: closedCategory(input.response, ["none", "form", "challenge", "refusal", "other"]),
+      ...(typeof input.refusalBefore === "boolean" ? { refusalBefore: input.refusalBefore } : {}),
+      navigation: closedCategory(input.navigation, ["same", "changed"]),
+    });
+  }
+
   // WhatsApp has a closed product schema. Consume every key to prevent
   // the inherited open-field fallback from copying any conversation data.
-  const feature = input.feature;
   if (
     (name === "feature.used" || name === "feature.viewed") &&
     typeof feature === "string" &&
