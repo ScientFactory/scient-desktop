@@ -28,6 +28,20 @@ vi.mock(import("~/state/query"), async (original) => ({
   })) as never,
 }));
 
+const preview =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+vi.mock(import("~/assets/assetUrls"), async (original) => ({
+  ...(await original()),
+  useAssetUrls: (environmentId, resources) =>
+    resources.map((resource) =>
+      environmentId === ENVIRONMENT_ID &&
+      resource._tag === "attachment" &&
+      resource.attachmentId === "generated"
+        ? preview
+        : null,
+    ),
+}));
+
 const ENVIRONMENT_ID = EnvironmentId.make("environment-local");
 const CREATED_AT = "2026-03-17T19:12:28.000Z";
 
@@ -168,6 +182,38 @@ async function click(element: HTMLElement) {
   await act(async () => element.click());
 }
 describe("MessagesTimeline messages", () => {
+  it("displays and expands a generated image saved without a preview URL", async () => {
+    const onImageExpand = vi.fn<TimelineProps["onImageExpand"]>();
+    await using screen = await renderTimeline(
+      [
+        message("", {
+          role: "assistant",
+          attachments: [
+            {
+              type: "image",
+              id: "generated",
+              name: "generated-image.png",
+              mimeType: "image/png",
+              sizeBytes: 70,
+            },
+          ],
+        }),
+      ],
+      { onImageExpand },
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector<HTMLImageElement>('img[alt="generated-image.png"]')
+          ?.naturalWidth,
+      ).toBeGreaterThan(0),
+    );
+    await click(screen.button("Preview generated-image.png"));
+    expect(onImageExpand).toHaveBeenCalledWith({
+      index: 0,
+      images: [expect.objectContaining({ src: preview, name: "generated-image.png" })],
+    });
+  });
+
   // regression: dd5876e157 fix(web): preserve Mermaid source when copying selected text (#16249)
   it("exports context records only after selecting the chip, not its link in Mermaid source", async () => {
     const record = {
