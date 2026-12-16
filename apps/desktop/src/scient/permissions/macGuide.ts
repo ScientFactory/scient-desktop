@@ -16,63 +16,56 @@ const reasons = {
 };
 
 export function macGuideHtml(permission: MacPermission, icon: string) {
-  const screen = permission === "screen-recording";
-  const turnOn = screen
-    ? msg("Turn on Scient in the top list")
-    : msg("Turn on the switch next to Scient");
-  const drag = screen
-    ? msg("Drag Scient into the top list")
-    : msg("Drag Scient into the list above");
+  const drag =
+    permission === "screen-recording"
+      ? msg("Drag Scient into the top list")
+      : msg("Drag Scient into the list above");
   const image = `<img src="${escapeHtml(icon)}" alt="" draggable="false">`;
   return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
 <title>${escapeHtml(m(MAC_PERMISSION_SETUP_TITLES[permission]))}</title><style>
-:root { color-scheme: light dark; --base:#fff; --row:#f2f3f6; --text:#191b20; --sub:#595e66; --line:#0002; --link:#0065d6; --ok:#127944; }
+:root { color-scheme: light dark; --base:#fff; --row:#f2f3f6; --text:#191b20; --sub:#595e66; --line:#0002; --link:#0069da; --ok:#127944; }
 @media (prefers-color-scheme:dark) { :root { --base:#26272b; --row:#383940; --text:#f7f8fb; --sub:#c4c6cc; --line:#fff3; --link:#79baff; --ok:#62d69b; } }
 * { box-sizing:border-box }
 [hidden] { display:none!important }
 body { margin:0; color:var(--text); font:14px/1.35 -apple-system,BlinkMacSystemFont,sans-serif; user-select:none; overflow-wrap:anywhere; }
-main { position:relative; margin:3px; padding:14px 16px; border:1px solid var(--line); border-radius:19px; background:var(--base); box-shadow:0 1px 3px #0002; -webkit-app-region:drag; }
-header { font-size:16px; font-weight:650; letter-spacing:-.2px; padding-inline-end:20px; }
-button { color:var(--link); font:inherit; font-weight:500; border:0; background:none; border-radius:6px; padding:3px 0; cursor:pointer; -webkit-app-region:no-drag; }
+main { position:relative; margin:3px; padding:16px 16px 13px; border:1px solid var(--line); border-radius:19px; background:var(--base); box-shadow:0 1px 3px #0002; -webkit-app-region:drag; }
+header { display:flex; align-items:center; gap:14px; padding-inline:14px 21px; font-size:17px; font-weight:650; line-height:1.22; letter-spacing:-.32px; }
+header svg { flex:none; color:var(--link) }
+button { display:flex; align-items:center; justify-content:center; gap:4px; color:var(--link); font:inherit; font-weight:500; border:0; background:none; border-radius:6px; padding:3px 0; cursor:pointer; -webkit-app-region:no-drag; }
 button:hover { text-decoration:underline }
 button:focus-visible { outline:1px solid currentColor; outline-offset:1px; }
-#close { position:absolute; right:7px; top:6px; width:26px; height:26px; padding:0; font-size:20px; color:var(--sub); }
-#close:hover { background:var(--row); text-decoration:none }
-#quiet,#success { display:flex; align-items:center; gap:13px; padding-right:10px; }
-#quiet img { width:48px; height:48px; }
-p { margin:3px 0; color:var(--sub) }
-#guide { position:relative; }
-#guide header { margin-left:54px; min-height:32px; display:flex; align-items:center; }
-#up { position:absolute; left:12px; top:0; color:var(--link); }
-#app { position:relative; display:flex; align-items:center; gap:10px; width:100%; margin:9px 0; padding:6px 10px; background:var(--row); color:var(--text); border:1px solid var(--line); border-radius:11px; cursor:grab; font-size:16px; font-weight:550; text-decoration:none; }
+#close { position:absolute; right:9px; top:9px; width:26px; height:26px; padding:0; color:var(--sub); }
+#close:hover { background:var(--row) }
+#app { position:relative; gap:10px; width:100%; margin:11px 0 9px; padding:7px 12px 7px 9px; background:var(--row); color:var(--text); border:1px solid var(--line); border-radius:11px; cursor:grab; font-size:16px; font-weight:550; letter-spacing:-.18px; text-decoration:none; }
+#app:focus-visible { outline:none; border-color:currentColor }
 #app:active { cursor:grabbing }
-#app:after { content:""; width:14px; height:21px; margin-left:auto; background:radial-gradient(circle,var(--sub) 1.4px,transparent 1.6px) 0 0 / 7px 7px; }
-#app img,#ghost { width:34px; height:34px; pointer-events:none; }
-#ghost { position:absolute; left:10px; top:6px; opacity:0; filter:drop-shadow(0 3px 4px #0003); }
-#ghost svg { position:absolute; right:-3px; bottom:-1px; }
-footer { display:flex; flex-wrap:wrap; align-items:center; gap:4px 16px; font-size:13px; color:var(--sub); }
-footer span { flex:1 0 170px; }
-#success { min-height:70px; font-size:16px; font-weight:600 }
+#app:after { content:""; width:14px; height:21px; margin-left:auto; opacity:.8; background:radial-gradient(circle,var(--sub) 1.3px,transparent 1.6px) 0 0 / 7px 7px; }
+#app img,#ghost { display:block; width:36px; height:36px; pointer-events:none; }
+#ghost { position:absolute; left:9px; top:7px; opacity:0; filter:drop-shadow(0 3px 4px #0003); }
+#ghost svg { position:absolute; right:-5px; bottom:0; }
+footer { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:0 2px; font-size:13.5px; color:var(--sub); }
+#replay { flex:none; font-size:13px; padding-inline:8px; margin-inline-end:6px; }
+#success { display:flex; align-items:center; gap:13px; padding-right:10px; min-height:70px; font-size:16px; font-weight:600 }
 #success svg { color:var(--ok); flex:none; }
 @media(prefers-reduced-motion:no-preference) {
   #success svg { animation:check .22s ease-out }
   @keyframes check { from { opacity:0; transform:scale(.7) } }
 }
 @media(prefers-reduced-motion:reduce) { #replay { display:none } }
-@media(max-width:375px){main{padding:12px}#quiet{gap:9px}#quiet img{width:34px;height:34px}header{font-size:15px}p{font-size:13px}}
+@media(max-width:420px) {
+  main { padding:13px 12px 12px }
+  header { font-size:15px; gap:9px; padding-left:12px }
+  footer { font-size:13px }
+  #replay { margin-inline-end:0 }
+}
 </style></head><body><main id="panel">
-<button id="close" aria-label="${escapeHtml(m(msg("Close permission helper")))}">×</button>
-<section id="quiet">${image}<div><header dir="auto">${escapeHtml(m(turnOn))}</header>
-<p dir="auto">${escapeHtml(m(reasons[permission]))}</p>
-<button id="missing" dir="auto" aria-controls="guide">${escapeHtml(m(msg("Can’t find Scient?")))}</button></div></section>
-<section id="guide" hidden>
-<svg id="up" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 28V4M6 14L16 4L26 14"/></svg>
-<header dir="auto">${escapeHtml(m(drag))}</header>
-<button id="app" draggable="true" aria-label="${escapeHtml(m(msg("Drag Scient to System Settings, or click to reveal in Finder")))}">${image}Scient<span id="ghost" aria-hidden="true">${image}<svg width="16" height="19" viewBox="0 0 16 19"><path fill="#15171b" stroke="white" stroke-width="1.5" d="M1 1L2 16L6 12L9 18L12 16L9 11L15 11Z"/></svg></span></button>
-<footer><span dir="auto">${escapeHtml(m(msg("Or click + in Settings and choose Scient.")))}</span>
-<button id="replay" dir="auto">${escapeHtml(m(msg("Replay")))}</button>
-<button id="back" dir="auto">${escapeHtml(m(msg("Back")))}</button></footer></section>
+<button id="close" aria-label="${escapeHtml(m(msg("Close permission helper")))}"><svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l10 10M3 13L13 3"/></svg></button>
+<section id="guide">
+<header><svg aria-hidden="true" width="28" height="30" viewBox="0 0 28 30" fill="none" stroke="currentColor" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"><path d="M14 27V3M4 13L14 3L24 13"/></svg><span dir="auto">${escapeHtml(m(drag))}</span></header>
+<button id="app" draggable="true" aria-description="${escapeHtml(m(reasons[permission]))}" aria-label="${escapeHtml(m(msg("Drag Scient to System Settings, or click to reveal in Finder")))}">${image}Scient<span id="ghost" aria-hidden="true">${image}<svg width="16" height="19" viewBox="0 0 16 19"><path fill="#15171b" stroke="white" stroke-width="1.5" d="M1 1L2 16L6 12L9 18L12 16L9 11L15 11Z"/></svg></span></button>
+<footer><span dir="auto">${escapeHtml(m(msg("Already listed? Turn on the switch next to Scient.")))}</span>
+<button id="replay" dir="auto"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v5h5M3.4 7.8a7 7 0 1 1 .35 5"/></svg>${escapeHtml(m(msg("Replay")))}</button></footer></section>
 <section id="success" hidden role="status"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="currentColor"/><path stroke="white" stroke-width="3" fill="none" d="M8 16l5 5 11-11"/></svg>${escapeHtml(m(msg("Access allowed")))}</section>
 </main></body></html>`;
 }

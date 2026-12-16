@@ -15,8 +15,8 @@ prompt if one appears. If the keyring cannot be accessed, Scient reports that fa
 cookies can be imported.
 
 On macOS, Scient can import Safari's primary profile. This needs Full Disk Access.
-In the Safari row, choose **Open Settings** and turn on Scient. If it’s missing, select **Can’t find Scient?**
-and drag Scient from the helper into the Full Disk Access list. The profile appears when
+In the Safari row, choose **Open Settings**. Drag Scient from the helper into the Full Disk
+Access list. If Scient is already listed, turn on its switch. The profile appears when
 Scient detects access. If macOS asks you to quit and
 reopen Scient, open **Import from a browser…** again afterward. You can revoke Full Disk
 Access after importing.
