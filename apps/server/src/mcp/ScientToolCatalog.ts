@@ -8,6 +8,7 @@ import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
 import { DeviceToolkit } from "./toolkits/device/tools.ts";
 import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
+import { HomeWidgetToolkit } from "./toolkits/homeWidgets/tools.ts";
 import { HtmlToolkit } from "./toolkits/html/tools.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
@@ -32,6 +33,7 @@ export const SCIENT_CATALOG_TOOLS: ReadonlyArray<Tool.Any> = [
   ...Object.values(ProjectToolkit.tools),
   ...Object.values(EnvironmentToolkit.tools),
   ...Object.values(ThemeToolkit.tools),
+  ...Object.values(HomeWidgetToolkit.tools),
   ...Object.values(CustomModelsToolkit.tools),
   ...Object.values(PreviewToolkit.tools),
   ...Object.values(PreviewControlsToolkit.tools),

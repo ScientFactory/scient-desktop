@@ -43,12 +43,15 @@ export function buildCodexAdditionalContext(
    */
   capabilities?: ReadonlySet<McpCapability>,
   nativeSubagents?: boolean,
+  homeWidgets?: boolean,
 ): Record<string, V2TurnStartParams__AdditionalContextEntry> {
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
     // SCIENT-FORK:START Scient additional context entries
     ...Object.fromEntries(
-      scientOrchestrationSections(nativeSubagents).map((section, index) => [
+      scientOrchestrationSections(nativeSubagents, {
+        widgetRouting: homeWidgets === true,
+      }).map((section, index) => [
         `t3_code_orchestration_${String(index + 1).padStart(2, "0")}`,
         { kind: "application" as const, value: section },
       ]),

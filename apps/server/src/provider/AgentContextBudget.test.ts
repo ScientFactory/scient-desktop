@@ -62,6 +62,7 @@ import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 import { DocumentText } from "./DocumentText.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
+import { HomeWidgetService } from "../homeWidgets.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
 // SCIENT-FORK:START Scient's budget file holds these measurements beside its own.
 import scientBudget from "./agentContextBudget.scient.json" with { type: "json" };
@@ -98,6 +99,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(DeviceService)({}),
   Layer.mock(DocumentText)({}),
   Layer.mock(EnvironmentThemeService)({}),
+  Layer.mock(HomeWidgetService)({}),
   Layer.mock(GitVcsDriver)({}),
   Layer.mock(GitWorkflowService)({}),
   Layer.mock(HostResources)({}),

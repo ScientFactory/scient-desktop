@@ -48,6 +48,7 @@ import { ExtensionGrid, ExtensionRow } from "./ExtensionRow";
 import { extensionsDiscoverPage, extensionsProviderStorePage } from "./extensionsState";
 import {
   catalogEntries,
+  codexStoreReady,
   providerAvailable,
   type ExtensionKind,
   isExtensionCategory,
@@ -632,7 +633,7 @@ function categoryStoreTargets(
   return providers.filter(
     (provider) =>
       category !== "most-used" &&
-      providerAvailable(provider) &&
+      (provider.driver === "codex" ? codexStoreReady(provider) : providerAvailable(provider)) &&
       ["codex", "claudeAgent", "scient", "antigravity"].includes(provider.driver),
   );
 }

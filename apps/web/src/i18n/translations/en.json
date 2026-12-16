@@ -524,6 +524,87 @@
   "f98a3eced4876b0c": "Fun and life",
   "99787fcc8906b220": "Emoji",
   "9f218771174cc38d": "Monogram",
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set a Home Screen widget ", ["count"], " time"],
+        "other": ["Set Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to set a Home Screen widget ", ["count"], " time"],
+        "other": ["Tried to set Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed Home Screen widgets ", ["count"], " time"],
+        "other": ["Listed Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list Home Screen widgets ", ["count"], " time"],
+        "other": ["Tried to list Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted a Home Screen widget ", ["count"], " time"],
+        "other": ["Deleted Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete a Home Screen widget ", ["count"], " time"],
+        "other": ["Tried to delete Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "Home Screen widget",
+  "2c8c9a369371dbc7": "Home Screen widgets aren't supported in this app.",
+  "08af79b31299d04c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "via",
+        " ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
   "0ab48cf62c188906": [
     [
       "count",
@@ -8838,7 +8919,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8847,7 +8932,11 @@
           [
             "term",
             "select",
-            { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -10818,6 +10907,9 @@
     " tokens"
   ],
   "5e304d3afa0b58f1": "Cut off by a steer",
+  "4e3942af3dfcf2dc": "Sync minimap to system audio",
+  "73b77a70fe8f8de2": "When the minimap is in view, automatically follow all audio on this device, including calls and alerts. Screen access is required to start. Video stops immediately. Audio stays on this device and is never saved.",
+  "823d3d690f50920d": "Could not start system audio sync. Check screen and system audio permissions.",
   "a060187e70ab99ff": "New model",
   "9c02cb24883723b8": "New",
   "6be60e9733a1cef6": "Remove from favorites",
@@ -14458,7 +14550,17 @@
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
   "2fa87a620c5db1e0": "Link pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " wants to merge into ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "df7748381aa2e73b": [
     "Failed to copy ",
@@ -16126,7 +16228,14 @@
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
-  "a3d03da7c8b9912e": ["linked", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Found in the stack",
   "edd5611a96a67013": "Dismissed",
   "3d6039f3e56f6448": "Waiting for host state",
@@ -16158,10 +16267,24 @@
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " linked"], "other": [["count"], " linked"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " open"], "other": [["count"], " open"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -16277,6 +16400,7 @@
   "7b11edc242a29002": "Reviewing",
   "5fdab46eb9ca236f": "Authored",
   "bfe64d19a9ab2aa8": "Merge readiness",
+  "414c9ade40857df8": "Number",
   "b6edb2d330721604": "Blocked on me",
   "331f9006b4859f9c": "Newest shown",
   "982b7558f3bba684": "Oldest shown",
@@ -23522,10 +23646,24 @@
   "6eac73c009df1d00": "Scient cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
   "a00e74aaa421c524": "left",
   "79dc57b3b1a40f91": [
-    { "t": "span", "i": 1, "c": ["↻ +", { "i": 2, "v": "v" }, "%"] },
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
     " ",
     "in ",
-    { "i": 3, "v": "v" }
+    {
+      "i": 3,
+      "v": "v"
+    }
   ],
   "8bd6f07136317c8f": "No provider on the selected environments reports subscription limits.",
   "d57eef71f53204b9": "Cost",
@@ -27425,12 +27563,9 @@
   "777c47dd1ed98e96": "Add to Scient Agent",
   "4f4ef6ce8ac1ce80": "Connect on claude.ai",
   "dc85f6e0c0acf129": "Sign in with ChatGPT",
-  "6a4d366863a4fbaf": "Add ChatGPT",
   "2b2a670d42a82cb0": "Turned off",
   "3a9d9e3ceb1a5c3d": "Turning on…",
-  "252f816401db107f": "This Antigravity release can't add plugins. Open Settings to choose another.",
   "61eb7ef55cd5e77f": "Scient could not update Antigravity.",
-  "bc85bb8d4aef91a2": "Update Antigravity",
   "d09891e4fd410c3e": ["Use Scient-managed ", ["provider"]],
   "e648d91fc3103762": "Update Antigravity to add its plugins",
   "50725b8242d4085b": "Use Scient-managed Antigravity to add its plugins",
@@ -27443,14 +27578,6 @@
   "a1bd10b578081f2a": "Through a Codex plugin",
   "a0a941e840d09146": "Off in Antigravity",
   "0c984e449a44787a": "Open Installed",
-  "e8cd77f5ce9eaf66": [
-    "None of your agents can reach ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
   "beb974eaa5b9779d": [
     "Your browser didn’t open the page.",
     " ",
@@ -27474,6 +27601,9 @@
     "."
   ],
   "ed196585be6aae93": "A third-party developer makes this plugin, not Google. It can run its own code and connect to that developer’s services. Add it only if you trust them.",
+  "4f7e65645a6ac512": "Codex only",
+  "3dbeddf1b1b1dcfc": "This connection cannot manage agents.",
+  "aff9a539bbe625d4": "Codex didn’t confirm the install. Check Installed before trying again.",
   "4cf9085934921654": "Add to Antigravity",
   "a9739fecc1607772": "this agent",
   "14a61d8632aa2e28": "Remove from this agent",
@@ -36994,7 +37124,10 @@
     [
       "count",
       "plural",
-      { "one": [["waiting"], " paper in progress"], "other": [["waiting"], " papers in progress"] }
+      {
+        "one": [["waiting"], " paper in progress"],
+        "other": [["waiting"], " papers in progress"]
+      }
     ]
   ],
   "9bc3b17a7995beca": [["saved"], " saved"],
@@ -37012,7 +37145,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " paper waiting"], "other": [["count"], " papers waiting"] }
+      {
+        "one": [["count"], " paper waiting"],
+        "other": [["count"], " papers waiting"]
+      }
     ]
   ],
   "db0c77917ab29132": "Encryption key in a local file",
@@ -37082,7 +37218,11 @@
   "77970bbb6c1a1f71": "No conversations found in this project.",
   "6b991b7bc6922a8d": [
     "Type ",
-    { "t": "code", "i": 1, "c": "@scient" },
+    {
+      "t": "code",
+      "i": 1,
+      "c": "@scient"
+    },
     " anywhere in your message. Scient answers there from your number. Reply directly or follow up within 3 minutes. Only you can start a task."
   ],
   "794efaf063050f87": "Ask about any project, continue a conversation or start a task from WhatsApp.",
@@ -37101,7 +37241,11 @@
   "ebee89af33e3d1ef": "Message Yourself",
   "b00a0ba1449eac93": [
     "Start with ",
-    { "t": "code", "i": 1, "c": "@scient" },
+    {
+      "t": "code",
+      "i": 1,
+      "c": "@scient"
+    },
     " or reply to a Scient message."
   ],
   "adabb0a8ceaa160a": "After verification, Scient creates a group with only you in it. Just send a message there to get a reply.",
@@ -37135,7 +37279,11 @@
   "cf4c6083b9506b72": "Group · Ask and get replies here",
   "45d50fd0c555d8c8": [
     "Start with ",
-    { "t": "code", "i": 1, "c": "@scient" },
+    {
+      "t": "code",
+      "i": 1,
+      "c": "@scient"
+    },
     " or reply to Scient."
   ],
   "b268395bb8f4a08c": "Scient answers in that chat from your number. Reply or follow up within 3 minutes to continue.",
@@ -37144,22 +37292,38 @@
   "ba82e2bef77f3450": "Send a message, voice note, photo or file in your Scient group. If you add people, they see answers and updates. Only you can start a task.",
   "ade3aeb724cb86a3": [
     "Start with ",
-    { "t": "code", "i": 1, "c": "@scient" },
+    {
+      "t": "code",
+      "i": 1,
+      "c": "@scient"
+    },
     " or reply to Scient with a message, voice note or file."
   ],
   "c77ec8f8b79b3143": "Other chats",
   "70b24840ba3ee503": "Conversations and updates",
   "b5ff8dad64cbee87": [
     "Ask about a project or thread by name. Edit ",
-    { "t": "code", "i": 1, "c": "AGENTS.md" },
+    {
+      "t": "code",
+      "i": 1,
+      "c": "AGENTS.md"
+    },
     " in the WhatsApp project to personalize your assistant."
   ],
   "247e01eafe3587a8": [
     "Use ",
-    { "t": "code", "i": 1, "c": "@scient /threads" },
+    {
+      "t": "code",
+      "i": 1,
+      "c": "@scient /threads"
+    },
     " to list conversations and",
     " ",
-    { "t": "code", "i": 2, "c": "@scient /use 2" },
+    {
+      "t": "code",
+      "i": 2,
+      "c": "@scient /use 2"
+    },
     " to switch."
   ],
   "7ee78a3f74bf035c": "Each group and direct chat gets its own conversation in the WhatsApp project.",
@@ -37171,7 +37335,11 @@
   "7c05a141f4e2772f": [
     "In the Chrome profile you want to connect, go to",
     " ",
-    { "t": "code", "i": 1, "c": "chrome://extensions" },
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
     "."
   ],
   "91f387b41b7900de": "Turn on Developer mode. Choose Load unpacked and select the Scient Agent extension folder. If it’s already there, turn it on or reload it.",

@@ -2447,6 +2447,7 @@ const SidebarSearchResultRowBody = memo(function SidebarSearchResultRowBody(prop
   environmentMachine: EnvironmentMachineKind;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   isHighlighted: boolean;
+  isKeyboardHighlighted?: boolean;
   scrollIntoView: boolean;
   isRouteActive: boolean;
   resultId: string;
@@ -2593,6 +2594,10 @@ const SidebarSearchResultRowBody = memo(function SidebarSearchResultRowBody(prop
               props.isHighlighted || props.isRouteActive
                 ? "bg-sidebar-row-active text-sidebar-foreground"
                 : "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+              // Show the focus ring only for keyboard navigation; keep the forced-colors outline for active selection.
+              props.isKeyboardHighlighted && "ring-2 ring-inset ring-ring",
+              props.isHighlighted &&
+                "forced-colors:outline-solid forced-colors:outline-2 forced-colors:-outline-offset-2",
               isFileDragOver && "ring-1 ring-inset ring-primary/70",
               isFileDragOver && !props.isRouteActive && "bg-sidebar-row-hover",
             )}

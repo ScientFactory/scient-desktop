@@ -81,6 +81,7 @@ export function mergeWindowEntries<V>(
       local: V | undefined,
       synced: V | undefined,
       stored: V | undefined,
+      key: string,
     ) => V | undefined;
     readonly isLocalOnly?: (key: string) => boolean;
   } = {},
@@ -94,7 +95,7 @@ export function mergeWindowEntries<V>(
     const value = sameJson(own, base)
       ? theirs
       : options.resolveChanged
-        ? options.resolveChanged(own, base, theirs)
+        ? options.resolveChanged(own, base, theirs, key)
         : own;
     if (sameJson(value, own)) continue;
     next ??= { ...local };
@@ -121,9 +122,9 @@ export function createCrossWindowStateSync<T>(options: {
     setBaseline: (state: T): void => {
       synced = state;
     },
-    mergeForWrite: (local: T): T => {
+    mergeForWrite: (local: T, snapshot?: T): T => {
       if (synced === null) return local;
-      const stored = options.read();
+      const stored = snapshot ?? options.read();
       return stored === null ? local : options.merge(local, synced, stored);
     },
     // Values this write took from storage stay unadopted in memory until the storage event

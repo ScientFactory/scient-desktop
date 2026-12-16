@@ -15,7 +15,7 @@ import { type VoiceRecorderErrorKind, useVoiceRecorder } from "./useVoiceRecorde
 import { SIGN_IN_TO_DICTATE_MESSAGE } from "./chatGptDictation.ts";
 import type { VoiceSetupClient, VoiceSetupSnapshot } from "./voiceClient.ts";
 import {
-  deliverVoiceTranscriptToDraft,
+  captureVoiceDraftDelivery,
   reportVoiceDraftFailure,
   type VoiceDraftOrigin,
 } from "./voiceDraftDelivery.ts";
@@ -79,6 +79,7 @@ interface VoiceControllerOptions {
    * changes or closes first, the dictation ends with it.
    */
   readonly localFieldKey?: string | null;
+  readonly escapeHandledByShortcut?: boolean;
   readonly onTranscript: (text: string) => void;
   readonly onRequestSubmit?: () => void;
 }
@@ -195,6 +196,7 @@ export function useScientVoiceController({
   environmentId,
   draftOrigin = null,
   localFieldKey = null,
+  escapeHandledByShortcut = false,
   onTranscript,
   onRequestSubmit,
 }: VoiceControllerOptions): ScientVoiceController {
@@ -344,7 +346,7 @@ export function useScientVoiceController({
       recordAnalytics: beginVoiceAnalytics(),
       messages: m,
       deliver: origin
-        ? (text, sendText) => deliverVoiceTranscriptToDraft(origin, text, sendText)
+        ? captureVoiceDraftDelivery(origin)
         : (text, sendText) => {
             if (localFieldKeyRef.current !== fieldKey) return;
             routeCompletedVoiceTranscription(completionCallbacksRef, text, sendText);
@@ -650,7 +652,8 @@ export function useScientVoiceController({
         event.preventDefault();
         event.stopPropagation();
         void stop(false);
-      } else if (event.key === "Escape") {
+      } else if (event.key === "Escape" && !escapeHandledByShortcut) {
+        // Citation comments have no shortcut. In chat, T3 may have left Escape to an open layer.
         event.preventDefault();
         event.stopPropagation();
         void cancel();
@@ -658,7 +661,7 @@ export function useScientVoiceController({
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [cancel, phase, stop]);
+  }, [cancel, escapeHandledByShortcut, phase, stop]);
 
   // A question appearing, changing or closing, or the draft changing, ends a
   // recording or permission request that started for another destination.

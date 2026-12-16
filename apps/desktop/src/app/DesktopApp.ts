@@ -276,7 +276,7 @@ const startLocalBackend = Effect.gen(function* () {
     yield* (yield* ElectronDialog.ElectronDialog).showErrorBox(
       // SCIENT-FORK: Scient branding.
       m(DesktopHomeOwner.HOME_OWNED_TITLE),
-      DesktopHomeOwner.homeOwnedMessage(owner),
+      DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir),
     );
     yield* (yield* ElectronApp.ElectronApp).quit;
     return false;

@@ -131,11 +131,9 @@ import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
-  resolveTimelineMinimapHasPersistentGutter,
   resolveTimelineMinimapCurrentIndex,
   isTimelineMinimapTurnVisible,
   resolveTimelineMinimapVisibleRange,
-  resolveTimelineMinimapHitStrip,
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
@@ -184,6 +182,7 @@ import {
   ProposedPlanTimelineRow,
   HtmlRenderTimelineRow,
   SentMessageTimelineRow,
+  HomeWidgetTimelineRow,
   McpAppTimelineRow,
 } from "./TimelineAssistantRows";
 import { V2EventTimelineRow } from "./TimelineV2EventRow";
@@ -1375,7 +1374,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // SCIENT-FORK: saves and a landing fork wait for the loaded list (scient-fork/forkLanding.ts).
     setReadingListLoaded(true);
   };
-  const [minimapHasPersistentGutter, setMinimapHasPersistentGutter] = useState(false);
   // SCIENT-FORK:START — the followed prompt stays rendered while its response is followed.
   const followPromptIndex = readingFollowPromptId
     ? rows.findIndex((row) => row.kind === "message" && row.message.id === readingFollowPromptId)
@@ -1383,6 +1381,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const followAlwaysRender = followPromptIndex >= 0 ? { indices: [followPromptIndex] } : undefined;
   // SCIENT-FORK:END
   const [fullscreenAppRowId, setFullscreenAppRowId] = useState<string | null>(null);
+  // Every full-screen viewer reports false when it unmounts, so a row that leaves the list
+  // while full screen releases its pin too.
   const onAppFullscreenChange = (rowId: string, fullscreen: boolean) => {
     setFullscreenAppRowId((current) => (fullscreen ? rowId : current === rowId ? null : current));
   };
@@ -1413,7 +1413,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           ...(alwaysRenderIndices.length === 0 ? {} : { indices: alwaysRenderIndices }),
           ...(alwaysRenderKeys.length === 0 ? {} : { keys: alwaysRenderKeys }),
         };
-  const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
+  const [minimapGutter, setMinimapGutter] = useState(0);
   const minimapRef = useRef<ComponentRef<typeof TimelineMinimap>>(null);
   const handleAnchorReady = (info: { anchorIndex: number | undefined }) => {
     if (anchorMessageId !== null && info.anchorIndex !== undefined) {
@@ -1859,16 +1859,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         ? viewportRect.right - laneRect.right
         : laneRect.left - viewportRect.left;
     // SCIENT-FORK:END
-    const nextHasPersistentGutter = resolveTimelineMinimapHasPersistentGutter(sideGutter);
-    setMinimapHasPersistentGutter((current) =>
-      current === nextHasPersistentGutter ? current : nextHasPersistentGutter,
-    );
-    const nextHitStrip = resolveTimelineMinimapHitStrip(sideGutter);
-    setMinimapHitStrip((current) =>
-      current.left === nextHitStrip.left && current.width === nextHitStrip.width
-        ? current
-        : nextHitStrip,
-    );
+    setMinimapGutter(Math.max(0, sideGutter));
   };
   // SCIENT-FORK:START — the first frame laid out with these rows ends a history load's settling.
   const settleHistoryAutoLoadStable = useStableCallback((laidOutData: unknown) => {
@@ -2484,8 +2475,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               />
               <TimelineMinimap
                 items={minimapItems}
-                hasPersistentGutter={minimapHasPersistentGutter}
-                hitStrip={minimapHitStrip}
+                gutter={minimapGutter}
                 ref={minimapRef}
                 stripMap={minimapStripMap}
                 onWheel={forwardMinimapWheel}
@@ -2704,6 +2694,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
                   row.kind === "attempt-fold" ||
                   row.kind === "html-render" ||
                   row.kind === "sent-message" ||
+                  row.kind === "home-widget" ||
                   row.kind === "mcp-app" ||
                   row.kind === "viewed-images"
                 ? "pb-2"
@@ -2760,6 +2751,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}
       {row.kind === "html-render" ? <HtmlRenderTimelineRow row={row} /> : null}
       {row.kind === "sent-message" ? <SentMessageTimelineRow row={row} /> : null}
+      {row.kind === "home-widget" ? <HomeWidgetTimelineRow /> : null}
       {row.kind === "viewed-images" ? <ViewedImagesTimelineRow row={row} /> : null}
       {row.kind === "mcp-app" ? <McpAppTimelineRow row={row} /> : null}
       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}

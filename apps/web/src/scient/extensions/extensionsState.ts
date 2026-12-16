@@ -248,7 +248,14 @@ export function createExtensionsAtoms<R, E>(
       tag: WS_METHODS.providerPluginsAct,
       concurrency: {
         mode: "serial",
-        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.instanceId]),
+        // A full Codex catalog refresh can take minutes. Keep writes in order, but
+        // let them proceed while the server refreshes its inventory.
+        key: ({ environmentId, input }) =>
+          JSON.stringify([
+            environmentId,
+            input.instanceId,
+            input.action.type === "refresh-inventory",
+          ]),
       },
     }),
   };

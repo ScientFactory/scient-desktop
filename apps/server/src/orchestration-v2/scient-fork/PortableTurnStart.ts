@@ -92,6 +92,10 @@ export const startFrozenConversationFork = Effect.fn(
     EHistory,
     RHistory
   >;
+  readonly inheritedHistory: Effect.Effect<
+    ReadonlyArray<ContextHandoffItem>,
+    ProjectionStoreV2Error
+  >;
   readonly startError: (cause: string) => ProviderTurnStartError;
   readonly stillStarting: Effect.Effect<boolean, EStarting, RStarting>;
   /** The redacted failure text the fallback notice shows. */
@@ -228,7 +232,7 @@ export const startFrozenConversationFork = Effect.fn(
     coveredRunOrdinals: { from: 1, to: Math.max(1, run.ordinal - 1) },
     strategy: "full_thread_summary",
     runs: input.runs,
-    items: prefix,
+    items: [...(yield* input.inheritedHistory), ...prefix],
     createdAt,
   });
   yield* eventSink.write({

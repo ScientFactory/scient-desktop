@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -197,4 +198,26 @@ describe("DesktopHomeOwner.awaitHomeAvailable", () => {
       }).pipe(Effect.scoped),
     ),
   );
+});
+
+describe("DesktopHomeOwner.homeOwnedMessage", () => {
+  // SCIENT-FORK:START — Scient's advice names no t3 CLI command (DesktopHomeOwner.ts).
+  it("tells a background service owner to stop the server without a t3 command", () => {
+    const message = DesktopHomeOwner.homeOwnedMessage(
+      Option.some({ pid: 24684, port: 3773, serviceManaged: true, serverVersion: "0.1.16" }),
+      "C:\\Users\\me\\.t3",
+    );
+    assert.include(message, "The Scient background service is using this data directory");
+    assert.include(message, "PID 24684, port 3773, version 0.1.16");
+    assert.notInclude(message, "t3 ");
+  });
+
+  it("stays generic when no owner is recorded, whether or not the home is known", () => {
+    for (const baseDir of ["/home/me/.t3", null]) {
+      const message = DesktopHomeOwner.unknownHomeOwnerMessage(baseDir);
+      assert.include(message, "Another Scient server is using this data directory.");
+      assert.notInclude(message, "--base-dir");
+    }
+  });
+  // SCIENT-FORK:END
 });

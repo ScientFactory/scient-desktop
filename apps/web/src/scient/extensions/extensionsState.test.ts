@@ -1,4 +1,4 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AVAILABLE_CONNECTION_STATE,
   EnvironmentRegistry,
@@ -15,6 +15,7 @@ import {
   EnvironmentId,
   type ExtensionsChangedEvent,
   ProviderInstanceId,
+  type ProviderPluginActionInput,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -59,7 +60,9 @@ const INVENTORY = {
 };
 
 /** An RPC client whose connector update waits until the test releases it. */
-function makeHarness() {
+function makeHarness(
+  pendingAction: ProviderPluginActionInput["action"]["type"] = "refresh-inventory",
+) {
   /** Changes pushed before the page subscribes wait here. */
   const unsent: ExtensionsChangedEvent[] = [];
   let changes: Queue.Enqueue<ExtensionsChangedEvent> | undefined;
@@ -70,6 +73,15 @@ function makeHarness() {
   const releaseUpdate = Promise.withResolvers<void>();
   const updateStarted = Promise.withResolvers<void>();
   const client = {
+    [WS_METHODS.providerPluginsAct]: ({ action }: ProviderPluginActionInput) =>
+      Effect.gen(function* () {
+        events.push(action.type);
+        if (action.type === pendingAction) {
+          updateStarted.resolve();
+          yield* Effect.promise(() => releaseUpdate.promise);
+        }
+        return { providers: [] };
+      }),
     [WS_METHODS.extensionsConnectorUpdate]: () =>
       Effect.sync(() => {
         events.push("update:start");
@@ -163,6 +175,66 @@ function makeHarness() {
 }
 
 describe("extensions mutation lane", () => {
+  it("sends the Capture install while Codex is still refreshing its catalog", async () => {
+    const { atoms, events, releaseUpdate, updateStarted } = makeHarness();
+    const registry = AtomRegistry.make();
+    const act = (action: ProviderPluginActionInput["action"]) =>
+      runAtomCommand(registry, atoms.actOnProviderPlugin, {
+        environmentId: LOCAL,
+        input: { instanceId: ProviderInstanceId.make("codex"), action },
+      });
+    const refresh = act({ type: "refresh-inventory" });
+    await updateStarted;
+    const install = act({ type: "install", entryId: "capture@openai-curated-remote" });
+    try {
+      await vi.waitFor(() => expect(events).toEqual(["refresh-inventory", "install"]));
+      expect(await install).toMatchObject({ _tag: "Success" });
+    } finally {
+      releaseUpdate.resolve();
+      await Promise.all([refresh, install]);
+      registry.dispose();
+    }
+  });
+
+  it("keeps writes ordered and releases the next one when an install stops waiting", async () => {
+    const { atoms, events, releaseUpdate, updateStarted } = makeHarness("install");
+    const registry = AtomRegistry.make();
+    const deadline = new AbortController();
+    const instanceId = ProviderInstanceId.make("codex");
+    const install = runAtomCommand(
+      registry,
+      atoms.actOnProviderPlugin,
+      {
+        environmentId: LOCAL,
+        input: {
+          instanceId,
+          action: { type: "install", entryId: "capture@openai-curated-remote" },
+        },
+      },
+      { signal: deadline.signal },
+    );
+    await updateStarted;
+    const remove = runAtomCommand(registry, atoms.actOnProviderPlugin, {
+      environmentId: LOCAL,
+      input: { instanceId, action: { type: "uninstall", pluginId: "another" } },
+    });
+    try {
+      // A read started after the second write can still finish before either write does.
+      await runAtomCommand(registry, atoms.actOnProviderPlugin, {
+        environmentId: LOCAL,
+        input: { instanceId, action: { type: "refresh-inventory" } },
+      });
+      expect(events).toEqual(["install", "refresh-inventory"]);
+      deadline.abort();
+      expect(isAtomCommandInterrupted(await install)).toBe(true);
+      expect(await remove).toMatchObject({ _tag: "Success" });
+      expect(events).toEqual(["install", "refresh-inventory", "uninstall"]);
+    } finally {
+      releaseUpdate.resolve();
+      registry.dispose();
+    }
+  });
+
   it("runs a different mutation of the same environment only after the pending one", async () => {
     const { atoms, events, releaseUpdate, updateStarted } = makeHarness();
     const registry = AtomRegistry.make();

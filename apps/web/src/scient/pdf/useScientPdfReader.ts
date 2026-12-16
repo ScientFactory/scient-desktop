@@ -14,7 +14,7 @@ import {
   type PdfPasswordChallenge,
   type ScientPdfRuntime,
 } from "./pdfRuntime";
-import { clampPdfPage, normalizePdfZoom, pdfZoomOrigin } from "./pdfReaderModel";
+import { clampPdfPage, normalizePdfZoom, pdfZoomOrigin, pinchPdfZoom } from "./pdfReaderModel";
 import {
   createPdfResponsiveZoomController,
   type PdfResponsiveZoomController,
@@ -590,7 +590,7 @@ export function useScientPdfReader(input: {
           pinchFrame = requestAnimationFrame(() => {
             pinchFrame = null;
             const currentScale = runtime.viewer.currentScale;
-            const targetScale = normalizePdfZoom(currentScale * pendingPinchFactor);
+            const targetScale = pinchPdfZoom(currentScale, pendingPinchFactor);
             pendingPinchFactor = 1;
             if (targetScale === currentScale) return;
             runtime.cancelContainerSizeRefresh();

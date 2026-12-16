@@ -11,7 +11,7 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
-import { useProject, useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
+import { useProject, useQuietThreadProjection, useThreadWorkspace } from "../../state/entities";
 import { readEnvironmentScope } from "../../state/session";
 import { terminalEnvironment } from "../../state/terminal";
 import { useKnownTerminalSessions } from "../../state/terminalSessions";
@@ -37,17 +37,17 @@ export function useThreadTerminalActions(
   const openTerminalCommand = useAtomCommand(terminalEnvironment.open, "terminal open");
   const writeTerminal = useAtomCommand(terminalEnvironment.write, "terminal write");
   const closeTerminalCommand = useAtomCommand(terminalEnvironment.close, "terminal close");
-  const serverThread = useQuietThreadShell(threadRef);
+  const serverWorkspace = useThreadWorkspace(threadRef);
   const draftThread = useComposerDraftStore((store) =>
     threadRef ? store.getDraftThreadByRef(threadRef) : null,
   );
   // SCIENT-FORK:START
   const detailThread = useQuietThreadProjection(
-    options?.includeDetail === true && (draftThread === null || serverThread !== null)
+    options?.includeDetail === true && (draftThread === null || serverWorkspace !== null)
       ? threadRef
       : null,
   );
-  const serverProjectId = detailThread?.projection.thread.projectId ?? serverThread?.projectId;
+  const serverProjectId = detailThread?.projection.thread.projectId ?? serverWorkspace?.projectId;
   const projectRef =
     threadRef && serverProjectId
       ? scopeProjectRef(threadRef.environmentId, serverProjectId)
@@ -57,7 +57,7 @@ export function useThreadTerminalActions(
   const project = useProject(projectRef);
   const threadWorktreePath =
     detailThread?.projection.thread.worktreePath ??
-    serverThread?.worktreePath ??
+    serverWorkspace?.worktreePath ??
     draftThread?.worktreePath ??
     null;
   // SCIENT-FORK:END

@@ -132,38 +132,45 @@ const contentRowCount = (threadId: ThreadId) =>
     ),
   ).pipe(Effect.map((counts) => counts.reduce((sum, count) => sum + count, 0)));
 
-it.effect("a deleted source a Scient fork shows stays until that fork is deleted", () =>
-  Effect.gen(function* () {
-    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-    const sql = yield* SqlClient.SqlClient;
-    const now = yield* DateTime.now;
-    const source = makeThread(ThreadId.make("thread:purge-scient-source"), now);
-    const fork = makeThread(ThreadId.make("thread:purge-scient-fork"), now);
-    yield* writeThread(source, now);
-    yield* writeThread(fork, now);
-    yield* sql`
+it.effect.each([false, true])(
+  "a deleted source a Scient fork shows stays until that fork is deleted (offline=%s)",
+  (offline) =>
+    Effect.gen(function* () {
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const source = makeThread(ThreadId.make("thread:purge-scient-source"), now);
+      const fork = makeThread(ThreadId.make("thread:purge-scient-fork"), now);
+      yield* writeThread(source, now);
+      yield* writeThread(fork, now);
+      yield* sql`
       INSERT INTO scient_fork_history
         (thread_id, position, source_thread_id, source_item_id, item_type, message_id, turn_start, user_turn)
       VALUES (${fork.id}, 0, ${source.id}, 'item:shown', 'user_message', NULL, 1, 1)
     `;
-    yield* sql`
+      yield* sql`
       INSERT INTO scient_fork_frozen_items (thread_id, position, item_json, message_json)
       VALUES (${fork.id}, 0, '{"text":"frozen secret"}', NULL)
     `;
 
-    yield* deleteThread(source, now);
-    assert.equal(yield* maintenance.purgeDeletedThread(source.id), 0);
-    assert.isAbove(yield* contentRowCount(source.id), 0);
+      yield* deleteThread(source, now);
+      if (offline) yield* maintenance.pruneEventStore(Effect.void, { offline });
+      else assert.equal(yield* maintenance.purgeDeletedThread(source.id), 0);
+      assert.isAbove(yield* contentRowCount(source.id), 0);
 
-    yield* deleteThread(fork, now);
-    yield* maintenance.purgeDeletedThread(fork.id);
-    assert.equal(yield* contentRowCount(source.id), 0);
-    assert.equal(yield* contentRowCount(fork.id), 0);
-    assert.deepStrictEqual(
-      yield* sql`SELECT thread_id FROM scient_fork_frozen_items WHERE thread_id = ${fork.id}`,
-      [],
-    );
-  }).pipe(Effect.provide(layerTest)),
+      yield* deleteThread(fork, now);
+      if (offline) yield* maintenance.pruneEventStore(Effect.void, { offline });
+      else yield* maintenance.purgeDeletedThread(fork.id);
+      assert.equal(yield* contentRowCount(source.id), 0);
+      assert.equal(yield* contentRowCount(fork.id), 0);
+      assert.isEmpty(
+        yield* sql`SELECT thread_id FROM scient_fork_history WHERE thread_id = ${fork.id}`,
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT thread_id FROM scient_fork_frozen_items WHERE thread_id = ${fork.id}`,
+        [],
+      );
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("a deleted thread a handoff reads by reference keeps its content", () =>

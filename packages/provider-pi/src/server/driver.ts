@@ -96,7 +96,11 @@ export interface PiRuntimeResolution<Requirements = never, Extension extends obj
   // SCIENT-FORK:START — keep host instruction copy optional and app supplied.
   readonly adapterOptions?: Pick<
     PiAdapterOptions,
-    "runtimeGuidance" | "toolNameMap" | "mapTurnStartError" | "orchestrationInstructions"
+    | "runtimeGuidance"
+    | "toolNameMap"
+    | "mapTurnStartError"
+    | "orchestrationInstructions"
+    | "delegateOnlyInstructions"
   >;
   // SCIENT-FORK:END
   /** Add lifecycle/action fields without moving their authority into this package. */

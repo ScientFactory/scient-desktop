@@ -5,6 +5,8 @@ const DESKTOP_RUNTIME_EXTERNAL_PREFIXES = [
   "@clerk/electron-passkeys",
   "electron-webauthn",
   "ffi-rs",
+  "koffi",
+  "@koromix/",
   "@yuuang/",
   // SCIENT-FORK:START — the Hunspell port loads its WebAssembly file from beside its module.
   "hunspell-wasm",

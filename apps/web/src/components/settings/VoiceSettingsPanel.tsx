@@ -1657,20 +1657,23 @@ export function VoiceSettingsPanel() {
                         <MicOffIcon aria-hidden className="size-4" />
                       )}
                       <span className="truncate">
-                        {destination.device
-                          ? appleSpeechLabel
-                          : destination.cloudProvider
-                            ? CLOUD_SPEECH_LABELS[destination.cloudProvider]
-                            : destination.environmentId
-                              ? (chosenEnvironment?.label ?? gt`Chosen environment (unavailable)`)
-                              : destination.offerFirstRunSetup
-                                ? gt`Not set`
-                                : gt`Off`}
-                        {destination.cloudProvider && (
-                          <span className="text-muted-foreground">
-                            {" via "}
-                            {chosenEnvironment?.label ?? gt`unavailable environment`}
-                          </span>
+                        {destination.device ? (
+                          appleSpeechLabel
+                        ) : destination.cloudProvider ? (
+                          <T>
+                            <Var>{CLOUD_SPEECH_LABELS[destination.cloudProvider]}</Var>
+                            <span className="text-muted-foreground">
+                              {" "}
+                              via{" "}
+                              <Var>{chosenEnvironment?.label ?? gt`unavailable environment`}</Var>
+                            </span>
+                          </T>
+                        ) : destination.environmentId ? (
+                          (chosenEnvironment?.label ?? gt`Chosen environment (unavailable)`)
+                        ) : destination.offerFirstRunSetup ? (
+                          gt`Not set`
+                        ) : (
+                          gt`Off`
                         )}
                       </span>
                     </span>
@@ -1722,7 +1725,7 @@ export function VoiceSettingsPanel() {
                         <SelectItem
                           key={value}
                           value={value}
-                          aria-label={`${CLOUD_SPEECH_LABELS[provider]} via ${environment.label}`}
+                          aria-label={gt`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environment.label }}`}
                         >
                           <span className="flex items-center gap-2">
                             <CloudSpeechLogo provider={provider} />

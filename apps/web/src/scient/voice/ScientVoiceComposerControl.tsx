@@ -70,6 +70,7 @@ export interface ScientVoiceComposerControlProps {
     readonly keybindings: ResolvedKeybindingsConfig;
     readonly terminalOpen: boolean;
     readonly modelPickerOpen: boolean;
+    readonly menuOpen?: boolean;
     readonly targetRef?: React.RefObject<HTMLElement | null>;
   };
   readonly presentation?: "composer" | "compact";
@@ -351,6 +352,7 @@ export function ScientVoiceComposerControl({
     onEngineChosen: (chosen) => void updateClientSettings({ voiceDictationEngine: chosen }),
     ...(environmentId === undefined ? {} : { environmentId }),
     draftOrigin,
+    escapeHandledByShortcut: shortcut !== undefined,
     localFieldKey,
     onTranscript,
     ...(onRequestSubmit ? { onRequestSubmit } : {}),
@@ -382,6 +384,7 @@ export function ScientVoiceComposerControl({
     keybindings: shortcut?.keybindings ?? [],
     terminalOpen: shortcut?.terminalOpen ?? false,
     modelPickerOpen: shortcut?.modelPickerOpen ?? false,
+    menuOpen: shortcut?.menuOpen ?? false,
     ...(shortcut?.targetRef ? { targetRef: shortcut.targetRef } : {}),
     disabled: disabled || !shortcut || readyModelBecameUnavailable,
     speech: {

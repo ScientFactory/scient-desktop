@@ -1,7 +1,6 @@
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
@@ -48,8 +47,8 @@ export interface ProviderTextDeltaCoalescer {
 interface BufferedProviderText {
   readonly turnId: string;
   readonly itemId: string;
-  readonly text: string;
-  readonly dirty: boolean;
+  text: string;
+  dirty: boolean;
 }
 
 function providerTextBufferKey(turnId: string, itemId: string): string {
@@ -61,8 +60,9 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
     readonly flushIntervalMs: number;
     readonly emit: (update: ProviderTextDeltaUpdate) => Effect.Effect<void>;
   }): Effect.fn.Return<ProviderTextDeltaCoalescer, never, Scope.Scope> {
-    const buffered = yield* Ref.make(new Map<string, BufferedProviderText>());
-    const flushScheduled = yield* Ref.make(false);
+    const buffered = new Map<string, BufferedProviderText>();
+    let flushScheduled = false;
+    // SCIENT-FORK: per-turn capture cutoff; every delta or genuine completion advances it.
     const watermarks = new Map<string, number>();
     const flushLock = yield* Semaphore.make(1);
     const coalescerScope = yield* Effect.scope;
@@ -76,12 +76,13 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
     }) =>
       flushLock.withPermit(
         Effect.gen(function* () {
-          const current = yield* Ref.get(buffered);
           const updates: Array<ProviderTextDeltaUpdate> = [];
-          for (const message of current.values()) {
+          const matchedKeys: Array<string> = [];
+          for (const [key, message] of buffered) {
             if (!options.predicate(message) || (options.onlyDirty && !message.dirty)) {
               continue;
             }
+            matchedKeys.push(key);
             const discarded = options.discardItem?.(message.itemId) === true;
             updates.push({
               turnId: message.turnId,
@@ -93,22 +94,22 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
           }
           const emitUpdates = Effect.forEach(updates, input.emit, { discard: true });
           yield* options.releaseSchedule === true
-            ? emitUpdates.pipe(Effect.ensuring(Ref.set(flushScheduled, false)))
+            ? emitUpdates.pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    flushScheduled = false;
+                  }),
+                ),
+              )
             : emitUpdates;
-          yield* Ref.update(buffered, (current) => {
-            const next = new Map(current);
-            for (const [key, message] of current) {
-              if (!options.predicate(message) || (options.onlyDirty && !message.dirty)) {
-                continue;
-              }
-              if (options.completed) {
-                next.delete(key);
-              } else {
-                next.set(key, { ...message, dirty: false });
-              }
+          for (const key of matchedKeys) {
+            if (options.completed) {
+              buffered.delete(key);
+            } else {
+              const message = buffered.get(key);
+              if (message !== undefined) message.dirty = false;
             }
-            return next;
-          });
+          }
         }),
       );
 
@@ -123,10 +124,9 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
       withSnapshot: (turnId, use) =>
         flushLock.withPermit(
           Effect.gen(function* () {
-            const current = yield* Ref.get(buffered);
             const snapshot = {
               watermark: watermarks.get(turnId) ?? 0,
-              items: Array.from(current.values())
+              items: Array.from(buffered.values())
                 .filter((item) => item.turnId === turnId)
                 .map((item) => ({
                   turnId,
@@ -151,21 +151,24 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
           : Effect.uninterruptible(
               Effect.gen(function* () {
                 const shouldSchedule = yield* flushLock.withPermit(
-                  Effect.gen(function* () {
-                    yield* Ref.update(buffered, (current) => {
-                      const key = providerTextBufferKey(turnId, itemId);
-                      const existing = current.get(key);
-                      const next = new Map(current);
-                      next.set(key, {
+                  Effect.sync(() => {
+                    const key = providerTextBufferKey(turnId, itemId);
+                    const existing = buffered.get(key);
+                    if (existing !== undefined) {
+                      existing.text += delta;
+                      existing.dirty = true;
+                    } else {
+                      buffered.set(key, {
                         turnId,
                         itemId,
-                        text: `${existing?.text ?? ""}${delta}`,
+                        text: delta,
                         dirty: true,
                       });
-                      return next;
-                    });
+                    }
                     watermarks.set(turnId, (watermarks.get(turnId) ?? 0) + 1);
-                    return yield* Ref.modify(flushScheduled, (scheduled) => [!scheduled, true]);
+                    if (flushScheduled) return false;
+                    flushScheduled = true;
+                    return true;
                   }),
                 );
                 if (shouldSchedule) {
@@ -181,18 +184,14 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
         flushLock.withPermit(
           Effect.gen(function* () {
             const key = providerTextBufferKey(turnId, itemId);
-            const existing = (yield* Ref.get(buffered)).get(key);
+            const existing = buffered.get(key);
             const text = finalText !== undefined ? finalText : (existing?.text ?? "");
             if (emitEmpty || text.length > 0) {
               yield* input.emit({ turnId, itemId, text, completed: true });
             }
             // Genuine item completion changes the capture cutoff even without a delta.
             watermarks.set(turnId, (watermarks.get(turnId) ?? 0) + 1);
-            yield* Ref.update(buffered, (current) => {
-              const next = new Map(current);
-              next.delete(key);
-              return next;
-            });
+            buffered.delete(key);
             return text;
           }),
         ),

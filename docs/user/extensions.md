@@ -289,6 +289,14 @@ If the agent leaves out which plugin owns a server, use the server row in **Inst
 If a service and its Codex plugin share a row, open the service and choose
 **Manage plugin** under Codex to see its skills and settings.
 
+## Setting up an agent for a plugin
+
+**Works with** lists compatible agents. **Your agents** shows the actions
+available on the selected computer. If an agent needs setup, choose **Set up**
+beside its name. This opens that agent in **Settings → Providers**, where you
+can install it, update it or sign in. Return to the plugin page to add it.
+If another agent can already add the plugin, use its **Add** button.
+
 ## Plugins for Claude and Scient Agent
 
 Discover lists plugins from Claude Code's locally available stores and stores
@@ -316,7 +324,7 @@ Scient Agent 0.1.3 or newer uses your Claude Code plugins automatically. It
 reads that server's `CLAUDE_CONFIG_DIR` or default Claude home; it does not
 combine separate Claude profiles. Adding a plugin for Scient Agent installs it
 into the Claude profile that reads that same home, or into Scient Agent itself
-when none does, and **Works with** names only the agents reading that home.
+when none does. **Installed** shows the agents that can use that copy.
 Plugins you turn off in Claude Code stay off, and Scient Agent's own
 disabled-source settings still apply.
 
@@ -327,7 +335,12 @@ Discover highlights apps you can add. Search also finds installed Codex plugins
 and marks them **Added**. Select the store heading to browse the full store. Apps that duplicate Scient's curated
 services appear through the wider Scient version in Discover.
 
-On an app's page, choose **Install in Codex**, then **Connect <app>** when
+To install a Codex plugin, sign in to Codex with ChatGPT in **Providers**,
+then choose **Add to Codex** on the plugin page. Signing in to Scient Agent
+alone does not install Codex. If Codex takes more than three minutes to
+confirm the install, check **Installed** before trying again.
+
+On an app's page, choose **Add to Codex**, then **Connect <app>** when
 sign-in is required. Complete sign-in on ChatGPT and return to Scient. The
 connection status updates after Codex confirms it. Some apps **connect the
 first time Codex uses them**. Plan and administrator restrictions appear beside
@@ -335,9 +348,9 @@ a disabled action.
 
 A Scient Agent build that supports it also uses the skills and MCP servers of
 the Codex plugins installed and turned on in Codex (in `~/.codex/config.toml`,
-or its `CODEX_HOME`). Codex store plugins and Codex's own plugins in Installed
-then say **Works with Codex and Scient Agent**, when that Codex uses the same
-home. Turning off `codex-plugins` in Scient Agent's disabled sources turns this
+or its `CODEX_HOME`). In **Installed**, the plugin shows which agents
+can use that copy. Codex and Scient Agent need to share the same Codex home.
+Turning off `codex-plugins` in Scient Agent's disabled sources turns this
 off. A Codex plugin server that limits its tools (`enabled_tools` or
 `disabled_tools`) is not loaded, because Scient Agent could not enforce the
 limit. OpenAI's bundled plugins, such as Browser, Computer Use and Messages, need
@@ -361,7 +374,7 @@ state and action, so one page connects every agent:
 
 - **Connect in ChatGPT** for Codex and Scient Agent. One connection there
   serves both when they use the same ChatGPT account. Scient Agent needs its
-  ChatGPT sign-in; the row offers it when it is missing.
+  ChatGPT sign-in. Choose **Set up** to sign in through Providers.
 - **Connect on claude.ai** for Claude, when claude.ai has a connector for that
   app. It opens that connector's own page. Where claude.ai names it differently
   (Outlook, Teams and SharePoint are part of Microsoft 365), the row says the
@@ -395,15 +408,11 @@ Antigravity**.
 Gmail, Google Drive, Google Calendar, Google Docs, Sheets and Slides list
 Antigravity under **Your agents** on their page, with **Add to Antigravity**
 right there. Once added, the row says the plugin signs in the first time a chat
-uses it; Scient does not see that sign-in. If that Antigravity still uses
-Scient's older Antigravity runtime, which can't add plugins, the row offers
-**Update Antigravity** instead, the same update as in Settings. An older
-Antigravity runtime installed on the computer itself gets **Use Scient-managed
-Antigravity**, as Settings offers. The row offers either only when the release it
-installs is Google's agy CLI, which can add plugins. When the step finishes, the row changes to
-**Add to Antigravity** without leaving the page. Both need permission to manage
-agents on that environment. An Antigravity with a custom runtime path that
-can't add plugins says so and links to Settings. Partner plugins that connect through
+uses it; Scient does not see that sign-in. If this version of
+Antigravity cannot add plugins, choose **Set up** to open its settings.
+Depending on the installation, you can update Antigravity, switch to
+Scient-managed Antigravity or change its custom path. Then return to the
+plugin and choose **Add to Antigravity**. Partner plugins that connect through
 their own MCP server, such as Notion, Linear, Figma or Canva, stay in the
 Antigravity Marketplace and are not offered on service pages: Antigravity signs
 their connection in only in its own plugin manager, so in Scient's chats they
