@@ -11,6 +11,7 @@ import {
 } from "../../composerDraftStore.ts";
 import { getMessages, msg } from "gt-react";
 
+import { composerAttachmentCancelGeneration } from "../../components/chat/preparingComposerImages";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast.tsx";
 import type { MessageResolver } from "../../i18n/messages.ts";
 import { buildVoiceDraftReplacement } from "./voiceComposerInsert.ts";
@@ -151,6 +152,14 @@ const defaultDependencies: VoiceDraftDeliveryDependencies = {
   notify: showVoiceDraftNotice,
 };
 
+// Capture at stop. An attachment can fail during transcription or after insertion,
+// before the frame that submits the message.
+export function captureVoiceDraftDelivery(origin: VoiceDraftOrigin) {
+  const generation = composerAttachmentCancelGeneration(origin.key);
+  return (text: string, send: boolean) =>
+    deliverVoiceTranscriptToDraft(origin, text, send, defaultDependencies, generation);
+}
+
 /**
  * Appends once to the origin's ordinary draft. Send submits only through the
  * origin's own registered composer, and only if it still shows that draft in
@@ -161,6 +170,7 @@ export function deliverVoiceTranscriptToDraft(
   text: string,
   send: boolean,
   dependencies: VoiceDraftDeliveryDependencies = defaultDependencies,
+  attachmentGeneration = composerAttachmentCancelGeneration(origin.key),
 ): void {
   const endpoint = endpoints.get(origin.key);
   if (endpoint?.acceptsDraftText() && endpoint.insert(text)) {
@@ -170,6 +180,7 @@ export function deliverVoiceTranscriptToDraft(
         endpoints.get(origin.key) === endpoint &&
         endpoint.environmentId() === origin.environmentId &&
         endpoint.acceptsDraftText() &&
+        composerAttachmentCancelGeneration(origin.key) === attachmentGeneration &&
         endpoint.canSubmit()
       ) {
         endpoint.submit();

@@ -3804,7 +3804,6 @@
   "63fb55da2b0d1aa9": "Editing queued message",
   "13f7bdd4cffdd47c": "Model unavailable. Open model settings.",
   "d718fdf33b5ef28a": "Your next message starts a fresh session. The agent won't see earlier messages in this thread.",
-  "4fd2650e76e97386": "Transcribing",
   "771962ef67527f6f": "Space to use",
   "59d08d0655f9c685": "This connection cannot control this task. You can still edit your draft.",
   "0fd616f271df36e3": "open",
@@ -4023,7 +4022,14 @@
   "c6fddc4b4b84daae": "This connection cannot submit answers.",
   "d842d00ea0b81447": "Branch",
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running"],
+        "other": [["count"], " running"]
+      }
+    ]
   ],
   "bbf04c5214fca9bb": "Delivery",
   "cb6e80b32c4159b4": "Queue",
@@ -4360,7 +4366,14 @@
   "f4371ee0a9c00c07": "This account is no longer reporting limits on the selected environments.",
   "48ccf4190b671dc7": ["Resets ", ["time"]],
   "c7f781342da64658": ["Even pace: ", ["elapsed"], "% used by now"],
-  "e38451cf750023a4": ["Even pace: ", { "i": 1, "v": "v" }, "% used by now"],
+  "e38451cf750023a4": [
+    "Even pace: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% used by now"
+  ],
   "5b31351313f09d8a": ["Even pace: ", ["evenPace"], "% left by now"],
   "2de85d59e0eebe92": ["Restores ", ["percent"], "% of the pool"],
   "fb2fe827fc0ce688": "Signed in",
@@ -5265,6 +5278,109 @@
   "025dcc42eb22e58a": "Open threads at your last message",
   "3b2d9ef9d4799c03": "Opening threads",
   "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end.",
+  "5743338afcf5b9ca": "Ask an agent in T3 Code to make a widget",
+  "16c8e9fab922a117": "This widget was deleted",
+  "78ec8705c8d14b46": "Updated {time}",
+  "90edb9eecfedfd91": "Home Screen widgets",
+  "ae51556a21bc11d2": "Ask an agent for a widget, such as “a widget with my open PRs”. Then add the T3 Code widget to your Home Screen and pick it.",
+  "c543325e531ea56f": "The connection dropped before the widgets loaded.",
+  "4d7489f5c0d58939": "This environment's server does not support Home Screen widgets yet.",
+  "1a6d5148c6afc7b2": "Loading widgets…",
+  "ddec2a75ea2105f3": "No widgets yet.",
+  "872dfeaefa15511e": "Delete widget?",
+  "d0851f9b44862d3e": "Could not delete widget",
+  "e4d992a3791defa9": "widget",
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set a Home Screen widget ", ["count"], " time"],
+        "other": ["Set Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to set a Home Screen widget ", ["count"], " time"],
+        "other": ["Tried to set Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed Home Screen widgets ", ["count"], " time"],
+        "other": ["Listed Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list Home Screen widgets ", ["count"], " time"],
+        "other": ["Tried to list Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted a Home Screen widget ", ["count"], " time"],
+        "other": ["Deleted Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete a Home Screen widget ", ["count"], " time"],
+        "other": ["Tried to delete Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "c2b9464a71145c2c": "Choose a widget",
+  "25bccb6a4e3571f5": "That thread didn't load. Check that its environment is connected.",
+  "159da61a487ae4d0": ["Sent to ", ["title"], "."],
+  "200b4b8a0e780bff": "That project didn't load. Check that its environment is connected.",
+  "bde35a67a94a3e42": [
+    "Saved a chat in ",
+    ["project"],
+    ". It starts when the environment connects."
+  ],
+  "6310de4b0aa9e385": ["Started a chat in ", ["project"], "."],
+  "af14d98ea14638ce": ["Started ", ["title"], "."],
+  "96443cf98fb8d972": "T3 Code couldn't do that.",
+  "d1ff4e050cceab22": "That took too long, so T3 Code didn't do it. Try again.",
+  "62fbb03140bb2a52": "T3 Code couldn't read the project's branches. Try again.",
+  "f4b11cba3f95acdb": "Home Screen widget",
+  "3de27c47288a73e8": "Loading widget…",
+  "79660b93d914e497": "This widget was deleted.",
+  "c9dfe145a351c5d0": "Home Screen widget",
+  "2c8c9a369371dbc7": "Home Screen widgets aren't supported in this app.",
+  "6759f4c70136add9": "Add to Home Screen",
+  "24efeff49e81ac53": [
+    "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for T3 Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “",
+    ["title"],
+    "”."
+  ],
+  "4db0f99622091c2c": "This widget couldn't load. Check that its environment is connected.",
+  "443675ffe9650859": [
+    "Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from T3 Code. Then choose “",
+    ["title"],
+    "”."
+  ],
   "0ab48cf62c188906": [
     [
       "count",
@@ -8635,7 +8751,13 @@
   "82aeb2358dc16045": ["Waiting on ", ["groups"]],
   "1bd9dfcadea4c554": ["Running ", ["groups"]],
   "5caab9cd43475707": ["Waiting on you · ", ["kind"]],
-  "ece450a743ee54dc": ["Waiting on you · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Waiting on you · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Needs you",
   "94d9357656f20c22": ["Waiting on you · ", ["tasks"]],
   "d0a56145cb89b208": "Waiting on a subagent",
@@ -13922,7 +14044,14 @@
   "14f5d6a341385b4b": [["project"], ", done"],
   "330909a8f9f827e3": [["project"], ", working"],
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Shows the group's threads.",
@@ -14240,9 +14369,30 @@
     },
     "% left"
   ],
-  "1d5449700a1a967e": ["Resets", " ", { "i": 1, "v": "v" }],
-  "d0c561575b60fb4c": ["Even pace: ", { "i": 1, "v": "v" }, "% left by now"],
-  "f0dc6d49a7bbbd01": ["Restores ", { "i": 1, "v": "v" }, "% of the pool"],
+  "1d5449700a1a967e": [
+    "Resets",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d0c561575b60fb4c": [
+    "Even pace: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% left by now"
+  ],
+  "f0dc6d49a7bbbd01": [
+    "Restores ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% of the pool"
+  ],
   "fd121a8a212b5242": "This connection cannot manage provider accounts.",
   "808c9b0a602e6e89": "Past 24 hours",
   "dffc5fdf9ef947ab": "Past 7 days",

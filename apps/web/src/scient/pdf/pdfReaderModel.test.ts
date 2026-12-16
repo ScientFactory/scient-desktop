@@ -5,6 +5,7 @@ import {
   parseSafePdfExternalUrl,
   parsePdfPageInput,
   pdfZoomOrigin,
+  pinchPdfZoom,
 } from "./pdfReaderModel";
 
 describe("PDF reader model", () => {
@@ -15,6 +16,15 @@ describe("PDF reader model", () => {
     expect(parsePdfPageInput("0", 20)).toBeNull();
     expect(parsePdfPageInput("21", 20)).toBeNull();
     expect(parsePdfPageInput("2.5", 20)).toBeNull();
+  });
+
+  it("keeps Fit outside manual limits until the pinch moves toward the range", () => {
+    expect(pinchPdfZoom(0.1, 0.9)).toBe(0.1);
+    expect(pinchPdfZoom(0.1, 1)).toBe(0.1);
+    expect(pinchPdfZoom(6, 1.1)).toBe(6);
+    expect(pinchPdfZoom(0.1, 1.1)).toBe(0.25);
+    expect(pinchPdfZoom(6, 0.9)).toBe(5);
+    expect(pinchPdfZoom(1, 1.2)).toBe(1.2);
   });
 
   it("anchors zoom at the screen point even when the viewer sits inside offset panels", () => {

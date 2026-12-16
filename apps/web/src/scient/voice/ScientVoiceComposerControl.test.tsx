@@ -24,6 +24,8 @@ afterEach(() => {
 
 describe("ScientVoiceComposerControl rendering", () => {
   it("renders nothing when local catalog dictation is unavailable", () => {
+    // The dictation shortcut reads its owner window while rendering.
+    vi.stubGlobal("window", {});
     const markup = renderToStaticMarkup(
       <ScientVoiceComposerControl onTranscript={() => undefined} />,
     );

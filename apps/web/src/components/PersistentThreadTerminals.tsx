@@ -21,7 +21,7 @@ import {
   useRightPanelStore,
   type RightPanelSurface,
 } from "../rightPanelStore";
-import { useProject, useThread, useQuietThreadShell } from "../state/entities";
+import { useProject, useThread, useThreadWorkspace } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
 import { useKnownTerminalSessions, useTerminalDrawerSessions } from "../state/terminalSessions";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -82,13 +82,13 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   const terminalActions = useThreadTerminalActions(threadRef, { includeDetail: active });
   const draftThread = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
   // Hidden drawers stay mounted (see MAX_HIDDEN_MOUNTED_TERMINAL_THREADS), so they read only
-  // the shell: a detail subscription would keep each hidden thread's history in memory.
+  // the shell's workspace: a detail subscription would keep each hidden thread's history in memory.
   const activeServerThread = useThread(active ? threadRef : null, {
     waitForShell: draftThread !== null,
   });
-  const serverThread = useQuietThreadShell(threadRef);
+  const serverWorkspace = useThreadWorkspace(threadRef);
   const serverThreadProjectId =
-    activeServerThread?.projection.thread.projectId ?? serverThread?.projectId ?? null;
+    activeServerThread?.projection.thread.projectId ?? serverWorkspace?.projectId ?? null;
   const projectRef = serverThreadProjectId
     ? scopeProjectRef(threadRef.environmentId, serverThreadProjectId)
     : draftThread?.projectId
@@ -159,7 +159,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   // SCIENT-FORK:START
   const worktreePath =
     activeServerThread?.projection.thread.worktreePath ??
-    serverThread?.worktreePath ??
+    serverWorkspace?.worktreePath ??
     draftThread?.worktreePath ??
     null;
   // SCIENT-FORK:END

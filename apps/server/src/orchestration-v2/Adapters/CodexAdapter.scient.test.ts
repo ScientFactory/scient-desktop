@@ -4310,7 +4310,8 @@ describe("Codex restored QueuedStop", () => {
     );
     // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
-    it.effect("bounds Stop when a queued native turn never starts", () =>
+    // T3 keeps Stop pending until Codex starts the queued turn; only the caller's wait is bounded.
+    it.effect("bounds the caller's Stop when a queued native turn never starts", () =>
       Effect.gen(function* () {
         const nativeThreadId = "early-stop-thread";
         const nativeTurnId = "early-stop-turn";
@@ -4359,14 +4360,11 @@ describe("Codex restored QueuedStop", () => {
         });
         const interrupt = yield* harness.runtime
           .interruptTurn({ providerThread: harness.providerThread, providerTurnId })
-          .pipe(Effect.exit, Effect.forkScoped);
+          .pipe(Effect.flip, Effect.forkScoped);
         yield* TestClock.adjust("10 seconds");
-        assert.equal((yield* Fiber.join(interrupt))._tag, "Failure");
-        yield* harness.firstTerminal;
-        assert.equal(harness.terminalEvents()[0]?.status, "interrupted");
-        assert.lengthOf(harness.terminalEvents(), 1);
+        assert.equal((yield* Fiber.join(interrupt))._tag, "ProviderAdapterInterruptTimeoutError");
+        assert.isEmpty(harness.terminalEvents());
         assert.isFalse(interruptSent, "An unstarted native turn must not receive turn/interrupt");
-        assert.isFalse(yield* harness.hasPendingBackgroundWork);
       }).pipe(Effect.scoped, Effect.provide(adapterServices)),
     );
   });

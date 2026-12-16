@@ -219,6 +219,8 @@ import Migration0153 from "./Migrations/153_WorkflowStepThreadIndex.ts";
 import Migration0154 from "./Migrations/154_PackedHistory.ts";
 import Migration0155 from "./Migrations/155_FramedHandoffs.ts";
 import Migration0156 from "./Migrations/156_PackedHistoryGuards.ts";
+import Migration0157 from "./Migrations/157_HomeWidgets.ts";
+import Migration0158 from "./Migrations/158_HomeWidgetInlineWorkOutput.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — immutable owned migration identities.
 import { scientMigrationLedgerProblem } from "./scientMigrationLedger.ts";
@@ -424,6 +426,8 @@ export const migrationEntries = [
   [154, "PackedHistory", Migration0154],
   [155, "FramedHandoffs", Migration0155],
   [156, "PackedHistoryGuards", Migration0156],
+  [157, "HomeWidgets", Migration0157],
+  [158, "HomeWidgetInlineWorkOutput", Migration0158],
   // SCIENT-FORK:END
 ] as const;
 
@@ -434,7 +438,7 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // SCIENT-FORK:START — T3's long migrations at their ids in Scient's immutable ledger
 // (T3 60, 62, 64, 66, 68, 69, 72, 73, 81, 82, 85, 86, 88, 92, 94, 95, 99, 130, 133, 134, 139).
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
-  64, 66, 68, 70, 72, 73, 76, 77, 85, 86, 89, 90, 92, 96, 98, 99, 103, 135, 138, 139, 145,
+  64, 66, 68, 70, 72, 73, 76, 77, 85, 86, 89, 90, 92, 96, 98, 99, 103, 135, 138, 139, 145, 158,
 ]);
 // SCIENT-FORK:END
 

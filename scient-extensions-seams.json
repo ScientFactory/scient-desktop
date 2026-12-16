@@ -370,6 +370,11 @@
       "path": "apps/server/src/cli/thread.ts",
       "anchor": "ThreadToolSessionConnector",
       "purpose": "T3's thread CLI MCP session hook; its name matches the connector signal but it carries no Scient connector."
+    },
+    {
+      "path": "apps/server/src/cli/connect.ts",
+      "anchor": "const hasManagedLink = ",
+      "purpose": "T3's `mcp url` check for a live Connect tunnel connector; the word matches the connector signal but it carries no Scient connector."
     }
   ],
   "scientMounts": [

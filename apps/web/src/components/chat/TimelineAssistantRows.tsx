@@ -13,12 +13,15 @@ import {
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { MessageId, type ScopedThreadRef, type TurnItemId } from "@t3tools/contracts";
-import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
+import {
+  agentDelegateWorktrees,
+  agentWorkingDirectories,
+} from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT } from "gt-react";
 import { use } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { PodcastIcon, ReplyIcon } from "lucide-react";
+import { LayoutGridIcon, PodcastIcon, ReplyIcon } from "lucide-react";
 import {
   applyPodcastPrompt,
   readPodcastPromptReply,
@@ -35,7 +38,7 @@ import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
-import { readThreadTurnItems } from "../../state/entities";
+import { readEnvironmentThreadsWithFamily, readThreadTurnItems } from "../../state/entities";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading, MessageTimestamp } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -46,10 +49,24 @@ function createAgentDirectoriesReader(
   projectedItem: Extract<TimelineRow, { kind: "message" }>["projectedItem"],
   cwd: string | undefined,
 ) {
-  return () =>
-    threadRef && projectedItem && cwd
-      ? agentWorkingDirectories(readThreadTurnItems(threadRef), projectedItem, cwd)
-      : [];
+  return () => {
+    if (!threadRef || !projectedItem || !cwd) return [];
+    const items = readThreadTurnItems(threadRef);
+    const visited = agentWorkingDirectories(items, projectedItem, cwd);
+    return [
+      () => visited,
+      async () =>
+        agentDelegateWorktrees(
+          items,
+          projectedItem,
+          [cwd, ...visited],
+          await readEnvironmentThreadsWithFamily(
+            threadRef.environmentId,
+            projectedItem.sourceThreadId,
+          ),
+        ),
+    ];
+  };
 }
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
@@ -162,6 +179,25 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
         ) : null}
       </div>
     </>
+  );
+}
+
+/** A phone Home Screen widget an agent saved; only the mobile app can place it. */
+export function HomeWidgetTimelineRow() {
+  return (
+    <div className="mx-1 flex items-center gap-3 rounded-xl border border-border bg-card px-3 py-2.5 text-sm">
+      <LayoutGridIcon className="size-4 shrink-0 text-muted-foreground" />
+      <div className="min-w-0">
+        <p className="font-medium">
+          <T>Home Screen widget</T>
+        </p>
+        <p className="text-muted-foreground text-xs">
+          {/* SCIENT-FORK:START — no commitment to a mobile release. */}
+          <T>Home Screen widgets aren't supported in this app.</T>
+          {/* SCIENT-FORK:END */}
+        </p>
+      </div>
+    </div>
   );
 }
 

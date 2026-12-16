@@ -550,7 +550,12 @@ export class CloudLink extends Context.Service<
   }
 >()("t3/cloud/CloudLink") {}
 
-const make = Effect.gen(function* () {
+const make = Effect.fn("CloudLink.make")(function* (options?: {
+  readonly requestAwarenessCatchUp?: () => Effect.Effect<void>;
+  // SCIENT-FORK:START — Scient Accounts: a link change runs in the relay's acknowledgement turn.
+  readonly replacingLink?: AgentAwarenessRelay.AgentAwarenessRelay["Service"]["replacingLink"];
+  // SCIENT-FORK:END
+}) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const endpointRuntime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
@@ -560,7 +565,12 @@ const make = Effect.gen(function* () {
   const cliTokenManager = yield* CliTokenManager.CloudCliTokenManager;
   const httpClient = yield* HttpClient.HttpClient;
   const httpServer = yield* HttpServer.HttpServer;
-  const awarenessRelay = yield* AgentAwarenessRelay.AgentAwarenessRelay;
+  const requestAwarenessCatchUp = options?.requestAwarenessCatchUp ?? (() => Effect.void);
+  // SCIENT-FORK:START — Scient Accounts: without a relay, a link change runs on its own.
+  const awarenessRelay = {
+    replacingLink: options?.replacingLink ?? (<A, E, R>(change: Effect.Effect<A, E, R>) => change),
+  };
+  // SCIENT-FORK:END
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const signature = yield* Signature.Signature;
@@ -876,7 +886,7 @@ const make = Effect.gen(function* () {
       // The linked user goes last: it marks a complete link that startup can recover. After a
       // partial write the machine stays unlinked, recovery skips it, and `--for` can ask again.
       yield* secrets.set(CLOUD_LINKED_USER_ID, stringToBytes(payload.cloudUserId));
-      yield* awarenessRelay.requestCatchUp();
+      yield* requestAwarenessCatchUp();
       if (payload.endpointRuntime === null || options?.confirmedOrigin === undefined) {
         return {
           ok: true,
@@ -1574,7 +1584,10 @@ const make = Effect.gen(function* () {
           yield* setCliDesiredCloudLink(false).pipe(withSecrets);
           return {
             hostRequest,
-            result: { ok: true, endpointRuntimeStatus } satisfies EnvironmentCloudRelayConfigResult,
+            result: {
+              ok: true,
+              endpointRuntimeStatus,
+            } satisfies EnvironmentCloudRelayConfigResult,
           };
         }),
       );
@@ -1654,7 +1667,7 @@ const make = Effect.gen(function* () {
           ),
         );
       }
-      yield* awarenessRelay.requestCatchUp();
+      yield* requestAwarenessCatchUp();
     },
     // Finish or roll back even if the client disconnects mid-update.
     Effect.uninterruptible,
@@ -1975,4 +1988,23 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(CloudLink, make);
+export const layer = Layer.effect(
+  CloudLink,
+  Effect.flatMap(AgentAwarenessRelay.AgentAwarenessRelay, (awarenessRelay) =>
+    make({
+      requestAwarenessCatchUp: awarenessRelay.requestCatchUp,
+      // SCIENT-FORK: Scient Accounts link changes run in the relay's acknowledgement turn.
+      replacingLink: awarenessRelay.replacingLink,
+    }),
+  ),
+);
+
+export const layerWithAwarenessCatchUp = (
+  requestAwarenessCatchUp: () => Effect.Effect<void> = () => Effect.void,
+  // SCIENT-FORK: tests observe the relay's acknowledgement turn.
+  replacingLink?: AgentAwarenessRelay.AgentAwarenessRelay["Service"]["replacingLink"],
+) =>
+  Layer.effect(
+    CloudLink,
+    make({ requestAwarenessCatchUp, ...(replacingLink === undefined ? {} : { replacingLink }) }),
+  );

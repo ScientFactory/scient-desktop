@@ -82,6 +82,7 @@ import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.t
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as HomeWidgets from "./homeWidgets.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
@@ -1160,7 +1161,7 @@ export const buildAppUnderTest = (options?: {
         Layer.provide(SecretResolver.layer.pipe(Layer.provide(serverSettingsLayer))),
       )
       .pipe(
-        Layer.provide(DocumentText.layer),
+        Layer.provide(Layer.merge(DocumentText.layer, HomeWidgets.layer)),
         Layer.provide(CloudLink.layer),
         Layer.provide(
           Layer.mock(ConnectReachability.ConnectReachability)({

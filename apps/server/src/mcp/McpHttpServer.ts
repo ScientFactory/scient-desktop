@@ -24,6 +24,7 @@ import { AccountsError } from "@t3tools/contracts";
 // SCIENT-FORK:END
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import { CurrentLogLevel } from "effect/References";
@@ -143,6 +144,8 @@ import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { CustomModelsToolkit } from "../scient/customModels/agent/tools.ts";
 import * as CustomModelsHandlers from "../scient/customModels/agent/handlers.ts";
 // SCIENT-FORK:END
+import { HomeWidgetToolkit } from "./toolkits/homeWidgets/tools.ts";
+import * as HomeWidgetHandlers from "./toolkits/homeWidgets/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
@@ -559,6 +562,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
+      questionCursor:
+        limited.client?.linked === true
+          ? request.headers[McpInvocationContext.QUESTION_CURSOR_HEADER]
+          : undefined,
       linkedEnvironments: linksDisabled === undefined,
       agentFeedback,
       workflows,
@@ -2081,6 +2088,14 @@ const layerCustomModelsToolkit = servedToolkitRegistration(
   CustomModelsToolkit,
   CustomModelsHandlers.layer,
 ).pipe(Layer.provide(ThreadCommandExecutor.layer));
+// Only the unreleased Nitro app can place these widgets, so agents see the tools behind a flag.
+const layerHomeWidgetToolkit = Layer.unwrap(
+  Effect.map(Effect.serviceOption(FeatureFlags.FeatureFlags), (flags) =>
+    Option.exists(flags, ({ homeWidgets }) => homeWidgets)
+      ? servedToolkitRegistration(HomeWidgetToolkit, HomeWidgetHandlers.layer)
+      : Layer.empty,
+  ),
+);
 
 export const layerProjectRegistration = servedToolkitRegistration(
   ProjectToolkit,
@@ -2291,6 +2306,7 @@ export const layerTools = Layer.mergeAll(
   layerThemeToolkit,
   // SCIENT-FORK: agents manage Settings → Custom models.
   layerCustomModelsToolkit,
+  layerHomeWidgetToolkit,
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,

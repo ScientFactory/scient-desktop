@@ -73,7 +73,13 @@ const packExecutableTargets = packExecutableTarget
 
 // The root config's `projects` route repo-root runs to package configs,
 // including this one. Inheriting them would make this config a container.
-const { projects: _rootTestProjects, ...baseTestConfig } = baseConfig.test ?? {};
+// Give the root include only to server-isolated: inherited arrays concatenate with
+// unit-pure includes and otherwise run every server test in both projects.
+const {
+  projects: _rootTestProjects,
+  include: rootTestInclude,
+  ...baseTestConfig
+} = baseConfig.test ?? {};
 // Workspace cache configuration is invalid on a package config.
 const { run: _rootRunConfig, ...basePackageConfig } = baseConfig;
 
@@ -215,7 +221,7 @@ export default mergeConfig(
           extends: true,
           test: {
             name: "server-isolated",
-            include: baseTestConfig.include ?? ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
+            include: rootTestInclude ?? ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
             exclude: pureUnitFiles,
           },
         },

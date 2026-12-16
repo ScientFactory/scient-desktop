@@ -1,4 +1,4 @@
-import { type ComponentProps, useLayoutEffect, useRef } from "react";
+import { type ClipboardEvent, type ComponentProps, useLayoutEffect, useRef } from "react";
 // SCIENT-FORK:START — right-to-left names.
 import { hasRightToLeftLetter } from "@t3tools/shared/textDirection";
 // SCIENT-FORK:END
@@ -45,6 +45,7 @@ export function MiddleTruncate({
   }, [head]);
   return (
     <span
+      onCopy={copyWithoutSegmentBreak}
       {...(showTitle ? { title: value } : {})}
       // SCIENT-FORK:START — head before tail, and the fit measured from the left, in every
       // interface; the stylesheet keeps a short value at the start of a right-to-left line.
@@ -84,6 +85,19 @@ export function MiddleTruncate({
       )}
     </span>
   );
+}
+
+// The head and tail are flex items, so Chromium copies a line break between them. A
+// selection wholly inside the value has no other text to keep, so copy its text as one run.
+function copyWithoutSegmentBreak(event: ClipboardEvent<HTMLElement>) {
+  const selection = event.currentTarget.ownerDocument.getSelection();
+  if (selection?.rangeCount !== 1) return;
+  const range = selection.getRangeAt(0);
+  if (!event.currentTarget.contains(range.commonAncestorContainer)) return;
+  const text = range.toString();
+  if (!text) return;
+  event.clipboardData.setData("text/plain", text);
+  event.preventDefault();
 }
 
 // Fitting heads one by one forces a layout per row, since each read follows the previous
