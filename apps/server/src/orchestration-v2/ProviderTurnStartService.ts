@@ -1639,12 +1639,18 @@ export const layer: Layer.Layer<
             }),
       );
       // SCIENT-FORK:START — portable history is read before the native offer.
+      const referenceOnly = !forceBytePolicy && hasScientContextHistory(projection);
+      const inheritedHistory = ContextHandoffService.readRunForkAncestorItems(
+        projectionStore,
+        projection.thread,
+        referenceOnly,
+      );
       const prepareHistoryBeforeStart = makeTurnStartHistory({
         projectionStore,
         threadId: input.threadId,
         runs: projection.runs,
         willRetry: input.willRetry,
-        referenceOnly: !forceBytePolicy && hasScientContextHistory(projection),
+        referenceOnly,
         settleStartFailure,
       });
       const prepareFullHistoryBeforeStart = makeTurnStartHistory({
@@ -2373,23 +2379,10 @@ export const layer: Layer.Layer<
           const history = yield* prepareHistoryBeforeStart();
           if (history === undefined) return undefined;
           // SCIENT-FORK:END
-          // SCIENT-FORK:START — history may be body-less candidates; only a fresh run sets a boundary.
-          const boundary = projection.runs.some((source) => source.freshContext === true)
-            ? contextBoundaryOrdinal({
-                runs: projection.runs,
-                turnItems: yield* projectionStore.getTurnStartHistory(projection.thread.id),
-              })
-            : 0;
-          // SCIENT-FORK:END
-          const inherited =
-            boundary === 0
-              ? yield* ContextHandoffService.readInheritedHandoffItems(
-                  projectionStore,
-                  projection.thread,
-                )
-              : [];
-          // SCIENT-FORK:START — copied frozen rows are also the thread's own runless rows.
-          const inheritedIds = new Set<string>(inherited.map((item) => item.id));
+          // SCIENT-FORK:START — turn-start context already includes the fresh prompts. Both
+          // history readers include the fork's frozen rows, apart from hidden side-chat ancestry.
+          const boundary = contextBoundary;
+          const inherited = boundary === 0 ? yield* inheritedHistory : [];
           // SCIENT-FORK:END
           const from = Math.max(1, boundary);
           // One kept-run predicate feeds both the stored range and the item filter below, so
@@ -2425,9 +2418,7 @@ export const layer: Layer.Layer<
             items: [
               ...inherited,
               ...history.filter((item) =>
-                item.runId === null
-                  ? boundary === 0 && !inheritedIds.has(item.id)
-                  : includedRunIds.has(item.runId),
+                item.runId === null ? boundary === 0 : includedRunIds.has(item.runId),
               ),
             ],
             createdAt,
@@ -2564,6 +2555,7 @@ export const layer: Layer.Layer<
               resolvedRuntimePolicy,
               loadFromProvider,
               prepareHistoryBeforeStart,
+              inheritedHistory,
               startError: (cause) => new ProviderTurnStartError({ runId, cause }),
               stillStarting: isCurrentAttemptInStatus("starting"),
               nativeForkFailureMessage: (failure) =>

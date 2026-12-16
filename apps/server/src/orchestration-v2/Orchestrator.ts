@@ -225,8 +225,8 @@ import {
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
 import {
   ContextHandoffServiceV2,
-  readForkHistoryItems,
   readHandoffItemsSinceContextBoundary,
+  readInheritedHandoffItems,
   readPortableForkItems,
   readRunForkAncestorItems,
   readSideChatDigest,
@@ -2464,7 +2464,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // SCIENT-FORK:START — a Scient fork's frozen rows arrive as its runless rows instead.
   const readInheritedItems = (thread: OrchestrationV2AppThread) =>
-    readRunForkAncestorItems(projectionStore, thread).pipe(
+    readRunForkAncestorItems(projectionStore, thread, boundedContextSources).pipe(
       Effect.mapError((cause) => new OrchestratorProjectionError({ threadId: thread.id, cause })),
     );
   // SCIENT-FORK:END
@@ -11304,9 +11304,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
           };
     const portableForkItems =
+      // SCIENT-FORK:START — a promotion has a hidden prefix before its frozen visible rows.
       requiresPortableFork && frozenFork
-        ? yield* legacyImportItemsRead
-        : !requiresPortableFork || sourceProjection === null || sourceRun === null
+        ? [...(yield* readInheritedItems(projection.thread)), ...(yield* legacyImportItemsRead)]
+        : // SCIENT-FORK:END
+          !requiresPortableFork || sourceProjection === null || sourceRun === null
           ? []
           : yield* readPortableForkItems(
               projectionStore,
@@ -11367,19 +11369,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...sourceRunsAfterFork
         .filter((run) => run.status !== "queued" && run.status !== "rolled_back")
         .map((run) => run.id),
-      ...(sourceRun === null && sourceProjection?.thread.historyOrigin === "v1_import"
+      // SCIENT-FORK:START — both imports have local runless rows. Only the digest reads them.
+      ...(sourceRun === null &&
+      (sourceProjection?.thread.historyOrigin === "v1_import" ||
+        sourceProjection?.thread.historyOrigin === "conversation_import")
         ? [null]
         : []),
+      // SCIENT-FORK:END
     ];
     // SCIENT-FORK:START — a Scient fork's frozen rows are inherited history too.
     const sideChatInheritedItems =
       sideChatWithoutSource && sourceProjection !== null
-        ? yield* readForkHistoryItems(
-            projectionStore,
-            sourceProjection,
-            null,
-            projection.thread,
-          ).pipe(
+        ? yield* readInheritedHandoffItems(projectionStore, sourceProjection.thread).pipe(
             Effect.mapError(
               (cause) =>
                 new OrchestratorProjectionError({ threadId: sourceProjection.thread.id, cause }),
