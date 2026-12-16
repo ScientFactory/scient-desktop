@@ -5,13 +5,19 @@ import { previewBridge } from "./previewBridge";
 
 interface PreviewFindBarProps {
   readonly tabId: string;
+  readonly initialQuery?: string | undefined;
   readonly focusRequestId: number;
   readonly onClose: () => void;
 }
 
-export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBarProps) {
+export function PreviewFindBar({
+  tabId,
+  focusRequestId,
+  initialQuery,
+  onClose,
+}: PreviewFindBarProps) {
   const gt = useGT();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery ?? "");
   const [result, setResult] = useState<{ active: number; matches: number } | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to Chromium find results for this tab and stops the search on unmount
@@ -25,11 +31,15 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
         matches: event.matches >= 0 ? event.matches : (previous?.matches ?? 0),
       }));
     });
+    if (initialQuery)
+      void previewBridge
+        .findInPage(tabId, initialQuery, { forward: true, newSession: true })
+        .catch(() => undefined);
     return () => {
       unsubscribe();
       void previewBridge?.stopFindInPage(tabId).catch(() => undefined);
     };
-  }, [tabId]);
+  }, [tabId, initialQuery]);
 
   const search = (text: string, options: { forward: boolean; newSession: boolean }) => {
     if (!previewBridge) return;

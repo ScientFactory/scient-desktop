@@ -1,3 +1,4 @@
+import { AssistantCitation } from "./assistantCitations.ts";
 import { DictationRecognitionHints } from "./transcriptionWords.ts";
 // SCIENT-FORK:START — Scient desktop bridge members live in a Scient module.
 import type {
@@ -1168,6 +1169,23 @@ export const DesktopPreviewAnnotationThemeInputSchema = Schema.Struct({
   theme: DesktopPreviewAnnotationThemeSchema,
 });
 
+export const BrowserQuoteOptionsSchema = Schema.Struct({
+  tabId: DesktopPreviewTabIdSchema,
+  ask: Schema.String,
+  side: Schema.NullOr(Schema.String),
+  tooLong: Schema.String,
+  limit: Schema.Int,
+});
+export type BrowserQuoteOptions = typeof BrowserQuoteOptionsSchema.Type;
+const UnitFraction = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+export const BrowserQuoteSelectionSchema = Schema.Struct({
+  text: AssistantCitation.fields.text,
+  side: Schema.Boolean,
+  x: UnitFraction,
+  y: UnitFraction,
+  bottom: UnitFraction,
+});
+export type BrowserQuoteSelection = typeof BrowserQuoteSelectionSchema.Type;
 export const DesktopPreviewAnnotationSendEnabledInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
   enabled: Schema.Boolean,
@@ -1542,6 +1560,10 @@ export interface DesktopPreviewBridge {
     // SCIENT-FORK:END
   }) => Promise<BrowserImportResult>;
   setAnnotationTheme: (theme: DesktopPreviewAnnotationTheme) => Promise<void>;
+  setBrowserQuoteOptions?: (options: BrowserQuoteOptions) => Promise<void>;
+  onBrowserQuote?: (
+    listener: (tabId: string, selection: BrowserQuoteSelection, url: string, title: string) => void,
+  ) => () => void;
   setAnnotationSendEnabled: (tabId: string, enabled: boolean) => Promise<void>;
   annotationVoice: {
     onEvent: (

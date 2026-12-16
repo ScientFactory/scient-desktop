@@ -202,7 +202,26 @@ export type OfficeAttachmentCitation = Extract<OfficeCitation, { readonly attach
 export type OfficeCellsCitation = Extract<OfficeCitation, { readonly unit: "cells" }>;
 export type OfficeRowsCitation = Extract<OfficeCitation, { readonly unit: "rows" }>;
 
+/** The visible passage is a snapshot. A tab may navigate and a local preview URL may expire. */
+export const BrowserCitation = Schema.Struct({
+  kind: Schema.Literal("browser"),
+  version: Schema.Literal(1),
+  environmentId: AssistantCitation.fields.environmentId,
+  threadId: AssistantCitation.fields.threadId,
+  tabId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(512)),
+  title: Schema.String.check(Schema.isMaxLength(512)),
+  source: Path,
+  text: AssistantCitation.fields.text,
+  comment: AssistantCitation.fields.comment,
+}).check(Schema.makeFilter((value) => value.text.trim().length > 0));
+export type BrowserCitation = typeof BrowserCitation.Type;
+
+export function isBrowserCitation(citation: ComposerCitation): citation is BrowserCitation {
+  return "kind" in citation && citation.kind === "browser";
+}
+
 export type ComposerCitation =
+  | BrowserCitation
   | AssistantCitation
   | FileCitation
   | PdfCitation

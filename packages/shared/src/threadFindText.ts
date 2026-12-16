@@ -35,6 +35,7 @@ import {
   // SCIENT-FORK:START — document quotes keep their chip label in search.
   isComputeCitation,
   isFileCitation,
+  isBrowserCitation,
   isOfficeCitation,
   isPdfCitation,
   // SCIENT-FORK:END
@@ -245,6 +246,7 @@ function markdownThreadFindText(
         isFileCitation(citation) ||
         isPdfCitation(citation) ||
         isComputeCitation(citation) ||
+        isBrowserCitation(citation) ||
         isOfficeCitation(citation)
       ) {
         text += composerCitationLabel(citation);

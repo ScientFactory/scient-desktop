@@ -259,6 +259,24 @@ the captured quote and its source information, not an automatic read of a newer
 file version. If the conversation has moved to another worktree, the original
 file opens at its original path, even if a file with the same name exists in the new workspace.
 
+## Quote a browser passage
+
+In a desktop browser tab, select text on a website or in a rendered HTML file.
+Choose **Ask in chat** to add the passage with an optional comment. After the
+first message, **Ask in side chat** is available wherever you can start a side
+chat. It adds the passage to a side chat and leaves your main draft alone.
+
+The quote keeps the selected words, page title and source. Website addresses
+omit the query and fragment. Select up to 8,000 characters outside editable
+fields. Click the chip to search the original tab for the start of the passage
+while the page is still open. The saved words stay with your message if the
+page changes or closes.
+
+For visual feedback, choose **Annotate preview** in the browser toolbar.
+Select elements, mark a region or draw. The sliders adjust selected elements.
+Drag the grip to move the card. **Attach** adds the annotation and its screenshot
+to your draft. **Send**, when available, sends the message immediately.
+
 ## Quote code or source
 
 Select code in a workspace file's source editor and choose **Ask in chat**.

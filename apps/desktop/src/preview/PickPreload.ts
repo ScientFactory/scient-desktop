@@ -17,6 +17,7 @@ import type {
   PreviewAnnotationSubmission,
 } from "@t3tools/contracts";
 
+import { installBrowserQuotes } from "./BrowserQuotes.ts";
 import { createAnnotationIdSource } from "./AnnotationIds.ts";
 import { resolveAnnotationSubmission } from "./AnnotationKeyboard.ts";
 import {
@@ -199,6 +200,13 @@ const applyAnnotationTheme = (
   }
 };
 
+// SCIENT-FORK:START — a plain selection never enters an annotation session.
+const dismissBrowserQuote = installBrowserQuotes({
+  ipc: ipcRenderer,
+  annotating: () => activeSession !== null,
+  theme: (host) => applyAnnotationTheme(host, annotationTheme),
+});
+// SCIENT-FORK:END
 const reportHumanPointerInput = (event: PointerEvent): void => {
   if (!event.isTrusted) return;
   // The guest does not always take focus on a click, so the host's webview
@@ -581,6 +589,7 @@ function startAnnotation(
   sendEnabled: boolean,
   voice: DesktopPreviewAnnotationVoiceConfig | undefined,
 ): void {
+  dismissBrowserQuote();
   activeSession?.teardown(false);
   let finished = false;
   const host = document.createElement("div");
