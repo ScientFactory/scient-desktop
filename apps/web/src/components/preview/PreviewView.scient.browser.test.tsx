@@ -18,6 +18,7 @@ import { act, render } from "../../../test/render";
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
 const mocks = vi.hoisted(() => ({
+  findInPage: vi.fn(async () => undefined),
   profileId: undefined as string | undefined,
   noTab: false,
   navigate: vi.fn(async (_tabId: string, _url: string): Promise<void> => undefined),
@@ -85,7 +86,7 @@ vi.mock(import("./previewBridge"), async (original) => ({
       open: mocks.openPictureInPicture,
       close: mocks.closePictureInPicture,
     },
-    findInPage: vi.fn(async () => undefined),
+    findInPage: mocks.findInPage,
     stopFindInPage: vi.fn(async () => undefined),
     onFindResult: vi.fn(() => () => undefined),
   } as never,
@@ -202,6 +203,7 @@ vi.mock(import("~/browser/ServerBrowserSurface"), async (original) => ({
   )) as never,
 }));
 
+import { useBrowserQuoteFind } from "~/scient/chat/browserQuote";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useBrowserPointerStore } from "~/browser/browserPointerStore";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
@@ -291,6 +293,28 @@ describe("Scient PreviewView profiles", () => {
       );
     } finally {
       stub.profileId = DEFAULT_BROWSER_PROFILE_ID;
+    }
+  });
+
+  it("consumes a quote only in its owning preview and starts a fresh search", async () => {
+    setup();
+    try {
+      useBrowserQuoteFind.setState({ request: { tabId: "another", query: "Unrelated" } });
+      await using _screen = await render(view());
+      expect(mocks.findInPage).not.toHaveBeenCalled();
+      for (const query of ["First quote", "Second quote"]) {
+        await act(() =>
+          useBrowserQuoteFind.setState({ request: { tabId: TEST_RUNTIME_TAB_ID, query } }),
+        );
+        expect(mocks.findInPage).toHaveBeenLastCalledWith(TEST_RUNTIME_TAB_ID, query, {
+          forward: true,
+          newSession: true,
+        });
+        expect(useBrowserQuoteFind.getState().request).toBeNull();
+      }
+      expect(mocks.findInPage).toHaveBeenCalledTimes(2);
+    } finally {
+      useBrowserQuoteFind.setState({ request: null });
     }
   });
 

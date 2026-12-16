@@ -15,9 +15,13 @@ import { readHtmlPdfRelation } from "../documentExport/htmlPdfSourceStore";
 import { SideChatCitationContext } from "./sideChatCitation";
 
 // A rendered page can contain generated text. Never assign HTML source offsets to it.
-export function browserQuoteSource(ref: ScopedThreadRef, tabId: string, href: string): string {
+export function browserQuoteSource(
+  ref: ScopedThreadRef,
+  tabId: string,
+  href: string,
+): string | null {
   const url = URL.parse(href);
-  if (!url || !["http:", "https:"].includes(url.protocol)) return "about:blank";
+  if (!url || !["http:", "https:"].includes(url.protocol)) return null;
   const relation = readHtmlPdfRelation(ref, tabId);
   const asset = relation?.authorizedUrl ? URL.parse(relation.authorizedUrl) : null;
   if (relation && asset && asset.origin === url.origin && asset.pathname === url.pathname) {
@@ -26,9 +30,30 @@ export function browserQuoteSource(ref: ScopedThreadRef, tabId: string, href: st
       : relation.source.canonicalPath;
   }
   // Preview grants and website query parameters must not become part of a saved quote.
-  if (url.pathname.startsWith("/api/assets/")) return "about:blank";
+  if (url.pathname.startsWith("/api/assets/")) {
+    // Follow links within an HTML preview without saving its temporary grant.
+    const relative = url.pathname.split("/").slice(4).join("/");
+    return relative && relative.length <= 4096 ? relative : null;
+  }
   const address = url.origin + url.pathname;
   return address.length > 4096 ? url.origin : address;
+}
+
+// Chromium can substitute the full address for a missing page title.
+export function browserQuoteTitle(href: string, title: string): string {
+  const url = URL.parse(href);
+  const label = title.trim();
+  if (
+    !url ||
+    !["http:", "https:"].includes(url.protocol) ||
+    label.includes("/api/assets/") ||
+    label.includes(url.host + url.pathname) ||
+    label.includes(url.href) ||
+    (url.search && label.includes(url.search)) ||
+    (url.hash && label.includes(url.hash))
+  )
+    return "";
+  return label.slice(0, 512);
 }
 
 export function useBrowserQuotes(
@@ -45,8 +70,17 @@ export function useBrowserQuotes(
   const tooLong = gt`Select up to 8,000 characters`;
   const receive = useEffectEvent(
     (id: string, selection: BrowserQuoteSelection, href: string, title: string) => {
-      if (!tabId || id !== runtimeId || !composer || href !== url) return;
-      const source = browserQuoteSource(ref, tabId, href);
+      // Other mounted views also hear this event. Only its owner should warn.
+      if (id !== runtimeId) return;
+      if (!tabId || !composer || href !== url) {
+        toastManager.add({
+          type: "warning",
+          title: gt`Could not add the citation`,
+          description: gt`Select the passage again and retry.`,
+        });
+        return;
+      }
+      const source = browserQuoteSource(ref, tabId, href) ?? gt`Browser`;
       const citation: BrowserCitation = {
         kind: "browser",
         version: 1,
@@ -54,7 +88,7 @@ export function useBrowserQuotes(
         threadId: ref.threadId,
         tabId,
         source,
-        title: title.includes("/api/assets/") ? "" : title.trim().slice(0, 512),
+        title: browserQuoteTitle(href, title),
         text: selection.text,
       };
       if (selection.side && sideChat) {
@@ -127,16 +161,16 @@ export function openBrowserQuote(
   const { tabId, environmentId, threadId } = citation;
   const ref = { environmentId, threadId };
   runAfterPendingSave("browser:" + tabId, () => {
+    useBrowserQuoteFind.setState({ request: null });
     const state = readThreadPreviewState(ref);
     const nav = previewNavStatus(
       state.sessions[tabId] ?? null,
       state.desktopByTabId[tabId] ?? null,
     );
     if (
-      citation.source === "about:blank" ||
       !state.sessions[tabId] ||
       nav._tag !== "Success" ||
-      browserQuoteSource(ref, tabId, nav.url) !== citation.source ||
+      (browserQuoteSource(ref, tabId, nav.url) ?? m(msg("Browser"))) !== citation.source ||
       !previewBridge
     ) {
       toastManager.add({
@@ -150,7 +184,13 @@ export function openBrowserQuote(
     useRightPanelStore.getState().openBrowser(ref, tabId);
     const runtimeId = previewRuntimeTabId(ref, state.serverEpoch, tabId);
     const query = citation.text.trim().split(/\r?\n/)[0]!.slice(0, 1000);
-    useBrowserQuoteFind.setState({ request: { tabId: runtimeId, query } });
+    const request = { tabId: runtimeId, query };
+    useBrowserQuoteFind.setState({ request });
+    // A closed panel or unavailable Find must not replay this search on a later visit.
+    setTimeout(() => {
+      if (useBrowserQuoteFind.getState().request === request)
+        useBrowserQuoteFind.setState({ request: null });
+    }, 3000);
   });
 }
 
