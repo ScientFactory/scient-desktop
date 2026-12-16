@@ -187,6 +187,7 @@ it("connects in place and offers only this tab's saved login and verification ac
   expect(state.navigate).not.toHaveBeenCalled();
   expect(state.panel).not.toHaveBeenCalled();
   await expect.element(page.getByText("idp.example.edu", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Enter the code sent to your phone")).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Insert code from Messages" }).click();
   expect(state.insert).toHaveBeenCalledWith({ handoffId: "here", codeId: "choice" });
   await page.getByRole("button", { name: "Insert authenticator code" }).click();

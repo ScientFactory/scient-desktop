@@ -6,6 +6,8 @@ import {
 import { googleSignInPage } from "@t3tools/shared/scientGoogleSignIn";
 import { accountHandoffInstruction } from "@t3tools/shared/scientSignInPage";
 import { useGT, useMessages } from "gt-react";
+import { InfoIcon } from "lucide-react";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { useRendersServerTabNatively } from "~/browser/previewRuntime";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
@@ -73,6 +75,9 @@ export function ConnectionBrowser({
   );
   const title =
     data?.accounts.find((row) => row.accountId === accountId)?.name || name || gt`Sign in`;
+  const notice = gt`What you type here isn't kept.`;
+  // The page already asks for credentials or a code. Only add information the site can't show.
+  const explain = handoff && (handoff.number || handoff.codeIssue || handoff.notLoaded);
   const dismiss = () => {
     // The dialog must close even when a remote computer is offline. The command reports failures.
     onDismiss();
@@ -90,19 +95,27 @@ export function ConnectionBrowser({
       <DialogPopup
         padding="none"
         gap="none"
-        className="flex max-h-[90dvh] max-w-[59rem] flex-col overflow-hidden"
+        className="flex max-h-[90dvh] max-w-[52rem] flex-col overflow-hidden"
       >
-        <header className="relative flex max-h-[40dvh] shrink-0 flex-col gap-1 overflow-y-auto border-b px-12 py-3 text-center">
-          <DialogTitle size="compact">
-            <bdi className="block truncate">{title}</bdi>
-          </DialogTitle>
+        <header className="flex max-h-[40dvh] min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 overflow-y-auto border-b bg-muted/30 py-2 ps-4 pe-12 text-xs">
+          <DialogTitle className="sr-only">{title}</DialogTitle>
+          <div className="flex min-w-0 flex-1 basis-32 items-center gap-1.5">
+            <bdi dir={host && !cover ? "ltr" : "auto"} className="min-w-0 break-all font-medium">
+              {host && !cover ? host : title}
+            </bdi>
+            {streamed ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={<Button size="icon-xs" variant="ghost" aria-label={notice} />}
+                >
+                  <InfoIcon />
+                </TooltipTrigger>
+                <TooltipPopup>{notice}</TooltipPopup>
+              </Tooltip>
+            ) : null}
+          </div>
           {host && !cover ? (
-            <div dir="ltr" className="break-all text-xs text-muted-foreground">
-              {host}
-            </div>
-          ) : null}
-          {host && !cover ? (
-            <div className="absolute start-2 top-2 flex items-center">
+            <div className="flex items-center">
               <BrowserAccountControls
                 environmentId={environmentId}
                 threadRef={threadRef}
@@ -115,8 +128,10 @@ export function ConnectionBrowser({
             </div>
           ) : null}
           {handoff && !cover ? (
-            <div className="flex flex-wrap items-center justify-center gap-2 text-sm">
-              <span>{accountHandoffInstruction(handoff, messages)}</span>
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5 empty:hidden [&_button]:h-auto [&_button]:min-h-6 [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:wrap-anywhere">
+              {explain ? (
+                <span role="status">{accountHandoffInstruction(handoff, messages)}</span>
+              ) : null}
               {handoff.notLoaded ? (
                 <Button
                   size="xs"
@@ -146,11 +161,13 @@ export function ConnectionBrowser({
                 environmentId={environmentId}
                 handoff={handoff}
                 canWrite={canWrite}
+                inToolbar
+                subtle
               />
             </div>
           ) : null}
         </header>
-        <div className="relative flex h-[min(75dvh,44rem)] min-h-0 flex-col">
+        <div className="relative flex h-[min(74dvh,40rem)] min-h-0 flex-col">
           {cover ? (
             <UniversitySignInCover name={cover} />
           ) : (
@@ -159,6 +176,7 @@ export function ConnectionBrowser({
               threadId={threadId}
               tabId={tabId}
               shownInPanel={false}
+              streamNoticeInToolbar
               className="min-h-0 flex-1"
               fallback={null}
             >

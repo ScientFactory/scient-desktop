@@ -21,6 +21,7 @@ export function HandoffBrowser({
   className,
   fallback,
   children,
+  streamNoticeInToolbar = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -30,6 +31,7 @@ export function HandoffBrowser({
   /** Shown when this client has no view of the tab (another device, or the tab closed). */
   readonly fallback: ReactNode;
   readonly children?: ReactNode;
+  readonly streamNoticeInToolbar?: boolean;
 }) {
   const threadRef = { environmentId, threadId };
   const previewState = useThreadPreviewState(threadRef);
@@ -44,7 +46,7 @@ export function HandoffBrowser({
   return (
     <>
       {/* A streamed tab runs on the server's own browser, where nothing typed is captured. */}
-      {streamed ? (
+      {streamed && !streamNoticeInToolbar ? (
         <p className="border-t px-3 py-1.5 text-xs text-muted-foreground">
           <T>What you type here isn't kept.</T>
         </p>
