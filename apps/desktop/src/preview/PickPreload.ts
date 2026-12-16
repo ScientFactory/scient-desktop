@@ -617,6 +617,22 @@ function createUnitInput(unit: string, placeholder = "0"): HTMLInputElement {
   return input;
 }
 
+// Plaintext sends empty and numeric lines to the left. Use it only for
+// mixed directions, and only when first-letter detection agrees with the prose.
+function usePlaintextForComment(text: string): boolean {
+  if (!text.includes("\n")) return false;
+  let hasLtr = false;
+  let hasRtl = false;
+  for (const line of text.split("\n")) {
+    const direction = textDirection(line);
+    if (!direction) continue;
+    if (direction !== textDirection(LETTER.exec(line)?.[0] ?? "")) return false;
+    if (direction === "rtl") hasRtl = true;
+    else hasLtr = true;
+  }
+  return hasLtr && hasRtl;
+}
+
 function startAnnotation(
   sendEnabled: boolean,
   voice: DesktopPreviewAnnotationVoiceConfig | undefined,
@@ -1091,14 +1107,7 @@ function startAnnotation(
 
   const resizeComment = (): void => {
     comment.dir = textDirection(comment.value) ?? host.dir;
-    // A textarea can resolve each paragraph by its first letter only. Keep
-    // the language-based direction when a line starts with a foreign term.
-    const usePlaintext =
-      comment.value.includes("\n") &&
-      comment.value
-        .split("\n")
-        .every((line) => textDirection(line) === textDirection(LETTER.exec(line)?.[0] ?? ""));
-    comment.style.unicodeBidi = usePlaintext ? "plaintext" : "";
+    comment.style.unicodeBidi = usePlaintextForComment(comment.value) ? "plaintext" : "";
     const maxHeight = 160;
     comment.style.height = "auto";
     const nextHeight = Math.min(comment.scrollHeight, maxHeight);

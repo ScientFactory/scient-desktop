@@ -204,6 +204,9 @@ it("mirrors the annotation card independently of the page and the language of it
     expect(comment.dir).toBe("rtl");
     for (const [value, dir, bidi] of [
       ["English question", "ltr", ""],
+      ["תקן\n", "rtl", ""],
+      ["תקן\n123", "rtl", ""],
+      ["תקן\n50%", "rtl", ""],
       ["תקן את הכותרת\nFix the title.", "rtl", "plaintext"],
       ["Fix the title.\nתקן את הכותרת", "ltr", "plaintext"],
       ["HTML זה טקסט בעברית\nתקן את הכותרת", "rtl", ""],
