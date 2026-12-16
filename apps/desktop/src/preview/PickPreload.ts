@@ -496,8 +496,12 @@ async function waitForAnnotationPaint(): Promise<boolean> {
     };
     frame = window.requestAnimationFrame(tick);
   });
-  // A background guest can stop delivering frames.
-  const ready = await withCaptureTimeout(painted, 500);
+  // Allow a visible page to recover from a long task. Hidden guests can
+  // stop delivering frames altogether.
+  const ready = await withCaptureTimeout(
+    painted,
+    document.visibilityState === "visible" ? 2000 : 500,
+  );
   if (!ready) window.cancelAnimationFrame(frame);
   return ready === true;
 }

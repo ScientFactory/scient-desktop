@@ -75,15 +75,21 @@ const startAttach = (element: Element) => {
 };
 
 // SCIENT-FORK:START — control the private overlay fixture between submission and capture.
-it.each(["paint", "replace", "timeout"])(
+it.each(["paint", "replace", "timeout", "hidden", "busy"])(
   "waits for the hidden annotation card before capture (%s)",
   async (scenario) => {
     vi.useFakeTimers();
     const element = document.body.appendChild(document.createElement("div"));
     try {
-      using _noPaint =
-        scenario === "timeout"
-          ? vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1)
+      using _visibility = vi
+        .spyOn(document, "visibilityState", "get")
+        .mockReturnValue(scenario === "hidden" ? "hidden" : "visible");
+      using _frames =
+        scenario === "timeout" || scenario === "hidden" || scenario === "busy"
+          ? vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+              if (scenario === "busy") window.setTimeout(() => callback(performance.now()), 250);
+              return 1;
+            })
           : undefined;
       const root = startAttach(element);
       const picked = () => ipcSend.calls.find(([channel]) => channel === ELEMENT_PICKED_CHANNEL);
@@ -92,8 +98,13 @@ it.each(["paint", "replace", "timeout"])(
       expect(card.style.display).toBe("none");
       expect(picked()).toBeUndefined();
       if (scenario === "replace") startAnnotation();
-      if (scenario === "timeout") {
-        await vi.advanceTimersByTimeAsync(1000);
+      if (scenario === "busy") {
+        await vi.advanceTimersByTimeAsync(600);
+        expect(picked()).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(150);
+        expect(picked()?.[5]).toBe(true);
+      } else if (scenario === "timeout" || scenario === "hidden") {
+        await vi.advanceTimersByTimeAsync(scenario === "hidden" ? 500 : 2000);
         expect(picked()?.[5]).toBe(false);
       } else {
         await vi.advanceTimersByTimeAsync(32);
