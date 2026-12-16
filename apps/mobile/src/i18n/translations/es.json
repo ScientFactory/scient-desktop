@@ -2960,6 +2960,8 @@
   "6b02d0bb48326582": "Añade un nombre, un prompt, un proyecto, un modelo, una programación válida y la ruta del checkout si hace falta.",
   "8291edd601f8134e": "Proyecto no disponible",
   "064fe3bf831fc9ef": "Elige un proyecto de este entorno.",
+  "c9611b1c5741ee59": "La tarea acaba de cambiar en otro lugar",
+  "c4295f920e793f1f": "Revisa la configuración actual y vuelve a guardar.",
   "aed7d9326b2354d5": "No se pudo guardar la tarea",
   "39ca41c35271387c": "A una hora",
   "c762ca23f1fbabe1": "Una vez",
@@ -13321,11 +13323,14 @@
   "a96c8598ac960564": "Descartar cambios",
   "ca125bcb6f054c11": "Conecta un entorno para crear una tarea programada.",
   "6736b8861264ef69": "Ningún entorno coincide con los filtros actuales. Cambia los filtros para crear una tarea.",
+  "70812fb653314036": "La tarea cambió en otro lugar",
+  "b6ae918ef6934c5d": "El formulario muestra la configuración actual y conserva tus cambios. Revísala y vuelve a guardar.",
   "e8b34875e694bedd": [
     "Este entorno ejecuta una versión antigua de ",
     ["product"],
     ". Actualízalo para programar una tarea única o elige otra programación."
   ],
+  "a44e48c35c90d99c": "Vuelve a guardar para revisar la configuración actual.",
   "88371b74f569f3ce": ["Hora, ", ["time"], " ", ["zone"]],
   "a274f39c481a4760": ["Hora, ", ["time"]],
   "350a8c37a8518226": "Repetición",

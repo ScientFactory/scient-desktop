@@ -105,6 +105,14 @@ import {
   discardScheduledTaskEditor,
   markScheduledTaskEditorSaved,
 } from "./scheduled-task-editor-state";
+// SCIENT-FORK:START — an edit of a task changed elsewhere is reviewed, not saved over it.
+import {
+  isScheduledTaskChangedElsewhere,
+  rebaseScheduledTaskEditor,
+  scheduledTaskChangedSince,
+  scheduledTaskEditRevision,
+} from "./scientScheduledTaskEdits";
+// SCIENT-FORK:END
 import {
   formatNextScheduledTaskRun,
   formatScheduledTaskInterval,
@@ -824,6 +832,18 @@ function TaskForm({
       return;
     // Preserve signatures edited on other clients by sending the task's current value.
     const liveTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
+    // SCIENT-FORK:START — a task changed since the form opened shows as it is now, with the
+    // user's changes kept, before it can be saved.
+    const changedTask = scheduledTaskChangedSince(draft.task, liveTask);
+    if (changedTask !== null) {
+      rebaseScheduledTaskEditor(changedTask);
+      Dialog.alert(
+        gt`This task changed elsewhere`,
+        gt`The form now shows its latest settings, with your changes kept. Review them and save again.`,
+      );
+      return;
+    }
+    // SCIENT-FORK:END
     const schedule = scheduleFromDraft(
       draft.schedule.mode === "webhook" && liveTask?.schedule.type === "webhook"
         ? { ...draft.schedule, signature: liveTask.schedule.signature }
@@ -878,6 +898,9 @@ function TaskForm({
     }
     const input: ScheduledTaskUpsertInput = {
       ...(draft.task ? { id: draft.task.id, requireExisting: true } : {}),
+      // SCIENT-FORK:START — the server refuses the save if the task changed after this read.
+      ...scheduledTaskEditRevision(draft.task),
+      // SCIENT-FORK:END
       title: draft.title.trim(),
       prompt: draft.prompt.trim(),
       projectId: draft.projectId,
@@ -913,6 +936,18 @@ function TaskForm({
     setSaving(false);
     if (result._tag === "Failure") {
       submissionPending.current = false;
+      // SCIENT-FORK:START — changed after the check above; the next save shows the change.
+      if (
+        !isAtomCommandInterrupted(result) &&
+        isScheduledTaskChangedElsewhere(squashAtomCommandFailure(result))
+      ) {
+        Dialog.alert(
+          gt`This task just changed elsewhere`,
+          gt`Save again to review its latest settings.`,
+        );
+        return;
+      }
+      // SCIENT-FORK:END
       failure(gt`Could not save task`, result);
       return;
     }

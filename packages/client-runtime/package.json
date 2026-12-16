@@ -199,6 +199,10 @@
       "types": "./src/scheduledTaskWorktree.ts",
       "default": "./src/scheduledTaskWorktree.ts"
     },
+    "./scient-scheduled-task-edits": {
+      "types": "./src/scientScheduledTaskEdits.ts",
+      "default": "./src/scientScheduledTaskEdits.ts"
+    },
     "./connection": {
       "types": "./src/connection/index.ts",
       "default": "./src/connection/index.ts"

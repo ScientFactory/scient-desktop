@@ -3191,6 +3191,33 @@ decided on 2026-12-13 that Scient opens Labs without that warning. `labsWarningA
 to `true` in `packages/contracts/src/settings.ts`, and the mobile Labs screen shows the warning
 only for a stored `false`, which Scient never writes. T3's warning code stays in place.
 
+## Stale scheduled-task edits
+
+A scheduled-task form opened before the task was paused or edited elsewhere used to save its
+old values back, turning a paused task on again. Scient's server names each task's settings
+with a `revision` (`apps/server/src/scient/scheduledTasks/ScheduledTaskRevision.ts`); runs,
+their history and a first run's thread binding leave it unchanged. Web, mobile and Nitro edits
+send it back as `expectedRevision`, and the server refuses a save whose task changed since
+(`ScheduledTaskError.reason` `changed_elsewhere`), checking again inside the write so a change
+that lands mid-save still refuses it. A save that read a since-deleted task is not found, never
+recreated. Saves without a revision, from older clients and agents, are not checked. Web and
+mobile then show the task as it is now with the user's changes kept and ask for another save;
+Nitro already merges live updates into an open form.
+
+T3 #21791 and #21792 address the same race with field patches and are not merged. When T3
+lands its version, compare it with these seams instead of keeping both: the marked
+`decodeTask`, `withStoredRevision`, `upsertNow` and `setEnabled` regions of
+`ScheduledTaskService.ts`; `revision`, `expectedRevision` and `reason` in `scheduledTask.ts`;
+and the marked save paths of `ScheduledTasksSettings.tsx`,
+`SettingsScheduledTasksRouteScreen.tsx` and Nitro's `ScheduledTasksScreen.tsx`.
+
+Tests: `ScheduledTaskService.revision.scient.test.ts`,
+`packages/contracts/src/scient/scheduledTaskRevision.test.ts`,
+`packages/client-runtime/src/scientScheduledTaskEdits.test.ts`,
+`ScheduledTasksSettings.revision.scient.browser.test.tsx`,
+`SettingsScheduledTasksRouteScreen.revision.scient.test.tsx` and Nitro's
+`scheduledTaskDraft.revision.scient.test.ts`.
+
 ## Stop holds a steer that missed its turn
 
 Since T3 #54053 every late steer follow-up names its source run, and T3 drops it once Stop reached

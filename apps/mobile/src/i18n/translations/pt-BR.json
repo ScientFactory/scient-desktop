@@ -2964,6 +2964,8 @@
   "6b02d0bb48326582": "Adicione um nome, um prompt, um projeto, um modelo, um agendamento válido e o caminho do checkout, se necessário.",
   "8291edd601f8134e": "Projeto indisponível",
   "064fe3bf831fc9ef": "Escolha um projeto neste ambiente.",
+  "c9611b1c5741ee59": "A tarefa acabou de mudar em outro lugar",
+  "c4295f920e793f1f": "Confira as configurações atuais e salve novamente.",
   "aed7d9326b2354d5": "Não foi possível salvar a tarefa",
   "39ca41c35271387c": "Em um horário",
   "c762ca23f1fbabe1": "Uma vez",
@@ -13292,11 +13294,14 @@
   "a96c8598ac960564": "Descartar alterações",
   "ca125bcb6f054c11": "Conecte um ambiente para criar uma tarefa agendada.",
   "6736b8861264ef69": "Nenhum ambiente corresponde aos filtros atuais. Altere os filtros para criar uma tarefa.",
+  "70812fb653314036": "A tarefa mudou em outro lugar",
+  "b6ae918ef6934c5d": "O formulário mostra as configurações atuais e mantém suas alterações. Confira e salve novamente.",
   "e8b34875e694bedd": [
     "Este ambiente executa uma versão mais antiga do ",
     ["product"],
     ". Atualize-o para agendar uma tarefa única ou escolha outro agendamento."
   ],
+  "a44e48c35c90d99c": "Salve novamente para conferir as configurações atuais.",
   "88371b74f569f3ce": ["Horário, ", ["time"], " ", ["zone"]],
   "a274f39c481a4760": ["Horário, ", ["time"]],
   "350a8c37a8518226": "Repetição",
