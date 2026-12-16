@@ -28,11 +28,15 @@ export const unpackHistory = Effect.fn("Storage.unpackHistory")(function* <E, R>
   yield* checkSpace;
   yield* sql`INSERT INTO scient_storage_progress(job,cursor) VALUES ('paused',1)
     ON CONFLICT(job) DO UPDATE SET cursor=1`;
+  // Doctor also operates on pre-159 files without running pending migrations.
+  const [events] =
+    yield* sql`SELECT 1 FROM effect_sql_migrations WHERE migration_id=159 AND name='PackedImportEvents'`;
   let count = 0;
   for (const name of [
     "orchestration_v2_projection_turn_items",
     "orchestration_v2_projection_context_handoffs",
     "scient_history_bodies",
+    ...(events ? ["orchestration_events"] : []),
   ]) {
     const summaries = name === "scient_history_bodies";
     const handoffs = name === "orchestration_v2_projection_context_handoffs";
@@ -65,7 +69,7 @@ export const unpackHistory = Effect.fn("Storage.unpackHistory")(function* <E, R>
     Effect.gen(function* () {
       yield* sql`DELETE FROM scient_history_frames WHERE NOT EXISTS(
        SELECT 1 FROM scient_history_bodies b WHERE b.hash=scient_history_frames.hash AND typeof(b.body)='blob')`;
-      yield* sql`DELETE FROM scient_storage_progress WHERE job IN ('turn_items','context_handoffs','summaries','summary-stage','forks','revisit_turn_items','revisit_context_handoffs','rescan')`;
+      yield* sql`DELETE FROM scient_storage_progress WHERE job IN ('activities','turn_items','context_handoffs','summaries','summary-stage','forks','revisit_turn_items','revisit_context_handoffs','rescan')`;
     }),
   );
   yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;

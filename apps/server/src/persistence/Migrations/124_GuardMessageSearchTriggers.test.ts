@@ -75,6 +75,7 @@ it.effect("refreshes installed search triggers on a profile already at migration
       [156, "PackedHistoryGuards"],
       [157, "HomeWidgets"],
       [158, "HomeWidgetInlineWorkOutput"],
+      [159, "PackedImportEvents"],
     ]);
     yield* insertMessage("new", "unreadable");
     assert.deepEqual(

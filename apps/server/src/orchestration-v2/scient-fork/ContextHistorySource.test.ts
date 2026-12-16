@@ -1718,3 +1718,44 @@ it.effect("serves a legacy handoff summary and history after pruning deletes its
     ),
   ),
 );
+
+it.effect("keeps imported activity context and receipts identical across input packing", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const activity = {
+      ...itemBase(1),
+      id: TurnItemId.make("migration:v1:history:activity:read"),
+      type: "dynamic_tool" as const,
+      toolName: "read",
+      input: {
+        activityId: "read",
+        kind: "tool.completed",
+        summary: "Read data",
+        tone: "info",
+        payload: { body: "result ☃".repeat(1000) },
+      },
+    };
+    const { store, handoff } = yield* fixture([item(0, "Start"), activity, item(2, "End")]);
+    const read = (budget: number) =>
+      store.resolveContextHistory({
+        handoffs: [handoff],
+        budget,
+        coverage: "Imported history",
+        alreadyDeliveredItemIds: new Set(),
+      });
+    const full = yield* read(50000);
+    assert.include(
+      full.messages.find((message) => message.itemId === activity.id)!.text,
+      "result ☃",
+    );
+    const short = yield* read(1000);
+    assert.include(short.omittedItemIds, activity.id);
+    const frame = yield* packFrame(Buffer.from(yield* encodeItem(activity)));
+    yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json=json_remove(payload_json,'$.input.payload'),
+      scient_packed=${frame} WHERE turn_item_id=${activity.id}`;
+    assert.deepEqual(yield* read(50000), full);
+    assert.deepEqual(yield* read(1000), short);
+    yield* sql`UPDATE orchestration_v2_projection_turn_items SET scient_packed=zeroblob(50) WHERE turn_item_id=${activity.id}`;
+    assert.isTrue(yield* Effect.isFailure(read(1000)));
+  }).pipe(Effect.provide(TestLayer)),
+);

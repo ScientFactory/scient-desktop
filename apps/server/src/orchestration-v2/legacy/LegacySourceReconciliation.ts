@@ -118,7 +118,8 @@ export const writeLegacySourceEvents = Effect.fn("writeLegacySourceEvents")(func
           const fallback = expected.get(event.id);
           const [original] = yield* sql<{
             payload_json: string;
-          }>`SELECT payload_json FROM orchestration_events
+          }>`SELECT CASE WHEN scient_packed IS NULL THEN payload_json
+            ELSE CAST(scient_unpack_v1(scient_packed) AS TEXT) END AS payload_json FROM orchestration_events
           WHERE event_id = ${event.id} AND application_event_version = 2`;
           const baseline =
             previous?.source_json ??
