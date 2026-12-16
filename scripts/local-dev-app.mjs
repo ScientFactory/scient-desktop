@@ -845,6 +845,10 @@ export async function shareDevelopmentIdentity(
   }
   const line = identity.describeImport(result);
   if (line) writeLine(line);
+  if (["home", "imported", "protected"].includes(result.status)) {
+    const notice = await identity.identityUpdateNotice?.();
+    if (notice) writeLine(notice);
+  }
 }
 
 async function runApp() {

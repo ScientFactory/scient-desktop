@@ -1447,7 +1447,7 @@ async function stageWebsiteSignIns({ changes, source, target, profileIds, getDec
   return { copied, skipped };
 }
 
-const homeCheckout = (home) => {
+export const homeCheckout = (home) => {
   const checkout = readJsonObject(NodePath.join(home.root, HOME_RECORD))?.checkout;
   return typeof checkout === "string" ? checkout : undefined;
 };
@@ -1585,6 +1585,7 @@ export function prepareHomeStart({
   assertHomeCheckout({ checkoutRoot, stateRoot, home });
   if (!sameFile(stateRoot, home.root)) return "not-home";
   if (homeIsLocked(home)) return "seeding";
+  assertMaintenanceFinished(home);
   assertHomeLayout(home, installed);
   recoverInterruptedCopy(home.stateDir);
   clearStaging(home.stateDir);
@@ -1696,7 +1697,12 @@ const processesUsingState = (stateDir) => {
  * left a journal. Two equal readings around a copy mean nothing was published in between.
  */
 const homeGeneration = (home) => {
-  if (homeIsLocked(home) || exists(NodePath.join(home.stateDir, JOURNAL))) return undefined;
+  if (
+    homeIsLocked(home) ||
+    exists(maintenanceMarker(home)) ||
+    exists(NodePath.join(home.stateDir, JOURNAL))
+  )
+    return undefined;
   return [
     readBytes(NodePath.join(home.stateDir, DEV_IDENTITY_MARKER))?.toString("base64") ?? "",
     readBytes(NodePath.join(home.stateDir, "secrets", `${VAULT_SENTINEL}.bin`))?.toString(
@@ -1807,6 +1813,10 @@ async function copyIdentity({ targetStateDir, home, environment, now, approved }
     stopBorrowing(targetStateDir);
     return { status: "disabled" };
   }
+  if (exists(maintenanceMarker(home))) return { status: "home-busy" };
+  const checkout = homeCheckout(home);
+  const reason = checkout && protocolProblem(checkout);
+  if (reason) return { status: "protocol-mismatch", reason };
   if (
     !approved &&
     (vaultProtection(targetStateDir) === "helper" ||
@@ -1985,6 +1995,8 @@ export function describeImport(result) {
       }.${result.lastSeed ? " Last installed import " + result.lastSeed + ". Run pnpm dev:identity refresh to review updates." : ""}`;
     case "no-home":
       return "No dev identity home yet (pnpm dev:identity setup); this dev app starts with its own accounts.";
+    case "protocol-mismatch":
+      return `${result.reason} Using this app's existing accounts.`;
     case "home-vault-not-portable":
       return "The dev identity home keeps its accounts key in the Keychain, which other dev apps cannot open; run pnpm dev:identity seed to move it to a shared key. Starting with this app's own accounts.";
     case "home-interrupted":
@@ -2104,7 +2116,7 @@ export function homeAppIsRunning(
 }
 
 /** The home's state must be a real folder inside the home, apart from the installed app. */
-function assertHomeLayout(home, installed) {
+export function assertHomeLayout(home, installed) {
   if (within(home.root, installed.stateDir) || within(installed.stateDir, home.root)) {
     throw new Error("The installed app's data and the identity home overlap; nothing was copied.");
   }
@@ -2114,16 +2126,51 @@ function assertHomeLayout(home, installed) {
   if (exists(home.stateDir)) assertPlainTarget(home.stateDir);
 }
 
-/** The home app must run code that honours this module's lock and journal. */
-function assertHomeCheckoutMatches(home) {
-  const checkout = homeCheckout(home);
-  if (checkout === undefined) return;
-  const source = readText(NodePath.join(checkout, "scripts", "dev-identity.mjs")) ?? "";
-  if (!source.includes(`export const DEV_IDENTITY_PROTOCOL = ${String(DEV_IDENTITY_PROTOCOL)};`)) {
-    throw new Error(
-      `${checkout} runs an older dev identity version; check out a newer commit there before seeding.`,
+// Read the declaration, never execute code from the other checkout. Older
+// homes have no version in their registration, and can be updated in place.
+export function identityProtocol(source) {
+  const value = /^\s*export\s+const\s+DEV_IDENTITY_PROTOCOL\s*=\s*(\d+)\s*;?\s*$/mu.exec(
+    source ?? "",
+  )?.[1];
+  return value === undefined ? undefined : Number(value);
+}
+
+export function checkoutProtocol(checkout) {
+  return identityProtocol(readText(NodePath.join(checkout, "scripts", "dev-identity.mjs")));
+}
+
+function protocolProblem(checkout) {
+  const version = checkoutProtocol(checkout);
+  if (version === DEV_IDENTITY_PROTOCOL) return undefined;
+  const direction =
+    version === undefined ? "unknown" : version < DEV_IDENTITY_PROTOCOL ? "older" : "newer";
+  return `${checkout} runs ${direction === "newer" ? "a" : "an"} ${direction} dev identity version (${version ?? "unknown"}, expected ${DEV_IDENTITY_PROTOCOL}). Run pnpm dev:identity status from an updated checkout.`;
+}
+
+export async function identityUpdateNotice() {
+  try {
+    const { checkIdentityVersion } = await import("./lib/dev-identity-maintenance.mjs");
+    return checkIdentityVersion(resolveDevIdentityHome());
+  } catch {
+    return "Could not check the identity checkout. Run pnpm dev:identity status for details.";
+  }
+}
+
+export const maintenanceMarker = (home) => NodePath.join(home.root, "identity-rollback.json");
+
+function assertMaintenanceFinished(home) {
+  if (exists(maintenanceMarker(home))) {
+    throw new DevIdentityFatalError(
+      "Identity rollback was interrupted. Run pnpm dev:identity rollback --apply from the maintenance checkout.",
     );
   }
+}
+
+function assertHomeCheckoutMatches(home) {
+  assertMaintenanceFinished(home);
+  const checkout = homeCheckout(home);
+  const problem = checkout && protocolProblem(checkout);
+  if (problem) throw new Error(problem);
 }
 
 /**
@@ -2374,6 +2421,7 @@ export function setupHomeCheckout({
   const release = acquireHomeLock(home);
   try {
     assertHomeLayout(home, installed);
+    assertMaintenanceFinished(home);
     // Moving the home to another checkout while its app runs would let a second app open it.
     const registered = homeCheckout(home);
     if (registered !== undefined && !sameFile(registered, checkout) && isRunning(home)) {
@@ -2385,21 +2433,13 @@ export function setupHomeCheckout({
     if (!exists(checkout)) {
       if (ref === "origin/main") run("git", ["-C", repoRoot, "fetch", "--quiet", "origin", "main"]);
       const blob = readGitFile(repoRoot, `${ref}:scripts/dev-identity.mjs`) ?? "";
-      if (
-        !blob.includes(`export const DEV_IDENTITY_PROTOCOL = ${String(DEV_IDENTITY_PROTOCOL)};`)
-      ) {
-        throw new Error(`${ref} does not have this dev identity version; pass a newer --ref.`);
+      if (identityProtocol(blob) !== DEV_IDENTITY_PROTOCOL) {
+        throw new Error(`${ref} does not have this dev identity version; pass a compatible --ref.`);
       }
       run("git", ["-C", repoRoot, "worktree", "add", "--detach", checkout, ref]);
     }
-    const source = readText(NodePath.join(checkout, "scripts", "dev-identity.mjs")) ?? "";
-    if (
-      !source.includes(`export const DEV_IDENTITY_PROTOCOL = ${String(DEV_IDENTITY_PROTOCOL)};`)
-    ) {
-      throw new Error(
-        `${checkout} is at a commit without this dev identity version; check out a newer commit there.`,
-      );
-    }
+    const problem = protocolProblem(checkout);
+    if (problem) throw new Error(problem);
     if (!exists(link)) NodeFS.symlinkSync(home.root, link);
     writeFileAtomic(NodePath.join(home.root, HOME_RECORD), jsonBytes({ checkout }), 0o644);
     recoverInterruptedCopy(home.stateDir);
@@ -2419,6 +2459,8 @@ function checkoutBinding(checkout) {
     !exists(NodePath.join(root, "scripts/dev-identity.mjs"))
   )
     throw new Error("Choose a Scient Desktop checkout.");
+  const problem = protocolProblem(root);
+  if (problem) throw new Error(problem);
   return {
     root,
     identity: fileIdentity(root),
@@ -2460,6 +2502,7 @@ export async function manageDevTrust({ home, checkout, action, authorize }) {
     writeFileAtomic(file, jsonBytes({ root, revoked: true }));
     return;
   }
+  assertHomeCheckoutMatches(home);
   const binding = checkoutBinding(root);
   if (
     action !== "trust" ||
@@ -2603,6 +2646,7 @@ export async function syncProtectedCheckout({
   exchange,
   installed = resolveInstalledApp(),
 }) {
+  assertHomeCheckoutMatches(home);
   const binding = checkoutBinding(checkout);
   const targetStateDir = NodePath.join(binding.root, ".scient-next", STATE_SUBDIR);
   const grant = requireGrant(home, binding);
@@ -2761,20 +2805,13 @@ if (isMain) {
       );
       return;
     }
-    if (command === "status") {
-      const home = resolveDevIdentityHome();
-      const marker = readJsonObject(NodePath.join(home.stateDir, DEV_IDENTITY_MARKER));
-      console.log(
-        exists(home.stateDir)
-          ? `Dev identity home: ${home.root} (accounts key: ${vaultProtection(home.stateDir)}${
-              marker?.seededAt ? `, seeded ${String(marker.seededAt)}` : ""
-            }).`
-          : `No dev identity home at ${home.root}.`,
-      );
+    if (["status", "check", "update", "rollback"].includes(command)) {
+      const { runMaintenance } = await import("./lib/dev-identity-maintenance.mjs");
+      console.log(runMaintenance(command, flags, { candidateCheckout: repoRoot }));
       return;
     }
     throw new Error(
-      "Usage: pnpm dev:identity setup [--checkout <path>] [--ref <commit>] | seed [--force] | refresh [--apply] [--replace-preferences] | status",
+      "Usage: pnpm dev:identity setup [--checkout <path>] [--ref <commit>] | seed [--force] | refresh [--apply] [--replace-preferences] | status | check | update [--apply] | rollback [--apply]",
     );
   };
   run().catch((error) => {
