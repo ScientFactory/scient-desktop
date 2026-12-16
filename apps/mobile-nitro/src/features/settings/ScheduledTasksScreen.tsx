@@ -676,16 +676,18 @@ function ScheduledTaskEditor(props: {
       ...(currentDraft.sendMode === (task?.sendMode ?? "queue")
         ? {}
         : { sendMode: currentDraft.sendMode }),
+      // SCIENT-FORK:START — the checkout path names an existing folder, so it is kept as given.
       workspaceStrategy:
         currentDraft.workspace === "root"
           ? { type: "root" }
           : currentDraft.workspace === "existing_worktree"
-            ? { type: "existing_worktree", worktreePath: currentDraft.checkoutPath.trim() }
+            ? { type: "existing_worktree", worktreePath: currentDraft.checkoutPath }
             : {
                 type: "worktree",
                 baseRef: worktreeBaseRef,
                 startFromOrigin: currentDraft.startFromOrigin,
               },
+      // SCIENT-FORK:END
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
         currentDraft.runtimeMode,

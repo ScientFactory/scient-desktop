@@ -40,6 +40,9 @@ const reactTests = [
   "src/features/pull-requests/guide/useReviewGuide.test.tsx",
   "src/features/settings/SettingsServerControlsRouteScreen.test.tsx",
   "src/features/settings/SettingsScheduledTasksRouteScreen.test.tsx",
+  // SCIENT-FORK:START - run the checkout save regression with the React renderer.
+  "src/features/settings/SettingsScheduledTasksRouteScreen.checkoutPath.scient.test.tsx",
+  // SCIENT-FORK:END
   "src/features/settings/components/BranchNamingSettings.test.tsx",
   "src/features/threads/ThreadMarkdownImage.test.tsx",
   "src/components/ui/FilePreviewSession.test.tsx",
