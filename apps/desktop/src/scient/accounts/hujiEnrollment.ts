@@ -65,6 +65,10 @@ const guideCopy = (hebrew: boolean) =>
           "גללו למטה ובחרו בהצגת קוד ה־QR. אם הוא כבר גלוי, בחרו בשימוש בהגדרה קיימת.",
         ],
         pin: ["רשמו את הקוד האישי", "בחרו בהמשך כדי להזין אותו ב־Scient."],
+        delayed: [
+          "עדיין ממתינים לאישור",
+          "לפני הסגירה, שמרו את הקוד האישי ואת קוד ה־QR במקום בטוח.",
+        ],
         testing: ["הכניסה נבדקת…", "אין צורך לסרוק. החלון ייסגר אם הבדיקה תצליח."],
         form: ["טופס הכניסה של האוניברסיטה לא זוהה", "לא נשלח קוד. סגרו את החלון והיכנסו ידנית."],
         interaction: [
@@ -104,6 +108,7 @@ const guideCopy = (hebrew: boolean) =>
           "Scroll down and click “Show QR”. If it’s already visible, choose Use existing setup in Scient.",
         ],
         pin: ["Note the PIN on this page", "Choose Continue to enter it in Scient."],
+        delayed: ["Still waiting for confirmation", "Keep your PIN and QR secure before closing."],
         testing: ["Testing sign-in…", "No phone scan needed. This window closes on success."],
         form: [
           "Scient couldn’t identify HUJI’s “With OTP” form",
@@ -479,8 +484,9 @@ export async function enrollHuji(
         if (success) host.destroy();
         else void message(stop ?? "failed").catch(() => undefined);
       };
-      // @effect-diagnostics-next-line globalTimers:off -- Recover the native guide if the renderer disconnects during a trial.
-      const timeout = setTimeout(() => finish(false), 75000);
+      // A slow save may still succeed. Keep the owner callback until a result or window close.
+      // @effect-diagnostics-next-line globalTimers:off -- Offer recovery if the renderer disconnects during a trial.
+      const timeout = setTimeout(() => void message("delayed").catch(() => undefined), 75_000);
       host.once("closed", () => clearTimeout(timeout));
       trials.set(trialId, { owner: parent.webContents.id, finish });
       complete({ ...result, trialId });

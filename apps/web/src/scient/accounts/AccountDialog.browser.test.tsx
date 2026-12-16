@@ -307,6 +307,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   const finishHujiTrial = vi.fn(async () => undefined);
   const enrollHuji = vi.fn(
     async (): Promise<
+      | null
       | { closedAt: "capture" }
       | {
           sealed: string;
@@ -442,6 +443,14 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
     stage: "closed",
     closedAt: "capture",
   });
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  enrollHuji.mockResolvedValueOnce(null);
+  await page.getByRole("button", { name: /Continue with HUJI/ }).click();
+  await proceed.click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("Open HUJI again or use your existing setup.");
+  expect(browser.saved).toHaveLength(beforeClose);
   browser.setupError.mockReturnValueOnce({
     ok: false,
     resetHujiSetup: true,

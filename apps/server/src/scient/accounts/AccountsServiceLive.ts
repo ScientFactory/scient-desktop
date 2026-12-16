@@ -2595,7 +2595,10 @@ export const layer = Layer.effect(
       const existing = input.accountId ? findAccount(input.accountId) : undefined;
       if (input.accountId && !existing) return yield* missing();
       if (verifiedHujiVersion !== undefined && existing?.summary.updatedAt !== verifiedHujiVersion)
-        return yield* fail("conflict", "This university login changed. Reopen it and test again.");
+        return yield* fail(
+          "conflict",
+          "HUJI accepted the sign-in, but the account changed before Scient could save it. Choose “Use existing setup” with the same QR and PIN.",
+        );
       const oldDetails = existing?.summary.details;
       const wasSimple = oldDetails?.kind === "cli-login" && !!oldDetails.simpleSecret;
       const simple = input.details.kind === "cli-login" && input.details.simpleSecret;

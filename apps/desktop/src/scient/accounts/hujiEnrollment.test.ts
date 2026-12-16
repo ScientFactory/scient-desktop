@@ -302,6 +302,24 @@ it.each(["throws", "stalls"])(
     }
   },
 );
+it("keeps listening for the owner after a slow trial", async () => {
+  vi.useFakeTimers();
+  try {
+    const { host, result } = await open("");
+    await vi.advanceTimersByTimeAsync(500);
+    const trialId = (await result)!.trialId!;
+    await vi.advanceTimersByTimeAsync(75_000);
+    expect(host.messages.at(-1)).toContain("Still waiting");
+    expect(host.closed).toBe(false);
+    finishHujiTrial(23, { trialId, success: true });
+    expect(host.closed).toBe(false);
+    finishHujiTrial(22, { trialId, success: true });
+    expect(host.closed).toBe(true);
+  } finally {
+    fixture.current?.destroy();
+    vi.useRealTimers();
+  }
+});
 it("distinguishes a stopped test from a rejected code and keeps the setup page open", async () => {
   const { host, result } = await open("");
   try {

@@ -7450,8 +7450,11 @@ it.effect(
         "Failure",
       );
       expect((yield* service.signInFactors)[accountId]).toBe("none");
-      expect((yield* Effect.result(service.save({ ...input, accountId }, version)))._tag).toBe(
-        "Failure",
+      expect(yield* service.save({ ...input, accountId }, version).pipe(Effect.flip)).toMatchObject(
+        {
+          reason: "conflict",
+          message: expect.stringContaining("HUJI accepted the sign-in"),
+        },
       );
       const wire = yield* encodeSnapshot(yield* service.snapshot);
       expect(wire.includes(key) || wire.includes("test-pin") || wire.includes("123456789")).toBe(

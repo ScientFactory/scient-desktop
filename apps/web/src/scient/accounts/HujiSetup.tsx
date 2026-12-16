@@ -209,6 +209,7 @@ export function HujiSetup({
         ...(data ? { stage: "closed", closedAt: data.closedAt } : { stage: "no_result" }),
       });
       go("start");
+      if (!data) setError(gt`Open HUJI again or use your existing setup.`);
       return;
     }
     observation.record("accounts.huji_setup", {
