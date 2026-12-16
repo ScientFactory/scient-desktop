@@ -2477,6 +2477,48 @@ describe("PreviewManager", () => {
     ),
   );
 
+  // SCIENT-FORK:START — exercise the private webview fixture across navigation.
+  effectIt.effect("restores the theme and only active quote actions on a new document", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const events = new NodeEvents.EventEmitter();
+        const send = vi.fn();
+        fromId.mockReturnValue(
+          Object.assign(
+            makeTestPreviewWebContents(async () => makeStillImage()),
+            {
+              on: events.on.bind(events),
+              off: events.off.bind(events),
+              send,
+            },
+          ),
+        );
+        yield* manager.createTab("tab_a");
+        yield* manager.registerWebview("tab_a", 42);
+        const options = {
+          tabId: "tab_a",
+          ask: "Ask",
+          side: null,
+          tooLong: "Too long",
+          limit: 8000,
+        };
+        yield* manager.setBrowserQuoteOptions(options);
+        send.mockClear();
+        events.emit("dom-ready");
+        expect(send).toHaveBeenCalledWith(
+          "preview:annotation-theme",
+          expect.objectContaining({ colorScheme: expect.any(String) }),
+        );
+        expect(send).toHaveBeenCalledWith("preview:quote-options", options);
+        yield* manager.setBrowserQuoteOptions({ ...options, ask: "" });
+        send.mockClear();
+        events.emit("dom-ready");
+        expect(send).not.toHaveBeenCalledWith("preview:quote-options", expect.anything());
+      }),
+    ),
+  );
+  // SCIENT-FORK:END
+
   effectIt.effect("keeps annotation send grants isolated and updates an active pick", () =>
     withManager((manager) =>
       Effect.gen(function* () {

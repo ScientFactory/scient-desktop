@@ -624,6 +624,14 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     },
     setAnnotationTheme: (theme) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_SET_ANNOTATION_THEME_CHANNEL, { theme }),
+    setBrowserQuoteOptions: (options) =>
+      ipcRenderer.invoke(IpcChannels.PREVIEW_QUOTE_OPTIONS_CHANNEL, options),
+    onBrowserQuote: (listener) => {
+      const receive = (_event: Electron.IpcRendererEvent, ...args: Parameters<typeof listener>) =>
+        listener(...args);
+      ipcRenderer.on(IpcChannels.PREVIEW_QUOTE_CHANNEL, receive);
+      return () => ipcRenderer.off(IpcChannels.PREVIEW_QUOTE_CHANNEL, receive);
+    },
     setAnnotationSendEnabled: (tabId, enabled) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_SET_ANNOTATION_SEND_ENABLED_CHANNEL, {
         tabId,

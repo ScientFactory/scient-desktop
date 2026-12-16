@@ -208,6 +208,8 @@ export const PREVIEW_RECORDING_INPUT_CHANNEL = "desktop:preview-recording-input"
 export const RENDER_DOCUMENT_PAGE_PDF_CHANNEL = "desktop:render-document-page-pdf";
 export const SAVE_PDF_BYTES_COPY_CHANNEL = "scient:pdf:save-bytes-copy";
 
+export const PREVIEW_QUOTE_CHANNEL = "desktop:preview-quote";
+export const PREVIEW_QUOTE_OPTIONS_CHANNEL = "desktop:preview-quote-options";
 export const PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL = "desktop:preview-annotation-voice-event";
 export const PREVIEW_ANNOTATION_VOICE_STATE_CHANNEL = "desktop:preview-annotation-voice-state";
 
