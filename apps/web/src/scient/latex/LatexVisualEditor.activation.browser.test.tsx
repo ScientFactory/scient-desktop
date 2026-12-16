@@ -408,6 +408,8 @@ async function activate(
   const count = first.name === "composition" ? 4 : 5;
   expect(keys.states).toHaveLength(count + edit.length / 2);
   const opened = keys.states[count - 1]!;
+  const expectedField = FIELD_INPUTS.get(command.path.join(" › "));
+  if (expectedField) expect(opened.split("|", 1)[0]).toBe(expectedField);
   const math = document.activeElement?.tagName === "MATH-FIELD";
   expect(["caret", "field"], opened).toContain(kind);
   expect(opened).toContain(first.text + "Mid");
@@ -514,23 +516,23 @@ const TOOL_INPUTS = new Set([
   "Edit text",
 ]);
 
-const FIELD_INPUTS = new Set([
+const FIELD_INPUTS = new Map([
   // Existing neighbour, wrap in both directions, leave, append and single column.
-  "table › Table row 1 column 1 › Tab",
-  "table › Table row 1 column 1 › ArrowRight",
-  "table › Table row 1 column 1 › Shift+Tab",
-  "table › Table row 1 column 2 › Tab",
-  "table › Table row 2 column 1 › ArrowLeft",
-  "table › Table row 2 column 2 › Enter",
-  "one-column table › Table row 1 column 1 › Tab",
-  "description list › Description item 1 label › Enter",
-  "description list › Description item 1 body › Enter",
-  "bibliography › a › Tab",
-  "bibliography › a › Shift+Tab",
-  "bibliography › b › Tab",
-  "title › Document title › Tab",
-  "title › Document title › Shift+Tab",
-  "title › Document author › Enter",
+  ["table › Table row 1 column 1 › Tab", "Table row 1 column 2"],
+  ["table › Table row 1 column 1 › ArrowRight", "Table row 1 column 2"],
+  ["table › Table row 1 column 1 › Shift+Tab", "Visual LaTeX document editor"],
+  ["table › Table row 1 column 2 › Tab", "Table row 2 column 1"],
+  ["table › Table row 2 column 1 › ArrowLeft", "Table row 1 column 2"],
+  ["table › Table row 2 column 2 › Enter", "Table row 3 column 1"],
+  ["one-column table › Table row 1 column 1 › Tab", "Table row 2 column 1"],
+  ["description list › Description item 1 label › Enter", "Description item 1 body"],
+  ["description list › Description item 1 body › Enter", "Description item 2 label"],
+  ["bibliography › a › Tab", "b"],
+  ["bibliography › a › Shift+Tab", "Visual LaTeX document editor"],
+  ["bibliography › b › Tab", "Visual LaTeX document editor"],
+  ["title › Document title › Tab", "Document author"],
+  ["title › Document title › Shift+Tab", "Visual LaTeX document editor"],
+  ["title › Document author › Enter", "Visual LaTeX document editor"],
 ]);
 
 // Each command gets the normal test budget. Discover enabled actions on the real menus
@@ -820,7 +822,7 @@ describe("moving between fields", async () => {
       }
     }
   }
-  expect([...FIELD_INPUTS].filter((path) => !seen.has(path))).toEqual([]);
+  expect([...FIELD_INPUTS.keys()].filter((path) => !seen.has(path))).toEqual([]);
 });
 
 it("keeps the same first author and its caret across publication", async () => {

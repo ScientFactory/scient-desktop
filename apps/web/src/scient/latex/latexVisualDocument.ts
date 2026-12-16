@@ -1122,7 +1122,7 @@ function applyPatches(source: string, patches: { from: number; to: number; value
   return result;
 }
 
-/** Field ranges must not overlap. Equal offsets are applied in array order. */
+/** Sort disjoint fields in place. At one offset, later insertions appear first. */
 function patchDisjointFields(
   source: string,
   patches: { from: number; to: number; value: string }[],

@@ -316,8 +316,8 @@ describe("document preparation without a mounted Visual editor", () => {
     second.release();
   });
 
-  it.each(["disk check", "root save"])(
-    "accepts the sampled chapter's autosave during %s",
+  it.each(["disk check", "root save", "another edit"])(
+    "accepts only the sampled chapter's autosave during %s",
     async (stage) => {
       const h = setup({ "main.tex": "Original", "chapter.tex": "Old" });
       const root = await h.open("main.tex");
@@ -325,16 +325,24 @@ describe("document preparation without a mounted Visual editor", () => {
       root.change("\\input{chapter}", root.getSnapshot().editVersion);
       chapter.change("Updated", chapter.getSnapshot().editVersion);
       const gate = Promise.withResolvers<void>();
-      if (stage === "disk check") h.readGate.set("chapter.tex", () => gate.promise);
+      if (stage !== "root save") h.readGate.set("chapter.tex", () => gate.promise);
       h.writeGate.set("main.tex", () => gate.promise);
       const preparing = prepareLatexDocument(target, { ...h.options, selected: root });
-      await vi.advanceTimersByTimeAsync(60_000);
+      const changed = stage === "another edit";
+      if (changed) {
+        await vi.advanceTimersByTimeAsync(0);
+        chapter.change("Other", chapter.getSnapshot().editVersion);
+        await chapter.flushNow();
+      } else await vi.advanceTimersByTimeAsync(60_000);
       expect(h.writes).toEqual(["chapter.tex"]);
       gate.resolve();
       const result = await preparing;
-      expect(result.ok && result.isCurrent()).toBe(true);
-      if (result.ok) expect(result.revisions.get("chapter.tex")).toBe(revision("Updated"));
-      expect(h.writes).toEqual(["chapter.tex", "main.tex"]);
+      expect(result.ok).toBe(!changed);
+      if (result.ok) {
+        expect(result.isCurrent()).toBe(true);
+        expect(result.revisions.get("chapter.tex")).toBe(revision("Updated"));
+      }
+      expect(h.writes).toEqual(changed ? ["chapter.tex"] : ["chapter.tex", "main.tex"]);
       root.release();
       chapter.release();
     },
