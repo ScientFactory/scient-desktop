@@ -303,6 +303,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
     accountId: AccountId.make("acc_synthetic03"),
     details: { ...other.details, profileId: "work" },
   };
+  const onHujiReady = vi.fn();
   const finishHujiTrial = vi.fn(async () => undefined);
   const enrollHuji = vi.fn(
     async (): Promise<
@@ -330,6 +331,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
       account={account}
       canWrite
       onClose={() => undefined}
+      onHujiReady={onHujiReady}
     />
   );
   await using screen = await render(dialog(7));
@@ -411,22 +413,21 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await page.getByRole("button", { name: "Replace imported PIN" }).click();
   await page.getByLabelText("Fixed HUJI PIN").fill("9876");
   await submit.click();
-  await expect.element(page.getByText("Automatic sign-in is ready")).toBeVisible();
   expect(browser.saved.at(-1)).toMatchObject({
     hujiSetup: { sealed: "synthetic-capture", pin: "9876", id: "123456789" },
   });
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  expect(onHujiReady).toHaveBeenCalledTimes(1);
+  expect(onHujiReady).toHaveBeenCalledWith(account.accountId);
   await guide.click();
   const beforeTrial = browser.saved.length;
   await page.getByRole("button", { name: /Continue with HUJI/ }).click();
   await idField.fill("023456789");
   await page.getByLabelText("University email").fill("reader@mail.huji.ac.il");
   await proceed.click();
-  await expect.element(page.getByText("Automatic sign-in is ready")).toBeVisible();
   expect(browser.saved).toHaveLength(beforeTrial + 1);
   expect(browser.saved.at(-1)).not.toHaveProperty("hujiSetup.sample");
   expect(finishHujiTrial).toHaveBeenLastCalledWith({ trialId: "trial", success: true });
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  expect(onHujiReady).toHaveBeenCalledTimes(2);
   await guide.click();
   const beforeClose = browser.saved.length;
   enrollHuji.mockResolvedValueOnce({ closedAt: "capture" });
@@ -472,7 +473,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   expect(browser.saved.at(-1)).toMatchObject({
     hujiSetup: { sealed: "synthetic-no-interval", sample: "123456" },
   });
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  expect(onHujiReady).toHaveBeenCalledTimes(3);
   await guide.click();
   enrollHuji.mockResolvedValueOnce({ sealed: "synthetic-missing-pin", hasPin: false });
   await page.getByRole("button", { name: /Continue with HUJI/ }).click();
@@ -484,11 +485,10 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   expect(browser.saved).toHaveLength(beforePin);
   await page.getByLabelText("Fixed HUJI PIN").fill("1234");
   await submit.click();
-  await expect.element(page.getByText("Automatic sign-in is ready")).toBeVisible();
   expect(browser.saved.at(-1)).toMatchObject({
     hujiSetup: { sealed: "synthetic-missing-pin", pin: "1234" },
   });
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  expect(onHujiReady).toHaveBeenCalledTimes(4);
   await guide.click();
   await page.getByRole("button", { name: /Use existing setup/ }).click();
   await expect.element(page.getByRole("button", { name: /Choose QR image/ })).toBeVisible();
@@ -507,7 +507,6 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await page.getByLabelText("Fixed HUJI PIN").fill("1234");
   await page.getByLabelText("Current code from your authenticator").fill("123456");
   await test.click();
-  await expect.element(page.getByText("Automatic sign-in is ready")).toBeVisible();
   expect(browser.saved.at(-1)).toMatchObject({
     accountId: account.accountId,
     hujiSetup: {
@@ -518,7 +517,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
       updatedAt: account.updatedAt,
     },
   });
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  expect(onHujiReady).toHaveBeenCalledTimes(5);
   await expect.element(page.getByText("Automatic sign-in is ready")).not.toBeInTheDocument();
   await screen.rerender(dialog(8));
   await method.selectOptions("60");

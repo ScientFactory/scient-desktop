@@ -968,7 +968,12 @@ it("opens automatic sign-in and verification codes directly from Accounts", asyn
   state.protocol = 10;
   Object.defineProperty(window, "desktopBridge", {
     configurable: true,
-    value: { accounts: { enrollHuji: vi.fn(), signedInSites: async () => [] } },
+    value: {
+      accounts: {
+        enrollHuji: vi.fn(async () => ({ sealed: "synthetic-capture", hasPin: true })),
+        signedInSites: async () => [],
+      },
+    },
   });
   state.results["accounts:plainKeys"] = [];
   state.rows = [
@@ -1031,10 +1036,24 @@ it("opens automatic sign-in and verification codes directly from Accounts", asyn
     await expect.element(id).toHaveValue("");
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    const ready = page.getByText("Automatic sign-in is ready", { exact: true });
+    await expect.element(ready).not.toBeInTheDocument();
+    await page.getByRole("button", { name: "Sign in automatically", exact: true }).click();
+    state.results["accounts:signInAsPerson"] = { finished: true };
+    await page.getByRole("button", { name: /Continue with HUJI/ }).click();
+    await id.fill("012345678");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.element(ready).toBeVisible();
+    expect(ready.element().closest('[aria-label="Edit Example library"]')).not.toBeNull();
+    await expect.element(status).toBeVisible();
+    await expect.element(ready, { timeout: 5500 }).not.toBeInTheDocument();
+    await expect.element(page.getByText(/reader@mail.huji.ac.il/)).toBeVisible();
     await page.getByRole("button", { name: "Show verification codes" }).click();
     await expect.element(page.getByText("••• •••")).toBeVisible();
   } finally {
     delete state.results["accounts:plainKeys"];
+    delete state.results["accounts:signInAsPerson"];
     state.rows = [];
     state.protocol = protocol;
     state.primary = primary;

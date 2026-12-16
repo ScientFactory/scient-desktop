@@ -640,6 +640,7 @@ export function AccountDialog({
   onClose,
   initialApiKey,
   onSaved,
+  onHujiReady,
 }: {
   environmentId: EnvironmentId;
   snapshot: AccountsSnapshot;
@@ -648,6 +649,7 @@ export function AccountDialog({
   onClose: () => void;
   initialApiKey?: InitialApiKey;
   onSaved?: (accountId: AccountId) => void;
+  onHujiReady?: (accountId: AccountId) => void;
 }) {
   const openBrowser = useAccountBrowser(environmentId);
   const signIn = useSignIn(environmentId);
@@ -1293,6 +1295,7 @@ export function AccountDialog({
                                 onClose={() => setGuiding(false)}
                                 onSaved={() => {
                                   setGuiding(false);
+                                  onHujiReady?.(account.accountId);
                                   onSaved?.(account.accountId);
                                   onClose();
                                 }}

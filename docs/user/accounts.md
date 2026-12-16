@@ -583,10 +583,11 @@ If you’ve already set it up, choose **Manage sign-in**. If a code was refused,
   **ID number (ת״ז)**. After a successful setup, Scient fills in the saved ID for this
   login. You can edit it before continuing. Select **Continue**.
   On HUJI’s page, select **Send verification code**. Enter the code sent to your phone or email.
-  On a Mac, **Open Messages** opens the app so you can find the code. You enter it yourself.
+  If your device suggests a code, you can select it. On a Mac, **Open Messages** switches to Messages.
+  Return to HUJI to enter the code yourself. Scient doesn’t search your inbox during setup.
   Scient reads the setup and tests one sign-in automatically.
   If the QR stays hidden, scroll down and choose **Show QR**. You don’t need to scan it. If Scient can’t read the PIN, note it on the page and choose **Continue** to enter it.
-  On success, the window closes and **Automatic sign-in is ready** appears. To leave the
+  On success, setup closes and **Automatic sign-in is ready** appears briefly on the university row. To leave the
   HUJI window, choose **×** or press **Escape**. Closing it won’t undo a test already underway.
 - **Use existing setup** accepts the original QR image, a Google Authenticator export of just
   the HUJI entry, or the original key under **Advanced → Enter setup key**. If the timing is

@@ -5,6 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { enrollHuji, finishHujiTrial, hujiClosedAt, type HujiStage } from "./hujiEnrollment.ts";
 
 const fixture = vi.hoisted(() => ({
+  focusPage: vi.fn(),
   openMessages: vi.fn(async () => ""),
   uri: "",
   now: 10000,
@@ -15,6 +16,8 @@ const fixture = vi.hoisted(() => ({
     | undefined
     | {
         messagesLink: () => void;
+        guide: string;
+        emit: (event: "focus") => boolean;
         proceed: () => void;
         dismiss: (escape: boolean) => void;
         destroy: () => void;
@@ -60,7 +63,11 @@ vi.mock("electron", async () => {
     contentView = { addChildView: vi.fn() };
     getContentBounds = () => ({ width: 680, height: 560 });
     isDestroyed = () => this.closed;
-    loadURL = async () => undefined;
+    isFocused = () => true;
+    guide = "";
+    loadURL = async (url: string) => {
+      this.guide = decodeURIComponent(url.split(",").slice(1).join(","));
+    };
     show() {
       fixture.current = this;
     }
@@ -102,7 +109,7 @@ vi.mock("electron", async () => {
     shell: { openPath: fixture.openMessages },
     BrowserWindow,
     WebContentsView: class {
-      webContents = new Contents();
+      webContents = Object.assign(new Contents(), { focus: fixture.focusPage });
       setBounds = vi.fn();
     },
   };
@@ -228,6 +235,7 @@ it("guides a manual reveal without repeating the SMS prompt or abandoning the tr
     const { host, result, stages } = await open("");
     await vi.advanceTimersByTimeAsync(900);
     expect(host.messages).toHaveLength(1);
+    expect(host.messages[0]).toContain("Enter your verification code");
     expect(host.messages[0]).toContain("phone or email");
     fixture.check = undefined;
     await vi.advanceTimersByTimeAsync(450);
@@ -382,22 +390,44 @@ it.each(["darwin", "linux"] as const)(
   async (platform) => {
     vi.useFakeTimers();
     fixture.openMessages.mockClear();
+    fixture.focusPage.mockClear();
     try {
       fixture.check = async () => "verification";
       const { host, result } = await open("", platform);
       host.messagesLink();
       await vi.advanceTimersByTimeAsync(500);
+      expect(host.guide).toContain('id="messages"');
+      expect(host.guide).not.toContain("scient.invalid/paste");
+      expect(host.messages[0]).toContain(
+        `querySelector("#messages").hidden=${platform !== "darwin"}`,
+      );
       expect(fixture.openMessages).not.toHaveBeenCalled();
+      expect(fixture.focusPage).not.toHaveBeenCalled();
       host.messagesLink();
-      if (platform === "darwin")
+      if (platform === "darwin") {
         expect(fixture.openMessages).toHaveBeenCalledWith("/System/Applications/Messages.app");
-      else expect(fixture.openMessages).not.toHaveBeenCalled();
+        expect(fixture.focusPage).not.toHaveBeenCalled();
+        host.emit("focus");
+        expect(fixture.focusPage).toHaveBeenCalledOnce();
+        expect(host.messages.at(-1)).toContain("Enter your verification code");
+        expect(host.messages).toHaveLength(1);
+        host.emit("focus");
+        expect(fixture.focusPage).toHaveBeenCalledOnce();
+        // If HUJI advances while Messages is open, leave the new step alone.
+        host.messagesLink();
+      } else expect(fixture.openMessages).not.toHaveBeenCalled();
       fixture.check = async () => "reveal-requested";
       await vi.advanceTimersByTimeAsync(500);
+      expect(host.messages.at(-1)).toContain("Looking for the QR code");
+      host.messagesLink();
+      host.emit("focus");
+      expect(fixture.focusPage).toHaveBeenCalledTimes(platform === "darwin" ? 1 : 0);
       fixture.check = undefined;
       await vi.advanceTimersByTimeAsync(500);
       host.messagesLink();
-      expect(fixture.openMessages).toHaveBeenCalledTimes(platform === "darwin" ? 1 : 0);
+      host.emit("focus");
+      expect(fixture.openMessages).toHaveBeenCalledTimes(platform === "darwin" ? 2 : 0);
+      expect(fixture.focusPage).toHaveBeenCalledTimes(platform === "darwin" ? 1 : 0);
       const data = await result;
       expect(data?.reveal).toBe("requested");
       finishHujiTrial(22, { trialId: data!.trialId!, success: true });
@@ -408,3 +438,25 @@ it.each(["darwin", "linux"] as const)(
     }
   },
 );
+
+it("offers manual entry if macOS cannot open Messages", async () => {
+  vi.useFakeTimers();
+  fixture.focusPage.mockClear();
+  try {
+    fixture.check = async () => "verification";
+    const { host, result } = await open("");
+    await vi.advanceTimersByTimeAsync(500);
+    fixture.openMessages.mockResolvedValueOnce("private error");
+    host.messagesLink();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.messages.at(-1)).toContain("Can’t open Messages");
+    expect(host.messages.at(-1)).not.toContain("private error");
+    host.emit("focus");
+    expect(fixture.focusPage).not.toHaveBeenCalled();
+    host.destroy();
+    expect(await result).toBeNull();
+  } finally {
+    fixture.check = undefined;
+    vi.useRealTimers();
+  }
+});

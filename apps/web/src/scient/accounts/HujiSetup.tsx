@@ -38,7 +38,7 @@ import { accountsState } from "./accountsState";
 
 const numericField = "mx-auto max-w-56 [&_input]:text-center";
 
-type Stage = "start" | "enroll" | "existing" | "review" | "done";
+type Stage = "start" | "enroll" | "existing" | "review";
 type Capture = { sealed: string; hasPin: boolean; needsSample?: boolean; trialId?: string };
 export function HujiSetup({
   account,
@@ -90,19 +90,17 @@ export function HujiSetup({
   // also advances the revision while the request is still in flight.
   if (!busy && revision !== account.updatedAt) {
     setRevision(account.updatedAt);
-    if (step !== "done") {
-      setCaptured(null);
-      setEnrolledId("");
-      setDraftId(undefined);
-      setShowPin(false);
-      setHasQr(false);
-      setNeedsSample(false);
-      const suggested = /^\S+@(?:[a-z0-9-]+\.)*huji\.ac\.il$/i.test(username) ? username : "";
-      setEmail(suggested);
-      setEditEmail(!suggested);
-      setStep("start");
-      setError(gt`This account changed. Check the details and start again.`);
-    }
+    setCaptured(null);
+    setEnrolledId("");
+    setDraftId(undefined);
+    setShowPin(false);
+    setHasQr(false);
+    setNeedsSample(false);
+    const suggested = /^\S+@(?:[a-z0-9-]+\.)*huji\.ac\.il$/i.test(username) ? username : "";
+    setEmail(suggested);
+    setEditEmail(!suggested);
+    setStep("start");
+    setError(gt`This account changed. Check the details and start again.`);
   }
   const go = (next: Stage) => {
     setError("");
@@ -281,7 +279,7 @@ export function HujiSetup({
       setCaptured(null);
       setEnrolledId("");
       setDraftId("");
-      go("done");
+      onSaved();
     } else if (capture && result && (result.ok || result.resetHujiSetup)) {
       reset();
       setError((!result.ok && result.message) || gt`Open HUJI again or use your existing setup.`);
@@ -321,12 +319,11 @@ export function HujiSetup({
       />
     </label>
   );
-  const close = step === "done" ? onSaved : onClose;
   return (
     <Dialog
       open
       onOpenChange={(next) => {
-        if (!next && !busy) close();
+        if (!next && !busy) onClose();
       }}
     >
       <DialogPopup
@@ -365,9 +362,7 @@ export function HujiSetup({
               </div>
             </div>
           ) : (
-            <DialogTitle>
-              {step === "done" ? gt`Automatic sign-in is ready` : gt`Sign in with HUJI`}
-            </DialogTitle>
+            <DialogTitle>{gt`Sign in with HUJI`}</DialogTitle>
           )}
           {step === "start" && (
             <p className="text-sm text-muted-foreground">
@@ -594,7 +589,6 @@ export function HujiSetup({
                 </p>
               </>
             )}
-            {step === "done" && <p>{gt`Scient can now sign you in to HUJI automatically.`}</p>}
             {error && (
               <p role="alert" className="text-destructive">
                 {error}
@@ -604,17 +598,14 @@ export function HujiSetup({
         </DialogPanel>
         {step !== "enroll" && (
           <DialogFooter>
-            {step !== "done" && (
-              <Button variant="ghost" disabled={busy} onClick={step === "start" ? onClose : reset}>
-                {step === "start" ? gt`Cancel` : gt`Back`}
-              </Button>
-            )}
+            <Button variant="ghost" disabled={busy} onClick={step === "start" ? onClose : reset}>
+              {step === "start" ? gt`Cancel` : gt`Back`}
+            </Button>
             {step === "review" && !busy && (
               <Button disabled={busy} onClick={() => void verify()}>
                 {gt`Test and save`}
               </Button>
             )}
-            {step === "done" && <Button onClick={onSaved}>{gt`Done`}</Button>}
           </DialogFooter>
         )}
       </DialogPopup>

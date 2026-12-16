@@ -24,6 +24,7 @@ import {
 } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  CheckIcon,
   ChevronRightIcon,
   EllipsisIcon,
   GraduationCapIcon,
@@ -1793,6 +1794,13 @@ function AccountsContent({
   >(linkedDialog);
   const [editing, setEditing] = useState<AccountSummary | null>(linked);
   const [guidedId, setGuided] = useState<AccountId | null>(null);
+  const [hujiReady, setHujiReady] = useState<AccountId | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel the confirmation timer when the university changes or the page unmounts.
+  useEffect(() => {
+    if (!hujiReady) return;
+    const timer = window.setTimeout(() => setHujiReady(null), 4_000);
+    return () => window.clearTimeout(timer);
+  }, [hujiReady]);
   const expandedHuji = (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_10;
   const setupEligible = expandedHuji ? hujiSetupDetails : hujiAccount;
   const guided = snapshot.accounts.find(
@@ -2146,6 +2154,17 @@ function AccountsContent({
               environmentId={environmentId}
               canWrite={canWrite}
               onEdit={() => setEditing(selected)}
+              detail={
+                university?.rows.some((row) => row.accountId === hujiReady) ? (
+                  <span
+                    role="status"
+                    className="flex items-center gap-1 whitespace-normal text-foreground"
+                  >
+                    <CheckIcon aria-hidden className="size-3.5 shrink-0 text-success" />
+                    {gt`Automatic sign-in is ready`}
+                  </span>
+                ) : undefined
+              }
               aside={
                 university && supportsCodes && setupEligible(selected.details) && canWrite ? (
                   <Button
@@ -2353,7 +2372,10 @@ function AccountsContent({
           environmentId={environmentId}
           canEnroll={localEnrollment}
           onClose={() => setGuided(null)}
-          onSaved={() => setGuided(null)}
+          onSaved={() => {
+            setGuided(null);
+            setHujiReady(guided.accountId);
+          }}
         />
       )}
       {dialog === "university" && (
@@ -2410,6 +2432,7 @@ function AccountsContent({
               : null
           }
           canWrite={canWrite}
+          onHujiReady={setHujiReady}
           onClose={() => {
             setEditing(null);
             // Editing from a list returns to it.

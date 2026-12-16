@@ -48,7 +48,7 @@ const guideCopy = (hebrew: boolean) =>
         details: ["הזדהו באתר האוניברסיטה", "לחצו על ״שליחת קוד אימות״."],
         verification: [
           "הזינו את קוד האימות",
-          "בדקו את ההודעות בטלפון או במייל והזינו את הקוד באתר האוניברסיטה.",
+          "הזינו את הקוד שקיבלתם מהאוניברסיטה בטלפון או במייל.",
         ],
         unknown: [
           "פעלו לפי ההנחיות באתר האוניברסיטה",
@@ -58,6 +58,7 @@ const guideCopy = (hebrew: boolean) =>
           "לא ניתן לקרוא את העמוד",
           "אם מופיע קוד QR, שמרו אותו ואת הקוד האישי ובחרו בשימוש בהגדרה קיימת.",
         ],
+        reading: ["מאתרים את קוד ה־QR", "השאירו את החלון פתוח."],
         show: ["גללו למטה ובחרו בהצגת קוד ה־QR", "Scient יקרא את הקוד. אין צורך לסרוק בטלפון."],
         recover: [
           "קוד ה־QR לא זוהה",
@@ -86,7 +87,7 @@ const guideCopy = (hebrew: boolean) =>
         details: ["Verify your identity with HUJI", "Click “Send verification code” below."],
         verification: [
           "Enter your verification code",
-          "Check your phone or email, then enter the code below.",
+          "Use the code HUJI sent to your phone or email.",
         ],
         unknown: [
           "Follow HUJI’s instructions below",
@@ -96,6 +97,7 @@ const guideCopy = (hebrew: boolean) =>
           "Scient can’t read this page",
           "If you see a QR, keep it and your PIN, then close and choose Use existing setup.",
         ],
+        reading: ["Looking for the QR code", "Keep this window open."],
         show: ["Scroll down and click “Show QR”", "Scient will read it. No phone scan needed."],
         recover: [
           "Scient hasn’t found the QR yet",
@@ -313,10 +315,12 @@ export async function enrollHuji(
   let manualPin: Result = null;
   const copy = guideCopy(!!input.hebrew);
   let displayed: keyof typeof copy = "details";
+  let returningFromMessages = false;
   let writingGuide = false;
   const message = async (step: keyof typeof copy) => {
     const [title, detail] = copy[step];
     if (host.isDestroyed()) return;
+    if (step !== "verification") returningFromMessages = false;
     writingGuide = true;
     try {
       await host.webContents.executeJavaScript(
@@ -407,6 +411,7 @@ export async function enrollHuji(
           waiting === "multiple-controls" ||
           waiting === "submit-control" ||
           waiting === "link-control";
+        if (!manual && elapsed < 1800 && displayed === "verification") await message("reading");
         if (manual || elapsed >= 1800) {
           const next = !manual && elapsed >= graceMs ? "recover" : "show";
           if (displayed !== next) await message(next);
@@ -428,7 +433,10 @@ export async function enrollHuji(
       const data = capture(raw);
       if (!data.pin) record("missing-pin");
       // A late PIN can still arrive without another page load.
-      if (!data.pin && now() - firstSeen < graceMs) return;
+      if (!data.pin && now() - firstSeen < graceMs) {
+        if (displayed === "verification") await message("reading");
+        return;
+      }
       const [image] = data.setup.images;
       failure = image ? "unreadable" : "no-pixels";
       const uri = image && readQr(image);
@@ -520,18 +528,42 @@ export async function enrollHuji(
   page.on("dom-ready", () => {
     if (trusted()) void run(fillEnrollment(input)).catch(() => record("fill-error"));
   });
+  const canOpenMessages = () =>
+    platform === "darwin" &&
+    displayed === "verification" &&
+    !writingGuide &&
+    !waitingForTrial &&
+    !host.isDestroyed() &&
+    host.isFocused() &&
+    trusted() &&
+    !page.isLoadingMainFrame();
+  // Open Messages takes focus in the guide. Wait for the window to regain
+  // focus before returning the keyboard to HUJI, without touching the field.
+  host.on("focus", () => {
+    if (!returningFromMessages) return;
+    returningFromMessages = false;
+    if (displayed !== "verification" || waitingForTrial || !trusted()) return;
+    page.focus();
+  });
   host.webContents.on("will-navigate", (event, url) => {
     event.preventDefault();
     if (host.isDestroyed()) return;
-    if (
-      url === "https://scient.invalid/messages" &&
-      displayed === "verification" &&
-      platform === "darwin" &&
-      !waitingForTrial &&
-      trusted()
-    ) {
+    if (url === "https://scient.invalid/messages" && canOpenMessages()) {
       // Only the local guide can open the system app. No recipient or content.
-      void Electron.shell.openPath("/System/Applications/Messages.app").catch(() => undefined);
+      returningFromMessages = true;
+      const unavailable = () => {
+        returningFromMessages = false;
+        if (!canOpenMessages()) return;
+        const hint = input.hebrew
+          ? "לא ניתן לפתוח את ״הודעות״. הקלידו את הקוד מהטלפון או מהמייל."
+          : "Can’t open Messages. Type the code from your phone or email.";
+        void host.webContents
+          .executeJavaScript(`document.querySelector("p").textContent=${JSON.stringify(hint)}`)
+          .catch(() => record("guide-error"));
+      };
+      void Electron.shell.openPath("/System/Applications/Messages.app").then((error) => {
+        if (error) unavailable();
+      }, unavailable);
       return;
     }
     if (url === "https://scient.invalid/continue" && manualPin) {

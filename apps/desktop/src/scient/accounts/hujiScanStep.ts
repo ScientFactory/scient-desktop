@@ -14,7 +14,7 @@ export const scanStep = String.raw`((reveal)=>{
   // verification, but it has no input for a code yet.
   if(!stage){
     const codeField=Array.from(document.querySelectorAll('input')).find(el=>{
-      if(el===id || el.id==="email" || el.readOnly || el.disabled ||
+      if(el===id || el.id==="email" || el.readOnly || el.matches(":disabled") ||
          !["text","tel","number","password"].includes(el.type) || !shown(el))return false;
       const label=clean([el.autocomplete,el.name,el.id,el.placeholder,el.getAttribute("aria-label"),
         ...Array.from(el.labels??[],l=>l.textContent)].join(" "));
@@ -25,7 +25,8 @@ export const scanStep = String.raw`((reveal)=>{
       // Leave the user's edits and focus alone on subsequent checks.
       if(reveal && globalThis.scientVerification!==codeField){
         globalThis.scientVerification=codeField;
-        if(!codeField.hasAttribute("autocomplete"))codeField.autocomplete="one-time-code";
+        const hint=codeField.getAttribute("autocomplete")?.trim().toLowerCase();
+        if(!hint || hint==="on")codeField.autocomplete="one-time-code";
         codeField.scrollIntoView?.({block:"center",inline:"nearest"});
         if(document.activeElement===document.body || document.activeElement===id ||
            document.activeElement?.matches("button,input[type=submit]"))codeField.focus({preventScroll:true});

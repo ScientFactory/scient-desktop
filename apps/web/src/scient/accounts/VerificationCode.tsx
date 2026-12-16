@@ -52,28 +52,27 @@ export function VerificationCode({
       window.clearInterval(timer);
     };
   }, [shown]);
-  const read = async (copy: boolean) => {
+  const readCode = async (copy: boolean) => {
     const request = generation.current;
     const start = Date.now();
-    setBusy(true);
-    try {
-      const result = await reveal({ accountId: account.accountId, field: "verification" });
-      if (!result.ok || !result.value.remainingMs || request !== generation.current) return;
-      const until = start + result.value.remainingMs;
-      if (until <= Date.now()) {
-        toastManager.add({ type: "info", title: gt`That code expired. Try again.` });
-        return;
-      }
-      if (copy) {
-        await writeTextToClipboard(result.value.value);
-        toastManager.add({ type: "success", title: gt`Copied` });
-      } else {
-        setSeconds(Math.ceil((until - Date.now()) / 1000));
-        setShown({ value: result.value.value, until });
-      }
-    } finally {
-      setBusy(false);
+    const result = await reveal({ accountId: account.accountId, field: "verification" });
+    if (!result.ok || !result.value.remainingMs || request !== generation.current) return;
+    const until = start + result.value.remainingMs;
+    if (until <= Date.now()) {
+      toastManager.add({ type: "info", title: gt`That code expired. Try again.` });
+      return;
     }
+    if (copy) {
+      await writeTextToClipboard(result.value.value);
+      toastManager.add({ type: "success", title: gt`Copied` });
+    } else {
+      setSeconds(Math.ceil((until - Date.now()) / 1000));
+      setShown({ value: result.value.value, until });
+    }
+  };
+  const read = (copy: boolean) => {
+    setBusy(true);
+    return readCode(copy).finally(() => setBusy(false));
   };
   return (
     <div className="flex flex-wrap items-center gap-2 border-b p-3 text-sm">

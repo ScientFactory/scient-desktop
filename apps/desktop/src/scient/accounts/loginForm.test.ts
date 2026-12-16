@@ -633,6 +633,23 @@ it("guides the verification step only when its field is visible, without reading
   expect(document.activeElement).toBe(f.inputs[0]);
 });
 
+it.each([
+  ["on", "one-time-code"],
+  ["", "one-time-code"],
+  ["off", "off"],
+  ["section-login one-time-code", "section-login one-time-code"],
+])("sets the HUJI AutoFill hint only for generic autocomplete %s", (before, after) => {
+  using f = fixture(`<input name="otp" autocomplete="${before}">`);
+  const code = f.inputs[0]!;
+  code.checkVisibility = () => true;
+  using value = vi.spyOn(code, "value", "get");
+  using _text = vi.spyOn(document.body, "innerText", "get").mockReturnValue("Enter the code");
+  const look = window.eval(`(location)=>${scanStep}(true)`);
+  expect(look({ origin: "https://gauth.huji.ac.il" })).toBe("verification");
+  expect(code.getAttribute("autocomplete")).toBe(after);
+  expect(value).not.toHaveBeenCalled();
+});
+
 it("recenters Show QR after a late layout shift without fighting manual scrolling", () => {
   using _f = fixture('<button type="submit">Show QR</button>');
   const control = document.querySelector("button")!;
