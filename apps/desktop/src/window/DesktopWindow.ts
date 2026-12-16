@@ -494,6 +494,9 @@ export const make = Effect.gen(function* () {
   );
   // SCIENT-FORK:END
   const backendReadyRef = yield* Ref.make(false);
+  // SCIENT-FORK: only the first automatic window may open quietly. A Dock click
+  // or other explicit reveal during startup takes precedence, even before paint.
+  let quietLaunch = environment.quietDevLaunch;
   let backendHasStarted = false;
   let mainClosedDuringStartup = false;
   // SCIENT-FORK: the person asked for a window while running in the background; cleared once shown.
@@ -513,7 +516,10 @@ export const make = Effect.gen(function* () {
   // SCIENT-FORK: windows whose page failed to load for good, with the call that loads it again.
   const failedLoads = new WeakMap<Electron.BrowserWindow, () => void>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
-    Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
+    Effect.suspend(() => {
+      quietLaunch = false;
+      return pendingMainReveals.get(window) ?? electronWindow.reveal(window);
+    }),
   );
   // SCIENT-FORK:START — Electron keeps one listener per session, so it covers every open app window.
   const remoteRequestHeaderWindows = new Set<number>();
@@ -682,6 +688,21 @@ export const make = Effect.gen(function* () {
     if (environment.platform === "darwin") {
       window.setAutoHideCursor(false);
     }
+    // SCIENT-FORK:START — maximize can itself show and focus a hidden window.
+    const quietWindow = quietLaunch && !additionalWindow;
+    let deferMaximize = quietWindow && persistedSettings.mainWindowMaximized;
+    if (quietWindow) {
+      // Keep automation and screenshots running when another window covers the candidate.
+      holdBackgroundThrottlingOff(window.webContents, "quiet-launch", true);
+      window.once("focus", () => {
+        holdBackgroundThrottlingOff(window.webContents, "quiet-launch", false);
+        if (deferMaximize) {
+          deferMaximize = false;
+          window.maximize();
+        }
+      });
+    }
+    // SCIENT-FORK:END
     let boundsPersistFiber: Fiber.Fiber<void, never> | undefined;
     let pendingBoundsPersistFiber: Fiber.Fiber<void, never> | undefined;
     // SCIENT-FORK:START — an additional window saves bounds only once the user moves it.
@@ -725,7 +746,7 @@ export const make = Effect.gen(function* () {
       : (readPersistableState()?.bounds ?? null);
     const fallbackWindowMaximized = persistedSettings.mainWindowMaximized;
     const persistCurrentBounds = (): Fiber.Fiber<void, never> | undefined => {
-      if (!boundsPersistenceEnabled) {
+      if (!boundsPersistenceEnabled || deferMaximize) {
         return pendingBoundsPersistFiber;
       }
       const state = readPersistableState();
@@ -1372,9 +1393,17 @@ export const make = Effect.gen(function* () {
       // SCIENT-FORK: background running.
       clearAwaitingFirstReveal(window);
       failedLoads.delete(window);
-      window.webContents.setBackgroundThrottling(true);
-      if (persistedSettings.mainWindowMaximized) window.maximize();
-      yield* electronWindow.reveal(window);
+      // SCIENT-FORK:START — keep a taskbar entry without requesting foreground activation.
+      if (!quietWindow) window.webContents.setBackgroundThrottling(true);
+      if (quietLaunch && quietWindow) {
+        quietLaunch = false;
+        window.showInactive();
+      } else {
+        deferMaximize = false;
+        if (persistedSettings.mainWindowMaximized) window.maximize();
+        yield* electronWindow.reveal(window);
+      }
+      // SCIENT-FORK:END
       // SCIENT-FORK:START — a startup sub-phase; only the first window shown in this process counts.
       if (Option.isSome(startupTiming)) yield* startupTiming.value.windowShown;
       // SCIENT-FORK:END
@@ -1388,6 +1417,9 @@ export const make = Effect.gen(function* () {
     pendingMainReveals.set(window, revealWhenReady);
     bindFirstRevealTrigger(revealSubscribers, () => {
       rendererReady = true;
+      // SCIENT-FORK: on macOS even showInactive orders the window above the
+      // user's work. Leave it painted and unthrottled until a Dock click or reveal.
+      if (quietLaunch && quietWindow && environment.platform === "darwin") return;
       void runPromise(revealWhenReady);
     });
 
@@ -1410,8 +1442,8 @@ export const make = Effect.gen(function* () {
     );
     // SCIENT-FORK:END
     loadApplication();
-    // SCIENT-FORK:START — one detached DevTools window per development launch.
-    if (environment.isDevelopment && !additionalWindow) {
+    // SCIENT-FORK:START — only foreground dev launches open detached DevTools automatically.
+    if (environment.isDevelopment && !additionalWindow && !environment.quietDevLaunch) {
       window.webContents.openDevTools({ mode: "detach" });
     }
     // SCIENT-FORK:END
@@ -1498,6 +1530,7 @@ export const make = Effect.gen(function* () {
 
   const showConnectingSplash = Effect.gen(function* () {
     if (yield* Ref.get(desktopState.quitting)) return;
+    if (quietLaunch) return;
     const existingSplash = yield* Ref.get(splashWindowRef);
     if (Option.isSome(existingSplash)) return;
     const existingWindow = yield* electronWindow.currentMainOrFirst;
@@ -1631,6 +1664,7 @@ export const make = Effect.gen(function* () {
       }
     }),
     activate: Effect.gen(function* () {
+      quietLaunch = false;
       if (yield* Ref.get(desktopState.quitting)) return;
       // SCIENT-FORK:START — the person asked for a window; running in the background ends only
       // once one shows, so a failed attempt can be retried by launching Scient again.

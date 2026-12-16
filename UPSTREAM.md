@@ -2804,7 +2804,8 @@ When aligning, check:
   concerns the most recently used window.
 - **Window construction.** T3 changes to `createWindow` (options, load, DevTools,
   bounds persistence) apply to every app window. Keep the route and cascade
-  options, and keep DevTools opening only for the first window.
+  options. Only the first foreground development window opens DevTools. Preserve
+  quiet candidate startup and explicit activation.
 - **Persisted stores.** A T3 change to a merged store's persisted shape or
   version must keep its sync module's fields in step: `uiStateSync.ts` lists UI
   state fields, `rightPanelSync.ts` reads `byThreadKey` and
