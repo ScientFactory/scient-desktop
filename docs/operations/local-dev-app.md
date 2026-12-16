@@ -403,8 +403,9 @@ migration, vault format, copy mode and last import from the installed app.
 Run it in a candidate to see its last copy from this home. Pending database
 writes can hide the migration number until the home stops.
 `check` compares the home with the last fetched `origin/main`. The launcher
-also checks after an import or a protected start. It never fetches or updates
-code on its own. If protocols differ, automatic copies pause and candidates
+checks protocol compatibility after an import or a protected start. A newer
+commit alone appears only in `check` and `status`. Neither command fetches or
+updates code. If protocols differ, automatic copies pause and candidates
 keep their existing accounts. Use matching versions for seed, refresh, trust
 and protected sync.
 
@@ -412,8 +413,9 @@ and protected sync.
    home runners. Keep the checkout detached and preserve any tracked edits first.
 2. In the separate worktree, run `pnpm dev:identity update --apply`. This
    verifies a private copy of `scient-next-dev` before advancing the checkout
-   to the local `origin/main`. It needs enough space for the full state.
-   An untracked runtime download can stay unless a tracked file would replace it.
+   to the local `origin/main`. Allow space for a full copy and time for several
+   reads of large attachments and profiles. The backup skips transient sockets
+   and named pipes. An untracked runtime download can stay unless a tracked file would replace it.
 3. In the home checkout, run `pnpm install --frozen-lockfile` and
    `pnpm dev:app:start`. Check the home and run `pnpm dev:identity status`
    again. Refresh accounts and change vault protection separately, after
@@ -422,16 +424,19 @@ and protected sync.
 Starting newer code can migrate the database. To undo the latest update,
 stop the home and run `pnpm dev:identity rollback` in the separate worktree.
 Review the paths, then run `pnpm dev:identity rollback --apply` there.
-Repeat step 3 with the restored checkout. An interrupted restore can be
-resumed with the same rollback command. A changed checkout, vault format
+Repeat step 3 with the restored checkout. If Git reports a file collision,
+move the local file aside and retry. If rollback stops partway through, leave
+the app stopped and resume with the same rollback command. A changed checkout, vault format
 or switch to protected sync can prevent automatic rollback.
 
 Treat `~/.scient-next/dev-identity/identity-backup-*` as private app data.
 These folders can contain sign-ins and local keys. Keep them out of Git
 and shared storage. Rollback keeps the newer state under `after-update`.
-Older backups stay on disk. The operation leaves external files, Keychain
-items, worktree grants and other apps alone. It cannot undo remote account
-changes or renew an expired sign-in.
+Older backups stay on disk. Rollback leaves sibling `worktrees/`, `workflows/`
+and `caches/` folders in place. The restored database may lack records created
+after the backup. Check those folders before removing anything that appears
+unused. Keychain items, worktree grants, other apps and external files stay
+in place. Rollback cannot undo remote account changes or renew an expired sign-in.
 
 ### Optional shared ChatGPT sign-in for Scient Agent
 

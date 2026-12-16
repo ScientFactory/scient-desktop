@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterEach, assert, it } from "vite-plus/test";
 import {
   DEV_IDENTITY_PROTOCOL,
@@ -11,7 +12,7 @@ import {
   prepareHomeStart,
   resolveDevIdentityHome,
 } from "./dev-identity.mjs";
-import { runMaintenance } from "./lib/dev-identity-maintenance.mjs";
+import { checkIdentityVersion, runMaintenance } from "./lib/dev-identity-maintenance.mjs";
 
 const scratch = [];
 afterEach(() => {
@@ -174,13 +175,14 @@ it("leaves the updated home untouched when the backup is incomplete", () => {
 });
 
 it("resumes a rollback between directory renames and blocks startup until then", () => {
-  const { run, backup, home, options, checkout, settings, head, old } = fixture();
+  const { run, backup, home, options, checkout, settings, head, old, git } = fixture();
   run("update", "--apply");
   const folder = backup();
-  NodeFS.writeFileSync(
+  NodeFS.renameSync(
+    NodePath.join(home.root, "identity-backup.json"),
     NodePath.join(home.root, "identity-rollback.json"),
-    JSON.stringify({ id: NodePath.basename(folder) }),
   );
+  git(checkout, "checkout", "--detach", old);
   NodeFS.renameSync(home.stateDir, NodePath.join(folder, "after-update"));
   assert.throws(
     () => prepareHomeStart({ ...options, stateRoot: home.root, checkoutRoot: checkout }),
@@ -210,7 +212,7 @@ it("identifies older and newer homes without copying identity data", async () =>
 });
 
 it("keeps the last recovery point and local files if a later checkout fails", () => {
-  const { run, checkout, head, target, backup, repo, commit } = fixture();
+  const { run, checkout, head, target, backup, repo, commit, home } = fixture();
   run("update", "--apply");
   const first = backup();
   const collision = NodePath.join(checkout, "download");
@@ -219,6 +221,10 @@ it("keeps the last recovery point and local files if a later checkout fails", ()
   commit(DEV_IDENTITY_PROTOCOL);
   assert.throws(() => run("update", "--apply"), /checkout/u);
   assert.equal(backup(), first);
+  assert.deepEqual(
+    NodeFS.readdirSync(home.root).filter((name) => name.startsWith("identity-backup-")),
+    [NodePath.basename(first)],
+  );
   assert.equal(head(), target);
   assert.equal(NodeFS.readFileSync(collision, "utf8"), "local");
   run("rollback", "--apply");
@@ -268,4 +274,88 @@ it("reports local copy time and reads a stopped WAL database without creating si
   } finally {
     writer.close();
   }
+});
+
+it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "omits stale sockets and FIFOs while preserving adjacent data",
+  () => {
+    const { run, home, backup } = fixture();
+    const store = NodePath.join(home.stateDir, "whatsapp", "store");
+    NodeFS.mkdirSync(store, { recursive: true });
+    NodeChildProcess.execFileSync(
+      process.execPath,
+      ["-e", "require('node:net').createServer().listen('.send.sock',()=>process.exit(0))"],
+      { cwd: store },
+    );
+    assert.isTrue(NodeFS.lstatSync(NodePath.join(store, ".send.sock")).isSocket());
+    NodeChildProcess.execFileSync("mkfifo", ["queue"], { cwd: store });
+    NodeFS.writeFileSync(NodePath.join(store, "data"), "keep");
+    run("update", "--apply");
+    assert.deepEqual(NodeFS.readdirSync(NodePath.join(backup(), "saved", "whatsapp", "store")), [
+      "data",
+    ]);
+    run("rollback", "--apply");
+    assert.equal(NodeFS.readFileSync(NodePath.join(store, "data"), "utf8"), "keep");
+  },
+);
+
+it("leaves the newer app usable when a local file blocks rollback, then retries", () => {
+  const { repo, checkout, home, git, run, settings, head, commit } = fixture();
+  const collision = NodePath.join(checkout, "old-build");
+  NodeFS.writeFileSync(NodePath.join(repo, "old-build"), "tracked");
+  const old = commit(DEV_IDENTITY_PROTOCOL);
+  git(checkout, "checkout", "--detach", old);
+  NodeFS.unlinkSync(NodePath.join(repo, "old-build"));
+  NodeFS.writeFileSync(NodePath.join(repo, ".gitignore"), "old-build\n");
+  const target = commit(DEV_IDENTITY_PROTOCOL);
+  run("update", "--apply");
+  NodeFS.writeFileSync(settings, "newer");
+  NodeFS.writeFileSync(collision, "output");
+  assert.throws(() => run("rollback", "--apply"), /old-build/u);
+  assert.equal(head(), target);
+  assert.equal(NodeFS.readFileSync(settings, "utf8"), "newer");
+  assert.equal(NodeFS.readFileSync(collision, "utf8"), "output");
+  assert.isFalse(NodeFS.existsSync(NodePath.join(home.root, "identity-rollback.json")));
+  NodeFS.renameSync(collision, collision + "-moved");
+  run("rollback", "--apply");
+  assert.equal(head(), old);
+  assert.equal(NodeFS.readFileSync(settings, "utf8"), "original");
+});
+
+it("reserves commit-only drift for an explicit check and explains a missing checkout", () => {
+  const { run, home, checkout, repo, commit } = fixture();
+  run("update", "--apply");
+  NodeFS.writeFileSync(NodePath.join(repo, "other"), "unrelated");
+  const target = commit(DEV_IDENTITY_PROTOCOL);
+  assert.include(run("check"), target.slice(0, 12));
+  assert.isUndefined(checkIdentityVersion(home, { protocolOnly: true }));
+  NodeFS.renameSync(checkout, checkout + "-moved");
+  assert.include(run("check"), "registration");
+});
+
+it("discards a partial backup when the home becomes busy during verification", () => {
+  const { run, home, head, old, options } = fixture();
+  let checks = 0;
+  options.isRunning = () => ++checks === 2;
+  assert.throws(() => run("update", "--apply"), /Stop/u);
+  assert.equal(head(), old);
+  assert.isFalse(NodeFS.readdirSync(home.root).some((name) => name.startsWith("identity-backup")));
+});
+
+it("finishes an interrupted receipt cleanup without replacing subsequent edits", () => {
+  const { run, backup, home, checkout, settings, old, git } = fixture();
+  run("update", "--apply");
+  const folder = backup();
+  NodeFS.renameSync(
+    NodePath.join(home.root, "identity-backup.json"),
+    NodePath.join(home.root, "identity-rollback.json"),
+  );
+  git(checkout, "checkout", "--detach", old);
+  NodeFS.renameSync(home.stateDir, NodePath.join(folder, "after-update"));
+  NodeFS.renameSync(NodePath.join(folder, "saved"), home.stateDir);
+  NodeFS.writeFileSync(settings, "edited after restore");
+  run("rollback", "--apply");
+  assert.equal(NodeFS.readFileSync(settings, "utf8"), "edited after restore");
+  assert.notInclude(run("status"), "interrupted");
+  assert.notInclude(run("status"), "recovery point");
 });

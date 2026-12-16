@@ -50,13 +50,20 @@ function revisions(checkout) {
 }
 
 // No fetch, state database, account store or Keychain access on periodic checks.
-export function checkIdentityVersion(home) {
+export function checkIdentityVersion(home, { protocolOnly = false } = {}) {
   const checkout = homeCheckout(home);
   if (!checkout) return undefined;
   if (exists(maintenanceMarker(home)))
     return "Identity rollback pending. Run pnpm dev:identity rollback --apply.";
-  const { current, target, protocol, next } = revisions(checkout);
-  if (current === target && protocol === next && next === DEV_IDENTITY_PROTOCOL) return undefined;
+  let versions;
+  try {
+    versions = revisions(checkout);
+  } catch {
+    return "Could not read checkout revisions. Check the registration with pnpm dev:identity status and fetch origin main.";
+  }
+  const { current, target, protocol, next } = versions;
+  if ((protocolOnly || current === target) && protocol === next && next === DEV_IDENTITY_PROTOCOL)
+    return undefined;
   return `Identity home ${current.slice(0, 12)} (protocol ${protocol ?? "unknown"}), local origin/main ${target.slice(0, 12)} (protocol ${next ?? "unknown"}). Review pnpm dev:identity update from an updated checkout.`;
 }
 
@@ -133,13 +140,18 @@ function status(home, checkout, candidateCheckout) {
   return lines.join("\n");
 }
 
+// Local IPC endpoints can outlive the stopped process. There are no bytes to
+// restore. Use the same exclusion in both passes and the copy.
+const transient = (stat) => stat.isSocket() || stat.isFIFO();
+
 // Hash files incrementally, including SQLite sidecars. Never follow a profile
-// link into another directory. A socket or a changing file must stop the update.
+// link into another directory.
 function fingerprint(root) {
   const hash = NodeCrypto.createHash("sha256");
   const buffer = Buffer.alloc(256 * 1024);
   function visit(path) {
     const st = NodeFS.lstatSync(path);
+    if (transient(st)) return;
     hash.update(JSON.stringify([NodePath.relative(root, path), st.mode]));
     if (st.isDirectory()) {
       for (const name of NodeFS.readdirSync(path).sort()) visit(NodePath.join(path, name));
@@ -189,7 +201,13 @@ function requireCheckout(home, checkout) {
 }
 
 function switchCode(checkout, oid) {
-  git(checkout, "checkout", "--detach", "--no-overwrite-ignore", oid);
+  try {
+    git(checkout, "checkout", "--detach", "--no-overwrite-ignore", oid);
+  } catch (error) {
+    if (error.stderr?.trim())
+      throw new Error(`Identity checkout failed. ${error.stderr.trim()}`, { cause: error });
+    throw error;
+  }
   if (git(checkout, "rev-parse", "HEAD") !== oid)
     throw new Error("Checkout did not reach the expected commit.");
 }
@@ -224,39 +242,48 @@ function update(home, checkout, apply, ready) {
   if (protection === "unreadable")
     throw new Error("Cannot determine vault format. Update stopped.");
   const folder = NodeFS.mkdtempSync(NodePath.join(home.root, "identity-backup-"));
-  const saved = NodePath.join(folder, "saved");
-  const digest = fingerprint(home.stateDir);
-  NodeFS.cpSync(home.stateDir, saved, {
-    recursive: true,
-    verbatimSymlinks: true,
-    mode: NodeFS.constants.COPYFILE_FICLONE,
-  });
-  if (fingerprint(saved) !== digest || fingerprint(home.stateDir) !== digest)
-    throw new Error("Backup verification failed. Code unchanged.");
-  const record = {
-    id: NodePath.basename(folder),
-    checkout,
-    current,
-    target,
-    digest,
-    protection,
-    grants: hasGrants(home),
-  };
-  writeRecord(NodePath.join(folder, "record.json"), record);
-  ready();
-  if (git(checkout, "rev-parse", "HEAD") !== current)
-    throw new Error("Identity checkout changed while backing up.");
-  // Publish the recovery point before Git can change the code.
-  const previous = exists(pointer(home)) ? json(pointer(home)) : undefined;
-  writeRecord(pointer(home), record);
+  let published = false;
   try {
-    switchCode(checkout, target);
-  } catch (error) {
-    if (git(checkout, "rev-parse", "HEAD") === current) {
-      if (previous) writeRecord(pointer(home), previous);
-      else NodeFS.unlinkSync(pointer(home));
+    const saved = NodePath.join(folder, "saved");
+    const digest = fingerprint(home.stateDir);
+    NodeFS.cpSync(home.stateDir, saved, {
+      recursive: true,
+      filter: (source) => !transient(NodeFS.lstatSync(source)),
+      verbatimSymlinks: true,
+      mode: NodeFS.constants.COPYFILE_FICLONE,
+    });
+    if (fingerprint(saved) !== digest || fingerprint(home.stateDir) !== digest)
+      throw new Error("Backup verification failed. Code unchanged.");
+    const record = {
+      id: NodePath.basename(folder),
+      checkout,
+      current,
+      target,
+      digest,
+      savedDirectory: directoryId(saved),
+      protection,
+      grants: hasGrants(home),
+    };
+    writeRecord(NodePath.join(folder, "record.json"), record);
+    ready();
+    if (git(checkout, "rev-parse", "HEAD") !== current)
+      throw new Error("Identity checkout changed while backing up.");
+    // Publish the recovery point before Git can change the code.
+    const previous = exists(pointer(home)) ? json(pointer(home)) : undefined;
+    writeRecord(pointer(home), record);
+    published = true;
+    try {
+      switchCode(checkout, target);
+    } catch (error) {
+      if (git(checkout, "rev-parse", "HEAD") === current) {
+        if (previous) writeRecord(pointer(home), previous);
+        else NodeFS.unlinkSync(pointer(home));
+        published = false;
+      }
+      throw error;
     }
-    throw error;
+  } finally {
+    if (!published) NodeFS.rmSync(folder, { recursive: true, force: true });
   }
   return (
     plan +
@@ -264,19 +291,26 @@ function update(home, checkout, apply, ready) {
   );
 }
 
+function directoryId(path) {
+  const stat = NodeFS.lstatSync(path, { bigint: true });
+  if (!stat.isDirectory()) throw new Error("Expected a recovery directory.");
+  return `${stat.dev}:${stat.ino}`;
+}
+
 // Only the latest update can be rolled back. Keep the displaced state, including
 // edits since the update. A receipt makes each rename resumable after interruption.
 function rollback(home, checkout, apply, ready) {
   const marker = maintenanceMarker(home);
   const pending = exists(marker);
-  if (!exists(pointer(home))) throw new Error("No identity update to roll back.");
-  const record = json(pointer(home));
+  const receipt = pending ? marker : pointer(home);
+  if (!exists(receipt)) throw new Error("No identity update to roll back.");
+  const record = json(receipt);
   const { id, current, target, digest, protection } = record;
   if (
     !/^identity-backup-[a-zA-Z0-9]{6}$/u.test(id) ||
     record.checkout !== checkout ||
     ![current, target].every((value) => /^[a-f0-9]{40}$/u.test(value)) ||
-    (pending && json(marker).id !== id)
+    (pending && exists(pointer(home)))
   )
     throw new Error("Invalid identity recovery record.");
   const folder = NodePath.join(home.root, id);
@@ -293,28 +327,45 @@ function rollback(home, checkout, apply, ready) {
   const plan = `Restore ${current} and its state from ${folder}. More recent state will stay in ${displaced}.`;
   if (!apply)
     return plan + "\nStop the home and run pnpm dev:identity rollback --apply to proceed.";
-  const source = exists(saved) ? saved : home.stateDir;
-  if (!NodeFS.lstatSync(source).isDirectory() || fingerprint(source) !== digest)
+  // The final rename can have completed even if the process died before
+  // removing the receipt. The old app may have written to the restored state.
+  if (!exists(saved)) {
+    if (
+      !pending ||
+      head !== current ||
+      !exists(displaced) ||
+      directoryId(home.stateDir) !== record.savedDirectory
+    )
+      throw new Error("Missing or unexpected recovery state.");
+    NodeFS.unlinkSync(marker);
+    return "Rollback already restored the checkout and state. Cleared the pending receipt.";
+  }
+  if (directoryId(saved) !== record.savedDirectory || fingerprint(saved) !== digest)
     throw new Error("Backup verification failed.");
   if (hasGrants(home) !== record.grants)
     throw new Error("Protected sync mode changed since the update. Automatic rollback stopped.");
-  if (!pending) {
-    if (vaultProtection(home.stateDir) !== protection)
-      throw new Error("Vault format changed since the update. Automatic rollback stopped.");
-    if (exists(displaced) || !exists(saved))
-      throw new Error("Recovery point has already been used.");
-    ready();
-    writeRecord(marker, { id });
+  if (!exists(displaced) && vaultProtection(home.stateDir) !== protection)
+    throw new Error("Vault format changed since the update. Automatic rollback stopped.");
+  if (exists(displaced) && (!pending || exists(home.stateDir)))
+    throw new Error("Unexpected state during rollback. Both copies have been preserved.");
+  ready();
+  // Move the recovery receipt atomically. There is only one file to retire.
+  if (!pending) NodeFS.renameSync(pointer(home), marker);
+  if (head !== current) {
+    try {
+      switchCode(checkout, current);
+    } catch (error) {
+      // A file collision leaves both the new app and its state usable.
+      if (!exists(displaced) && git(checkout, "rev-parse", "HEAD") === target)
+        NodeFS.renameSync(marker, pointer(home));
+      throw error;
+    }
   }
   if (!exists(displaced)) NodeFS.renameSync(home.stateDir, displaced);
-  if (exists(saved)) {
-    if (exists(home.stateDir))
-      throw new Error("Unexpected state during rollback. Both copies have been preserved.");
-    NodeFS.renameSync(saved, home.stateDir);
-  }
-  if (head !== current) switchCode(checkout, current);
+  if (exists(home.stateDir))
+    throw new Error("Unexpected state during rollback. Both copies have been preserved.");
+  NodeFS.renameSync(saved, home.stateDir);
   NodeFS.unlinkSync(marker);
-  NodeFS.unlinkSync(pointer(home));
   return (
     plan + `\nRestored. Run pnpm install --frozen-lockfile and pnpm dev:app:start in ${checkout}.`
   );

@@ -2150,7 +2150,7 @@ function protocolProblem(checkout) {
 export async function identityUpdateNotice() {
   try {
     const { checkIdentityVersion } = await import("./lib/dev-identity-maintenance.mjs");
-    return checkIdentityVersion(resolveDevIdentityHome());
+    return checkIdentityVersion(resolveDevIdentityHome(), { protocolOnly: true });
   } catch {
     return "Could not check the identity checkout. Run pnpm dev:identity status for details.";
   }
