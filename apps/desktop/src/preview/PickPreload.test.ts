@@ -101,6 +101,41 @@ it("restores an edited element's inline !important style when the annotation is 
   element.remove();
 });
 
+// SCIENT-FORK:START — exercise the private closed-shadow editor fixture.
+it("keeps Attach alongside conditional Send and shows style controls only for elements", () => {
+  const root = startAnnotation();
+  const element = document.createElement("div");
+  document.body.append(element);
+  try {
+    const editor = root.querySelector("textarea")!;
+    const buttons = [...root.querySelectorAll("button")];
+    const byText = (label: string) => buttons.find((button) => button.textContent === label)!;
+    const adjust = root.querySelector<HTMLButtonElement>(
+      '[aria-label="Expand annotation editor"]',
+    )!;
+    expect(adjust.hidden).toBe(true);
+    expect(byText("Send").hidden).toBe(true);
+    expect(byText("Attach").disabled).toBe(true);
+    document.elementsFromPoint = () => [element];
+    element.dispatchEvent(
+      new PointerEvent("pointerdown", { button: 0, clientX: 50, clientY: 50, bubbles: true }),
+    );
+    expect(adjust.hidden).toBe(false);
+    expect(byText("Attach").disabled).toBe(false);
+    editor.value = "Keep this comment";
+    adjust.click();
+    expect(adjust.getAttribute("aria-expanded")).toBe("true");
+    adjust.click();
+    expect(editor.value).toBe("Keep this comment");
+    expect(byText("Cancel")).toBeDefined();
+    expect(root.querySelector('[aria-label="Move annotation editor"]')).not.toBeNull();
+  } finally {
+    element.remove();
+    for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+  }
+});
+// SCIENT-FORK:END
+
 it("starts on pages that require Trusted Types", () => {
   using _innerHTML = vi.spyOn(Element.prototype, "innerHTML", "set").mockImplementation(() => {
     throw new TypeError("This document requires 'TrustedHTML' assignment.");

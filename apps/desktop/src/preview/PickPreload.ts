@@ -635,22 +635,23 @@ function startAnnotation(
   const editor = document.createElement("div");
   editor.setAttribute(OVERLAY_ATTRIBUTE, "");
   editor.className =
-    "pointer-events-auto fixed hidden max-h-[calc(100vh-16px)] w-[min(360px,calc(100vw-16px))] flex-col overflow-hidden rounded-xl border border-border bg-popover/96 text-popover-foreground shadow-2xl backdrop-blur-xl";
+    "pointer-events-auto fixed hidden max-h-[calc(100vh-16px)] w-[min(360px,calc(100vw-16px))] flex-col overflow-auto rounded-xl border border-border bg-popover/96 text-popover-foreground shadow-lg backdrop-blur-xl";
   editor.style.zIndex = String(CHROME_LAYER_Z_INDEX);
   root.appendChild(editor);
 
   const composerRow = document.createElement("div");
-  composerRow.className = "flex items-start gap-2 p-2";
+  composerRow.className = "flex flex-wrap items-center justify-end gap-2 px-3 pb-3 pt-2";
 
   const adjust = createButton("", "Expand annotation editor");
   adjust.setAttribute("aria-label", "Expand annotation editor");
   adjust.setAttribute("aria-expanded", "false");
+  adjust.classList.remove("px-2");
   adjust.className +=
-    " h-8 w-8 shrink-0 bg-muted p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground";
+    " mr-auto w-7 shrink-0 p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground";
   adjust.replaceChildren(
     createSvg(document, [
       "svg",
-      { viewBox: "0 0 20 20", width: "15", height: "15", "aria-hidden": "true" },
+      { viewBox: "0 0 20 20", width: "18", height: "18", "aria-hidden": "true" },
       [
         [
           "path",
@@ -670,12 +671,13 @@ function startAnnotation(
   const comment = document.createElement("textarea");
   comment.placeholder = "Describe the change…";
   comment.setAttribute("dir", "auto");
-  comment.rows = 1;
+  comment.rows = 2;
+  comment.setAttribute("aria-label", "Describe the change");
   comment.className =
-    "min-h-8 max-h-24 min-w-0 flex-1 resize-none overflow-y-hidden border-0 border-b border-b-transparent bg-transparent px-0 py-1.5 font-sans text-sm leading-5 text-foreground outline-none ring-0 placeholder:text-muted-foreground focus:border-b-primary focus:outline-none focus:ring-0";
+    "block min-h-16 max-h-40 min-w-0 resize-none overflow-y-hidden border-0 bg-transparent px-1 py-1.5 font-sans text-sm leading-5 text-foreground outline-none ring-0 placeholder:text-muted-foreground focus:outline-none focus:ring-0";
   // The textarea keeps its place and height under the level bars; only its text hides.
   const commentField = document.createElement("div");
-  commentField.className = "min-w-0 flex-1";
+  commentField.className = "min-w-0 px-3";
   commentField.style.position = "relative";
   comment.classList.add("w-full");
   const levelCanvas = document.createElement("canvas");
@@ -684,7 +686,6 @@ function startAnnotation(
   levelCanvas.setAttribute("aria-hidden", "true");
   levelCanvas.hidden = true;
   commentField.append(comment, levelCanvas);
-  composerRow.appendChild(commentField);
 
   // Recording happens in the application renderer, which owns the microphone consent.
   // This guest only draws the controls, forwards trusted gestures, and mirrors state.
@@ -718,7 +719,8 @@ function startAnnotation(
   ];
   const voiceButton = createButton("", "Start voice input");
   voiceButton.replaceChildren(createSvg(document, micIcon));
-  voiceButton.className += " h-8 w-8 shrink-0 p-0 text-muted-foreground";
+  voiceButton.classList.remove("px-2");
+  voiceButton.className += " w-7 shrink-0 p-0 text-muted-foreground";
   voiceButton.hidden = true;
   voiceButton.setAttribute("aria-label", "Start voice input");
   composerRow.appendChild(voiceButton);
@@ -965,23 +967,47 @@ function startAnnotation(
 
   const dragHandle = document.createElement("button");
   dragHandle.type = "button";
-  dragHandle.textContent = "⠿";
+  dragHandle.setAttribute("aria-label", "Move annotation editor");
+  dragHandle.setAttribute("aria-description", "Drag or use the arrow keys to move.");
   dragHandle.title = "Drag annotation editor";
   dragHandle.className =
-    "hidden h-8 w-6 shrink-0 cursor-grab select-none border-0 bg-transparent p-0 font-sans text-lg font-bold leading-5 text-muted-foreground";
-  composerRow.appendChild(dragHandle);
+    "flex h-4 w-full shrink-0 cursor-grab items-center justify-center border-0 bg-transparent p-0 text-muted-foreground";
+  dragHandle.appendChild(
+    createSvg(document, [
+      "svg",
+      { viewBox: "0 0 24 24", width: "15", height: "15", "aria-hidden": "true" },
+      [
+        [
+          "path",
+          {
+            d: "M5 9h.01M12 9h.01M19 9h.01M5 15h.01M12 15h.01M19 15h.01",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "3.5",
+            "stroke-linecap": "round",
+          },
+        ],
+      ],
+    ]),
+  );
+
+  const cancel = createButton("Cancel", "Cancel annotation (Esc)");
+  cancel.className += " text-muted-foreground";
+  const send = createButton("Send", "Attach annotation and screenshot and send (Cmd/Ctrl+Enter)");
+  send.classList.replace("border-transparent", "border-border");
 
   const submit = createButton("Attach", "Attach annotation and screenshot (Enter)");
   const updateSendHint = () => {
+    send.hidden = !sendEnabled;
     submit.title = sendEnabled
       ? "Attach annotation and screenshot (Enter). Send with Cmd/Ctrl+Enter."
       : "Attach annotation and screenshot (Enter)";
   };
   updateSendHint();
   submit.className +=
-    " h-8 shrink-0 border-primary bg-primary px-3 text-primary-foreground shadow-sm hover:bg-primary/90";
-  composerRow.appendChild(submit);
-  editor.append(composerRow, voiceRow, voiceProgress);
+    " shrink-0 border-primary bg-primary px-3 text-primary-foreground shadow-sm hover:bg-primary/90";
+  composerRow.append(cancel, submit, send);
+  editor.append(dragHandle, commentField, composerRow, voiceRow, voiceProgress);
 
   const stylePanel = document.createElement("div");
   stylePanel.className =
@@ -1020,7 +1046,7 @@ function startAnnotation(
   let editorLayoutFrame: number | null = null;
 
   const resizeComment = (): void => {
-    const maxHeight = 96;
+    const maxHeight = 160;
     comment.style.height = "auto";
     const nextHeight = Math.min(comment.scrollHeight, maxHeight);
     comment.style.height = `${nextHeight}px`;
@@ -1041,7 +1067,8 @@ function startAnnotation(
     editor.style.display = hasTargets ? "flex" : "none";
     submit.disabled = !hasTargets || voicePhase === "preparing" || pendingCapture;
     submit.style.opacity = hasTargets ? "1" : "0.45";
-    adjust.disabled = !hasTargets;
+    send.disabled = submit.disabled;
+    adjust.hidden = selected.size === 0;
     stylePanel.style.display = editorExpanded && selected.size > 0 ? "grid" : "none";
     queueEditorLayout();
     if (hasTargets && !editorWasShown) {
@@ -1433,7 +1460,7 @@ function startAnnotation(
     editor.style.top = `${clamped.top}px`;
     editor.style.right = "auto";
     editor.style.bottom = "auto";
-    if (editorExpanded) editorPosition = clamped;
+    if (editorExpanded || editorDrag || editorPosition) editorPosition = clamped;
   };
 
   const getAnnotationBounds = (): PreviewAnnotationRect | null =>
@@ -1481,7 +1508,7 @@ function startAnnotation(
     editorLayoutFrame = window.requestAnimationFrame(() => {
       editorLayoutFrame = null;
       if (editor.style.display === "none") return;
-      if (editorExpanded && editorPosition) applyEditorPosition(editorPosition);
+      if (editorPosition) applyEditorPosition(editorPosition);
       else positionCompactEditor();
     });
   }
@@ -1493,7 +1520,6 @@ function startAnnotation(
       editorExpanded = true;
       editorPosition = { left: rect.left, top: rect.top };
       stylePanel.style.display = selected.size > 0 ? "grid" : "none";
-      dragHandle.style.display = "block";
       adjust.setAttribute("aria-expanded", "true");
       adjust.title = "Collapse annotation editor";
       adjust.setAttribute("aria-label", "Collapse annotation editor");
@@ -1502,7 +1528,6 @@ function startAnnotation(
       editorExpanded = false;
       editorPosition = null;
       stylePanel.style.display = "none";
-      dragHandle.style.display = "none";
       adjust.setAttribute("aria-expanded", "false");
       adjust.title = "Expand annotation editor";
       adjust.setAttribute("aria-label", "Expand annotation editor");
@@ -1511,7 +1536,7 @@ function startAnnotation(
   });
 
   const onEditorPointerDown = (event: PointerEvent): void => {
-    if (event.button !== 0 || !editorExpanded) return;
+    if (event.button !== 0) return;
     const rect = editor.getBoundingClientRect();
     editorDrag = {
       pointerId: event.pointerId,
@@ -1542,6 +1567,15 @@ function startAnnotation(
       dragHandle.releasePointerCapture(event.pointerId);
     event.preventDefault();
     event.stopPropagation();
+  };
+  const moveEditor = (event: KeyboardEvent) => {
+    const dx = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+    const dy = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+    if (!dx && !dy) return;
+    event.preventDefault();
+    const { left, top } = editor.getBoundingClientRect();
+    editorPosition = { left: left + dx * 10, top: top + dy * 10 };
+    applyEditorPosition(editorPosition);
   };
   dragHandle.addEventListener("pointerdown", onEditorPointerDown);
   dragHandle.addEventListener("pointermove", onEditorPointerMove);
@@ -1906,6 +1940,7 @@ function startAnnotation(
       return;
     pendingCapture = true;
     submit.disabled = true;
+    send.disabled = true;
     submit.textContent = "Capturing…";
     // Snapshot the submitted comment before context lookup lets the user edit it.
     const submittedComment = comment.value.trim();
@@ -1965,6 +2000,12 @@ function startAnnotation(
         teardown(true);
       });
   };
+  cancel.addEventListener("click", (event) => {
+    if (event.isTrusted) teardown(true);
+  });
+  send.addEventListener("click", (event) => {
+    if (event.isTrusted) submitAnnotation("send");
+  });
   submit.addEventListener("click", (event) => {
     if (event.isTrusted) submitAnnotation("attach");
   });
@@ -1973,6 +2014,7 @@ function startAnnotation(
     if (event.type !== "keydown") return;
     onKeyDown(event);
     if (event.cancelBubble) return;
+    if (shadowRoot.activeElement === dragHandle) moveEditor(event);
     const submission =
       shadowRoot.activeElement === comment ? resolveAnnotationSubmission(event, sendEnabled) : null;
     if (!submission) return;
