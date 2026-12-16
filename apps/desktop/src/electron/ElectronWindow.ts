@@ -13,6 +13,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
+// SCIENT-FORK: update snapshots can be recovered independently by each window.
+import { UPDATE_STATE_CHANNEL } from "../ipc/channels.ts";
 
 import {
   activateWindowsForeground,
@@ -363,20 +365,34 @@ export const make = Effect.gen(function* () {
       /* Window broadcasts run for streamed updates; avoid a span per broadcast. */
       Effect.fnUntraced(function* (channel, ...args) {
         for (const window of yield* listWindows) {
-          if (yield* isWindowDestroyed(window)) {
-            continue;
-          }
-          yield* Effect.try({
-            try: () => window.webContents.send(channel, ...args),
+          // SCIENT-FORK:START — losing a snapshot to a closing window must not interrupt
+          // the download or deprive later windows of the update. Other channels still fail fast.
+          const update = channel === UPDATE_STATE_CHANNEL;
+          if (!update && (yield* isWindowDestroyed(window))) continue;
+          let windowId: number | null = null;
+          const send = Effect.try({
+            try: () => {
+              if (update && window.isDestroyed()) return;
+              windowId = window.id;
+              const contents = window.webContents;
+              if (update && contents.isDestroyed()) return;
+              contents.send(channel, ...args);
+            },
             catch: (cause) =>
               new ElectronWindowOperationError({
                 operation: "send-window-message",
                 platform,
-                windowId: window.id,
+                windowId,
                 channel,
                 cause,
               }),
-          }).pipe(Effect.orDie);
+          });
+          if (update) {
+            yield* send.pipe(Effect.catch((error) => Effect.logWarning(error.message)));
+          } else {
+            yield* send.pipe(Effect.orDie);
+          }
+          // SCIENT-FORK:END
         }
       }),
     destroyAll: Effect.gen(function* () {

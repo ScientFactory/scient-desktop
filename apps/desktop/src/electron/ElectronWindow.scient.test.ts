@@ -149,6 +149,39 @@ describe("ElectronWindow", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "delivers update state to later windows even when an earlier window closes during send",
+    () =>
+      Effect.gen(function* () {
+        const send = vi.fn();
+        const closed = vi.fn();
+        getAllWindowsMock.mockReturnValue([
+          {
+            id: 1,
+            isDestroyed: () => false,
+            webContents: {
+              isDestroyed: () => false,
+              send: () => {
+                throw new Error("closed during send");
+              },
+            },
+          },
+          { id: 2, isDestroyed: () => true, webContents: { send: closed } },
+          {
+            id: 3,
+            isDestroyed: () => false,
+            webContents: { isDestroyed: () => true, send: closed },
+          },
+          { id: 4, isDestroyed: () => false, webContents: { isDestroyed: () => false, send } },
+        ]);
+        const windows = yield* ElectronWindow.ElectronWindow;
+        const state = { status: "downloaded" };
+        yield* windows.sendAll("desktop:update-state", state);
+        assert.deepEqual(send.mock.calls, [["desktop:update-state", state]]);
+        assert.deepEqual(closed.mock.calls, []);
+      }).pipe(Effect.provide(layerTestFor("win32"))),
+  );
+
   it.effect("treats the most recently focused live app window as main", () =>
     Effect.gen(function* () {
       const destroyed = new Set<number>();
