@@ -7,15 +7,16 @@ const DOTTED_I = /(?<=[Ii])\u0307/g;
 
 // PDF.js already joins most ideographs and kana. These additional characters can
 // precede a wrap too, but a space or a paragraph break must still separate words.
-const KANA_WRAP = /([々〻ㇰ-ㇿｦ-ﾟ])\n(?=[\p{Ideographic}々〻ぁ-ヿㇰ-ㇿｦ-ﾟ])/gu;
-const WORD_WRAP = /([\p{L}\p{M}])[-‐]\n(?=\p{L})/gu;
+const KANA_WRAP = /([々〻〱-〵ㇰ-ㇿｦ-ﾟ])\n(?=[\p{Ideographic}々〻〱-〵ぁ-ヿㇰ-ㇿｦ-ﾟ])/gu;
+const WORD_WRAP = /([\p{L}\p{M}])[-‐\u00ad]\n(?=\p{L})/gu;
 
 export class ScientPdfFindController extends PDFFindController {
   // Called once at extraction by the legacy viewer patch, before PDF.js discards
   // line ends. A soft hyphen keeps the original glyph's width in the offset map
   // and lets Find accept either spelling without changing literal inline dashes.
   prepareFindText(text: string) {
-    if (text.includes("-\n") || text.includes("‐\n")) text = text.replace(WORD_WRAP, "$1\u00ad");
+    if (text.includes("-\n") || text.includes("‐\n") || text.includes("\u00ad\n"))
+      text = text.replace(WORD_WRAP, "$1\u00ad");
     return text.replace(KANA_WRAP, "$1");
   }
 

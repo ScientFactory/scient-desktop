@@ -1,22 +1,46 @@
 diff --git a/legacy/web/pdf_viewer.mjs b/legacy/web/pdf_viewer.mjs
 --- a/legacy/web/pdf_viewer.mjs
 +++ b/legacy/web/pdf_viewer.mjs
-@@ -5611,11 +5611,13 @@
+@@ -5478,6 +5478,8 @@
+ const NFKC_CHARS_TO_NORMALIZE = new Map();
+ let noSyllablesRegExp = null;
+ let withSyllablesRegExp = null;
++const FIND_LATIN_OR_NUMBER = /[\p{Script=Latin}\p{N}]/u;
++const FIND_CJK = /[\p{Ideographic}々〻〱-〵ぁ-ヿㇰ-ㇿｦ-ﾟ]/u;
+ function pdf_find_controller_normalize(text, options = {}) {
+   const syllablePositions = [];
+   let m;
+@@ -5611,11 +5613,28 @@
        return p7.slice(0, -1);
      }
      if (p8) {
-+      // Keep a second line end out of Find's flexible spaces, with the same zero-glyph offset.
-+      const boundary = options.findPage && normalized[i + shiftOrigin - 1] === "\n";
++      // Keep the usual zero-glyph offset for all three kinds of line end.
++      let separator = " ";
++      if (options.findPage) {
++        const at = i + shiftOrigin;
++        let prev = at - 1;
++        while (normalized[prev] === " " || normalized[prev] === "\t") prev--;
++        if (normalized[prev] === "\n") {
++          separator = "\n";
++        } else if (
++          prev >= 0 && prev === at - 1 &&
++          FIND_CJK.test(String.fromCodePoint(normalized.codePointAt(at + 1) ?? 0)) &&
++          FIND_LATIN_OR_NUMBER.test(normalized[prev])
++        ) {
++          // Keep both spellings of a mixed-script wrap such as "mRNA" + "の発現".
++          separator = "\u200b";
++        }
++      }
        positions.push(i - shift + 1, shift - 1);
        shift -= 1;
        shiftOrigin += 1;
        eol += 1;
 -      return " ";
-+      return boundary ? "\n" : " ";
++      return separator;
      }
      if (i + eol === syllablePositions[syllableIndex]?.[1]) {
        const newCharLen = syllablePositions[syllableIndex][0] - 1;
-@@ -5791,6 +5793,7 @@
+@@ -5791,6 +5810,7 @@
        wrapped: false
      };
      this._extractTextPromises = [];
@@ -24,7 +48,7 @@ diff --git a/legacy/web/pdf_viewer.mjs b/legacy/web/pdf_viewer.mjs
      this._pageContents = [];
      this._pageDiffs = [];
      this._hasDiacritics = [];
-@@ -5842,7 +5845,8 @@
+@@ -5842,7 +5862,8 @@
      }
      return true;
    }
@@ -34,7 +58,7 @@ diff --git a/legacy/web/pdf_viewer.mjs b/legacy/web/pdf_viewer.mjs
      const {
        matchDiacritics
      } = this.#state;
-@@ -5856,27 +5860,30 @@
+@@ -5856,27 +5877,34 @@
        }
        return query.endsWith(original) ? `[ ]*${fixed}` : `[ ]*${fixed}[ ]*`;
      };
@@ -48,17 +72,24 @@ diff --git a/legacy/web/pdf_viewer.mjs b/legacy/web/pdf_viewer.mjs
 +        return addExtraWhitespaces(p2, wraps ? p2.split("-").map(RegExp.escape).join("[-\\xad]") : RegExp.escape(p2));
        }
        if (p3) {
-         return "[ ]+";
-       }
+-        return "[ ]+";
+-      }
++        return "[ \\u200b]+";
++      }
++      const next = offset + match.length;
++      if (p5 && offset && FIND_CJK.test(p5) && FIND_LATIN_OR_NUMBER.test(query[offset - 1])) {
++        match = p5 = "\\u200b?" + p5;
++      }
 +      // Only a soft hyphen between letters can disappear. Keep punctuation
 +      // mandatory in the query and the original page length for highlighting.
-+      const optionalDash = wraps && /\p{L}/u.test(String.fromCodePoint(query.codePointAt(offset + match.length) ?? 0)) ? "\\xad?" : "";
++      const optionalDash = wraps && /\p{L}/u.test(String.fromCodePoint(query.codePointAt(next) ?? 0)) ? "\\xad?" : "";
        if (matchDiacritics) {
 -        return p4 || p5;
 +        return match + optionalDash;
        }
        if (p4) {
-         return DIACRITICS_EXCEPTION.has(p4.charCodeAt(0)) ? p4 : "";
+-        return DIACRITICS_EXCEPTION.has(p4.charCodeAt(0)) ? p4 : "";
++        return (DIACRITICS_EXCEPTION.has(p4.charCodeAt(0)) ? p4 : "") + optionalDash;
        }
        if (hasDiacritics) {
          isUnicode = true;
@@ -71,7 +102,7 @@ diff --git a/legacy/web/pdf_viewer.mjs b/legacy/web/pdf_viewer.mjs
      });
      const trailingSpaces = "[ ]*";
      if (query.endsWith(trailingSpaces)) {
-@@ -5933,12 +5940,20 @@
+@@ -5933,12 +5961,20 @@
    }
    match(query, pageContent, pageIndex) {
      const hasDiacritics = this._hasDiacritics[pageIndex];
@@ -94,7 +125,7 @@ diff --git a/legacy/web/pdf_viewer.mjs b/legacy/web/pdf_viewer.mjs
          isUnicode ||= isUnicodePart;
          return `(${queryPart})`;
        }).join("|");
-@@ -5964,6 +5979,9 @@
+@@ -5964,6 +6000,9 @@
        });
      }
      return matches;
@@ -104,7 +135,7 @@ diff --git a/legacy/web/pdf_viewer.mjs b/legacy/web/pdf_viewer.mjs
    }
    #extractText() {
      if (this._extractTextPromises.length > 0) {
-@@ -5999,7 +6017,7 @@
+@@ -5999,7 +6038,7 @@
                strBuf.push("\n");
              }
            }
@@ -113,7 +144,7 @@ diff --git a/legacy/web/pdf_viewer.mjs b/legacy/web/pdf_viewer.mjs
          } catch (ex) {
            if (pdfDoc !== this._pdfDocument) {
              resolve();
-@@ -11228,7 +11246,9 @@
+@@ -11228,7 +11267,9 @@
      this.#selectionChangeAC = new AbortController();
      const signal = globalAbortSignal ? AbortSignal.any([this.#selectionChangeAC.signal, globalAbortSignal]) : this.#selectionChangeAC.signal;
      const reset = (end, textLayer) => {

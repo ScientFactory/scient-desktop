@@ -2625,8 +2625,10 @@ the PDF reader through `PdfQuoteLayer`.
 Scient keeps PDF.js Find for native and OCR text. The legacy viewer patch calls
 `ScientPdfFindController.prepareFindText` once per page before PDF.js removes
 line ends. A soft hyphen stands for a wrapped word's hyphen, so either spelling
-matches while the text layer keeps the original offsets. A second consecutive
-line end stays a newline that PDF.js's flexible spaces cannot cross. Keep these
+matches while the text layer keeps the original offsets. A zero-width space
+lets Latin text and numbers wrap into Japanese or Chinese with either query
+spacing. Explicit blank lines stop a match. PDF.js sometimes emits only one
+line end for a visual gap, which Find treats as an ordinary wrap. Keep these
 rules when updating PDF.js. Check `pdfFindController.browser.test.ts`,
 `pdfRuntime.find.browser.test.ts` and `pdfOcrFind.browser.test.ts` against the
 installed viewer.
