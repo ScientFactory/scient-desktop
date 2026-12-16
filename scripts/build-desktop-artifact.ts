@@ -3518,8 +3518,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       icon: "icon.icns",
       category: "public.app-category.developer-tools",
       extendInfo: {
-        // macOS 26 offers Messages/Mail codes in every text field unless opted out.
-        NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
+        // SCIENT-FORK: Allow suggestions in browser fields even if macOS also offers them in chat.
+        NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: false,
         NSMicrophoneUsageDescription: `${SCIENT_DESKTOP_IDENTITY.baseName} uses the microphone when you dictate a message, transcribed on this device, and lets commands run by terminals and coding agents request microphone access.`,
         NSScreenCaptureUsageDescription: `${SCIENT_DESKTOP_IDENTITY.baseName} captures the active window when you use the window capture shortcut.`,
         // Files open wherever they live, so macOS needs a reason to show for
