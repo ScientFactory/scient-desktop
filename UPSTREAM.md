@@ -2905,6 +2905,16 @@ resets the parent's opens, list position and snooze wake, as T3's own fork does.
 decides every thread field for subagents, so an alignment that adds one fails typecheck until it
 is classified.
 
+## Linked threads of a pull request held twice
+
+Links stored before a forge's key canonicalization widened can name one pull request twice in a
+thread, as T3's `applyThreadPullRequestLinkUpdate` notes. `listLinkedPullRequestThreads` returned a
+row per matching link, so such a thread was listed twice. The `linked-thread dedup` seam in
+`apps/server/src/pullRequest/linkedThreads.ts` keeps each thread once, where it first matched, as
+T3's `listLinkedIssueThreads` has since pingdotgg/t3code#57449. Tested in
+`pullRequest/linkedThreads.scient.test.ts`. Offered upstream; when T3 takes it, use its version and
+delete the seam and test.
+
 ## Copied guest links
 
 Forks made before #914 copied their source's `guestShare`, so an invite to the source could open
