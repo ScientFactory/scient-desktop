@@ -1,14 +1,19 @@
 // Only reveal the existing code. Never submit a form, follow a link, request
 // another text, or read an image hidden by HUJI.
 export const scanStep = String.raw`((reveal)=>{
-  if(location.origin!=="https://gauth.huji.ac.il" || document.querySelector("form#frm #tz9")?.getClientRects().length)return;
+  if(location.origin!=="https://gauth.huji.ac.il")return;
   const shown=el=>el.checkVisibility({opacityProperty:true, visibilityProperty:true}) && el.getClientRects().length;
-  const text=document.body?.innerText ?? "";
-  const hasPin=/(?:\bPIN(?: code)?|קוד קבוע|קוד אישי)\s*[:–-]?\s*\d{4}(?!\d)/i.test(text);
-  if(!hasPin && !/\bQR\b/i.test(text))return;
-  const controls=Array.from(document.querySelectorAll('button, input[type=button], a, [role=button], [data-toggle=collapse], [data-bs-toggle=collapse], summary')).filter(el=>{
-    if(!shown(el) || el.matches(':disabled,[aria-disabled=true],[aria-expanded=true]') || el.closest('a[href]:not([href^="#"]), [formaction], [type=submit]') || (el.form && el.type!=="button"))return false;
-    const name=(el.innerText || el.value || el.getAttribute("aria-label") || "").trim().replace(/\s+/g," ");
+  const clean=s=>(s??"").replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g,"").trim().replace(/\s+/g," ");
+  const text=clean(document.body?.innerText);
+  const pins=[...new Set(Array.from(text.matchAll(/(?:\bPIN(?: code)?|קוד קבוע|קוד אישי)\s*[:–-]?\s*(\d{4})(?!\d)/gi),m=>m[1]))];
+  const id=document.querySelector("form#frm #tz9");
+  if(id && shown(id))return;
+  const scan=/\bscan (?:the )?QR\b|סר[יק]\S* (?:את )?(?:קוד )?(?:ה[־-]?)?QR/i;
+  const stage=pins.length>0 || scan.test(text);
+  if(!stage && !/\bQR\b/i.test(text))return;
+  const controls=Array.from(document.querySelectorAll('button, input[type=button], input[type=submit], a, [role=button], [data-toggle=collapse], [data-bs-toggle=collapse], summary, .btn, [onclick]')).filter(el=>{
+    if(!shown(el))return false;
+    const name=clean(el.innerText || el.value || el.getAttribute("aria-label"));
     return /^(?:show (?:the |my )?QR(?:[ -]?code)?|(?:הצג(?:ת)?|הראה) (?:את )?(?:קוד )?(?:ה[־-]?)?QR)$/i.test(name);
   });
   const squares=Array.from(document.querySelectorAll("img,canvas,svg")).filter(el=>{
@@ -17,21 +22,38 @@ export const scanStep = String.raw`((reveal)=>{
     return width>=96 && width<=1200 && Math.abs(width-height)<=0.2*width;
   });
   const marked=squares.filter(el=>el.closest('[id*="qr" i],[class*="qr" i],[alt*="qr" i],[src*="/qr" i]'));
-  // An unlabelled square only qualifies if it appeared after revealing the QR.
-  // A pre-existing logo or a hidden setup link must never enable the handoff.
-  const before=globalThis.scientRevealed;
-  const codes=marked.length ? marked : squares.filter(el=>before && !before.has(el));
-  const qr=codes.length===1 ? codes[0] : undefined;
-  if(!qr && controls.length && !before){
-    if(!reveal || !hasPin || controls.length!==1)return;
-    // A square campus photo above the controls is not a QR.
-    controls[0].scrollIntoView({block:"center",inline:"nearest"});
-    globalThis.scientRevealed=new WeakSet(squares);
-    controls[0].click();
-    return;
+  // Record what was visible before either Scient or the person reveals the QR.
+  // A new image takes precedence over existing icons below the scan heading.
+  const before=globalThis.scientBeforeQr;
+  const fresh=before ? squares.filter(el=>!before.has(el)) : [];
+  let codes=marked.length ? marked : fresh;
+  if(reveal && stage && !before)globalThis.scientBeforeQr=new WeakSet(squares);
+  // A manual reveal can also load a new document. If Show QR is still
+  // present, check an existing square just once before trying the control.
+  if(!codes.length && (!controls.length || (!before && pins.length===1))){
+    const heading=Array.from(document.querySelectorAll("h1,h2,h3,h4,[role=heading]")).find(el=>shown(el)&&scan.test(clean(el.innerText)));
+    const below=heading && squares.filter(el=>heading.compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING);
+    if(below?.length===1)codes=below;
   }
-  // A private trial stops the enrollment checks. Keep the same optional
-  // backup in view on resize without reading or clicking anything again.
+  const qr=codes.length===1 ? codes[0] : undefined;
+  if(!qr && reveal && stage){
+    const control=controls.length===1 ? controls[0] : undefined;
+    if(control && globalThis.scientShowControl!==control){
+      globalThis.scientShowControl=control;
+      control.scrollIntoView({block:"center",inline:"nearest"});
+    }
+    if(!codes.length && control && pins.length===1 && !globalThis.scientRevealed &&
+       !control.closest('a[href]:not([href^="#"]),label,[formaction],[type="submit" i],[type="reset" i],:disabled,[aria-disabled=true],[aria-expanded=true]') &&
+       !control.querySelector('button,input,a,select,textarea') &&
+       (!control.form || control.type==="button" || control.matches("button:not([type])"))){
+      globalThis.scientRevealed=true;
+      // An untyped button inside HUJI's form would otherwise submit it.
+      if(control.form || control.closest("a[href]"))
+        control.addEventListener("click",event=>event.preventDefault(),{capture:true,once:true});
+      control.click();
+    }
+    return "waiting";
+  }
   if(qr && reveal && globalThis.scientScrolled!==qr){
     if(!globalThis.scientScrolled)window.addEventListener("resize",()=>{
       const target=globalThis.scientScrolled;
@@ -40,5 +62,5 @@ export const scanStep = String.raw`((reveal)=>{
     globalThis.scientScrolled=qr;
     qr.scrollIntoView({block:"center",inline:"nearest"});
   }
-  return qr;
+  if(qr)return {qr,pin:pins.length===1?pins[0]:undefined};
 })`;

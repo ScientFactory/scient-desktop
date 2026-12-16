@@ -116,6 +116,8 @@ export async function enrollHuji(
   };
   let checking = false;
   let firstSeen: number | undefined;
+  let waitingSince: number | undefined;
+  let guidance: "show" | "recover" | undefined;
   const graceMs = 9000;
   // The person authorizes one trial before opening HUJI. SMS can finish
   // without navigation. Check and capture the visible QR in the same page task.
@@ -125,14 +127,35 @@ export async function enrollHuji(
     try {
       const frame = page.mainFrame;
       const raw = await run(`(()=>{
-       const qr=${scanStep}(true);
-       if(!qr)return;
-       const text=document.body.innerText;
-       const pins=[...new Set(Array.from(text.matchAll(/(?:\\bPIN(?: code)?|קוד קבוע|קוד אישי)\\s*[:–-]?\\s*(\\d{4})(?!\\d)/gi),m=>m[1]))];
-       return {setup:${setupImageScript}(qr),...(pins.length===1?{pin:pins[0]}:{})};
+       const step=${scanStep}(true);
+       if(!step || step==="waiting")return step;
+       return {setup:${setupImageScript}(step.qr),pin:step.pin};
      })()`).catch(() => undefined);
       if (!trusted() || page.mainFrame !== frame || page.isLoadingMainFrame() || host.isDestroyed())
         return;
+      if (raw === "waiting") {
+        firstSeen = undefined;
+        waitingSince ??= now();
+        const elapsed = now() - waitingSince;
+        if (elapsed >= graceMs && guidance !== "recover") {
+          await message(
+            input.hebrew
+              ? "אם קוד ה־QR מוסתר, בחרו בהצגת הקוד. אם הוא כבר מוצג, שמרו אותו ואת הקוד האישי ובחרו בשימוש בהגדרה קיימת."
+              : "Choose Show QR if hidden. If the QR is already visible, keep it and your PIN, then close this window and choose Use existing setup.",
+          );
+          guidance = "recover";
+        } else if (elapsed >= 1800 && !guidance) {
+          await message(
+            input.hebrew
+              ? "אם קוד ה־QR מוסתר, בחרו בהצגת הקוד. אין צורך לסרוק בטלפון."
+              : "If the QR is hidden, choose Show QR. No phone scan needed.",
+          );
+          guidance = "show";
+        }
+        return;
+      }
+      waitingSince = undefined;
+      guidance = undefined;
       if (!raw) {
         firstSeen = undefined;
         return;

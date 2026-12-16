@@ -516,7 +516,7 @@ it("reveals HUJI’s QR once after the PIN and waits for a visible scan target",
   const world = {};
   const run = window.eval(`(location, globalThis, reveal)=>${scanStep}(reveal)`);
   const origin = "https://gauth.huji.ac.il";
-  const look = (reveal = true) => run({ origin }, world, reveal);
+  const look = (reveal = true) => run({ origin }, world, reveal)?.qr;
   let text = "Show QR code";
   using _text = vi.spyOn(document.body, "innerText", "get").mockImplementation(() => text);
   look();
@@ -549,4 +549,53 @@ it("reveals HUJI’s QR once after the PIN and waits for a visible scan target",
   window.dispatchEvent(new Event("resize"));
   expect(qr.scrollIntoView).toHaveBeenCalledTimes(2);
   expect(look(false)).toBeUndefined();
+});
+
+it.each([
+  ['<div class="btn btn-primary"></div>', true],
+  ["<button></button>", true],
+  ["<summary></summary>", true],
+  ['<button type="submit"></button>', false],
+  ['<a href="/send"></a>', false],
+  ['<button formaction="/send"></button>', false],
+  ['<button aria-disabled="true"></button>', false],
+] as const)("handles a HUJI reveal in a form (%s)", (html, automatic) => {
+  using _form = fixture(
+    `<form id="frm"><h2>Scan the QR code</h2><canvas></canvas>${html}<canvas hidden></canvas></form>`,
+  );
+  const form = document.querySelector("form")!;
+  const control = form.children[2] as HTMLElement;
+  const qr = form.lastElementChild as HTMLElement;
+  const submit = vi.fn((event: Event) => event.preventDefault());
+  const click = vi.fn((event: Event) =>
+    expect(event.defaultPrevented).toBe(control.matches("button")),
+  );
+  form.addEventListener("submit", submit);
+  control.addEventListener("click", click);
+  control.innerText = "Show \u200fQR";
+  for (const el of form.children) {
+    const node = el as HTMLElement;
+    node.checkVisibility = () => !node.hidden;
+    node.getClientRects = () => ({ length: node.hidden ? 0 : 1 }) as DOMRectList;
+    node.getBoundingClientRect = () => ({ width: 180, height: 180 }) as DOMRect;
+    node.scrollIntoView = vi.fn();
+  }
+  const world = {};
+  const run = window.eval(`(location,globalThis)=>${scanStep}(true)`);
+  const look = () => run({ origin: "https://gauth.huji.ac.il" }, world);
+  using _text = vi
+    .spyOn(document.body, "innerText", "get")
+    .mockReturnValue("Scan the QR code\nYour card PIN\u00a0code: 1234 - Save your PIN card code");
+  // The first square below the heading is a logo. A failed decode must
+  // leave both automatic and manual reveal available.
+  expect(look()?.qr).toBe(form.children[1]);
+  expect(click).not.toHaveBeenCalled();
+  expect(look()).toBe("waiting");
+  expect(look()).toBe("waiting");
+  expect(click).toHaveBeenCalledTimes(automatic ? 1 : 0);
+  expect(submit).not.toHaveBeenCalled();
+  expect(control.scrollIntoView).toHaveBeenCalledTimes(1);
+  qr.hidden = false;
+  expect(look()).toEqual({ qr, pin: "1234" });
+  expect(click).toHaveBeenCalledTimes(automatic ? 1 : 0);
 });

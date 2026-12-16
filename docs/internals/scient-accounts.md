@@ -2239,8 +2239,9 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   A new link requires entering the password. Imports do not propagate.
   Protocol 9 adds a person-only HUJI setup trial. On the home desktop a temporary isolated
   window fills the ID and email on the HUJI enrollment form. The person approves import and one
-  trial before opening HUJI, then handles SMS. Scient centers the QR after
-  revealing it once and never submits the enrollment or SMS form. The desktop seals the QR
+  trial before opening HUJI, then handles SMS. Scient centers the visible QR after either a manual
+  reveal or one automatic reveal. If the control is ambiguous or would submit the form,
+  the guide asks the person to reveal the QR and keeps checking for it. The desktop seals the QR
   and optional PIN for ten minutes, bound to the account, revision and ID. Use the setup
   URI's explicit interval. Only for direct, sealed enrollment without an interval or sample,
   use [HUJI’s documented one-minute interval](https://en.huca.huji.ac.il/google-authenticator-app).

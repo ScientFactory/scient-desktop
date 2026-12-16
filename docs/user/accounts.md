@@ -580,7 +580,7 @@ to add another. Choose **Set up automatic sign-in** beside Hebrew University of 
 - Choose **Continue with HUJI**, confirm your university email and enter your nine-digit
   **ID number (ת״ז)**. Select **Set up automatic sign-in**. Check the details and enter
   the SMS code on HUJI’s page. Scient reads the setup and tests one sign-in automatically.
-  You don’t need to scan the QR. If Scient can’t read the PIN, note it on the page and choose **Continue** to enter it.
+  If the QR stays hidden, choose **Show QR**. You don’t need to scan it. If Scient can’t read the PIN, note it on the page and choose **Continue** to enter it.
   On success, the window closes and **Automatic sign-in is ready** appears. To leave the
   HUJI window, choose **×** or press **Escape**. Closing it won’t undo a test already underway.
 - **Use existing setup** accepts the original QR image, a Google Authenticator export of just

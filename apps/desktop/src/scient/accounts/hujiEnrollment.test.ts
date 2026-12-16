@@ -8,6 +8,7 @@ const fixture = vi.hoisted(() => ({
   uri: "",
   now: 10000,
   pin: true,
+  waiting: false,
   current: undefined as
     | undefined
     | {
@@ -35,10 +36,13 @@ vi.mock("electron", async () => {
     isDestroyed = () => false;
     setWindowOpenHandler = vi.fn();
     close = vi.fn();
-    executeJavaScriptInIsolatedWorld = async () => ({
-      setup: { uris: [], images: [{ width: 1, height: 1, bits: "0" }] },
-      ...(fixture.pin ? { pin: "1234" } : {}),
-    });
+    executeJavaScriptInIsolatedWorld = async () =>
+      fixture.waiting
+        ? "waiting"
+        : {
+            setup: { uris: [], images: [{ width: 1, height: 1, bits: "0" }] },
+            ...(fixture.pin ? { pin: "1234" } : {}),
+          };
   }
   class BrowserWindow extends EventEmitter {
     webContents = Object.assign(new Contents(), {
@@ -196,3 +200,32 @@ it.each(["unreadable", "missing PIN", "late PIN", "late QR"])(
     }
   },
 );
+
+it("guides a manual reveal without repeating the SMS prompt or abandoning the trial", async () => {
+  vi.useFakeTimers();
+  try {
+    fixture.waiting = true;
+    const { host, result } = await open("");
+    await vi.advanceTimersByTimeAsync(450);
+    expect(host.messages).toHaveLength(0);
+    fixture.now += 2000;
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(host.messages).toHaveLength(1);
+    expect(host.messages[0]).toContain("Show QR");
+    fixture.now += 8000;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(host.messages).toHaveLength(2);
+    expect(host.messages[1]).toContain("Use existing setup");
+    fixture.waiting = false;
+    await vi.advanceTimersByTimeAsync(1800);
+    expect(host.messages).toHaveLength(3);
+    expect(host.messages[2]).toContain("Testing sign-in");
+    const data = await result;
+    finishHujiTrial(22, { trialId: data!.trialId!, success: true });
+    expect(host.closed).toBe(true);
+  } finally {
+    fixture.waiting = false;
+    fixture.current?.destroy();
+    vi.useRealTimers();
+  }
+});
