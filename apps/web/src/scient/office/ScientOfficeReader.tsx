@@ -22,7 +22,7 @@ import {
   getKeyboardPreferences,
   subscribeKeyboardPreferences,
 } from "../keyboard/preferences";
-import { normalizePdfZoom, stepPdfZoom } from "../pdf/pdfReaderModel";
+import { normalizePdfZoom, applyPdfZoomStep } from "../pdf/pdfReaderModel";
 import { ReferenceCheckDialog } from "../references/ReferenceCheckDialog";
 import { DocumentReaderControls } from "../writing/DocumentReaderControls";
 import { OfficeFindMarks } from "./OfficeFindMarks";
@@ -247,8 +247,8 @@ export function ScientOfficeReader(props: {
     keyboardAction.current = (command, factor = 1) => {
       if (command === "pinch") zoomTo(scale * factor);
       else if (command === "pdf.find") setFocusRequest((request) => request + 1);
-      else if (command === "pdf.zoomIn") zoomTo(stepPdfZoom(scale, "in"));
-      else if (command === "pdf.zoomOut") zoomTo(stepPdfZoom(scale, "out"));
+      else if (command === "pdf.zoomIn") applyPdfZoomStep(scale, "in", zoomTo);
+      else if (command === "pdf.zoomOut") applyPdfZoomStep(scale, "out", zoomTo);
       else if (command === "pdf.actualSize") zoomTo(1);
       else return false;
       return true;
