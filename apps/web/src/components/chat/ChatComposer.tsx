@@ -5380,6 +5380,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       shortcut={{
                         keybindings,
                         terminalOpen,
+                        menuOpen: composerSuggestionsVisible && !hiddenThread,
                         modelPickerOpen: isComposerModelPickerOpen,
                         ...(backgroundThread ? { targetRef: composerFormRef } : {}),
                       }}
@@ -5395,6 +5396,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       shortcut={{
                         keybindings,
                         terminalOpen,
+                        menuOpen: composerSuggestionsVisible && !hiddenThread,
                         modelPickerOpen: isComposerModelPickerOpen,
                         ...(backgroundThread ? { targetRef: composerFormRef } : {}),
                       }}

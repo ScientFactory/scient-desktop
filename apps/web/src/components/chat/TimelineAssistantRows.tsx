@@ -192,11 +192,8 @@ export function HomeWidgetTimelineRow() {
           <T>Home Screen widget</T>
         </p>
         <p className="text-muted-foreground text-xs">
-          {/* SCIENT-FORK:START — Scient names its own phone app. */}
-          <T>
-            Home Screen widgets aren't supported on this platform. The next version of the Scient
-            phone app can add this widget.
-          </T>
+          {/* SCIENT-FORK:START — no commitment to a mobile release. */}
+          <T>Home Screen widgets aren't supported in this app.</T>
           {/* SCIENT-FORK:END */}
         </p>
       </div>

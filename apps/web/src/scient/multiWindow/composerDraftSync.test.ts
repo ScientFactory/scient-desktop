@@ -136,6 +136,34 @@ describe("composer drafts across app builds", () => {
 });
 
 describe("composer drafts across app windows", () => {
+  it("does not delete saved drafts when the hydration read fails", async () => {
+    const storage = sharedLocalStorage();
+    using first = await openDraftWindow(storage);
+    first.setPrompt("saved", "another window's draft");
+    first.flush();
+
+    const read = storage.getItem;
+    let failed = false;
+    vi.spyOn(storage, "getItem").mockImplementation((key) => {
+      if (key === COMPOSER_DRAFT_STORAGE_KEY && !failed) {
+        failed = true;
+        throw new Error("Storage temporarily unavailable");
+      }
+      return read(key);
+    });
+    using second = await openDraftWindow(storage);
+    expect(second.prompt("saved")).toBeUndefined();
+    second.setPrompt("local", "new draft");
+    second.flush();
+
+    expect(storedPrompts(storage)).toEqual({
+      [threadKey("saved")]: "another window's draft",
+      [threadKey("local")]: "new draft",
+    });
+    second.receiveStorageEvent();
+    expect(second.prompt("saved")).toBe("another window's draft");
+  });
+
   it("keeps drafts another window wrote, including when this window deletes its own", async () => {
     const storage = sharedLocalStorage();
     using first = await openDraftWindow(storage);
@@ -309,11 +337,12 @@ describe("composer drafts across app windows", () => {
   });
 
   it.each([
-    { editedElsewhere: false, expected: undefined },
-    { editedElsewhere: true, expected: "feature" },
+    { editedElsewhere: false, expected: undefined, readFails: false },
+    { editedElsewhere: true, expected: "feature", readFails: false },
+    { editedElsewhere: true, expected: "feature", readFails: true },
   ])(
-    "deletes a draft session hydration dropped unless another window edits it first (edited elsewhere: $editedElsewhere)",
-    async ({ editedElsewhere, expected }) => {
+    "deletes a draft session hydration dropped unless another window edits it first (edited elsewhere: $editedElsewhere, read fails: $readFails)",
+    async ({ editedElsewhere, expected, readFails }) => {
       const storage = sharedLocalStorage();
       const draftId = DraftId.make("draft-without-project");
       {
@@ -337,6 +366,11 @@ describe("composer drafts across app windows", () => {
         editStored(storage, (stored) => {
           stored.state.draftThreadsByThreadKey[draftId]!.branch = "feature";
         });
+        if (readFails) {
+          vi.spyOn(storage, "getItem").mockImplementationOnce(() => {
+            throw new Error("Storage temporarily unavailable");
+          });
+        }
         appWindow.receiveStorageEvent();
       }
       appWindow.setPrompt("thread-b", "written in this window");

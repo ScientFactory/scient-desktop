@@ -1,12 +1,12 @@
+import { Debouncer } from "@tanstack/react-pacer";
 import type { StoreApi } from "zustand";
 
-import type { PersistedUiState, UiState } from "../../uiStateStore";
+import type { UiState } from "../../uiStateStore";
 import {
   createCrossWindowStateSync,
   mergeWindowEntries,
   mergeWindowValue,
   onStorageKey,
-  sameJson,
 } from "./crossWindowMerge";
 
 const UI_STATE_FIELDS = [
@@ -70,8 +70,8 @@ function pickUiState(state: UiState): UiState {
 
 export function createUiStateWindowSync(options: {
   readonly key: string;
-  readonly parse: (persisted: PersistedUiState) => UiState;
-  readonly persist: (state: UiState) => void;
+  readonly read: () => UiState | null;
+  readonly persist: (state: UiState) => boolean;
   readonly localOnlyProjectExpansionKeys: ReadonlyArray<string>;
 }) {
   const localOnlyKeys = new Set(options.localOnlyProjectExpansionKeys);
@@ -83,22 +83,8 @@ export function createUiStateWindowSync(options: {
     typeof window !== "undefined" && window.desktopBridge?.additionalAppWindow !== undefined;
   let ownExpanded: UiState["projectExpandedById"] | undefined;
   let ownScope: string[] | null = null;
-  const readRaw = (): string | null => {
-    try {
-      return typeof window === "undefined" ? null : window.localStorage.getItem(options.key);
-    } catch {
-      return null;
-    }
-  };
-  const parseStored = (raw: string | null): UiState | null => {
-    try {
-      return raw ? options.parse(JSON.parse(raw) as PersistedUiState) : null;
-    } catch {
-      return null;
-    }
-  };
   const sync = createCrossWindowStateSync<UiState>({
-    read: () => parseStored(readRaw()),
+    read: options.read,
     merge: (local, synced, stored) =>
       mergeUiState(
         local,
@@ -125,32 +111,45 @@ export function createUiStateWindowSync(options: {
       ),
   });
 
+  // The debouncer forgets its arguments after firing, even if storage was unavailable.
+  // Keep the latest state pending for the next change or unload until the write lands.
+  let pending: UiState | null = null;
+  function flush(): void {
+    if (!pending) return;
+    const stored = options.read();
+    if (!stored) return;
+    const local = pickUiState(pending);
+    if (!options.persist(sync.mergeForWrite(local, stored))) return;
+    pending = null;
+    sync.didWrite(local);
+    unreadHere.clear();
+    if (desktop) ownExpanded = local.projectExpandedById;
+    ownScope = local.sidebarProjectScopeKeys;
+  }
+  const debounced = new Debouncer(flush, { wait: 500 });
+
   return {
     /** Records why this window last changed a thread's visit marker. */
     markVisit: (threadId: string, action: "visit" | "unread"): void => {
       if (action === "unread") unreadHere.add(threadId);
       else unreadHere.delete(threadId);
     },
-    persist: (state: UiState): void => {
-      const local = pickUiState(state);
-      const before = readRaw();
-      options.persist(sync.mergeForWrite(local));
-      const after = readRaw();
-      // `persist` swallows write errors (a full quota); a failed write leaves storage as it was.
-      if (after !== before) {
-        sync.didWrite(local);
-        unreadHere.clear();
-        if (desktop) ownExpanded = local.projectExpandedById;
-      }
-      // Storage can already hold this window's choice, so the bytes need not change.
-      if (sameJson(parseStored(after)?.sidebarProjectScopeKeys, local.sidebarProjectScopeKeys)) {
-        ownScope = local.sidebarProjectScopeKeys;
-      }
-    },
     attach: <S extends UiState>(store: StoreApi<S>): void => {
       sync.setBaseline(pickUiState(store.getState()));
       if (desktop) ownExpanded = store.getState().projectExpandedById;
       ownScope = store.getState().sidebarProjectScopeKeys;
+      let applyingRemote = false;
+      store.subscribe((state) => {
+        if (applyingRemote && !pending) return;
+        pending = state;
+        debounced.maybeExecute();
+      });
+      if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("beforeunload", () => {
+          debounced.cancel();
+          flush();
+        });
+      }
       onStorageKey(options.key, () => {
         const local = pickUiState(store.getState());
         const merged = sync.adoptStored(local);
@@ -159,7 +158,12 @@ export function createUiStateWindowSync(options: {
         for (const field of UI_STATE_FIELDS) {
           if (merged[field] !== local[field]) Object.assign(patch, { [field]: merged[field] });
         }
-        store.setState(patch as Partial<S>);
+        applyingRemote = true;
+        try {
+          store.setState(patch as Partial<S>);
+        } finally {
+          applyingRemote = false;
+        }
       });
     },
   };

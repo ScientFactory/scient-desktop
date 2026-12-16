@@ -114,6 +114,7 @@ export function createComposerDraftCrossWindowSync<
   // Partialize can drop an entry without its memory reference changing (an open preview closed).
   let lastOurs: P | null = null;
   let pullFromStorage: (() => void) | undefined;
+  let hydrationRaw: string | null = null;
   let lastSeen: { raw: string; state: P | null } | null = null;
   let pendingWrite: {
     ours: P;
@@ -123,14 +124,17 @@ export function createComposerDraftCrossWindowSync<
     dirtyWhole: WholeSection[];
   } | null = null;
 
-  /** Throws when storage cannot be read. */
-  function readStoredOrThrow(): P | null {
-    const raw: unknown = baseStorage.getItem(options.key);
+  function parseStored(raw: unknown): P | null {
     if (typeof raw !== "string") return null;
     if (lastSeen?.raw === raw) return lastSeen.state;
     const state = parseStoredState(raw, options.version) as P | null;
     lastSeen = { raw, state };
     return state;
+  }
+
+  /** Throws when storage cannot be read. */
+  function readStoredOrThrow(): P | null {
+    return parseStored(baseStorage.getItem(options.key));
   }
 
   function readStored(): P | null {
@@ -161,7 +165,10 @@ export function createComposerDraftCrossWindowSync<
 
   function takeBaseline(ours: P): void {
     clearSyncState();
-    const stored = readStored();
+    // Only the snapshot hydration actually read can tell us which entries it dropped.
+    // A second read could succeed after a failure or include another window's newer drafts.
+    const stored = parseStored(hydrationRaw);
+    hydrationRaw = null;
     for (const section of KEYED_SECTIONS) {
       const own = entriesOf(ours[section]);
       const persisted = entriesOf(stored?.[section]);
@@ -224,6 +231,13 @@ export function createComposerDraftCrossWindowSync<
         // An entry changed back to what this window last synced (undo, failed send) is unedited.
         if (sameJson(own[key], synced[section].get(key))) continue;
         if (!Object.hasOwn(own, key)) {
+          // A storage event may be delayed or its read may have failed.
+          if (
+            droppedOnHydration[section].has(key) &&
+            !sameJson(next[key], synced[section].get(key))
+          ) {
+            continue;
+          }
           delete next[key];
           continue;
         }
@@ -291,7 +305,13 @@ export function createComposerDraftCrossWindowSync<
     KEYED_SECTIONS.some((section) => write.dirty[section].length > 0);
 
   const storage: StateStorage = {
-    getItem: (name) => baseStorage.getItem(name),
+    getItem: (name) => {
+      if (name !== options.key) return baseStorage.getItem(name);
+      hydrationRaw = null;
+      const raw = baseStorage.getItem(name);
+      if (typeof raw === "string") hydrationRaw = raw;
+      return raw;
+    },
     setItem: (name, value) => {
       const write = name === options.key ? pendingWrite : null;
       pendingWrite = null;

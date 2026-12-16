@@ -122,9 +122,9 @@ export function createCrossWindowStateSync<T>(options: {
     setBaseline: (state: T): void => {
       synced = state;
     },
-    mergeForWrite: (local: T): T => {
+    mergeForWrite: (local: T, snapshot?: T): T => {
       if (synced === null) return local;
-      const stored = options.read();
+      const stored = snapshot ?? options.read();
       return stored === null ? local : options.merge(local, synced, stored);
     },
     // Values this write took from storage stay unadopted in memory until the storage event

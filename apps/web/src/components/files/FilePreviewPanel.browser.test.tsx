@@ -269,7 +269,6 @@ function markdownPreview(
   truncated: boolean,
   contents = "- [ ] Keep the rest of this file\n",
   relativePath = "tasks.md",
-  readOnly = false,
   withCite = false,
 ) {
   state.file = {
@@ -277,8 +276,6 @@ function markdownPreview(
     contents,
     byteLength: truncated ? 1_200_000 : contents.length,
     truncated,
-    // Files outside the workspace are read-only.
-    ...(readOnly ? { readOnly: true, outsideWorkspace: true } : {}),
   };
   return filePreview(relativePath, null, null, threadRef, withCite);
 }
@@ -899,7 +896,7 @@ describe("rendered Markdown select all", () => {
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
         {/* SCIENT-FORK: .mdx opens the upstream viewer with Scient's citation prop. */}
-        {markdownPreview(false, contents, "cr.mdx", false, true)}
+        {markdownPreview(false, contents, "cr.mdx", true)}
       </div>,
     );
     const firstChunk = await vi.waitFor(() => {
@@ -953,7 +950,7 @@ describe("rendered Markdown select all", () => {
     ).join("\n");
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, contents, "long.mdx", false, true)}
+        {markdownPreview(false, contents, "long.mdx", true)}
       </div>,
     );
     const heading = await vi.waitFor(() => {
@@ -991,7 +988,7 @@ describe("rendered Markdown select all", () => {
     ).join("\n");
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, contents, "dragged.mdx", false, true)}
+        {markdownPreview(false, contents, "dragged.mdx", true)}
       </div>,
     );
     const paragraphText = (index: number) =>
@@ -1071,7 +1068,7 @@ describe("rendered Markdown keyboard scrolling", () => {
     using _style = withAppCss();
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, longMarkdown, "long.mdx", false, true)}
+        {markdownPreview(false, longMarkdown, "long.mdx", true)}
       </div>,
     );
     const heading = await vi.waitFor(() => {
@@ -1096,7 +1093,7 @@ describe("rendered Markdown keyboard scrolling", () => {
     };
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, longMarkdown, "long.mdx", false, true)}
+        {markdownPreview(false, longMarkdown, "long.mdx", true)}
       </div>,
     );
     window.addEventListener("keydown", redirect, true);
@@ -1136,7 +1133,7 @@ describe("rendered Markdown keyboard scrolling", () => {
         style={{ height: 600, display: "flex", flexDirection: "column" }}
       >
         <div data-right-panel-surface-content style={{ display: "contents" }}>
-          {markdownPreview(false, longMarkdown, "long.mdx", false, true)}
+          {markdownPreview(false, longMarkdown, "long.mdx", true)}
         </div>
       </div>,
     );
@@ -1169,7 +1166,7 @@ describe("rendered Markdown fragment links", () => {
     await using screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
         {/* SCIENT-FORK: .mdx opens the upstream viewer with Scient's citation prop. */}
-        {markdownPreview(false, contents, "long.mdx", false, true)}
+        {markdownPreview(false, contents, "long.mdx", true)}
       </div>,
     );
     const link = screen.getByRole("link", { name: "Jump" });

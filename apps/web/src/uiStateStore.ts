@@ -1,4 +1,3 @@
-import { Debouncer } from "@tanstack/react-pacer";
 import { PullRequestMergeMethod } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
@@ -221,11 +220,10 @@ export function persistState(state: UiState): boolean {
 // SCIENT-FORK:START — app windows share the persisted UI state; saves merge other windows' saves.
 const uiStateWindowSync = createUiStateWindowSync({
   key: PERSISTED_STATE_KEY,
-  parse: parsePersistedState,
+  read: readPersistedState,
   persist: persistState,
   localOnlyProjectExpansionKeys: [LEGACY_PROJECT_EXPANSION_DEFAULT_KEY],
 });
-const debouncedPersistState = new Debouncer(uiStateWindowSync.persist, { wait: 500 });
 // SCIENT-FORK:END
 function advancesVisit(previous: string | undefined, visitedAt: string): boolean {
   const visitedAtMs = Date.parse(visitedAt);
@@ -405,13 +403,6 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   reorderProjects: (groups, from, to) => set((state) => reorderProjects(state, groups, from, to)),
 }));
 
-useUiStateStore.subscribe((state) => debouncedPersistState.maybeExecute(state));
-// SCIENT-FORK:START — adopt what other app windows save.
+// SCIENT-FORK:START — save local changes and adopt what other app windows save.
 uiStateWindowSync.attach(useUiStateStore);
 // SCIENT-FORK:END
-
-if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener("beforeunload", () => {
-    debouncedPersistState.flush();
-  });
-}
