@@ -52,7 +52,7 @@ function settingsOf(task: ScheduledTask) {
 }
 
 /** The revision of a task as stored: its settings, and the thread it is bound to. */
-export function scheduledTaskRevision(task: ScheduledTask): string {
+function scheduledTaskRevision(task: ScheduledTask): string {
   const digest = NodeCrypto.createHash("sha256")
     .update(canonicalJson(settingsOf(task)))
     .digest("hex")
