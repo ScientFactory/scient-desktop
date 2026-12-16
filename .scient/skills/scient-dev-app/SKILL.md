@@ -41,6 +41,11 @@ paths or another branch's capabilities.
 - **Other hosts:** consult `docs/operations/00_development.md`; do not assume
   that the managed macOS workflow applies.
 
+Leave candidate starts quiet unless testing requires foreground focus. On macOS
+the renderer can be ready while hidden. For parallel UI tests, give each
+candidate its own debugging port and capture its page directly. See
+[testing without taking focus](../../../docs/operations/local-dev-app.md#testing-without-taking-focus).
+
 Use isolated worktree state and synthetic data. Never copy credentials or live
 profiles to make a candidate appear configured. Inspect the selected ports and
 state root in output; never take another process's port or identify ownership

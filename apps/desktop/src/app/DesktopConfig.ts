@@ -42,6 +42,8 @@ export const DesktopConfig = Config.all({
   // desktop candidate must never inherit an installed T3 Code data root.
   scientNextHome: trimmedString("SCIENT_NEXT_HOME"),
   safetyEnvelopeEnabled: optionalBoolean("SCIENT_NEXT_SAFETY_ENVELOPE"),
+  // SCIENT-FORK: candidate launches leave the current app active.
+  quietDevLaunch: trimmedString("SCIENT_DEV_QUIET_LAUNCH"),
   devServerUrl: Config.URL("VITE_DEV_SERVER_URL").pipe(Config.option),
   appUserModelIdOverride: trimmedString("T3CODE_DESKTOP_APP_USER_MODEL_ID"),
   devRemoteT3ServerEntryPath: trimmedString("T3CODE_DEV_REMOTE_T3_SERVER_ENTRY_PATH"),
