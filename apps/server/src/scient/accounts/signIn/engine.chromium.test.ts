@@ -833,6 +833,14 @@ it.live("HUJI combines the private PIN with a fresh code only on the chosen sign
 
       // A genuine check must still stop the trial on either tab, even if it
       // appears only after the initial inspection.
+      await page.evaluate(
+        `document.body.insertAdjacentHTML("beforeend", '<p dir="rtl" class="hujicc-recaptcha-disclosure">אתר זה מוגן על ידי reCAPTCHA וחלות עליו <a href="https://policies.google.com/privacy">מדיניות הפרטיות</a> ו- <a href="https://policies.google.com/terms">תנאי השימוש</a> של גוגל.</p>')`,
+      );
+      const notice = page.locator(".hujicc-recaptcha-disclosure");
+      expect(await page.evaluate(detectionScriptFor("id"))).toMatchObject({ challenge: null });
+      await notice.evaluate((element) => element.insertAdjacentHTML("beforeend", "<input>"));
+      expect(await page.evaluate(detectionScriptFor("id"))).toMatchObject({ challenge: "captcha" });
+      await notice.locator("input").evaluate((input) => input.remove());
       const request = page.locator("#hujicc-captcha-btn-sms-request");
       await request.evaluate((button) => button.setAttribute("data-sitekey", "unmatched"));
       expect(await page.evaluate(detectionScriptFor("id"))).toMatchObject({ challenge: "captcha" });

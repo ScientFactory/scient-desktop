@@ -513,9 +513,15 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
         (other.type === "submit" || other.type === "image") && other.getAttribute("data-sitekey") === key).length === 1 &&
       !/robot|human|verif|captcha|challenge|puzzle/i.test(named);
   };
-  const captchaBoxes = Array.from(document.querySelectorAll('[class*=captcha i], [id*=captcha i]')).filter(box => !badgeDecoration(box) && !boundSubmit(box) &&
-    !(/^(this (site|page|form) is )?protected by (re|h)?captcha( and (the google|its) privacy policy and terms of service apply)?\.?$/i.test((box.innerText ?? "").trim().replace(/\s+/g, " ")) &&
-      !showsMore(box, inner => inner.tagName === "A" && /^https:\/\/(policies\.google\.com|(www\.)?hcaptcha\.com)\//i.test(inner.href))));
+  const captchaDisclosure = (box) => {
+    const text = (box.innerText ?? "").trim().replace(/\s+/g, " ");
+    const notice = /^(this (site|page|form) is )?protected by (re|h)?captcha( and (the google|its) privacy policy and terms of service apply)?\.?$/i.test(text) ||
+      (hujiPage && box.matches("p.hujicc-recaptcha-disclosure") &&
+        text === "אתר זה מוגן על ידי reCAPTCHA וחלות עליו מדיניות הפרטיות ו- תנאי השימוש של גוגל.");
+    return notice && !showsMore(box, inner => inner.tagName === "A" && /^https:\/\/(policies\.google\.com|(www\.)?hcaptcha\.com)\//i.test(inner.href));
+  };
+  const captchaBoxes = Array.from(document.querySelectorAll('[class*=captcha i], [id*=captcha i]')).filter(box =>
+    !badgeDecoration(box) && !boundSubmit(box) && !captchaDisclosure(box));
   const frames = Array.from(document.querySelectorAll("iframe")).filter(sized);
   const captchaFrame = frames.some(frame => !invisibleAnchors.includes(frame) && (
     /captcha|turnstile|challenge/i.test([frame.getAttribute("src"), frame.title, frame.name].join(" ")) ||
