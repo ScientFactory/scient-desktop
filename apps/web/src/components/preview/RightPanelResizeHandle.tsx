@@ -29,7 +29,9 @@ export function RightPanelResizeHandle({
         // SCIENT-FORK: z-41 keeps the line above the browser page (30) and Scient's page corners (40).
         "cursor-platform-col-resize group absolute inset-y-0 z-41 touch-none select-none",
         // SCIENT-FORK: include the panel border, then grow inward to leave the chat scrollbar free.
-        panelEdge ? "-start-px w-[9px]" : "start-0 w-1 any-pointer-coarse:w-2",
+        panelEdge
+          ? "-start-px w-[calc(var(--scient-panel-grab)+1px)] [-webkit-app-region:no-drag]"
+          : "start-0 w-1 any-pointer-coarse:w-2",
         className,
       )}
       {...handlers}
