@@ -31149,6 +31149,7 @@
   ],
   "a6de3c4b360890e9": "Um envio anterior nunca recebeu resposta. O Scient nunca o tenta novamente, e o Overleaf ainda não mostra se ele chegou; esta sincronização pode levar algumas das mesmas alterações de novo.",
   "6066fcccc409c056": "O projeto é maior do que o Overleaf recomenda.",
+  "f231e21a2669553c": "O tamanho total dos arquivos de texto excede o limite de edição do Overleaf.",
   "c25a15d36f1cc961": [["path"], " é grande demais para editar no Overleaf."],
   "0e835167c7e331f0": [
     [
