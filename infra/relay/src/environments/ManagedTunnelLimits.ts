@@ -6,7 +6,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
-import { DEFAULT_MANAGED_TUNNEL_LIMIT, T3CHAT_PLAN_TUNNEL_LIMITS } from "@t3tools/contracts/relay";
+import { DEFAULT_MANAGED_TUNNEL_LIMIT } from "@t3tools/contracts/relay";
+// SCIENT-FORK:START — the cap calculation apps also show.
+import { managedTunnelLimit } from "@t3tools/contracts/scient-managed-tunnel-cap";
+// SCIENT-FORK:END
 
 import * as RelayDb from "../db.ts";
 import {
@@ -131,17 +134,17 @@ const make = Effect.gen(function* () {
   // SCIENT-FORK:END
 
   // Asked only at the cap, so most links never call T3 Chat. Any failure keeps the lower cap.
-  const t3ChatTunnelLimit = (userId: string) =>
+  // SCIENT-FORK:START — the plan feeds the shared cap calculation; null counts as no plan.
+  const t3ChatPlan = (userId: string) =>
     t3Chat.getLink({ userId }).pipe(
-      Effect.map((link) =>
-        link && link.plan !== "free" ? T3CHAT_PLAN_TUNNEL_LIMITS[link.plan] : 0,
-      ),
+      Effect.map((link) => link?.plan ?? null),
       Effect.catch((error) =>
         Effect.logWarning("T3 Chat plan check failed", { userId, error: error.message }).pipe(
-          Effect.as(0),
+          Effect.as(null),
         ),
       ),
     );
+  // SCIENT-FORK:END
 
   const loadOverride = (userId: string) =>
     db
@@ -220,10 +223,14 @@ const make = Effect.gen(function* () {
 
         // A manual override is the exact cap; a T3 Chat plan raises only the default.
         // Runs under the user lock, bounded by the T3 Chat request timeout.
-        const maxTunnels =
-          t3Chat.available && override === null
-            ? Math.max(baseMaxTunnels, yield* t3ChatTunnelLimit(input.userId))
-            : baseMaxTunnels;
+        // SCIENT-FORK:START — the cap apps show; T3 Chat is asked only when a plan can count.
+        const maxTunnels = managedTunnelLimit({
+          override,
+          defaultLimit: defaultMaxTunnels,
+          t3ChatAvailable: t3Chat.available,
+          plan: t3Chat.available && override === null ? yield* t3ChatPlan(input.userId) : null,
+        });
+        // SCIENT-FORK:END
         if (activeTunnels >= maxTunnels) {
           return yield* new ManagedTunnelLimitExceeded({
             userId: input.userId,
