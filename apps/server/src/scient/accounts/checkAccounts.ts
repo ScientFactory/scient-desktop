@@ -25,6 +25,7 @@ import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts"
 import { isGoogleSessionRow, signedOutOnPurpose } from "./AccountDecisions.ts";
 import { AccountsService } from "./AccountsService.ts";
 import { browserFailure, previewInvoker } from "./agent/broker.ts";
+import { hasSavedSignIn, hujiSignInBlock } from "@t3tools/shared/scientAccountSignIn";
 import { isIdentityPage, isLoginPlace } from "@t3tools/shared/scientSignInPage";
 import {
   OPEN_ATHENS_CHECK_PAGE,
@@ -380,8 +381,8 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
         (!(yield* accounts.renewAutomatically) ||
           (!(yield* personActive) &&
             mayAskCode((yield* accounts.signInFactors)[account.accountId]))));
-    // Check is the user's own press: a signed-out sign-in with a saved password gets one attempt.
-    if (state !== "signed-out" || account.secrets.password === undefined || quiet) {
+    // Check can cover every account. Only Sign in should test new or refused HUJI codes.
+    if (state !== "signed-out" || !hasSavedSignIn(account) || quiet || hujiSignInBlock(account)) {
       yield* accounts.recordCheck(account.accountId, {
         state,
         ...(state === "signed-in" && identity ? { username: identity } : {}),

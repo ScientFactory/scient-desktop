@@ -67,6 +67,14 @@
       "types": "./src/scientLoginFields.ts",
       "import": "./src/scientLoginFields.ts"
     },
+    "./scientAuthenticatorExport": {
+      "types": "./src/scientAuthenticatorExport.ts",
+      "import": "./src/scientAuthenticatorExport.ts"
+    },
+    "./scientSetupQr": {
+      "types": "./src/scientSetupQr.ts",
+      "import": "./src/scientSetupQr.ts"
+    },
     "./scientSetupPage": {
       "types": "./src/scientSetupPage.ts",
       "import": "./src/scientSetupPage.ts"
@@ -1027,6 +1035,7 @@
     "get-east-asian-width": "^1.6.0",
     "gt-i18n": "12.0.0-samsara.21",
     "hast-util-sanitize": "^5.0.2",
+    "jsqr": "1.4.0",
     "mdast-util-directive": "catalog:",
     "mdast-util-to-hast": "^13.2.1",
     "micromark-extension-directive": "catalog:",

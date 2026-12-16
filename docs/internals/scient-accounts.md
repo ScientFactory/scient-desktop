@@ -253,7 +253,7 @@ entry two logins could be, and within one import a second address for the same l
 another row. "Don't ask for this site" is kept in Accounts
 (`accounts.neverAsk`), each browser sending its old local list once.
 
-A refused password tries one copy of the same login, under the same attempt lock, that the
+For an independent website login, a refused password tries one copy of the same login, under the same attempt lock, that the
 caller may type without asking and whose password differs (`AccountsService.takeFallback`: one
 fallback per login a day, kept in Accounts state, shared with university and staying). A refusal
 is kept on the password itself (`secrets.password.refusedAt`), bound to the value typed
@@ -510,7 +510,9 @@ desktop. The count comes from Login Data without decrypting anything.
 - An import patches a matched login and never erases: details stay (sites, institution and
   proxy), a different password replaces the current one only when both dates are known and the
   line's is newer, and a code only fills a login that has none (a line's date is its password's).
-  A password typed in Scient has no date, so a refresh doesn't replace it. One identity decides what
+  Manual changes carry a local timestamp and origin. Refresh protects those changes,
+  verified passwords until refusal, and university shares. Only a browser password change date counts,
+  never its creation or last use. One identity decides what
   is the same login (`scientLoginIdentity`): the site's origin with its port (a bare host is its
   HTTPS origin), the username (emails and `DOMAIN\user` names without case) and the sign-in path as the tenant. Matched rows
   are read before the write permit; a row removed or changed meanwhile is left as it is, and copies
@@ -2219,6 +2221,73 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   nor the handoff may refill the rejected value. A corrected sign-in can prove a session without
   proving the saved password. A confirmed directory sign-in with one correction, the same
   username and an already known sign-in origin updates the local membership with Undo.
+  Protocol 8 reports the disposition of a manual university correction through the person's
+  sign-in end. The password receipt with Undo still announces a successful change. Ambiguous,
+  failed, linked, pending and partial updates have separate notices.
+  A directory membership can select whole website logins for password writes (`passwordPeers`).
+  All their profiles must match the selection. A change pauses sharing and warns either side.
+  `passwordCopies` checks the pinned email or username, profile, origin and local storage on
+  each write. It leaves login groups, browser sessions and permissions alone.
+  A university or a selected website keeps the chosen password on refusal or late proof of
+  another version. It never retries another copy on that refusal. An explicit history restore
+  rechecks the saved selection under the write lock against the other accounts shown by
+  the editor (`sharedWith`). Incomplete groups and stale selections block the restore.
+  Shared restores require Scient-only destinations. The selected passwords and one Undo
+  receipt commit together. A failed preparation discards staged rows but retains the journal
+  of unused vault names for cleanup. Activity and external copy failures after a committed
+  restore return warnings.
+  A new link requires entering the password. Imports do not propagate.
+  Protocol 10 lets the person start HUJI setup from a directory entry before the login service
+  is known. The private trial adds only HUJI’s fixed sign-in origin and saves it on success.
+  Opening the HUJI form requests the verified ID for that account revision through the settings
+  reveal command. The form displays it in an editable field. The activity log records the action
+  without the ID. A changed account invalidates the draft. On macOS the guide can open Messages on request during verification.
+  The person enters the code. The Mac status reports Messages and Mail separately when available.
+  Protocol 9 adds a person-only HUJI setup trial. On the home desktop a temporary isolated
+  window fills the ID and email on the HUJI enrollment form. The person approves import and one
+  trial before opening HUJI, then handles SMS. Scient centers the visible QR after either a manual
+  reveal or one automatic reveal. If the control is ambiguous or would submit the form,
+  the guide asks the person to reveal the QR and keeps checking for it. The desktop seals the QR
+  and optional PIN for ten minutes, bound to the account, revision and ID. Use the setup
+  URI's explicit interval. Only for direct, sealed enrollment without an interval or sample,
+  use the [30-second TOTP default](https://www.rfc-editor.org/rfc/rfc6238#section-4.2).
+  [HUJI’s guide](https://en.huca.huji.ac.il/google-authenticator-app) describes one minute.
+  A setup that specifies 60 seconds keeps it. Never retry a refusal with a different interval.
+  For imports without an interval, including bare keys and migration exports, match a phone sample locally to a single interval, allowing a code from the preceding interval.
+  The settings reveal command can return one current code with its remaining lifetime
+  for a Scient-held authenticator. This action records activity and excludes the PIN and key.
+  The window stays open for recovery during the trial. A missing PIN requires manual confirmation. Only the owning
+  window can signal completion for that trial. Success closes the guide. Failure leaves the
+  original page open until the person closes it, subject to HUJI's own expiration.
+  When the guide closes or hands off to a trial, the desktop trace for `DesktopAccounts.enrollHuji`
+  records distinct stages in first-seen order (`huji.stages`) and the last observation (`huji.lastStage`).
+  These use fixed labels only. Never include page content, URLs, errors or account details.
+  On capture, the setup event can report whether the guide requested reveal, prompted the person,
+  or saw the QR without either. This measures guide behavior. It cannot prove who revealed the QR.
+  The server trace for `Accounts.hujiTrial` pairs `huji.interval` with `huji.timingSource` (explicit, local sample,
+  HUJI default or unknown). It records the trial stage, outcome, whether a refusal appeared
+  before dispatch, the last page category afterward and whether the document changed. A
+  general refusal does not establish which detail failed. A saved setup requires a verified trial.
+  The setup thread uses an isolated server browser context, even with the desktop open.
+  On the HUJI login page the trial may choose **With OTP** once, then checks the form
+  again. A private trial stops at a handoff. It allows 30 seconds to submit and up to a minute
+  total if HUJI has yet to respond.
+  Consume the capture immediately before sending and pause retries for a minute after a failed
+  submission. A preflight conflict keeps the capture. Only the trial’s own successful private submission may save a verified
+  setup under the same account revision. A session alone provides no proof.
+  On a HUJI membership `hujiOtp` chooses the enrolled interval. Dedicated `hujiId`, `hujiPin` and
+  `hujiKey` stay in Scient. Only the HUJI ID and OTP form receives the numeric ID and combined code.
+  The login username continues to identify the password and its shared copies.
+  Clearing the method requires `removeHujiOtp`. Clearing sharing requires an explicit empty list.
+  This path skips password capture and proof, even after a handoff. The engine marks an
+  actual saved HUJI submission separately. For the matching account version, the service
+  records success or refusal on the HUJI key. A reused session proves nothing about the key.
+  Library readiness requires a complete setup, a successful submission and no additional
+  challenge. A refusal holds automatic attempts across restarts and unrelated edits. A
+  successful explicit retry clears the hold. Changing the setup requires fresh proof.
+  Check and unattended callers leave untested or refused codes to the person's Sign in.
+  A separate email or ordinary password edit leaves the key's status intact. Moving the
+  setup to a different profile or identity provider invalidates proof and keeps any refusal.
   An unchanged value does nothing. An uncertain match, a new origin or a secondary store
   keeps the choice bound to the login and revision. A different username never replaces it.
   An explicit verification skips the two-minute glance cache. Only a confirmed result continues

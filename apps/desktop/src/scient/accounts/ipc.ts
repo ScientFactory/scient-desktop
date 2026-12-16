@@ -1,8 +1,16 @@
+import {
+  Enrollment,
+  enrollHuji,
+  finishHujiTrial,
+  hujiClosedAt,
+  type HujiStage,
+} from "./hujiEnrollment.ts";
 import { previewOwner } from "../multiWindow/previewHostWindows.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Local restart request binds the vault marker to a native confirmation.
 import {
   AccountPageOffer,
   AccountSetupPage,
+  HujiTrialStop,
   BrowserProfileId,
   BrowserImportSourceId,
   ProfileOperationId,
@@ -139,6 +147,14 @@ const Capture = Schema.Struct({
   newPassword: Schema.optional(Value),
 });
 
+const decodeTrialResult = Schema.decodeUnknownOption(
+  Schema.Struct({
+    trialId: Schema.String,
+    success: Schema.Boolean,
+    stop: Schema.optionalKey(HujiTrialStop),
+  }),
+);
+const decodeEnrollment = Schema.decodeUnknownOption(Enrollment);
 const decodeFill = Schema.decodeUnknownOption(Fill);
 const decodeSites = Schema.decodeUnknownOption(Sites);
 const SignOut = Schema.Struct({
@@ -1077,6 +1093,69 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
   yield* ipc.handle({ channel: Channels.FILL, handler: fill });
   yield* ipc.handle({ channel: Channels.LOGIN_FORM, handler: inspectLoginForm });
   yield* ipc.handle({ channel: Channels.SIGN_IN_PAGE, handler: inspectSignInPage });
+  yield* ipc.handle({
+    channel: Channels.ENROLL_HUJI,
+    handler: Effect.fn("DesktopAccounts.enrollHuji")(function* (
+      raw: unknown,
+      event?: AccountsInvokeEvent,
+    ) {
+      if (!(yield* appWindowSender(event))) return null;
+      const owner = Electron.BrowserWindow.getFocusedWindow();
+      const input = decodeEnrollment(raw);
+      if (!owner || owner.webContents.id !== event?.sender.id || Option.isNone(input)) return null;
+      const config = yield* (yield* (yield* DesktopBackendPool.DesktopBackendPool).primary)
+        .currentConfig;
+      const secret = Option.isSome(config)
+        ? config.value.bootstrap.desktopPageSealSecret
+        : undefined;
+      if (!secret) return null;
+      const clock = yield* Clock.Clock;
+      const platform = yield* HostProcess.Platform;
+      const stages = new Set<HujiStage>();
+      let lastStage: HujiStage | undefined;
+      return yield* Effect.tryPromise({
+        try: () =>
+          enrollHuji(
+            owner,
+            input.value,
+            pageSealKey(secret),
+            () => clock.currentTimeMillisUnsafe(),
+            (stage) => {
+              stages.add(stage);
+              lastStage = stage;
+            },
+            platform,
+          ),
+        catch: unavailable,
+      }).pipe(
+        // Older renderers expect null on close.
+        Effect.map((result) =>
+          result === null && input.value.reportClose
+            ? { closedAt: hujiClosedAt(lastStage) }
+            : result,
+        ),
+        Effect.ensuring(
+          Effect.suspend(() =>
+            Effect.annotateCurrentSpan({
+              "huji.stages": [...stages].join(","),
+              "huji.lastStage": lastStage ?? "starting",
+            }),
+          ),
+        ),
+      );
+    }),
+  });
+  yield* ipc.handle({
+    channel: Channels.FINISH_HUJI_TRIAL,
+    handler: Effect.fn("DesktopAccounts.finishHujiTrial")(function* (
+      raw: unknown,
+      event?: AccountsInvokeEvent,
+    ) {
+      if (!event || !(yield* appWindowSender(event))) return;
+      const result = decodeTrialResult(raw);
+      if (Option.isSome(result)) finishHujiTrial(event.sender.id, result.value);
+    }),
+  });
   yield* ipc.handle({ channel: Channels.PAGE_SECRETS, handler: readPageSecrets });
   yield* ipc.handle({ channel: Channels.SEEK_PASSWORD_PAGE, handler: seekPasswordPage });
   if (!Electron.app.isPackaged)

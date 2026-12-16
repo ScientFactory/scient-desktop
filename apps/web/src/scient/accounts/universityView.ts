@@ -6,6 +6,7 @@ import {
   type UniversitySignOut,
 } from "@t3tools/contracts";
 import {
+  hasSavedSignIn,
   signedOutOnPurpose,
   signInHoldEnds,
   signInHourOf,
@@ -197,7 +198,7 @@ export function failedSaying(
 }
 
 /**
- * The row a university's Sign in goes through: one Scient can type a saved password into, else
+ * The row a university's Sign in goes through: one with a saved sign-in method, else
  * the one signed in last, else the first. Its other rows keep their own Sign in.
  */
 export function signInRow(group: UniversityGroup) {
@@ -206,7 +207,7 @@ export function signInRow(group: UniversityGroup) {
   return group.rows.toSorted(
     (a, b) =>
       Number(manualUniversityLogin(a)) - Number(manualUniversityLogin(b)) ||
-      Number(b.secrets.password !== undefined) - Number(a.secrets.password !== undefined) ||
+      Number(hasSavedSignIn(b)) - Number(hasSavedSignIn(a)) ||
       lastSignedIn(b).localeCompare(lastSignedIn(a)),
   )[0]!;
 }

@@ -11,11 +11,11 @@ const QR_PAYLOAD = 48_000;
  * pixel, as many as fit one budget (`AccountSetupPage`). Unreadable cross-origin images are left
  * out; an SVG is drawn from its own shapes, with no image load.
  */
-export const setupPageScript = String.raw`(() => {
+const readSetup = String.raw`((only) => {
   const login = ${loginFieldsKitSource};
   const uris = new Set();
-  for (const link of document.querySelectorAll('a[href^="otpauth:" i]')) uris.add(link.href.slice(0, 2048));
-  for (const found of (document.body?.innerText ?? "").matchAll(/otpauth:\/\/totp\/[^\s"'<>]+/gi)) uris.add(found[0].slice(0, 2048));
+  if (!only) for (const link of document.querySelectorAll('a[href^="otpauth:" i]')) uris.add(link.href.slice(0, 2048));
+  if (!only) for (const found of (document.body?.innerText ?? "").matchAll(/otpauth:\/\/totp\/[^\s"'<>]+/gi)) uris.add(found[0].slice(0, 2048));
   const square = (element) => {
     if (!login.visible(element)) return false;
     const box = element.getBoundingClientRect();
@@ -23,7 +23,7 @@ export const setupPageScript = String.raw`(() => {
   };
   const images = [];
   let sent = 0;
-  for (const element of Array.from(document.querySelectorAll("img, canvas, svg")).filter(square).slice(0, 6)) {
+  for (const element of (only ? [only] : Array.from(document.querySelectorAll("img, canvas, svg"))).filter(square).slice(0, 6)) {
     try {
       const box = element.getBoundingClientRect();
       const natural = element instanceof HTMLImageElement ? [element.naturalWidth, element.naturalHeight]
@@ -84,7 +84,10 @@ export const setupPageScript = String.raw`(() => {
     } catch {}
   }
   return { uris: [...uris].slice(0, 4), images };
-})()`;
+})`;
+export const setupPageScript = readSetup + "()";
+/** Enrollment accepts only the image the person has been asked to scan. */
+export const setupImageScript = readSetup;
 
 /** Links on one page tried for a change-password form, best first. */
 export const PASSWORD_PAGE_LINKS = 4;

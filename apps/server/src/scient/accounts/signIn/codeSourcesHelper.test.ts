@@ -67,7 +67,7 @@ it.effect("asks a new process each time, and keeps only well-formed codes", () =
     expect(lastCodeSourcesCheck()?.readable).toBe(false);
     granted = true;
     expect(yield* codeSourcesReadable(run)).toBe(true);
-    expect(lastCodeSourcesCheck()?.readable).toBe(true);
+    expect(lastCodeSourcesCheck()).toMatchObject({ readable: true, messages: true, mail: false });
     const codes = yield* readCodesFresh(
       { sinceMs: 0, service: ["example"], sites: ["example.com"] },
       run,

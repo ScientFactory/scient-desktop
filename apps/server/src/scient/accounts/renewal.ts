@@ -4,7 +4,12 @@ import {
   type AccountSummary,
   type ScheduledTask,
 } from "@t3tools/contracts";
-import { loginHeld, loginIndex, signInStopped } from "@t3tools/shared/scientAccountSignIn";
+import {
+  hasSavedSignIn,
+  loginHeld,
+  loginIndex,
+  signInStopped,
+} from "@t3tools/shared/scientAccountSignIn";
 import { siteUnder } from "@t3tools/shared/scientSiteMatch";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -221,7 +226,7 @@ export const accountRenewalLayer = Layer.effectDiscard(
         if (
           !renewAutomatically &&
           seen === "signed-out" &&
-          account.secrets.password !== undefined &&
+          hasSavedSignIn(account) &&
           !signedOutOnPurpose(account.signIn)
         ) {
           if (!blocked.has(account.accountId))

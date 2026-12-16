@@ -1035,3 +1035,53 @@ describe("Scient analytics contract", () => {
     });
   });
 });
+
+it("only sends fixed HUJI facts, even if arbitrary setup fields are supplied", () => {
+  const extra = {
+    pin: "synthetic",
+    id: "synthetic",
+    sealed: "synthetic",
+    site: "synthetic",
+    sample: "synthetic",
+    notice: "synthetic",
+    trialId: "synthetic",
+  };
+  for (const facts of [
+    {
+      feature: "accounts.huji_setup",
+      variant: "guided",
+      stage: "captured",
+      reveal: "prompted",
+      browserPlatform: "macos",
+    },
+    {
+      feature: "accounts.huji_setup",
+      variant: "guided",
+      stage: "closed",
+      closedAt: "capture",
+      browserPlatform: "macos",
+    },
+    {
+      feature: "accounts.huji_trial",
+      variant: "import",
+      stage: "refused",
+      timing: "sample",
+      interval: 30,
+      response: "refusal",
+      refusalBefore: false,
+      navigation: "changed",
+      outcome: "error",
+    },
+  ]) {
+    const normalized = normalizeInheritedEvent("feature.used", { ...facts, ...extra }, context)!;
+    expect(normalized.properties).toMatchObject(facts);
+    expect(JSON.stringify(normalized)).not.toContain("synthetic");
+    expect(eventContractViolation({ ...normalized, consentLevel: "product" })).toBeNull();
+    const invalid = Object.fromEntries(Object.keys(facts).map((key) => [key, "synthetic"]));
+    expect(
+      JSON.stringify(
+        normalizeInheritedEvent("feature.used", { ...invalid, feature: facts.feature }, context),
+      ),
+    ).not.toContain("synthetic");
+  }
+});

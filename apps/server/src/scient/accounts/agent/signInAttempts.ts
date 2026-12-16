@@ -145,6 +145,8 @@ export class SignInAttempts extends Context.Service<
     readonly browserSignIns?: Queue.Queue<AccountId>;
     /** By tab: the person's tabs whose history may still show a code Scient typed. */
     readonly privateHistory: Map<PreviewTabId, PrivateHistory>;
+    /** Earliest retry after submitting a HUJI setup test, per login. */
+    readonly hujiRetryAt: Map<string, number>;
     /** By account: when its sign-in attempts of the last hour began. */
     readonly attemptTimes: Map<string, Array<number>>;
     /** Runs `effect` as the only attempt on `key`; others on that key wait their turn. */
@@ -176,6 +178,7 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     usedCodes,
     keptFailures,
     privateHistory: new Map(),
+    hujiRetryAt: new Map(),
     attemptTimes,
     exclusive: Effect.fn("SignInAttempts.exclusive")(function* <A, E, R>(
       key: string,

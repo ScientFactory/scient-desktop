@@ -84,7 +84,12 @@ export class AccountSources extends Context.Service<
     readonly passwordStores: ReturnType<typeof makeCliPasswordStores>;
     readonly platform: "macos" | "windows" | "linux";
     /** On a Mac: its name, and whether macOS lets Scient read Messages and Mail there. */
-    readonly codesHost?: Effect.Effect<{ readonly computer: string; readonly readable: boolean }>;
+    readonly codesHost?: Effect.Effect<{
+      readonly computer: string;
+      readonly readable: boolean;
+      readonly messages?: boolean;
+      readonly mail?: boolean;
+    }>;
     /**
      * Have I Been Pwned's range answer for a 5-hex SHA-1 prefix (padded): the only thing a leak
      * check sends. Absent: leaks aren't checked.
@@ -167,8 +172,9 @@ export const layer = Layer.effect(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const known = lastCodeSourcesCheck();
-        if (known && now - known.at < (known.readable ? 60_000 : 2_000)) return known.readable;
-        return yield* codeSourcesReadable();
+        if (known && now - known.at < (known.readable ? 60_000 : 2_000)) return known;
+        yield* codeSourcesReadable();
+        return lastCodeSourcesCheck()!;
       }),
     );
     return AccountSources.of({
@@ -176,9 +182,11 @@ export const layer = Layer.effect(
       platform,
       ...(platform === "macos"
         ? {
-            codesHost: Effect.map(codesReadable, (readable) => ({
+            codesHost: Effect.map(codesReadable, ({ readable, messages, mail }) => ({
               computer: NodeOS.hostname().replace(/\.local$/u, ""),
               readable,
+              messages,
+              mail,
             })),
           }
         : {}),
