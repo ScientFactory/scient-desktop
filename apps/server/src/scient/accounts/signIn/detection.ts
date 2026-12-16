@@ -194,6 +194,7 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
     [hujiUser,hujiPass].every(el=>visible(el)&&!el.disabled&&!el.readOnly) &&
     hujiUser.form && hujiUser.form===hujiPass.form && hujiUser.form.method==="post" &&
     new URL(hujiUser.form.action).origin===location.origin;
+  const otpTab = hujiPage && !hujiPair && ${hujiOtpTab};
   const password = hujiPair ? hujiPass : fields.inputs[fields.password];
   const otp = hujiPair ? undefined : fields.inputs[fields.otp];
   const username = hujiPair ? hujiUser : fields.inputs[fields.username];
@@ -492,13 +493,22 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
     const badge = element.closest(".grecaptcha-badge");
     return badge !== null && !(badge.innerText ?? "").trim() && !showsMore(badge);
   };
+  // HUJI opens on a code request. Its ID and email are deliberately excluded from
+  // login.collect. Recognize that form only to classify its plain send button while
+  // the OTP tab is available. Neither the fields nor the button are sign-in targets.
+  const hujiRequestButton = (box) => otpTab && box.matches("button#hujicc-captcha-btn-sms-request") &&
+    box.form.id === "hujicc-form-sms-request" && !showsMore(box, element => element === box) &&
+    ["hujicc-tz9", "hujicc-sms-email"].every(id => {
+      const field = document.getElementById(id);
+      return field instanceof HTMLInputElement && field.form === box.form && visible(field);
+    });
   // The bound submit: the sign-in form's one submit with an invisible anchor's key, not named as a check.
   const boundSubmit = (box) => {
     const key = box.getAttribute("data-sitekey");
     const named = [box.innerText, box.value, box.getAttribute("aria-label"), box.title,
       ...(box.getAttribute("aria-labelledby") ?? "").split(/\s+/).map(id => document.getElementById(id)?.textContent ?? "")].join(" ");
     return Boolean(box.form) && box.type === "submit" && invisibleKeys.has(key) &&
-      [username, password, otp].some(field => field?.form === box.form) &&
+      ([username, password, otp].some(field => field?.form === box.form) || hujiRequestButton(box)) &&
       Array.from(document.querySelectorAll("button, input")).filter(other => other.form === box.form &&
         (other.type === "submit" || other.type === "image") && other.getAttribute("data-sitekey") === key).length === 1 &&
       !/robot|human|verif|captcha|challenge|puzzle/i.test(named);
@@ -600,7 +610,7 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
     ...(otpTouched ? { otpTouched: true } : {}),
     ...(otpBox ? { otpBox, otpField, otpContainer } : {}),
     ...(submitInstance ? { submitInstance } : {}),
-    ...(hujiPage && !hujiPair && ${hujiOtpTab} ? {hujiTab:true} : {}),
+    ...(otpTab ? {hujiTab:true} : {}),
     ...(hujiPair && submit && submit.form===form && !submit.hasAttribute("formaction") &&
       !submit.hasAttribute("formmethod") ? {hujiForm:true} : {}),
     origin: location.origin,
@@ -620,10 +630,13 @@ export const tickRememberScript = (selector: string) =>
   `document.querySelector(${JSON.stringify(selector)})?.click()`;
 
 /** Right before a submit: whether the page now limits sign-ins or asks for a CAPTCHA. */
-export const signInStopScript = `(() => {
-  const seen = ${signInDetectionScript};
+const stopScript = (detector: string) => `(() => {
+  const seen = ${detector};
   return { limited: seen.limited === true, captcha: seen.challenge === "captcha" };
 })()`;
+
+export const signInStopScript = stopScript(signInDetectionScript);
+export const hujiSignInStopScript = stopScript(hujiDetectionScript);
 
 export const SignInStop = Schema.Struct({
   limited: Schema.optional(Schema.Boolean),

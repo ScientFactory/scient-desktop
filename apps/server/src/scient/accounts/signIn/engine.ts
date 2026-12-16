@@ -39,6 +39,7 @@ import {
   SignInDetection,
   SignInStop,
   hujiDetectionScript,
+  hujiSignInStopScript,
   selectHujiOtpScript,
   signInDetectionScript as passwordDetectionScript,
   signInStopScript,
@@ -726,7 +727,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     /** Looked at right before a submit: a limit or a check means nothing more is sent. */
     const lookBeforeSubmit = invoke<unknown>(
       "evaluate",
-      { expression: signInStopScript },
+      { expression: period ? hujiSignInStopScript : signInStopScript },
       target,
     ).pipe(
       Effect.flatMap(decodeStop),
@@ -918,6 +919,13 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                   : "form";
           yield* Effect.annotateCurrentSpan({
             "huji.page": stop,
+            "huji.interaction":
+              page.challenge ??
+              (page.managedDevice
+                ? "managed-device"
+                : page.accountChoices?.length
+                  ? "choose-account"
+                  : "none"),
             "huji.form": page.hujiForm
               ? "recognized"
               : page.hujiTab
