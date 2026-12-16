@@ -215,7 +215,8 @@ function AboutVersionSection() {
   const setting = useSearchableSetting();
   const gt = useGT();
   const messages = useMessages();
-  const updateState = useDesktopUpdateState();
+  // SCIENT-FORK: recover a missed update notification in the shared state.
+  const updateState = useDesktopUpdateState({ refreshOnMount: true });
   const [isChangingUpdateChannel, setIsChangingUpdateChannel] = useState(false);
   const [isUpdateActionPending, setIsUpdateActionPending] = useState(false);
   const isPreparingUpdate = updateState?.status === "preparing";
