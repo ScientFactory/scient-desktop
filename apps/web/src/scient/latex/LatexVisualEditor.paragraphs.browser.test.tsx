@@ -1,110 +1,33 @@
-import { render as _fixtureRender } from "../../../test/render";
 import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection } from "@tiptap/pm/state";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vitest/browser";
+import { userEvent } from "vitest/browser";
 
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
-import { LatexVisualEditor } from "./LatexVisualEditor";
-import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
-import { clearVisualDraft } from "./visualDrafts";
+import {
+  mountVisual,
+  caretAfter,
+  article as doc,
+  type MountedVisual,
+} from "./latexVisualBrowser.testkit";
 import "./scient-latex.css";
 
-const draftKey = "browser-paragraphs";
-let latest = "";
-/** Replaces the file as another writer would. */
-let outside: (source: string) => void = () => {};
-
-async function mount(stack: AsyncDisposableStack, initial: string, width = 1200) {
-  latest = initial;
-  clearVisualDraft(draftKey);
-  function Harness() {
-    const [source, setSource] = useState(initial);
-    const owner = useLatexVisualTestOwner(source);
-    outside = (next) => {
-      latest = next;
-      setSource(next);
-    };
-    return (
-      <LatexVisualEditor
-        sourceSnapshot={owner.snapshot}
-        draftKey={draftKey}
-        fileRevision="r1"
-        source={source}
-        disabled={false}
-        onEditingChange={() => {}}
-        onOpenSource={() => {}}
-        onEdit={(request) => {
-          const result = owner.edit(request);
-          if (result.accepted) {
-            latest = result.snapshot.source;
-            setSource(result.snapshot.source);
-          }
-          return result;
-        }}
-      />
-    );
-  }
-  await page.viewport(1400, 900);
-  const container = document.createElement("div");
-  Object.assign(container.style, { width: `${width}px`, height: "900px" });
-  document.body.append(container);
-  stack.defer(() => {
-    container.remove();
-    clearVisualDraft(draftKey);
-  });
-  stack.use(await _fixtureRender(<Harness />, { container, router: false }));
-  await expect
-    .poll(
-      () =>
-        (
-          container.querySelector(".scient-latex-visual-document") as
-            | (HTMLElement & { editor?: Editor })
-            | null
-        )?.editor,
-    )
-    .toBeTruthy();
-  const editor = (
-    container.querySelector(".scient-latex-visual-document") as HTMLElement & { editor: Editor }
-  ).editor;
-  await expect
-    .poll(() => editor.view.dom.hasAttribute("data-latex-loading"), { timeout: 15000 })
-    .toBe(false);
-  return { editor, container };
-}
-
-/** Puts the caret after the first occurrence of `before` in the document text. */
-function caretAfter(editor: Editor, before: string) {
-  let target = -1;
-  editor.state.doc.descendants((node, position) => {
-    if (target >= 0 || !node.isText) return target < 0;
-    const at = node.text!.indexOf(before);
-    if (at >= 0) target = position + at + before.length;
-    return false;
-  });
-  expect(target, before).toBeGreaterThan(0);
-  editor.view.dispatch(
-    editor.state.tr.setSelection(TextSelection.create(editor.state.doc, target)),
-  );
-  editor.view.focus();
-}
+const mount = (source: string) => mountVisual("browser-paragraphs", source);
 
 /** Types `mark` at the document start and waits for that write: an earlier write would land first. */
-async function settle(editor: Editor, mark: string) {
-  const before = latest;
+async function settle(visual: MountedVisual, mark: string) {
+  const { editor } = visual;
+  const before = visual.source;
   editor.view.dispatch(editor.state.tr.insertText(mark, 1));
-  await vi.waitFor(() => expect(latest).not.toBe(before));
-  return latest;
+  await vi.waitFor(() => expect(visual.source).not.toBe(before));
+  return visual.source;
 }
-
-const doc = (body: string, preamble = "") =>
-  `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
 
 describe("leaving a list keeps the closing line and the next block as written", () => {
   it.each([
@@ -112,12 +35,12 @@ describe("leaving a list keeps the closing line and the next block as written", 
     ["itemize", "\n\n  After."],
     ["enumerate", ""],
   ])("%s, followed by %j", async (kind, following) => {
-    await using stack = new AsyncDisposableStack();
     const list = `\\begin{${kind}}\n\\item One\n\\end{${kind}} % end list`;
-    const { editor } = await mount(stack, doc(`${list}${following}`));
+    await using visual = await mount(doc(`${list}${following}`));
+    const { editor } = visual;
     caretAfter(editor, "One");
     await userEvent.keyboard("{Enter}{Enter}X");
-    await vi.waitFor(() => expect(latest).toBe(doc(`${list}\n\nX${following}`)));
+    await vi.waitFor(() => expect(visual.source).toBe(doc(`${list}\n\nX${following}`)));
   });
 });
 
@@ -132,72 +55,72 @@ describe("a new empty paragraph is written only once it has content", () => {
   it.each(AROUND)(
     "Enter then Backspace after %s leaves the file as it was",
     async (_case, body) => {
-      await using stack = new AsyncDisposableStack();
       const original = doc(body);
-      const { editor } = await mount(stack, original);
+      await using visual = await mount(original);
+      const { editor } = visual;
       const blocks = editor.state.doc.childCount;
       caretAfter(editor, "First.");
       await userEvent.keyboard("{Enter}");
       await vi.waitFor(() => expect(editor.state.doc.childCount).toBe(blocks + 1));
-      expect(await settle(editor, "z")).toBe(original.replace("First.", "zFirst."));
+      expect(await settle(visual, "z")).toBe(original.replace("First.", "zFirst."));
       await userEvent.keyboard("{Backspace}");
       await vi.waitFor(() => expect(editor.state.doc.childCount).toBe(blocks));
-      expect(await settle(editor, "y")).toBe(original.replace("First.", "yzFirst."));
+      expect(await settle(visual, "y")).toBe(original.replace("First.", "yzFirst."));
     },
   );
 
   it.each(AROUND)(
     "typing in it after %s inserts only the separator and the text",
     async (_case, body, typed) => {
-      await using stack = new AsyncDisposableStack();
       const original = doc(body);
-      const { editor } = await mount(stack, original);
+      await using visual = await mount(original);
+      const { editor } = visual;
       const blocks = editor.state.doc.childCount;
       caretAfter(editor, "First.");
       await userEvent.keyboard("{Enter}");
       await vi.waitFor(() => expect(editor.state.doc.childCount).toBe(blocks + 1));
       await userEvent.keyboard("Mid");
-      await vi.waitFor(() => expect(latest).toBe(doc(typed)));
+      await vi.waitFor(() => expect(visual.source).toBe(doc(typed)));
       // A pause over half a second between keys starts a new undo step, as in ProseMirror.
-      for (let step = 0; step < 3 && latest.includes("M"); step++) {
-        const before = latest;
+      for (let step = 0; step < 3 && visual.source.includes("M"); step++) {
+        const before = visual.source;
         await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-        await vi.waitFor(() => expect(latest).not.toBe(before));
+        await vi.waitFor(() => expect(visual.source).not.toBe(before));
       }
-      expect(latest).toBe(original);
+      expect(visual.source).toBe(original);
     },
   );
 
   it.each(AROUND)(
     "a save between the letters typed after %s keeps them one undo step",
     async (_case, body, typed) => {
-      await using stack = new AsyncDisposableStack();
       const original = doc(body);
-      const { editor } = await mount(stack, original);
+      await using visual = await mount(original);
+      const { editor } = visual;
       caretAfter(editor, "First.");
       await userEvent.keyboard("{Enter}");
       // Each letter comes 10 ms after the last however long its save takes: one undo step.
       const start = editor.state.tr.time;
       for (const [index, key] of ["M", "i", "d"].entries()) {
         editor.view.dispatch(editor.state.tr.insertText(key).setTime(start + index * 10));
-        await vi.waitFor(() => expect(latest).toContain("Mid".slice(0, index + 1)));
+        await vi.waitFor(() => expect(visual.source).toContain("Mid".slice(0, index + 1)));
       }
-      await vi.waitFor(() => expect(latest).toBe(doc(typed)));
+      await vi.waitFor(() => expect(visual.source).toBe(doc(typed)));
       await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-      await vi.waitFor(() => expect(latest).toBe(original));
+      await vi.waitFor(() => expect(visual.source).toBe(original));
     },
   );
 
   it("keeps an authored \\par", async () => {
-    await using stack = new AsyncDisposableStack();
     const original = doc("First.\n\n\\par\n\nSecond.");
-    const { editor } = await mount(stack, original);
+    await using visual = await mount(original);
+    const { editor } = visual;
     caretAfter(editor, "Second.");
     await userEvent.keyboard("!");
-    await vi.waitFor(() => expect(latest).toBe(doc("First.\n\n\\par\n\nSecond.!")));
+    await vi.waitFor(() => expect(visual.source).toBe(doc("First.\n\n\\par\n\nSecond.!")));
     caretAfter(editor, "First.");
     await userEvent.keyboard("{Enter}{Backspace}");
-    expect(await settle(editor, "z")).toBe(doc("zFirst.\n\n\\par\n\nSecond.!"));
+    expect(await settle(visual, "z")).toBe(doc("zFirst.\n\n\\par\n\nSecond.!"));
   });
 });
 
@@ -207,9 +130,9 @@ describe("a paragraph the user empties is a deletion, and its place stays editab
     // Selected from its end back to its start, as Shift+Home does on Linux and Windows.
     ["clearing a selected sentence", "One sentence here.", true],
   ])("%s, then typing", async (_case, body, selected) => {
-    await using stack = new AsyncDisposableStack();
     const original = doc(body);
-    const { editor } = await mount(stack, original);
+    await using visual = await mount(original);
+    const { editor } = visual;
     caretAfter(editor, body);
     const end = editor.state.selection.from;
     if (selected)
@@ -219,10 +142,10 @@ describe("a paragraph the user empties is a deletion, and its place stays editab
         ),
       );
     await userEvent.keyboard("{Backspace}");
-    await vi.waitFor(() => expect(latest).not.toBe(original));
-    expect(latest).not.toContain(body);
+    await vi.waitFor(() => expect(visual.source).not.toBe(original));
+    expect(visual.source).not.toContain(body);
     await userEvent.keyboard("Hello");
-    await vi.waitFor(() => expect(latest).toBe(doc("Hello")));
+    await vi.waitFor(() => expect(visual.source).toBe(doc("Hello")));
     expect(editor.isEditable).toBe(true);
   });
 });
@@ -251,13 +174,13 @@ describe("emptying one of several paragraphs removes it from the file and keeps 
       [name, true, ...row] as const,
     ]),
   )("in %s (typed first: %s)", async (container, typedFirst, preamble, wrap) => {
-    await using stack = new AsyncDisposableStack();
     const document = (body: string) =>
       container === "a frame"
         ? `\\documentclass{beamer}\n\\begin{document}\n${wrap(body)}\n\\end{document}\n`
         : doc(wrap(body), preamble);
     const lead = typedFirst ? "XFirst." : "First.";
-    const { editor } = await mount(stack, document("First.\n\nSecond.\n\nThird."));
+    await using visual = await mount(document("First.\n\nSecond.\n\nThird."));
+    const { editor } = visual;
     caretAfter(editor, "Second.");
     const end = editor.state.selection.from;
     // The letter and the key land in one task: the letter is not yet written when the key runs.
@@ -277,11 +200,11 @@ describe("emptying one of several paragraphs removes it from the file and keeps 
     editor.view.someProp("handleKeyDown", (handle) =>
       handle(editor.view, new KeyboardEvent("keydown", { key: "Backspace" })),
     );
-    await vi.waitFor(() => expect(latest).toBe(document(`${lead}\n\nThird.`)));
+    await vi.waitFor(() => expect(visual.source).toBe(document(`${lead}\n\nThird.`)));
     await userEvent.keyboard("Hi");
     // A new paragraph is a blank line and its text; the next one keeps its indentation.
     await vi.waitFor(() =>
-      expect(latest).toBe(document(`${lead}\n\nHi\n\nThird.`).replace("  Hi", "Hi")),
+      expect(visual.source).toBe(document(`${lead}\n\nHi\n\nThird.`).replace("  Hi", "Hi")),
     );
   });
 });
@@ -292,17 +215,19 @@ describe("every empty paragraph Enter makes waits for text", () => {
     ["inside a quote", "\\begin{quote}\nFirst.\n\n  Second.\n\\end{quote}"],
     ["inside a theorem", "\\begin{theorem}\nFirst.\n\n  Second.\n\\end{theorem}"],
   ])("%s, Enter three times writes nothing, then only the text typed", async (_case, body) => {
-    await using stack = new AsyncDisposableStack();
     const original = doc(`Lead.\n\n${body}`, "\\newtheorem{theorem}{Theorem}\n");
-    const { editor } = await mount(stack, original);
+    await using visual = await mount(original);
+    const { editor } = visual;
     const blocks = editor.state.doc.textContent;
     caretAfter(editor, "First.");
     await userEvent.keyboard("{Enter}{Enter}{Enter}");
     expect(editor.state.doc.textContent).toBe(blocks);
-    expect(await settle(editor, "z")).toBe(original.replace("Lead.", "zLead."));
+    expect(await settle(visual, "z")).toBe(original.replace("Lead.", "zLead."));
     await userEvent.keyboard("Hi");
     await vi.waitFor(() =>
-      expect(latest).toBe(original.replace("Lead.", "zLead.").replace("First.", "First.\n\nHi")),
+      expect(visual.source).toBe(
+        original.replace("Lead.", "zLead.").replace("First.", "First.\n\nHi"),
+      ),
     );
   });
 });
@@ -312,18 +237,20 @@ describe("a new empty paragraph keeps its place", () => {
     ["a quote", "\\begin{quote}\nFirst.\n\n  Second.\n\\end{quote}"],
     ["a theorem", "\\begin{theorem}\nFirst.\n\n  Second.\n\\end{theorem}"],
   ])("inside %s, as at the top level", async (_case, body) => {
-    await using stack = new AsyncDisposableStack();
     const original = doc(`Lead.\n\n${body}`, "\\newtheorem{theorem}{Theorem}\n");
-    const { editor } = await mount(stack, original);
+    await using visual = await mount(original);
+    const { editor } = visual;
     caretAfter(editor, "First.");
     await userEvent.keyboard("{Enter}");
-    expect(await settle(editor, "z")).toBe(original.replace("Lead.", "zLead."));
+    expect(await settle(visual, "z")).toBe(original.replace("Lead.", "zLead."));
     await userEvent.keyboard("{Backspace}");
-    expect(await settle(editor, "y")).toBe(original.replace("Lead.", "yzLead."));
+    expect(await settle(visual, "y")).toBe(original.replace("Lead.", "yzLead."));
     caretAfter(editor, "First.");
     await userEvent.keyboard("{Enter}Hi");
     await vi.waitFor(() =>
-      expect(latest).toBe(original.replace("Lead.", "yzLead.").replace("First.", "First.\n\nHi")),
+      expect(visual.source).toBe(
+        original.replace("Lead.", "yzLead.").replace("First.", "First.\n\nHi"),
+      ),
     );
   });
 
@@ -347,15 +274,15 @@ describe("a new empty paragraph keeps its place", () => {
       "Top.\n\nFirst.\n\nHere\n\n  Second.",
     ],
   ])("when another writer changes the file and %s", async (_case, body, changed, typed) => {
-    await using stack = new AsyncDisposableStack();
-    const { editor } = await mount(stack, doc(body));
+    await using visual = await mount(doc(body));
+    const { editor } = visual;
     caretAfter(editor, "First.");
     await userEvent.keyboard("{Enter}");
-    outside(doc(changed));
+    visual.replaceSource(doc(changed));
     const shown = changed.replace(/\s/gu, "");
     await vi.waitFor(() => expect(editor.state.doc.textContent.replace(/\s/gu, "")).toBe(shown));
     await userEvent.keyboard("Here");
-    await vi.waitFor(() => expect(latest).toBe(doc(typed)));
+    await vi.waitFor(() => expect(visual.source).toBe(doc(typed)));
   });
 });
 
@@ -390,13 +317,13 @@ describe("a pending paragraph keeps its place through each separate outside chan
       ),
     ),
   )("%s, changed %s, then %s", async (_where, _when, then, body, above, change) => {
-    await using stack = new AsyncDisposableStack();
     const original = doc(`Lead.\n\n${body}\n\nTail.`, "\\newtheorem{theorem}{Theorem}\n");
-    const { editor } = await mount(stack, original);
+    await using visual = await mount(original);
+    const { editor } = visual;
     caretAfter(editor, "First.");
     await userEvent.keyboard(above === "First." ? "{Enter}" : "{Enter}{Enter}");
     const changed = change(original);
-    outside(changed);
+    visual.replaceSource(changed);
     const shown = changed.slice(
       changed.indexOf("Lead") > 0 ? changed.indexOf("\\begin{document}") : 0,
     );
@@ -415,11 +342,13 @@ describe("a pending paragraph keeps its place through each separate outside chan
     const anchor = changed.includes("First!") && above === "First." ? "First!" : above;
     if (then === "type") {
       await userEvent.keyboard("Hi");
-      await vi.waitFor(() => expect(latest).toBe(changed.replace(anchor, `${anchor}\n\nHi`)));
+      await vi.waitFor(() =>
+        expect(visual.source).toBe(changed.replace(anchor, `${anchor}\n\nHi`)),
+      );
     } else {
       await userEvent.keyboard("{Backspace}z");
       const item = changed.includes("First!") ? "First!" : "First.";
-      await vi.waitFor(() => expect(latest).toBe(changed.replace(item, `${item}z`)));
+      await vi.waitFor(() => expect(visual.source).toBe(changed.replace(item, `${item}z`)));
     }
   });
 });
@@ -429,72 +358,75 @@ describe("a pending paragraph whose place cannot be proved leaves, and the caret
     ["at the top level", "First.\n\n  Second.", "Lead.", "Lead.Hi"],
     ["in a quote", "\\begin{quote}\nFirst.\n\n  Second.\n\\end{quote}", "One.", "HiOne."],
   ])("%s", async (_case, body, _at, typed) => {
-    await using stack = new AsyncDisposableStack();
     const original = doc(`Lead.\n\n${body}\n\nTail.`);
-    const { editor } = await mount(stack, original);
+    await using visual = await mount(original);
+    const { editor } = visual;
     const blocks = editor.state.doc.childCount;
     caretAfter(editor, "First.");
     await userEvent.keyboard("{Enter}");
     const changed = original.replace("First.\n\n  Second.", "One.\n\nTwo.\n\nThree.");
-    outside(changed);
+    visual.replaceSource(changed);
     await vi.waitFor(() => expect(editor.state.doc.textContent).toContain("Three."));
     if (!body.includes("quote")) expect(editor.state.doc.childCount).toBe(blocks + 1);
     await userEvent.keyboard("Hi");
-    await vi.waitFor(() => expect(latest).toBe(changed.replace(typed.replace("Hi", ""), typed)));
+    await vi.waitFor(() =>
+      expect(visual.source).toBe(changed.replace(typed.replace("Hi", ""), typed)),
+    );
   });
 
   it("pending lines leave when another writer swaps the blocks around them", async () => {
-    await using stack = new AsyncDisposableStack();
     const original = doc("Lead.\n\nFirst.\n\nSecond.\n\nTail.");
-    const { editor } = await mount(stack, original);
+    await using visual = await mount(original);
+    const { editor } = visual;
     caretAfter(editor, "First.");
     await userEvent.keyboard("{Enter}{Enter}{Enter}{ArrowUp}");
     expect(editor.state.doc.childCount).toBe(7);
-    outside(original.replace("First.\n\nSecond.", "Second.\n\nFirst."));
+    visual.replaceSource(original.replace("First.\n\nSecond.", "Second.\n\nFirst."));
     await vi.waitFor(() => expect(editor.state.doc.textContent).toBe("Lead.Second.First.Tail."));
     expect(editor.state.doc.childCount).toBe(4);
   });
 
   it("a caret after a split stays where it was when another writer changes the formatting", async () => {
-    await using stack = new AsyncDisposableStack();
-    const { editor } = await mount(stack, doc("Lead.\n\nA \\textbf{bright} day."));
+    await using visual = await mount(doc("Lead.\n\nA \\textbf{bright} day."));
+    const { editor } = visual;
     caretAfter(editor, "bri");
     await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(latest).toContain("\\textbf{bri}\n\n\\textbf{ght}"));
-    outside(latest.replaceAll("\\textbf", "\\textit"));
+    await vi.waitFor(() => expect(visual.source).toContain("\\textbf{bri}\n\n\\textbf{ght}"));
+    visual.replaceSource(visual.source.replaceAll("\\textbf", "\\textit"));
     await vi.waitFor(() => expect(editor.state.doc.textContent).toContain("ght day."));
     await userEvent.keyboard("{Backspace}");
-    await vi.waitFor(() => expect(latest).not.toContain("\\textit{bri}\n\n"));
-    expect(latest).toContain("day.");
+    await vi.waitFor(() => expect(visual.source).not.toContain("\\textit{bri}\n\n"));
+    expect(visual.source).toContain("day.");
     expect(editor.state.doc.textContent).toContain("A bright day.");
   });
 });
 
 describe("an edit undone by hand writes back the bytes that were there", () => {
-  const typeThenErase = async (editor: Editor, original: string) => {
+  const typeThenErase = async (visual: MountedVisual, original: string) => {
+    const { editor } = visual;
     caretAfter(editor, "First.");
     await userEvent.keyboard("{Enter}Hi");
-    await vi.waitFor(() => expect(latest).toContain("Hi"));
+    await vi.waitFor(() => expect(visual.source).toContain("Hi"));
     await userEvent.keyboard("{Backspace}{Backspace}");
-    await vi.waitFor(() => expect(latest).not.toContain("H"));
-    expect(await settle(editor, "z")).toBe(original.replace("Lead.", "zLead."));
+    await vi.waitFor(() => expect(visual.source).not.toContain("H"));
+    expect(await settle(visual, "z")).toBe(original.replace("Lead.", "zLead."));
   };
-  const splitThenJoin = async (editor: Editor, original: string, at: string) => {
+  const splitThenJoin = async (visual: MountedVisual, original: string, at: string) => {
+    const { editor } = visual;
     caretAfter(editor, at);
     await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(latest).not.toBe(original));
+    await vi.waitFor(() => expect(visual.source).not.toBe(original));
     await userEvent.keyboard("{Backspace}");
-    expect(await settle(editor, "z")).toBe(original.replace("Lead.", "zLead."));
+    expect(await settle(visual, "z")).toBe(original.replace("Lead.", "zLead."));
   };
 
   it.each([
     ["at the top level", "First.\n\n  Second."],
     ["inside a quote", "\\begin{quote}\nFirst.\n\n  Second.\n\\end{quote}"],
   ])("typing a new paragraph then erasing it, %s", async (_case, body) => {
-    await using stack = new AsyncDisposableStack();
     const original = doc(`Lead.\n\n${body}`);
-    const { editor } = await mount(stack, original);
-    await typeThenErase(editor, original);
+    await using visual = await mount(original);
+    await typeThenErase(visual, original);
   });
 
   it.each([
@@ -502,18 +434,17 @@ describe("an edit undone by hand writes back the bytes that were there", () => {
     ["a group inside a quote", "\\begin{quote}\nA \\textbf{bright} day.\n\\end{quote}"],
     ["two authored groups side by side", "A \\textbf{bri}\\textbf{ght} day."],
   ])("splitting %s then joining it", async (_case, body) => {
-    await using stack = new AsyncDisposableStack();
     const original = doc(`Lead.\n\n${body}`);
-    const { editor } = await mount(stack, original);
-    await splitThenJoin(editor, original, "bri");
+    await using visual = await mount(original);
+    await splitThenJoin(visual, original, "bri");
   });
 
   it("two authored groups side by side stay two when the paragraph changes", async () => {
-    await using stack = new AsyncDisposableStack();
-    const { editor } = await mount(stack, doc("A \\textbf{bri}\\textbf{ght} day."));
+    await using visual = await mount(doc("A \\textbf{bri}\\textbf{ght} day."));
+    const { editor } = visual;
     caretAfter(editor, "day");
     await userEvent.keyboard("s");
-    await vi.waitFor(() => expect(latest).toBe(doc("A \\textbf{bri}\\textbf{ght} days.")));
+    await vi.waitFor(() => expect(visual.source).toBe(doc("A \\textbf{bri}\\textbf{ght} days.")));
   });
 });
 
@@ -524,45 +455,48 @@ describe("completing a new paragraph writes only what was typed", () => {
     ["straight on", async () => {}],
     [
       "after a letter typed and undone",
-      async (editor: Editor) => {
+      async (visual: MountedVisual) => {
+        const { editor } = visual;
         editor.view.dispatch(closeHistory(editor.state.tr));
         await userEvent.keyboard("X");
-        await vi.waitFor(() => expect(latest).toContain("texX"));
+        await vi.waitFor(() => expect(visual.source).toContain("texX"));
         await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-        await vi.waitFor(() => expect(latest).not.toContain("texX"));
+        await vi.waitFor(() => expect(visual.source).not.toContain("texX"));
       },
     ],
     [
       "after another writer changes the comment and back",
-      async (editor: Editor) => {
-        const written = latest;
-        outside(written.replace("% note", "% changed"));
+      async (visual: MountedVisual) => {
+        const { editor } = visual;
+        const written = visual.source;
+        visual.replaceSource(written.replace("% note", "% changed"));
         await vi.waitFor(() => expect(editor.state.doc.textContent).toContain("Old tex"));
-        outside(written);
-        await vi.waitFor(() => expect(latest).toBe(written));
+        visual.replaceSource(written);
+        await vi.waitFor(() => expect(visual.source).toBe(written));
         caretAfter(editor, "Old tex");
       },
     ],
     [
       "after another writer changes the comment",
-      async (editor: Editor) => {
-        outside(latest.replace("% note", "% changed"));
-        await vi.waitFor(() => expect(latest).toContain("% changed"));
+      async (visual: MountedVisual) => {
+        const { editor } = visual;
+        visual.replaceSource(visual.source.replace("% note", "% changed"));
+        await vi.waitFor(() => expect(visual.source).toContain("% changed"));
         caretAfter(editor, "Old tex");
       },
     ],
   ])("%s", async (_case, between) => {
-    await using stack = new AsyncDisposableStack();
-    const { editor } = await mount(stack, doc(source));
+    await using visual = await mount(doc(source));
+    const { editor } = visual;
     caretAfter(editor, "First.");
     await userEvent.keyboard("{Enter}Old tex");
-    await vi.waitFor(() => expect(latest).toContain("Old tex\n"));
-    await between(editor);
+    await vi.waitFor(() => expect(visual.source).toContain("Old tex\n"));
+    await between(visual);
     await userEvent.keyboard("t.");
-    const expected = latest.includes("% changed")
+    const expected = visual.source.includes("% changed")
       ? completed.replace("% note", "% changed")
       : completed;
-    await vi.waitFor(() => expect(latest).toBe(expected));
+    await vi.waitFor(() => expect(visual.source).toBe(expected));
   });
 });
 
@@ -588,13 +522,13 @@ describe("an edit between equal-looking paragraphs keeps the one the user kept",
     ["Old text.\n\nOld % note\ntext.\n\nTail.", "Old % note\ntext.\n\nTail."],
   ])("deleting the first of %j, in both directions, then typing", async (body, deleted) => {
     for (const backward of [false, true]) {
-      await using stack = new AsyncDisposableStack();
-      const { editor } = await mount(stack, doc(body));
+      await using visual = await mount(doc(body));
+      const { editor } = visual;
       selectStarts(editor, 0, 1, backward);
       await userEvent.keyboard("{Backspace}");
-      await vi.waitFor(() => expect(latest).toBe(doc(deleted)));
+      await vi.waitFor(() => expect(visual.source).toBe(doc(deleted)));
       await userEvent.keyboard("X");
-      await vi.waitFor(() => expect(latest).toBe(doc(deleted.replace("Old", "XOld"))));
+      await vi.waitFor(() => expect(visual.source).toBe(doc(deleted.replace("Old", "XOld"))));
     }
   });
 
@@ -602,13 +536,13 @@ describe("an edit between equal-looking paragraphs keeps the one the user kept",
     ["before", "First.", "First.\n\nOld text.X\n\nOld % note\ntext."],
     ["after", "text.", "First.\n\nOld % note\ntext.\n\nOld text.X"],
   ])("pasting equal text %s it, then typing", async (_case, at, typed) => {
-    await using stack = new AsyncDisposableStack();
-    const { editor } = await mount(stack, doc("First.\n\nOld % note\ntext."));
+    await using visual = await mount(doc("First.\n\nOld % note\ntext."));
+    const { editor } = visual;
     caretAfter(editor, at);
     await userEvent.keyboard("{Enter}");
     editor.view.pasteText("Old text.");
     await userEvent.keyboard("X");
-    await vi.waitFor(() => expect(latest).toBe(doc(typed)));
+    await vi.waitFor(() => expect(visual.source).toBe(doc(typed)));
   });
 });
 
@@ -618,23 +552,23 @@ describe("erasing a new paragraph keeps the next paragraph's indentation", () =>
     ["inside a quote", "\\begin{quote}\nFirst.\n\n  Second.\n\\end{quote}"],
     ["inside a theorem", "\\begin{theorem}\nFirst.\n\n  Second.\n\\end{theorem}"],
   ])("%s, with and without an edit to that paragraph between", async (_case, body) => {
-    await using stack = new AsyncDisposableStack();
     const original = doc(`Lead.\n\n${body}`, "\\newtheorem{theorem}{Theorem}\n");
-    const { editor } = await mount(stack, original);
+    await using visual = await mount(original);
+    const { editor } = visual;
     for (const edited of [false, true]) {
-      const before = latest;
+      const before = visual.source;
       caretAfter(editor, "First.");
       await userEvent.keyboard("{Enter}Hi");
-      await vi.waitFor(() => expect(latest).toContain("Hi"));
+      await vi.waitFor(() => expect(visual.source).toContain("Hi"));
       if (edited) {
         caretAfter(editor, "Second.");
         await userEvent.keyboard("x");
-        await vi.waitFor(() => expect(latest).toContain("Second.x"));
+        await vi.waitFor(() => expect(visual.source).toContain("Second.x"));
         caretAfter(editor, "Hi");
       }
       await userEvent.keyboard("{Backspace}{Backspace}");
       const expected = edited ? before.replace("Second.", "Second.x") : before;
-      await vi.waitFor(() => expect(latest).toBe(expected));
+      await vi.waitFor(() => expect(visual.source).toBe(expected));
       await userEvent.keyboard("{Backspace}");
     }
   });
@@ -667,24 +601,24 @@ describe("a new paragraph is written as a separator and its text at the boundary
     ],
     ["the end of the body", "First.", "First.\n\nHi"],
   ])("before %s", async (_case, body, typed) => {
-    await using stack = new AsyncDisposableStack();
-    const { editor } = await mount(stack, doc(body));
+    await using visual = await mount(doc(body));
+    const { editor } = visual;
     caretAfter(editor, "First.");
     await userEvent.keyboard("{Enter}");
     await userEvent.keyboard("Hi");
-    await vi.waitFor(() => expect(latest).toBe(doc(typed)));
+    await vi.waitFor(() => expect(visual.source).toBe(doc(typed)));
   });
 
   it.each([
     ["before its space", "First."],
     ["after its space", "First. "],
   ])("after a line with a trailing comment, the caret %s", async (_case, at) => {
-    await using stack = new AsyncDisposableStack();
-    const { editor } = await mount(stack, doc("First. % kept\n\nSecond."));
+    await using visual = await mount(doc("First. % kept\n\nSecond."));
+    const { editor } = visual;
     caretAfter(editor, at);
     await userEvent.keyboard("{Enter}");
     await userEvent.keyboard("Hi");
-    await vi.waitFor(() => expect(latest).toBe(doc("First. % kept\n\nHi\n\nSecond.")));
+    await vi.waitFor(() => expect(visual.source).toBe(doc("First. % kept\n\nHi\n\nSecond.")));
   });
 
   it.each([
@@ -692,9 +626,9 @@ describe("a new paragraph is written as a separator and its text at the boundary
     ["a display", "First.\n\\[x\\]", "\\]"],
     ["a figure", "\\begin{figure}\n\\caption{Cap}\n\\end{figure}", "\\end{figure}"],
   ])("after %s, before a comment line and an indented paragraph", async (_case, above, end) => {
-    await using stack = new AsyncDisposableStack();
     const original = doc(`${above}\n\n% note\n  Second.`);
-    const { editor } = await mount(stack, original);
+    await using visual = await mount(original);
+    const { editor } = visual;
     if (end === "First.") {
       caretAfter(editor, "First.");
       await userEvent.keyboard("{Enter}");
@@ -714,19 +648,19 @@ describe("a new paragraph is written as a separator and its text at the boundary
       );
     }
     await userEvent.keyboard("X");
-    await vi.waitFor(() => expect(latest).toBe(original.replace(end, `${end}\n\nX`)));
+    await vi.waitFor(() => expect(visual.source).toBe(original.replace(end, `${end}\n\nX`)));
   });
 
   it("at the start of the body", async () => {
-    await using stack = new AsyncDisposableStack();
-    const { editor } = await mount(stack, doc("First.\n\n  Second."));
+    await using visual = await mount(doc("First.\n\n  Second."));
+    const { editor } = visual;
     caretAfter(editor, "");
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1)));
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(editor.state.doc.firstChild?.content.size).toBe(0));
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1)));
     await userEvent.keyboard("Hi");
-    await vi.waitFor(() => expect(latest).toBe(doc("Hi\n\nFirst.\n\n  Second.")));
+    await vi.waitFor(() => expect(visual.source).toBe(doc("Hi\n\nFirst.\n\n  Second.")));
   });
 });
 
@@ -740,22 +674,22 @@ describe("the first paragraph of a list item keeps the next gap", () => {
     );
   };
   it("clears the first slot and refills it", async () => {
-    await using stack = new AsyncDisposableStack();
-    const { editor } = await mount(stack, list("Mid\n\n  Last."));
+    await using visual = await mount(list("Mid\n\n  Last."));
+    const { editor } = visual;
     selectMid(editor);
     await userEvent.keyboard("{Backspace}");
-    await vi.waitFor(() => expect(latest).toBe(list("\n\n  Last.")));
+    await vi.waitFor(() => expect(visual.source).toBe(list("\n\n  Last.")));
     await userEvent.keyboard("New");
-    await vi.waitFor(() => expect(latest).toBe(list("New\n\n  Last.")));
+    await vi.waitFor(() => expect(visual.source).toBe(list("New\n\n  Last.")));
   });
   it.each(["\n\n  Last.", "\n\n% keep\n  Last.", "\n\n\n\n% keep\n  Last.", "\\par\n  Last."])(
     "splits with %j",
     async (gap) => {
-      await using stack = new AsyncDisposableStack();
-      const { editor } = await mount(stack, list("First." + gap));
+      await using visual = await mount(list("First." + gap));
+      const { editor } = visual;
       caretAfter(editor, "First.");
       await userEvent.keyboard("{Enter}New");
-      await vi.waitFor(() => expect(latest).toBe(list("First.\n\\item New" + gap)));
+      await vi.waitFor(() => expect(visual.source).toBe(list("First.\n\\item New" + gap)));
     },
   );
 });

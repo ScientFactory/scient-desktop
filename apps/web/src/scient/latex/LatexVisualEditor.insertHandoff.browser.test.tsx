@@ -1,21 +1,14 @@
 import { updateClientSettings } from "../../hooks/useSettings";
 import "../../index.css";
 import "./scient-latex.css";
-import { useState } from "react";
 import type { Editor } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
 
-import { act, render } from "../../../test/render";
-import { LatexVisualEditor } from "./LatexVisualEditor";
-import {
-  readMountedLatexVisualTestEditor,
-  stubLatexReadingFonts,
-  useLatexVisualTestOwner,
-} from "./latexVisualTestOwner";
-import { clearVisualDraft } from "./visualDrafts";
-import { clearTypingDraft } from "./visualTyping";
+import { act } from "../../../test/render";
+import { stubLatexReadingFonts } from "./latexVisualTestOwner";
+import { mountVisual } from "./latexVisualBrowser.testkit";
 
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
@@ -29,50 +22,7 @@ Before text after.
 async function mount(source = SOURCE) {
   // These commands start in the optional formatting row.
   await updateClientSettings({ formattingRowVisible: true });
-  const shown = { source };
-  function Harness() {
-    const [value, setValue] = useState(source);
-    const owner = useLatexVisualTestOwner(value);
-    return (
-      <LatexVisualEditor
-        draftKey={KEY}
-        fileRevision="r1"
-        source={value}
-        sourceSnapshot={owner.snapshot}
-        disabled={false}
-        onEditingChange={() => {}}
-        onOpenSource={() => {}}
-        onEdit={(request) => {
-          const outcome = owner.edit(request);
-          if (outcome.accepted) {
-            shown.source = outcome.snapshot.source;
-            setValue(outcome.snapshot.source);
-          }
-          return outcome;
-        }}
-      />
-    );
-  }
-  const container = document.createElement("div");
-  container.style.cssText = "display:flex;flex-direction:column;width:1000px;height:800px";
-  document.body.append(container);
-  const screen = await render(<Harness />, { container, router: false });
-  let editor: Editor | null = null;
-  await expect
-    .poll(() => {
-      editor = readMountedLatexVisualTestEditor(screen.container);
-      return !!editor && editor.view.dom.dataset.latexLoading === undefined;
-    })
-    .toBe(true);
-  return {
-    editor: editor!,
-    shown,
-    [Symbol.asyncDispose]: async () => {
-      await screen[Symbol.asyncDispose]();
-      clearVisualDraft(KEY);
-      clearTypingDraft(KEY);
-    },
-  };
+  return mountVisual(KEY, source, { readiness: "typing" });
 }
 
 /** Selects `text` in the paragraph, or places the caret after "Before" when `text` is empty. */
@@ -113,7 +63,7 @@ describe("typing right after an insert command", () => {
     await select(mounted.editor, "text");
     await acceptAndType("Insert", ["References"], /^Footnote/u);
     // The note's field opens with the caret before the moved text, as when typing later.
-    await expect.poll(() => mounted.shown.source).toMatch(/Before \\footnote\{qtext\} after\./u);
+    await expect.poll(() => mounted.source).toMatch(/Before \\footnote\{qtext\} after\./u);
   });
 
   it("puts the key in a footnote added at the caret", async () => {
@@ -121,7 +71,7 @@ describe("typing right after an insert command", () => {
     await using mounted = await mount();
     await select(mounted.editor, "");
     await acceptAndType("Insert", ["References"], /^Footnote/u);
-    await expect.poll(() => mounted.shown.source).toContain(String.raw`Before\footnote{q} text`);
+    await expect.poll(() => mounted.source).toContain(String.raw`Before\footnote{q} text`);
   });
 
   it("puts the key in a new table's first cell", async () => {
@@ -129,10 +79,8 @@ describe("typing right after an insert command", () => {
     await using mounted = await mount();
     await select(mounted.editor, "");
     await acceptAndType("Insert", ["Table"], /^Insert table with/u);
-    await expect
-      .poll(() => mounted.shown.source)
-      .toMatch(/\\begin\{tabular\}[^]*q[^]*\\end\{tabular\}/u);
-    expect(mounted.shown.source).toContain("text after.");
+    await expect.poll(() => mounted.source).toMatch(/\\begin\{tabular\}[^]*q[^]*\\end\{tabular\}/u);
+    expect(mounted.source).toContain("text after.");
   });
 
   it.each([/^Inline math/u, /^Display math/u])(
@@ -142,8 +90,8 @@ describe("typing right after an insert command", () => {
       await using mounted = await mount();
       await select(mounted.editor, "");
       await acceptAndType("Math", [], item, "menuitemradio");
-      await expect.poll(() => mounted.shown.source).toMatch(/(\\\(|\\\[)\s*q\s*(\\\)|\\\])/u);
-      expect(mounted.shown.source).toContain("text after.");
+      await expect.poll(() => mounted.source).toMatch(/(\\\(|\\\[)\s*q\s*(\\\)|\\\])/u);
+      expect(mounted.source).toContain("text after.");
     },
   );
 
@@ -165,9 +113,7 @@ describe("typing right after an insert command", () => {
     await using mounted = await mount();
     await select(mounted.editor, "");
     await acceptAndType("Insert", ["Theorems & proofs"], /^Theorem$/u);
-    await expect
-      .poll(() => mounted.shown.source)
-      .toMatch(/\\begin\{theorem\}[^]*q[^]*\\end\{theorem\}/u);
+    await expect.poll(() => mounted.source).toMatch(/\\begin\{theorem\}[^]*q[^]*\\end\{theorem\}/u);
   });
 });
 
@@ -207,7 +153,7 @@ Before.
       await userEvent.click(outside);
       await userEvent.keyboard("Mid");
       await expect
-        .poll(() => mounted.shown.source)
+        .poll(() => mounted.source)
         .toContain(String.raw`\begin{figure}\includegraphics{f}\caption{q}\end{figure}`);
       expect(outside.value).toBe("Mid");
       await expect.element(caption).toHaveValue("q");

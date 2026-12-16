@@ -1,81 +1,20 @@
-import { render as _fixtureRender } from "../../../test/render";
 import type { Editor } from "@tiptap/core";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vitest/browser";
 
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
-import { LatexVisualEditor } from "./LatexVisualEditor";
-import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
-import { clearVisualDraft } from "./visualDrafts";
+import { mountVisual, article as doc } from "./latexVisualBrowser.testkit";
 import "./scient-latex.css";
 import { pagedLayoutSettled } from "./latexPagedGeometry";
 
-const draftKey = "browser-paged-glue";
+const mount = (source: string, width = 1200) =>
+  mountVisual("browser-paged-glue", source, { width });
 const ARABIC =
   "\\usepackage{fontspec}\n\\usepackage{polyglossia}\n\\setdefaultlanguage{arabic}\n\\setotherlanguage{english}\n";
-let latest = "";
-
-async function mount(stack: AsyncDisposableStack, initial: string, width = 1200) {
-  latest = initial;
-  clearVisualDraft(draftKey);
-  function Harness() {
-    const [source, setSource] = useState(initial);
-    const owner = useLatexVisualTestOwner(source);
-    return (
-      <LatexVisualEditor
-        sourceSnapshot={owner.snapshot}
-        draftKey={draftKey}
-        fileRevision="r1"
-        source={source}
-        disabled={false}
-        onEditingChange={() => {}}
-        onOpenSource={() => {}}
-        onEdit={(request) => {
-          const result = owner.edit(request);
-          if (result.accepted) {
-            latest = result.snapshot.source;
-            setSource(result.snapshot.source);
-          }
-          return result;
-        }}
-      />
-    );
-  }
-  await page.viewport(1400, 900);
-  const container = document.createElement("div");
-  Object.assign(container.style, { width: `${width}px`, height: "900px" });
-  document.body.append(container);
-  stack.defer(() => {
-    container.remove();
-    clearVisualDraft(draftKey);
-  });
-  stack.use(await _fixtureRender(<Harness />, { container, router: false }));
-  await expect
-    .poll(
-      () =>
-        (
-          container.querySelector(".scient-latex-visual-document") as
-            | (HTMLElement & { editor?: Editor })
-            | null
-        )?.editor,
-    )
-    .toBeTruthy();
-  const editor = (
-    container.querySelector(".scient-latex-visual-document") as HTMLElement & { editor: Editor }
-  ).editor;
-  await expect
-    .poll(() => editor.view.dom.hasAttribute("data-latex-loading"), { timeout: 15000 })
-    .toBe(false);
-  return { editor, container };
-}
-
-const doc = (body: string, preamble = "") =>
-  `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
 
 /** Paragraphs of rising length, each followed by an equation, so some need TeX's interword shrink. */
 function source(words: string, filler: string, preamble = "") {
@@ -116,16 +55,16 @@ describe("an equation after a paragraph that interword shrink shortens", () => {
     async (_case, width, words, filler, preamble) => {
       const text = source(words, filler, preamble);
       {
-        await using stack = new AsyncDisposableStack();
-        const { editor, container } = await mount(stack, text, width);
+        await using visual = await mount(text, width);
+        const { editor, container } = visual;
         expect(await settled(editor, container)).toEqual([]);
         expect(container.querySelector("p[data-paged-glue]")).not.toBeNull();
       }
-      await using stack = new AsyncDisposableStack();
-      const { editor, container } = await mount(stack, text, width);
+      await using visual = await mount(text, width);
+      const { editor, container } = visual;
       expect(await settled(editor, container)).toEqual([]);
       editor.view.dispatch(editor.state.tr.insertText("x", 1));
-      await vi.waitFor(() => expect(latest).not.toBe(text));
+      await vi.waitFor(() => expect(visual.source).not.toBe(text));
       expect(await settled(editor, container)).toEqual([]);
     },
   );

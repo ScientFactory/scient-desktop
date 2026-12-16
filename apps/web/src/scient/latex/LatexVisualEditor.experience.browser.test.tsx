@@ -1,7 +1,6 @@
-import { render as _fixtureRender } from "../../../test/render";
 import type { Editor } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
 
@@ -10,87 +9,12 @@ vi.mock("~/scient/presentation/ScientTooltip", () => ({
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
-import { LatexVisualEditor } from "./LatexVisualEditor";
-import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
-import { clearVisualDraft } from "./visualDrafts";
 import { setLatexParagraphDirection } from "./latexParagraphDirection";
+import { mountVisual, caretAfter, article as doc } from "./latexVisualBrowser.testkit";
 import "./scient-latex.css";
 
-const draftKey = "browser-experience";
-let latest = "";
-
-async function mount(stack: AsyncDisposableStack, initial: string, width = 1200) {
-  latest = initial;
-  clearVisualDraft(draftKey);
-  function Harness() {
-    const [source, setSource] = useState(initial);
-    const owner = useLatexVisualTestOwner(source);
-    return (
-      <LatexVisualEditor
-        sourceSnapshot={owner.snapshot}
-        draftKey={draftKey}
-        fileRevision="r1"
-        source={source}
-        disabled={false}
-        onEditingChange={() => {}}
-        onOpenSource={() => {}}
-        onEdit={(request) => {
-          const result = owner.edit(request);
-          if (result.accepted) {
-            latest = result.snapshot.source;
-            setSource(result.snapshot.source);
-          }
-          return result;
-        }}
-      />
-    );
-  }
-  await page.viewport(1400, 900);
-  const container = document.createElement("div");
-  Object.assign(container.style, { width: `${width}px`, height: "900px" });
-  document.body.append(container);
-  stack.defer(() => {
-    container.remove();
-    clearVisualDraft(draftKey);
-  });
-  stack.use(await _fixtureRender(<Harness />, { container, router: false }));
-  await expect
-    .poll(
-      () =>
-        (
-          container.querySelector(".scient-latex-visual-document") as
-            | (HTMLElement & { editor?: Editor })
-            | null
-        )?.editor,
-    )
-    .toBeTruthy();
-  const editor = (
-    container.querySelector(".scient-latex-visual-document") as HTMLElement & { editor: Editor }
-  ).editor;
-  await expect
-    .poll(() => editor.view.dom.hasAttribute("data-latex-loading"), { timeout: 15000 })
-    .toBe(false);
-  return { editor, container };
-}
-
-/** Puts the caret after the first occurrence of `before` in the document text. */
-function caretAfter(editor: Editor, before: string) {
-  let target = -1;
-  editor.state.doc.descendants((node, position) => {
-    if (target >= 0 || !node.isText) return target < 0;
-    const at = node.text!.indexOf(before);
-    if (at >= 0) target = position + at + before.length;
-    return false;
-  });
-  expect(target, before).toBeGreaterThan(0);
-  editor.view.dispatch(
-    editor.state.tr.setSelection(TextSelection.create(editor.state.doc, target)),
-  );
-  editor.view.focus();
-}
-
-const doc = (body: string, preamble = "") =>
-  `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
+const mount = (source: string, width = 1200) =>
+  mountVisual("browser-experience", source, { width });
 
 it.each([
   ["inside a word", "runs lo", ""],
@@ -101,27 +25,27 @@ it.each([
     "\\usepackage{polyglossia}\n\\setdefaultlanguage{hebrew}\n\\setotherlanguage{english}\n",
   ],
 ])("Backspace joins back what Enter split in a quote, %s", async (_case, before, preamble) => {
-  await using stack = new AsyncDisposableStack();
   const original = doc(
     preamble.includes("hebrew")
       ? "\\begin{quote}\nציטוט ארוך מתוך המאמר המקורי, שנמשך לאורך.\n\\end{quote}\n\nסוף."
       : "\\begin{quote}\nA quoted paragraph that runs long enough to wrap.\n\\end{quote}\n\nNext.",
     preamble,
   );
-  const { editor } = await mount(stack, original);
+  await using visual = await mount(original);
+  const { editor } = visual;
   caretAfter(editor, before);
   await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(latest).not.toBe(original));
+  await vi.waitFor(() => expect(visual.source).not.toBe(original));
   expect(editor.state.doc.firstChild!.childCount).toBe(2);
   await userEvent.keyboard("{Backspace}");
-  await vi.waitFor(() => expect(latest).toBe(original));
+  await vi.waitFor(() => expect(visual.source).toBe(original));
   expect(editor.state.doc.firstChild!.type.name).toBe("blockquote");
   expect(editor.state.doc.firstChild!.childCount).toBe(1);
 });
 
 it("Escape in the search field forgets the search and returns to the text", async () => {
-  await using stack = new AsyncDisposableStack();
-  const { editor } = await mount(stack, doc("A cohort of words.\n\nAnother cohort."));
+  await using visual = await mount(doc("A cohort of words.\n\nAnother cohort."));
+  const { editor } = visual;
   const field = page.getByRole("textbox", { name: /^Search/u });
   for (const query of ["cohort", ""]) {
     await field.click();
@@ -132,15 +56,15 @@ it("Escape in the search field forgets the search and returns to the text", asyn
     expect(editor.view.hasFocus(), query).toBe(true);
   }
   await userEvent.keyboard("x");
-  await vi.waitFor(() => expect(latest).toContain("x"));
+  await vi.waitFor(() => expect(visual.source).toContain("x"));
 });
 
 it.each(["Backspace", "Delete"])(
   "%s removes a source box an arrow key selected, as its Delete button does",
   async (key) => {
-    await using stack = new AsyncDisposableStack();
     const original = doc("\\section{Boxes}\nBefore the box.\n\n\\mystery{*}\n\nAfter the box.");
-    const { editor } = await mount(stack, original);
+    await using visual = await mount(original);
+    const { editor } = visual;
     caretAfter(editor, key === "Backspace" ? "Before the box." : "");
     if (key === "Delete") {
       let after = -1;
@@ -157,19 +81,19 @@ it.each(["Backspace", "Delete"])(
     editor.view.dom.dispatchEvent(
       new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true }),
     );
-    expect(latest).toBe(original);
+    expect(visual.source).toBe(original);
     await userEvent.keyboard(`{${key}}`);
-    await vi.waitFor(() => expect(latest).toBe(original.replace("\\mystery{*}", "")));
+    await vi.waitFor(() => expect(visual.source).toBe(original.replace("\\mystery{*}", "")));
     expect(editor.state.doc.textContent).not.toContain("mystery");
     editor.commands.undo();
-    await vi.waitFor(() => expect(latest).toBe(original));
+    await vi.waitFor(() => expect(visual.source).toBe(original));
   },
 );
 
 it("Escape cancels an open source box's draft from its field or from the text", async () => {
-  await using stack = new AsyncDisposableStack();
   const original = doc("Before the box.\n\n\\mystery{*}\n\nAfter the box.");
-  const { editor } = await mount(stack, original);
+  await using visual = await mount(original);
+  const { editor } = visual;
   for (const from of ["field", "text"]) {
     await page.getByRole("button", { name: "Edit this block’s LaTeX" }).click();
     const field = page.getByRole("textbox", { name: "Block LaTeX source" });
@@ -179,7 +103,7 @@ it("Escape cancels an open source box's draft from its field or from the text", 
     if (from === "text") caretAfter(editor, "After the box.");
     await userEvent.keyboard("{Escape}");
     await expect.element(field).not.toBeInTheDocument();
-    expect(latest, from).toBe(original);
+    expect(visual.source, from).toBe(original);
   }
   await page.getByRole("button", { name: "Edit this block’s LaTeX" }).click();
   await expect
@@ -188,8 +112,8 @@ it("Escape cancels an open source box's draft from its field or from the text", 
 });
 
 it("copies a selected source box with its source as the HTML part's text too", async () => {
-  await using stack = new AsyncDisposableStack();
-  const { editor } = await mount(stack, doc("Before.\n\n\\mystery{*} % all\n\nAfter."));
+  await using visual = await mount(doc("Before.\n\n\\mystery{*} % all\n\nAfter."));
+  const { editor } = visual;
   caretAfter(editor, "Before.");
   await userEvent.keyboard("{ArrowDown}");
   expect(editor.state.selection).toBeInstanceOf(NodeSelection);
@@ -205,9 +129,9 @@ it("copies a selected source box with its source as the HTML part's text too", a
 it.each([1200, 540, 300])(
   "Fit width opens with body text of at least 12 px in a %i px panel, the page no wider than it",
   async (width) => {
-    await using stack = new AsyncDisposableStack();
     const words = "Words that wrap across the line of a narrow page. ".repeat(12);
-    const { editor, container } = await mount(stack, doc(`${words}\n\n${words}`), width);
+    await using visual = await mount(doc(`${words}\n\n${words}`), width);
+    const { editor, container } = visual;
     const scroll = container.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
     const paper = container.querySelector<HTMLElement>(".scient-latex-visual-paper")!;
     const paragraph = editor.view.dom.querySelector("p")!;
@@ -222,20 +146,20 @@ it.each([1200, 540, 300])(
       );
     });
     // The text reflows inside the page; nothing was written.
-    expect(latest).toBe(doc(`${words}\n\n${words}`));
+    expect(visual.source).toBe(doc(`${words}\n\n${words}`));
   },
 );
 
 it.each([520, 1200])(
   "Fit width keeps 12 px portrait text in a %i px panel beside a landscape page, which fits too",
   async (width) => {
-    await using stack = new AsyncDisposableStack();
     const words = "Words that wrap across the line of a narrow page. ".repeat(6);
     const source = doc(
       `${words}\n\n\\begin{landscape}\nWide page.\n\\end{landscape}`,
       "\\usepackage{pdflscape}\n",
     );
-    const { editor, container } = await mount(stack, source, width);
+    await using visual = await mount(source, width);
+    const { editor, container } = visual;
     const scroll = container.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
     const paper = container.querySelector<HTMLElement>(".scient-latex-visual-paper")!;
     const [portrait, wide] = [...editor.view.dom.querySelectorAll("p")];
@@ -252,7 +176,7 @@ it.each([520, 1200])(
       expect(paper.getBoundingClientRect().width).toBeLessThanOrEqual(scroll.clientWidth);
     });
     expect(wide!.textContent).toBe("Wide page.");
-    expect(latest).toBe(source);
+    expect(visual.source).toBe(source);
   },
 );
 
@@ -261,11 +185,10 @@ it.each([
   ["[colorlinks]", null],
   ["[hidelinks]", null],
 ])("a link takes hyperref's frame%s as in the PDF", async (options, frame) => {
-  await using stack = new AsyncDisposableStack();
-  const { container } = await mount(
-    stack,
+  await using visual = await mount(
     doc("See \\href{https://example.org}{the site} now.", `\\usepackage${options}{hyperref}\n`),
   );
+  const { container } = visual;
   const link = await vi.waitFor(() => {
     const found = container.querySelector<HTMLElement>('[data-link="url"] > button');
     expect(found).not.toBeNull();
@@ -319,8 +242,8 @@ it.each([
 ])(
   "nested lists take LaTeX's standard markers unless the document sets them (%j)",
   async (preamble, standard) => {
-    await using stack = new AsyncDisposableStack();
-    const { container } = await mount(stack, doc(nestedLists, preamble));
+    await using visual = await mount(doc(nestedLists, preamble));
+    const { container } = visual;
     await vi.waitFor(() => expect(markers(container)).toHaveLength(8));
     const shown = markers(container);
     if (standard) {
@@ -355,12 +278,11 @@ it.each([
     'counter(list-item, lower-alpha) ") "',
   ],
 ])("%s before the list reaches its drawn label", async (_case, preamble, lead, marker) => {
-  await using stack = new AsyncDisposableStack();
   const list = "\\begin{enumerate}\n\\item One\n\\end{enumerate}";
-  const { container } = await mount(
-    stack,
+  await using visual = await mount(
     doc(`${lead}${list}${lead.startsWith("{") ? "}" : ""}`, preamble),
   );
+  const { container } = visual;
   await vi.waitFor(() => expect(markers(container)).toEqual([expect.stringContaining(marker)]));
 });
 
@@ -375,11 +297,10 @@ it.each([
 ])(
   "a description term keeps LaTeX's label gap before its text in %s",
   async (_case, term, body, preamble) => {
-    await using stack = new AsyncDisposableStack();
-    const { container } = await mount(
-      stack,
+    await using visual = await mount(
       doc(`\\begin{description}\n\\item[${term}] ${body}\n\\end{description}`, preamble),
     );
+    const { container } = visual;
     const label = await vi.waitFor(() => {
       const found = container.querySelector<HTMLInputElement>("[data-description-item-label]");
       expect(found?.value).toBe(term);
@@ -394,12 +315,12 @@ it.each([
 );
 
 it("draws a number range in a Hebrew line in the text's own direction, as the PDF prints 65--18", async () => {
-  await using stack = new AsyncDisposableStack();
   const source = doc(
     "נבדקו משתתפים בגילאים 18--65 ומקדם 0.35--0.49 בסך הכול.",
     "\\usepackage{polyglossia}\n\\setdefaultlanguage{hebrew}\n\\setotherlanguage{english}\n",
   );
-  const { editor } = await mount(stack, source);
+  await using visual = await mount(source);
+  const { editor } = visual;
   for (const [first, last] of [
     ["18", "65"],
     ["0.35", "0.49"],
@@ -423,7 +344,7 @@ it("draws a number range in a Hebrew line in the text's own direction, as the PD
     };
     expect(box(first).left, first).toBeGreaterThan(box(last).left);
   }
-  expect(latest).toBe(source);
+  expect(visual.source).toBe(source);
 });
 
 it.each([
@@ -433,14 +354,13 @@ it.each([
     "מקורות",
   ],
 ])("the bibliography heading follows the document's language (%j)", async (preamble, heading) => {
-  await using stack = new AsyncDisposableStack();
-  const { container } = await mount(
-    stack,
+  await using visual = await mount(
     doc(
       "Text \\cite{a}.\n\n\\begin{thebibliography}{9}\n\\bibitem{a} A. Author. Title. 2020.\n\\end{thebibliography}",
       preamble,
     ),
   );
+  const { container } = visual;
   await vi.waitFor(() =>
     expect(container.querySelector(".scient-latex-bibliography-preview h2")?.textContent).toBe(
       heading,
@@ -456,11 +376,11 @@ it.each([
 ])(
   "Enter on an empty last %s item leaves the list, as in Markdown (%j before, %j after)",
   async (kind, top, after) => {
-    await using stack = new AsyncDisposableStack();
     const list = `\\begin{${kind}}\n\\item One\n\\item Two\n\\end{${kind}}`;
     const preamble = top ? "\\title{Stress}\n\\author{Ada}\n" : "";
     const original = doc(`${top}Before.\n\n${list}${after}`, preamble);
-    const { editor } = await mount(stack, original);
+    await using visual = await mount(original);
+    const { editor } = visual;
     caretAfter(editor, "Two");
     await userEvent.keyboard("{Enter}");
     await userEvent.keyboard("{Enter}");
@@ -468,7 +388,7 @@ it.each([
     expect(editor.state.selection.$from.depth).toBe(1);
     await userEvent.keyboard("After list.");
     await vi.waitFor(() =>
-      expect(latest).toBe(doc(`${top}Before.\n\n${list}\n\nAfter list.${after}`, preamble)),
+      expect(visual.source).toBe(doc(`${top}Before.\n\n${list}\n\nAfter list.${after}`, preamble)),
     );
   },
 );
@@ -478,9 +398,9 @@ it.each([
   ["\\usepackage{hyperref}\n", "", "\\url{https://example.org/a_b}"],
   ["\\usepackage{hyperref}\n", "the site", "\\href{https://example.org/a_b}{the site}"],
 ])("a link with %j and text %j is written as %s", async (preamble, text, written) => {
-  await using stack = new AsyncDisposableStack();
   const original = doc("Visit now.", preamble);
-  const { editor } = await mount(stack, original);
+  await using visual = await mount(original);
+  const { editor } = visual;
   caretAfter(editor, "Visit ");
   await userEvent.keyboard("{ControlOrMeta>}k{/ControlOrMeta}");
   const destination = page.getByRole("textbox", { name: "Link destination" });
@@ -488,7 +408,7 @@ it.each([
   if (text) await page.getByRole("textbox", { name: "Link text" }).fill(text);
   await destination.fill("https://example.org/a_b");
   await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(latest).toBe(doc(`Visit ${written}now.`, preamble)));
+  await vi.waitFor(() => expect(visual.source).toBe(doc(`Visit ${written}now.`, preamble)));
 });
 
 it.each([
@@ -503,25 +423,25 @@ it.each([
 ])(
   "Right to left on a paragraph adds only the setup it lacks, undone in one step (%j, %j)",
   async (engine, preamble, allowed) => {
-    await using stack = new AsyncDisposableStack();
     const original = engine + doc("Text here.\n\nNeighbour.", preamble);
-    const { editor } = await mount(stack, original);
+    await using visual = await mount(original);
+    const { editor } = visual;
     caretAfter(editor, "Text");
-    const setup = latest.slice(0, latest.indexOf("\\begin{document}"));
+    const setup = visual.source.slice(0, visual.source.indexOf("\\begin{document}"));
     setLatexParagraphDirection(
       editor.state,
       (tr) => editor.view.dispatch(tr),
       "rtl",
-      latest,
+      visual.source,
       setup,
     );
     if (!allowed) {
       // Visual never rewrites a declared engine; pdfLaTeX cannot set bidi.
-      expect(latest).toBe(original);
+      expect(visual.source).toBe(original);
       return;
     }
-    await vi.waitFor(() => expect(latest).toContain("\\begin{RTL}\nText here.\n\\end{RTL}"));
-    const added = latest.slice(0, latest.indexOf("\\begin{document}"));
+    await vi.waitFor(() => expect(visual.source).toContain("\\begin{RTL}\nText here.\n\\end{RTL}"));
+    const added = visual.source.slice(0, visual.source.indexOf("\\begin{document}"));
     expect(added.match(/% !TEX program/gu)?.length ?? 0).toBe(
       engine || !preamble.includes("polyglossia") ? 1 : 0,
     );
@@ -529,7 +449,7 @@ it.each([
     expect(added.includes("\\usepackage{bidi}")).toBe(!preamble.includes("polyglossia"));
     editor.view.focus();
     await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-    await vi.waitFor(() => expect(latest).toBe(original));
+    await vi.waitFor(() => expect(visual.source).toBe(original));
   },
 );
 
@@ -562,9 +482,9 @@ it.each(
   "Backspace at the start of an item lifts it out of %s (typed first: %s)",
   async (_case, typed, file, open, after) => {
     // The lifted paragraph and the list both have id 0: neither is bound to the other.
-    await using stack = new AsyncDisposableStack();
     const original = file(`${open}${twoItems}\\end{enumerate}${after}`);
-    const { editor } = await mount(stack, original);
+    await using visual = await mount(original);
+    const { editor } = visual;
     if (typed) {
       caretAfter(editor, "First");
       await userEvent.keyboard("X");
@@ -577,7 +497,7 @@ it.each(
     await userEvent.keyboard("{Backspace}");
     const first = typed ? "FirstX" : "First";
     const lifted = file(`${open}\\item ${first}\n\\end{enumerate}\n\nSecond${after}`);
-    await vi.waitFor(() => expect(latest).toBe(lifted));
+    await vi.waitFor(() => expect(visual.source).toBe(lifted));
     const { $from } = editor.state.selection;
     expect($from.parent.textContent).toBe("Second");
     expect($from.node(-1).type.name).not.toBe("listItem");
@@ -620,91 +540,90 @@ it.each([
       doc(`\\begin{theorem}\n${text}\n\\end{theorem}`, "\\newtheorem{theorem}{Theorem}\n");
     let saved = "";
     {
-      await using stack = new AsyncDisposableStack();
-      const { editor } = await mount(stack, file(body.replace("First", "FirstX")));
+      await using visual = await mount(file(body.replace("First", "FirstX")));
+      const { editor } = visual;
       select(editor, at, whole);
       expect(press(editor, key)).toBe(true);
-      await vi.waitFor(() => expect(latest).not.toBe(file(body.replace("First", "FirstX"))));
-      saved = latest;
+      await vi.waitFor(() => expect(visual.source).not.toBe(file(body.replace("First", "FirstX"))));
+      saved = visual.source;
     }
-    await using stack = new AsyncDisposableStack();
-    const { editor } = await mount(stack, file(body));
+    await using visual = await mount(file(body));
+    const { editor } = visual;
     // The typing and the key run in one task: the typing is still unwritten when the key comes.
     caretAfter(editor, "First");
     editor.view.dispatch(editor.state.tr.insertText("X"));
     select(editor, at, whole);
     expect(press(editor, key)).toBe(true);
-    await vi.waitFor(() => expect(latest).toBe(saved));
+    await vi.waitFor(() => expect(visual.source).toBe(saved));
   },
 );
-
-const prose = (body: string, preamble = "") =>
-  `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
 
 it.each([
   ["a paragraph", "It is done."],
   ["a heading", "\\section{It is done}"],
   ["a list item", "\\begin{itemize}\n\\item It is done.\n\\end{itemize}"],
 ])("an apostrophe typed in %s is written as ' and shown as ’", async (_case, body) => {
-  await using stack = new AsyncDisposableStack();
-  const original = prose(body);
-  const { editor } = await mount(stack, original);
+  const original = doc(body);
+  await using visual = await mount(original);
+  const { editor } = visual;
   caretAfter(editor, "It is ");
   await userEvent.keyboard("don't ");
   const typed = original.replace("It is ", "It is don't ");
-  await vi.waitFor(() => expect(latest).toBe(typed));
+  await vi.waitFor(() => expect(visual.source).toBe(typed));
   expect(editor.state.doc.textContent).toContain("don’t");
   caretAfter(editor, "done");
   await userEvent.keyboard("!");
-  await vi.waitFor(() => expect(latest).toBe(typed.replace("done", "done!")));
+  await vi.waitFor(() => expect(visual.source).toBe(typed.replace("done", "done!")));
   // The same undo steps as any typing: the letter, then the word with its apostrophe.
   await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-  await vi.waitFor(() => expect(latest).toBe(typed));
+  await vi.waitFor(() => expect(visual.source).toBe(typed));
   await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-  await vi.waitFor(() => expect(latest).toBe(original));
+  await vi.waitFor(() => expect(visual.source).toBe(original));
 });
 
 it("a fresh open of a written apostrophe shows it as ’", async () => {
-  await using stack = new AsyncDisposableStack();
-  const { editor } = await mount(stack, prose("It is don't done."));
+  await using visual = await mount(doc("It is don't done."));
+  const { editor } = visual;
   expect(editor.state.doc.textContent).toBe("It is don’t done.");
 });
 
 it("pasted and composed apostrophes in prose are written as '", async () => {
-  await using stack = new AsyncDisposableStack();
-  const original = prose("It is done.");
-  const { editor } = await mount(stack, original);
+  const original = doc("It is done.");
+  await using visual = await mount(original);
+  const { editor } = visual;
   caretAfter(editor, "It is ");
   editor.view.pasteText("don't ");
-  await vi.waitFor(() => expect(latest).toBe(original.replace("It is ", "It is don't ")));
+  await vi.waitFor(() => expect(visual.source).toBe(original.replace("It is ", "It is don't ")));
   caretAfter(editor, "done");
   // The text a composition commits, as the editor reads it when the composition ends.
   editor.view.dispatch(editor.state.tr.insertText("'s").setMeta("composition", 7));
-  await vi.waitFor(() => expect(latest).toBe(original.replace("It is done", "It is don't done's")));
+  await vi.waitFor(() =>
+    expect(visual.source).toBe(original.replace("It is done", "It is don't done's")),
+  );
   expect(editor.state.doc.textContent).toBe("It is don’t done’s.");
 });
 
 it("code keeps a straight quote, and an existing \\textquotesingle{} stays beside an edit", async () => {
-  await using stack = new AsyncDisposableStack();
-  const original = prose("Use \\texttt{ab} and x\\textquotesingle{}y done.");
-  const { editor } = await mount(stack, original);
+  const original = doc("Use \\texttt{ab} and x\\textquotesingle{}y done.");
+  await using visual = await mount(original);
+  const { editor } = visual;
   caretAfter(editor, "a");
   await userEvent.keyboard("'");
   const coded = original.replace("\\texttt{ab}", "\\texttt{a\\textquotesingle{}b}");
-  await vi.waitFor(() => expect(latest).toBe(coded));
+  await vi.waitFor(() => expect(visual.source).toBe(coded));
   caretAfter(editor, "done");
   await userEvent.keyboard("!");
-  await vi.waitFor(() => expect(latest).toBe(coded.replace("done", "done!")));
+  await vi.waitFor(() => expect(visual.source).toBe(coded.replace("done", "done!")));
   expect(editor.state.doc.textContent).toBe("Use a'b and x'y done!.");
 });
 
 it("an apostrophe typed in a caption or the title is written as ' and shown as ’", async () => {
-  await using stack = new AsyncDisposableStack();
-  const original = prose(
+  const original = doc(
     "\\maketitle\nBody.\n\n\\begin{figure}\n\\caption{A cat}\n\\end{figure}",
     "\\title{The cat}\n",
   );
-  const { container } = await mount(stack, original);
+  await using visual = await mount(original);
+  const { container } = visual;
   const caption = await vi.waitFor(() => {
     const found = container.querySelector<HTMLTextAreaElement>(
       "textarea[aria-label='Figure caption']",
@@ -716,7 +635,7 @@ it("an apostrophe typed in a caption or the title is written as ' and shown as �
   caption.setSelectionRange(caption.value.length, caption.value.length);
   await userEvent.keyboard("'s");
   const captioned = original.replace("{A cat}", "{A cat's}");
-  await vi.waitFor(() => expect(latest).toBe(captioned));
+  await vi.waitFor(() => expect(visual.source).toBe(captioned));
   expect(caption.value).toBe("A cat’s");
   const title = container.querySelector<HTMLTextAreaElement>(
     "textarea[aria-label='Document title']",
@@ -724,7 +643,7 @@ it("an apostrophe typed in a caption or the title is written as ' and shown as �
   title.focus();
   title.setSelectionRange(title.value.length, title.value.length);
   await userEvent.keyboard("'s");
-  await vi.waitFor(() => expect(latest).toBe(captioned.replace("{The cat}", "{The cat's}")));
+  await vi.waitFor(() => expect(visual.source).toBe(captioned.replace("{The cat}", "{The cat's}")));
   expect(title.value).toBe("The cat’s");
 });
 
@@ -735,23 +654,23 @@ it.each([
 ])(
   "an apostrophe typed beside a written one keeps that byte and prints as an apostrophe (%j)",
   async (body, written) => {
-    await using stack = new AsyncDisposableStack();
-    const { editor } = await mount(stack, prose(body));
+    await using visual = await mount(doc(body));
+    const { editor } = visual;
     caretAfter(editor, "Cat’");
     await userEvent.keyboard("'");
-    await vi.waitFor(() => expect(latest).toBe(prose(written)));
+    await vi.waitFor(() => expect(visual.source).toBe(doc(written)));
     expect(editor.state.doc.textContent).toContain("Cat’’");
   },
 );
 
 it("an apostrophe typed into a new link's text, a link's text or a description label is prose", async () => {
-  await using stack = new AsyncDisposableStack();
   const preamble = "\\usepackage{hyperref}\n";
-  const original = prose(
+  const original = doc(
     "Visit now and \\href{https://example.org}{Cat} too.\n\n\\begin{description}\n\\item[Dog] runs.\n\\end{description}",
     preamble,
   );
-  const { editor, container } = await mount(stack, original);
+  await using visual = await mount(original);
+  const { editor, container } = visual;
   caretAfter(editor, "Visit ");
   await userEvent.keyboard("{ControlOrMeta>}k{/ControlOrMeta}");
   const destination = page.getByRole("textbox", { name: "Link destination" });
@@ -761,7 +680,7 @@ it("an apostrophe typed into a new link's text, a link's text or a description l
   await destination.fill("https://example.com");
   await userEvent.keyboard("{Enter}");
   const linked = original.replace("Visit ", "Visit \\href{https://example.com}{Bo's}");
-  await vi.waitFor(() => expect(latest).toBe(linked));
+  await vi.waitFor(() => expect(visual.source).toBe(linked));
   await vi.waitFor(() => expect(editor.view.dom.textContent).toContain("Bo’s"));
   const link = [...container.querySelectorAll<HTMLElement>(".ProseMirror *")].find(
     (element) => element.textContent === "Cat" && !element.children.length,
@@ -776,12 +695,14 @@ it("an apostrophe typed into a new link's text, a link's text or a description l
   field.setSelectionRange(3, 3);
   await userEvent.keyboard("'s");
   const relinked = linked.replace("{Cat}", "{Cat's}");
-  await vi.waitFor(() => expect(latest).toBe(relinked));
+  await vi.waitFor(() => expect(visual.source).toBe(relinked));
   expect(field.value).toBe("Cat’s");
   const label = container.querySelector<HTMLInputElement>("[data-description-item-label]")!;
   label.focus();
   label.setSelectionRange(3, 3);
   await userEvent.keyboard("'s");
-  await vi.waitFor(() => expect(latest).toBe(relinked.replace("\\item[Dog]", "\\item[Dog's]")));
+  await vi.waitFor(() =>
+    expect(visual.source).toBe(relinked.replace("\\item[Dog]", "\\item[Dog's]")),
+  );
   expect(label.value).toBe("Dog’s");
 });

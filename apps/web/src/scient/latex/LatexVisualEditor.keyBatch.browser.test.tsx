@@ -1,20 +1,13 @@
 import "../../index.css";
 import "./scient-latex.css";
-import { useState } from "react";
 import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp } from "vitest/browser";
 
-import { act, render } from "../../../test/render";
-import { LatexVisualEditor } from "./LatexVisualEditor";
-import {
-  readMountedLatexVisualTestEditor,
-  stubLatexReadingFonts,
-  useLatexVisualTestOwner,
-} from "./latexVisualTestOwner";
-import { clearVisualDraft } from "./visualDrafts";
-import { clearTypingDraft } from "./visualTyping";
+import { act } from "../../../test/render";
+import { stubLatexReadingFonts } from "./latexVisualTestOwner";
+import { mountVisual } from "./latexVisualBrowser.testkit";
 
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
@@ -28,50 +21,7 @@ Delta.
 `;
 
 async function mount(source = SOURCE) {
-  const shown = { source };
-  function Harness() {
-    const [value, setValue] = useState(source);
-    const owner = useLatexVisualTestOwner(value);
-    return (
-      <LatexVisualEditor
-        draftKey={KEY}
-        fileRevision="r1"
-        source={value}
-        sourceSnapshot={owner.snapshot}
-        disabled={false}
-        onEditingChange={() => {}}
-        onOpenSource={() => {}}
-        onEdit={(request) => {
-          const outcome = owner.edit(request);
-          if (outcome.accepted) {
-            shown.source = outcome.snapshot.source;
-            setValue(outcome.snapshot.source);
-          }
-          return outcome;
-        }}
-      />
-    );
-  }
-  const container = document.createElement("div");
-  container.style.cssText = "display:flex;flex-direction:column;width:1000px;height:800px";
-  document.body.append(container);
-  const screen = await render(<Harness />, { container, router: false });
-  let editor: Editor | null = null;
-  await expect
-    .poll(() => {
-      editor = readMountedLatexVisualTestEditor(screen.container);
-      return !!editor && editor.view.dom.dataset.latexLoading === undefined;
-    })
-    .toBe(true);
-  return {
-    editor: editor!,
-    shown,
-    [Symbol.asyncDispose]: async () => {
-      await screen[Symbol.asyncDispose]();
-      clearVisualDraft(KEY);
-      clearTypingDraft(KEY);
-    },
-  };
+  return mountVisual(KEY, source, { readiness: "typing" });
 }
 
 /** Puts the caret `offset` characters into the paragraph that starts with `text`. */
@@ -147,7 +97,7 @@ describe("a key in the same batch as Enter or Backspace", () => {
     await caretIn(mounted.editor, "Alpha", "Alpha ".length);
     await batch([...ENTER, ...MID]);
     await expect.poll(() => paragraphs(mounted.editor)).toEqual(["Alpha ", "MidGamma.", "Delta."]);
-    await expect.poll(() => mounted.shown.source).toContain("Alpha \n\nMidGamma.\n\nDelta.");
+    await expect.poll(() => mounted.source).toContain("Alpha \n\nMidGamma.\n\nDelta.");
   });
 
   it("types in Enter's new paragraph at a paragraph's end", async () => {
@@ -156,7 +106,7 @@ describe("a key in the same batch as Enter or Backspace", () => {
     await caretIn(mounted.editor, "Alpha", "Alpha Gamma.".length);
     await batch([...ENTER, ...MID]);
     await expect.poll(() => paragraphs(mounted.editor)).toEqual(["Alpha Gamma.", "Mid", "Delta."]);
-    await expect.poll(() => mounted.shown.source).toContain("Alpha Gamma.\n\nMid\n\nDelta.");
+    await expect.poll(() => mounted.source).toContain("Alpha Gamma.\n\nMid\n\nDelta.");
   });
 
   it("types after Backspace joins two paragraphs", async () => {
@@ -165,7 +115,7 @@ describe("a key in the same batch as Enter or Backspace", () => {
     await caretIn(mounted.editor, "Delta", 0);
     await batch([...BACKSPACE, ...MID]);
     await expect.poll(() => paragraphs(mounted.editor)).toEqual(["Alpha Gamma.MidDelta."]);
-    await expect.poll(() => mounted.shown.source).toContain("Alpha Gamma.MidDelta.");
+    await expect.poll(() => mounted.source).toContain("Alpha Gamma.MidDelta.");
   });
 
   it("types in Enter's new list item", async () => {
@@ -174,9 +124,7 @@ describe("a key in the same batch as Enter or Backspace", () => {
     await caretIn(mounted.editor, "Alpha", "Alpha".length);
     await batch([...ENTER, ...MID]);
     await expect.poll(() => items(mounted.editor)).toEqual(["Alpha", "Mid", "Beta"]);
-    await expect
-      .poll(() => mounted.shown.source)
-      .toContain("\\item Alpha\n\\item Mid\n\\item Beta");
+    await expect.poll(() => mounted.source).toContain("\\item Alpha\n\\item Mid\n\\item Beta");
   });
 
   it("types after a pasted paragraph", async () => {
@@ -193,6 +141,6 @@ describe("a key in the same batch as Enter or Backspace", () => {
     await expect
       .poll(() => paragraphs(mounted.editor))
       .toEqual(["Alpha Gamma.", "One.Mid", "Delta."]);
-    await expect.poll(() => mounted.shown.source).toContain("Alpha Gamma.\n\nOne.Mid\n\nDelta.");
+    await expect.poll(() => mounted.source).toContain("Alpha Gamma.\n\nOne.Mid\n\nDelta.");
   });
 });

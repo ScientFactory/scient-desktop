@@ -1,72 +1,19 @@
-import { render as _fixtureRender } from "../../../test/render";
 import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vitest/browser";
+import { userEvent } from "vitest/browser";
 
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
-import { LatexVisualEditor } from "./LatexVisualEditor";
-import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
-import { clearVisualDraft } from "./visualDrafts";
+import { mountVisual } from "./latexVisualBrowser.testkit";
 import "./scient-latex.css";
 
-const draftKey = "browser-equal-blocks";
-let latest = "";
-
-async function mount(stack: AsyncDisposableStack, initial: string) {
-  latest = initial;
-  clearVisualDraft(draftKey);
-  function Harness() {
-    const [source, setSource] = useState(initial);
-    const owner = useLatexVisualTestOwner(source);
-    return (
-      <LatexVisualEditor
-        sourceSnapshot={owner.snapshot}
-        draftKey={draftKey}
-        fileRevision="r1"
-        source={source}
-        disabled={false}
-        onEditingChange={() => {}}
-        onOpenSource={() => {}}
-        onEdit={(request) => {
-          const result = owner.edit(request);
-          if (result.accepted) {
-            latest = result.snapshot.source;
-            setSource(result.snapshot.source);
-          }
-          return result;
-        }}
-      />
-    );
-  }
-  await page.viewport(1400, 900);
-  const container = document.createElement("div");
-  Object.assign(container.style, { width: "1200px", height: "900px" });
-  document.body.append(container);
-  stack.defer(() => {
-    container.remove();
-    clearVisualDraft(draftKey);
-  });
-  stack.use(await _fixtureRender(<Harness />, { container, router: false }));
-  const editor = await vi.waitFor(() => {
-    const found = (
-      container.querySelector(".scient-latex-visual-document") as
-        | (HTMLElement & { editor?: Editor })
-        | null
-    )?.editor;
-    expect(found).toBeTruthy();
-    return found!;
-  });
-  await expect
-    .poll(() => editor.view.dom.hasAttribute("data-latex-loading"), { timeout: 15000 })
-    .toBe(false);
-  return editor;
-}
+const mount = (source: string) =>
+  mountVisual("browser-equal-blocks", source, { readiness: "waitFor" });
 
 const containers: readonly [string, (body: string) => string][] = [
   [
@@ -192,13 +139,13 @@ it.each(
     ),
   ),
 )("$name keeps the other copy's bytes", async ({ wrap, act, leaves, which }) => {
-  await using stack = new AsyncDisposableStack();
-  const editor = await mount(stack, wrap(body(COPIES)));
+  await using visual = await mount(wrap(body(COPIES)));
+  const { editor } = visual;
   await act(editor, which);
   const copies = COPIES.flatMap((copy, index) => (index === which ? leaves(copy) : [copy]));
   // A join puts the copy's text after the block above it, with nothing between; Enter in a
   // list item starts the next item.
   let written = body(copies).replace(/(\S)\n\nJOIN/u, "$1");
   if (wrap === containers.at(-1)![1]) written = written.replace("\n\nNew", "\n\\item New");
-  await vi.waitFor(() => expect(latest).toBe(wrap(written)));
+  await vi.waitFor(() => expect(visual.source).toBe(wrap(written)));
 });

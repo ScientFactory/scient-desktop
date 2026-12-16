@@ -1,88 +1,29 @@
-import { render as _fixtureRender, type Screen } from "../../../test/render";
-import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
-import { useState, type ReactNode } from "react";
-
+import type { ReactNode } from "react";
 import type { Editor } from "@tiptap/core";
 import { expect, it, vi } from "vite-plus/test";
-import { commands, page } from "vitest/browser";
+import { randomUUID } from "~/lib/utils";
+import { commands, page, userEvent } from "vitest/browser";
 import { DOMParser as ProseMirrorDOMParser, DOMSerializer, Fragment } from "@tiptap/pm/model";
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
-import { LatexVisualEditor } from "./LatexVisualEditor";
-import { clearVisualDraft } from "./visualDrafts";
+import { mountVisual, type MountedVisual } from "./latexVisualBrowser.testkit";
 import { LATEX_WRAPPER_MARK_NAMES } from "./latexBeamer";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import "~/index.css";
 import "./scient-latex.css";
-import { userEvent } from "vitest/browser";
 
-let source = "";
-// What the editor's finish callback returns: false while an edit is unsaved.
-let finishEditing: (() => boolean) | null = null;
-// Each mount gets its own draft key.
-let mounts = 0;
-let draftKey = "beamer-slides-review";
-async function _cleanupFixture0(_fixture: _Fixture) {
-  await _fixture.root0?.unmount();
-  _fixture.host?.remove();
-  clearVisualDraft(draftKey);
+function mount(input: string) {
+  return mountVisual(`beamer-slides-review-${randomUUID()}`, input, {
+    viewport: [1300, 1750],
+    width: 1100,
+    height: 1700,
+    captureFinish: true,
+    renderEmptyFirst: true,
+  });
 }
-async function mount(_fixture: _Fixture, input: string) {
-  await page.viewport(1300, 1750);
-  source = input;
-  draftKey = `beamer-slides-review-${++mounts}`;
-  clearVisualDraft(draftKey);
-  _fixture.host = document.createElement("div");
-  _fixture.host.style.cssText = "width:1100px;height:1700px";
-  document.body.append(_fixture.host);
-  _fixture.root0 = _fixture.stack.use(
-    await _fixtureRender(null, { container: _fixture.host, router: false }),
-  );
-  function Harness() {
-    const [text, setText] = useState(input);
-    const owner = useLatexVisualTestOwner(text);
-    return (
-      <LatexVisualEditor
-        sourceSnapshot={owner.snapshot}
-        source={text}
-        draftKey={draftKey}
-        fileRevision="r1"
-        disabled={false}
-        onEditingChange={() => {}}
-        onOpenSource={() => {}}
-        registerFinishEditing={(finish) => {
-          finishEditing = finish;
-        }}
-        onEdit={(request) => {
-          const result = owner.edit(request);
-          if (result.accepted) {
-            source = result.snapshot.source;
-            setText(source);
-          }
-          return result;
-        }}
-      />
-    );
-  }
-  await _fixture.root0.rerender(<Harness />);
-  await expect
-    .poll(
-      () =>
-        _fixture.host.querySelector<HTMLElement & { editor: Editor }>(
-          ".scient-latex-visual-document",
-        )?.editor,
-    )
-    .toBeTruthy();
-  const editor = _fixture.host.querySelector<HTMLElement & { editor: Editor }>(
-    ".scient-latex-visual-document",
-  )!.editor;
-  await expect
-    .poll(() => editor.view.dom.hasAttribute("data-latex-loading"), { timeout: 15000 })
-    .toBe(false);
-  return editor;
-}
+
 const deck = String.raw`\documentclass[aspectratio=169]{beamer}
 \title{Visual decks}
 \author{Ada}
@@ -128,13 +69,12 @@ function textblockEnd(editor: Editor, text: string): number {
 }
 
 it("shows frames as slide cards with editable titles and moves between them by keyboard", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-  const editor = await mount(_fixture, deck);
+  await using visual = await mount(deck);
+  const { editor } = visual;
 
-  const slides = [..._fixture.host.querySelectorAll<HTMLElement>(".scient-latex-slide")];
+  const slides = [...visual.container.querySelectorAll<HTMLElement>(".scient-latex-slide")];
   expect(slides).toHaveLength(2);
-  expect(_fixture.host.querySelector(".node-latexRawBlock")).toBeNull();
+  expect(visual.container.querySelector(".node-latexRawBlock")).toBeNull();
   const card = slides[0]!.getBoundingClientRect();
   expect(card.width / card.height).toBeCloseTo(16 / 9, 1);
   const titles = slides.map((slide) =>
@@ -159,14 +99,14 @@ it("shows frames as slide cards with editable titles and moves between them by k
 
   const titleEnd = textblockEnd(editor, "First idea");
   editor.commands.focus(titleEnd);
-  expect(_fixture.host.querySelector(".sr-only[role=status]")?.textContent).toContain(
+  expect(visual.container.querySelector(".sr-only[role=status]")?.textContent).toContain(
     "Slide title",
   );
   editor.view.dispatch(editor.state.tr.insertText(" now", titleEnd));
   await expect
-    .poll(() => source)
+    .poll(() => visual.source)
     .toContain(String.raw`\begin{frame}{First idea now}{Why it matters}`);
-  expect(source).toBe(deck.replace("{First idea}", "{First idea now}"));
+  expect(visual.source).toBe(deck.replace("{First idea}", "{First idea now}"));
 
   editor.commands.focus(textblockEnd(editor, "Final line."));
   await userEvent.keyboard("{ArrowDown}");
@@ -214,20 +154,20 @@ const REFUSED =
 
 /** Runs `refused` on `input` and shows that Visual says so and leaves the source unchanged. */
 async function refusesEdit(input: string, refused: (editor: Editor) => Promise<void>) {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-  const editor = await mount(_fixture, input);
+  await using visual = await mount(input);
+  const { editor } = visual;
   await refused(editor);
-  await expect.poll(() => _fixture.host.textContent ?? "").toMatch(REFUSED);
-  expect(source).toBe(input);
+  await expect.poll(() => visual.container.textContent ?? "").toMatch(REFUSED);
+  expect(visual.source).toBe(input);
   // Refusal leaves no draft, even if the edit first appeared as deferred typing.
-  await expect.poll(() => showsSource(editor)).toBe(true);
-  expect(finishEditing?.()).toBe(true);
+  await expect.poll(() => showsSource(visual)).toBe(true);
+  expect(visual.finishEditing?.()).toBe(true);
 }
 
 /** Whether the editor shows what the source holds, and nothing it could not save. */
-function showsSource(editor: Editor) {
-  const shown = editor.schema.nodeFromJSON(projectLatexVisualDocument(source).content);
+function showsSource(visual: MountedVisual) {
+  const { editor } = visual;
+  const shown = editor.schema.nodeFromJSON(projectLatexVisualDocument(visual.source).content);
   return editor.state.doc.eq(shown);
 }
 const refusesOverlayEdit = (refused: (editor: Editor) => Promise<void>) =>
@@ -244,12 +184,11 @@ it("replaces a selected wrapper and its leading text, but refuses to take a paus
     await select(editor, textRange(editor, "\uFFFC B XYZ"));
     await press(editor, "X");
   });
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-  const editor = await mount(_fixture, overlayInput);
+  await using visual = await mount(overlayInput);
+  const { editor } = visual;
   await select(editor, textRange(editor, "Before AB"));
   await press(editor, "X");
-  await expect.poll(() => source).toBe(overlayInput.replace("Before   \\only<2>{AB}", "X"));
+  await expect.poll(() => visual.source).toBe(overlayInput.replace("Before   \\only<2>{AB}", "X"));
 });
 
 it("refuses Enter inside a wrapper, which would write it twice", () =>
@@ -263,13 +202,12 @@ it("refuses Enter inside a wrapper, which would write it twice", () =>
   }));
 
 it("bolds across a wrapper by replacing only the selected text and its command", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-  const editor = await mount(_fixture, overlayInput);
+  await using visual = await mount(overlayInput);
+  const { editor } = visual;
   editor.chain().focus().setTextSelection(textRange(editor, "Before AB")).toggleMark("bold").run();
   // `}  after` keeps its two spaces.
   await expect
-    .poll(() => source)
+    .poll(() => visual.source)
     .toBe(
       overlayInput.replace("Before   \\only<2>{AB}", "\\textbf{Before }\\only<2>{\\textbf{AB}}"),
     );
@@ -302,8 +240,6 @@ it("keeps each item's overlay specification when deleting across items", () =>
   ));
 
 it("lists in the contents only what the PDF lists", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
   const input = String.raw`\documentclass{beamer}
 \begin{document}
 \begin{frame}\tableofcontents[hideallsubsections]\end{frame}
@@ -314,20 +250,18 @@ it("lists in the contents only what the PDF lists", async () => {
 \begin{frame}Last\end{frame}
 \end{document}
 `;
-  await mount(_fixture, input);
-  const slide = _fixture.host.querySelector<HTMLElement>(".scient-latex-slide")!;
+  await using visual = await mount(input);
+  const slide = visual.container.querySelector<HTMLElement>(".scient-latex-slide")!;
   await expect
     .poll(() =>
       [...slide.querySelectorAll(".scient-latex-slide-contents > li")].map((li) => li.textContent),
     )
     .toEqual(["Intro"]);
   expect(slide.textContent).not.toContain("hideallsubsections");
-  expect(source).toBe(input);
+  expect(visual.source).toBe(input);
 });
 
 it("shows a title page's source when the body sets its fields", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
   const input = String.raw`\documentclass{beamer}
 \title{Real}
 \begin{document}
@@ -335,8 +269,8 @@ it("shows a title page's source when the body sets its fields", async () => {
 \begin{frame}\titlepage\end{frame}
 \end{document}
 `;
-  await mount(_fixture, input);
-  const piece = _fixture.host.querySelector<HTMLElement>(
+  await using visual = await mount(input);
+  const piece = visual.container.querySelector<HTMLElement>(
     ".scient-latex-slide .scient-latex-beamer-piece",
   )!;
   await expect.poll(() => piece.textContent).toBe("\\titlepage");
@@ -345,31 +279,31 @@ it("shows a title page's source when the body sets its fields", async () => {
 
 it("saves typing after a contents or title command in a slide", async () => {
   for (const command of ["\\tableofcontents", "\\maketitle"]) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = overlayDeck(`${command}\n\nBody`);
-    const editor = await mount(_fixture, input);
+    await using visual = await mount(input);
+    const { editor } = visual;
     await select(editor, textblockEnd(editor, "Body"));
     await userEvent.keyboard("X");
-    await expect.poll(() => source).toBe(input.replace("Body", "BodyX"));
+    await expect.poll(() => visual.source).toBe(input.replace("Body", "BodyX"));
   }
 });
 
 // Re-check BD4: equal colour wrappers side by side stay two wrappers.
 it("keeps two equal colour wrappers side by side as two", async () => {
   for (const command of ["\\colorbox{red}", "\\textcolor{red}"]) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = overlayDeck(`${command}{AX}${command}{YB} tail`);
-    const editor = await mount(_fixture, input);
-    expect(_fixture.host.querySelectorAll("[data-latex-color]")).toHaveLength(2);
+    await using visual = await mount(input);
+    const { editor } = visual;
+    expect(visual.container.querySelectorAll("[data-latex-color]")).toHaveLength(2);
     const first = textRange(editor, "AXYB").from;
     await select(editor, { from: first, to: first + 1 });
     await userEvent.keyboard("W");
-    await expect.poll(() => source).toBe(input.replace("{AX}", "{WX}"));
+    await expect.poll(() => visual.source).toBe(input.replace("{AX}", "{WX}"));
     await select(editor, { from: first + 2, to: first + 3 });
     await userEvent.keyboard("Z");
-    await expect.poll(() => source).toBe(input.replace("{AX}", "{WX}").replace("{YB}", "{ZB}"));
+    await expect
+      .poll(() => visual.source)
+      .toBe(input.replace("{AX}", "{WX}").replace("{YB}", "{ZB}"));
   }
 });
 
@@ -380,33 +314,31 @@ it("keeps typing over a wrapper's last letters inside the wrapper", async () => 
     ["\\only<2>", "X", "W"],
     ["\\alert", "AX", "W"],
   ] as const) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = overlayDeck(`A ${wrapper}{AX} tail`);
-    const editor = await mount(_fixture, input);
+    await using visual = await mount(input);
+    const { editor } = visual;
     const word = textRange(editor, "AX ");
     await select(editor, { from: word.from + 2 - selected.length, to: word.from + 2 });
     await userEvent.keyboard(typed);
     const replaced = input.replace(`{AX}`, `{${"AX".slice(0, 2 - selected.length)}${typed}}`);
-    await expect.poll(() => source, { message: wrapper }).toBe(replaced);
+    await expect.poll(() => visual.source, { message: wrapper }).toBe(replaced);
     // Typing after the wrapper stays outside it.
     await select(editor, textRange(editor, " tail").from);
     await userEvent.keyboard("Q");
     await expect
-      .poll(() => source, { message: wrapper })
+      .poll(() => visual.source, { message: wrapper })
       .toBe(replaced.replace("} tail", "}Q tail"));
   }
 });
 
 // Typing between two equal colour boxes side by side saves.
 it("types between two equal colour boxes side by side", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
   const input = overlayDeck(`A \\colorbox{red}{AX}\\colorbox{red}{YB} tail`);
-  const editor = await mount(_fixture, input);
+  await using visual = await mount(input);
+  const { editor } = visual;
   await select(editor, textRange(editor, "AX").from + 2);
   await userEvent.keyboard("Q");
-  await expect.poll(() => source).toBe(input.replace("{AX}", "{AX}Q"));
+  await expect.poll(() => visual.source).toBe(input.replace("{AX}", "{AX}Q"));
 });
 
 // Re-check R10: the whole run of typing that replaced a wrapper's text stays in it.
@@ -418,20 +350,19 @@ it("keeps a typed word that replaced a wrapper's letter inside the wrapper", asy
     ["\\alert", ""],
     ["\\colorbox{red}", "\\colorbox{red}{YB}"],
   ] as const) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = overlayDeck(`A ${wrapper}{AX}${other} tail`);
-    const editor = await mount(_fixture, input);
+    await using visual = await mount(input);
+    const { editor } = visual;
     const word = textRange(editor, "AX");
     await select(editor, { from: word.from + 1, to: word.from + 2 });
     await userEvent.keyboard("Word");
     const typed = input.replace("{AX}", "{AWord}");
-    await expect.poll(() => source, { message: wrapper + other }).toBe(typed);
+    await expect.poll(() => visual.source, { message: wrapper + other }).toBe(typed);
     // Once the caret is placed again, typing at the wrapper's end goes after it.
     await select(editor, word.from + 5);
     await userEvent.keyboard("Q");
     await expect
-      .poll(() => source, { message: wrapper + other })
+      .poll(() => visual.source, { message: wrapper + other })
       .toBe(typed.replace("{AWord}", "{AWord}Q"));
   }
 });
@@ -445,10 +376,9 @@ it("pastes plain text over a wrapper's text inside the wrapper", async () => {
     ["\\alert", "AX"],
     ["\\colorbox{red}", "X"],
   ] as const) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = overlayDeck(`A ${wrapper}{AX} tail`);
-    const editor = await mount(_fixture, input);
+    await using visual = await mount(input);
+    const { editor } = visual;
     const word = textRange(editor, "AX");
     await select(editor, { from: word.from + 2 - selected.length, to: word.from + 2 });
     const data = new DataTransfer();
@@ -457,7 +387,7 @@ it("pastes plain text over a wrapper's text inside the wrapper", async () => {
       new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
     );
     await expect
-      .poll(() => source, { message: wrapper + selected })
+      .poll(() => visual.source, { message: wrapper + selected })
       .toBe(input.replace("{AX}", `{${"AX".slice(0, 2 - selected.length)}W}`));
   }
 });
@@ -473,15 +403,14 @@ it("keeps both wrappers when what stands between them is deleted", async () => {
     ["\\alert", "\\alert", " and "],
     ["\\only<2>", "\\only<3>", " "],
   ] as const) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = overlayDeck(`${first}{AX}${between}${second}{YB} tail`);
-    const editor = await mount(_fixture, input);
+    await using visual = await mount(input);
+    const { editor } = visual;
     const from = textRange(editor, "AX").from + 2;
     await select(editor, { from, to: from + between.length });
     await userEvent.keyboard("{Backspace}");
     await expect
-      .poll(() => source, { message: first + between + second })
+      .poll(() => visual.source, { message: first + between + second })
       .toBe(input.replace(`{AX}${between}`, "{AX}"));
   }
 });
@@ -493,16 +422,17 @@ const SAVE = "save";
 const PASTE = (text: string) => `paste:${text}`;
 
 /** Presses `steps`; `SAVE` waits for the last change's own save, at either speed. */
-async function pressKeys(editor: Editor, steps: readonly string[], speed: Speed = "burst") {
+async function pressKeys(visual: MountedVisual, steps: readonly string[], speed: Speed = "burst") {
+  const { editor } = visual;
   let burst = "";
   const settle = async () => {
     if (!burst) return;
-    const [before, saved] = [editor.state.doc, source];
+    const [before, saved] = [editor.state.doc, visual.source];
     await userEvent.keyboard(burst);
     burst = "";
     // Its save is written once the source holds it.
     if (!editor.state.doc.eq(before))
-      await expect.poll(() => source, { timeout: 5000 }).not.toBe(saved);
+      await expect.poll(() => visual.source, { timeout: 5000 }).not.toBe(saved);
   };
   for (const step of steps) {
     if (step.startsWith("paste:")) {
@@ -524,14 +454,15 @@ it.each(["burst"] as const)(
   "keeps typing in a wrapper whose replacement text was deleted again (%s)",
   async (speed) => {
     for (const wrapper of ["\\colorbox{red}", "\\textcolor{red}", "\\only<2>", "\\alert"]) {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
       const input = overlayDeck(`A ${wrapper}{AX} tail`);
-      const editor = await mount(_fixture, input);
+      await using visual = await mount(input);
+      const { editor } = visual;
       const word = textRange(editor, "AX");
       await select(editor, { from: word.from, to: word.from + 2 });
-      await pressKeys(editor, ["W", "{Backspace}", "Z"], speed);
-      await expect.poll(() => source, { message: wrapper }).toBe(input.replace("{AX}", "{Z}"));
+      await pressKeys(visual, ["W", "{Backspace}", "Z"], speed);
+      await expect
+        .poll(() => visual.source, { message: wrapper })
+        .toBe(input.replace("{AX}", "{Z}"));
     }
   },
 );
@@ -573,14 +504,13 @@ const TABLE_ACTIONS = {
 
 it.each(TABLE_CASES)("keeps %s %s a place while it is empty", async (wrapper, place) => {
   for (const [name, action] of Object.entries(TABLE_ACTIONS)) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = overlayDeck(TABLE_PLACES[place](wrapper));
-    const editor = await mount(_fixture, input);
+    await using visual = await mount(input);
+    const { editor } = visual;
     await select(editor, textRange(editor, "AX"));
-    await pressKeys(editor, action.keys);
+    await pressKeys(visual, action.keys);
     await expect
-      .poll(() => source, { message: name })
+      .poll(() => visual.source, { message: name })
       .toBe(input.replace(`${wrapper}{AX}`, action.saved(wrapper)));
   }
 });
@@ -599,9 +529,8 @@ it.each(TABLE_CASES)("types over a selection across an edge of %s %s", async (wr
   const input = overlayDeck(TABLE_PLACES[place](wrapper));
   for (const edge of ["left", "right"] as const)
     for (const keys of [["Z"], [PASTE("Z")], ["{Backspace}", "Z"], ["{Backspace}", SAVE, "Z"]]) {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-      const editor = await mount(_fixture, input);
+      await using visual = await mount(input);
+      const { editor } = visual;
       const word = textRange(editor, "AX");
       // One letter outside the wrapper and one inside: across a paragraph's end when alone.
       const outside = place === "alone" ? 3 : 1;
@@ -611,24 +540,23 @@ it.each(TABLE_CASES)("types over a selection across an edge of %s %s", async (wr
           ? { from: word.from - outside, to: word.from + 1 }
           : { from: word.from + 1, to: word.to + outside },
       );
-      await pressKeys(editor, keys);
+      await pressKeys(visual, keys);
       await expect
-        .poll(() => source, { message: `${edge} ${keys.join("")}` })
+        .poll(() => visual.source, { message: `${edge} ${keys.join("")}` })
         .toBe(overlayDeck(EDGE_SAVED[place][edge](wrapper)));
     }
 });
 
 // Re-check R31, the list writer's: an item's overlay stays when a wrapper in it is retyped.
 it("keeps an item's overlay when a wrapper in it is retyped", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
   const input = overlayDeck(
     "\\begin{itemize}\n\\item<2->[Name] A \\only<+->{AX} tail\n\\end{itemize}",
   );
-  const editor = await mount(_fixture, input);
+  await using visual = await mount(input);
+  const { editor } = visual;
   await select(editor, textRange(editor, "AX"));
-  await pressKeys(editor, ["{Backspace}", "Z"]);
-  await expect.poll(() => source).toBe(input.replace("{AX}", "{Z}"));
+  await pressKeys(visual, ["{Backspace}", "Z"]);
+  await expect.poll(() => visual.source).toBe(input.replace("{AX}", "{Z}"));
 });
 
 // Re-check R25 and R27 as written.
@@ -642,13 +570,12 @@ it.each(["burst", "saves"] as const)("keeps an emptied wrapper's identity (%s)",
     ],
     ["A \\only<2>{High} B", "High", ["{Backspace}", SAVE, "N", "e", "w"], "A \\only<2>{New} B"],
   ] as const) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = overlayDeck(body);
-    const editor = await mount(_fixture, input);
+    await using visual = await mount(input);
+    const { editor } = visual;
     await select(editor, textRange(editor, word));
-    await pressKeys(editor, keys, speed);
-    await expect.poll(() => source, { message: body }).toBe(overlayDeck(expected));
+    await pressKeys(visual, keys, speed);
+    await expect.poll(() => visual.source, { message: body }).toBe(overlayDeck(expected));
   }
 });
 
@@ -658,16 +585,15 @@ it.each(["burst", "saves"] as const)(
   async (speed) => {
     for (const opener of ["\\item<2->[Name]", "\\item<2->"])
       for (const wrapper of ["\\only<+->", "\\colorbox{red}"]) {
-        await using _fixture = _createFixture();
-        _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
         const input = overlayDeck(
           `\\begin{itemize}\n${opener} A ${wrapper}{AX} tail % KEEP\n\\item Next\n\\end{itemize}`,
         );
-        const editor = await mount(_fixture, input);
+        await using visual = await mount(input);
+        const { editor } = visual;
         await select(editor, textRange(editor, "AX"));
-        await pressKeys(editor, ["{Backspace}", "Z"], speed);
+        await pressKeys(visual, ["{Backspace}", "Z"], speed);
         await expect
-          .poll(() => source, { message: opener + wrapper })
+          .poll(() => visual.source, { message: opener + wrapper })
           .toBe(input.replace("{AX}", "{Z}"));
       }
   },
@@ -676,15 +602,14 @@ it.each(["burst", "saves"] as const)(
 // Re-check R26 as written.
 it("types over a selection across a wrapper's right edge where Backspace leaves the key", async () => {
   for (const wrapper of ["\\colorbox{red}", "\\only<2>"]) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = overlayDeck(`Before ${wrapper}{High} after`);
-    const editor = await mount(_fixture, input);
+    await using visual = await mount(input);
+    const { editor } = visual;
     const word = textRange(editor, "h a");
     await select(editor, { from: word.from, to: word.from + 2 });
     await userEvent.keyboard("W");
     await expect
-      .poll(() => source, { message: wrapper })
+      .poll(() => visual.source, { message: wrapper })
       .toBe(overlayDeck(`Before ${wrapper}{Hig}Wafter`));
   }
 });
@@ -703,15 +628,14 @@ it.each(["burst", "saves"] as const)(
         ["word forward", `{${WORD_KEY}>}{Delete}{/${WORD_KEY}}`],
         ["cut", "{ControlOrMeta>}x{/ControlOrMeta}"],
       ] as const) {
-        await using _fixture = _createFixture();
-        _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
         const input = overlayDeck(`A ${wrapper}{AX} tail`);
-        const editor = await mount(_fixture, input);
+        await using visual = await mount(input);
+        const { editor } = visual;
         const word = textRange(editor, "AX");
         await select(editor, name === "cut" ? word : name === "word" ? word.to : word.from);
-        await pressKeys(editor, [keys, "Z"], speed);
+        await pressKeys(visual, [keys, "Z"], speed);
         await expect
-          .poll(() => source, { message: wrapper + name })
+          .poll(() => visual.source, { message: wrapper + name })
           .toBe(input.replace("{AX}", "{Z}"));
       }
   },
@@ -721,19 +645,18 @@ it.each(["burst", "saves"] as const)(
 // source, writes back unchanged, and is selected and removed like every locked piece.
 it("shows an empty wrapper as a piece and removes it like one", async () => {
   for (const wrapper of ["\\colorbox{red}{}", "\\only<+->{}"]) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = overlayDeck(`A${wrapper}B`);
-    const editor = await mount(_fixture, input);
-    const chip = _fixture.host.querySelector("[data-source-piece-chip]");
+    await using visual = await mount(input);
+    const { editor } = visual;
+    const chip = visual.container.querySelector("[data-source-piece-chip]");
     expect(chip?.textContent, wrapper).toContain(wrapper);
     const piece = textRange(editor, "A\uFFFCB");
     await select(editor, piece.to - 1);
     await userEvent.keyboard("{Backspace}");
     expect(editor.state.selection.toJSON().type, wrapper).toBe("node");
-    expect(source, wrapper).toBe(input);
+    expect(visual.source, wrapper).toBe(input);
     await userEvent.keyboard("{Backspace}");
-    await expect.poll(() => source, { message: wrapper }).toBe(overlayDeck("AB"));
+    await expect.poll(() => visual.source, { message: wrapper }).toBe(overlayDeck("AB"));
   }
 });
 
@@ -747,10 +670,9 @@ it("pastes text with a line ending inside the wrapper or refuses it", async () =
     ["\\textcolor{red}", "AX", "Wo\nrd", null],
     ["\\only<2>", "AX", "Wo\nrd\n", null],
   ] as const) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = overlayDeck(`A ${wrapper}{AX} tail`);
-    const editor = await mount(_fixture, input);
+    await using visual = await mount(input);
+    const { editor } = visual;
     const word = textRange(editor, "AX");
     await select(editor, { from: word.from + 2 - selected.length, to: word.from + 2 });
     const before = editor.state.doc;
@@ -765,13 +687,13 @@ it("pastes text with a line ending inside the wrapper or refuses it", async () =
     if (saved === null) {
       expect(event.defaultPrevented).toBe(true);
       expect(editor.state.doc.eq(before)).toBe(true);
-      expect(source).toBe(input);
-      await expect.poll(() => _fixture.host.textContent ?? "").toMatch(REFUSED);
-      expect(finishEditing?.()).toBe(true);
+      expect(visual.source).toBe(input);
+      await expect.poll(() => visual.container.textContent ?? "").toMatch(REFUSED);
+      expect(visual.finishEditing?.()).toBe(true);
       continue;
     }
     await expect
-      .poll(() => source, { message: wrapper + selected })
+      .poll(() => visual.source, { message: wrapper + selected })
       .toBe(input.replace("{AX}", saved));
   }
 });
@@ -786,14 +708,13 @@ it("saves text typed between two wrappers outside both", async () => {
     ["\\only<2>", "\\only<2>", "Q"],
     ["\\alert", "\\colorbox{red}", "Q"],
   ] as const) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = overlayDeck(`A ${first}{AX}${second}{YB} tail`);
-    const editor = await mount(_fixture, input);
+    await using visual = await mount(input);
+    const { editor } = visual;
     await select(editor, textRange(editor, "AX").from + 2);
     await userEvent.keyboard(typed === " " ? "[Space]" : typed);
     await expect
-      .poll(() => source, { message: first + second + JSON.stringify(typed) })
+      .poll(() => visual.source, { message: first + second + JSON.stringify(typed) })
       .toBe(input.replace("{AX}", `{AX}${typed}`));
   }
 });
@@ -828,14 +749,13 @@ const EDGE_SOURCES = [
 it("enters text over a selection across a wrapper's edge where Backspace leaves it", async () => {
   for (const input of EDGE_SOURCES)
     for (const [name, entry] of Object.entries(ENTRIES)) {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-      const editor = await mount(_fixture, input);
+      await using visual = await mount(input);
+      const { editor } = visual;
       const word = textRange(editor, "h a");
       await select(editor, { from: word.from, to: word.from + 2 });
       await entry.enter(editor);
       await expect
-        .poll(() => source, { message: name + input })
+        .poll(() => visual.source, { message: name + input })
         .toBe(input.replace(/\{High\} after/u, `{Hig}${entry.text}after`));
     }
 });
@@ -844,14 +764,13 @@ it("enters text over a selection across a wrapper's edge where Backspace leaves 
 it("enters text into a wrapper Backspace emptied", async () => {
   for (const input of EDGE_SOURCES)
     for (const [name, entry] of Object.entries(ENTRIES)) {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-      const editor = await mount(_fixture, input);
+      await using visual = await mount(input);
+      const { editor } = visual;
       await select(editor, textRange(editor, "High"));
       await userEvent.keyboard("{Backspace}");
       await entry.enter(editor);
       await expect
-        .poll(() => source, { message: name + input })
+        .poll(() => visual.source, { message: name + input })
         .toBe(input.replace("{High}", `{${entry.text}}`));
     }
 });
@@ -882,13 +801,12 @@ it("deletes only the selected letters of each wrapper an edit crosses", async ()
     ],
     ["\\only{AX}<+->\\only{YB}<+->", "XY", "{Backspace}", "\\only{A}<+->\\only{B}<+->"],
   ] as const) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = overlayDeck(body);
-    const editor = await mount(_fixture, input);
+    await using visual = await mount(input);
+    const { editor } = visual;
     await select(editor, textRange(editor, selected));
     await userEvent.keyboard(keys);
-    await expect.poll(() => source, { message: body }).toBe(overlayDeck(saved));
+    await expect.poll(() => visual.source, { message: body }).toBe(overlayDeck(saved));
     // What the editor shows is what was saved: a refused edit does not stay on screen.
     const shown = editor.state.doc.textContent;
     expect(shown, body).not.toContain(selected.trim());
@@ -914,13 +832,12 @@ it("keeps a wrapper emptied inside another, then removes only its command", asyn
       [["{Backspace}", "Z"], typed],
       [["{Backspace}", "{ArrowRight}"], left],
     ] as const) {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-      const editor = await mount(_fixture, input);
+      await using visual = await mount(input);
+      const { editor } = visual;
       await select(editor, textRange(editor, "AX"));
       for (const key of keys) await userEvent.keyboard(key);
       await expect
-        .poll(() => source, { message: keys.join("") })
+        .poll(() => visual.source, { message: keys.join("") })
         .toBe(input.replace(/A \\[^\n]* end/u, saved));
     }
 });
@@ -934,35 +851,32 @@ it("removes an empty wrapper alone in its paragraph, leaving the paragraph gaps"
     [article, "\\colorbox{red}"],
   ] as const) {
     {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
       const input = make(`First\n\n${wrapper}{High}\n\nLast`);
-      const editor = await mount(_fixture, input);
+      await using visual = await mount(input);
+      const { editor } = visual;
       await select(editor, textRange(editor, "High"));
       await userEvent.keyboard("{Backspace}");
       await userEvent.keyboard("{ArrowUp}");
-      await expect.poll(() => source, { message: wrapper }).toBe(make("First\n\n\n\nLast"));
+      await expect.poll(() => visual.source, { message: wrapper }).toBe(make("First\n\n\n\nLast"));
     }
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = make(`First\n\n${wrapper}{}\n\nLast`);
-    const editor = await mount(_fixture, input);
+    await using visual = await mount(input);
+    const { editor } = visual;
     await select(editor, textRange(editor, "\uFFFC").to);
     await userEvent.keyboard("{Backspace}");
     expect(editor.state.selection.toJSON().type, wrapper).toBe("node");
     await userEvent.keyboard("{Backspace}");
-    await expect.poll(() => source, { message: wrapper }).toBe(make("First\n\n\n\nLast"));
+    await expect.poll(() => visual.source, { message: wrapper }).toBe(make("First\n\n\n\nLast"));
   }
 });
 
 it("leaves a temporary wrapper even when the arrow produces no selection change", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
   const input = overlayDeck("Before \\only<2>{High} after");
-  const editor = await mount(_fixture, input);
+  await using visual = await mount(input);
+  const { editor } = visual;
   await select(editor, textRange(editor, "High"));
   await userEvent.keyboard("{Backspace}");
-  await expect.poll(() => source).toBe(overlayDeck("Before \\only<2>{} after"));
+  await expect.poll(() => visual.source).toBe(overlayDeck("Before \\only<2>{} after"));
   // A synthetic key has no native caret motion, as can happen beside the inline
   // placeholder during repagination. The browser still owns normal navigation.
   const arrow = new KeyboardEvent("keydown", {
@@ -972,28 +886,27 @@ it("leaves a temporary wrapper even when the arrow produces no selection change"
   });
   editor.view.dom.dispatchEvent(arrow);
   expect(arrow.defaultPrevented).toBe(false);
-  await expect.poll(() => source).toBe(overlayDeck("Before  after"));
+  await expect.poll(() => visual.source).toBe(overlayDeck("Before  after"));
   await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-  await expect.poll(() => source).toBe(input);
+  await expect.poll(() => visual.source).toBe(input);
 });
 
 // Re-check R39 as written: the removal on blur is undone with the edit that emptied it.
 it("undoes an emptied wrapper's removal on blur with the deletion", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
   const input = overlayDeck("Before \\only<2>{High} after");
-  const editor = await mount(_fixture, input);
+  await using visual = await mount(input);
+  const { editor } = visual;
   await select(editor, textRange(editor, "High"));
   await userEvent.keyboard("{Backspace}");
-  await expect.poll(() => source).toBe(overlayDeck("Before \\only<2>{} after"));
+  await expect.poll(() => visual.source).toBe(overlayDeck("Before \\only<2>{} after"));
   // Undo groups by the time between edits: the blur comes 840 ms later, past its delay.
   vi.setSystemTime(Date.now() + 840);
   try {
     editor.view.dom.blur();
-    await expect.poll(() => source).toBe(overlayDeck("Before  after"));
+    await expect.poll(() => visual.source).toBe(overlayDeck("Before  after"));
     await select(editor, textRange(editor, "after").to);
     await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-    await expect.poll(() => source).toBe(input);
+    await expect.poll(() => visual.source).toBe(input);
   } finally {
     vi.useRealTimers();
   }
@@ -1049,16 +962,15 @@ async function openField(editor: Editor, field: (typeof FIELDS)[number]) {
 it("keeps both runs of spaces around a word deleted in a field", async () => {
   const body = "Here   \\textcolor{red}{AX}   tail";
   for (const field of FIELDS) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = field.make(body);
-    const editor = await mount(_fixture, input);
+    await using visual = await mount(input);
+    const { editor } = visual;
     const inner = await openField(editor, field);
     inner.chain().focus().setTextSelection(textRange(inner, "AX")).run();
     await userEvent.keyboard("{Backspace}");
     await userEvent.keyboard("{ArrowRight}");
     await expect
-      .poll(() => source, { message: field.name })
+      .poll(() => visual.source, { message: field.name })
       .toBe(input.replace(body, "Here      tail"));
   }
 });
@@ -1075,10 +987,9 @@ it("deletes the occurrence a field edit selected among repeated text and wrapper
   for (const eol of ["\n", "\r\n"]) {
     for (const field of FIELDS)
       for (const [index, saved] of deleted.entries()) {
-        await using _fixture = _createFixture();
-        _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
         const input = field.make(text).replace(/\n/gu, eol);
-        const editor = await mount(_fixture, input);
+        await using visual = await mount(input);
+        const { editor } = visual;
         const inner = await openField(editor, field);
         inner
           .chain()
@@ -1088,25 +999,24 @@ it("deletes the occurrence a field edit selected among repeated text and wrapper
         await userEvent.keyboard("{Backspace}");
         await userEvent.keyboard("{Escape}");
         await expect
-          .poll(() => source, { message: `${field.name} ${index}` })
+          .poll(() => visual.source, { message: `${field.name} ${index}` })
           .toBe(input.replace(text, saved));
-        expect(finishEditing?.(), field.name).toBe(true);
+        expect(visual.finishEditing?.(), field.name).toBe(true);
       }
     for (const wrapper of ["\\textcolor", "\\colorbox"])
       for (const field of FIELDS) {
         const body = `A ${wrapper}{red}{AX}  ${wrapper} {red}  {BX}   Z`;
-        await using _fixture = _createFixture();
-        _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
         const input = field.make(body).replace(/\n/gu, eol);
-        const editor = await mount(_fixture, input);
+        await using visual = await mount(input);
+        const { editor } = visual;
         const inner = await openField(editor, field);
         inner.chain().focus().setTextSelection(textRange(inner, "AX")).run();
         await userEvent.keyboard("{Backspace}");
         await userEvent.keyboard("{ArrowRight}");
         await expect
-          .poll(() => source, { message: `${field.name} ${wrapper}` })
+          .poll(() => visual.source, { message: `${field.name} ${wrapper}` })
           .toBe(input.replace(body, `A   ${wrapper} {red}  {BX}   Z`));
-        expect(finishEditing?.(), field.name).toBe(true);
+        expect(visual.finishEditing?.(), field.name).toBe(true);
       }
   }
 });
@@ -1116,10 +1026,9 @@ it("pastes over a selection across a wrapper's edge in a field as typing does", 
   const body = "Before \\colorbox{red}{High} after";
   for (const field of FIELDS)
     for (const enter of ["W", "PASTE"] as const) {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
       const input = field.make(body);
-      const editor = await mount(_fixture, input);
+      await using visual = await mount(input);
+      const { editor } = visual;
       const inner = await openField(editor, field);
       const word = textRange(inner, "h a");
       inner
@@ -1131,7 +1040,7 @@ it("pastes over a selection across a wrapper's edge in a field as typing does", 
       else await userEvent.keyboard("W");
       await userEvent.keyboard("{Escape}");
       await expect
-        .poll(() => source, { message: `${field.name} ${enter}` })
+        .poll(() => visual.source, { message: `${field.name} ${enter}` })
         .toBe(input.replace(body, "Before \\colorbox{red}{Hig}Wafter"));
     }
 });
@@ -1162,15 +1071,14 @@ it("replaces the selection with text dropped on it, and inserts it elsewhere", a
     ["Before", null, "{High} Wafter"],
     ["after", 2, "{High} W"],
   ] as const) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-    const editor = await mount(_fixture, input);
+    await using visual = await mount(input);
+    const { editor } = visual;
     const word = textRange(editor, selected);
     const range = selected === "h a" ? { from: word.from, to: word.from + 2 } : word;
     await select(editor, range);
     dropPlain(editor, offset === null ? textRange(editor, "after").from : range.from + offset, "W");
     await expect
-      .poll(() => source, { message: selected })
+      .poll(() => visual.source, { message: selected })
       .toBe(input.replace("{High} after", saved));
   }
 });
@@ -1186,23 +1094,21 @@ it("refuses a multi-line paste inside a wrapper and keeps a pasted link's addres
     ["plain", { "text/plain": "one\ntwo" }],
     ["paragraphs", { "text/plain": "one\n\ntwo", "text/html": "<p>one</p><p>two</p>" }],
   ] as const) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-    const editor = await mount(_fixture, input);
+    await using visual = await mount(input);
+    const { editor } = visual;
     await select(editor, textRange(editor, "OLD"));
     const transfer = new DataTransfer();
     for (const [type, value] of Object.entries(data)) transfer.setData(type, value);
     editor.view.dom.dispatchEvent(
       new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }),
     );
-    await expect.poll(() => _fixture.host.textContent ?? "", { message: kind }).toMatch(REFUSED);
-    expect(source, kind).toBe(input);
-    expect(showsSource(editor), kind).toBe(true);
-    expect(finishEditing?.()).toBe(true);
+    await expect.poll(() => visual.container.textContent ?? "", { message: kind }).toMatch(REFUSED);
+    expect(visual.source, kind).toBe(input);
+    expect(showsSource(visual), kind).toBe(true);
+    expect(visual.finishEditing?.()).toBe(true);
   }
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-  const editor = await mount(_fixture, input);
+  await using visual = await mount(input);
+  const { editor } = visual;
   await select(editor, textRange(editor, "OLD"));
   const transfer = new DataTransfer();
   transfer.setData("text/plain", "Report");
@@ -1214,22 +1120,20 @@ it("refuses a multi-line paste inside a wrapper and keeps a pasted link's addres
     new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }),
   );
   await expect
-    .poll(() => source)
+    .poll(() => visual.source)
     .toBe(input.replace("OLD", "\\href{https://example.org/r}{Report}"));
-  expect(finishEditing?.()).toBe(true);
+  expect(visual.finishEditing?.()).toBe(true);
 });
 
 // Re-check R41 as written: each wrapper the page draws is read back with its occurrence, so two
 // equal ones stay two through an edit the browser makes. Every mark with a number is covered.
 it("reads every numbered wrapper back from the page with its number", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-  const editor = await mount(
-    _fixture,
+  await using visual = await mount(
     overlayDeck(
       "\\alert{a} \\alert{b} \\only<2>{c} \\only<2>{d} \\textcolor{red}{e} \\textcolor{red}{f} \\colorbox{red}{g} \\colorbox{red}{h}",
     ),
   );
+  const { editor } = visual;
   const { schema } = editor;
   const seen = new Set<string>();
   editor.state.doc.descendants((node) => {
@@ -1256,21 +1160,20 @@ it("composes over the second of two equal overlay commands as typing does", asyn
   for (const eol of ["\n", "\r\n"])
     for (const command of ["\\alert", "\\only<2>"])
       for (const [name, entry] of Object.entries(ENTRIES)) {
-        await using _fixture = _createFixture();
-        _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
         const input = overlayDeck(`See ${command}{one} and ${command}{two} now.`).replace(
           /\n/gu,
           eol,
         );
-        const editor = await mount(_fixture, input);
+        await using visual = await mount(input);
+        const { editor } = visual;
         const word = textRange(editor, "o now");
         await select(editor, { from: word.from, to: word.from + 2 });
         await entry.enter(editor);
         await expect
-          .poll(() => source, { message: command + name })
+          .poll(() => visual.source, { message: command + name })
           .toBe(input.replace("{two} now.", `{tw}${entry.text}now.`));
-        await expect.poll(() => showsSource(editor)).toBe(true);
-        expect(finishEditing?.()).toBe(true);
+        await expect.poll(() => showsSource(visual)).toBe(true);
+        expect(visual.finishEditing?.()).toBe(true);
       }
 });
 
@@ -1280,19 +1183,18 @@ it("replaces a selection across nested emphasis inside the commands it crosses",
   for (const eol of ["\n", "\r\n"])
     for (const make of [article, overlayDeck])
       for (const steps of [["W"], ["PASTE"], ["{Backspace}", "W"]]) {
-        await using _fixture = _createFixture();
-        _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
         const input = make("Before \\textbf{one \\emph{High} two} after").replace(/\n/gu, eol);
-        const editor = await mount(_fixture, input);
+        await using visual = await mount(input);
+        const { editor } = visual;
         await select(editor, textRange(editor, "h t"));
         for (const step of steps)
           if (step === "PASTE") pastePlain(editor, "W");
           else await userEvent.keyboard(step);
         await expect
-          .poll(() => source, { message: steps.join("") + JSON.stringify(eol) })
+          .poll(() => visual.source, { message: steps.join("") + JSON.stringify(eol) })
           .toBe(input.replace("{High} two}", "{HigW}wo}"));
-        await expect.poll(() => showsSource(editor)).toBe(true);
-        expect(finishEditing?.()).toBe(true);
+        await expect.poll(() => showsSource(visual)).toBe(true);
+        expect(visual.finishEditing?.()).toBe(true);
       }
 });
 
@@ -1305,58 +1207,57 @@ it("replaces a selection that consumes a whole reveal or alert", async () => {
       ["A \\alert{AX} and \\alert{YB} after", "AX a", "A Wnd \\alert{YB} after"],
       ["A \\pause \\alert{AX} and B", "AX and", "A \\pause W B"],
     ] as const) {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
       const input = overlayDeck(body).replace(/\n/gu, eol);
-      const editor = await mount(_fixture, input);
+      await using visual = await mount(input);
+      const { editor } = visual;
       await select(editor, textRange(editor, selected));
       await userEvent.keyboard("W");
       await expect
-        .poll(() => source, { message: body + JSON.stringify(eol) })
+        .poll(() => visual.source, { message: body + JSON.stringify(eol) })
         .toBe(input.replace(body, saved));
     }
 });
 
 it("retains an emptied final single cell with or without an authored row ending", async () => {
   for (const end of ["", "\\\\"]) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const body = "\\textcolor{red}{AX}";
     const field = FIELDS[1];
     const input = field.make(body + end);
-    const editor = await mount(_fixture, input);
+    await using visual = await mount(input);
+    const { editor } = visual;
     const inner = await openField(editor, field);
     await select(inner, textRange(inner, "AX"));
     await userEvent.keyboard("{Backspace}");
-    await expect.poll(() => source).toBe(input.replace("{AX}", "{}"));
+    await expect.poll(() => visual.source).toBe(input.replace("{AX}", "{}"));
     inner.view.dom.blur();
-    await expect.poll(() => source).toBe(field.make("\\\\"));
-    expect(_fixture.host.querySelectorAll("[data-table-cell]")).toHaveLength(1);
-    expect(finishEditing?.()).toBe(true);
+    await expect.poll(() => visual.source).toBe(field.make("\\\\"));
+    expect(visual.container.querySelectorAll("[data-table-cell]")).toHaveLength(1);
+    expect(visual.finishEditing?.()).toBe(true);
   }
 });
 
 it("undoes a field wrapper cleared then left after the history delay, restoring its selection", async () => {
   for (const field of FIELDS)
     for (const standalone of [false, true]) {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
       const command = "\\textcolor{red}{AX}";
       const end = field === FIELDS[1] && standalone ? " & B" : "";
       const body = standalone ? command + end : `A ${command} Z`;
       const input = field.make(body).replace("{l}", end ? "{ll}" : "{l}");
-      const editor = await mount(_fixture, input);
+      await using visual = await mount(input);
+      const { editor } = visual;
       const inner = await openField(editor, field);
       const range = textRange(inner, "AX");
       await select(inner, range);
       await userEvent.keyboard("{Backspace}");
-      await expect.poll(() => source).toBe(input.replace("{AX}", "{}"));
+      await expect.poll(() => visual.source).toBe(input.replace("{AX}", "{}"));
       vi.setSystemTime(Date.now() + 840);
       try {
         inner.view.dom.blur();
-        await expect.poll(() => source, { message: field.name }).toBe(input.replace(command, ""));
+        await expect
+          .poll(() => visual.source, { message: field.name })
+          .toBe(input.replace(command, ""));
         expect(editor.commands.undo()).toBe(true);
-        await expect.poll(() => source, { message: field.name }).toBe(input);
+        await expect.poll(() => visual.source, { message: field.name }).toBe(input);
         expect(inner.isDestroyed, field.name).toBe(false);
         await expect
           .poll(() => inner.state.selection.toJSON(), { message: field.name })
@@ -1368,17 +1269,16 @@ it("undoes a field wrapper cleared then left after the history delay, restoring 
 });
 
 it("takes back a field edit the table writer refuses", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
   const input = FIELDS[1].make("3.0").replace("{l}", "{S}").replace("{xcolor}", "{xcolor,siunitx}");
-  const editor = await mount(_fixture, input);
+  await using visual = await mount(input);
+  const { editor } = visual;
   const inner = await openField(editor, FIELDS[1]);
   await select(inner, textRange(inner, "3.0").to);
   await userEvent.keyboard(".");
-  await expect.poll(() => _fixture.host.textContent ?? "").toMatch(REFUSED);
+  await expect.poll(() => visual.container.textContent ?? "").toMatch(REFUSED);
   await expect.poll(() => inner.state.doc.textContent).toBe("3.0");
-  expect(source).toBe(input);
-  expect(finishEditing?.()).toBe(true);
+  expect(visual.source).toBe(input);
+  expect(visual.finishEditing?.()).toBe(true);
 });
 
 it("takes back refused deferred typing and the deletion that began a refused composition", async () => {
@@ -1405,29 +1305,27 @@ it("shows the inner command of a wrapper emptied inside another", async () => {
     ["A \\textcolor{red}{\\only<2>{AX}} end", "\\only<2>{}"],
     ["A \\colorbox{red}{\\alert{AX}} end", "\\alert{}"],
   ] as const) {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = overlayDeck(body);
-    const editor = await mount(_fixture, input);
+    await using visual = await mount(input);
+    const { editor } = visual;
     await select(editor, textRange(editor, "AX"));
     await userEvent.keyboard("{Backspace}");
-    await expect.poll(() => source).toBe(input.replace("{AX}", "{}"));
+    await expect.poll(() => visual.source).toBe(input.replace("{AX}", "{}"));
     await expect
-      .poll(() => _fixture.host.querySelector("[data-source-piece-chip]")?.textContent)
+      .poll(() => visual.container.querySelector("[data-source-piece-chip]")?.textContent)
       .toContain(inner);
   }
 });
 
 it("shows the innermost emptied command inside a field", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
   const field = FIELDS[1];
   const input = field.make("A \\colorbox{red}{\\textcolor{blue}{AX}} end");
-  const editor = await mount(_fixture, input);
+  await using visual = await mount(input);
+  const { editor } = visual;
   const inner = await openField(editor, field);
   await select(inner, textRange(inner, "AX"));
   await userEvent.keyboard("{Backspace}");
-  await expect.poll(() => source).toBe(input.replace("{AX}", "{}"));
+  await expect.poll(() => visual.source).toBe(input.replace("{AX}", "{}"));
   await expect
     .poll(() => inner.view.dom.querySelector("[data-source-piece-chip]")?.textContent)
     .toContain("\\textcolor{blue}{}");
@@ -1446,22 +1344,3 @@ async function select(editor: Editor, range: number | { from: number; to: number
     )
     .toBe(true);
 }
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    host: undefined! as HTMLDivElement,
-    stack,
-    cleanup,
-    root0: undefined! as Screen,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;

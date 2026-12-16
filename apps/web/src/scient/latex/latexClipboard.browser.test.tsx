@@ -1,5 +1,4 @@
-import { render as _fixtureRender, type Screen } from "../../../test/render";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import type { Editor } from "@tiptap/core";
 import { EditorState, NodeSelection } from "@tiptap/pm/state";
@@ -11,89 +10,47 @@ import {
   scientMarkdownParser,
   scientMarkdownSchema,
 } from "~/scient/markdownEditor/prosemirror/schema";
-import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
 
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
-import { LatexVisualEditor } from "./LatexVisualEditor";
-import { clearVisualDraft } from "./visualDrafts";
+import { mountVisual, type MountedVisual } from "./latexVisualBrowser.testkit";
 import "./scient-latex.css";
 
-let source = "";
-let edits = 0;
 const draftKey = "clipboard-regression";
 const document = (body: string, packages = "amsmath,hyperref,natbib") =>
   `\\documentclass{article}\n\\usepackage{${packages}}\n\\begin{document}\n${body}\n\\end{document}`;
 
-async function _cleanupFixture0(_fixture: _Fixture) {
-  await _fixture.root0?.unmount();
-  _fixture.root0 = undefined;
-  _fixture.host?.remove();
-  clearVisualDraft(draftKey);
-}
-
-async function mount(
-  _fixture: _Fixture,
-  body: string,
-  disabled = false,
-  packages?: string,
-  projectIncomplete = false,
-) {
-  await page.viewport(1300, 900);
-  source = document(body, packages);
-  edits = 0;
-  clearVisualDraft(draftKey);
-  _fixture.host = window.document.createElement("div");
-  _fixture.host.style.cssText = "width:1100px;height:850px";
-  window.document.body.append(_fixture.host);
-  _fixture.root0 = _fixture.stack.use(
-    await _fixtureRender(null, { container: _fixture.host, router: false }),
-  );
-  const initial = source;
-  function Harness() {
-    const [text, setText] = useState(initial);
-    const owner = useLatexVisualTestOwner(text);
-    return (
-      <LatexVisualEditor
-        sourceSnapshot={owner.snapshot}
-        source={text}
-        draftKey={draftKey}
-        fileRevision="r1"
-        disabled={disabled}
-        projectIncomplete={projectIncomplete}
-        onEditingChange={() => {}}
-        onOpenSource={() => {}}
-        onEdit={(request) => {
-          const result = owner.edit(request);
-          if (result.accepted) {
-            edits++;
-            source = result.snapshot.source;
-            setText(source);
-          }
-          return result;
-        }}
-      />
-    );
-  }
-  await _fixture.root0.rerender(<Harness />);
-  await expect
-    .poll(
-      () =>
-        _fixture.host.querySelector<HTMLElement & { editor: Editor }>(
-          ".scient-latex-visual-document",
-        )?.editor,
-    )
-    .toBeTruthy();
-  const editor = _fixture.host.querySelector<HTMLElement & { editor: Editor }>(
-    ".scient-latex-visual-document",
-  )!.editor;
-  await expect
-    .poll(() => editor.view.dom.hasAttribute("data-latex-loading"), { timeout: 15000 })
-    .toBe(false);
-  return editor;
+/** Some clipboard operations reopen the same file or drag into a fresh editor. */
+function clipboardFixture() {
+  let current: MountedVisual | undefined;
+  const close = async () => current?.[Symbol.asyncDispose]();
+  return {
+    async mount(body: string, disabled = false, packages?: string, projectIncomplete = false) {
+      current = await mountVisual(draftKey, document(body, packages), {
+        viewport: [1300, 900],
+        width: 1100,
+        height: 850,
+        disabled,
+        projectIncomplete,
+        renderEmptyFirst: true,
+      });
+      return current.editor;
+    },
+    get host() {
+      return current!.container;
+    },
+    get source() {
+      return current!.source;
+    },
+    get edits() {
+      return current!.edits;
+    },
+    close,
+    [Symbol.asyncDispose]: close,
+  };
 }
 
 function clipboard(editor: Editor, type: "copy" | "cut" | "paste", data = new DataTransfer()) {
@@ -117,47 +74,41 @@ function selectCommand(editor: Editor, index = 0) {
 }
 
 it("copies and pastes mixed commands, escaping and Hebrew, then undoes and reopens exact source", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   const body = String.raw`לפני 50\% \ref{sec:one} \citep[see][p.~7]{alpha,beta} \href{https://example.test}{Read this} \footnote{Footnote text.} אחרי.`;
-  const editor = await mount(_fixture, body + "\n\nDestination.");
-  const original = source;
+  const editor = await fixture.mount(body + "\n\nDestination.");
+  const original = fixture.source;
   editor.commands.setTextSelection({ from: 1, to: editor.state.doc.firstChild!.nodeSize - 1 });
   const transfer = clipboard(editor, "copy");
   expect(transfer.getData("text/plain")).toBe(body);
-  expect(source).toBe(original);
-  expect(edits).toBe(0);
+  expect(fixture.source).toBe(original);
+  expect(fixture.edits).toBe(0);
   editor.commands.setTextSelection(editor.state.doc.content.size - 1);
   clipboard(editor, "paste", transfer);
-  await expect.poll(() => source).not.toBe(original);
-  expect(source.match(/\\ref\{sec:one\}/gu)).toHaveLength(2);
-  expect(source.match(/\\citep\[see\]\[p\.~7\]\{alpha,beta\}/gu)).toHaveLength(2);
-  expect(source.match(/\\href\{https:\/\/example\.test\}\{Read this\}/gu)).toHaveLength(2);
-  expect(source.match(/\\footnote\{Footnote text\.\}/gu)).toHaveLength(2);
+  await expect.poll(() => fixture.source).not.toBe(original);
+  expect(fixture.source.match(/\\ref\{sec:one\}/gu)).toHaveLength(2);
+  expect(fixture.source.match(/\\citep\[see\]\[p\.~7\]\{alpha,beta\}/gu)).toHaveLength(2);
+  expect(fixture.source.match(/\\href\{https:\/\/example\.test\}\{Read this\}/gu)).toHaveLength(2);
+  expect(fixture.source.match(/\\footnote\{Footnote text\.\}/gu)).toHaveLength(2);
   editor.commands.undo();
-  await expect.poll(() => source).toBe(original);
-  await _fixture.root0?.unmount();
-  _fixture.root0 = undefined;
-  _fixture.host.remove();
-  const reopened = await mount(_fixture, body + "\n\nDestination.");
-  expect(source).toBe(original);
+  await expect.poll(() => fixture.source).toBe(original);
+  await fixture.close();
+  const reopened = await fixture.mount(body + "\n\nDestination.");
+  expect(fixture.source).toBe(original);
   reopened.commands.setTextSelection({ from: 1, to: reopened.state.doc.firstChild!.nodeSize - 1 });
   expect(clipboard(reopened, "copy").getData("text/plain")).toBe(body);
 });
 
 it("cuts the selected command to the clipboard and undo restores exact source", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const editor = await mount(_fixture, String.raw`Before \ref{sec:one} after.`);
-  const original = source;
+  await using fixture = clipboardFixture();
+  const editor = await fixture.mount(String.raw`Before \ref{sec:one} after.`);
+  const original = fixture.source;
   selectCommand(editor);
   expect(clipboard(editor, "cut").getData("text/plain")).toBe(String.raw`\ref{sec:one}`);
-  await expect.poll(() => source).not.toBe(original);
-  expect(source).not.toContain(String.raw`\ref{sec:one}`);
+  await expect.poll(() => fixture.source).not.toBe(original);
+  expect(fixture.source).not.toContain(String.raw`\ref{sec:one}`);
   editor.commands.undo();
-  await expect.poll(() => source).toBe(original);
+  await expect.poll(() => fixture.source).toBe(original);
 });
 
 /** The position just after the first text match. */
@@ -194,9 +145,7 @@ function drag(editor: Editor, to: number, index = 0) {
 }
 
 it("moves a locked note across words by cut and paste and by drag, both ways", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   // The review's probe, and an ordinary note beside them.
   for (const note of [
     String.raw`\marginpar{R}`,
@@ -205,60 +154,60 @@ it("moves a locked note across words by cut and paste and by drag, both ways", a
     String.raw`\footnotetext{N}`,
     String.raw`\footnote{Body}`,
   ]) {
-    const editor = await mount(_fixture, `One${note} word end.`);
+    const editor = await fixture.mount(`One${note} word end.`);
     selectCommand(editor);
     const cut = clipboard(editor, "cut");
-    await expect.poll(() => source).toBe(document("One word end."));
+    await expect.poll(() => fixture.source).toBe(document("One word end."));
     editor.commands.setTextSelection(after(editor, "One word end"));
     clipboard(editor, "paste", cut);
-    await expect.poll(() => source).toBe(document(`One word end${note}.`));
+    await expect.poll(() => fixture.source).toBe(document(`One word end${note}.`));
     drag(editor, after(editor, "One"));
-    await expect.poll(() => source).toBe(document(`One${note} word end.`));
+    await expect.poll(() => fixture.source).toBe(document(`One${note} word end.`));
     drag(editor, after(editor, " word end"));
-    await expect.poll(() => source).toBe(document(`One word end${note}.`));
-    await _cleanupFixture0(_fixture);
+    await expect.poll(() => fixture.source).toBe(document(`One word end${note}.`));
+    await fixture.close();
   }
 });
 
 it("cuts, drags and pastes beside a piece by the piece's own bytes alone", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   // A drag moves only the chip: the words it crosses keep their spelling, spaces and comments.
   for (const between of [String.raw`\textit{word}`, "two   words", "two % hidden\nwords"]) {
-    const editor = await mount(_fixture, `One\\todo{x} ${between} end.`, false, "todonotes");
+    const editor = await fixture.mount(`One\\todo{x} ${between} end.`, false, "todonotes");
     drag(editor, after(editor, " end"));
-    await expect.poll(() => source).toBe(document(`One ${between} end\\todo{x}.`, "todonotes"));
-    await _cleanupFixture0(_fixture);
+    await expect
+      .poll(() => fixture.source)
+      .toBe(document(`One ${between} end\\todo{x}.`, "todonotes"));
+    await fixture.close();
   }
   // A cut note takes its own comment along, and pasting it back writes the comment once.
   const note = "\\marginpar{R % title\ntext}";
-  let editor = await mount(_fixture, `One${note} word end.`);
+  let editor = await fixture.mount(`One${note} word end.`);
   selectCommand(editor);
   const cut = clipboard(editor, "cut");
-  await expect.poll(() => source).toBe(document("One word end."));
+  await expect.poll(() => fixture.source).toBe(document("One word end."));
   editor.commands.setTextSelection(after(editor, "One word end"));
   clipboard(editor, "paste", cut);
-  await expect.poll(() => source).toBe(document(`One word end${note}.`));
-  await _cleanupFixture0(_fixture);
+  await expect.poll(() => fixture.source).toBe(document(`One word end${note}.`));
+  await fixture.close();
   // A box cut from before a citation goes whole, and bold or italic text pastes before it.
-  editor = await mount(_fixture, String.raw`See\mbox{X}\cite{X} here.`);
+  editor = await fixture.mount(String.raw`See\mbox{X}\cite{X} here.`);
   selectCommand(editor);
   clipboard(editor, "cut");
-  await expect.poll(() => source).toBe(document(String.raw`See\cite{X} here.`));
-  await _cleanupFixture0(_fixture);
+  await expect.poll(() => fixture.source).toBe(document(String.raw`See\cite{X} here.`));
+  await fixture.close();
   for (const [tag, command] of [
     ["strong", "textbf"],
     ["em", "emph"],
   ] as const) {
-    editor = await mount(_fixture, String.raw`See \mbox{X} here.`);
+    editor = await fixture.mount(String.raw`See \mbox{X} here.`);
     editor.commands.setTextSelection(after(editor, "See "));
     const transfer = new DataTransfer();
     transfer.setData("text/html", `<${tag}>Word</${tag}>`);
     transfer.setData("text/plain", "Word");
     clipboard(editor, "paste", transfer);
-    await expect.poll(() => source).toBe(document(`See \\${command}{Word}\\mbox{X} here.`));
-    await _cleanupFixture0(_fixture);
+    await expect.poll(() => fixture.source).toBe(document(`See \\${command}{Word}\\mbox{X} here.`));
+    await fixture.close();
   }
 });
 
@@ -271,11 +220,9 @@ it.each(
 )(
   "drags a selected $piece with the pointer, in prose and in a list item",
   async ({ piece, layout }) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+    await using fixture = clipboardFixture();
     const packages = "amsmath,hyperref,natbib,todonotes";
-    const editor = await mount(_fixture, layout(`One ${piece} word Zed.`), false, packages);
+    const editor = await fixture.mount(layout(`One ${piece} word Zed.`), false, packages);
     // Selected first, as a click a moment before would; a click just before reads as a double.
     selectCommand(editor);
     const chip = editor.view.nodeDOM(editor.state.selection.from) as HTMLElement;
@@ -294,7 +241,9 @@ it.each(
     await userEvent.dragAndDrop(page.elementLocator(chip), page.elementLocator(editor.view.dom), {
       targetPosition: { x: drop.right - box.left + 6, y: (drop.top + drop.bottom) / 2 - box.top },
     });
-    await expect.poll(() => source).toBe(document(layout(`One  word Zed.${piece}`), packages));
+    await expect
+      .poll(() => fixture.source)
+      .toBe(document(layout(`One  word Zed.${piece}`), packages));
   },
 );
 
@@ -302,17 +251,15 @@ it.each(
 it.each([String.raw`\todo{x}`, String.raw`\marginpar{A}`, String.raw`\cite{a}`])(
   "pastes a cut %s at the next paragraph's start when the caret moved there",
   async (piece) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+    await using fixture = clipboardFixture();
     const packages = "amsmath,hyperref,natbib,todonotes";
-    const editor = await mount(_fixture, `One ${piece}\n\nNext Yon.`, false, packages);
+    const editor = await fixture.mount(`One ${piece}\n\nNext Yon.`, false, packages);
     selectCommand(editor);
     const transfer = clipboard(editor, "cut");
-    await expect.poll(() => source).toBe(document("One \n\nNext Yon.", packages));
+    await expect.poll(() => fixture.source).toBe(document("One \n\nNext Yon.", packages));
     editor.commands.setTextSelection(after(editor, "Next") - "Next".length);
     clipboard(editor, "paste", transfer);
-    await expect.poll(() => source).toBe(document(`One \n\n${piece}Next Yon.`, packages));
+    await expect.poll(() => fixture.source).toBe(document(`One \n\n${piece}Next Yon.`, packages));
   },
 );
 
@@ -346,21 +293,19 @@ const PIECE_CASES = [String.raw`\todo{x}`, String.raw`\marginpar{A}`, String.raw
 it.each(PIECE_CASES)(
   "carries $piece by its own bytes before $post (list: $list): cut, paste back or elsewhere, drag",
   async ({ piece, pre, post, left, layout }) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+    await using fixture = clipboardFixture();
     const packages = "amsmath,hyperref,natbib,todonotes";
     const failures: string[] = [];
     const settle = async (cell: string, expected: string) => {
       await expect
-        .poll(() => source, { timeout: 2000 })
+        .poll(() => fixture.source, { timeout: 2000 })
         .toBe(expected)
         .catch(() =>
           failures.push(
-            `${cell}\n  expected ${JSON.stringify(expected)}\n  saved    ${JSON.stringify(source)}`,
+            `${cell}\n  expected ${JSON.stringify(expected)}\n  saved    ${JSON.stringify(fixture.source)}`,
           ),
         );
-      return source === expected;
+      return fixture.source === expected;
     };
     const before = pre.replace("P", piece);
     const index = pre.includes("P") ? 1 : 0;
@@ -368,7 +313,7 @@ it.each(PIECE_CASES)(
     const original = document(body, packages);
     const cutBody = document(layout(left.replace("P", piece)), packages);
     const movedTo = (place: string) => cutBody.replace(place, `${place}${piece}`);
-    let editor = await mount(_fixture, body, false, packages);
+    let editor = await fixture.mount(body, false, packages);
     const undoTo = async (operation: string, expected: string) => {
       editor.commands.undo();
       return settle(`${operation}, undo`, expected);
@@ -394,15 +339,15 @@ it.each(PIECE_CASES)(
       // Within its paragraph or item, then into the next one, each on a fresh mount: a
       // synthetic second drag after an undo can miss its drop point.
       ...["Zed", "Yon"].map((place) => async () => {
-        await _cleanupFixture0(_fixture);
-        editor = await mount(_fixture, body, false, packages);
+        await fixture.close();
+        editor = await fixture.mount(body, false, packages);
         drag(editor, after(editor, place), index);
         if (await settle(`drag to ${place}`, movedTo(place)))
           await undoTo(`drag to ${place}`, original);
       }),
     ];
     for (const operation of operations) {
-      if (source !== original) break;
+      if (fixture.source !== original) break;
       await operation();
     }
     expect(failures.join("\n")).toBe("");
@@ -410,14 +355,14 @@ it.each(PIECE_CASES)(
 );
 
 it("refuses, for cut and drag alike, a removal that would join a command to the letters after it", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   const body = String.raw`One \LaTeX\todo{x}word Zed.`;
   // A later edit saves on top of the unchanged source: nothing of the refused one reached it.
   const expectRefused = async (editor: Editor) => {
     editor.commands.insertContentAt(after(editor, "One"), "!");
-    await expect.poll(() => source).toBe(document(body.replace("One", "One!"), "todonotes"));
+    await expect
+      .poll(() => fixture.source)
+      .toBe(document(body.replace("One", "One!"), "todonotes"));
   };
   const select = (editor: Editor) => {
     let found = -1;
@@ -428,13 +373,13 @@ it("refuses, for cut and drag alike, a removal that would join a command to the 
       editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, found)),
     );
   };
-  let editor = await mount(_fixture, body, false, "todonotes");
+  let editor = await fixture.mount(body, false, "todonotes");
   select(editor);
   clipboard(editor, "cut");
   await expectRefused(editor);
-  expect(edits).toBe(1);
-  await _cleanupFixture0(_fixture);
-  editor = await mount(_fixture, body, false, "todonotes");
+  expect(fixture.edits).toBe(1);
+  await fixture.close();
+  editor = await fixture.mount(body, false, "todonotes");
   select(editor);
   const { view } = editor;
   const transfer = new DataTransfer();
@@ -453,13 +398,11 @@ it("refuses, for cut and drag alike, a removal that would join a command to the 
   event("dragstart", view.state.selection.from, 2);
   event("drop", after(editor, " Zed"), -1);
   await expectRefused(editor);
-  expect(edits).toBe(1);
+  expect(fixture.edits).toBe(1);
 });
 
 it("never writes a label key twice, and numbers no reference to a repeated key", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   const pasteLatex = (editor: Editor, text: string) => {
     editor.commands.setTextSelection(after(editor, "Next."));
     const transfer = new DataTransfer();
@@ -476,28 +419,30 @@ it("never writes a label key twice, and numbers no reference to a repeated key",
       String.raw`\marginpar{\label{s}} See \ref{s}.`,
       String.raw`\label{s} See.`,
     ]) {
-      const editor = await mount(_fixture, body, false, packages);
-      const original = source;
+      const editor = await fixture.mount(body, false, packages);
+      const original = fixture.source;
       pasteLatex(editor, pasted);
       await expect
         .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
         .toBeVisible();
-      expect(source).toBe(original);
-      expect(edits).toBe(0);
-      await _cleanupFixture0(_fixture);
+      expect(fixture.source).toBe(original);
+      expect(fixture.edits).toBe(0);
+      await fixture.close();
     }
   }
   // A new key pastes as before.
-  let editor = await mount(_fixture, "\\section{First}\\label{s}\n\nNext.");
+  let editor = await fixture.mount("\\section{First}\\label{s}\n\nNext.");
   pasteLatex(editor, String.raw`\label{t}`);
-  await expect.poll(() => source).toBe(document("\\section{First}\\label{s}\n\nNext.\\label{t}"));
-  await _cleanupFixture0(_fixture);
+  await expect
+    .poll(() => fixture.source)
+    .toBe(document("\\section{First}\\label{s}\n\nNext.\\label{t}"));
+  await fixture.close();
   // A reference to a key defined twice shows no number, whatever owns the second label.
   for (const [second, shown] of [
     ["", "See 1."],
     ["\\marginpar{\\label{s}}", "See [s]."],
   ] as const) {
-    editor = await mount(_fixture, `\\section{First}\\label{s}\n\nSee \\ref{s}.${second}`);
+    editor = await fixture.mount(`\\section{First}\\label{s}\n\nSee \\ref{s}.${second}`);
     await expect
       .poll(
         () =>
@@ -507,7 +452,7 @@ it("never writes a label key twice, and numbers no reference to a repeated key",
         { timeout: 10000 },
       )
       .toBe(shown);
-    await _cleanupFixture0(_fixture);
+    await fixture.close();
   }
 });
 
@@ -529,11 +474,9 @@ it.each([
     "listings",
   ],
 ])("refuses a paste defining a key %j already defines", async (defined, pasted, packages) => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const editor = await mount(_fixture, `${defined}\n\nNext.`, false, packages);
-  const original = source;
+  await using fixture = clipboardFixture();
+  const editor = await fixture.mount(`${defined}\n\nNext.`, false, packages);
+  const original = fixture.source;
   editor.commands.setTextSelection(after(editor, "Next."));
   const transfer = new DataTransfer();
   transfer.setData("application/x-latex", pasted);
@@ -542,24 +485,20 @@ it.each([
   await expect
     .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
     .toBeVisible();
-  expect(source).toBe(original);
-  expect(edits).toBe(0);
+  expect(fixture.source).toBe(original);
+  expect(fixture.edits).toBe(0);
 });
 
 it("shows a label key without the comment written inside it, and keeps its bytes", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const editor = await mount(_fixture, "\\section{First}\\label{s% c\n}\n\nNext.");
+  await using fixture = clipboardFixture();
+  const editor = await fixture.mount("\\section{First}\\label{s% c\n}\n\nNext.");
   await expect.poll(() => editor.view.dom.textContent).toContain("(s)");
   expect(editor.view.dom.textContent).not.toContain("%");
-  expect(source).toBe(document("\\section{First}\\label{s% c\n}\n\nNext."));
+  expect(fixture.source).toBe(document("\\section{First}\\label{s% c\n}\n\nNext."));
 });
 
 it("numbers no reference to a key the inventory sees twice, nor while the project is incomplete", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   for (const [body, shown] of [
     ["\\section{First}\\label{s}\n\nSee \\ref{s}.", "See 1."],
     [
@@ -575,7 +514,7 @@ it("numbers no reference to a key the inventory sees twice, nor while the projec
       "See [s].",
     ],
   ] as const) {
-    const editor = await mount(_fixture, body);
+    const editor = await fixture.mount(body);
     await expect
       .poll(
         () =>
@@ -585,13 +524,13 @@ it("numbers no reference to a key the inventory sees twice, nor while the projec
         { timeout: 10000 },
       )
       .toBe(shown);
-    await _cleanupFixture0(_fixture);
+    await fixture.close();
   }
   // While the project's assembly is incomplete, a reference shows its key, however the
   // document includes what it could not read; and what is not known refuses no paste.
   const body =
     "\\section{First}\\label{s}\n\nSee \\ref{s}.\n\nNext.\n\n\\subfile{chapter}\n\nAfter.";
-  const editor = await mount(_fixture, body, false, "subfiles", true);
+  const editor = await fixture.mount(body, false, "subfiles", true);
   await expect
     .poll(
       () =>
@@ -609,17 +548,15 @@ it("numbers no reference to a key the inventory sees twice, nor while the projec
   transfer.setData("text/plain", String.raw`\label{t}`);
   clipboard(editor, "paste", transfer);
   await expect
-    .poll(() => source)
+    .poll(() => fixture.source)
     .toBe(document(body.replace("Next.", "Next.\\label{t}"), "subfiles"));
 });
 
 it("preserves existing formula and table copy events", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   const table = String.raw`\begin{tabular}{ll}A & B \\ C & D\end{tabular}`;
-  const editor = await mount(_fixture, "$x+1$\n\n" + table);
-  const original = source;
+  const editor = await fixture.mount("$x+1$\n\n" + table);
+  const original = fixture.source;
   const nodes: { position: number; type: string }[] = [];
   editor.state.doc.descendants((node, position) => {
     if (node.type.name === "latexInlineMath" || node.attrs.kind === "table")
@@ -635,39 +572,30 @@ it("preserves existing formula and table copy events", async () => {
     if (node.type === "latexInlineMath")
       expect(transfer.getData("application/x-latex")).toBe("$x+1$");
   }
-  expect(source).toBe(original);
-  expect(edits).toBe(0);
+  expect(fixture.source).toBe(original);
+  expect(fixture.edits).toBe(0);
 });
 
 it("copies read-only source without enabling cut or paste", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const editor = await mount(_fixture, String.raw`Before \ref{sec:one} after.`, true);
-  const original = source;
+  await using fixture = clipboardFixture();
+  const editor = await fixture.mount(String.raw`Before \ref{sec:one} after.`, true);
+  const original = fixture.source;
   selectCommand(editor);
   expect(clipboard(editor, "copy").getData("text/plain")).toBe(String.raw`\ref{sec:one}`);
   clipboard(editor, "cut");
   const transfer = new DataTransfer();
   transfer.setData("text/plain", String.raw`\cite{other}`);
   clipboard(editor, "paste", transfer);
-  expect(source).toBe(original);
-  expect(edits).toBe(0);
+  expect(fixture.source).toBe(original);
+  expect(fixture.edits).toBe(0);
 });
 
 it("copies whole paragraphs and a definition as their exact source", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   const paragraph = "Alpha   word % note\r\n and \\todo{check this} beta.";
   const definition = String.raw`\newcommand{\zoo}{Z}`;
-  const editor = await mount(
-    _fixture,
-    `${definition}\n\n${paragraph}\n\nNext.`,
-    false,
-    "todonotes",
-  );
-  const original = source;
+  const editor = await fixture.mount(`${definition}\n\n${paragraph}\n\nNext.`, false, "todonotes");
+  const original = fixture.source;
   const start = editor.state.doc.child(0).nodeSize;
   const end = start + editor.state.doc.child(1).nodeSize;
   editor.commands.setTextSelection({ from: start + 1, to: end - 1 });
@@ -676,21 +604,14 @@ it("copies whole paragraphs and a definition as their exact source", async () =>
   expect(clipboard(editor, "copy").getData("text/plain")).toBe(`${paragraph}\n\nNext.`);
   editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 0)));
   expect(clipboard(editor, "copy").getData("text/plain")).toBe(definition);
-  expect(source).toBe(original);
-  expect(edits).toBe(0);
+  expect(fixture.source).toBe(original);
+  expect(fixture.edits).toBe(0);
 });
 
 it("pastes LaTeX into the text at the caret, a locked piece as its bytes", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const editor = await mount(
-    _fixture,
-    String.raw`Alpha \todo{check this} beta.`,
-    false,
-    "todonotes",
-  );
-  const original = source;
+  await using fixture = clipboardFixture();
+  const editor = await fixture.mount(String.raw`Alpha \todo{check this} beta.`, false, "todonotes");
+  const original = fixture.source;
   const paste = (text: string) => {
     editor.commands.setTextSelection(2);
     const transfer = new DataTransfer();
@@ -702,41 +623,39 @@ it("pastes LaTeX into the text at the caret, a locked piece as its bytes", async
   await expect
     .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
     .toBeVisible();
-  expect(source).toBe(original);
-  expect(edits).toBe(0);
+  expect(fixture.source).toBe(original);
+  expect(fixture.edits).toBe(0);
   paste(String.raw`\textbf{x}`);
-  await expect.poll(() => source).toBe(original.replace("Alpha", String.raw`A\textbf{x}lpha`));
+  await expect
+    .poll(() => fixture.source)
+    .toBe(original.replace("Alpha", String.raw`A\textbf{x}lpha`));
   paste(String.raw`\todo{X}`);
   await expect
-    .poll(() => source)
+    .poll(() => fixture.source)
     .toBe(original.replace("Alpha", String.raw`A\todo{X}\textbf{x}lpha`));
   expect(editor.state.doc.childCount).toBe(1);
   paste("plain");
-  await expect.poll(() => source).toContain("Aplain");
+  await expect.poll(() => fixture.source).toContain("Aplain");
 });
 
 it("moves a paragraph Visual would respell by cut and paste, keeping its bytes", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   // The review's probe: whole-paragraph copy gives these bytes; paste once refused them.
-  const editor = await mount(_fixture, "A \\textit{word}.\n\nNext.");
-  const original = source;
+  const editor = await fixture.mount("A \\textit{word}.\n\nNext.");
+  const original = fixture.source;
   editor.commands.setTextSelection({ from: 1, to: editor.state.doc.firstChild!.nodeSize - 1 });
   const copied = clipboard(editor, "copy");
   expect(copied.getData("text/plain")).toBe("A \\textit{word}.");
   const next = editor.state.doc.firstChild!.nodeSize;
   editor.commands.setTextSelection(next + 1);
   clipboard(editor, "paste", copied);
-  await expect.poll(() => source).toBe(original.replace("Next.", "A \\textit{word}.Next."));
+  await expect.poll(() => fixture.source).toBe(original.replace("Next.", "A \\textit{word}.Next."));
 });
 
 it("keeps the spaces around pasted LaTeX and a pasted formula", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const editor = await mount(_fixture, "AB.");
-  const original = source;
+  await using fixture = clipboardFixture();
+  const editor = await fixture.mount("AB.");
+  const original = fixture.source;
   const paste = (text: string) => {
     editor.commands.setTextSelection(2);
     const transfer = new DataTransfer();
@@ -745,17 +664,15 @@ it("keeps the spaces around pasted LaTeX and a pasted formula", async () => {
   };
   // The review's probes: both spaces were dropped.
   paste(" \\textbf{word} ");
-  await expect.poll(() => source).toBe(original.replace("AB.", "A \\textbf{word} B."));
+  await expect.poll(() => fixture.source).toBe(original.replace("AB.", "A \\textbf{word} B."));
   paste(" $x$ ");
-  await expect.poll(() => source).toBe(original.replace("AB.", "A $x$  \\textbf{word} B."));
+  await expect.poll(() => fixture.source).toBe(original.replace("AB.", "A $x$  \\textbf{word} B."));
 });
 
 it("pastes text from elsewhere as typed and LaTeX it would respell as written", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const editor = await mount(_fixture, "Alpha.");
-  const original = source;
+  await using fixture = clipboardFixture();
+  const editor = await fixture.mount("Alpha.");
+  const original = fixture.source;
   const paste = (text: string, type = "text/plain") => {
     editor.commands.setTextSelection(2);
     const transfer = new DataTransfer();
@@ -765,33 +682,30 @@ it("pastes text from elsewhere as typed and LaTeX it would respell as written", 
   // The review's probe: the comment and spacing are kept as written, or nothing is pasted.
   paste("A  \\textit{kept} % comment\nB.", "application/x-latex");
   await expect
-    .poll(() => source)
+    .poll(() => fixture.source)
     .toBe(original.replace("Alpha.", "AA  \\textit{kept} % comment\nB.lpha."));
   paste(String.raw`\textit{x} % end`, "application/x-latex");
   await expect
     .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
     .toBeVisible();
-  const pasted = source;
+  const pasted = fixture.source;
   // The review's probe: the percent sign once hid the rest of the text.
   paste("Save 10% on $50");
-  await expect.poll(() => source).toBe(pasted.replace("AA", "ASave 10\\% on \\$50A"));
+  await expect.poll(() => fixture.source).toBe(pasted.replace("AA", "ASave 10\\% on \\$50A"));
   paste(String.raw`C:\ae\o`);
   await expect
-    .poll(() => source)
+    .poll(() => fixture.source)
     .toBe(
       pasted.replace("AA", String.raw`AC:\textbackslash{}ae\textbackslash{}oSave 10\% on \$50A`),
     );
 });
 
 it("pastes another app's link, table and spaces with their structure", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const editor = await mount(
-    _fixture,
+  await using fixture = clipboardFixture();
+  const editor = await fixture.mount(
     "Alpha has several words.\n\n\\begin{itemize}\n\\item Item.\n\\end{itemize}",
   );
-  const original = source;
+  const original = fixture.source;
   const paste = (at: number, plain: string, html: string) => {
     editor.commands.setTextSelection(at);
     const transfer = new DataTransfer();
@@ -805,14 +719,14 @@ it("pastes another app's link, table and spaces with their structure", async () 
     "several words.",
     "several see \\href{https://x.org/a\\%20b}{link} here words.",
   );
-  await expect.poll(() => source).toBe(linked);
+  await expect.poll(() => fixture.source).toBe(linked);
   // The review's probe: in a list item the caption, the link and the second row were lost.
   const totals = `<table><caption>Totals</caption><tr><td><a href="https://x.org">Source</a></td>
     <td>20</td></tr><tr><td>B</td><td>30</td></tr></table>`;
   // After "Item.": past the list, item and paragraph openings.
   paste(editor.state.doc.child(0).nodeSize + 3 + "Item.".length, "Source\t20\nB\t30", totals);
-  await expect.poll(() => source).not.toBe(linked);
-  const item = projectLatexVisualDocument(source).content.content![1]!.content![0]!;
+  await expect.poll(() => fixture.source).not.toBe(linked);
+  const item = projectLatexVisualDocument(fixture.source).content.content![1]!.content![0]!;
   expect(item.content!.map((node) => node.attrs?.kind ?? node.type)).toEqual([
     "paragraph",
     "table",
@@ -825,41 +739,41 @@ it("pastes another app's link, table and spaces with their structure", async () 
     ],
   });
   // In a paragraph it is a table, as Insert › Table writes one.
-  const lines = source;
+  const lines = fixture.source;
   const table = "<table><tr><td>a</td><td>b &amp; c</td></tr><tr><td>d</td><td>e</td></tr></table>";
   paste(2, "a\tb & c\nd\te", table);
-  await expect.poll(() => source).not.toBe(lines);
-  expect(source).toContain(
+  await expect.poll(() => fixture.source).not.toBe(lines);
+  expect(fixture.source).toContain(
     "\\begin{tabular}{|l|l|}\n\\hline\na & b \\& c \\\\\n\\hline\nd & e \\\\\n\\hline\n\\end{tabular}",
   );
   // A list holding the table, pasted into prose, keeps the table whole.
-  const tabled = source;
+  const tabled = fixture.source;
   paste(2, "Here.\nSource\t20\nB\t30", `<ul><li><p>Here.</p>${totals}</li></ul>`);
-  await expect.poll(() => source).not.toBe(tabled);
-  expect(source).toContain("AHere.\n\n\\begin{table}[htbp]\n\\centering\n\\caption{Totals}");
+  await expect.poll(() => fixture.source).not.toBe(tabled);
+  expect(fixture.source).toContain(
+    "AHere.\n\n\\begin{table}[htbp]\n\\centering\n\\caption{Totals}",
+  );
   // Where no table can go, nothing is written: the grid is never flattened into lines.
-  const listed = source;
+  const listed = fixture.source;
   editor.commands.setTextSelection(1);
   editor.commands.setNode("heading", { level: 1 });
-  await expect.poll(() => source).not.toBe(listed);
-  const headed = source;
-  const written = edits;
+  await expect.poll(() => fixture.source).not.toBe(listed);
+  const headed = fixture.source;
+  const written = fixture.edits;
   paste(2, "Source\t20\nB\t30", totals);
   await expect
     .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
     .toBeVisible();
-  expect(source).toBe(headed);
-  expect(edits).toBe(written);
+  expect(fixture.source).toBe(headed);
+  expect(fixture.edits).toBe(written);
 });
 
 it("keeps a pasted table's grid and links, and its neighbours' words apart, or writes nothing", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   /** Pastes at the end of the first block and gives the saved blocks, or null when refused. */
   const pasted = async (body: string, plain: string, html = "") => {
-    const editor = await mount(_fixture, body);
-    const original = source;
+    const editor = await fixture.mount(body);
+    const original = fixture.source;
     editor.commands.setTextSelection(editor.state.doc.child(0).nodeSize - 1);
     const transfer = new DataTransfer();
     transfer.setData("text/plain", plain);
@@ -868,12 +782,12 @@ it("keeps a pasted table's grid and links, and its neighbours' words apart, or w
     await expect
       .poll(
         () =>
-          source !== original ||
+          fixture.source !== original ||
           !!window.document.body.textContent?.includes("This edit is unavailable in Visual."),
       )
       .toBe(true);
-    const saved = source === original ? null : source;
-    await _cleanupFixture0(_fixture);
+    const saved = fixture.source === original ? null : fixture.source;
+    await fixture.close();
     return (
       saved &&
       projectLatexVisualDocument(saved).content.content!.map((node) =>
@@ -971,9 +885,14 @@ it("keeps a pasted table's grid and links, and its neighbours' words apart, or w
 });
 
 /** Pastes at the end of the first block; the saved blocks as text and tables, or null when refused. */
-async function pastedBlocks(_fixture: _Fixture, body: string, plain: string, html = "") {
-  const editor = await mount(_fixture, body);
-  const original = source;
+async function pastedBlocks(
+  fixture: ReturnType<typeof clipboardFixture>,
+  body: string,
+  plain: string,
+  html = "",
+) {
+  const editor = await fixture.mount(body);
+  const original = fixture.source;
   editor.commands.setTextSelection(editor.state.doc.child(0).nodeSize - 1);
   const transfer = new DataTransfer();
   transfer.setData("text/plain", plain);
@@ -982,12 +901,12 @@ async function pastedBlocks(_fixture: _Fixture, body: string, plain: string, htm
   await expect
     .poll(
       () =>
-        source !== original ||
+        fixture.source !== original ||
         !!window.document.body.textContent?.includes("This edit is unavailable in Visual."),
     )
     .toBe(true);
-  const saved = source === original ? null : source;
-  await _cleanupFixture0(_fixture);
+  const saved = fixture.source === original ? null : fixture.source;
+  await fixture.close();
   return (
     saved &&
     projectLatexVisualDocument(saved).content.content!.map((node) =>
@@ -1026,22 +945,18 @@ it.each([
   ],
   ['<base href="https://x.org/docs/"><a href="#top">Top</a>', "Alpha.Top"],
 ])("pastes the link %s as %s", async (html, saved) => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   const plain = new DOMParser().parseFromString(html, "text/html").body.textContent ?? "";
-  expect(await pastedBlocks(_fixture, "Alpha.", plain, html)).toEqual([saved]);
+  expect(await pastedBlocks(fixture, "Alpha.", plain, html)).toEqual([saved]);
 });
 
 it("keeps a table cell's link of any kind Visual can keep, and never refuses the table for one", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   const html =
     '<table><tr><td><a href="tel:+12125550100">Contact</a></td>' +
     '<td><a href="https://x.org/d.pdf"><svg aria-label="Download PDF"></svg></a></td></tr>' +
     '<tr><td><a href="javascript:void(0)">Run</a></td><td>4</td></tr></table>';
-  expect(await pastedBlocks(_fixture, "Alpha.", "Contact\t\nRun\t4", html)).toEqual([
+  expect(await pastedBlocks(fixture, "Alpha.", "Contact\t\nRun\t4", html)).toEqual([
     "Alpha.",
     {
       rows: [
@@ -1065,11 +980,9 @@ it.each([
   ['<a href="https://x.org/a"></a>', String.raw`\href{https://x.org/a}{https://x.org/a}`],
   ['<a href="javascript:void(0)" aria-label="Run"></a>', "Run"],
 ])("keeps the spreadsheet cell link %s as %s", async (link, written) => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   expect(
-    await pastedBlocks(_fixture, "Alpha.", "\t42\nSouth\t33", `<pre>${link}\t42\nSouth\t33</pre>`),
+    await pastedBlocks(fixture, "Alpha.", "\t42\nSouth\t33", `<pre>${link}\t42\nSouth\t33</pre>`),
   ).toEqual([
     "Alpha.",
     {
@@ -1082,9 +995,7 @@ it.each([
 });
 
 it("reads another editor's copy of a table as the table it is", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   // The Markdown editor's own copy: ProseMirror's serializer, data-pm-slice on the table.
   const markdown = scientMarkdownParser.parse(
     "| A | B |\n| --- | --- |\n| North | 42 |\n| South | 33 |\n",
@@ -1104,12 +1015,12 @@ it("reads another editor's copy of a table as the table it is", async () => {
       ["South", "33"],
     ],
   };
-  expect(await pastedBlocks(_fixture, "Alpha.", copy.text, html)).toEqual(["Alpha.", rows]);
+  expect(await pastedBlocks(fixture, "Alpha.", copy.text, html)).toEqual(["Alpha.", rows]);
   expect(
-    await pastedBlocks(_fixture, "\\begin{itemize}\n\\item One.\n\\end{itemize}", copy.text, html),
+    await pastedBlocks(fixture, "\\begin{itemize}\n\\item One.\n\\end{itemize}", copy.text, html),
   ).toMatchObject([expect.anything()]);
-  expect(source).toContain("\\item One.\n\n\\begin{table}");
-  expect(await pastedBlocks(_fixture, String.raw`\section{PrePost.}`, copy.text, html)).toBeNull();
+  expect(fixture.source).toContain("\\item One.\n\n\\begin{table}");
+  expect(await pastedBlocks(fixture, String.raw`\section{PrePost.}`, copy.text, html)).toBeNull();
 });
 
 /** The Markdown editor's own copy of `part` of `markdown`, or of all of it: ProseMirror's serializer. */
@@ -1142,9 +1053,7 @@ it.each([
 ])(
   "keeps the address of %s copied in the Markdown editor, in prose, a heading, a cell and a caption",
   async (markdown, part, written) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+    await using fixture = clipboardFixture();
     const copy = markdownCopy(markdown, part);
     expect(copy.html).toContain("data-pm-slice");
     const transfer = () => {
@@ -1154,21 +1063,23 @@ it.each([
       return data;
     };
     for (const body of ["PrePost.", String.raw`\section{PrePost.}`]) {
-      const editor = await mount(_fixture, body);
+      const editor = await fixture.mount(body);
       editor.commands.setTextSelection(after(editor, "Pre"));
       clipboard(editor, "paste", transfer());
-      await expect.poll(() => source).toBe(document(body.replace("PrePost", `Pre${written}Post`)));
-      await _cleanupFixture0(_fixture);
+      await expect
+        .poll(() => fixture.source)
+        .toBe(document(body.replace("PrePost", `Pre${written}Post`)));
+      await fixture.close();
     }
     const body =
       "\\begin{tabular}{|l|l|}\n\\hline\nPrePost & b \\\\\n\\hline\n\\end{tabular}\n\n" +
       "\\begin{figure}\n\\centering\n\\includegraphics{a.png}\n\\caption{Pre $x$ PrePost.}\n\\end{figure}";
-    await mount(_fixture, body);
+    await fixture.mount(body);
     for (const cell of ["0-0", "caption"]) {
       await expect
-        .poll(() => _fixture.host.querySelector(`[data-table-cell="${cell}"]`))
+        .poll(() => fixture.host.querySelector(`[data-table-cell="${cell}"]`))
         .not.toBeNull();
-      const field = _fixture.host.querySelector<HTMLElement & { editor: Editor }>(
+      const field = fixture.host.querySelector<HTMLElement & { editor: Editor }>(
         `[data-table-cell="${cell}"]`,
       )!.editor;
       let position = 0;
@@ -1177,50 +1088,48 @@ it.each([
           position = offset + node.text!.indexOf("PrePost") + "Pre".length;
       });
       field.commands.setTextSelection(position);
-      const original = source;
+      const original = fixture.source;
       field.view.dom.dispatchEvent(
         new ClipboardEvent("paste", { clipboardData: transfer(), bubbles: true, cancelable: true }),
       );
-      await expect.poll(() => source).toBe(original.replace("PrePost", `Pre${written}Post`));
+      await expect
+        .poll(() => fixture.source)
+        .toBe(original.replace("PrePost", `Pre${written}Post`));
     }
   },
 );
 
 it("pastes a whole linked paragraph from the Markdown editor into a heading without splitting it", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   const copy = markdownCopy("See [Report](https://example.org/report) now.\n");
   expect(copy.html).toMatch(/^<p data-pm-slice="0 0 \[\]">/u);
-  const editor = await mount(_fixture, String.raw`\section{PrePost.}`);
+  const editor = await fixture.mount(String.raw`\section{PrePost.}`);
   editor.commands.setTextSelection(after(editor, "Pre"));
   const data = new DataTransfer();
   data.setData("text/plain", copy.text);
   data.setData("text/html", copy.html);
   clipboard(editor, "paste", data);
   await expect
-    .poll(() => source)
+    .poll(() => fixture.source)
     .toBe(
       document(String.raw`\section{PreSee \href{https://example.org/report}{Report} now.Post.}`),
     );
 });
 
 it("refuses a table pasted into a cell or a caption, and keeps a pasted link there", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   const body =
     "\\begin{tabular}{|l|l|}\n\\hline\nPrePost & b \\\\\n\\hline\n\\end{tabular}\n\n" +
     "\\begin{figure}\n\\centering\n\\includegraphics{a.png}\n\\caption{Pre $x$ PrePost.}\n\\end{figure}";
-  await mount(_fixture, body);
+  await fixture.mount(body);
   const table =
     '<table><tr><td><a href="https://x.org">North</a></td><td>42</td></tr>' +
     "<tr><td>South</td><td>33</td></tr></table>";
   for (const cell of ["0-0", "caption"]) {
     await expect
-      .poll(() => _fixture.host.querySelector(`[data-table-cell="${cell}"]`))
+      .poll(() => fixture.host.querySelector(`[data-table-cell="${cell}"]`))
       .not.toBeNull();
-    const field = _fixture.host.querySelector<HTMLElement & { editor: Editor }>(
+    const field = fixture.host.querySelector<HTMLElement & { editor: Editor }>(
       `[data-table-cell="${cell}"]`,
     )!.editor;
     const paste = (plain: string, html: string) => {
@@ -1238,26 +1147,24 @@ it("refuses a table pasted into a cell or a caption, and keeps a pasted link the
         new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }),
       );
     };
-    const original = source;
-    const written = edits;
+    const original = fixture.source;
+    const written = fixture.edits;
     paste("North\t42\nSouth\t33", table);
     await expect
       .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
       .toBeVisible();
-    expect(source).toBe(original);
-    expect(edits).toBe(written);
+    expect(fixture.source).toBe(original);
+    expect(fixture.edits).toBe(written);
     paste("Contact", '<a href="tel:+12125550100">Contact</a>');
     await expect
-      .poll(() => source)
+      .poll(() => fixture.source)
       .toBe(original.replace("PrePost", String.raw`Pre\href{tel:+12125550100}{Contact}Post`));
   }
 });
 
 it("pastes a table at its place, on its logical grid, between the text around it", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const editor = await mount(_fixture, "Alpha.", false, "amsmath");
+  await using fixture = clipboardFixture();
+  const editor = await fixture.mount("Alpha.", false, "amsmath");
   const paste = (plain: string, html: string, image = false) => {
     editor.commands.setTextSelection(1 + "Alpha.".length);
     const transfer = new DataTransfer();
@@ -1269,16 +1176,16 @@ it("pastes a table at its place, on its logical grid, between the text around it
   };
   /** The blocks of the saved source: tables by rows and caption, other blocks by text. */
   const blocks = () =>
-    projectLatexVisualDocument(source).content.content!.map((node) =>
+    projectLatexVisualDocument(fixture.source).content.content!.map((node) =>
       node.attrs?.kind === "table"
         ? { rows: node.attrs.rows, caption: node.attrs.caption }
         : (node.content ?? []).map((child) => child.text ?? child.attrs?.raw).join(""),
     );
   const grid = "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>";
-  const before = source;
+  const before = fixture.source;
   // The review's probe: text, a table and text ran together as "abcd".
   paste("Table follows\na\tb\nc\td\nEnd", `<p>Table follows</p>${grid}<p>End</p>`);
-  await expect.poll(() => source).not.toBe(before);
+  await expect.poll(() => fixture.source).not.toBe(before);
   expect(blocks()).toEqual([
     "Alpha.Table follows",
     {
@@ -1299,9 +1206,9 @@ it("pastes a table at its place, on its logical grid, between the text around it
     <tr><td><p>First</p><p>Second</p></td><td>first<br>last</td><td><a href="https://x.org">site</a></td></tr>
     <tr><td colspan="2">wide</td><td>5</td></tr>
   </table>`;
-  const mixed = source;
+  const mixed = fixture.source;
   paste("Site\tYear\tn", spans);
-  await expect.poll(() => source).not.toBe(mixed);
+  await expect.poll(() => fixture.source).not.toBe(mixed);
   expect(blocks()[1]).toEqual({
     rows: [
       ["Site", "Year", "n"],
@@ -1312,13 +1219,13 @@ it("pastes a table at its place, on its logical grid, between the text around it
     ],
     caption: "Totals",
   });
-  expect(source).toContain("\\usepackage{hyperref}");
+  expect(fixture.source).toContain("\\usepackage{hyperref}");
   // The review's probes: a link's lines and the words around it stay apart.
   const links = `<table><tr><td><a href="https://x.org">First<br>Last</a></td>
     <td>See<a href="https://x.org"> here </a>please</td></tr></table>`;
-  const unlinked = source;
+  const unlinked = fixture.source;
   paste("First Last\tSee here please", links);
-  await expect.poll(() => source).not.toBe(unlinked);
+  await expect.poll(() => fixture.source).not.toBe(unlinked);
   expect(blocks()[1]).toEqual({
     rows: [["\\href{https://x.org}{First Last}", "See \\href{https://x.org}{here} please"]],
     caption: "",
@@ -1327,9 +1234,9 @@ it("pastes a table at its place, on its logical grid, between the text around it
   const bodies = `<table><thead><tr><th>Site</th><th>n</th></tr></thead>
     <tbody><tr><td rowspan="0">A</td><td>1</td></tr><tr><td>2</td></tr></tbody>
     <tbody><tr><td rowspan="5">B</td><td>3</td></tr></tbody></table>`;
-  const grouped = source;
+  const grouped = fixture.source;
   paste("Site\tn", bodies);
-  await expect.poll(() => source).not.toBe(grouped);
+  await expect.poll(() => fixture.source).not.toBe(grouped);
   expect(blocks()[1]).toEqual({
     rows: [
       ["Site", "n"],
@@ -1341,9 +1248,9 @@ it("pastes a table at its place, on its logical grid, between the text around it
   });
   // Tab-separated text, an empty column and more than twenty rows: still a table.
   const tall = Array.from({ length: 21 }, (_, row) => `${row}\t\t${row * 3}`).join("\n");
-  const spanned = source;
+  const spanned = fixture.source;
   paste(tall, "");
-  await expect.poll(() => source).not.toBe(spanned);
+  await expect.poll(() => fixture.source).not.toBe(spanned);
   expect(blocks()[1]).toEqual({
     rows: Array.from({ length: 21 }, (_, row) => [`${row}`, "", `${row * 3}`]),
     caption: "",
@@ -1380,36 +1287,34 @@ it("pastes a table at its place, on its logical grid, between the text around it
       ],
     ],
   ] as const) {
-    const pasted = source;
+    const pasted = fixture.source;
     paste(plain, html, image);
-    await expect.poll(() => source).not.toBe(pasted);
+    await expect.poll(() => fixture.source).not.toBe(pasted);
     expect(blocks()[1], plain).toEqual({ rows, caption: "" });
   }
   // A quote that never closes leaves two readings: nothing is written.
-  const quoted = source;
+  const quoted = fixture.source;
   paste('"x\ty\nz\tw', "");
   await expect
     .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
     .toBeVisible();
-  expect(source).toBe(quoted);
+  expect(fixture.source).toBe(quoted);
   // Tabs only before the text are indentation.
   paste("\tone\n\ttwo", "");
-  await expect.poll(() => source).not.toBe(quoted);
+  await expect.poll(() => fixture.source).not.toBe(quoted);
   expect(blocks()[1]).not.toHaveProperty("rows");
   // The image of a table comes with it: the table wins.
-  const tabled = source;
+  const tabled = fixture.source;
   paste("x\ty", "<table><tr><td>x</td><td>y</td></tr></table>", true);
-  await expect.poll(() => source).not.toBe(tabled);
+  await expect.poll(() => fixture.source).not.toBe(tabled);
   expect(blocks()[1]).toEqual({ rows: [["x", "y"]], caption: "" });
 });
 
 it("keeps the spaces where the text around a pasted table joins the destination", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   // The review's probe: the outer paragraphs joined A and B as ASee and hereB.
-  const editor = await mount(_fixture, "AB.");
-  const original = source;
+  const editor = await fixture.mount("AB.");
+  const original = fixture.source;
   editor.commands.setTextSelection(2);
   const transfer = new DataTransfer();
   transfer.setData("text/plain", " See \na\tb\nc\td\n here ");
@@ -1418,18 +1323,16 @@ it("keeps the spaces where the text around a pasted table joins the destination"
     "<p> See </p><table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table><p> here </p>",
   );
   clipboard(editor, "paste", transfer);
-  await expect.poll(() => source).not.toBe(original);
-  expect(source).toContain("A See\n");
-  expect(source).toContain("\nhere B.");
+  await expect.poll(() => fixture.source).not.toBe(original);
+  expect(fixture.source).toContain("A See\n");
+  expect(fixture.source).toContain("\nhere B.");
 });
 
 it("leaves the gaps a paste does not touch", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  await using fixture = clipboardFixture();
   // The review's probe: the single line end after the heading became a blank line.
   const heading = "\\section{Introduction}\\label{sec:intro}\nAlpha.";
-  const editor = await mount(_fixture, `${heading}\nIt continues.`);
+  const editor = await fixture.mount(`${heading}\nIt continues.`);
   const paste = (plain: string, html: string) => {
     let at = 0;
     editor.state.doc.descendants((node, position) => {
@@ -1441,35 +1344,16 @@ it("leaves the gaps a paste does not touch", async () => {
     transfer.setData("text/html", html);
     clipboard(editor, "paste", transfer);
   };
-  const original = source;
+  const original = fixture.source;
   paste("a\tb", "<table><tr><td>a</td><td>b</td></tr></table>");
-  await expect.poll(() => source).not.toBe(original);
-  expect(source).toContain(`${heading}\n\n\\begin{table}`);
+  await expect.poll(() => fixture.source).not.toBe(original);
+  expect(fixture.source).toContain(`${heading}\n\n\\begin{table}`);
   // Two pasted paragraphs: the heading's gap stays too.
-  const tabled = source;
+  const tabled = fixture.source;
   paste("X\n\nY", "<p>X</p><p>Y</p>");
-  await expect.poll(() => source).not.toBe(tabled);
-  expect(source).toContain(`${heading}X\n\nY`);
+  await expect.poll(() => fixture.source).not.toBe(tabled);
+  expect(fixture.source).toContain(`${heading}X\n\nY`);
 });
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    host: undefined! as HTMLDivElement,
-    stack,
-    cleanup,
-    root0: undefined! as Screen | undefined,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;
 
 const inlinePieces = [String.raw`\cite{a}`, String.raw`\marginpar{A}`, String.raw`\todo{x}`];
 const piecePackages = "amsmath,hyperref,natbib,todonotes";
@@ -1481,9 +1365,8 @@ it.each(inlinePieces.flatMap((piece) => ["Delete", "Backspace"].map((key) => ({ 
       ["One " + piece + " % KEEP\nword end.", "One  % KEEP\nword end."],
       ["One \\LaTeX" + piece + "word end.", null],
     ] as const) {
-      await using fixture = _createFixture();
-      fixture.cleanup.defer(() => _cleanupFixture0(fixture));
-      const editor = await mount(fixture, before, false, piecePackages);
+      await using fixture = clipboardFixture();
+      const editor = await fixture.mount(before, false, piecePackages);
       selectCommand(editor, afterText === null ? 1 : 0);
       const old = editor.state.doc;
       editor.view.dom.dispatchEvent(
@@ -1494,27 +1377,25 @@ it.each(inlinePieces.flatMap((piece) => ["Delete", "Backspace"].map((key) => ({ 
           .poll(() => fixture.host.querySelector(".scient-latex-visual-notice"))
           .toBeTruthy();
         expect(editor.state.doc.eq(old)).toBe(true);
-        expect(edits).toBe(0);
-      } else expect(source).toBe(document(afterText, piecePackages));
+        expect(fixture.edits).toBe(0);
+      } else expect(fixture.source).toBe(document(afterText, piecePackages));
     }
   },
 );
 it.each(inlinePieces)("forgets the cut line of %s after moving away and back", async (piece) => {
-  await using fixture = _createFixture();
-  fixture.cleanup.defer(() => _cleanupFixture0(fixture));
-  const editor = await mount(fixture, `One\n${piece}\nword end.`, false, piecePackages);
+  await using fixture = clipboardFixture();
+  const editor = await fixture.mount(`One\n${piece}\nword end.`, false, piecePackages);
   selectCommand(editor);
   const transfer = clipboard(editor, "cut");
-  await expect.poll(() => source).toBe(document("One\nword end.", piecePackages));
+  await expect.poll(() => fixture.source).toBe(document("One\nword end.", piecePackages));
   const at = editor.state.selection.from;
   editor.commands.setTextSelection(at + 1);
   editor.commands.setTextSelection(at);
   clipboard(editor, "paste", transfer);
-  await expect.poll(() => source).toBe(document(`One\n${piece}word end.`, piecePackages));
+  await expect.poll(() => fixture.source).toBe(document(`One\n${piece}word end.`, piecePackages));
 });
 it("resolves links beside and inside a table against the clipboard page", async () => {
-  await using fixture = _createFixture();
-  fixture.cleanup.defer(() => _cleanupFixture0(fixture));
+  await using fixture = clipboardFixture();
   const html =
     '<base href="https://x.org/doc/"><p><a href="../p">Report</a></p><table><tr><td><a href="a">1</a></td><td>2</td></tr></table>';
   expect(await pastedBlocks(fixture, "Alpha.", "Report\n1\t2", html)).toEqual([

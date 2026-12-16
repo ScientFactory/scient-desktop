@@ -1,83 +1,19 @@
-import { render as _fixtureRender } from "../../../test/render";
 import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vitest/browser";
+import { cdp, userEvent } from "vitest/browser";
 
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
-import { LatexVisualEditor } from "./LatexVisualEditor";
 import { LATEX_LIST_ATTRIBUTES } from "./latexListAttributes";
-import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
-import { clearVisualDraft } from "./visualDrafts";
+import { mountVisual, position, key } from "./latexVisualBrowser.testkit";
 import "./scient-latex.css";
 
-const draftKey = "browser-enter-bytes";
-let latest = "";
-
-async function mount(stack: AsyncDisposableStack, initial: string) {
-  latest = initial;
-  clearVisualDraft(draftKey);
-  function Harness() {
-    const [source, setSource] = useState(initial);
-    const owner = useLatexVisualTestOwner(source);
-    return (
-      <LatexVisualEditor
-        sourceSnapshot={owner.snapshot}
-        draftKey={draftKey}
-        fileRevision="r1"
-        source={source}
-        disabled={false}
-        onEditingChange={() => {}}
-        onOpenSource={() => {}}
-        onEdit={(request) => {
-          const result = owner.edit(request);
-          if (result.accepted) {
-            latest = result.snapshot.source;
-            setSource(result.snapshot.source);
-          }
-          return result;
-        }}
-      />
-    );
-  }
-  await page.viewport(1400, 900);
-  const container = document.createElement("div");
-  Object.assign(container.style, { width: "1200px", height: "900px" });
-  document.body.append(container);
-  stack.defer(() => {
-    container.remove();
-    clearVisualDraft(draftKey);
-  });
-  stack.use(await _fixtureRender(<Harness />, { container, router: false }));
-  const host = () =>
-    container.querySelector(".scient-latex-visual-document") as
-      | (HTMLElement & { editor?: Editor })
-      | null;
-  await expect.poll(() => host()?.editor).toBeTruthy();
-  const editor = host()!.editor!;
-  await expect
-    .poll(() => editor.view.dom.hasAttribute("data-latex-loading"), { timeout: 15000 })
-    .toBe(false);
-  return editor;
-}
-
-/** The position just after the first `text` in the document, or before it with `before`. */
-function position(editor: Editor, text: string, before = false): number {
-  let target = -1;
-  editor.state.doc.descendants((node, at) => {
-    if (target >= 0 || !node.isText) return target < 0;
-    const index = node.text!.indexOf(text);
-    if (index >= 0) target = at + index + (before ? 0 : text.length);
-    return false;
-  });
-  expect(target, text).toBeGreaterThan(0);
-  return target;
-}
+const mount = (source: string) => mountVisual("browser-enter-bytes", source);
 
 function caretAt(editor: Editor, at: number) {
   editor.view.focus();
@@ -86,17 +22,6 @@ function caretAt(editor: Editor, at: number) {
   );
 }
 
-/** A trusted key's down and up events, as Chromium receives them from the keyboard. */
-const key = (name: string, code: string, keyCode: number, text?: string) => [
-  {
-    type: "keyDown" as const,
-    key: name,
-    code,
-    windowsVirtualKeyCode: keyCode,
-    ...(text ? { text } : {}),
-  },
-  { type: "keyUp" as const, key: name, code, windowsVirtualKeyCode: keyCode },
-];
 const letter = (char: string) =>
   key(char, `Key${char.toUpperCase()}`, char.toUpperCase().charCodeAt(0), char);
 
@@ -166,8 +91,8 @@ describe("Enter changes no byte the user did not type, at any later save", () =>
   )(
     "in %s, %s, letters %s",
     async (...[, , speed, wrap, split, text, typedFirst, left, right, caret]) => {
-      await using stack = new AsyncDisposableStack();
-      const editor = await mount(stack, wrap(text));
+      await using visual = await mount(wrap(text));
+      const { editor } = visual;
       if (typedFirst) {
         caretAt(editor, position(editor, "Alpha"));
         await userEvent.keyboard(typedFirst);
@@ -180,23 +105,23 @@ describe("Enter changes no byte the user did not type, at any later save", () =>
       if (speed === "in one burst") {
         const events = [...key("Enter", "Enter", 13, "\r"), ...letter("z"), ...letter("y")];
         await Promise.all(events.map((event) => cdp().send("Input.dispatchKeyEvent", event)));
-        await vi.waitFor(() => expect(latest).toBe(expected("zy")));
+        await vi.waitFor(() => expect(visual.source).toBe(expected("zy")));
         await userEvent.keyboard("x");
-        await vi.waitFor(() => expect(latest).toBe(expected("zyx")));
+        await vi.waitFor(() => expect(visual.source).toBe(expected("zyx")));
       } else {
         await userEvent.keyboard("{Enter}");
         if (typedFirst && split !== "\n\n")
-          await vi.waitFor(() => expect(latest).toBe(expected("")));
+          await vi.waitFor(() => expect(visual.source).toBe(expected("")));
         let typed = "";
         for (const char of "zyx") {
           await userEvent.keyboard(char);
           typed += char;
-          await vi.waitFor(() => expect(latest).toBe(expected(typed)));
+          await vi.waitFor(() => expect(visual.source).toBe(expected(typed)));
         }
       }
       // A later save writes the earlier bytes as they stand.
       await userEvent.keyboard("w");
-      await vi.waitFor(() => expect(latest).toBe(expected("zyxw")));
+      await vi.waitFor(() => expect(visual.source).toBe(expected("zyxw")));
     },
   );
 });
@@ -204,17 +129,19 @@ describe("Enter changes no byte the user did not type, at any later save", () =>
 it.each(["  ", "\t", "\n", " "])(
   "keeps the authored gap %j after splitting a question",
   async (gap) => {
-    await using stack = new AsyncDisposableStack();
-    const editor = await mount(stack, exam(`\\question Alpha${gap}Beta`));
+    await using visual = await mount(exam(`\\question Alpha${gap}Beta`));
+    const { editor } = visual;
     caretAt(editor, position(editor, "Beta", true));
     await userEvent.keyboard("{Enter}");
     const end = gap.endsWith("\n") ? gap : gap + "\n";
-    await vi.waitFor(() => expect(latest).toBe(exam(`\\question Alpha${end}\\question Beta`)));
+    await vi.waitFor(() =>
+      expect(visual.source).toBe(exam(`\\question Alpha${end}\\question Beta`)),
+    );
     for (const char of "zy") {
-      const expected = latest.replace("Beta", char + "Beta");
+      const expected = visual.source.replace("Beta", char + "Beta");
       await userEvent.keyboard(char);
-      await vi.waitFor(() => expect(latest).toContain(char + "Beta"));
-      expect(latest).toBe(expected);
+      await vi.waitFor(() => expect(visual.source).toContain(char + "Beta"));
+      expect(visual.source).toBe(expected);
     }
   },
 );
@@ -253,15 +180,15 @@ describe("Enter after what only presentation reads", () => {
       "\n\\item ",
     ],
   ] as const)("splits an item after %s", async (_case, wrap, split) => {
-    await using stack = new AsyncDisposableStack();
-    const editor = await mount(stack, wrap("Alpha Beta"));
+    await using visual = await mount(wrap("Alpha Beta"));
+    const { editor } = visual;
     caretAt(editor, position(editor, "Alpha"));
     await userEvent.keyboard("{Enter}");
     let typed = "";
     for (const char of "zy") {
       await userEvent.keyboard(char);
       typed += char;
-      await vi.waitFor(() => expect(latest).toBe(wrap(`Alpha${split}${typed}Beta`)));
+      await vi.waitFor(() => expect(visual.source).toBe(wrap(`Alpha${split}${typed}Beta`)));
     }
     // What holds at Alpha's opener holds at the new item's, read again from the source.
     const derived = (text: string) => {
@@ -280,8 +207,8 @@ describe("Enter after what only presentation reads", () => {
 });
 
 it("declares every list and item attribute authored, derived or a place", async () => {
-  await using stack = new AsyncDisposableStack();
-  const editor = await mount(stack, article("Alpha"));
+  await using visual = await mount(article("Alpha"));
+  const { editor } = visual;
   for (const [type, kinds] of Object.entries(LATEX_LIST_ATTRIBUTES)) {
     const declared = [...kinds.authored, ...kinds.derived, ...kinds.place];
     expect(new Set(declared).size, type).toBe(declared.length);
