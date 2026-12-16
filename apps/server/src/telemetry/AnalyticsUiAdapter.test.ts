@@ -131,6 +131,13 @@ describe("UI operation collection context", () => {
       expect(yield* ui.record({ ...event, collectionContext: context })).toEqual({
         accepted: true,
       });
+      expect(
+        yield* ui.record({
+          name: "feature.used",
+          properties: { feature: "accounts.huji_trial", stage: "saved" },
+          collectionContext: context,
+        }),
+      ).toEqual({ accepted: false });
       const restarted = makeAnalyticsUiAdapter(f.service, { available: true });
       expect(yield* restarted.record({ ...event, collectionContext: context })).toEqual({
         accepted: false,

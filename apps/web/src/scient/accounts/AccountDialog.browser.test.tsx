@@ -71,6 +71,8 @@ vi.mock("~/scient/sameHost", async () => ({
 vi.mock("../analytics/accountBrowserAnalytics", async (original) => ({
   ...(await original<typeof import("../analytics/accountBrowserAnalytics")>()),
   beginAccountBrowserObservation: () => ({ record: browser.record }),
+  recordAccountBrowserEvent: (_environment: unknown, name: string, facts: unknown) =>
+    browser.record(name, facts),
 }));
 vi.mock("./useAccountBrowser", () => ({ useAccountBrowser: () => browser.open }));
 vi.mock("./useSignIn", () => ({ useSignIn: () => browser.signIn }));
@@ -353,7 +355,8 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   });
   await proceed.click();
   await expect.element(page.getByText("QR code and PIN received from HUJI")).toBeVisible();
-  expect(browser.record.mock.calls.slice(-2)).toEqual([
+  expect(browser.record.mock.calls.slice(-3)).toEqual([
+    ["accounts.huji_setup", { variant: "guided", stage: "started" }],
     ["accounts.huji_setup", { variant: "guided", stage: "opening" }],
     ["accounts.huji_setup", { variant: "guided", stage: "captured" }],
   ]);
@@ -440,7 +443,9 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await proceed.click();
   await expect
     .element(page.getByRole("alert"))
-    .toHaveTextContent("Scient couldn’t tell which detail failed. Nothing was saved.");
+    .toHaveTextContent(
+      "HUJI didn’t accept the sign-in. Scient couldn’t tell which detail failed. Nothing was saved.",
+    );
   // Older desktop bridges can still request a sample.
   enrollHuji.mockResolvedValueOnce({
     sealed: "synthetic-no-interval",

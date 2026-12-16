@@ -1,8 +1,9 @@
-import type { HujiTrialStop } from "@t3tools/contracts";
+import type { AccountsError, HujiTrialStop } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import type { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
 
 /** One request, including preparation and persistence. Never attach the setup or a page. */
@@ -15,6 +16,8 @@ interface Trial {
     | HujiTrialStop
     | "dispatch"
     | "checking"
+    | "open_timeout"
+    | "conflict"
     | "timeout"
     | "refused"
     | "form_returned"
@@ -32,7 +35,7 @@ export const HujiTrial = Context.Reference<Trial | undefined>("scient/accounts/H
   defaultValue: () => undefined,
 });
 
-export function observeHujiTrial<A, E, R>(
+export function observeHujiTrial<A, E extends AccountsError, R>(
   analytics: AnalyticsService["Service"] | undefined,
   route: "guided" | "import",
   effect: Effect.Effect<A, E, R>,
@@ -49,6 +52,11 @@ export function observeHujiTrial<A, E, R>(
     return effect.pipe(
       Effect.provideService(HujiTrial, trial),
       Effect.onExit((exit) => {
+        if (Exit.isFailure(exit) && (trial.stage === "prepare" || trial.stage === "preflight")) {
+          const failure = Cause.findErrorOption(exit.cause);
+          if (Option.isSome(failure) && failure.value.reason === "conflict")
+            trial.stage = "conflict";
+        }
         const outcome = Exit.isSuccess(exit)
           ? trial.stage === "saved"
             ? "ok"

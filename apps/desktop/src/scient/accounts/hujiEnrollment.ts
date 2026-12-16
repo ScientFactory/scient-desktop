@@ -200,6 +200,13 @@ export function hujiClosedAt(stage: HujiStage | undefined): HujiClosedAt {
     case "details":
     case "verification":
       return stage;
+    case "loading":
+    case "page-changed":
+      return "loading";
+    case "guide-error":
+    case "guide-stalled":
+    case "fill-error":
+      return "internal";
     case "manual-pin":
       return "manual_pin";
     case "image":
@@ -211,7 +218,7 @@ export function hujiClosedAt(stage: HujiStage | undefined): HujiClosedAt {
     case "seal-failed":
       return "capture";
     default:
-      return waitingStages.some((item) => item === stage) ? "reveal" : "blocked";
+      return waitingStages.some((item) => item === stage) ? "reveal" : "page_issue";
   }
 }
 

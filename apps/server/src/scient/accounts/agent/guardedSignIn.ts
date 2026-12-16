@@ -1082,7 +1082,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         Effect.gen(function* () {
           yield* Effect.sleep("30 seconds");
           if (submitted) yield* Effect.sleep("30 seconds");
-          if (diagnostic) diagnostic.stage = "timeout";
+          if (diagnostic) diagnostic.stage = submitted ? "timeout" : "open_timeout";
           return yield* new AccountsError({
             reason: "unavailable",
             message: submitted

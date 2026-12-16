@@ -49,6 +49,9 @@ export function makeAnalyticsUiAdapter(
   );
 
   const record = Effect.fn("AnalyticsUiAdapter.record")(function* (event: ScientAnalyticsUiEvent) {
+    // Only the server can confirm a setup trial or save.
+    if (event.name === "feature.used" && event.properties.feature === "accounts.huji_trial")
+      return { accepted: false } as const;
     if (
       event.name.startsWith("voice.") ||
       event.name === "panel.viewed" ||

@@ -843,9 +843,12 @@ app's own platform (`getClientPlatform`), not the server's, which can be another
   the tab. It is not the person's screen: what Google would have shown is unknown.
 - `accounts.huji_setup` records the choice of guided setup or import (`started`), opening HUJI,
   a handoff, a local image problem or an early close. `closedAt` groups the last observed step.
+  A `no_result` may mean a window could not open or an older desktop reported a close.
   Closing a window alone does not prove a failure. Count starts as attempts, not unique people.
 - `accounts.huji_trial` is the server result of one setup test, including preparation and saving.
-  Group by route (`variant`), `stage` and `outcome`. Only `saved` counts as success. Compare the
+  Group by route (`variant`), `stage` and `outcome`. Only `saved` counts as success.
+  `open_timeout` occurs before dispatch. `dispatch` means the click was attempted and gives
+  no proof of delivery. `timeout` follows a dispatch attempt. Compare the
   selected interval by source (`timing`), the last page category, whether a refusal was already
   visible and whether the document changed. The existing university sign-in counter covers
   the same RPC. These two HUJI events accept only fixed fields and categories. Neither sends

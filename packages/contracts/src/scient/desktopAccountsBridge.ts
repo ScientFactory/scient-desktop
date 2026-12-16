@@ -8,7 +8,9 @@ export type HujiClosedAt =
   | "verification"
   | "reveal"
   | "capture"
-  | "blocked"
+  | "loading"
+  | "internal"
+  | "page_issue"
   | "manual_pin";
 
 /** A profile found in another browser on this machine; metadata only, never its sign-ins. */

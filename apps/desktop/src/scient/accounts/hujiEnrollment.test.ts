@@ -359,5 +359,8 @@ it("groups early exits by the step reached without any page data", () => {
   expect(hujiClosedAt("manual-reveal")).toBe("reveal");
   expect(hujiClosedAt("unreadable")).toBe("capture");
   expect(hujiClosedAt("manual-pin")).toBe("manual_pin");
-  expect(hujiClosedAt("page-error")).toBe("blocked");
+  expect(hujiClosedAt("page-error")).toBe("page_issue");
+  expect(hujiClosedAt("loading")).toBe("loading");
+  expect(hujiClosedAt("page-changed")).toBe("loading");
+  expect(hujiClosedAt("fill-error")).toBe("internal");
 });

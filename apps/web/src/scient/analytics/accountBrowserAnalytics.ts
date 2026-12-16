@@ -79,6 +79,7 @@ export type AccountBrowserEvents = {
       | "started"
       | "opening"
       | "unavailable"
+      | "no_result"
       | "closed"
       | "captured"
       | "manual_pin"

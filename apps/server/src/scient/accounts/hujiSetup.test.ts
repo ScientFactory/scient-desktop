@@ -174,6 +174,14 @@ it.effect("reports local setup failures without the input and isolates failed te
         },
       },
     ]);
+    yield* Effect.flip(
+      observeHujiTrial(
+        analytics,
+        "guided",
+        prepareHuji({ ...input, hujiSetup: { ...input.hujiSetup, sealed: "invalid" } }, undefined),
+      ),
+    );
+    expect(events.at(-1)).toMatchObject({ properties: { stage: "conflict", outcome: "error" } });
     yield* TestClock.adjust("1 hour");
     const now = yield* Clock.currentTimeMillis;
     const sample = new TOTP({ period: 30, secret: input.hujiSetup.key }).generate({

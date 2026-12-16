@@ -150,10 +150,10 @@ export function HujiSetup({
       return;
     }
     if (!data || "closedAt" in data) {
+      // A null result may be an older desktop's close or a window that never opened.
       observation.record("accounts.huji_setup", {
         variant: "guided",
-        stage: "closed",
-        ...(data ? { closedAt: data.closedAt } : {}),
+        ...(data ? { stage: "closed", closedAt: data.closedAt } : { stage: "no_result" }),
       });
       go("start");
       return;
