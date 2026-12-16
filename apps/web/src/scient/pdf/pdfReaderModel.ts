@@ -78,6 +78,16 @@ export function stepPdfZoom(scale: number, direction: "in" | "out"): number {
   return normalizePdfZoom(steppedPercent / 100);
 }
 
+export function applyPdfZoomStep(
+  scale: number,
+  direction: "in" | "out",
+  apply: (next: number) => void,
+): void {
+  const next = stepPdfZoom(scale, direction);
+  // Fit can lie outside the manual range. Keep it until a step moves in the requested direction.
+  if (direction === "in" ? next > scale : next < scale) apply(next);
+}
+
 export function parseSafePdfExternalUrl(rawUrl: string): string | null {
   try {
     const url = new URL(rawUrl);
