@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { attachmentStoragePaths } from "../attachmentPaths.ts";
 import {
   parseAttachmentIdFromRelativePath,
   parseThreadSegmentFromAttachmentId,
@@ -63,21 +64,18 @@ function removeOwnedAttachmentFiles(
   }
   const entries = readDirectory(directory);
   if (entries instanceof Error) return entries;
-  for (const entry of entries) {
-    if (!entry.isFile()) continue;
-    const attachmentId = parseAttachmentIdFromRelativePath(entry.name);
+  const files = new Set(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
+  for (const name of files) {
+    const attachmentId = parseAttachmentIdFromRelativePath(name);
     if (attachmentId === null || parseThreadSegmentFromAttachmentId(attachmentId) !== segment) {
       continue;
     }
-    const sidecar = entries.find(
-      (candidate) => candidate.name === `${entry.name}.txt` && candidate.isFile(),
-    );
-    if (sidecar !== undefined) {
-      const sidecarError = removeFile(NodePath.join(directory, sidecar.name));
-      if (sidecarError !== null) return sidecarError;
+    // Remove only known regular files, keeping the original for a retry on error.
+    for (const stored of attachmentStoragePaths(name).reverse()) {
+      if (!files.has(stored)) continue;
+      const error = removeFile(NodePath.join(directory, stored));
+      if (error !== null) return error;
     }
-    const error = removeFile(NodePath.join(directory, entry.name));
-    if (error !== null) return error;
   }
   return null;
 }
