@@ -23,9 +23,9 @@ export const hasActivityPage = (sql: SqlClient.SqlClient) =>
 type Candidate = { sequence: number; id: string; thread: string; bytes: number };
 type Prepared = Candidate & { raw: Uint8Array; packed: Uint8Array; project: number };
 
-// Unlike normal tools, the original V1 activity lives in input.payload. Keep the
-// folding marker and all other fields inline. Reconciliation needs the original
-// even if the user edits the projection, so the two frames have independent lives.
+// Keep input.payload as JSON null. Handoff discovery checks for the key on
+// direct and inherited headers. Reconciliation needs an independent event
+// frame even if the user edits the projection later.
 export const packActivityPage = Effect.fn("Storage.packActivityPage")(function* (
   sql: SqlClient.SqlClient,
   attempt?: Attempt,
@@ -64,7 +64,7 @@ export const packActivityPage = Effect.fn("Storage.packActivityPage")(function* 
   for (const row of candidates) {
     const [body] = yield* sql<{ raw: Uint8Array; header: number; project: number }>`
       SELECT CAST(payload_json AS BLOB) AS raw,
-        octet_length(json_remove(payload_json,'$.input.payload')) AS header,
+        octet_length(json_replace(payload_json,'$.input.payload',NULL)) AS header,
         payload_json NOT LIKE '%htmlRender%' AND payload_json NOT LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
           AND payload_json NOT LIKE '%preview_recording_stop%'
           AND payload_json NOT LIKE ${`%${HISTORICAL_SYSTEM_MESSAGE_TOOL_NAME}%`}
@@ -93,7 +93,7 @@ export const packActivityPage = Effect.fn("Storage.packActivityPage")(function* 
         skipped = candidates.length;
       for (const row of prepared) {
         const [event] = yield* sql<{ size: number }>`UPDATE orchestration_events AS e
-        SET scient_packed=${row.packed},payload_json=json_remove(payload_json,'$.input.payload')
+        SET scient_packed=${row.packed},payload_json=json_replace(payload_json,'$.input.payload',NULL)
         WHERE sequence=${row.sequence} AND event_id=${row.id} AND stream_id=${row.thread}
           AND ${eligible} AND CAST(payload_json AS BLOB)=${row.raw}
           AND scient_unpack_v1(${row.packed})=CAST(payload_json AS BLOB)
@@ -104,7 +104,7 @@ export const packActivityPage = Effect.fn("Storage.packActivityPage")(function* 
         saved += row.bytes - event.size;
         if (!row.project) continue;
         const [item] = yield* sql<{ size: number }>`UPDATE orchestration_v2_projection_turn_items
-        SET scient_packed=${row.packed},payload_json=json_remove(payload_json,'$.input.payload')
+        SET scient_packed=${row.packed},payload_json=json_replace(payload_json,'$.input.payload',NULL)
         WHERE turn_item_id=${row.id} AND thread_id=${row.thread} AND scient_packed IS NULL
           AND run_id IS NULL AND inline_work_output=0 AND type='dynamic_tool'
           AND status IN ('completed','interrupted','failed','cancelled')

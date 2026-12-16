@@ -3,6 +3,9 @@ import * as NodeCrypto from "node:crypto";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { runMigrations } from "../../persistence/Migrations.ts";
+import { runScientMigrations } from "./scientMigrator.ts";
 import { layerMemory } from "../../persistence/Sqlite.ts";
 import { writeMembership, type Member } from "./ForkBlocks.ts";
 import { packProjectionPage } from "./PackedHistory.ts";
@@ -75,4 +78,25 @@ it.effect("refuses an unknown Scient ledger before making any recovery writes", 
     assert.isTrue(yield* Effect.isFailure(unpackHistory(Effect.void)));
     assert.deepEqual(yield* sql`SELECT * FROM scient_storage_progress`, []);
   }).pipe(Effect.provide(layerMemory)),
+);
+
+it.effect("unpacks turn items before migration 159 without upgrading the database", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runMigrations({ toMigrationInclusive: 158 });
+    yield* runScientMigrations(sql);
+    const payload = JSON.stringify({ type: "command_execution", output: "result".repeat(2000) });
+    yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+      (turn_item_id,thread_id,ordinal,type,status,updated_at,payload_json,inline_work_output)
+      VALUES ('item','parent',1,'command_execution','completed','now',${payload},0)`;
+    yield* packProjectionPage(sql, "turn_items");
+    assert.equal(yield* unpackHistory(Effect.void), 1);
+    assert.deepEqual(
+      yield* sql`SELECT payload_json,scient_packed FROM orchestration_v2_projection_turn_items`,
+      [{ payload_json: payload, scient_packed: null }],
+    );
+    assert.deepEqual(yield* sql`SELECT max(migration_id) AS head FROM effect_sql_migrations`, [
+      { head: 158 },
+    ]);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

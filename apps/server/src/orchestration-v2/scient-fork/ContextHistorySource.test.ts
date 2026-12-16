@@ -55,6 +55,7 @@ import {
 } from "./ContextHistorySource.ts";
 import { forkHistoryEntry, writeForkHistory } from "./ForkHistory.ts";
 import { readForkBoundary } from "./ForkContextBoundary.ts";
+import { packActivityPage } from "./PackedActivities.ts";
 import { packFrame, packProjectionPage } from "./PackedHistory.ts";
 import CopyLegacyHandoffSources from "./migrations/028_CopyLegacyHandoffSources.ts";
 
@@ -1750,9 +1751,31 @@ it.effect("keeps imported activity context and receipts identical across input p
     );
     const short = yield* read(1000);
     assert.include(short.omittedItemIds, activity.id);
-    const frame = yield* packFrame(Buffer.from(yield* encodeItem(activity)));
-    yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json=json_remove(payload_json,'$.input.payload'),
-      scient_packed=${frame} WHERE turn_item_id=${activity.id}`;
+    const child = ThreadId.make("child");
+    yield* sql`INSERT INTO orchestration_v2_projection_threads
+      (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+      VALUES (${child},'p','Fork','codex','full-access','default','now','now',
+        json_object('lineage',json_object('parentThreadId',${threadId})))`;
+    yield* writeForkHistory(sql, child, [forkHistoryEntry(threadId, activity.id, activity)]).pipe(
+      sql.withTransaction,
+    );
+    const inherited = yield* store.getContextHistoryCandidates(child);
+    assert.deepEqual(
+      inherited.map((entry) => entry.id),
+      [activity.id],
+    );
+    yield* sql`INSERT INTO orchestration_events
+      (event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,actor_kind,payload_json,metadata_json,application_event_version)
+      SELECT turn_item_id,'thread',thread_id,ordinal,'turn-item.updated',updated_at,'system',payload_json,'{}',2
+      FROM orchestration_v2_projection_turn_items ORDER BY ordinal`;
+    yield* sql`INSERT OR REPLACE INTO orchestration_v2_projection_metadata
+      VALUES ('event-log-pruned-through',1,(SELECT max(sequence) FROM orchestration_events),'now')`;
+    yield* packActivityPage(sql);
+    assert.deepEqual(
+      yield* sql`SELECT converted FROM scient_storage_progress WHERE job='activities'`,
+      [{ converted: 2 }],
+    );
+    assert.deepEqual(yield* store.getContextHistoryCandidates(child), inherited);
     assert.deepEqual(yield* read(50000), full);
     assert.deepEqual(yield* read(1000), short);
     yield* sql`UPDATE orchestration_v2_projection_turn_items SET scient_packed=zeroblob(50) WHERE turn_item_id=${activity.id}`;

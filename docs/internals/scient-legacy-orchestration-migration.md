@@ -53,7 +53,8 @@ Starting with migration 159, maintenance can pack large imported activity events
 pruning boundary while retaining their identities. It skips stream heads. The original event
 and any byte-identical eligible turn item each keep their own checked frame. A later edit to
 the turn item cannot change the baseline for import reconciliation. The event header and the
-turn item header keep folding metadata but can omit `input.payload`. Read events through
+turn item header keep folding metadata and set `input.payload` to JSON null so new handoffs
+can still identify imported activities in a thread and its forks. Read events through
 `OrchestrationEventStore` for replay and byte accounting. Use `scient_unpack_v1` on a non-null
 event frame for direct comparisons. Doctor can restore both copies with `--unpack-history`.
 

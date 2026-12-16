@@ -68,6 +68,12 @@ it.effect(
       const store = yield* Events.OrchestrationEventStore;
       const sink = yield* EventSink.EventSinkV2;
       const read = store.readAgentEvents(range).pipe(Stream.runCollect);
+      const projection = yield* ProjectionStore.ProjectionStoreV2;
+      const candidates = yield* projection.getContextHistoryCandidates(threadId);
+      assert.deepEqual(
+        candidates.map((c) => c.id),
+        [id],
+      );
       const before = yield* read;
       const event = before[0]!.event;
       assert.equal(event.id, id);
@@ -82,8 +88,9 @@ it.effect(
       assert.deepEqual(
         yield* sql`SELECT json_extract(payload_json,'$.input.foldedRowCount') n,json_type(payload_json,'$.input.payload') body
       FROM orchestration_v2_projection_turn_items WHERE turn_item_id=${id}`,
-        [{ n: 1, body: null }],
+        [{ n: 1, body: "null" }],
       );
+      assert.deepEqual(yield* projection.getContextHistoryCandidates(threadId), candidates);
       assert.deepEqual(yield* read, before);
       assert.deepEqual(yield* store.getAgentReplayStats(range), stats);
       assert.deepEqual(yield* store.getReplayStats(range), {
@@ -251,5 +258,24 @@ it.effect("respects storage pressure, defers a failed page and revisits it on re
     yield* run;
     yield* run;
     assert.deepEqual(yield* progress, [{ converted: 2, skipped: 0 }]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("replays an already packed event after its successor is removed", () =>
+  Effect.gen(function* () {
+    const { sql, range } = yield* seed;
+    const store = yield* Events.OrchestrationEventStore;
+    const read = store.readAgentEvents(range).pipe(Stream.runCollect);
+    const original = yield* read;
+    yield* packActivityPage(sql);
+    yield* sql`DELETE FROM orchestration_events WHERE event_id='later'`;
+    assert.deepEqual(
+      yield* sql`SELECT scient_packed IS NOT NULL packed FROM orchestration_events
+      WHERE stream_id=${threadId} ORDER BY sequence DESC LIMIT 1`,
+      [{ packed: 1 }],
+    );
+    assert.deepEqual(yield* read, original);
+    assert.equal(yield* unpackHistory(Effect.void), 2);
+    assert.deepEqual(yield* read, original);
   }).pipe(Effect.provide(testLayer)),
 );
