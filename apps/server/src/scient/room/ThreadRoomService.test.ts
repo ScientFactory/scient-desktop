@@ -8,6 +8,7 @@ import {
   ProviderInstanceId,
   type RoomStreamEvent,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
@@ -293,7 +294,7 @@ it.effect("streams the room and ends it for a removed guest", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("extracts the text of a document a guest attaches, for the agent to read", () =>
+it.effect("keeps guest documents and extracted text only for accepted posts", () =>
   Effect.gen(function* () {
     const { rooms, invite } = yield* openRoom;
     const { token } = yield* rooms.join({
@@ -303,9 +304,8 @@ it.effect("extracts the text of a document a guest attaches, for the agent to re
     const fileSystem = yield* FileSystem.FileSystem;
     const upload = `${yield* fileSystem.makeTempDirectoryScoped()}/0`;
     yield* fileSystem.writeFile(upload, new TextEncoder().encode(String.raw`{\rtf1 Available}`));
-    yield* rooms.post(token, { text: "My notes", to: "people" }, [
-      { name: "notes.rtf", contentType: "application/rtf", path: upload },
-    ]);
+    const notes = { name: "notes.rtf", contentType: "application/rtf", path: upload };
+    yield* rooms.post(token, { text: "My notes", to: "people" }, [notes]);
     const { attachmentsDir } = yield* ServerConfig.ServerConfig;
     const extracted = (yield* fileSystem.readDirectory(attachmentsDir, { recursive: true })).filter(
       (entry) => entry.endsWith(".rtf-v2.txt"),
@@ -315,6 +315,13 @@ it.effect("extracts the text of a document a guest attaches, for the agent to re
       yield* fileSystem.readFileString(`${attachmentsDir}/${extracted[0]}`),
       "Available",
     );
+
+    // Dispatch rejects the missing reply target after the second upload has been extracted.
+    const storedFiles = fileSystem.readDirectory(attachmentsDir, { recursive: true });
+    const accepted = yield* storedFiles;
+    const reply = { text: "Reply", to: "people", replyTo: TurnItemId.make("gone") } as const;
+    assert.equal(yield* reasonOf(rooms.post(token, reply, [notes])), "gone");
+    assert.sameMembers(yield* storedFiles, accepted);
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
