@@ -116,3 +116,43 @@ it.effect("a promoted chat recovers the hidden prefix if the native clone fails"
     Story.emit(Provider.turnCompleted(promoted)),
   );
 });
+
+it.effect.each([true, false])(
+  "a provider switch after consuming a merge-back carries the parent's context (queued=%s)",
+  (queued) => {
+    const parent = Thread.ref("merge-parent");
+    const side = Thread.ref("merge-side");
+    return story(
+      Story.runningTurn(parent, "start investigation"),
+      Story.emit(Provider.assistantMessage(parent, "ORIGINAL_CONSTRAINT")),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(Thread.send(side, "check detail")),
+      Story.call(codex.forkThread, { threadId: side }),
+      Story.succeed(codex.forkThread),
+      Story.turnStarts(side, /check detail/),
+      Story.emit(Provider.assistantMessage(side, "SIDE_FINDING")),
+      Story.emit(Provider.turnCompleted(side)),
+      Story.when(Thread.mergeBack(side, parent)),
+      Story.when(Thread.send(parent, "use finding")),
+      Story.turnStarts(parent, /SIDE_FINDING[\s\S]*use finding/),
+      ...(queued
+        ? [Story.when(Thread.queue(parent, "switch now", { modelSelection: claudeModel }))]
+        : []),
+      Story.emit(Provider.assistantMessage(parent, "MERGED_DECISION")),
+      Story.emit(Provider.turnCompleted(parent)),
+      ...(!queued
+        ? [
+            Story.when(Thread.switchProvider(parent, claudeModel)),
+            Story.when(Thread.send(parent, "switch now")),
+          ]
+        : []),
+      Story.call(codex.unloadThread, { threadId: parent }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(parent, /ORIGINAL_CONSTRAINT[\s\S]*MERGED_DECISION[\s\S]*switch now/, {
+        provider: claude,
+      }),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  },
+);

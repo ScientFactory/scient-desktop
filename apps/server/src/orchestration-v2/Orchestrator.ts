@@ -2432,9 +2432,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
 
   const readHandoffItems = Effect.fn("Orchestrator.readHandoffItems")(
-    function* (threadId: ThreadId, runIds?: ReadonlyArray<RunId | null>, portable = false) {
-      const records = yield* projectionStore.getThreadRecords(threadId, ["contextTransfers"]);
-      if (boundedContextSources && (portable || hasScientContextHistory(records)))
+    function* (
+      threadId: ThreadId,
+      runIds: ReadonlyArray<RunId | null> | undefined,
+      scientHistory: boolean,
+    ) {
+      if (boundedContextSources && scientHistory)
         return yield* projectionStore.getContextHistoryCandidates(threadId, runIds);
       return yield* projectionStore
         .getThreadRecords(
@@ -2456,10 +2459,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     (effect, threadId, _argument1?: ReadonlyArray<RunId | null>, _argument2?) =>
       effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
   );
-  // SCIENT-FORK:START — Scient's history also carries answered questions and inherited tool
-  // rows, which T3's provider-switch type list leaves out, so a switch reads every handoff item.
-  const readProviderSwitchItems = (threadId: ThreadId, runIds: ReadonlyArray<RunId>) =>
-    readHandoffItems(threadId, runIds);
+  // SCIENT-FORK:START — command projections omit consumed transfers. Decide once
+  // for the switch so the reader and the handoff agree on references vs bodies.
+  const switchUsesScientHistory = (
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "contextTransfers">,
+  ) => {
+    if (hasScientContextHistory(projection)) return Effect.succeed(true);
+    const threadId = projection.thread.id;
+    return projectionStore.getThreadRecords(threadId, ["contextTransfers"]).pipe(
+      Effect.map(hasScientContextHistory),
+      Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+    );
+  };
   // SCIENT-FORK:END
 
   // SCIENT-FORK:START — a Scient fork's frozen rows arrive as its runless rows instead.
@@ -3615,7 +3626,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (projection.thread.historyOrigin === "v1_import" ||
             projection.thread.historyOrigin === "scient_fork" ||
             projection.thread.historyOrigin === "conversation_import")
-          ? readHandoffItems(threadId, [null]).pipe(
+          ? readHandoffItems(threadId, [null], true).pipe(
               Effect.map((items) => (items.some(isContextHistoryItem) ? items : [])),
             )
           : Effect.succeed([]),
@@ -3665,6 +3676,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           strategy: needsFullContext ? "full_thread_summary" : "delta_context",
         });
       }
+      const scientHistory = transferId !== null && (yield* switchUsesScientHistory(projection));
       const handoff =
         transferId === null || fromProviderInstanceId === undefined
           ? null
@@ -3673,9 +3685,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 threadId,
                 targetRunId: queuedRun.id,
                 transferId,
-                ...(hasScientContextHistory(projection)
-                  ? { purpose: "scient_history" as const }
-                  : {}),
+                ...(scientHistory ? { purpose: "scient_history" as const } : {}),
                 fromProviderThreadIds:
                   coveredRuns.length > 0
                     ? Array.from(
@@ -3707,9 +3717,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     : []),
                   ...(coveredRuns.length === 0
                     ? []
-                    : yield* readProviderSwitchItems(
+                    : yield* readHandoffItems(
                         threadId,
                         coveredRuns.map((run) => run.id),
+                        scientHistory,
                       )),
                 ],
                 createdAt: now,
@@ -8688,15 +8699,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const restartHistoryContext = yield* projectionStore
         .getThreadRecords(input.command.threadId, ["contextTransfers"])
         .pipe(mapDispatchError(input.command));
+      const scientHistory = hasScientContextHistory(restartHistoryContext);
       const contextBoundary = contextBoundaryOrdinal(input.projection);
       restartHandoff = yield* contextHandoffService
         .prepareProviderHandoff({
           threadId: input.command.threadId,
           targetRunId: targetRun.id,
           transferId,
-          ...(hasScientContextHistory(restartHistoryContext)
-            ? { purpose: "scient_history" as const }
-            : {}),
+          ...(scientHistory ? { purpose: "scient_history" as const } : {}),
           fromProviderThreadIds: [providerThread.id],
           toProviderThreadId: targetProviderThreadBase.id,
           fromProviderInstanceId: targetRun.providerInstanceId,
@@ -8711,6 +8721,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : input.projection.runs
                   .filter((run) => run.ordinal >= contextBoundary)
                   .map((run) => run.id),
+            scientHistory,
           )).filter((item) =>
             isReplayableBesideAdmittedSteer(item, input.admittedDroidSteer, targetRun, rootNodeId),
           ),
@@ -10538,7 +10549,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (projection.thread.historyOrigin === "v1_import" ||
           projection.thread.historyOrigin === "scient_fork" ||
           projection.thread.historyOrigin === "conversation_import")
-        ? readHandoffItems(command.threadId, [null]).pipe(
+        ? readHandoffItems(command.threadId, [null], true).pipe(
             Effect.map((items) => (items.some(isContextHistoryItem) ? items : [])),
           )
         : Effect.succeed([]),
@@ -11454,6 +11465,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerSwitchCoveredRuns.length > 0
         ? latestHandoffRun?.providerInstanceId
         : activeProviderThread?.providerInstanceId;
+    const scientHistory = hasProviderSwitchHistory && (yield* switchUsesScientHistory(projection));
     const providerSwitchItems = !hasProviderSwitchHistory
       ? []
       : [
@@ -11463,9 +11475,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : []),
           ...(providerSwitchCoveredRuns.length === 0
             ? []
-            : yield* readProviderSwitchItems(
+            : yield* readHandoffItems(
                 command.threadId,
                 providerSwitchCoveredRuns.map((run) => run.id),
+                scientHistory,
               )),
         ];
     const providerSwitchTransferId =
@@ -11497,9 +11510,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               threadId: command.threadId,
               targetRunId: runId,
               transferId: providerSwitchTransferId,
-              ...(hasScientContextHistory(projection)
-                ? { purpose: "scient_history" as const }
-                : {}),
+              ...(scientHistory ? { purpose: "scient_history" as const } : {}),
               fromProviderThreadIds:
                 providerSwitchCoveredRuns.length > 0
                   ? Array.from(
