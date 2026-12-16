@@ -74,7 +74,7 @@ export function pinchPdfZoom(scale: number, factor: number): number {
   return normalizePdfZoom(scale * factor);
 }
 
-export function stepPdfZoom(scale: number, direction: "in" | "out"): number {
+function stepPdfZoom(scale: number, direction: "in" | "out"): number {
   const percent = normalizePdfZoom(scale) * 100;
   const epsilon = 0.001;
   const steppedPercent =
