@@ -26,6 +26,10 @@
     "./relay": {
       "types": "./src/relay.ts",
       "import": "./src/relay.ts"
+    },
+    "./scient-managed-tunnel-cap": {
+      "types": "./src/scient/managedTunnelCap.ts",
+      "import": "./src/scient/managedTunnelCap.ts"
     }
   },
   "scripts": {
