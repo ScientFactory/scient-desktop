@@ -1,4 +1,7 @@
-import { singleAuthenticatorEntry } from "@t3tools/shared/scientAuthenticatorExport";
+import {
+  hasAuthenticatorPeriod,
+  singleAuthenticatorEntry,
+} from "@t3tools/shared/scientAuthenticatorExport";
 import { useRef, useState } from "react";
 import { ThreadId, type AccountSummary, type EnvironmentId } from "@t3tools/contracts";
 import { useGT, useLocale } from "gt-react";
@@ -25,7 +28,7 @@ import { useAccountCommand } from "./useAccounts";
 import { accountsState } from "./accountsState";
 
 type Stage = "start" | "enroll" | "existing" | "review" | "done";
-type Capture = { sealed: string; hasPin: boolean };
+type Capture = { sealed: string; hasPin: boolean; needsSample?: boolean; trialId?: string };
 export function HujiSetup({
   account,
   environmentId,
@@ -53,7 +56,13 @@ export function HujiSetup({
   const key = useRef<HTMLInputElement>(null);
   const qr = useRef("");
   const file = useRef<HTMLInputElement>(null);
-  const email = account.details.kind === "website" ? (account.details.username ?? "") : "";
+  const username = account.details.kind === "website" ? (account.details.username ?? "") : "";
+  const [email, setEmail] = useState(
+    /^\S+@(?:[a-z0-9-]+\.)*huji\.ac\.il$/i.test(username) ? username : "",
+  );
+  const [editEmail, setEditEmail] = useState(!email);
+  const [needsSample, setNeedsSample] = useState(false);
+  const [showPin, setShowPin] = useState(false);
   const [enrolledId, setEnrolledId] = useState("");
   const go = (next: Stage) => {
     setError("");
@@ -63,6 +72,8 @@ export function HujiSetup({
     qr.current = "";
     setCaptured(null);
     setHasQr(false);
+    setShowPin(false);
+    setNeedsSample(false);
     setEnrolledId("");
     go("start");
   };
@@ -81,6 +92,7 @@ export function HujiSetup({
       setError(gt`Export only the HUJI entry from your authenticator.`);
       return;
     }
+    setNeedsSample(!hasAuthenticatorPeriod(data));
     qr.current = data;
     setHasQr(true);
     go("review");
@@ -91,13 +103,17 @@ export function HujiSetup({
       setError(badId);
       return;
     }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) {
+      setError(gt`Enter your university email.`);
+      return;
+    }
     setBusy(true);
     setError("");
     const data = await window.desktopBridge?.accounts
       ?.enrollHuji?.({
         accountId: account.accountId,
         updatedAt: account.updatedAt,
-        email,
+        email: email.trim(),
         ...(hebrew ? { hebrew: true as const } : {}),
         id: value,
       })
@@ -108,16 +124,17 @@ export function HujiSetup({
       return;
     }
     if (!data) {
-      setError(gt`No setup was imported. If you already enrolled, use your authenticator instead.`);
+      go("start");
       return;
     }
     setEnrolledId(value);
     setCaptured(data);
+    setNeedsSample(!!data.needsSample);
     go("review");
+    if (data.hasPin && !data.needsSample) await verify(data, value);
   };
-  const missedScan = gt`If you missed the scan, go back and choose “No, help me get started”. Keep your PIN and scan the QR before importing.`;
-  const verify = async () => {
-    const value = enrolledId || id.current?.value.trim() || "";
+  const verify = async (capture = captured, enteredId = enrolledId) => {
+    const value = enteredId || id.current?.value.trim() || "";
     const fixed = pin.current?.value.trim();
     const setupKey = qr.current || key.current?.value.trim();
     const code = sample.current?.value.trim() ?? "";
@@ -125,7 +142,7 @@ export function HujiSetup({
       setError(badId);
       return;
     }
-    if ((!captured?.hasPin || fixed) && !/^\d{4}$/.test(fixed ?? "")) {
+    if ((!capture?.hasPin || fixed) && !/^\d{4}$/.test(fixed ?? "")) {
       setError(gt`Enter the four-digit PIN issued by HUJI.`);
       return;
     }
@@ -133,16 +150,12 @@ export function HujiSetup({
       setError(gt`Export only the HUJI entry from your authenticator.`);
       return;
     }
-    if (!captured && !setupKey) {
+    if (!capture && !setupKey) {
       setError(gt`Enter your original setup key.`);
       return;
     }
-    if (!/^\d{6}$/.test(code)) {
-      setError(
-        [gt`Enter the six digits currently on your phone.`, captured && missedScan]
-          .filter(Boolean)
-          .join(" "),
-      );
+    if ((needsSample || code) && !/^\d{6}$/.test(code)) {
+      setError(gt`Enter the six digits currently on your phone.`);
       return;
     }
     setBusy(true);
@@ -156,42 +169,45 @@ export function HujiSetup({
           updatedAt: account.updatedAt,
           id: value,
           ...(fixed ? { pin: fixed } : {}),
-          sample: code,
-          ...(captured ? { sealed: captured.sealed } : { key: setupKey! }),
+          ...(code ? { sample: code } : {}),
+          ...(capture ? { sealed: capture.sealed } : { key: setupKey! }),
         },
       },
       { quiet: true },
     ).catch(() => undefined);
     setBusy(false);
+    if (capture?.trialId) {
+      void window.desktopBridge?.accounts
+        ?.finishHujiTrial?.({
+          trialId: capture.trialId,
+          success: !!(result?.ok && result.value.finished),
+        })
+        .catch(() => undefined);
+    }
     if (result?.ok && result.value.finished) {
       qr.current = "";
       setCaptured(null);
       setEnrolledId("");
       go("done");
-    } else if (captured && result && (result.ok || result.resetHujiSetup)) {
+    } else if (capture && result && (result.ok || result.resetHujiSetup)) {
       reset();
+      setError((!result.ok && result.message) || gt`Open HUJI again or use your existing setup.`);
+    } else {
       setError(
-        [
-          !result.ok && result.message,
-          gt`Already scanned? Choose “Use my authenticator”. Otherwise, choose “No, help me get started”.`,
-        ]
-          .filter(Boolean)
-          .join(" "),
+        (result && !result.ok && result.message) ||
+          gt`Setup wasn’t confirmed. Check the details before trying again.`,
       );
-    } else if (result && !result.ok && result.message)
-      setError(
-        [result.message, captured && result.invalidInput && missedScan].filter(Boolean).join(" "),
-      );
-    else setError(gt`Setup wasn’t confirmed. Check the details before trying again.`);
+    }
   };
   const identity = (
     <label className="grid gap-1.5 text-sm">
       {gt`ID number (ת״ז)`}
       <Input
         ref={id}
-        type="password"
+        type="text"
+        dir="ltr"
         inputMode="numeric"
-        autoComplete="new-password"
+        autoComplete="off"
         disabled={busy}
       />
     </label>
@@ -229,38 +245,40 @@ export function HujiSetup({
       >
         <DialogHeader>
           <DialogTitle>
-            {step === "done"
-              ? gt`Automatic sign-in is ready`
-              : step === "review"
-                ? gt`Verify your authenticator`
-                : gt`Set up automatic HUJI sign-in`}
+            {step === "done" ? gt`Automatic sign-in is ready` : gt`Automatic HUJI sign-in`}
           </DialogTitle>
-          <p className="truncate text-sm text-muted-foreground">
-            {account.name}
-            {email ? " · " + email : ""}
-          </p>
+          {step === "start" && (
+            <p className="text-sm text-muted-foreground">
+              {account.secrets.hujiKey
+                ? gt`Your saved setup stays in Scient until a new one works. Enrolling again may replace it at HUJI.`
+                : gt`Set up once so Scient can sign you in when needed.`}
+            </p>
+          )}
         </DialogHeader>
         <DialogPanel>
           <div className="grid gap-4 text-sm">
             {step === "start" && (
               <>
-                <p>{gt`Do you already get HUJI codes in an authenticator app?`}</p>
                 <DiscoveryList>
                   {canEnroll && (
                     <DiscoveryListRow
                       icon={<GraduationCapIcon />}
-                      title={gt`No, help me get started`}
-                      description={gt`Open HUJI inside Scient`}
+                      title={gt`Continue with HUJI`}
+                      description={gt`Use Scient as your authenticator`}
                       onClick={() => go("enroll")}
                     />
                   )}
                   <DiscoveryListRow
                     icon={<SmartphoneIcon />}
-                    title={gt`Use my authenticator`}
-                    description={gt`Keep my existing setup`}
+                    title={gt`Use existing setup`}
+                    description={gt`Import a QR image or setup key`}
                     onClick={() => go("existing")}
                   />
                 </DiscoveryList>
+                <details className="text-muted-foreground">
+                  <summary className="cursor-pointer">{gt`Not sure which to choose?`}</summary>
+                  <p className="mt-2">{gt`Search for HUJI in Apple Passwords, Google Authenticator or your usual app. If you see a changing code, keep that entry and use your existing setup. New enrollment may replace it.`}</p>
+                </details>
                 {!canEnroll && (
                   <p>{gt`For new enrollment, use the latest Scient desktop app on the computer that stores this account.`}</p>
                 )}
@@ -268,14 +286,35 @@ export function HujiSetup({
             )}
             {step === "enroll" && (
               <>
-                <p>{gt`Scient will fill your ID and university email on gauth.huji.ac.il. Review them there, then enter the SMS code yourself.`}</p>
+                {editEmail ? (
+                  <label className="grid gap-1.5">
+                    {gt`University email`}
+                    <Input
+                      type="email"
+                      value={email}
+                      autoComplete="off"
+                      disabled={busy}
+                      onChange={(e) => setEmail(e.target.value)}
+                    />
+                  </label>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <span className="truncate">{email}</span>
+                    <Button
+                      size="xs"
+                      variant="ghost-muted"
+                      disabled={busy}
+                      onClick={() => setEditEmail(true)}
+                    >{gt`Change`}</Button>
+                  </div>
+                )}
                 {identity}
-                <p className="text-muted-foreground">{gt`Keep the PIN HUJI gives you. Scan the QR with your phone before importing it into Scient. Already receiving codes? Use your existing setup instead.`}</p>
+                <p className="text-muted-foreground">{gt`Scient will fill your ID and email on HUJI’s website.`}</p>
               </>
             )}
             {step === "existing" && (
               <>
-                <p>{gt`Choose a setup QR or export just the HUJI entry from Google Authenticator. You can also paste a QR image here.`}</p>
+                <p>{gt`Choose or paste a QR image for just your HUJI entry.`}</p>
                 <input
                   hidden
                   type="file"
@@ -300,11 +339,14 @@ export function HujiSetup({
                     icon={<KeyRoundIcon />}
                     title={gt`Enter setup key`}
                     description={gt`Use the long key or setup link`}
-                    onClick={() => go("review")}
+                    onClick={() => {
+                      setNeedsSample(true);
+                      go("review");
+                    }}
                   />
                 </DiscoveryList>
 
-                <p className="text-muted-foreground">{gt`Only have the rotating code? You can still sign in manually without changing your phone setup.`}</p>
+                <p className="text-muted-foreground">{gt`Only have a rotating code? Keep your current setup and sign in manually.`}</p>
               </>
             )}
             {step === "review" && (
@@ -319,39 +361,52 @@ export function HujiSetup({
                 ) : (
                   <label className="grid gap-1.5">
                     {gt`Authenticator setup key`}
-                    <Input type="password" ref={key} autoComplete="new-password" disabled={busy} />
+                    <Input
+                      type="password"
+                      onChange={(e) =>
+                        setNeedsSample(!hasAuthenticatorPeriod(e.target.value.trim()))
+                      }
+                      ref={key}
+                      autoComplete="new-password"
+                      disabled={busy}
+                    />
                   </label>
                 )}
                 {!captured && identity}
                 {!captured?.hasPin && pinInput}
-                <label className="grid gap-1.5">
-                  {gt`Current code from your authenticator`}
-                  <Input
-                    type="password"
-                    ref={sample}
-                    inputMode="numeric"
-                    autoComplete="off"
-                    disabled={busy}
-                  />
-                </label>
+                {needsSample && (
+                  <label className="grid gap-1.5">
+                    {gt`Current code from your authenticator`}
+                    <Input
+                      type="password"
+                      ref={sample}
+                      inputMode="numeric"
+                      autoComplete="off"
+                      disabled={busy}
+                    />
+                  </label>
+                )}
+                {captured?.hasPin &&
+                  (showPin ? (
+                    pinInput
+                  ) : (
+                    <Button
+                      disabled={busy}
+                      variant="ghost-muted"
+                      size="xs"
+                      onClick={() => setShowPin(true)}
+                    >{gt`Replace imported PIN`}</Button>
+                  ))}
                 <p className="text-muted-foreground" role="status">
                   {busy
-                    ? gt`Trying one private sign-in. HUJI may take up to a minute to respond.`
-                    : gt`Enter the six digits next to HUJI on your phone. Scient saves this setup only if sign-in succeeds. Your password stays separate.`}
+                    ? gt`Testing sign-in… This can take up to a minute.`
+                    : needsSample
+                      ? gt`A current code lets Scient check the timing on this device.`
+                      : gt`Scient saves this setup only after a successful sign-in.`}
                 </p>
-                {captured?.hasPin && (
-                  <details className="text-muted-foreground">
-                    <summary className="cursor-pointer">
-                      {gt`Replace imported PIN (optional)`}
-                    </summary>
-                    <div className="mt-2 text-foreground">{pinInput}</div>
-                  </details>
-                )}
               </>
             )}
-            {step === "done" && (
-              <p>{gt`HUJI accepted the code. Scient saved this setup for future sign-ins.`}</p>
-            )}
+            {step === "done" && <p>{gt`Scient can now sign you in to HUJI automatically.`}</p>}
             {error && (
               <p role="alert" className="text-destructive">
                 {error}
@@ -367,12 +422,12 @@ export function HujiSetup({
           )}
           {step === "enroll" && (
             <Button disabled={busy} onClick={() => void open()}>
-              {busy ? gt`Waiting for HUJI…` : gt`Open HUJI and fill details`}
+              {busy ? gt`Waiting for HUJI…` : gt`Continue to HUJI`}
             </Button>
           )}
-          {step === "review" && (
+          {step === "review" && !busy && (
             <Button disabled={busy} onClick={() => void verify()}>
-              {busy ? gt`Testing sign-in…` : gt`Test and save`}
+              {gt`Test and save`}
             </Button>
           )}
           {step === "done" && <Button onClick={onSaved}>{gt`Done`}</Button>}

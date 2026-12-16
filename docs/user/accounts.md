@@ -28,7 +28,10 @@ opens the [Secrets](secrets.md) page, where settings read references from a secr
 Removing an account leaves its keychain and 1Password copies in place. Passwords also come in from
 a password export or a browser import. An import adds to a saved login and never takes anything
 away: its two-factor code, other sites and university stay, and a different password replaces
-yours only when both carry a date and the imported one is newer.
+an earlier import only when both password change dates are known and the new one is later.
+A refresh leaves corrections made in Scient, working passwords and university shares alone.
+Under **Browser profiles**, turn off **Include passwords on refresh** to skip password updates.
+Refreshing does not send changes back to your browser.
 
 **Saved passwords** lists one row per login: one username on one site, with the profiles it is
 saved in and when it last worked. Click a login to open it in place: its username, password with
@@ -106,6 +109,9 @@ Open a saved login to see agent access for its browser profiles. Turning off a s
 leaves existing browser sessions available under each profile's own rules. **Turn off login and
 profile access** affects every site in the listed profiles. It leaves your own sessions open.
 Other profiles and separate API keys have their own controls.
+
+**Allowed** lets agents ask Scient to sign in for them. **Allow agents to read password** is a
+separate choice. Leave it off to let Scient fill the password without giving agents its value.
 
 Everything you add starts **Allowed**. **Ask me** asks you each time, **Off** keeps agents out, and
 scope limits it to some projects; the global switch turns all agent access off. These govern agents
@@ -328,11 +334,16 @@ the rest: a push, a CAPTCHA or a passkey. The password you type is kept once the
 A CAPTCHA or passkey needs the desktop. A page that stays blank says **Page didn't load**;
 **Open in browser** shows it in the browser.
 
-### Sign-in codes
+### Verification codes
+
+Open **Verification codes** to see logins with an authenticator saved in Scient. Choose **Show**
+to see the current code and how long it lasts, or **Copy** to paste it yourself. The code hides
+when it expires or you leave the window. For HUJI, this shows the rotating digits only.
+
+### Codes from messages and mail
 
 Codes come from, in order: the saved 2FA key; **Codes from this Mac**, Messages and Mail on the
-computer Scient's server runs on; a code an agent reads from your own mail; and you. **Sign-in
-codes** says **Enabled**, **Off** or **Needs Full Disk Access** on that computer. On that Mac,
+computer Scient's server runs on; a code an agent reads from your own mail; and you. **Codes from messages and mail** says **Enabled**, **Off** or **Needs Full Disk Access** on that computer. On that Mac,
 select **Open Full Disk Access** and turn on Scient. If it’s missing, select **Can’t find Scient?**
 and drag Scient into the list. When you return, Scient checks access again. Restart only if
 prompted. On another computer, the dialog names the Mac where you need to allow access. It's on unless you turn it off. Texts reach
@@ -343,7 +354,7 @@ or found no matching code. If several codes arrive, choose the one for this sign
 always enter the code yourself.
 
 Scient can also take codes from a mailbox you connected in **Settings → Extensions** and from
-WhatsApp linked in Scient, on any computer. Each has its own switch in **Sign-in codes**, off until
+WhatsApp linked in Scient, on any computer. Each has its own switch in **Codes from messages and mail**, off until
 you turn it on: **Use this mailbox for sign-in codes**, **Use WhatsApp for sign-in codes**. This is
 separate from what agents may use: Scient reads only the code, agents never see the mail or the
 code, and the message's text stays on the computer that read it. For a mailbox Scient asks only for
@@ -563,30 +574,23 @@ check the list of affected logins and choose **Use this one**. If sharing needs 
 resolve it in the university entry first. A shared restore updates all listed passwords together.
 Choose **Undo** to put each one back.
 
-For Hebrew University of Jerusalem, edit your saved university entry and choose
-**Set up automatic HUJI sign-in**. Keep your usual email or username in **Username**.
-In **ID number (ת״ז)**, enter the nine-digit ID number you use to sign in to HUJI.
+In **Settings → Accounts & secrets → University access**, connect your university or
+choose **Set up automatic sign-in** beside Hebrew University of Jerusalem.
 
-- **No, help me get started** opens HUJI inside the desktop app. Review the ID and email,
-  request the text and enter the SMS code on HUJI’s page. Keep your PIN. Scient tries to show
-  the QR code. If it stays hidden, choose **Show QR**. In Google Authenticator tap **+**,
-  then **Scan a QR code**. When six digits appear next to HUJI on your phone, choose
-  **I’ve scanned it · Import to Scient**.
-- **Use my authenticator** lets you paste or choose a setup QR image, export just the HUJI
-  entry from Google Authenticator, or enter the original setup key. A rotating code alone
-  cannot replace the key. Choose this route if you already receive codes.
-- Enter any missing ID or PIN and a current six-digit code from your phone. **Test and save**
-  checks the interval and tries one sign-in in a separate temporary session. If you need to,
-  replace the imported PIN before testing. A busy login keeps your import available for up to
-  ten minutes. After a failed submission, check your ID and PIN and wait a minute before
-  trying again. Only a successful submission replaces
-  your setup in Scient. Closing the guide cannot undo enrollment on HUJI’s website.
+- **Continue with HUJI** opens enrollment on your desktop. Confirm your university email and
+  enter your nine-digit **ID number (ת״ז)**. Check your details at HUJI and enter the text
+  message code there. Keep your PIN. If you want a backup on your phone, scan the QR with
+  your authenticator before choosing **Set up in Scient**. If the QR omits the code interval,
+  Scient asks you to scan it and enter a current code. If the QR stays hidden, choose
+  **Show QR**. Scient asks for your PIN if it could not read it.
+- **Use existing setup** accepts the original QR image, a Google Authenticator export of just
+  the HUJI entry, or a setup key. If the timing is missing, Scient asks for a current code
+  from that entry. A changing code on its own cannot set up another authenticator. If that is
+  all you have, keep your entry and sign in manually. Enrolling again may replace it at HUJI.
 
-For manual setup choose **University sign-in method**, then the
-**HUJI PIN + code** interval that matches your authenticator. Enter your **ID number (ת״ז)**, fixed PIN and
-authenticator setup key in their private fields. Keep the regular password separate. Scient
-combines the PIN with a fresh code only on HUJI’s ID and code form. Email sign-in stays manual in
-this mode. Switching back to **Password** and saving removes the dedicated ID, PIN and key.
+Scient tests one private sign-in before saving the setup. A failed test leaves your previous
+setup in Scient intact. Changes at HUJI are separate. To remove the ID, PIN and key from
+Scient, choose **Edit → Turn off automatic sign-in** and save. Your email password stays separate.
 
 You can use HUJI codes without saving a regular password. Scient marks this method ready only
 after it has signed in with the saved ID, PIN and code. An open session alone cannot confirm

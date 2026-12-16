@@ -49,3 +49,10 @@ export function singleAuthenticatorEntry(value: string) {
     return false;
   }
 }
+
+/** HUJI supports two intervals. An absent period cannot distinguish them on an import. */
+export function hasAuthenticatorPeriod(value: string) {
+  if (!value.startsWith("otpauth://totp/")) return false;
+  const periods = URL.parse(value)?.searchParams.getAll("period");
+  return periods?.length === 1 && (periods[0] === "30" || periods[0] === "60");
+}

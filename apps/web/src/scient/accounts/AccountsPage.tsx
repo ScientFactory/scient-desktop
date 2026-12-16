@@ -2,6 +2,7 @@ import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import {
+  ACCOUNTS_PROTOCOL_9,
   ACCOUNTS_PROTOCOL_1,
   ACCOUNTS_PROTOCOL_2,
   AuthOrchestrationReadScope,
@@ -24,6 +25,8 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ChevronRightIcon,
   EllipsisIcon,
+  GraduationCapIcon,
+  SmartphoneIcon,
   KeyRoundIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -74,7 +77,9 @@ import { providersIgnoringCheckedAtAtom, serverEnvironment } from "~/state/serve
 import { useEnvironmentScope, usePreparedConnection } from "~/state/session";
 import { formatRelativeTimeLabel, formatShortTimestamp } from "~/timestampFormat";
 import { orderSavedLogins, possibleDuplicates, savedLogins, type SavedLogin } from "./savedLogins";
-import { loginSiteKey } from "@t3tools/shared/scientLoginIdentity";
+import { HujiSetup } from "./HujiSetup";
+import { VerificationCode } from "./VerificationCode";
+import { hujiAccount, loginSiteKey } from "@t3tools/shared/scientLoginIdentity";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { signInStopped } from "@t3tools/shared/scientAccountSignIn";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
@@ -122,7 +127,12 @@ import {
   steadyProviderRows,
   signedIntoUniversity,
 } from "./accountsView";
-import { UniversityIcon, UniversityRowMenu, useRemoveUniversity } from "./University";
+import {
+  UniversityPicker,
+  UniversityIcon,
+  UniversityRowMenu,
+  useRemoveUniversity,
+} from "./University";
 import { groupOf, manualUniversityLogin } from "@t3tools/shared/scientUniversityGroups";
 import {
   UNIVERSITY_STATUS_LABELS,
@@ -407,7 +417,7 @@ function AccountRow({
         </span>
       }
       control={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {(university && !working && (continuing || !signedIntoUniversity(account))) ||
           (!university &&
             (held || waiting !== undefined) &&
@@ -571,7 +581,14 @@ function AccountRow({
                     void controls({ target, visibility: readable ? "readable" : "hidden" })
                   }
                 >
-                  <T>Agents can read it</T>
+                  {details.kind === "website" ? (
+                    <span className="grid gap-0.5">
+                      <T>Allow agents to read password</T>
+                      <span className="text-xs text-muted-foreground">{gt`Agents can sign in with this off.`}</span>
+                    </span>
+                  ) : (
+                    <T>Agents can read it</T>
+                  )}
                 </MenuCheckboxItem>
                 {details.kind !== "website" ? (
                   <MenuItem
@@ -1634,7 +1651,7 @@ export function SignInCodesDialog({
   // A server that predates the others, or a Mac without them, has only the Mac's row.
   const macRow = host !== undefined || connected.length === 0;
   return (
-    <ListDialog title={gt`Sign-in codes`} onClose={onClose}>
+    <ListDialog title={gt`Codes from messages and mail`} onClose={onClose}>
       {macRow ? (
         <SettingsRow
           title={title}
@@ -1715,9 +1732,29 @@ function AccountsContent({
         ? ("passwords" as const)
         : null;
   const [dialog, setDialog] = useState<
-    "add" | "import" | "1password" | "passwords" | "apps" | "sign-in-codes" | "api-keys" | null
+    | "university"
+    | "verification"
+    | "add"
+    | "import"
+    | "1password"
+    | "passwords"
+    | "apps"
+    | "sign-in-codes"
+    | "api-keys"
+    | null
   >(linkedDialog);
   const [editing, setEditing] = useState<AccountSummary | null>(linked);
+  const [guided, setGuided] = useState<AccountSummary | null>(null);
+  const localEnrollment =
+    useAtomValue(sameHostEnvironmentIdsAtom).has(environmentId) &&
+    !!window.desktopBridge?.accounts?.enrollHuji &&
+    !!snapshot.pendingFeatures?.includes("page-seal");
+  const supportsCodes = (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_9;
+  const codeAccounts = snapshot.accounts.filter(
+    (row) =>
+      row.details.kind === "website" &&
+      (row.details.hujiOtp ? row.secrets.hujiKey : row.secrets.totp)?.source.type === "scient",
+  );
   // A new link on the open page opens its item, as following it from elsewhere does.
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
@@ -1727,6 +1764,7 @@ function AccountsContent({
     shownLink.show !== link.show ||
     shownLink.site !== link.site
   ) {
+    setGuided(null);
     setShownLink(link);
     setSearch("");
     setDialog(linkedDialog);
@@ -2044,6 +2082,17 @@ function AccountsContent({
             <T>No matching saved accounts, keys or secrets</T>
           </EmptySearch>
         ) : null}
+        {!query && canWrite && (
+          <SettingsRow
+            title={gt`University access`}
+            control={
+              <Button size="xs" variant="ghost-muted" onClick={() => setDialog("university")}>
+                <GraduationCapIcon />
+                {universities.length ? gt`Add university` : gt`Connect university`}
+              </Button>
+            }
+          />
+        )}
         {listedAccounts.map((account) => {
           const university = groupOf(universities, account.accountId);
           const selected = university
@@ -2062,6 +2111,17 @@ function AccountsContent({
               environmentId={environmentId}
               canWrite={canWrite}
               onEdit={() => setEditing(selected)}
+              aside={
+                university && supportsCodes && hujiAccount(selected.details) && canWrite ? (
+                  <Button size="xs" variant="outline" onClick={() => setGuided(selected)}>
+                    {selected.secrets.hujiKey?.refusedAt
+                      ? gt`Fix automatic sign-in`
+                      : selected.secrets.hujiKey?.verifiedAt
+                        ? gt`Change automatic sign-in`
+                        : gt`Set up automatic sign-in`}
+                  </Button>
+                ) : undefined
+              }
               onActivity={setActivity}
               {...(university
                 ? {
@@ -2126,6 +2186,19 @@ function AccountsContent({
             onOpen={() => setDialog("api-keys")}
           />
         ) : null}
+        {!query && supportsCodes && canWrite && (
+          <ListRow
+            icon={<SmartphoneIcon />}
+            title={gt`Verification codes`}
+            openLabel={gt`Show verification codes`}
+            detail={
+              codeAccounts.length
+                ? gt`${plural({ count: codeAccounts.length }, { one: part`${{ count: codeAccounts.length }} login`, other: part`${{ count: codeAccounts.length }} logins` })}`
+                : gt`Use Scient as your authenticator`
+            }
+            onOpen={() => setDialog("verification")}
+          />
+        )}
         {!query &&
         (snapshot.codeSourcesHost ||
           snapshot.connectedCodeSources?.length ||
@@ -2135,7 +2208,7 @@ function AccountsContent({
           <ListRow
             id="accounts-sign-in-codes"
             icon={<MessageSquareIcon />}
-            title={gt`Sign-in codes`}
+            title={gt`Codes from messages and mail`}
             openLabel={gt`Show sign-in codes`}
             detail={signInCodesDetail(snapshot, gt)}
             onOpen={() => setDialog("sign-in-codes")}
@@ -2205,6 +2278,58 @@ function AccountsContent({
         canWrite={canWrite}
         inputRef={passwordFileRef}
       />
+      {guided && (
+        <HujiSetup
+          key={guided.accountId}
+          account={guided}
+          environmentId={environmentId}
+          canEnroll={localEnrollment}
+          onClose={() => setGuided(null)}
+          onSaved={() => setGuided(null)}
+        />
+      )}
+      {dialog === "university" && (
+        <ListDialog title={gt`Connect university`} onClose={() => setDialog(null)}>
+          <div className="p-3">
+            <UniversityPicker
+              environmentId={environmentId}
+              autoFocus
+              onChosen={() => setDialog(null)}
+            />
+          </div>
+        </ListDialog>
+      )}
+      {dialog === "verification" && (
+        <ListDialog title={gt`Verification codes`} onClose={() => setDialog(null)}>
+          {codeAccounts.map((row) => (
+            <VerificationCode
+              key={row.accountId + row.updatedAt}
+              account={row}
+              environmentId={environmentId}
+              profileName={
+                profiles.find(
+                  (p) =>
+                    p.id ===
+                    ((row.details.kind === "website" ? row.details.profileId : undefined) ??
+                      DEFAULT_BROWSER_PROFILE_ID),
+                )?.name
+              }
+            />
+          ))}
+          <div className="grid gap-2 p-3 text-sm">
+            <p className="text-muted-foreground">{gt`To add a code, open the site’s two-factor setup in Scient or add a setup key to a saved login.`}</p>
+            {canWrite && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setDialog(savedPasswords.length ? "passwords" : "add")}
+              >
+                {savedPasswords.length ? gt`Choose a saved login` : gt`Add an account`}
+              </Button>
+            )}
+          </div>
+        </ListDialog>
+      )}
       {dialog === "add" || editing ? (
         <AccountDialog
           environmentId={environmentId}

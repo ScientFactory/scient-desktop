@@ -2590,6 +2590,7 @@ export const layer = Layer.effect(
       /** A first username it fills is the same login (`namedAs`): its Previous and Undo stand. */
       naming?: true,
       verifiedHujiVersion?: string,
+      imported = false,
     ) {
       const existing = input.accountId ? findAccount(input.accountId) : undefined;
       if (input.accountId && !existing) return yield* missing();
@@ -2883,8 +2884,13 @@ export const layer = Layer.effect(
                   ...(change.type === "scient" && change.lines ? { lines: true as const } : {}),
                 }
               : {}),
-            ...(change.type === "scient" && change.changedAt
-              ? { changedAt: change.changedAt }
+            ...(field === "password" && input.details.kind === "website" && change.type === "scient"
+              ? imported || change.changedAt
+                ? {
+                    passwordOrigin: "import" as const,
+                    ...(change.changedAt ? { changedAt: change.changedAt } : {}),
+                  }
+                : { passwordOrigin: "scient" as const, changedAt: timestamp }
               : {}),
             ...(previous && field === "password" && input.details.kind === "website"
               ? { previousAt: previous === existing?.previous ? old?.previousAt : timestamp }
@@ -8207,8 +8213,19 @@ export const layer = Layer.effect(
                   copy.beforeRef,
                 );
                 const saved = findAccount(copy.accountId)!;
-                const { verifiedAt, changedAt, refusedAt, doubtedAt, silentReturns } =
-                  copy.beforeSecret;
+                const {
+                  verifiedAt,
+                  changedAt,
+                  passwordOrigin,
+                  refusedAt,
+                  doubtedAt,
+                  silentReturns,
+                } = copy.beforeSecret;
+                const {
+                  changedAt: _date,
+                  passwordOrigin: _origin,
+                  ...restoredSecret
+                } = saved.summary.secrets["password"]!;
                 yield* commit(
                   replaceAccount({
                     ...saved,
@@ -8217,7 +8234,8 @@ export const layer = Layer.effect(
                       secrets: {
                         ...saved.summary.secrets,
                         password: {
-                          ...saved.summary.secrets["password"]!,
+                          ...restoredSecret,
+                          ...(passwordOrigin ? { passwordOrigin } : {}),
                           ...(verifiedAt ? { verifiedAt } : {}),
                           ...(changedAt ? { changedAt } : {}),
                           ...(refusedAt ? { refusedAt } : {}),
@@ -8482,6 +8500,10 @@ export const layer = Layer.effect(
         }),
       ),
       importPasswords: Effect.fn("AccountsService.importPasswords")(function* (input) {
+        const saveImport = (
+          input: AccountSaveInput,
+          later?: { finish?: Effect.Effect<AccountSaveResult, AccountsError> },
+        ) => save(input, undefined, undefined, later, undefined, undefined, undefined, true);
         // An agent's import (its operation): only while it still stands, and never wider than
         // the profile it goes into.
         const cap = input.operationId
@@ -8705,12 +8727,23 @@ export const layer = Layer.effect(
                     continue;
                   }
                   const details = existing.summary.details;
-                  const changedAt = existing.summary.secrets["password"]?.changedAt;
+                  const stored = existing.summary.secrets["password"];
+                  const changedAt = stored?.changedAt;
                   const different =
                     known.password !== undefined && known.password !== entry.password;
-                  // Imports never erase: a different password wins only when known to be newer.
+                  // Keep manual corrections, verified values and shared logins under
+                  // the person's control. A date only orders comparable imports.
                   const newer = Boolean(
-                    entry.changedAt && changedAt && entry.changedAt > changedAt,
+                    entry.changedAt &&
+                    changedAt &&
+                    entry.changedAt > changedAt &&
+                    stored?.passwordOrigin !== "scient" &&
+                    (!stored?.verifiedAt || !!stored.refusedAt) &&
+                    stored?.source.type === "scient" &&
+                    !universityPassword(
+                      state.accounts.map((row) => row.summary),
+                      existing.summary.accountId,
+                    ),
                   );
                   const password = known.password === undefined || (different && newer);
                   // A code fills a login that has none. A saved code is replaced only by an edit:
@@ -8719,9 +8752,9 @@ export const layer = Layer.effect(
                     entry.totp !== undefined && known.totp === undefined && (!different || newer);
                   const claims = input.profileId !== undefined && details.profileId === undefined;
                   // Same password: only a newer date is kept; its sign-in evidence stays as it is.
-                  const stored = existing.summary.secrets["password"];
                   if (
                     !different &&
+                    stored?.passwordOrigin !== "scient" &&
                     stored &&
                     entry.changedAt &&
                     (!changedAt || entry.changedAt > changedAt)
@@ -8746,7 +8779,7 @@ export const layer = Layer.effect(
                   // A saved password makes a recorded session row an ordinary login.
                   const { origin, ...kept } = details;
                   const patch = deferred();
-                  const saved = yield* save(
+                  const saved = yield* saveImport(
                     {
                       accountId: existing.summary.accountId,
                       name: existing.summary.name,
@@ -8771,8 +8804,6 @@ export const layer = Layer.effect(
                           : {}),
                       },
                     },
-                    undefined,
-                    undefined,
                     patch.later,
                   );
                   patch.keep();
@@ -8809,7 +8840,7 @@ export const layer = Layer.effect(
                 const exact = coveringRows.some(({ sites }) =>
                   sites.some((saved) => saved.includes("://") && loginSiteKey(saved) === site),
                 );
-                const saved = yield* save({
+                const saved = yield* saveImport({
                   ...(covering || cap
                     ? {
                         controls: capped(
@@ -9001,6 +9032,47 @@ export const layer = Layer.effect(
         if (!account) return yield* missing();
         if (account.summary.details.kind !== "website")
           return yield* fail("unsupported", "Only website passwords can be shown here.");
+        if (field === "verification") {
+          const details = account.summary.details;
+          const name = details.hujiOtp ? "hujiKey" : "totp";
+          if (account.summary.secrets[name]?.source.type !== "scient")
+            return yield* fail("unavailable", "Open the linked authenticator for this code.");
+          const { values, version: readVersion } = yield* readOutside(accountId, [name]);
+          const secret = values[name];
+          if (!secret) return yield* fail("not-found", "No verification code is set up.");
+          return yield* locked(
+            Effect.gen(function* () {
+              const current = findAccount(accountId);
+              if (
+                !current ||
+                current.summary.updatedAt !== account.summary.updatedAt ||
+                valuesVersion(current, [name]) !== readVersion
+              )
+                return yield* fail("conflict", "The login changed. Reopen verification codes.");
+              const timestamp = yield* Clock.currentTimeMillis;
+              const code = yield* Effect.try({
+                try: () => {
+                  const otp = details.hujiOtp
+                    ? hujiAuthenticator(Redacted.value(secret), details.hujiOtp)
+                    : parseTotp(Redacted.value(secret));
+                  const periodMs = otp.period * 1000;
+                  return {
+                    value: otp.generate({ timestamp }),
+                    remainingMs: periodMs - (timestamp % periodMs),
+                  };
+                },
+                catch: () => fail("unavailable", "Check the authenticator setup."),
+              });
+              yield* appendActivity({
+                target: { type: "account", accountId },
+                action: "credentials",
+                decision: "allowed",
+                detail: "Verification code shown",
+              });
+              return code;
+            }),
+          );
+        }
         // The current password may be in an external store: read without the write permit.
         const value =
           field === "version"

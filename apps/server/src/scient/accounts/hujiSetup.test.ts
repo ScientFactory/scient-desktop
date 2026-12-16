@@ -16,6 +16,11 @@ it("checks timing locally, including keys without an interval", () => {
     const sample = token.generate({ timestamp });
     expect(parseTotp(matchedHujiKey(token.secret.base32, sample, timestamp)).period).toBe(period);
     expect(parseTotp(matchedHujiKey(token.toString(), sample, timestamp)).period).toBe(period);
+    const missing = new URL(token.toString());
+    missing.searchParams.delete("period");
+    expect(() => matchedHujiKey(missing.href, undefined, timestamp)).toThrow();
+    expect(parseTotp(matchedHujiKey(missing.href, sample, timestamp)).period).toBe(period);
+    expect(() => matchedHujiKey(token.toString() + "&period=30", undefined, timestamp)).toThrow();
     const rollover = timestamp + period * 1000;
     expect(parseTotp(matchedHujiKey(token.secret.base32, sample, rollover)).period).toBe(period);
     expect(() => matchedHujiKey(token.toString(), sample, rollover + period * 1000)).toThrow();
@@ -57,6 +62,9 @@ it.effect("binds a HUJI capture to the login, ID, revision and time, and consume
     ]) {
       expect((yield* Effect.result(prepareHuji(wrong, key)))._tag).toBe("Failure");
     }
+    const { sample: _sample, ...withoutSample } = valid.hujiSetup;
+    const automatic = yield* prepareHuji({ ...valid, hujiSetup: withoutSample }, key);
+    expect(automatic.hujiSetup?.key === token.toString()).toBe(true);
     const prepared = yield* prepareHuji(valid, key);
     expect(prepared.hujiSetup?.key === token.toString()).toBe(true);
     const conflict = new AccountsError({ reason: "conflict", message: "Busy." });
@@ -75,3 +83,13 @@ it.effect("binds a HUJI capture to the login, ID, revision and time, and consume
     expect((yield* Effect.result(prepareHuji(valid, key)))._tag).toBe("Failure");
   }),
 );
+
+it("uses enrollment timing without a phone, but never guesses for an unlabelled key", () => {
+  const now = 1723456789000;
+  for (const period of [30, 60]) {
+    const token = new TOTP({ period });
+    expect(parseTotp(matchedHujiKey(token.toString(), undefined, now)).period).toBe(period);
+    expect(() => matchedHujiKey(token.secret.base32, undefined, now)).toThrow();
+  }
+  expect(() => matchedHujiKey(new TOTP({ period: 120 }).toString(), undefined, now)).toThrow();
+});

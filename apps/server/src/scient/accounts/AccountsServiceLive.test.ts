@@ -7551,6 +7551,9 @@ it.effect("HUJI readiness and refusal follow the tested setup through reload and
     const verified = yield* current(service);
     expect(ready(verified)).toBe(true);
     expect(verified.secrets.password).toBeUndefined();
+    const rotating = yield* service.reveal(accountId, "verification");
+    expect(rotating.value).toMatch(/^\d{6}$/);
+    expect(rotating.remainingMs).toBeLessThanOrEqual(60000);
     yield* result(service, verified.updatedAt, "code-rejected");
     const { service: again } = yield* makeHarness({ storage });
     const blocked = (row: AccountSummary) =>
@@ -7593,5 +7596,76 @@ it.effect("HUJI readiness and refusal follow the tested setup through reload and
     expect(ready(repaired)).toBe(false);
     yield* result(again, repaired.updatedAt, "signed-in");
     expect(ready(yield* current(again))).toBe(true);
+  }),
+);
+
+it.effect(
+  "returns only the current verification code and keeps a manual correction through a browser refresh",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const password = syntheticValue();
+      const { accountId } = yield* service.save({
+        name: "Example",
+        details: { kind: "website", sites: ["login.example.com"], username: "reader" },
+        secrets: {
+          password: { type: "scient", value: password },
+          totp: { type: "scient", value: "JBSWY3DPEHPK3PXP" },
+        },
+      });
+      const code = yield* service.reveal(accountId, "verification");
+      expect(code.value).toMatch(/^\d{6}$/);
+      expect(code.remainingMs).toBeGreaterThan(0);
+      expect(code.remainingMs).toBeLessThanOrEqual(30000);
+      const saved = (yield* service.snapshot).accounts[0]!.secrets.password;
+      expect(saved?.changedAt).toBeDefined();
+      expect(saved?.passwordOrigin).toBe("scient");
+      const content = `name,url,username,password,password_changed\nExample,https://login.example.com/,reader,${syntheticValue()},2099-01-01T00:00:00.000Z`;
+      const result = yield* service.importPasswords({ format: "auto", content });
+      expect(result.updated).toBe(0);
+      expect((yield* service.reveal(accountId, "password")).value === password).toBe(true);
+    }),
+);
+
+it.effect("refresh can repair a rejected browser import even after it once worked", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const replace = syntheticValue();
+    const bring = (value: string, year: number) =>
+      service.importPasswords({
+        format: "auto",
+        content: `name,url,username,password,password_changed\nExample,https://login.example.com/,reader,${value},${year}-01-01T00:00:00.000Z`,
+      });
+    yield* bring(syntheticValue(), 2023);
+    const { accountId } = (yield* service.snapshot).accounts[0]!;
+    const target = { type: "account" as const, accountId };
+    yield* service.recordUse(
+      {
+        target,
+        action: "sign-in",
+        outcome: "ok",
+        signInOutcome: "signed-in",
+        savedPasswordUsed: true,
+      },
+      undefined,
+      true,
+    );
+    expect((yield* bring(replace, 2024)).updated).toBe(0);
+    const version = yield* service.passwordVersion(accountId);
+    for (let attempt = 0; attempt < 2; attempt++)
+      yield* service.recordUse(
+        {
+          target,
+          action: "sign-in",
+          outcome: "error",
+          signInOutcome: "password-rejected",
+          ...(version ? { passwordVersion: version } : {}),
+        },
+        undefined,
+        true,
+      );
+    expect((yield* service.snapshot).accounts[0]!.secrets.password?.refusedAt).toBeDefined();
+    expect((yield* bring(replace, 2024)).updated).toBe(1);
+    expect((yield* service.reveal(accountId, "password")).value === replace).toBe(true);
   }),
 );

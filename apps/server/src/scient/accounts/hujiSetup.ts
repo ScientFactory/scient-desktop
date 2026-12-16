@@ -3,7 +3,10 @@ import {
   AccountsError,
   type AccountSignInAsPersonInput,
 } from "@t3tools/contracts";
-import { singleAuthenticatorEntry } from "@t3tools/shared/scientAuthenticatorExport";
+import {
+  hasAuthenticatorPeriod,
+  singleAuthenticatorEntry,
+} from "@t3tools/shared/scientAuthenticatorExport";
 import { openPageSecrets } from "@t3tools/shared/scientPageSeal";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
@@ -71,9 +74,12 @@ function enrollment(
   return { key: [...choices][0], pin: setup.pin ?? data.pin, seal: h };
 }
 
+const phoneCodeRequired = new Error("Phone code required");
+const phoneCodeMismatch = new Error("Phone code mismatch");
+
 // Migration messages omit the interval. An explicit enrollment period is authoritative.
 // Compare with the person's phone locally. Never guess by submitting multiple codes.
-export function matchedHujiKey(value: string, sample: string, now: number) {
+export function matchedHujiKey(value: string, sample: string | undefined, now: number) {
   const migration = isAuthenticatorExport(value);
   if (migration) {
     if (!singleAuthenticatorEntry(value.trim())) throw Error();
@@ -88,8 +94,15 @@ export function matchedHujiKey(value: string, sample: string, now: number) {
   }
   const parsed = parseTotp(value);
   if (parsed.digits !== 6 || /^\d{6,8}$/.test(value.trim())) throw Error();
-  const explicit =
-    !migration && value.startsWith("otpauth://") && new URL(value).searchParams.has("period");
+  const uri = !migration && value.startsWith("otpauth://") ? new URL(value) : undefined;
+  const explicit = !!uri?.searchParams.has("period");
+  if (explicit && !hasAuthenticatorPeriod(value)) throw Error();
+  // The library default isn't evidence for either HUJI interval. Never probe the site.
+  if (!sample) {
+    if (!explicit) throw phoneCodeRequired;
+    if (parsed.period !== 30 && parsed.period !== 60) throw Error();
+    return hujiAuthenticator(parsed.toString(), parsed.period).toString();
+  }
   const matches = ([30, 60] as const).filter((period) => {
     if (explicit && parsed.period !== period) return false;
     parsed.period = period;
@@ -99,7 +112,7 @@ export function matchedHujiKey(value: string, sample: string, now: number) {
       (previous >= 0 && parsed.generate({ timestamp: previous }) === sample)
     );
   });
-  if (matches.length !== 1 || !matches[0]) throw Error();
+  if (matches.length !== 1 || !matches[0]) throw phoneCodeMismatch;
   parsed.period = matches[0];
   return hujiAuthenticator(parsed.toString(), matches[0]).toString();
 }
@@ -153,18 +166,21 @@ export const prepareHuji = Effect.fn("Accounts.prepareHuji")(function* (
           updatedAt: setup.updatedAt,
           key,
           pin: data.pin,
-          sample: "",
           ...(data.seal
             ? { capture: { sealId: data.seal.sealId, end: data.seal.at + lifetime } }
             : {}),
         },
       };
     },
-    catch: () =>
+    catch: (error) =>
       new AccountsError({
         reason: "invalid-input",
         message:
-          "No sign-in attempted. Check the setup and enter a fresh code from your phone. Use a QR for just the HUJI entry.",
+          error === phoneCodeRequired
+            ? "Enter a current HUJI code to confirm the timing."
+            : error === phoneCodeMismatch
+              ? "This code doesn’t match. Try the next code from the same HUJI entry. Nothing was sent."
+              : "Couldn’t read this setup. Choose the original HUJI QR or key. Nothing was sent.",
       }),
   });
 });

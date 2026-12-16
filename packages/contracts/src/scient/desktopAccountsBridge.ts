@@ -447,7 +447,13 @@ export interface DesktopAccountsBridge {
     updatedAt: string;
     email: string;
     id: string;
-  }) => Promise<{ sealed: string; hasPin: boolean } | null>;
+  }) => Promise<{
+    sealed: string;
+    hasPin: boolean;
+    needsSample?: boolean;
+    trialId?: string;
+  } | null>;
+  readonly finishHujiTrial?: (input: { trialId: string; success: boolean }) => Promise<void>;
   readonly pageSecrets?: (
     tabId: string,
     offer: AccountPageOffer,

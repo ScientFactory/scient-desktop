@@ -1,3 +1,4 @@
+import { Switch } from "~/components/ui/switch";
 import { getLocale, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { clickableAccountRow } from "./clickableAccountRow";
 import { useEnvironment, usePrimaryEnvironmentId } from "~/state/environments";
@@ -1111,6 +1112,10 @@ export function BrowserProfiles({
     environmentId === primaryEnvironmentId
       ? window.desktopBridge?.accounts?.importBrowserPasswords
       : undefined;
+  const importPreference = "scient.browser-refresh-passwords." + environmentId;
+  const [includePasswords, setIncludePasswords] = useState(
+    () => window.localStorage.getItem(importPreference) !== "off",
+  );
   const [renaming, setRenaming] = useState<string | null>(null);
   const [viewingSites, setViewingSites] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1326,7 +1331,7 @@ export function BrowserProfiles({
       if (Option.isSome(metadata)) await updateRecord(metadata.value);
       if (profile.name !== linked.profileName)
         renames.push({ id, from: linked.profileName, to: profile.name });
-      if (readPasswords && profile.passwordCount !== undefined) {
+      if (includePasswords && readPasswords && profile.passwordCount !== undefined) {
         const saved = await readPasswords({
           sourceId: source.id,
           directory: profile.directory,
@@ -1368,7 +1373,9 @@ export function BrowserProfiles({
       toastManager.add({
         type: "info",
         title: messages(msg`Quit ${{ browser: andList(running) }} to refresh sign-ins too`),
-        description: messages(msg("Passwords, pictures and names are up to date.")),
+        description: includePasswords
+          ? messages(msg("Passwords, pictures and names are up to date."))
+          : gt`Passwords were left unchanged.`,
       });
     else {
       const notice = protectedNotice(protectedSkipped, messages);
@@ -1475,13 +1482,32 @@ export function BrowserProfiles({
                 <RefreshCwIcon className={busy ? "animate-spin" : undefined} />
               </TooltipTrigger>
               <TooltipPopup>
-                <T>Refresh sign-ins, passwords and pictures from your browsers</T>
+                {includePasswords
+                  ? gt`Refresh sign-ins, passwords and pictures from your browsers`
+                  : gt`Refresh sign-ins and pictures from your browsers`}
               </TooltipPopup>
             </Tooltip>
           ) : null}
         </span>
       }
     >
+      {!folded && readPasswords && linkedProfiles.length > 0 && (
+        <SettingsRow
+          title={gt`Include passwords on refresh`}
+          description={gt`Imports newer browser passwords. Changes in Scient stay here.`}
+          control={
+            <Switch
+              aria-label={gt`Include passwords on refresh`}
+              checked={includePasswords}
+              disabled={disabled}
+              onCheckedChange={(on) => {
+                window.localStorage.setItem(importPreference, on ? "on" : "off");
+                setIncludePasswords(on);
+              }}
+            />
+          }
+        />
+      )}
       {folded ? (
         <SettingsRow
           title={folded.text}

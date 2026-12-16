@@ -883,9 +883,9 @@ export interface AccountsServiceShape {
    */
   readonly reveal: (
     accountId: AccountId,
-    field: "password" | "previous" | "version",
+    field: "password" | "previous" | "version" | "verification",
     version?: string,
-  ) => Effect.Effect<{ readonly value: string }, AccountsError>;
+  ) => Effect.Effect<{ readonly value: string; readonly remainingMs?: number }, AccountsError>;
   /** The person puts an earlier password from the login's history (`version`) back as its own. */
   readonly usePassword: (
     accountId: AccountId,

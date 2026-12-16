@@ -1,4 +1,4 @@
-import { Enrollment, enrollHuji } from "./hujiEnrollment.ts";
+import { Enrollment, enrollHuji, finishHujiTrial } from "./hujiEnrollment.ts";
 import { previewOwner } from "../multiWindow/previewHostWindows.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Local restart request binds the vault marker to a native confirmation.
 import {
@@ -140,6 +140,9 @@ const Capture = Schema.Struct({
   newPassword: Schema.optional(Value),
 });
 
+const decodeTrialResult = Schema.decodeUnknownOption(
+  Schema.Struct({ trialId: Schema.String, success: Schema.Boolean }),
+);
 const decodeEnrollment = Schema.decodeUnknownOption(Enrollment);
 const decodeFill = Schema.decodeUnknownOption(Fill);
 const decodeSites = Schema.decodeUnknownOption(Sites);
@@ -1103,6 +1106,17 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
           ),
         catch: unavailable,
       });
+    }),
+  });
+  yield* ipc.handle({
+    channel: Channels.FINISH_HUJI_TRIAL,
+    handler: Effect.fn("DesktopAccounts.finishHujiTrial")(function* (
+      raw: unknown,
+      event?: AccountsInvokeEvent,
+    ) {
+      if (!event || !(yield* appWindowSender(event))) return;
+      const result = decodeTrialResult(raw);
+      if (Option.isSome(result)) finishHujiTrial(event.sender.id, result.value);
     }),
   });
   yield* ipc.handle({ channel: Channels.PAGE_SECRETS, handler: readPageSecrets });

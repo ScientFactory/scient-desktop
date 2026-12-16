@@ -14,7 +14,12 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { render } from "../../../test/render";
-import { MainSiteChoice, SavedPasswordsDialog, SignInCodesDialog } from "./AccountsPage";
+import {
+  AccountsPage,
+  MainSiteChoice,
+  SavedPasswordsDialog,
+  SignInCodesDialog,
+} from "./AccountsPage";
 import { browserIconUrl, mergeProfiles } from "./accountsView";
 import { BrowserProfiles } from "./BrowserProfiles";
 import { RemoteComputers } from "./RemoteComputers";
@@ -27,6 +32,7 @@ const state = vi.hoisted(() => ({
   calls: [] as unknown[],
   protocol: 1 as number | undefined,
   primary: "synthetic" as string | null,
+  rows: [] as AccountSummary[],
   results: {} as Record<string, unknown>,
   environments: [] as unknown[],
   copy: vi.fn(),
@@ -86,7 +92,20 @@ vi.mock("~/state/use-atom-command", () => ({
 }));
 vi.mock("./useAccounts", () => ({
   useAccounts: () => ({
-    data: { accountsProtocol: state.protocol, accounts: [], profiles: [], agentAccess: true },
+    data: {
+      accountsProtocol: state.protocol,
+      accounts: state.rows,
+      profiles: [],
+      agentAccess: true,
+      approvals: [],
+      customModelKeys: [],
+      recentActivity: [],
+      stores: {
+        scient: { protection: "keychain" },
+        keychain: { available: false, platform: "linux" },
+        onePassword: { state: "not-connected" },
+      },
+    },
     canWrite: true,
     refresh: state.refresh,
   }),
@@ -924,4 +943,49 @@ it("offers no one-click Remove on a server that can't undo it", async () => {
   // Each login opened in place still has Edit, where removing asks first.
   expect(page.getByRole("button", { name: "Edit", exact: true }).elements()).toHaveLength(2);
   expect(page.getByRole("button", { name: /^Remove/ }).elements()).toHaveLength(0);
+});
+
+it("opens automatic sign-in and verification codes directly from Accounts", async () => {
+  using _fixture = fixture();
+  const protocol = state.protocol;
+  const primary = state.primary;
+  state.primary = "synthetic";
+  state.protocol = 9;
+  state.results["accounts:plainKeys"] = [];
+  state.rows = [
+    {
+      ...account,
+      name: "Example library",
+      details: {
+        kind: "website",
+        username: "reader@mail.huji.ac.il",
+        sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+        institution: {
+          name: "Hebrew University of Jerusalem",
+          domain: "huji.ac.il",
+          entityId: "https://idp.cc.huji.ac.il/fixture",
+        },
+      },
+      secrets: {},
+    },
+    {
+      ...account,
+      accountId: AccountId.make("acc_synthetic02"),
+      secrets: { totp: { source: { type: "scient" } } },
+    },
+  ];
+  try {
+    await using _screen = await render(<AccountsPage />);
+    await expect.element(page.getByText("University access", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Set up automatic sign-in", exact: true }).click();
+    await expect.element(page.getByText("Automatic HUJI sign-in", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("button", { name: "Show verification codes" }).click();
+    await expect.element(page.getByText("••• •••")).toBeVisible();
+  } finally {
+    delete state.results["accounts:plainKeys"];
+    state.rows = [];
+    state.protocol = protocol;
+    state.primary = primary;
+  }
 });

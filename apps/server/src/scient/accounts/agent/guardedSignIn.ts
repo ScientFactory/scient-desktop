@@ -1052,7 +1052,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
             reason: "unavailable",
             message: submitted
               ? "HUJI did not answer in time. Nothing was saved. Wait a minute before trying again."
-              : "The HUJI page took too long to open. Check your connection and try a fresh phone code.",
+              : "The HUJI page took too long to open. Check your connection and try again.",
           });
         }),
       ),
@@ -1070,7 +1070,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
             ? "HUJI is limiting sign-ins. No code was sent. Try again later."
             : result.outcome === "needs-user"
               ? "Scient could not complete “With OTP” privately. No code was sent. Sign in manually if HUJI needs another step."
-              : "The private HUJI sign-in could not start. No code was sent. Check your connection and try a fresh phone code."
+              : "The private HUJI sign-in could not start. No code was sent. Check your connection and try again."
           : result.outcome === "password-rejected"
             ? "HUJI declined the code. Check your PIN and ID. Nothing was saved."
             : "HUJI did not confirm the new codes. Check your setup before trying again. Nothing was saved.",

@@ -510,7 +510,9 @@ desktop. The count comes from Login Data without decrypting anything.
 - An import patches a matched login and never erases: details stay (sites, institution and
   proxy), a different password replaces the current one only when both dates are known and the
   line's is newer, and a code only fills a login that has none (a line's date is its password's).
-  A password typed in Scient has no date, so a refresh doesn't replace it. One identity decides what
+  Manual changes carry a local timestamp and origin. Refresh protects those changes,
+  verified passwords until refusal, and university shares. Only a browser password change date counts,
+  never its creation or last use. One identity decides what
   is the same login (`scientLoginIdentity`): the site's origin with its port (a bare host is its
   HTTPS origin), the username (emails and `DOMAIN\user` names without case) and the sign-in path as the tenant. Matched rows
   are read before the write permit; a row removed or changed meanwhile is left as it is, and copies
@@ -2237,10 +2239,16 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   A new link requires entering the password. Imports do not propagate.
   Protocol 9 adds a person-only HUJI setup trial. On the home desktop a temporary isolated
   window fills the ID and email on the HUJI enrollment form. The person handles SMS and
-  confirms the scan before importing the visible QR and optional PIN. Scient can reveal
-  a hidden QR after the PIN appears. It never presses the enrollment or SMS submit button. The desktop seals them for the local backend
-  for ten minutes, bound to the account, revision and ID. A phone sample selects one interval
-  before any trial. Allow the preceding interval for a phone code typed just as it changes.
+  approves the import and trial after an optional backup scan. Scient centers the QR after
+  revealing it once and never submits the enrollment or SMS form. The desktop seals the QR
+  and optional PIN for ten minutes, bound to the account, revision and ID. Use the setup
+  URI's explicit interval. If absent, including for bare keys and migration exports, match a
+  phone sample locally to a single interval, allowing a code from the preceding interval.
+  The settings reveal command can return one current code with its remaining lifetime
+  for a Scient-held authenticator. This action records activity and excludes the PIN and key.
+  An automatic test leaves the enrollment window open for a backup scan. Only the owning
+  window can signal completion for that trial. Success closes the guide. Failure leaves the
+  original page open until the person closes it, subject to HUJI's own expiration.
   The setup thread uses an isolated server browser context, even with the desktop open.
   On the HUJI login page the trial may choose **With OTP** once, then checks the form
   again. A private trial stops at a handoff. It allows 30 seconds to submit and up to a minute

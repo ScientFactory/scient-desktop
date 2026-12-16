@@ -157,8 +157,9 @@ export const AccountSecretSummary = Schema.Struct({
   hint: Schema.optional(Schema.String.check(Schema.isMaxLength(4))),
   /** Password or HUJI setup (on hujiKey): when this method last worked. A new value starts without it. */
   verifiedAt: Schema.optional(IsoDateTime),
-  /** Passwords only: when the browser it was imported from last changed it. */
+  /** Password change time. Unknown for undated imports. */
   changedAt: Schema.optional(IsoDateTime),
+  passwordOrigin: Schema.optional(Schema.Literals(["import", "scient"])),
   /** Passwords only: when a newer password replaced the one kept for recovery. */
   previousAt: Schema.optional(IsoDateTime),
   /**
@@ -1637,7 +1638,7 @@ export const AccountSignInAsPersonInput = Schema.Struct({
       pin: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{4}$/))),
       key: Schema.optional(Schema.String.check(Schema.isMaxLength(8192))),
       sealed: Schema.optional(Schema.String.check(Schema.isMaxLength(100_000))),
-      sample: Schema.String.check(Schema.isPattern(/^\d{6}$/)),
+      sample: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{6}$/))),
     }),
   ),
   accountId: AccountId,
@@ -2625,10 +2626,13 @@ export const AccountNeverAskInput = Schema.Struct({
  */
 export const AccountRevealInput = Schema.Struct({
   accountId: AccountId,
-  field: Schema.Literals(["password", "previous", "version"]),
+  field: Schema.Literals(["password", "previous", "version", "verification"]),
   version: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
 });
-export const AccountRevealResult = Schema.Struct({ value: Schema.String });
+export const AccountRevealResult = Schema.Struct({
+  value: Schema.String,
+  remainingMs: Schema.optional(Schema.Number),
+});
 
 /** The person puts one of a login's earlier passwords (`version`) back as its password. */
 export const AccountUsePasswordInput = Schema.Struct({

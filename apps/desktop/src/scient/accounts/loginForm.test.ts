@@ -522,7 +522,8 @@ it("reveals HUJI’s QR once after the PIN and waits for a visible scan target",
   look();
   text = "PIN: 1234";
   const logo = document.body.appendChild(document.createElement("canvas"));
-  logo.className = "logo";
+  logo.className = "campus-photo";
+  button.scrollIntoView = vi.fn();
   logo.getClientRects = () => ({ length: 1 }) as DOMRectList;
   logo.checkVisibility = () => true;
   logo.getBoundingClientRect = qr.getBoundingClientRect;
@@ -536,6 +537,7 @@ it("reveals HUJI’s QR once after the PIN and waits for a visible scan target",
   expect(look()).toBeUndefined();
   expect(look()).toBeUndefined();
   expect(show).toHaveBeenCalledTimes(1);
+  expect(button.scrollIntoView).toHaveBeenCalledTimes(1);
   qr.hidden = false;
   expect(look()).toBe(qr);
   expect(look(false)).toBe(qr);

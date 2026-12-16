@@ -162,7 +162,7 @@ function SecretField({
   onKeyPaste,
   reveal,
 }: {
-  /** Show and Copy for the saved value, beside the label. */
+  /** Show and Copy belong to the saved value, never an unsaved draft. */
   reveal?: ReactNode;
   inputRef?: (node: HTMLInputElement | null) => void;
   onKeyPaste?: ((value: string) => boolean) | undefined;
@@ -172,6 +172,7 @@ function SecretField({
   environmentId: EnvironmentId;
   onChange: (input: AccountSecretInput | undefined) => void;
 }) {
+  const [editingValue, setEditingValue] = useState(false);
   const [source, setSource] = useState<ValueSource>(saved?.source.type ?? "scient");
   const [service, setService] = useState(
     saved?.source.type === "keychain" ? saved.source.service : "",
@@ -230,7 +231,7 @@ function SecretField({
             </span>
           ) : null}
         </Label>
-        {reveal}
+        {source !== "scient" && reveal}
         {links.length > 0 ? (
           <Menu>
             <MenuTrigger render={<Button size="xs" variant="ghost-muted" />}>
@@ -255,19 +256,35 @@ function SecretField({
         ) : null}
       </div>
       {source === "scient" ? (
-        <Input
-          ref={inputRef}
-          onPaste={(event) => {
-            if (onKeyPaste?.(event.clipboardData.getData("text"))) event.preventDefault();
-          }}
-          aria-label={label}
-          type="password"
-          autoComplete="off"
-          placeholder={saved ? gt`Saved` : OPTIONAL_FIELDS.has(field) ? gt`Optional` : undefined}
-          onChange={() => {
-            onChange(undefined);
-          }}
-        />
+        <div className="relative">
+          <Input
+            ref={inputRef}
+            onPaste={(event) => {
+              if (onKeyPaste?.(event.clipboardData.getData("text"))) event.preventDefault();
+            }}
+            aria-label={label}
+            type="password"
+            autoComplete="off"
+            placeholder={
+              saved
+                ? field === "password"
+                  ? "••••••••"
+                  : gt`Saved`
+                : OPTIONAL_FIELDS.has(field)
+                  ? gt`Optional`
+                  : undefined
+            }
+            onChange={(event) => {
+              setEditingValue(!!event.target.value);
+              onChange(undefined);
+            }}
+          />
+          {reveal && !editingValue && (
+            <div className="absolute inset-y-0 end-1 flex max-w-[calc(100%-1rem)] items-center">
+              {reveal}
+            </div>
+          )}
+        </div>
       ) : source === "keychain" ? (
         candidates?.listed ? (
           <div className="grid gap-2">
@@ -1271,56 +1288,78 @@ export function AccountDialog({
                             ) : null}
                           </>
                         ) : null}
-                        <AccountField label={gt`University sign-in method`}>
-                          <NativeSelect
-                            aria-label={gt`University sign-in method`}
-                            value={details.hujiOtp ?? ""}
-                            onChange={(event) => {
-                              const { hujiOtp: _, ...rest } = details;
-                              setDetails(
-                                event.target.value
-                                  ? { ...rest, hujiOtp: event.target.value === "30" ? 30 : 60 }
-                                  : rest,
-                              );
-                            }}
-                          >
-                            <option value="">{gt`Password`}</option>
-                            <option value="30">{gt`HUJI PIN + code every 30 seconds`}</option>
-                            <option value="60">{gt`HUJI PIN + code every 60 seconds`}</option>
-                          </NativeSelect>
-                        </AccountField>
-                        {details.hujiOtp ? (
+                        {(snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_9 &&
+                        hujiAccount(account.details) ? (
+                          account.details.kind === "website" && account.details.hujiOtp ? (
+                            details.hujiOtp ? (
+                              <Button
+                                variant="ghost-muted"
+                                size="xs"
+                                onClick={() => {
+                                  const { hujiOtp: _, ...rest } = details;
+                                  setDetails(rest);
+                                }}
+                              >{gt`Turn off automatic sign-in`}</Button>
+                            ) : (
+                              <p className="text-xs text-muted-foreground">{gt`Saving removes the ID number, PIN and setup key.`}</p>
+                            )
+                          ) : null
+                        ) : (
                           <>
-                            <p className="text-xs text-muted-foreground">{gt`Keep your usual username above. Only Scient stores your ID number, PIN and setup key.`}</p>
-                            {HUJI_SIGN_IN_FIELDS.map((field) => (
-                              <AccountField
-                                key={field}
-                                label={
-                                  field === "hujiId"
-                                    ? gt`ID number (ת״ז)`
-                                    : field === "hujiPin"
-                                      ? gt`HUJI PIN`
-                                      : gt`HUJI authenticator setup key`
-                                }
+                            <AccountField label={gt`University sign-in method`}>
+                              <NativeSelect
+                                aria-label={gt`University sign-in method`}
+                                value={details.hujiOtp ?? ""}
+                                onChange={(event) => {
+                                  const { hujiOtp: _, ...rest } = details;
+                                  setDetails(
+                                    event.target.value
+                                      ? { ...rest, hujiOtp: event.target.value === "30" ? 30 : 60 }
+                                      : rest,
+                                  );
+                                }}
                               >
-                                <Input
-                                  type="password"
-                                  autoComplete="new-password"
-                                  inputMode={field === "hujiId" ? "numeric" : undefined}
-                                  placeholder={
-                                    account.secrets[field] ? gt`Saved. Type to replace` : undefined
-                                  }
-                                  ref={(node) => {
-                                    if (node) secretInputs.current.set(field, node);
-                                    else secretInputs.current.delete(field);
-                                  }}
-                                />
-                              </AccountField>
-                            ))}
+                                <option value="">{gt`Password`}</option>
+                                <option value="30">{gt`HUJI PIN + code every 30 seconds`}</option>
+                                <option value="60">{gt`HUJI PIN + code every 60 seconds`}</option>
+                              </NativeSelect>
+                            </AccountField>
+                            {details.hujiOtp ? (
+                              <>
+                                <p className="text-xs text-muted-foreground">{gt`Keep your usual username above. Only Scient stores your ID number, PIN and setup key.`}</p>
+                                {HUJI_SIGN_IN_FIELDS.map((field) => (
+                                  <AccountField
+                                    key={field}
+                                    label={
+                                      field === "hujiId"
+                                        ? gt`ID number (ת״ז)`
+                                        : field === "hujiPin"
+                                          ? gt`HUJI PIN`
+                                          : gt`HUJI authenticator setup key`
+                                    }
+                                  >
+                                    <Input
+                                      type={field === "hujiId" ? "text" : "password"}
+                                      autoComplete={field === "hujiId" ? "off" : "new-password"}
+                                      inputMode={field === "hujiId" ? "numeric" : undefined}
+                                      placeholder={
+                                        account.secrets[field]
+                                          ? gt`Saved. Type to replace`
+                                          : undefined
+                                      }
+                                      ref={(node) => {
+                                        if (node) secretInputs.current.set(field, node);
+                                        else secretInputs.current.delete(field);
+                                      }}
+                                    />
+                                  </AccountField>
+                                ))}
+                              </>
+                            ) : account.details.kind === "website" && account.details.hujiOtp ? (
+                              <p className="text-xs text-muted-foreground">{gt`Saving removes the ID number, PIN and setup key.`}</p>
+                            ) : null}
                           </>
-                        ) : account.details.kind === "website" && account.details.hujiOtp ? (
-                          <p className="text-xs text-muted-foreground">{gt`Saving removes the ID number, PIN and setup key.`}</p>
-                        ) : null}
+                        )}
                       </>
                     ) : null}
                     {details.hujiOtp ? (
@@ -1339,50 +1378,67 @@ export function AccountDialog({
                         <T>Stop sharing with changed or unavailable logins</T>
                       </Button>
                     ) : null}
-                    {choices.map((group) => {
-                      const selected = group.every((peer) =>
-                        selectedPeers.some((s) => samePeer(s, peer)),
-                      );
-                      if (
-                        !selected &&
-                        (account.secrets.password?.copies?.length ||
-                          group.some((peer) =>
-                            stalePeers.some((s) => s.accountId === peer.accountId),
-                          ))
-                      )
-                        return null;
-                      const profile = group
-                        .map(
-                          (peer) =>
-                            profiles.find((p) => p.id === peer.profileId)?.name ??
-                            gt`Other profile`,
-                        )
-                        .join(", ");
-                      const { origin, tenant } = group[0]!;
-                      const site = new URL(origin).host + (tenant === "/" ? "" : tenant);
-                      return (
-                        <label
-                          key={group[0]!.accountId}
-                          className="flex items-center gap-2 text-sm wrap-anywhere"
-                        >
-                          <Checkbox
-                            checked={selected}
-                            onCheckedChange={(checked) => {
-                              const others = selectedPeers.filter(
-                                (s) => !group.some((p) => samePeer(s, p)),
-                              );
-                              setDetails({
-                                ...details,
-                                passwordPeers: checked ? [...others, ...group] : others,
-                              });
-                            }}
-                          />
-                          <T>
-                            Share password with <Var>{site}</Var> in <Var>{profile}</Var>
-                          </T>
-                        </label>
-                      );
-                    })}
+                    {choices.length > 0 && (
+                      <details open={selectedPeers.length > 0} className="grid gap-2">
+                        <summary className="cursor-pointer text-sm">{gt`Share password with other logins`}</summary>
+                        {choices.map((group) => {
+                          const selected = group.every((peer) =>
+                            selectedPeers.some((s) => samePeer(s, peer)),
+                          );
+                          if (
+                            !selected &&
+                            (account.secrets.password?.copies?.length ||
+                              group.some((peer) =>
+                                stalePeers.some((s) => s.accountId === peer.accountId),
+                              ))
+                          )
+                            return null;
+                          const profile = group
+                            .map(
+                              (peer) =>
+                                profiles.find((p) => p.id === peer.profileId)?.name ??
+                                gt`Other profile`,
+                            )
+                            .join(", ");
+                          const { origin, tenant } = group[0]!;
+                          const site = new URL(origin).host;
+                          const accountPath = tenant === "/" ? "" : tenant;
+                          return (
+                            <label
+                              key={group[0]!.accountId}
+                              className="flex items-center gap-2 text-sm wrap-anywhere"
+                            >
+                              <Checkbox
+                                checked={selected}
+                                onCheckedChange={(checked) => {
+                                  const others = selectedPeers.filter(
+                                    (s) => !group.some((p) => samePeer(s, p)),
+                                  );
+                                  setDetails({
+                                    ...details,
+                                    passwordPeers: checked ? [...others, ...group] : others,
+                                  });
+                                }}
+                              />
+                              <span className="grid min-w-0">
+                                <span>
+                                  <span className="sr-only">{gt`Share password with`} </span>
+                                  {site} · {profile}
+                                </span>
+                                {accountPath && (
+                                  <span
+                                    className="text-xs break-all text-muted-foreground"
+                                    dir="ltr"
+                                  >
+                                    {accountPath}
+                                  </span>
+                                )}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </details>
+                    )}
                     {details.passwordPeers?.length ? (
                       <p className="text-xs text-muted-foreground">{gt`Enter the password below to share it across the listed profiles. Sessions stay separate.`}</p>
                     ) : null}
@@ -1440,6 +1496,28 @@ export function AccountDialog({
                         })
                       }
                     />
+                    {field === "password" && account?.secrets.password?.passwordOrigin && (
+                      <p className="text-xs text-muted-foreground">
+                        {[
+                          account.secrets.password.passwordOrigin === "import"
+                            ? gt`Imported`
+                            : gt`Saved in Scient`,
+                          account.secrets.password.changedAt &&
+                            formatRelativeTimeLabel(
+                              account.secrets.password.changedAt,
+                              undefined,
+                              messages,
+                            ),
+                          account.secrets.password.refusedAt
+                            ? gt`Rejected`
+                            : account.secrets.password.verifiedAt
+                              ? gt`Verified`
+                              : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    )}
                     {field === "password" && universityFinding ? (
                       <p className="text-xs text-muted-foreground">
                         {messages(FIELD_LABELS.password!)} ·{" "}

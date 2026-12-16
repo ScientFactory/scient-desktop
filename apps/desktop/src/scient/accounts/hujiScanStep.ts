@@ -24,7 +24,8 @@ export const scanStep = String.raw`((reveal)=>{
   const qr=codes.length===1 ? codes[0] : undefined;
   if(!qr && controls.length && !before){
     if(!reveal || !hasPin || controls.length!==1)return;
-    if(squares.some(el=>!el.closest('header,footer,nav,[alt*="logo" i],[class*="logo" i]')) && controls[0].getAttribute("aria-expanded")!=="false")return;
+    // A square campus photo above the controls is not a QR.
+    controls[0].scrollIntoView({block:"center",inline:"nearest"});
     globalThis.scientRevealed=new WeakSet(squares);
     controls[0].click();
     return;
