@@ -633,7 +633,8 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   }
 
   get currentMissing(): boolean {
-    return this.missingCurrent;
+    // A newly attached editor must not offer recreation while recovery still rejects it.
+    return this.missingCurrent && this.activeRecovery === null && !this.journalBlocked;
   }
   get hasRecoveryReceipt(): boolean {
     return this.recoveryReceiptPending;
@@ -858,6 +859,8 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
       if (this.activeRecovery === operation) {
         this.activeRecovery = null;
         this.activeRecoveryReview = null;
+        if (this.currentMissing && !this.retired && !this.disposed)
+          this.options.onCurrentMissingChange?.(true);
       }
     });
     return operation;
@@ -937,8 +940,9 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private setCurrentMissing(missing: boolean): void {
     if (this.missingCurrent === missing) return;
     this.missingCurrent = missing;
-    this.options.onCurrentMissingChange?.(missing);
+    // Journal the missing state now. Only runRecovery can publish it after the checkpoint.
     if (missing) this.options.onPendingChange(true);
+    else this.options.onCurrentMissingChange?.(false);
   }
 
   /** Only a refusal that needs recovery holds choices; one proven unchanged ends with the next. */
