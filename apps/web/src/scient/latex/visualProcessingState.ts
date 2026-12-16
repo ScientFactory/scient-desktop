@@ -1,3 +1,4 @@
+import { LRUCache } from "~/lib/lruCache";
 import type { LatexVisualDocument } from "./latexVisualDocument";
 import type { JSONContent } from "@tiptap/core";
 import type { VisualChangeDelta, VisualChangeInput } from "./visualProcessingProtocol";
@@ -5,11 +6,11 @@ import type { VisualChangeDelta, VisualChangeInput } from "./visualProcessingPro
 /** Send only changed immutable blocks once this worker owns the accepted base. */
 export function visualChangeDelta(
   input: VisualChangeInput,
-  base: number,
-  baseContent: JSONContent = input.projection.content,
+  base: number | undefined,
 ): VisualChangeDelta | null {
-  if (input.source !== input.projection.source) return null;
-  const before = baseContent.content ?? [];
+  const { source, projection, ...rest } = input;
+  if (base === undefined || source !== projection.source) return null;
+  const before = projection.content.content ?? [];
   const after = input.content.content ?? [];
   let prefix = 0;
   while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix])
@@ -24,71 +25,74 @@ export function visualChangeDelta(
   // Independently parsed content has no reusable block identities yet.
   if (prefix + suffix === 0) return null;
   return {
+    ...rest,
     kind: "change-delta",
     base,
-    snapshotId: input.snapshotId,
-    setupSource: input.setupSource,
     prefix,
     suffix,
     content: { ...input.content, content: after.slice(prefix, after.length - suffix) },
-    ...(input.origins ? { origins: input.origins } : {}),
-    rootSource: input.rootSource,
-    allowRootUpdates: input.allowRootUpdates,
   };
 }
 
 /** Bounded worker-owned bases; eviction requests a full input, never guesses. */
 export function createVisualProcessingState(maxEntries = 4, maxBytes = 8 * 1024 * 1024) {
-  const bases = new Map<number, { projection: LatexVisualDocument; bytes: number }>();
-  let bytes = 0;
+  const bases = new LRUCache<LatexVisualDocument>(maxEntries, maxBytes);
+  // Measure each immutable node once but charge every occurrence, exactly
+  // as in the full projection JSON. Stop as soon as it cannot fit.
+  const lengths = new WeakMap<JSONContent, number>();
+  function sizeOf({ content, blocks, ...rest }: LatexVisualDocument) {
+    const remaining = maxBytes / 2 - rest.source.length;
+    let extra = 0;
+    function placeholder(node: JSONContent) {
+      if (extra <= remaining) {
+        const size = lengths.get(node) ?? JSON.stringify(node).length;
+        lengths.set(node, size);
+        extra += size - 1; // One character for the 0 in the metadata.
+      }
+      return 0;
+    }
+    const metadata = {
+      ...rest,
+      content: { ...content, content: content.content?.map(placeholder) },
+      blocks: blocks.map((block) => ({ ...block, node: placeholder(block.node) })),
+    };
+    if (extra > remaining) return Infinity;
+    return 2 * (JSON.stringify(metadata).length + extra);
+  }
   return {
     retain(id: number, projection: LatexVisualDocument) {
-      const size = JSON.stringify(projection).length * 2;
-      const previous = bases.get(id);
-      if (previous) {
-        bytes -= previous.bytes;
-        bases.delete(id);
-      }
-      if (size > maxBytes) return;
-      bases.set(id, { projection, bytes: size });
-      bytes += size;
-      while (bases.size > maxEntries || bytes > maxBytes) {
-        const [key, value] = bases.entries().next().value!;
-        bases.delete(key);
-        bytes -= value.bytes;
-      }
+      const bytes = sizeOf(projection);
+      if (bytes > maxBytes || maxEntries <= 0) return false;
+      // Job ids are unique for the worker's lifetime.
+      bases.set(String(id), projection, bytes);
+      return true;
     },
     expand(delta: VisualChangeDelta): VisualChangeInput | null {
-      const entry = bases.get(delta.base);
-      if (!entry) return null;
-      const content = entry.projection.content.content ?? [];
+      const { base, prefix, suffix, ...rest } = delta;
+      const projection = bases.get(String(base));
+      if (!projection) return null;
+      const content = projection.content.content ?? [];
       if (
-        !Number.isInteger(delta.prefix) ||
-        !Number.isInteger(delta.suffix) ||
-        delta.prefix < 0 ||
-        delta.suffix < 0 ||
-        delta.prefix + delta.suffix > content.length
+        !Number.isInteger(prefix) ||
+        !Number.isInteger(suffix) ||
+        prefix < 0 ||
+        suffix < 0 ||
+        prefix + suffix > content.length
       )
         return null;
-      bases.delete(delta.base);
-      bases.set(delta.base, entry);
       return {
+        ...rest,
         kind: "change",
-        source: entry.projection.source,
-        snapshotId: delta.snapshotId,
-        setupSource: delta.setupSource,
-        projection: entry.projection,
+        source: projection.source,
+        projection,
         content: {
           ...delta.content,
           content: [
-            ...content.slice(0, delta.prefix),
+            ...content.slice(0, prefix),
             ...(delta.content.content ?? []),
-            ...content.slice(content.length - delta.suffix),
+            ...content.slice(content.length - suffix),
           ],
         },
-        ...(delta.origins ? { origins: delta.origins } : {}),
-        rootSource: delta.rootSource,
-        allowRootUpdates: delta.allowRootUpdates,
       };
     },
   };

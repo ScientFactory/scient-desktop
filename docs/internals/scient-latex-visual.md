@@ -2408,10 +2408,14 @@ budgets remain in [performance](scient-latex-visual-performance.md).
 - Large initial projection, quiet ordinary-text conversion and large reference
   work can use the serial Visual-processing worker. Requests retain document,
   source, projection and setup identity. Cancelled/failed work cannot publish.
-  Worker bases are bounded to four entries/eight MiB, delta blocks require content
-  proof, and an evicted base retries guarded full input. Startup/job/idle bounds
-  are separate from synchronous structure/flush paths. Short deeply recursive
-  input can still fail before a worker is involved.
+  The worker retains up to four projections within an eight MiB budget,
+  estimated from serialized size. The renderer sends changed blocks only
+  after the worker confirms it kept the base. Eviction triggers one retry
+  with the full input. When the worker accepts the submitted content by
+  identity, the renderer reuses that tree. The worker still sends any block
+  node that differs from its submitted counterpart. Startup, job and idle
+  deadlines apply independently of synchronous structural edits and flushes.
+  Deeply recursive input can still fail before a worker is involved.
 - Reference positions map through ordinary typing; semantic counter/caption/label
   changes trigger recounting. Equal recomputation retains presentation identity.
   Bibliography catalogs notify only on relevant presentation change; toolbar
