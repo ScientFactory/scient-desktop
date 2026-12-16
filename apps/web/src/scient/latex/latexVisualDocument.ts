@@ -670,7 +670,7 @@ function readsAsBefore(
     attrs(edited.node) !== attrs(node)
   )
     return false;
-  const inserted = parseInline(written, [], false, setup);
+  const inserted = parseInline(written, setup);
   if (!inserted) return false;
   const marks = atom.marks ?? [];
   const units = readingUnits([node], atom);
@@ -1394,12 +1394,17 @@ function preserveSourceComments(
   return result;
 }
 
+// Groups flatten into text, so even a one-letter paragraph can exhaust the stack.
+// Stop all inline readers at the same depth and let the block retain its source.
+const MAX_INLINE_DEPTH = 64;
+
 /** Rendering and source mapping use the same supported inline grammar. */
 function inlinePiece(
   source: string,
   at: number,
   marks: readonly string[],
   scoped = false,
+  depth = 0,
 ): InlinePiece | null {
   // Before style groups: `\emph{x}<article>` is one overlay command.
   const overlay = latexBeamerInlineAtom(source, at);
@@ -1439,7 +1444,7 @@ function inlinePiece(
   const protection = /^(?:\\protect(?![A-Za-z])[\t\r\n ]*)+(?=\\[A-Za-z])/u.exec(rest);
   if (protection) {
     const prefix = protection[0];
-    const piece = inlinePiece(source, at + prefix.length, marks, scoped);
+    const piece = inlinePiece(source, at + prefix.length, marks, scoped, depth);
     if (!piece || (!piece.node && !piece.group)) return null;
     if (piece.group)
       return { ...piece, group: { ...piece.group, prefix: prefix + piece.group.prefix } };
@@ -1573,7 +1578,7 @@ function inlinePiece(
     const textEnd = closingBrace(source, textOpening);
     if (textEnd === null) return null;
     linkText = source.slice(textOpening + 1, textEnd);
-    if (parseInline(linkText) === null) return null;
+    if (parseInline(linkText, undefined, depth + 1) === null) return null;
     end = textEnd + 1;
   }
   return {
@@ -1860,6 +1865,7 @@ function drawnMacroAt(
   at: number,
   setup: LatexVisualSetup,
   marks: readonly string[],
+  depth: number,
 ): InlinePiece | null {
   const call = LATEX_CONTROL_WORD.exec(source.slice(at));
   const opaque = setup.opaque?.commands ?? new Map<string, LatexBodyDefinition | null>();
@@ -1896,7 +1902,7 @@ function drawnMacroAt(
       return null;
     expansion += value;
   }
-  const content = parseInline(expansion, [], false, setup);
+  const content = parseInline(expansion, setup, depth + 1);
   if (!content || !drawableProse(content)) return null;
   return {
     end: read.end,
@@ -2061,13 +2067,21 @@ function conditionalPieceAt(
     : { end, node: sourcePieceNode(source.slice(at, end), call[0], "", marks) };
 }
 
-function parseInline(
+function parseInline(source: string, setup?: LatexVisualSetup, depth = 0): JSONContent[] | null {
+  return readInline(source, setup, depth) ?? null;
+}
+
+// Only a syntax miss (null) can be retried as a layout wrapper. On exhaustion
+// (undefined), peeling off one group and trying again would restart the same work.
+function readInline(
   source: string,
+  setup?: LatexVisualSetup,
+  depth = 0,
   marks: readonly string[] = [],
   scoped = false,
-  setup?: LatexVisualSetup,
   runs: LatexWrapperRuns = new Map(),
-): JSONContent[] | null {
+): JSONContent[] | null | undefined {
+  if (depth > MAX_INLINE_DEPTH) return undefined;
   const nodes: JSONContent[] = [];
   let currentMarks = marks;
   for (let at = 0; at < source.length;) {
@@ -2092,8 +2106,8 @@ function parseInline(
       continue;
     }
     if (colored) {
-      const content = parseInline(colored.body.value, currentMarks, scoped, setup, runs);
-      if (!content) return null;
+      const content = readInline(colored.body.value, setup, depth + 1, currentMarks, scoped, runs);
+      if (!content) return content;
       nodes.push(
         ...content.map((node) => ({
           ...node,
@@ -2109,7 +2123,7 @@ function parseInline(
       at = colored.body.end;
       continue;
     }
-    let piece = own ? null : inlinePiece(source, at, currentMarks, scoped);
+    let piece = own ? null : inlinePiece(source, at, currentMarks, scoped, depth);
     if (
       setup &&
       piece?.node?.type === "latexInlineMath" &&
@@ -2124,7 +2138,10 @@ function parseInline(
       const call = LATEX_CONTROL_WORD.exec(source.slice(at));
       const macro =
         call && !setup.opaque?.commands.has(call[1]!) ? setup.math.macros[call[1]!] : undefined;
-      const body = macro?.args === 0 && macro.def.length <= 16_384 ? parseInline(macro.def) : null;
+      const body =
+        macro?.args === 0 && macro.def.length <= 16_384
+          ? parseInline(macro.def, undefined, depth + 1)
+          : null;
       if (call && macro && body && drawableProse(body)) {
         // TeX prints `\foo test` as "Footest": the skipped spaces belong to the atom.
         const end = skippedSpacesEnd(source, at + call[0].length);
@@ -2142,7 +2159,7 @@ function parseInline(
         };
       }
     }
-    if (!piece && setup) piece = drawnMacroAt(source, at, setup, currentMarks);
+    if (!piece && setup) piece = drawnMacroAt(source, at, setup, currentMarks, depth);
     if (!piece && setup && !own) piece = kernelTextAt(source, at, setup, currentMarks);
     if (!piece && setup && !own) piece = delimitedUrlAt(source, at, setup, currentMarks);
     if (!piece && setup) piece = sourcePieceAt(source, at, setup, currentMarks);
@@ -2157,15 +2174,16 @@ function parseInline(
       continue;
     }
     const children = piece.group
-      ? parseInline(
+      ? readInline(
           source.slice(piece.group.from, piece.group.to),
+          setup,
+          depth + 1,
           piece.group.marks,
           true,
-          setup,
           runs,
         )
       : [piece.node!];
-    if (!children) return null;
+    if (!children) return children;
     for (const node of children) {
       const previous = nodes.at(-1);
       if (
@@ -2989,7 +3007,7 @@ function drawnInlineCall(
   const name = LATEX_CONTROL_WORD.exec(body.slice(at))?.[1];
   if (!setup || !name || setup.contentHeadings.has(name) || !setup.contentCalls.has(name))
     return false;
-  const nodes = parseInline(body.slice(at, at + length), [], false, setup);
+  const nodes = parseInline(body.slice(at, at + length), setup);
   return nodes?.length === 1 && nodes[0]!.attrs?.name === "proseMacro";
 }
 
@@ -6062,9 +6080,9 @@ function parsePageLayoutStructure(
 ): JSONContent | null {
   if (depth >= 32) return null;
   const plainSource = source.replace(/^\\noindent\b\s*/u, "");
-  const owned =
-    latexContentHeading(source, setup.contentHeadings) ??
-    (parseInline(plainSource) === null ? latexContentWrapper(source) : null);
+  const heading = latexContentHeading(source, setup.contentHeadings);
+  const wrapper = heading ? null : latexContentWrapper(source);
+  const owned = heading ?? (wrapper && readInline(plainSource) === null ? wrapper : null);
   if (owned) {
     if ("color" in owned.layout && !latexColorCss(String(owned.layout.color), setup.colors))
       return null;
@@ -7617,7 +7635,7 @@ function beamerHooks(
             { rootSource, allowRootUpdates: false, origins },
           )?.source ?? null,
       ),
-    parseInline: (source) => parseInline(source, [], false, setup),
+    parseInline: (source) => parseInline(source, setup),
     patchInline: (source, previous, next) =>
       minimallyPatchedBlock(
         { id: "", from: 0, to: source.length, source, editable: true, node: paragraph(previous) },
@@ -7686,12 +7704,7 @@ function classifyBlock(
     (() => {
       const trimmed = source.trim();
       const prefix = /^\\noindent\b\s*/u.exec(trimmed);
-      const content = parseInline(
-        prefix ? trimmed.slice(prefix[0].length) : trimmed,
-        [],
-        false,
-        setup,
-      );
+      const content = parseInline(prefix ? trimmed.slice(prefix[0].length) : trimmed, setup);
       return content === null
         ? null
         : { type: "paragraph", ...(prefix ? { attrs: { latexNoIndent: true } } : {}), content };
@@ -11047,14 +11060,16 @@ export function latexVisualPrintsAlike(a: JSONContent, b: JSONContent): boolean 
   );
 }
 
+function prose(text: string) {
+  return text
+    .replace(/---/gu, LATEX_EM_DASH)
+    .replace(/--/gu, "\u2013")
+    .replace(/[\t\r\n ]+/gu, " ");
+}
+
 function roundTripSignature(node: JSONContent): string {
   const cached = roundTripSignatures.get(node);
   if (cached !== undefined) return cached;
-  const prose = (text: string) =>
-    text
-      .replace(/---/gu, LATEX_EM_DASH)
-      .replace(/--/gu, "\u2013")
-      .replace(/[\t\r\n ]+/gu, " ");
   const normalize = (value: JSONContent): JSONContent => {
     // An empty paragraph in a container has no source of its own: reading again drops it.
     const children = value.content
@@ -11711,6 +11726,7 @@ export function latexInlineEditingScopes(
     scoped: boolean,
     depth: number,
   ): { size: number; scopes: LatexInlineEditingScope[] } | null => {
+    if (depth > MAX_INLINE_DEPTH) return null;
     let size = 0;
     let currentMarks = marks;
     const scopes: LatexInlineEditingScope[] = [];
@@ -11737,7 +11753,7 @@ export function latexInlineEditingScopes(
         at = colored.body.end;
         continue;
       }
-      const piece = inlinePiece(text, at, currentMarks, scoped);
+      const piece = inlinePiece(text, at, currentMarks, scoped, depth);
       if (!piece) return null;
       if (piece.declaration) currentMarks = withLatexTextMark(currentMarks, piece.declaration);
       else if (piece.group) {
@@ -11777,6 +11793,7 @@ function inlineSourceUnits(
   retainedAtoms: ReadonlyMap<string, readonly JSONContent[]> = new Map(),
   runs: LatexWrapperRuns = new Map(),
 ): InlineSourceUnit[] | null {
+  if (wrappers.length > MAX_INLINE_DEPTH) return null;
   const units: InlineSourceUnit[] = [];
   let currentMarks = marks;
   let currentWrappers = wrappers;
@@ -11842,7 +11859,7 @@ function inlineSourceUnits(
         retained = retainedAtom(nodes, currentMarks);
         retainedEnd = at + raw.length;
       }
-    const native = inlinePiece(source, at, currentMarks, scoped);
+    const native = inlinePiece(source, at, currentMarks, scoped, wrappers.length);
     // Projection made these bytes a locked atom (a document's own definition, for one), so a
     // native reading of the same call is not what the paragraph holds.
     const piece = retained ? { end: retainedEnd, node: retained } : native;
@@ -13236,15 +13253,15 @@ function minimallyPatchedBlock(
     return null;
   const heading = next.type === "heading" ? latexHeadingSource(block.source) : null;
   if (next.type === "heading" && !heading) return null;
-  const plain = (block.node.content ?? []).every(
-    (node) => node.type === "text" && !node.marks?.length,
-  )
-    ? (block.node.content ?? []).map((node) => node.text ?? "").join("")
-    : null;
+  const plainText = (nodes: readonly JSONContent[] | undefined) =>
+    (nodes ?? []).every((node) => node.type === "text" && !node.marks?.length)
+      ? (nodes ?? []).map((node) => node.text ?? "").join("")
+      : null;
+  const before = plainText(block.node.content);
   // A published typing snapshot can retain meaningful trailing spaces after
   // marked text. Trimming those spaces from the source mapper leaves them
   // behind on undo and can force whole-paragraph canonical serialization.
-  let completeUnits = plain === null && !heading ? blockInlineSourceUnits(block) : null;
+  let completeUnits = before === null && !heading ? blockInlineSourceUnits(block) : null;
   const previousKeys = completeUnits
     ? inlineEditorUnits(block.node.content ?? []).map(latexVisualNodeSignature)
     : null;
@@ -13257,18 +13274,13 @@ function minimallyPatchedBlock(
     completeUnits = blockInlineSourceUnits(block, block.source, 0, true);
   const completeMatches = matchesPrevious(completeUnits);
   const trimmed: readonly [number, number] =
-    (plain !== null && block.source === escapeText(plain)) || completeMatches
+    (before !== null && block.source === escapeText(before)) || completeMatches
       ? [0, block.source.length]
       : trimSourceRange(block.source, 0, block.source.length);
   const from = heading?.title.from ?? trimmed[0];
   const to = heading ? heading.title.to : trimmed[1];
   // Plain prose needs no per-character LaTeX tokenization. Keep the general
   // mapper for commands, marks, nonbreaking spaces and original TeX spelling.
-  const plainText = (nodes: readonly JSONContent[] | undefined) =>
-    (nodes ?? []).every((node) => node.type === "text" && !node.marks?.length)
-      ? (nodes ?? []).map((node) => node.text ?? "").join("")
-      : null;
-  const before = plainText(block.node.content);
   const after = plainText(next.content);
   if (before !== null && after !== null && block.source.slice(from, to) === escapeText(before)) {
     // Only the changed text is written: the text around it keeps its bytes.
@@ -15648,6 +15660,9 @@ function planLatexVisualDocumentChange(
   if (roundTripSignature(projected.content) !== roundTripSignature(nextContent)) {
     const oldBlock = oldChanged[0];
     const newBlock = newChanged[0];
+    // An unsupported mark can serialize to nothing. Check the words too, allowing
+    // TeX spacing, dashes and accents read back as precomposed characters.
+    const printedText = (node: JSONContent) => prose(nodeText(node)).normalize("NFC").trim();
     const nonText = (node: JSONContent): JSONContent => ({
       ...node,
       ...(node.content
@@ -15675,13 +15690,13 @@ function planLatexVisualDocumentChange(
       !projected.blocks.some(
         (block) =>
           block.from === from &&
+          printedText(block.node) === printedText(newBlock) &&
           latexVisualNodeSignature(nonText(block.node)) ===
             latexVisualNodeSignature(nonText(newBlock)),
       )
     )
       return null;
-    // Text is escaped by serializeInline. Preserve the unchanged inline atoms
-    // and source ranges even when the general parser cannot compare this edit.
+    // Preserve the live spelling and source ranges for the next edit.
     const delta = replacement.length - (to - from);
     const blocks = previous.map((block, index) =>
       index === prefix

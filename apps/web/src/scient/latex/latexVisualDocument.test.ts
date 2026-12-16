@@ -8,6 +8,8 @@ import { latexDocumentBoundary } from "./latexSourceSyntax";
 import {
   adoptLatexVisualContent,
   applyLatexVisualDocumentChange,
+  latexInlineEditingScopes,
+  latexInlineFieldContent,
   latexVisualLayoutProfile,
   latexVisualScientificSource,
   latexVisualMathSource,
@@ -37,6 +39,68 @@ const edit = (source: string, content: JSONContent[]) =>
   });
 
 describe("source-derived writing projection", () => {
+  const deep = "{".repeat(5000) + "x" + "}".repeat(5000);
+
+  it("keeps deeply nested groups as one exact source block", () => {
+    const projection = projectLatexVisualDocument(deep);
+    expect(projection.blocks).toMatchObject([
+      { editable: false, node: { type: "latexRawBlock", attrs: { raw: deep } } },
+    ]);
+    const unchanged = applyLatexVisualDocumentChange(deep, projection, projection.content);
+    expect(unchanged?.source).toBe(deep);
+    expect(unchanged?.edit.patches).toEqual([]);
+    expect(latexInlineEditingScopes(deep)).toBeNull();
+  });
+
+  it("edits either neighbor without rewriting deeply nested source", () => {
+    const source = document(`Before.\n\n${deep}\n\nAfter.`);
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.rawBlocks).toBe(1);
+    for (const index of [0, 2]) {
+      const next = structuredClone(projection.content);
+      next.content![index]!.content![0]!.text = "Edited.";
+      const changed = applyLatexVisualDocumentChange(source, projection, next);
+      expect(changed?.source).toBe(source.replace(index === 0 ? "Before." : "After.", "Edited."));
+    }
+  });
+
+  it("counts nesting across links and colors but resets it for siblings", () => {
+    const nested = "\\href{url}{\\textcolor{red}{".repeat(40) + "x" + "}}".repeat(40);
+    expect(latexInlineFieldContent(nested)).toBeNull();
+    expect(latexInlineFieldContent("{x}".repeat(100))).toEqual([text("x".repeat(100))]);
+  });
+
+  it("refuses a paste when a color wrapper would discard its text", () => {
+    const source = document("Before old after.").replace(
+      "% keep the preamble",
+      "\\usepackage{xcolor}",
+    );
+    const projection = projectLatexVisualDocument(source);
+    const content = structuredClone(projection.content);
+    content.content![0]!.content = [
+      text("Before "),
+      {
+        ...text("replacement"),
+        marks: [{ type: "latexColor", attrs: { command: "textcolor", color: "#ff0000" } }],
+      },
+      text(" after."),
+    ];
+    expect(
+      applyLatexVisualDocumentChange(source, projection, content, { pasted: true }),
+    ).toBeNull();
+  });
+
+  it("keeps typed accents when TeX reads them back as precomposed letters", () => {
+    const source = document("A caf.");
+    const typed = "A cafe\u0301.";
+    const changed = edit(source, [paragraph(typed)]);
+    expect(changed?.source).toBe(document("A caf\\'{e}."));
+    expect(changed?.projection.blocks[0]?.node.content).toEqual([text(typed)]);
+    expect(projectLatexVisualDocument(changed!.source).blocks[0]?.node.content).toEqual([
+      text("A café."),
+    ]);
+  });
+
   it("decodes both TeX em-dash spellings without changing their round trip", () => {
     const source = document("Left---right and left\\textemdash{}right.");
     const projection = projectLatexVisualDocument(source);
