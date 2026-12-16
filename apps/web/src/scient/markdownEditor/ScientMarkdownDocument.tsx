@@ -4,6 +4,14 @@ import { useEffect, useRef } from "react";
 import type { ScientMarkdownEditorView } from "./prosemirror/view";
 import "./scient-markdown-editor.css";
 
+// Panel and file-tree focus land on the scroller. Composer capture leaves its paging keys alone.
+const readOnlyScrollProps = {
+  tabIndex: -1,
+  "aria-keyshortcuts": "Space Shift+Space",
+  "data-workspace-focus-default": true,
+  "data-file-content-focus": true,
+};
+
 export interface ScientMarkdownDocumentProps {
   readonly mode: MarkdownDocumentMode;
   /** The workspace owns the single session, save lane, and controller lifetime. */
@@ -30,6 +38,7 @@ export function ScientMarkdownDocument(props: ScientMarkdownDocumentProps) {
   return (
     <div
       className="scient-markdown-document-shell"
+      {...(props.mode === "read" ? readOnlyScrollProps : {})}
       onClick={(event) => {
         if (event.target === event.currentTarget || event.target === hostRef.current) {
           props.controller.focus();

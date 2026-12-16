@@ -124,6 +124,22 @@ function mountReader(resources: DisposableStack) {
   });
 }
 
+it("stays in Fit when a zoom step would move a wide page in the wrong direction", async () => {
+  using resources = new DisposableStack();
+  const previous = reader.state.scale;
+  resources.defer(() => {
+    reader.state.scale = previous;
+  });
+  reader.state.scale = 0.1;
+  await using screen = await mountReader(resources);
+  const target = screen.container.querySelector<HTMLElement>(".scient-pdf-reader")!;
+  await act(() => target.dispatchEvent(key("ArrowDown", { altKey: true })));
+  screen.container.querySelector<HTMLButtonElement>('[aria-label^="Zoom out"]')!.click();
+  expect(reader.setZoom).not.toHaveBeenCalled();
+  await act(() => target.dispatchEvent(key("ArrowUp", { altKey: true })));
+  expect(reader.setZoom).toHaveBeenCalledExactlyOnceWith(0.3);
+});
+
 it("uses document zoom without claiming application zoom and updates active bindings", async () => {
   using resources = new DisposableStack();
   await using screen = await mountReader(resources);

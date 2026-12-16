@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { attachmentStoragePaths } from "../attachmentPaths.ts";
 import { createAttachmentId } from "../attachmentStore.ts";
 import { runMigrations } from "./Migrations.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -40,6 +41,13 @@ layer("RetiredThreadAttachmentCleanup", (it) => {
         const survivorId = createAttachmentId("thread-retired-extra");
         assert.isNotNull(retiredId);
         assert.isNotNull(survivorId);
+        const retiredPaths = attachmentStoragePaths(
+          NodePath.join(attachmentsDir, `${createAttachmentId("thread-retired", "rtf")}.rtf`),
+        );
+        const livePaths = attachmentStoragePaths(
+          NodePath.join(attachmentsDir, `${createAttachmentId("thread-retired-extra", "rtf")}.rtf`),
+        );
+        for (const path of [...retiredPaths, ...livePaths]) NodeFS.writeFileSync(path, "rtf");
         const retiredPath = NodePath.join(attachmentsDir, `${retiredId}.docx`);
         const survivorPath = NodePath.join(attachmentsDir, `${survivorId}.docx`);
         NodeFS.writeFileSync(retiredPath, "remove");
@@ -66,6 +74,8 @@ layer("RetiredThreadAttachmentCleanup", (it) => {
           providerLogsDir,
         });
 
+        for (const path of retiredPaths) assert.isFalse(NodeFS.existsSync(path), path);
+        for (const path of livePaths) assert.isTrue(NodeFS.existsSync(path), path);
         assert.isFalse(NodeFS.existsSync(retiredPath));
         assert.isFalse(NodeFS.existsSync(`${retiredPath}.txt`));
         assert.isTrue(NodeFS.existsSync(survivorPath));

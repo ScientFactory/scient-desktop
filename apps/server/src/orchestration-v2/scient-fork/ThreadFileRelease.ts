@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { removeAttachmentFiles, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { ServerConfig } from "../../config.ts";
 import { AttachmentFileArbitration, attachmentHasReservations } from "../AttachmentFileUse.ts";
 import { AttachmentReservationReconciliation } from "../AttachmentReservationReconciliation.ts";
@@ -62,8 +62,7 @@ export const layer = Layer.effect(
               reserved = true;
               continue;
             }
-            yield* fs.remove(`${path}.txt`, { force: true });
-            yield* fs.remove(path, { force: true });
+            yield* removeAttachmentFiles(fs, path);
           }
           if (reserved)
             return yield* new ThreadFileReleaseDeferred({
