@@ -150,6 +150,8 @@ export class MacPermissionHelper {
       if (!window.isVisible()) window.showInactive();
     };
     let stopTracking = () => {};
+    // SCIENT-FORK: Wait for System Settings before playing the demonstration, even on a slow launch.
+    window.once("show", () => window.webContents.send(MAC_PERMISSION_HELPER_CHANNEL, "shown"));
     window.on("blur", syncPosition);
     const onOwnerClosed = () => window.destroy();
     Electron.ipcMain.on(MAC_PERMISSION_HELPER_CHANNEL, onMessage);
