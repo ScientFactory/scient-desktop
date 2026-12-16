@@ -157,7 +157,7 @@ export function ComposerSpeechButton(props: {
  * Silence is not a failure: its note is quiet and clears itself. True while `state` is that note,
  * which `onDismiss` ends after a moment.
  */
-export function useQuietNoSpeech(state: VoiceInputState, onDismiss: () => void): boolean {
+function useQuietNoSpeech(state: VoiceInputState, onDismiss: () => void): boolean {
   const heardNothing = state.phase === "error" && state.errorCode === "no-speech";
   const dismiss = useEffectEvent(onDismiss);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer clears the "no speech" note
