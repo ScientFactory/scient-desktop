@@ -182,8 +182,15 @@ export const classifyOmpTurnOutcome = (
     };
   }
   if (category === "error") {
-    // A spending cap or a provider's 429 needs the user, not another attempt.
-    const usageLimit = evidence.promptErrorCode === "cost_cap" || evidence.promptHttpStatus === 429;
+    // A spending cap, a 429, or an agent-labelled limit with a reset time needs the user. Without a
+    // reset time the provider's own message (e.g. "credit balance is too low") is the useful part,
+    // so it stays an ordinary failure; a 5xx is provider capacity, not the account's limit.
+    const usageLimit =
+      evidence.promptErrorCode === "cost_cap" ||
+      status === 429 ||
+      (evidence.promptErrorKinds?.includes("usage-limit") === true &&
+        evidence.promptResetAt !== undefined &&
+        (status === undefined || status < 500));
     const resetAt = usageLimit ? isoTime(evidence.promptResetAt) : Option.none();
     return {
       outcome: "failed",

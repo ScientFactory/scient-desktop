@@ -47,6 +47,61 @@ const cases: ReadonlyArray<readonly [string, OmpTurnEvidence, OmpTurnVerdict]> =
     },
   ],
   [
+    "a billing failure without a reset time keeps the provider's message as an ordinary failure",
+    {
+      ...terminal,
+      promptStatus: "error",
+      promptError: "400 Your credit balance is too low to access the Anthropic API.",
+      promptHttpStatus: 400,
+      promptErrorKinds: ["usage-limit"],
+    },
+    {
+      outcome: "failed",
+      stopReason: "error",
+      errorMessage: "400 Your credit balance is too low to access the Anthropic API.",
+      failureCode: "usage-limit",
+      httpStatus: 400,
+    },
+  ],
+  [
+    "a server overload labelled as a usage limit is not the account's limit",
+    {
+      ...terminal,
+      promptStatus: "error",
+      promptError: "503 RESOURCE_EXHAUSTED: Server overloaded",
+      promptHttpStatus: 503,
+      promptResetAt: Date.UTC(2026, 11, 17, 8, 0, 0),
+      promptErrorKinds: ["transient", "usage-limit"],
+    },
+    {
+      outcome: "failed",
+      stopReason: "error",
+      errorMessage: "503 RESOURCE_EXHAUSTED: Server overloaded",
+      failureCode: "usage-limit",
+      httpStatus: 503,
+    },
+  ],
+  [
+    "a usage limit labelled by kind with a reset time needs the user and keeps the time",
+    {
+      ...terminal,
+      promptStatus: "error",
+      promptError: "402 Payment required",
+      promptHttpStatus: 402,
+      promptResetAt: Date.UTC(2026, 11, 17, 8, 0, 0),
+      promptErrorKinds: ["usage-limit"],
+    },
+    {
+      outcome: "failed",
+      stopReason: "error",
+      errorMessage: "402 Payment required",
+      failureClass: "usage_limit",
+      resetAt: "2026-12-17T08:00:00.000Z",
+      failureCode: "usage-limit",
+      httpStatus: 402,
+    },
+  ],
+  [
     "a network failure is named apart from a transient provider error",
     {
       ...terminal,
