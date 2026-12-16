@@ -5,16 +5,15 @@ import type { LatexBlockOrigins } from "./latexBlockOrigins";
 const empty = (node: JSONContent | undefined) =>
   node?.type === "paragraph" && !(node.content ?? []).length;
 
-/** The node `child` was: the one with its source id or, with none, the one in its place. */
-function counterpart(
-  child: JSONContent,
-  index: number,
-  children: readonly JSONContent[],
-  previous: readonly JSONContent[],
-): JSONContent | undefined {
-  const id = child.attrs?.sourceId;
-  if (typeof id === "string") return previous.find((old) => old.attrs?.sourceId === id);
-  return previous.length === children.length ? previous[index] : undefined;
+// A paste can repeat a source ID. As with a lookup in document order,
+// the first occurrence still owns that ID.
+function firstById(children: readonly JSONContent[]) {
+  const index = new Map<string, JSONContent>();
+  for (const child of children) {
+    const id = child.attrs?.sourceId;
+    if (typeof id === "string" && !index.has(id)) index.set(id, child);
+  }
+  return index;
 }
 
 /**
@@ -32,13 +31,20 @@ export function latexWithoutEmptiedParagraphs(
   const children = next.content;
   if (!children?.length) return { content: next, origins };
   const before = previous?.content ?? [];
+  let byId: Map<string, JSONContent> | undefined;
   let changed = false;
   const kept: JSONContent[] = [];
   const at: (number | null)[] = [];
   const place: (number | null)[] = [];
   const inner: (LatexBlockOrigins | null)[] = [];
   for (const [index, child] of children.entries()) {
-    const old = counterpart(child, index, children, before);
+    const id = child.attrs?.sourceId;
+    const old =
+      typeof id === "string"
+        ? (byId ??= firstById(before)).get(id)
+        : before.length === children.length
+          ? before[index]
+          : undefined;
     // A list item always has its first slot.
     const slot = item && index === 0;
     // An empty wrapper is an inline source piece. Leaving its place removes
@@ -62,9 +68,11 @@ export function latexWithoutEmptiedParagraphs(
     );
     if (own.content !== child) changed = true;
     kept.push(own.content);
-    at.push(origins?.at[index] ?? null);
-    place.push(origins?.place[index] ?? null);
-    inner.push(own.origins);
+    if (origins) {
+      at.push(origins.at[index] ?? null);
+      place.push(origins.place[index] ?? null);
+      inner.push(own.origins);
+    }
   }
   return {
     content: changed && kept.length ? { ...next, content: kept } : next,
