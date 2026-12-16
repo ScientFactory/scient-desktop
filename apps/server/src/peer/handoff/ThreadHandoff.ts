@@ -56,6 +56,12 @@ const DEFAULT_CONTINUATION =
   "This thread was just moved here from another machine, with its conversation and its uncommitted work. Continue where it left off.";
 const CONVERSATION_CONTINUATION =
   "This thread was moved here with its conversation. Continue where it left off.";
+// SCIENT-FORK:START — a conversation-only move tells the thread there what stayed behind.
+const CONVERSATION_ONLY_NOTICE =
+  " Only the conversation moved: the files, uncommitted edits and branches it worked with stayed on the other machine.";
+const conversationOnlyContinuation = (continuation: string) =>
+  continuation.slice(0, 120_000 - CONVERSATION_ONLY_NOTICE.length) + CONVERSATION_ONLY_NOTICE;
+// SCIENT-FORK:END
 
 const LFS_DOWNLOAD_GUIDANCE =
   "Tell the user the files are still pointers. Download only from an LFS endpoint already trusted on this machine. If the endpoint is unverified, ask the user to approve it first. A moved .lfsconfig is not a trusted source.";
@@ -74,6 +80,9 @@ export class ThreadHandoff extends Context.Service<
     /** Where the thread can go: linked environments with a project of its repository. */
     readonly options: (
       threadId: ThreadId,
+      // SCIENT-FORK:START — where the conversation alone could go, which needs no Git checkout.
+      input?: { readonly conversationOnly?: boolean | undefined },
+      // SCIENT-FORK:END
     ) => Effect.Effect<ReadonlyArray<ThreadHandoffOption>, ThreadHandoffError>;
     /**
      * Shows a card in the calling agent's thread asking its user to move it. Nothing moves
@@ -100,6 +109,9 @@ export class ThreadHandoff extends Context.Service<
       readonly environmentId: EnvironmentId;
       readonly projectId?: ProjectId | undefined;
       readonly turnItemId?: TurnItemId | undefined;
+      // SCIENT-FORK:START — the user chose to leave the thread's files, edits and branches here.
+      readonly conversationOnly?: boolean | undefined;
+      // SCIENT-FORK:END
     }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
     /**
      * Declines the request `turnItemId`, cancels a move still waiting for its turn to end, or
@@ -348,6 +360,7 @@ const make = Effect.gen(function* () {
     scope: McpInvocationContext.McpThreadInvocationScope,
     environmentId: EnvironmentId,
     projectId: ProjectId,
+    conversationOnly = false,
   ) {
     // SCIENT-FORK:START — a writable peer may predate thread import.
     yield* requireThreadImport(environmentId);
@@ -361,13 +374,17 @@ const make = Effect.gen(function* () {
       here === undefined
         ? undefined
         : (yield* repositoryIdentities.resolve(here.workspaceRoot))?.canonicalKey;
-    if (key === undefined) {
+    if (key === undefined && !conversationOnly) {
       return {
         projectId: null,
         projectSelectionRequired: true,
         reason: "Choose the destination project for this thread.",
       } as const;
     }
+    // SCIENT-FORK:START - a linked peer need not be connected to this client.
+    // With no code to import, any destination project can hold the conversation.
+    const choices = new Map<ProjectId, ThreadHandoffProjectChoice>();
+    // SCIENT-FORK:END
     const matchesById = new Map<ProjectId, ThreadHandoffProjectChoice>();
     let cursor: number | null = 0;
     while (cursor !== null) {
@@ -385,7 +402,8 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(fromRemote));
       for (const { id, title, workspaceRoot, repositoryIdentity } of page.projects) {
-        if (repositoryIdentity?.canonicalKey === key) {
+        if (conversationOnly) choices.set(id, { id, title, workspaceRoot });
+        if (key !== undefined && repositoryIdentity?.canonicalKey === key) {
           matchesById.set(id, { id, title, workspaceRoot });
         }
       }
@@ -393,6 +411,19 @@ const make = Effect.gen(function* () {
     }
     const matches = [...matchesById.values()];
     if (matches.length === 1) return { projectId: matches[0]!.id, reason: null } as const;
+    // SCIENT-FORK:START - never require cloning a repository for a conversation.
+    if (conversationOnly) {
+      return {
+        projectId: null,
+        projectSelectionRequired: true,
+        reason:
+          choices.size === 0
+            ? "Add a project on the destination machine first."
+            : "Choose the destination project for this thread.",
+        projectChoices: [...choices.values()],
+      } as const;
+    }
+    // SCIENT-FORK:END
     return {
       projectId: null,
       projectSelectionRequired: true,
@@ -678,6 +709,9 @@ const make = Effect.gen(function* () {
           if (landed.latestRunId !== null || landed.archived) return { threadId: expectedThreadId };
           // History is committed before the continuation is dispatched. Replay that command
           // without requiring the source files. Older peers reject the omitted history.
+          const resumeWith =
+            handoff.continuationPrompt ??
+            (landed.worktreePath === null ? CONVERSATION_CONTINUATION : DEFAULT_CONTINUATION);
           const resumed = yield* forwarding
             .call(scope, ProjectToolkit.tools.scient_thread_import, handoff.environmentId, {
               source,
@@ -687,8 +721,9 @@ const make = Effect.gen(function* () {
               runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
               interactionMode: thread.interactionMode,
               continuationPrompt:
-                handoff.continuationPrompt ??
-                (landed.worktreePath === null ? CONVERSATION_CONTINUATION : DEFAULT_CONTINUATION),
+                handoff.conversationOnly === true
+                  ? conversationOnlyContinuation(resumeWith)
+                  : resumeWith,
             })
             .pipe(Effect.option);
           if (Option.isSome(resumed)) return resumed.value;
@@ -705,12 +740,16 @@ const make = Effect.gen(function* () {
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
       );
-      const cwd = thread.worktreePath ?? project?.workspaceRoot;
+      // SCIENT-FORK:START — a conversation-only move reads no checkout and sends no Git work.
+      const carriesCode = handoff.conversationOnly !== true;
+      const cwd = carriesCode ? (thread.worktreePath ?? project?.workspaceRoot) : undefined;
+      // SCIENT-FORK:END
       // The other repositories the thread works in: its task folder's worktrees, or the
       // project's folders when it runs in the project folder itself. A retry confirming an
       // import skips them: the attempt that sent it already found them clean.
       const taskFolder =
-        thread.worktreePath === null || handoff.confirmingImport === true
+        // SCIENT-FORK: nor does it look for the other repositories of the thread's task folder.
+        !carriesCode || thread.worktreePath === null || handoff.confirmingImport === true
           ? null
           : yield* taskFolders
               .find(thread.worktreePath)
@@ -748,7 +787,7 @@ const make = Effect.gen(function* () {
       );
       const subagents = yield* subagentsOf(threadId);
       const checkouts = new Map<string, string>();
-      for (const { child } of subagents.listed.toReversed()) {
+      for (const { child } of carriesCode ? subagents.listed.toReversed() : []) {
         if (
           child?.worktreePath != null &&
           child.worktreePath !== cwd &&
@@ -823,7 +862,11 @@ const make = Effect.gen(function* () {
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
         messages: yield* conversation(threadId, subagentReports(subagents, extras)),
-        continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
+        // SCIENT-FORK:START — a conversation-only move says what stayed behind.
+        continuationPrompt: carriesCode
+          ? continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice
+          : conversationOnlyContinuation(continuation),
+        // SCIENT-FORK:END
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
@@ -878,6 +921,9 @@ const make = Effect.gen(function* () {
         environmentId: handoff.environmentId,
         label: handoff.label,
         lastError: result.failure.message,
+        // SCIENT-FORK:START — Try again offers the same kind of move.
+        ...(handoff.conversationOnly === true ? { conversationOnly: true as const } : {}),
+        // SCIENT-FORK:END
       });
       stopRecovering();
       return yield* result.failure;
@@ -930,7 +976,8 @@ const make = Effect.gen(function* () {
     );
 
   const options: ThreadHandoff["Service"]["options"] = Effect.fn("ThreadHandoff.options")(
-    function* (threadId) {
+    // SCIENT-FORK: `input` asks where the conversation alone could go.
+    function* (threadId, input) {
       const records = yield* threads.getThreadRecords(threadId, []).pipe(
         Effect.mapError(
           (cause) =>
@@ -954,6 +1001,8 @@ const make = Effect.gen(function* () {
         ));
       // The move would refuse it once accepted, so no destination is offered.
       const notGit =
+        // SCIENT-FORK: a conversation-only move reads no checkout, so it needs none.
+        input?.conversationOnly !== true &&
         cwd !== undefined &&
         // SCIENT-FORK: as `start`, a thread in its project folder outside Git moves without files.
         !(yield* git.canPack(cwd, records.thread.worktreePath === null));
@@ -986,6 +1035,7 @@ const make = Effect.gen(function* () {
               scopeFor(records.thread),
               link.environmentId,
               records.thread.projectId,
+              input?.conversationOnly === true,
             ).pipe(
               Effect.map((match) => ({ ...destination, ...match })),
               Effect.catch((error) =>
@@ -1206,6 +1256,9 @@ const make = Effect.gen(function* () {
         ...(request?.continuationPrompt === undefined
           ? {}
           : { continuationPrompt: request.continuationPrompt }),
+        // SCIENT-FORK:START — kept on the move, so a retry or a restart moves the same way.
+        ...(input.conversationOnly === true ? { conversationOnly: true as const } : {}),
+        // SCIENT-FORK:END
       };
       // Once the move starts, the server owns it even if the client stops waiting.
       return yield* Effect.gen(function* () {
