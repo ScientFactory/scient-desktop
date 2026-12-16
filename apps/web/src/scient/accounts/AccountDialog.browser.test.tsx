@@ -658,7 +658,12 @@ it("prefills an editable ID for the same HUJI version and discards edits when th
   await start.click();
   await expect
     .element(page.getByRole("alert"))
-    .toHaveTextContent("The HUJI login changed. Reopen it before continuing.");
+    .toHaveTextContent("This account changed. Check the details and start again.");
+  await expect.element(input).toHaveValue("");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  browser.setupError.mockReturnValueOnce({ ok: false });
+  await start.click();
+  await expect.element(page.getByRole("alert")).toHaveTextContent("Could not reach the server.");
   await expect.element(input).toHaveValue("");
   expect(enrollHuji).toHaveBeenCalledTimes(1);
 });

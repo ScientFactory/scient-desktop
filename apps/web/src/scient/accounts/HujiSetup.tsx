@@ -4,7 +4,7 @@ import {
 } from "@t3tools/shared/scientAuthenticatorExport";
 import { useId, useRef, useState } from "react";
 import { ThreadId, type AccountSummary, type EnvironmentId } from "@t3tools/contracts";
-import { useGT, useLocale } from "gt-react";
+import { msg, useGT, useLocale, useMessages } from "gt-react";
 import {
   ArrowRightIcon,
   ChevronLeftIcon,
@@ -56,6 +56,7 @@ export function HujiSetup({
   reuseId?: boolean;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const hebrew = useLocale().startsWith("he");
   const reuse = useAccountCommand(accountsState.reveal, environmentId);
   const test = useAccountCommand(accountsState.signInAsPerson, environmentId);
@@ -167,7 +168,11 @@ export function HujiSetup({
     setBusy(false);
     go(next);
     if (result?.ok && /^\d{9}$/.test(result.value.value)) setDraftId(result.value.value);
-    else setError((result && !result.ok && result.message) || badId);
+    else if (!result || (!result.ok && !result.message))
+      setError(messages(msg("Could not reach the server.")));
+    else if (!result.ok && result.conflict)
+      setError(gt`This account changed. Check the details and start again.`);
+    else setError(badId);
   };
   const open = async () => {
     const value = currentId;
