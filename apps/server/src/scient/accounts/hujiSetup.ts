@@ -72,13 +72,12 @@ function enrollment(
     ),
   );
   if (choices.size !== 1) throw Error();
-  // HUJI documents a one-minute interval for its enrollment page:
-  // https://en.huca.huji.ac.il/google-authenticator-app
-  // Only this authenticated capture has that provenance. Respect explicit
-  // settings, and retain local matching for older clients supplying a sample.
+  // A fresh enrollment with no stated period follows the 30-second TOTP default
+  // (RFC 6238 §4.2). Keep explicit settings and local sample matching authoritative.
+  // Never try a second period against HUJI.
   const uri = new URL([...choices][0]!);
   const assumed = !setup.sample && !uri.searchParams.has("period");
-  if (assumed) uri.search += "&period=60";
+  if (assumed) uri.search += "&period=30";
   return { key: uri.href, pin: setup.pin ?? data.pin, seal: h, assumed };
 }
 

@@ -2244,7 +2244,9 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   the guide asks the person to reveal the QR and keeps checking for it. The desktop seals the QR
   and optional PIN for ten minutes, bound to the account, revision and ID. Use the setup
   URI's explicit interval. Only for direct, sealed enrollment without an interval or sample,
-  use [HUJI’s documented one-minute interval](https://en.huca.huji.ac.il/google-authenticator-app).
+  use the [30-second TOTP default](https://www.rfc-editor.org/rfc/rfc6238#section-4.2).
+  [HUJI’s guide](https://en.huca.huji.ac.il/google-authenticator-app) describes one minute.
+  A setup that specifies 60 seconds keeps it. Never retry a refusal with a different interval.
   For imports without an interval, including bare keys and migration exports, match a phone sample locally to a single interval, allowing a code from the preceding interval.
   The settings reveal command can return one current code with its remaining lifetime
   for a Scient-held authenticator. This action records activity and excludes the PIN and key.

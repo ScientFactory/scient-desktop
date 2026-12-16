@@ -84,20 +84,22 @@ it.effect("binds a HUJI capture to the login, ID, revision and time, and consume
         undefined,
         "guided",
         Effect.gen(function* () {
-          yield* fromHuji(uri);
-          return (yield* HujiTrial)?.timing;
+          const prepared = yield* fromHuji(uri);
+          const { period, issuer } = parseTotp(prepared.hujiSetup!.key!);
+          return { source: (yield* HujiTrial)?.timing, period, issuer };
         }),
       );
-    expect(yield* timing(omitted.href)).toBe("default");
-    for (const period of [30, 60])
-      expect(yield* timing(omitted.href + "&period=" + period)).toBe("explicit");
-    const direct = yield* fromHuji(omitted.href);
-    expect(parseTotp(direct.hujiSetup!.key!)).toMatchObject({
-      period: 60,
+    expect(yield* timing(omitted.href)).toEqual({
+      source: "default",
+      period: 30,
       issuer: "Hebrew University",
     });
-    const explicit = yield* fromHuji(new TOTP({ period: 30 }).toString());
-    expect(parseTotp(explicit.hujiSetup!.key!).period).toBe(30);
+    for (const period of [30, 60])
+      expect(yield* timing(omitted.href + "&period=" + period)).toEqual({
+        source: "explicit",
+        period,
+        issuer: "Hebrew University",
+      });
     for (const period of ["", "120", "60&period=30"]) {
       expect((yield* Effect.result(fromHuji(omitted.href + "&period=" + period)))._tag).toBe(
         "Failure",
