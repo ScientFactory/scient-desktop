@@ -5,28 +5,44 @@ import { describe, expect, it } from "vite-plus/test";
 import { ScientPdfFindController } from "./pdfFindController";
 
 // Use PDF.js extraction, normalization and offset mapping. A line end has no text-layer glyph.
-async function search(text: string, query: string) {
+async function searchPages(pages: readonly string[], query: string) {
   const eventBus = new EventBus();
   const controller = new ScientPdfFindController({
     eventBus,
-    linkService: { page: 1, pagesCount: 1 } as never,
+    linkService: { page: 1, pagesCount: pages.length } as never,
     delay: 0,
   });
-  const lines = text.split("\n");
-  const items = lines.map((str, i) => ({ str, hasEOL: i < lines.length - 1 }));
   controller.setDocument({
-    getPage: async () => ({ getTextContent: async () => ({ items }) }),
+    getPage: async (page: number) => {
+      const lines = pages[page - 1]!.split("\n");
+      const items = lines.map((str, i) => ({ str, hasEOL: i < lines.length - 1 }));
+      return { getTextContent: async () => ({ items }) };
+    },
   } as never);
   eventBus.dispatch("find", { type: "again", query, matchDiacritics: true, highlightAll: true });
   await controller._firstPageCapability.promise;
-  await controller._extractTextPromises[0];
-  const source = lines.join("");
-  return controller.pageMatches![0].map((start: number, i: number) =>
-    source.slice(start, start + controller.pageMatchesLength![0][i]),
-  );
+  await controller._extractTextPromises[pages.length - 1];
+  return pages.map((text, page) => {
+    const source = text.replaceAll("\n", "");
+    return controller.pageMatches![page].map((start: number, i: number) =>
+      source.slice(start, start + controller.pageMatchesLength![page][i]),
+    );
+  });
 }
 
 describe("PDF search across lines", () => {
+  it("distinguishes wraps and accents as a query moves between pages", async () => {
+    const pages = ["pvalue", "p-\nvalue", "pvalué", "p-\nvalué", "p-\nvalue", "pvalue"];
+    expect(await searchPages(pages, "pvalue")).toEqual([
+      ["pvalue"],
+      ["p-value"],
+      [],
+      [],
+      ["p-value"],
+      ["pvalue"],
+    ]);
+  });
+
   it.each([
     ["p-\nvalue p-value pvalue", "p-value", ["p-value", "p-value"]],
     ["p-\nvalue p-value pvalue", "pvalue", ["p-value", "pvalue"]],
@@ -61,6 +77,6 @@ describe("PDF search across lines", () => {
     ["研究\n\n成果", "研究成果", []],
     ["COVID-\n\n19 COVID-\n19", "19", ["19", "19"]],
   ] as const)("searches %j for %j", async (text, query, expected) => {
-    expect(await search(text, query)).toEqual(expected);
+    expect(await searchPages([text], query)).toEqual([expected]);
   });
 });

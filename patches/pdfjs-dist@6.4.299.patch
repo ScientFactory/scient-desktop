@@ -16,16 +16,25 @@ diff --git a/legacy/web/pdf_viewer.mjs b/legacy/web/pdf_viewer.mjs
      }
      if (i + eol === syllablePositions[syllableIndex]?.[1]) {
        const newCharLen = syllablePositions[syllableIndex][0] - 1;
-@@ -5842,7 +5844,7 @@
+@@ -5791,6 +5793,7 @@
+       wrapped: false
+     };
+     this._extractTextPromises = [];
++    this.#findPatterns = null;
+     this._pageContents = [];
+     this._pageDiffs = [];
+     this._hasDiacritics = [];
+@@ -5842,7 +5845,8 @@
      }
      return true;
    }
 -  #convertToRegExpString(query, hasDiacritics) {
++  #findPatterns = null;
 +  #convertToRegExpString(query, hasDiacritics, wraps) {
      const {
        matchDiacritics
      } = this.#state;
-@@ -5856,27 +5858,30 @@
+@@ -5856,27 +5860,30 @@
        }
        return query.endsWith(original) ? `[ ]*${fixed}` : `[ ]*${fixed}[ ]*`;
      };
@@ -62,7 +71,7 @@ diff --git a/legacy/web/pdf_viewer.mjs b/legacy/web/pdf_viewer.mjs
      });
      const trailingSpaces = "[ ]*";
      if (query.endsWith(trailingSpaces)) {
-@@ -5933,12 +5938,13 @@
+@@ -5933,12 +5940,20 @@
    }
    match(query, pageContent, pageIndex) {
      const hasDiacritics = this._hasDiacritics[pageIndex];
@@ -70,7 +79,14 @@ diff --git a/legacy/web/pdf_viewer.mjs b/legacy/web/pdf_viewer.mjs
      let isUnicode = false;
      if (typeof query === "string") {
 -      [isUnicode, query] = this.#convertToRegExpString(query, hasDiacritics);
-+      [isUnicode, query] = this.#convertToRegExpString(query, hasDiacritics, wraps);
++      // One query has at most four page variants. Reuse only immutable pattern
++      // sources, never page text, matches, or the cursor of a global RegExp.
++      const { matchDiacritics } = this.#state;
++      if (this.#findPatterns?.query !== query || this.#findPatterns.matchDiacritics !== matchDiacritics) {
++        this.#findPatterns = { query, matchDiacritics, variants: [] };
++      }
++      const variant = (hasDiacritics ? 2 : 0) + (wraps ? 1 : 0);
++      [isUnicode, query] = this.#findPatterns.variants[variant] ??= this.#convertToRegExpString(query, hasDiacritics, wraps);
      } else {
        query = query.sort().reverse().map(q => {
 -        const [isUnicodePart, queryPart] = this.#convertToRegExpString(q, hasDiacritics);
@@ -78,7 +94,7 @@ diff --git a/legacy/web/pdf_viewer.mjs b/legacy/web/pdf_viewer.mjs
          isUnicode ||= isUnicodePart;
          return `(${queryPart})`;
        }).join("|");
-@@ -5964,6 +5970,9 @@
+@@ -5964,6 +5979,9 @@
        });
      }
      return matches;
@@ -88,7 +104,7 @@ diff --git a/legacy/web/pdf_viewer.mjs b/legacy/web/pdf_viewer.mjs
    }
    #extractText() {
      if (this._extractTextPromises.length > 0) {
-@@ -5999,7 +6008,7 @@
+@@ -5999,7 +6017,7 @@
                strBuf.push("\n");
              }
            }
@@ -97,7 +113,7 @@ diff --git a/legacy/web/pdf_viewer.mjs b/legacy/web/pdf_viewer.mjs
          } catch (ex) {
            if (pdfDoc !== this._pdfDocument) {
              resolve();
-@@ -11228,7 +11237,9 @@
+@@ -11228,7 +11246,9 @@
      this.#selectionChangeAC = new AbortController();
      const signal = globalAbortSignal ? AbortSignal.any([this.#selectionChangeAC.signal, globalAbortSignal]) : this.#selectionChangeAC.signal;
      const reset = (end, textLayer) => {
