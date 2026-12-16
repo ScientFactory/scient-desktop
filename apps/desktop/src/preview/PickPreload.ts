@@ -484,6 +484,24 @@ function withCaptureTimeout<A>(promise: Promise<A>, millis: number): Promise<A |
   ]).finally(() => clearTimeout(timer));
 }
 
+// The first callback precedes paint. The next can still race presentation
+// in Electron, so allow one more frame before requesting the visible pixels.
+async function waitForAnnotationPaint(): Promise<boolean> {
+  let frame = 0;
+  const painted = new Promise<true>((resolve) => {
+    let remaining = 3;
+    const tick = () => {
+      if (--remaining === 0) resolve(true);
+      else frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+  });
+  // A background guest can stop delivering frames.
+  const ready = await withCaptureTimeout(painted, 500);
+  if (!ready) window.cancelAnimationFrame(frame);
+  return ready === true;
+}
+
 const HTML_PREVIEW_MAX_CHARS = 500;
 
 /** Preserve the tag, HTML, and crop rect when React context lookup fails or stalls. */
@@ -1087,7 +1105,7 @@ function startAnnotation(
       pendingVoiceSubmission = null;
       sendVoice("cancel");
     }
-    editor.style.display = hasTargets ? "flex" : "none";
+    editor.style.display = hasTargets && !pendingCapture ? "flex" : "none";
     submit.disabled = !hasTargets || voicePhase === "preparing" || pendingCapture;
     submit.style.opacity = hasTargets ? "1" : "0.45";
     send.disabled = submit.disabled;
@@ -1705,7 +1723,7 @@ function startAnnotation(
   };
 
   const onPointerMove = (event: PointerEvent): void => {
-    if (isAnnotationNode(event.target as Element)) {
+    if (pendingCapture || isAnnotationNode(event.target as Element)) {
       clearHoverOutline();
       return;
     }
@@ -1742,6 +1760,7 @@ function startAnnotation(
     if (event.button !== 0 || isAnnotationNode(event.target as Element)) return;
     event.preventDefault();
     event.stopPropagation();
+    if (pendingCapture) return;
     if (tool === "select") {
       const target = pickFromPoint(event.clientX, event.clientY);
       if (target) toggleSelected(target, event.shiftKey);
@@ -1991,7 +2010,7 @@ function startAnnotation(
         };
       }),
     )
-      .then((elements) => {
+      .then(async (elements) => {
         // A late submit must not reach a replacement pick's listener.
         if (finished) return;
         const annotation: PreviewAnnotationPayload = {
@@ -2009,6 +2028,8 @@ function startAnnotation(
         editor.style.display = "none";
         toolbar.style.display = "none";
         clearHoverOutline();
+        const paintReady = await waitForAnnotationPaint();
+        if (finished) return;
         const screenshotRect = unionRects([
           ...elements.map((target) => target.rect),
           ...submittedRegions.map((region) => region.rect),
@@ -2021,6 +2042,7 @@ function startAnnotation(
           submission === "send" && !sendEnabled ? "attach" : submission,
           // Main crops a viewport capture, whose pixels are CSS px × this.
           window.devicePixelRatio,
+          paintReady,
         );
       })
       .catch(() => {

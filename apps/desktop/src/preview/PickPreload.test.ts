@@ -53,7 +53,7 @@ const startAnnotation = (): ShadowRoot => {
   return shadowRoot;
 };
 
-const pickAndAttach = async (element: Element) => {
+const startAttach = (element: Element) => {
   ipcSend.calls.length = 0;
   document.elementsFromPoint = () => [element];
   using listeners = vi.spyOn(HTMLButtonElement.prototype, "addEventListener");
@@ -71,7 +71,48 @@ const pickAndAttach = async (element: Element) => {
   if (!attach || typeof listener !== "function") throw new Error("Attach listener not found");
   // The DOM test environment has no native input source.
   listener.call(attach, { isTrusted: true } as MouseEvent);
+  return shadowRoot;
+};
 
+// SCIENT-FORK:START — control the private overlay fixture between submission and capture.
+it.each(["paint", "replace", "timeout"])(
+  "waits for the hidden annotation card before capture (%s)",
+  async (scenario) => {
+    vi.useFakeTimers();
+    const element = document.body.appendChild(document.createElement("div"));
+    try {
+      using _noPaint =
+        scenario === "timeout"
+          ? vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1)
+          : undefined;
+      const root = startAttach(element);
+      const picked = () => ipcSend.calls.find(([channel]) => channel === ELEMENT_PICKED_CHANNEL);
+      await vi.advanceTimersByTimeAsync(0);
+      const card = root.querySelector('[aria-label="Move annotation editor"]')!.parentElement!;
+      expect(card.style.display).toBe("none");
+      expect(picked()).toBeUndefined();
+      if (scenario === "replace") startAnnotation();
+      if (scenario === "timeout") {
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(picked()?.[5]).toBe(false);
+      } else {
+        await vi.advanceTimersByTimeAsync(32);
+        expect(picked()).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(16);
+        if (scenario === "replace") expect(picked()).toBeUndefined();
+        else expect(picked()?.[5]).toBe(true);
+      }
+    } finally {
+      for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+      element.remove();
+      vi.useRealTimers();
+    }
+  },
+);
+// SCIENT-FORK:END
+
+const pickAndAttach = async (element: Element) => {
+  startAttach(element);
   await vi.waitFor(() =>
     expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(true),
   );
