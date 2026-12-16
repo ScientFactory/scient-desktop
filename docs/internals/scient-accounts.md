@@ -2188,8 +2188,12 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
 - **University access**: a website account with `institution` (from the public directory) or
   `proxyUrl` (a library link with `{url}`) reaches a university's subscriptions; older `library`
   accounts fold into this shape when read (`foldStoredAccounts`). `accounts.universities.signIn`
-  runs the person sign-in (`guardedSignIn`) in the account's profile. In an existing thread the web
-  client asks for `quietUniversity`. The reply names the tab at the first handoff, or carries
+  runs the person sign-in (`guardedSignIn`) in the account's profile. With `supportsSignInDialog`,
+  explicit website and university connections use `ACCOUNT_CONNECTION_THREAD` instead of creating a
+  conversation. The dialog presents the same tab, profile, saved logins and code choices. A resumed
+  attempt keeps its original owner. Closing the dialog closes only a dedicated connection tab.
+  A sign-in started while browsing stays in its tab. Older servers retain the panel flow.
+  The client asks for `quietUniversity` in the dialog flow or an existing conversation. The reply names the tab at the first handoff, or carries
   `finished` when no interaction was needed. Only a matching handoff offers Continue sign-in.
   A redirector without a directory entry gets a two-second lookup for a unique OpenAthens
   entity on the exact domain. This changes only the entry URL for that visit. An OpenAthens university (`usesOpenAthens`: its directory entity is an OpenAthens one)

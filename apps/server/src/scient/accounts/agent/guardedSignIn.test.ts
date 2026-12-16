@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_CONNECTION_THREAD,
   DEFAULT_BROWSER_PROFILE_ID,
   AccountId,
   BrowserProfileId,
@@ -1258,6 +1259,21 @@ const codeSite = (rows: Array<AccountSummary>) => {
     store: fake.service.signInAttempts,
   };
 };
+
+it.effect(
+  "a successful website connection closes its dialog tab but leaves browsing tabs open",
+  () =>
+    Effect.gen(function* () {
+      for (const owner of [scope.threadId, ACCOUNT_CONNECTION_THREAD]) {
+        const login = row("connected");
+        const { site, run } = codeSite([login]);
+        site.phase = "done";
+        const result = yield* run(login, { kind: "person" }, undefined, owner);
+        expect(result.outcome).toBe("signed-in");
+        expect(site.gone).toBe(owner === ACCOUNT_CONNECTION_THREAD);
+      }
+    }),
+);
 
 it.effect("a paper stopped at a code waits there; the press resumes it, one password in all", () =>
   Effect.gen(function* () {

@@ -1358,6 +1358,9 @@ export const AccountHandoff = Schema.Struct({
 });
 export type AccountHandoff = typeof AccountHandoff.Type;
 
+/** Browser owner for explicit connections. No conversation is created for these tabs. */
+export const ACCOUNT_CONNECTION_THREAD = ThreadId.make("scient-account-connection");
+
 /** A sign-in under way in a tab: Scient typing, a person finishing, or waiting for a second factor. */
 export const AccountSignInAttempt = Schema.Struct({
   attemptId: TrimmedNonEmptyString,
@@ -1629,7 +1632,7 @@ export type PaperQueueContinueInput = typeof PaperQueueContinueInput.Type;
 export const UniversitySearchInput = Schema.Struct({
   query: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
 });
-/** The user's own sign-in to any website row, a university's included, in a tab beside `threadId`. */
+/** The user's own sign-in to any website row, a university's included, in a tab owned by `threadId`. */
 export const AccountSignInAsPersonInput = Schema.Struct({
   hujiSetup: Schema.optional(
     Schema.Struct({
@@ -1642,7 +1645,7 @@ export const AccountSignInAsPersonInput = Schema.Struct({
     }),
   ),
   accountId: AccountId,
-  /** The conversation it opens beside. */
+  /** The conversation or dedicated connection that owns the tab. */
   threadId: ThreadId,
   /** A row made just for this sign-in goes again if it ends with nothing kept. */
   discardIfUnfinished: Schema.optional(Schema.Literal(true)),
@@ -2167,6 +2170,8 @@ export const AccountsSnapshot = Schema.Struct({
   accountsProtocol: Schema.optional(Schema.Int),
   supportsVerificationCheckbox: Schema.optional(Schema.Boolean),
   supportsPaperHandoff: Schema.optional(Schema.Boolean),
+  /** This server closes successful connection tabs while retaining their browser profile. */
+  supportsSignInDialog: Schema.optional(Schema.Boolean),
   /** Sign-ins Scient is running, by tab; no values. Agents can't read these tabs meanwhile. */
   attempts: Schema.optional(Schema.Array(AccountSignInAttempt)),
   /**

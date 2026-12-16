@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Opaque attempt ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
 import {
+  ACCOUNT_CONNECTION_THREAD,
   AccountsError,
   BrowserProfileId,
   DEFAULT_BROWSER_PROFILE_ID,
@@ -1929,8 +1930,10 @@ const epilogue = Effect.fn("AccountsAgent.signInEpilogue")(function* (
   const accounts = yield* AccountsService;
   const invoke = yield* browserOf(invocation);
   const university = universityDetails(account.details);
-  if (university) {
+  // Only a dedicated connection owns its website tab. An existing browsing tab stays open.
+  if (university || invocation.threadId === ACCOUNT_CONNECTION_THREAD)
     yield* invoke("close", {}, result.tabId).pipe(Effect.ignore);
+  if (university) {
     const current = (yield* accounts.snapshot).accounts.find(
       (row) => row.accountId === account.accountId,
     );

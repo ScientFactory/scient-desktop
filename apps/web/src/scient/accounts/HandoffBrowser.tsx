@@ -20,6 +20,7 @@ export function HandoffBrowser({
   shownInPanel,
   className,
   fallback,
+  children,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -28,6 +29,7 @@ export function HandoffBrowser({
   readonly className: string;
   /** Shown when this client has no view of the tab (another device, or the tab closed). */
   readonly fallback: ReactNode;
+  readonly children?: ReactNode;
 }) {
   const threadRef = { environmentId, threadId };
   const previewState = useThreadPreviewState(threadRef);
@@ -71,7 +73,9 @@ export function HandoffBrowser({
                 visible={inView && Boolean(desktopOverlay?.hasWebContents)}
                 fitSourceContent
                 className="size-full"
-              />
+              >
+                {children}
+              </BrowserSurfaceSlot>
               {/* The page is a native layer over the app, so it can't be half-hidden by scrolling. */}
               {inView ? null : (
                 <div className="absolute inset-0 flex items-start justify-center bg-muted/40 pt-8 text-xs text-muted-foreground">

@@ -329,8 +329,11 @@ to save with **Open chat**, where you can answer the agent again. A refused key 
 service that lost its sign-in or key are listed here too, once each, with **Replace key**,
 **Sign in** or **Manage**; the work that met them carries on without waiting.
 
-**Sign in** opens the site's own sign-in beside your work. Scient types what it may and you finish
-the rest: a push, a CAPTCHA or a passkey. The password you type is kept once the site lets you in.
+When you connect a university or website, Scient opens the site's sign-in in a dialog if it needs
+your help. It closes the dialog on success and keeps you signed in to the same browser profile.
+If you started signing in while browsing, continue in that tab. Scient fills what it can and you
+finish any remaining steps, such as a push notification or a passkey. The password you type is
+kept once the site lets you in.
 A CAPTCHA or passkey needs the desktop. A page that stays blank says **Page didn't load**;
 **Open in browser** shows it in the browser.
 

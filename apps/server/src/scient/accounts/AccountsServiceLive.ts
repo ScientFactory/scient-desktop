@@ -1408,6 +1408,7 @@ export const layer = Layer.effect(
         accountsProtocol: ACCOUNTS_PROTOCOL,
         supportsVerificationCheckbox: true,
         supportsPaperHandoff: true,
+        supportsSignInDialog: true,
       } satisfies AccountsSnapshot;
     });
     const chromeLoans = new Set<() => void>();
