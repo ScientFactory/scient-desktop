@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  applyPdfZoomStep,
   clampPdfPage,
   parseSafePdfExternalUrl,
   parsePdfPageInput,
@@ -8,6 +9,19 @@ import {
 } from "./pdfReaderModel";
 
 describe("PDF reader model", () => {
+  it("keeps Fit until a keyboard or toolbar step moves in the requested direction", () => {
+    const changes: number[] = [];
+    const record = (next: number) => changes.push(next);
+    applyPdfZoomStep(0.1, "out", record);
+    applyPdfZoomStep(6, "in", record);
+    applyPdfZoomStep(0.25, "out", record);
+    applyPdfZoomStep(5, "in", record);
+    expect(changes).toEqual([]);
+    applyPdfZoomStep(0.1, "in", record);
+    applyPdfZoomStep(6, "out", record);
+    expect(changes).toEqual([0.3, 4.95]);
+  });
+
   it("clamps and validates typed page numbers", () => {
     expect(clampPdfPage(0, 20)).toBe(1);
     expect(clampPdfPage(25, 20)).toBe(20);

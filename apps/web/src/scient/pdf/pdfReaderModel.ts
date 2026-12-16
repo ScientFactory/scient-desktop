@@ -68,6 +68,12 @@ export function normalizePdfZoom(scale: number): number {
   return Math.min(Math.max(scale, PDF_MIN_ZOOM), PDF_MAX_ZOOM);
 }
 
+export function pinchPdfZoom(scale: number, factor: number): number {
+  // Fit can be outside the manual range. Clamping an outward pinch would reverse it.
+  if (factor === 1 || (factor < 1 ? scale <= PDF_MIN_ZOOM : scale >= PDF_MAX_ZOOM)) return scale;
+  return normalizePdfZoom(scale * factor);
+}
+
 export function stepPdfZoom(scale: number, direction: "in" | "out"): number {
   const percent = normalizePdfZoom(scale) * 100;
   const epsilon = 0.001;
