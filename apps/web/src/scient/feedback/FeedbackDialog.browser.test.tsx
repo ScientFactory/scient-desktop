@@ -80,7 +80,6 @@ describe("Send feedback to Scient", () => {
     await act(() => requestFeedback({ source: "turn-error", error: { message: "Codex exited" } }));
 
     await vi.waitFor(() => expect(button("Send")?.disabled).toBe(false));
-    expect(document.body.textContent).not.toContain("Your installation ID");
     await press("Send");
 
     await vi.waitFor(() => expect(bridge.submit).toHaveBeenCalledTimes(1));
@@ -101,16 +100,29 @@ describe("Send feedback to Scient", () => {
     );
   });
 
-  it("discloses the analytics link before sending even without a reply email", async () => {
+  it("omits the installation row when the report has no installation ID", async () => {
+    using _fixture = installBridge();
+    await using _screen = await render(<FeedbackDialogHost />);
+    await act(() => requestFeedback({ source: "sidebar", message: "Test" }));
+    await vi.waitFor(() => expect(button("Send")?.disabled).toBe(false));
+    await press("What's sent");
+    await expect.element(page.getByText("Scient version")).toBeVisible();
+    expect(document.body.textContent).not.toContain("Installation ID");
+  });
+
+  it("lists the installation ID only in the report preview, even without a reply email", async () => {
     using fixture = installBridge(true);
     await using _screen = await render(<FeedbackDialogHost />);
     await act(async () => requestFeedback({ source: "turn-error", error: { message: "Stopped" } }));
     await vi.waitFor(() => expect(button("Send")?.disabled).toBe(false));
-    expect(document.body.textContent).toContain(
-      "link this report to usage data and account emails",
-    );
+    expect(document.body.textContent).not.toContain("Your installation ID");
+    expect(document.body.textContent).not.toContain("Installation ID");
     await press("What's sent");
-    await expect.element(page.getByText("The same ID used for analytics")).toBeVisible();
+    await expect.element(page.getByText("Installation ID", { exact: true })).toBeVisible();
+    const label = [...document.querySelectorAll("dt")].find(
+      (term) => term.textContent === "Installation",
+    );
+    expect(label?.nextElementSibling?.textContent).toBe("Installation ID");
     await press("Send");
     expect(fixture.bridge.submit).toHaveBeenCalledWith(
       expect.objectContaining({ includeInstallationId: true, contactEmail: null }),

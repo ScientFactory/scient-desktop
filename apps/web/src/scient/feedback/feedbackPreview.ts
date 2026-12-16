@@ -108,8 +108,8 @@ export function feedbackPreviewRows(
   }
   if (input.includeInstallationId) {
     rows.push({
-      label: resolve(msg("Installation ID")),
-      value: resolve(msg("The same ID used for analytics")),
+      label: resolve(msg("Installation")),
+      value: resolve(msg("Installation ID")),
     });
   }
   rows.push(

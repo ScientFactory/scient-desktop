@@ -27,7 +27,7 @@ dialog from, how many times a Scient window stopped in the last day, and up to f
 failed in the last day, by their name in Scient's code and an ID the team can look up. **What's
 sent** in the dialog lists every item before you press Send.
 
-When analytics is on and an installation ID is available, the dialog tells you before you send.
+When analytics is on and an installation ID is available, **What's sent** lists it under **Installation**.
 The ID lets the team connect your report to [usage data](./telemetry.md) and account emails
 associated with this installation, even if you leave the reply email blank.
 
