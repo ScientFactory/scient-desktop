@@ -15,6 +15,7 @@ import {
   readScientSourcesOrganization,
   renameScientSourceCollection,
 } from "./collections.ts";
+import { formatBibtex } from "./bibliography/bibtex.ts";
 import { backUpScientLibrary, scientLibraryBackupLeavesOut } from "./libraryBackup.ts";
 import {
   compareScientLibraries,
@@ -1190,6 +1191,63 @@ describe("what differs between the two Libraries, and taking one thing at a time
     expect(await row("s1")).toMatchObject({ parts: ["details"], other: null });
     expect(await row("s2")).toMatchObject({ parts: ["note", "pdfs"], other: null });
     expect((await row("s1"))?.otherTitle).toBe("s1 as the other Library retitled it");
+  });
+
+  it("tells an author list that goes on, or a changed role, from one that cites the same", async () => {
+    const ours = await built(
+      ["s1", "s2", "s3", "s4"].map((label) => ({ op: "add" as const, label, pdf: false })),
+    );
+    const id = (label: string) => workOf(ours.model, label).sourceId;
+    const theirs = await newScenario();
+    await NodeFSP.rm(theirs.libraryRoot, { recursive: true });
+    await NodeFSP.cp(ours.scenario.libraryRoot, theirs.libraryRoot, { recursive: true });
+    const rewrite = async (label: string, fields: Record<string, unknown>) => {
+      const path = NodePath.join(theirs.libraryRoot, "records", `${id(label)}.json`);
+      const record = JSON.parse(await NodeFSP.readFile(path, "utf8")) as Record<string, unknown>;
+      await NodeFSP.writeFile(path, JSON.stringify({ ...record, ...fields }));
+    };
+    const ada = (label: string, creatorType: string) => [
+      { creatorType, givenName: "Ada", familyName: `Author${label}`, literalName: null },
+    ];
+    // There the author list goes on ("and others"), and the author is an editor.
+    await rewrite("s1", { incompleteCreatorRoles: ["author"] });
+    await rewrite("s2", { creators: ada("s2", "editor") });
+    // The role in other case, a mark on a role that names no one, an empty list of marks.
+    await rewrite("s3", { creators: ada("s3", "Author"), incompleteCreatorRoles: ["editor"] });
+    await rewrite("s4", { incompleteCreatorRoles: [] });
+
+    const bibtex = async (library: typeof ours.library, label: string) =>
+      formatBibtex(
+        [{ record: (await readScientSourceRecord(library, id(label)))!, citationKey: "key" }],
+        { includeNotes: false },
+      );
+    const theirLibrary = libraryOf(theirs);
+    expect(await bibtex(theirLibrary, "s1")).toContain("author = {Authors1, Ada and others}");
+    expect(await bibtex(theirLibrary, "s2")).toContain("editor = {Authors2, Ada}");
+    for (const label of ["s3", "s4"]) {
+      expect(await bibtex(theirLibrary, label)).toBe(await bibtex(ours.library, label));
+    }
+
+    const joined = await joinScientLibrary({
+      library: ours.library,
+      folder: await backUp(theirs),
+      actor: "user",
+    });
+    expect(joined).toMatchObject({ outcome: "joined", added: 0, different: 2 });
+    if (joined.outcome !== "joined") throw new Error(`Not joined: ${joined.outcome}`);
+    const { rows } = (await readScientLibraryJoinDifferences({
+      library: ours.library,
+      joinId: joined.joinId,
+    }))!;
+    const details = (label: string) => rows.find((row) => row.otherSourceId === id(label))?.details;
+    expect(rows).toHaveLength(2);
+    expect(details("s1")).toEqual([
+      { field: "Authors", here: "Authors1, Ada", other: "Authors1, Ada; et al." },
+    ]);
+    expect(details("s2")).toEqual([
+      { field: "Authors", here: "Authors2, Ada", other: "" },
+      { field: "Other creators", here: "", other: "editor: Authors2, Ada" },
+    ]);
   });
 
   it("adds the other note under this paper's own, once, and attaches one PDF", async () => {
