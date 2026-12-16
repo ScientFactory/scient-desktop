@@ -1,4 +1,4 @@
-import { updateClientSettings } from "../../hooks/useSettings";
+import { getClientSettings, updateClientSettings } from "../../hooks/useSettings";
 import "../../index.css";
 import "./scient-latex.css";
 import { useState } from "react";
@@ -46,9 +46,10 @@ const TITLED = document_("\\title{Lines}\n", "\\maketitle\nBefore text after.");
 
 async function mount(source: string) {
   // These commands start in the optional formatting row.
-  await updateClientSettings({ formattingRowVisible: true });
+  if (!getClientSettings().formattingRowVisible)
+    await updateClientSettings({ formattingRowVisible: true });
   // The editor's own size, so every tool and menu it shows is on screen.
-  await page.viewport(1000, 800);
+  if (window.innerWidth !== 1000 || window.innerHeight !== 800) await page.viewport(1000, 800);
   const shown = { source };
   let finish: (() => boolean) | null = null;
   function Harness() {
@@ -84,11 +85,14 @@ async function mount(source: string) {
   // Visual is mounted without the app shell.
   const screen = stack.use(await render(<Harness />, { container, router: false }));
   let editor: Editor | null = null;
-  await vi.waitFor(() => {
-    editor = readMountedLatexVisualTestEditor(screen.container);
-    expect(editor?.view.dom).toBeDefined();
-    expect(editor?.view.dom.dataset.latexLoading).toBeUndefined();
-  });
+  await vi.waitFor(
+    () => {
+      editor = readMountedLatexVisualTestEditor(screen.container);
+      expect(editor?.view.dom).toBeDefined();
+      expect(editor?.view.dom.dataset.latexLoading).toBeUndefined();
+    },
+    { interval: 5 },
+  );
   const mounted = stack.move();
   return {
     // The editor that is mounted now: a command may replace it.
@@ -117,6 +121,12 @@ function state() {
   }
   const selection = document.getSelection();
   const node = selection?.anchorNode;
+  // A gap cursor is a zero-width widget. Chromium can anchor the caret on
+  // either side of it. Compare the live DOM caret in document coordinates.
+  if (selection && node === active && active?.matches(".scient-latex-visual-document")) {
+    const editor = (active as HTMLElement & { editor: Editor }).editor;
+    return `${place}|${active.textContent}|doc:${editor.view.posAtDOM(active, selection.anchorOffset)}`;
+  }
   const before =
     node?.nodeType === Node.TEXT_NODE
       ? (node.textContent ?? "").slice(0, selection!.anchorOffset)
@@ -175,7 +185,7 @@ function countKeyups(key: string) {
 }
 
 /** Waits until focus, its text and its caret have stayed the same across several polls. */
-async function settled() {
+async function settled(polls = 5) {
   let last = "";
   let same = 0;
   await expect
@@ -184,7 +194,7 @@ async function settled() {
         const now = state();
         same = now === last ? same + 1 : 0;
         last = now;
-        return same >= 5;
+        return same >= polls;
       },
       { interval: 40 },
     )
@@ -301,18 +311,29 @@ async function closeMenus() {
   await vi.waitFor(() => expect(openMenus().length).toBe(0));
 }
 
+const ARROW_RIGHT = press("ArrowRight", "ArrowRight", 39);
+
+/** Use the same native pointer events as the outside-click tests for repeated setup. */
+async function clickButton(button: Element) {
+  const box = button.getBoundingClientRect();
+  const x = box.left + box.width / 2;
+  const y = box.top + box.height / 2;
+  expect(button.contains(document.elementFromPoint(x, y))).toBe(true);
+  await batch(click(x, y));
+}
+
 /** Opens the path's menus and highlights its item, so Enter chooses it. */
 async function reachMenuItem(
   path: readonly string[],
-  open = () => userEvent.click(page.getByRole("button", { name: path[0]!, exact: true }), ACTION),
+  open = () => clickButton(page.getByRole("button", { name: path[0]!, exact: true }).element()),
 ) {
   await open();
   const steps = path.slice(1);
   for (const [index, name] of steps.entries()) {
-    await vi.waitFor(() => expect(openMenus().length).toBeGreaterThan(index));
+    await vi.waitFor(() => expect(openMenus().length).toBeGreaterThan(index), { interval: 5 });
     const item = itemsOf(openMenus()[index]!).find((candidate) => nameOf(candidate) === name)!;
     item.focus();
-    if (index + 1 < steps.length) await userEvent.keyboard("{ArrowRight}");
+    if (index + 1 < steps.length) await batch(ARROW_RIGHT);
     else expect(document.activeElement).toBe(item);
   }
 }
@@ -324,16 +345,16 @@ const toolButtons = () =>
   );
 /** The selected object's tool named `name`, once its tools are shown. */
 async function toolButton(name: string) {
-  await vi.waitFor(() =>
-    expect(toolButtons().some((button) => nameOf(button) === name)).toBe(true),
+  await vi.waitFor(
+    () => expect(toolButtons().some((button) => nameOf(button) === name)).toBe(true),
+    { interval: 5 },
   );
   return toolButtons().find((button) => nameOf(button) === name)!;
 }
 /** Reaches an object tool: shows its button, or highlights the item of the menu it opens. */
 async function reachTool(command: Command) {
   const button = await toolButton(command.path[0]!);
-  if (command.path.length > 1)
-    await reachMenuItem(command.path, () => userEvent.click(page.elementLocator(button), ACTION));
+  if (command.path.length > 1) await reachMenuItem(command.path, () => clickButton(button));
   else {
     if (command.path[0] === "Edit formula as LaTeX")
       await expect.poll(() => document.activeElement?.tagName).toBe("MATH-FIELD");
@@ -341,7 +362,7 @@ async function reachTool(command: Command) {
   }
 }
 
-/** The first inputs every case types: a key with a letter, a non-BMP character, a composition. */
+/** First inputs: a key with a letter, a non-BMP character, a composition. */
 const FIRST: readonly {
   readonly name: string;
   readonly text: string;
@@ -378,7 +399,9 @@ async function activate(
   if (together) await batch([...key, ...input]);
   else {
     await batch(key);
-    await settled();
+    // This control only needs focus and selection to agree on consecutive
+    // observations. Undo and dismissal separately exercise longer pauses.
+    await settled(1);
     await batch(input);
   }
   const kind = placeKind();
@@ -395,7 +418,7 @@ async function activate(
   if (together) await batch([...ESCAPE, ...MID]);
   else {
     await batch(ESCAPE);
-    await settled();
+    await settled(1);
     await batch(MID);
   }
   expect(keys.states).toHaveLength(count + edit.length / 2 + 4);
@@ -446,6 +469,70 @@ async function activate(
   return { kind, opened, left, source, states: keys.states };
 }
 
+// Every command gets the letter burst, including an arrow, astral edit and
+// Escape. Also start with an astral key and an IME commit on each input path.
+// Keep the source-specific checks in activate and the distinct exit targets.
+const MENU_INPUTS = new Set([
+  // Document caret, gap cursor, structured text, nested editor and dialogs.
+  "Insert › Figure",
+  "Insert › Theorems & proofs › Theorem",
+  "Insert › Page break",
+  "Insert › Table › Insert table with 1 column × 1 row",
+  "Insert › Code block",
+  "Insert › Literal text",
+  "Insert › References › Citation",
+  "Insert › References › Link",
+  "Insert › References › Footnote",
+  "Insert › Document blocks › Bibliography",
+  "Insert › Document blocks › Verse",
+  "Insert › Part",
+  "Document › Title & authors › Add a title",
+  "Document › Title & authors › Edit authors",
+  "Document › References",
+  "Document › Find & Replace",
+  "Math › Inline math",
+  "Math › Display math",
+  "Math › Aligned equations",
+  "Math › Matrix › Insert matrix with 1 column × 1 row",
+  "Math › Brackets › Insert",
+  "Math › Cases",
+  "Math › Symbols & structures",
+]);
+
+const TOOL_INPUTS = new Set([
+  // Tool commands restore the page, replace the table, or open a field.
+  "Figure appearance › Alignment › Left",
+  "Rows & columns › Delete table",
+  "Appearance › Header row",
+  "Rows & columns › Rows › Insert below",
+  "Rows & columns › Columns › Move right",
+  "Add figure caption",
+  "Edit table caption",
+  "Add algorithm caption",
+  "Add code caption",
+  "Edit formula as LaTeX",
+  "Edit text",
+]);
+
+const FIELD_INPUTS = new Set([
+  // Existing neighbour, wrap in both directions, leave, append and single column.
+  "table › Table row 1 column 1 › Tab",
+  "table › Table row 1 column 1 › ArrowRight",
+  "table › Table row 1 column 1 › Shift+Tab",
+  "table › Table row 1 column 2 › Tab",
+  "table › Table row 2 column 1 › ArrowLeft",
+  "table › Table row 2 column 2 › Enter",
+  "one-column table › Table row 1 column 1 › Tab",
+  "description list › Description item 1 label › Enter",
+  "description list › Description item 1 body › Enter",
+  "bibliography › a › Tab",
+  "bibliography › a › Shift+Tab",
+  "bibliography › b › Tab",
+  "title › Document title › Tab",
+  "title › Document title › Shift+Tab",
+  "title › Document author › Enter",
+]);
+
 // Each command gets the normal test budget. Discover enabled actions on the real menus
 // during collection, so a new item also has to place the very next input.
 function check(
@@ -453,15 +540,18 @@ function check(
   command: Command,
   name: string,
   expected: string | undefined,
+  checkFirstInputs: boolean,
   key = ENTER,
 ) {
   it(name, async () => {
     const focused = await activate(fixture, command, FIRST[0]!, false, key);
     if (expected) expect(focused.kind).toBe(expected);
-    for (const first of FIRST) {
-      const together = await activate(fixture, command, first, true, key);
-      if (first === FIRST[0]) expect(together).toEqual(focused);
-      else expect(together.kind).toBe(focused.kind);
+    expect(await activate(fixture, command, FIRST[0]!, true, key)).toEqual(focused);
+    if (checkFirstInputs) {
+      for (const first of FIRST.slice(1)) {
+        const together = await activate(fixture, command, first, true, key);
+        expect(together.kind).toBe(focused.kind);
+      }
     }
   });
 }
@@ -507,11 +597,12 @@ describe("writing menu commands", async () => {
           command,
           name,
           NO_FIELD.has(name) ? "caret" : "field",
+          MENU_INPUTS.has(name),
         );
       }
     }
   }
-  expect([...NO_FIELD].filter((name) => !seen.has(name))).toEqual([]);
+  expect([...NO_FIELD, ...MENU_INPUTS].filter((name) => !seen.has(name))).toEqual([]);
 });
 
 /** Selects the object the tools belong to. */
@@ -633,10 +724,11 @@ describe("object tools", async () => {
         command,
         object + " › " + path,
         noField ? "caret" : "field",
+        TOOL_INPUTS.has(path),
       );
     }
   }
-  expect([...TOOL_CARET].filter((name) => !seen.has(name))).toEqual([]);
+  expect([...TOOL_CARET, ...TOOL_INPUTS].filter((name) => !seen.has(name))).toEqual([]);
 });
 
 /** The text fields of the page's objects, in document order. */
@@ -672,7 +764,7 @@ const FIELD_KEYS: Record<string, CdpInput[]> = {
   "Shift+Tab": SHIFT_TAB,
   Enter: ENTER,
   ArrowLeft: ARROW_LEFT,
-  ArrowRight: press("ArrowRight", "ArrowRight", 39),
+  ArrowRight: ARROW_RIGHT,
 };
 
 const KEY_FIXTURES = [
@@ -702,6 +794,7 @@ const KEY_FIXTURES = [
 ];
 
 describe("moving between fields", async () => {
+  const seen = new Set<string>();
   for (const { object, source } of KEY_FIXTURES) {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     await using _mounted = await mount(source);
@@ -714,16 +807,20 @@ describe("moving between fields", async () => {
       for (const name of names) {
         expect(FIELD_KEYS[name], name).toBeDefined();
         const command = { path: [object, field.getAttribute("aria-label") ?? String(index), name] };
+        const path = command.path.join(" › ");
+        seen.add(path);
         check(
           { source, prepare: (editor) => caretAtEnd(editor, index, name === "ArrowLeft") },
           command,
-          command.path.join(" › "),
+          path,
           undefined,
+          FIELD_INPUTS.has(path),
           FIELD_KEYS[name]!,
         );
       }
     }
   }
+  expect([...FIELD_INPUTS].filter((path) => !seen.has(path))).toEqual([]);
 });
 
 it("keeps the same first author and its caret across publication", async () => {
