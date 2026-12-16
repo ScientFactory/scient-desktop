@@ -65,6 +65,29 @@ it.effect("binds a HUJI capture to the login, ID, revision and time, and consume
     const { sample: _sample, ...withoutSample } = valid.hujiSetup;
     const automatic = yield* prepareHuji({ ...valid, hujiSetup: withoutSample }, key);
     expect(automatic.hujiSetup?.key === token.toString()).toBe(true);
+    const fromHuji = (uri: string) =>
+      prepareHuji(
+        {
+          ...valid,
+          hujiSetup: { ...withoutSample, sealed: input(now, [uri]).hujiSetup.sealed },
+        },
+        key,
+      );
+    const omitted = new URL(
+      `otpauth://totp/OTP?secret=${token.secret.base32}&issuer=Hebrew%20University`,
+    );
+    const direct = yield* fromHuji(omitted.href);
+    expect(parseTotp(direct.hujiSetup!.key!)).toMatchObject({
+      period: 60,
+      issuer: "Hebrew University",
+    });
+    const explicit = yield* fromHuji(new TOTP({ period: 30 }).toString());
+    expect(parseTotp(explicit.hujiSetup!.key!).period).toBe(30);
+    for (const period of ["", "120", "60&period=30"]) {
+      expect((yield* Effect.result(fromHuji(omitted.href + "&period=" + period)))._tag).toBe(
+        "Failure",
+      );
+    }
     const prepared = yield* prepareHuji(valid, key);
     expect(prepared.hujiSetup?.key === token.toString()).toBe(true);
     const conflict = new AccountsError({ reason: "conflict", message: "Busy." });

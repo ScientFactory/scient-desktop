@@ -339,7 +339,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
     conflict: true,
     message: "No code was sent.",
   });
-  await page.getByRole("button", { name: "Continue to HUJI" }).click();
+  await page.getByRole("button", { name: "Set up automatic sign-in" }).click();
   await expect.element(page.getByText("QR code and PIN received from HUJI")).toBeVisible();
   expect(enrollHuji).toHaveBeenCalledWith({
     accountId: account.accountId,
@@ -369,7 +369,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await page.getByRole("button", { name: /Continue with HUJI/ }).click();
   await idField.fill("123456789");
   browser.setupError.mockReturnValueOnce({ ok: false, conflict: true, message: "Busy" });
-  await page.getByRole("button", { name: "Continue to HUJI" }).click();
+  await page.getByRole("button", { name: "Set up automatic sign-in" }).click();
   await page.getByRole("button", { name: "Replace imported PIN" }).click();
   await page.getByLabelText("Fixed HUJI PIN").fill("9876");
   await submit.click();
@@ -379,6 +379,18 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   });
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await guide.click();
+  const beforeTrial = browser.saved.length;
+  await page.getByRole("button", { name: /Continue with HUJI/ }).click();
+  await idField.fill("023456789");
+  await page.getByLabelText("University email").fill("reader@mail.huji.ac.il");
+  await page.getByRole("button", { name: "Set up automatic sign-in" }).click();
+  await expect.element(page.getByText("Automatic sign-in is ready")).toBeVisible();
+  expect(browser.saved).toHaveLength(beforeTrial + 1);
+  expect(browser.saved.at(-1)).not.toHaveProperty("hujiSetup.sample");
+  expect(finishHujiTrial).toHaveBeenLastCalledWith({ trialId: "trial", success: true });
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await guide.click();
+  // Older desktop bridges can still request a sample.
   enrollHuji.mockResolvedValueOnce({
     sealed: "synthetic-no-interval",
     hasPin: true,
@@ -388,7 +400,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await idField.fill("023456789");
   await page.getByLabelText("University email").fill("reader@mail.huji.ac.il");
   const beforeSample = browser.saved.length;
-  await page.getByRole("button", { name: "Continue to HUJI" }).click();
+  await page.getByRole("button", { name: "Set up automatic sign-in" }).click();
   await page.getByLabelText("Current code from your authenticator").fill("123456");
   expect(browser.saved).toHaveLength(beforeSample);
   await submit.click();
@@ -402,7 +414,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await idField.fill("023456789");
   await page.getByLabelText("University email").fill("reader@mail.huji.ac.il");
   const beforePin = browser.saved.length;
-  await page.getByRole("button", { name: "Continue to HUJI" }).click();
+  await page.getByRole("button", { name: "Set up automatic sign-in" }).click();
   await expect.element(page.getByLabelText("Fixed HUJI PIN")).toBeVisible();
   expect(browser.saved).toHaveLength(beforePin);
   await page.getByLabelText("Fixed HUJI PIN").fill("1234");

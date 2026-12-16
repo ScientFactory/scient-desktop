@@ -71,7 +71,13 @@ function enrollment(
     ),
   );
   if (choices.size !== 1) throw Error();
-  return { key: [...choices][0], pin: setup.pin ?? data.pin, seal: h };
+  // HUJI documents a one-minute interval for its enrollment page:
+  // https://en.huca.huji.ac.il/google-authenticator-app
+  // Only this authenticated capture has that provenance. Respect explicit
+  // settings, and retain local matching for older clients supplying a sample.
+  const uri = new URL([...choices][0]!);
+  if (!setup.sample && !uri.searchParams.has("period")) uri.search += "&period=60";
+  return { key: uri.href, pin: setup.pin ?? data.pin, seal: h };
 }
 
 const phoneCodeRequired = new Error("Phone code required");

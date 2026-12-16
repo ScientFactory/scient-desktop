@@ -1,5 +1,5 @@
 // Only reveal the existing code. Never submit a form, follow a link, request
-// another text, or read the image before the person chooses Import.
+// another text, or read an image hidden by HUJI.
 export const scanStep = String.raw`((reveal)=>{
   if(location.origin!=="https://gauth.huji.ac.il" || document.querySelector("form#frm #tz9")?.getClientRects().length)return;
   const shown=el=>el.checkVisibility({opacityProperty:true, visibilityProperty:true}) && el.getClientRects().length;
@@ -30,9 +30,14 @@ export const scanStep = String.raw`((reveal)=>{
     controls[0].click();
     return;
   }
-  const previous=globalThis.scientScrolled;
-  if(qr && reveal && (previous?.qr!==qr || previous.width!==innerWidth || previous.height!==innerHeight)){
-    globalThis.scientScrolled={qr,width:innerWidth,height:innerHeight};
+  // A private trial stops the enrollment checks. Keep the same optional
+  // backup in view on resize without reading or clicking anything again.
+  if(qr && reveal && globalThis.scientScrolled!==qr){
+    if(!globalThis.scientScrolled)window.addEventListener("resize",()=>{
+      const target=globalThis.scientScrolled;
+      if(target?.isConnected && shown(target))target.scrollIntoView({block:"center",inline:"nearest"});
+    });
+    globalThis.scientScrolled=qr;
     qr.scrollIntoView({block:"center",inline:"nearest"});
   }
   return qr;

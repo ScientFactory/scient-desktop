@@ -315,7 +315,7 @@ export function HujiSetup({
                   </div>
                 )}
                 {identity}
-                <p className="text-muted-foreground">{gt`Scient will fill your ID and email on HUJI’s website.`}</p>
+                <p className="text-muted-foreground">{gt`Scient fills in your ID and email. After SMS verification, it tests one sign-in and saves your setup only if it works.`}</p>
               </>
             )}
             {step === "existing" && (
@@ -441,7 +441,7 @@ export function HujiSetup({
           )}
           {step === "enroll" && (
             <Button disabled={busy} onClick={() => void open()}>
-              {busy ? gt`Waiting for HUJI…` : gt`Continue to HUJI`}
+              {busy ? gt`Waiting for HUJI…` : gt`Set up automatic sign-in`}
             </Button>
           )}
           {step === "review" && !busy && (

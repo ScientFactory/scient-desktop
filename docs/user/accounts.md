@@ -577,12 +577,12 @@ Choose **Undo** to put each one back.
 In **Settings → Accounts & secrets**, choose **Connect university** if needed. Use **+ → Add university**
 to add another. Choose **Set up automatic sign-in** beside Hebrew University of Jerusalem.
 
-- **Continue with HUJI** opens enrollment on your desktop. Confirm your university email and
-  enter your nine-digit **ID number (ת״ז)**. Check your details at HUJI and enter the text
-  message code there. Keep your PIN. If you want a backup on your phone, scan the QR with
-  your authenticator before choosing **Set up in Scient**. If the QR omits the code interval,
-  Scient asks you to scan it and enter a current code. If the QR stays hidden, choose
-  **Show QR**. Scient asks for your PIN if it could not read it.
+- Choose **Continue with HUJI**, confirm your university email and enter your nine-digit
+  **ID number (ת״ז)**. Select **Set up automatic sign-in**. Check the details and enter
+  the SMS code on HUJI’s page. Scient reads the setup and tests one sign-in automatically.
+  You don’t need to scan the QR. If Scient can’t read the PIN, note it on the page and choose **Continue** to enter it.
+  On success, the window closes and **Automatic sign-in is ready** appears. To leave the
+  HUJI window, choose **×** or press **Escape**. Closing it won’t undo a test already underway.
 - **Use existing setup** accepts the original QR image, a Google Authenticator export of just
   the HUJI entry, or the original key under **Advanced → Enter setup key**. If the timing is
   missing, Scient asks for a current code from that entry. A changing code on its own cannot set up

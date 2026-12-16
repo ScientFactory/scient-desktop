@@ -542,6 +542,11 @@ it("reveals HUJI’s QR once after the PIN and waits for a visible scan target",
   expect(look()).toBe(qr);
   expect(look(false)).toBe(qr);
   expect(qr.scrollIntoView).toHaveBeenCalledTimes(1);
+  window.dispatchEvent(new Event("resize"));
+  expect(qr.scrollIntoView).toHaveBeenCalledTimes(2);
+  expect(show).toHaveBeenCalledTimes(1);
   qr.hidden = true;
+  window.dispatchEvent(new Event("resize"));
+  expect(qr.scrollIntoView).toHaveBeenCalledTimes(2);
   expect(look(false)).toBeUndefined();
 });

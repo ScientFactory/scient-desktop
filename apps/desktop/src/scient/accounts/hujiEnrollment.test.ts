@@ -6,9 +6,17 @@ import { enrollHuji, finishHujiTrial } from "./hujiEnrollment.ts";
 
 const fixture = vi.hoisted(() => ({
   uri: "",
+  now: 10000,
+  pin: true,
   current: undefined as
     | undefined
-    | { importSetup: () => void; destroy: () => void; closed: boolean; messages: string[] },
+    | {
+        proceed: () => void;
+        dismiss: (escape: boolean) => void;
+        destroy: () => void;
+        closed: boolean;
+        messages: string[];
+      },
 }));
 vi.mock("@t3tools/shared/scientSetupQr", () => ({ readQr: () => fixture.uri }));
 vi.mock("electron", async () => {
@@ -23,12 +31,13 @@ vi.mock("electron", async () => {
     };
     loadURL = async () => undefined;
     getURL = () => "https://gauth.huji.ac.il/";
+    isLoadingMainFrame = () => false;
     isDestroyed = () => false;
     setWindowOpenHandler = vi.fn();
     close = vi.fn();
     executeJavaScriptInIsolatedWorld = async () => ({
       setup: { uris: [], images: [{ width: 1, height: 1, bits: "0" }] },
-      pin: "1234",
+      ...(fixture.pin ? { pin: "1234" } : {}),
     });
   }
   class BrowserWindow extends EventEmitter {
@@ -46,11 +55,26 @@ vi.mock("electron", async () => {
     show() {
       fixture.current = this;
     }
-    importSetup() {
+    proceed() {
       this.webContents.emit(
         "will-navigate",
         { preventDefault: vi.fn() },
-        "https://scient.invalid/import",
+        "https://scient.invalid/continue",
+      );
+    }
+    dismiss(escape: boolean) {
+      if (escape) {
+        this.webContents.emit(
+          "before-input-event",
+          { preventDefault: vi.fn() },
+          { key: "Escape", type: "keyDown" },
+        );
+        return;
+      }
+      this.webContents.emit(
+        "will-navigate",
+        { preventDefault: vi.fn() },
+        "https://scient.invalid/close",
       );
     }
     destroy() {
@@ -68,6 +92,8 @@ vi.mock("electron", async () => {
 });
 const open = async (period: string) => {
   fixture.current = undefined;
+  fixture.now = 10000;
+  fixture.pin = true;
   fixture.uri = "otpauth://totp/Synthetic?secret=JBSWY3DPEHPK3PXP" + period;
   const owner = { webContents: { id: 22 } } as Parameters<typeof enrollHuji>[0];
   const result = enrollHuji(
@@ -79,7 +105,7 @@ const open = async (period: string) => {
       accountId: AccountId.make("acc_synthetic01"),
     },
     NodeBuffer.Buffer.alloc(32, 42),
-    () => 10000,
+    () => fixture.now,
   );
   await vi.waitFor(() => expect(fixture.current).toBeDefined());
   const host = fixture.current as (typeof fixture)["current"];
@@ -91,7 +117,6 @@ it.each([true, false])(
   async (success) => {
     const { host, result } = await open("&period=60");
     try {
-      host.importSetup();
       const data = await result;
       expect(data?.trialId).toBeDefined();
       expect(host.closed).toBe(false);
@@ -102,22 +127,72 @@ it.each([true, false])(
       expect(host.closed).toBe(success);
       finishHujiTrial(22, { ...input, success: true });
       expect(host.closed).toBe(success);
-      if (!success) expect(host.messages.at(-1)).toContain("backup");
+      if (!success) expect(host.messages.at(-1)).toContain("wasn’t confirmed");
     } finally {
       if (!host.closed) host.destroy();
     }
   },
 );
-it("waits for a phone scan before returning an ambiguous QR", async () => {
+it("starts one trial without a scan or click when the HUJI QR omits timing", async () => {
   const { host, result } = await open("");
   try {
-    host.importSetup();
-    await vi.waitFor(() => expect(host.messages.at(-1)).toContain("Scan it"));
-    expect(host.closed).toBe(false);
-    host.importSetup();
-    expect(await result).toMatchObject({ needsSample: true, hasPin: true });
+    const data = await result;
+    expect(data).toMatchObject({ needsSample: false, hasPin: true });
+    expect(data?.trialId).toBeDefined();
+    expect(host.messages).toHaveLength(1);
+    expect(host.messages[0]).toContain("Testing sign-in");
+    finishHujiTrial(22, { trialId: data!.trialId!, success: true });
     expect(host.closed).toBe(true);
   } finally {
     if (!host.closed) host.destroy();
   }
 });
+it.each([true, false])("lets the person leave before import (Escape %s)", async (escape) => {
+  const { host, result } = await open("");
+  host.dismiss(escape);
+  expect(await result).toBeNull();
+  expect(host.closed).toBe(true);
+  expect(host.messages).toHaveLength(0);
+});
+it.each(["unreadable", "missing PIN", "late PIN", "late QR"])(
+  "allows a delayed setup to finish (%s)",
+  async (scenario) => {
+    vi.useFakeTimers();
+    try {
+      const { host, result } = await open("");
+      const uri = fixture.uri;
+      if (scenario.endsWith("PIN")) fixture.pin = false;
+      else fixture.uri = "not a setup";
+      await vi.advanceTimersByTimeAsync(450);
+      fixture.now += 5000;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(host.closed).toBe(false);
+      expect(host.messages).toHaveLength(0);
+      if (scenario.startsWith("late")) {
+        fixture.pin = true;
+        fixture.uri = uri;
+        await vi.advanceTimersByTimeAsync(500);
+        const data = await result;
+        expect(data?.trialId).toBeDefined();
+        finishHujiTrial(22, { trialId: data!.trialId!, success: true });
+      } else {
+        fixture.now += 4500;
+        await vi.advanceTimersByTimeAsync(500);
+        expect(host.closed).toBe(false);
+        if (scenario === "missing PIN") {
+          expect(host.messages[0]).toContain("Note the PIN");
+          host.proceed();
+          expect(await result).toMatchObject({ hasPin: false });
+        } else {
+          expect(host.messages[0]).toContain("Couldn’t read");
+          host.dismiss(false);
+          expect(await result).toBeNull();
+        }
+      }
+      expect(host.closed).toBe(true);
+    } finally {
+      if (fixture.current && !fixture.current.closed) fixture.current.destroy();
+      vi.useRealTimers();
+    }
+  },
+);

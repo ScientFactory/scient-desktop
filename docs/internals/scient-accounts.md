@@ -2238,15 +2238,16 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   restore return warnings.
   A new link requires entering the password. Imports do not propagate.
   Protocol 9 adds a person-only HUJI setup trial. On the home desktop a temporary isolated
-  window fills the ID and email on the HUJI enrollment form. The person handles SMS and
-  approves the import and trial after an optional backup scan. Scient centers the QR after
+  window fills the ID and email on the HUJI enrollment form. The person approves import and one
+  trial before opening HUJI, then handles SMS. Scient centers the QR after
   revealing it once and never submits the enrollment or SMS form. The desktop seals the QR
   and optional PIN for ten minutes, bound to the account, revision and ID. Use the setup
-  URI's explicit interval. If absent, including for bare keys and migration exports, match a
-  phone sample locally to a single interval, allowing a code from the preceding interval.
+  URI's explicit interval. Only for direct, sealed enrollment without an interval or sample,
+  use [HUJI’s documented one-minute interval](https://en.huca.huji.ac.il/google-authenticator-app).
+  For imports without an interval, including bare keys and migration exports, match a phone sample locally to a single interval, allowing a code from the preceding interval.
   The settings reveal command can return one current code with its remaining lifetime
   for a Scient-held authenticator. This action records activity and excludes the PIN and key.
-  An automatic test leaves the enrollment window open for a backup scan. Only the owning
+  The window stays open for recovery during the trial. A missing PIN requires manual confirmation. Only the owning
   window can signal completion for that trial. Success closes the guide. Failure leaves the
   original page open until the person closes it, subject to HUJI's own expiration.
   The setup thread uses an isolated server browser context, even with the desktop open.
