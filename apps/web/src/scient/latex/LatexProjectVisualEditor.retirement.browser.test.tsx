@@ -1318,6 +1318,33 @@ describe("retiring the project's recovery copy", () => {
     });
   });
 
+  it("keeps chapter owners while other chapters are still arriving", async () => {
+    await using fixture = await setup();
+    disk.set(path, { source: tex("\\input{a}\n\n\\input{b}"), revision: "r1" });
+    disk.set("a.tex", { source: "First.", revision: "a1" });
+    disk.set("b.tex", { source: "Second.", revision: "b1" });
+    const second = Promise.withResolvers<void>();
+    const open = markdownPersistenceRegistry.open.bind(markdownPersistenceRegistry);
+    const requested = new Set<string>();
+    using opens = vi
+      .spyOn(markdownPersistenceRegistry, "open")
+      .mockImplementation(async (target, owner) => {
+        // Bound a regression that otherwise keeps opening alternate chapters forever.
+        if (requested.has(target.relativePath)) throw new Error("Repeated admission");
+        requested.add(target.relativePath);
+        if (target.relativePath === "b.tex") await second.promise;
+        return open(target, owner);
+      });
+    await mount(fixture, <Surface lease={acquire(path)} />);
+    await settle(5);
+    expect(visual.props).toBeNull();
+    second.resolve();
+    await settle(5);
+    expect(visual.props?.source).toContain("First.");
+    expect(visual.props?.source).toContain("Second.");
+    expect(opens).toHaveBeenCalledTimes(2);
+  });
+
   it("opens no session for a chapter past the text limit", async () => {
     await using _fixture = await setup();
 

@@ -265,8 +265,12 @@ source. That covers:
   asked for in one assembly (1024, requested 64 at a time), or source size
   (4,000,000 characters, with the parent's remaining text reserved). Text read for
   includes counts toward the same size whether it is shown or not; once it is
-  reached, or once a file did not fit, no more files are asked for. A file read
-  but not shown is held without a session unless it already has unsaved work.
+  reached, or once a file did not fit, no more files are asked for.
+
+While other inputs or declarations are loading, an unexpanded include can
+still become visible. The project keeps an admitted chapter's session during
+that interval. Once discovery settles, it releases sessions for hidden files
+unless a save, an error or an explicit insertion still needs them.
 
 All of these except missing files and cycles set `incomplete`, so preparation
 treats independently pending workspace input as relevant. A missing path is

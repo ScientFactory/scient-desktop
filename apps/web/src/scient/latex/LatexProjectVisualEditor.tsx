@@ -1057,12 +1057,16 @@ export function LatexProjectVisualEditor(props: Props) {
   useEffect(() => {
     if (observingOpen && preparationFailure) reportPreparationResult(preparationFailure);
   }, [observingOpen, preparationFailure]);
-  // Read but not shown, such as a chapter past the text limit: no edit reaches it, so it is
-  // read without a session unless it already has unsaved work.
+  // Discovery temporarily leaves includes unexpanded. Releasing a chapter
+  // just because its sibling is still loading makes them reopen in turn.
+  // Once settled, hidden inputs (e.g. past the text limit) need only a read.
+  const discovering = !!document?.missing.length || declarationsPending;
   const shown = new Set(document?.spans.map((span) => span.path));
-  const kept = paths.filter((path) => !shown.has(path) && files.has(path));
   const sessionPaths = new Set([
-    ...paths.filter((path) => !kept.includes(path)),
+    ...paths.filter(
+      (path) =>
+        !files.has(path) || shown.has(path) || (discovering && states.get(path)?.persistence),
+    ),
     // Watched, so a file created later joins the document.
     ...(document?.absent ?? []),
     ...pendingPaths,
@@ -1071,12 +1075,12 @@ export function LatexProjectVisualEditor(props: Props) {
   ]);
   return (
     <>
-      {[...sessionPaths].map((path) => (
+      {[...new Set([...paths, ...sessionPaths, ...declarationPaths])].map((path) => (
         <ProjectFileSession
           key={path}
           owner={props}
           path={path}
-          declarationsOnly={false}
+          declarationsOnly={!sessionPaths.has(path)}
           update={update}
           pending={pending}
           failure={failure}
@@ -1084,21 +1088,6 @@ export function LatexProjectVisualEditor(props: Props) {
           detach={detach}
         />
       ))}
-      {[...new Set([...kept, ...declarationPaths])]
-        .filter((path) => !sessionPaths.has(path))
-        .map((path) => (
-          <ProjectFileSession
-            key={path}
-            owner={props}
-            path={path}
-            declarationsOnly
-            update={update}
-            pending={pending}
-            failure={failure}
-            reported={reported}
-            detach={detach}
-          />
-        ))}
       {ready && document ? (
         <LatexVisualEditor
           {...props}
