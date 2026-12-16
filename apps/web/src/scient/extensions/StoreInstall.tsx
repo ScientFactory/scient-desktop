@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { ProviderStoreEntry, ServerProvider, ServerProviderPlugin } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
@@ -7,11 +8,17 @@ import { Button } from "../../components/ui/button";
 import { ensureLocalApi } from "../../localApi";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useActionLock, useProviderPluginActions } from "./extensionActions";
+import { AgentSetupLink } from "./PluginSetup";
 import { PrimaryAction } from "./ExtensionDetailPages";
 import { ActionFeedback } from "./ExtensionItems";
 import { MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
 import { actOnProviderPlugin } from "./extensionsState";
-import { providerAvailable, storeInstallTarget } from "./extensionsView";
+import {
+  codexStoreReady,
+  installedStorePlugin,
+  providerAvailable,
+  storeInstallTarget,
+} from "./extensionsView";
 
 /**
  * The agents reading one store; Claude's marketplaces serve Claude and Scient Agent alike, while
@@ -21,6 +28,7 @@ export function storeProviders(
   providers: ReadonlyArray<ServerProvider>,
   store: ProviderStoreEntry["kind"],
 ): ReadonlyArray<ServerProvider> {
+  if (store === "codex") return providers.filter(codexStoreReady);
   const available = providers.filter(providerAvailable);
   // Claude first: its instance installs a shared plugin for Scient Agent too.
   return store === "shared"
@@ -89,38 +97,50 @@ export function useStoreInstall(
 ) {
   const { environmentId, providers } = useExtensionsEnvironment();
   const target = storeInstallTarget(provider, entry.kind, providers) ?? provider;
-  const plugin = target.plugins?.find(
-    (plugin) => plugin.id === entry.id || plugin.name === entry.id,
-  );
+  const ready =
+    entry.kind !== "codex" ||
+    providers.some((item) => item.instanceId === target.instanceId && codexStoreReady(item));
+  const plugin = installedStorePlugin(target, entry.id);
   const allowed = useAtomValue(actOnProviderPlugin.permissionAtom(environmentId));
   const act = useAtomCommand(actOnProviderPlugin);
   const lock = useActionLock(JSON.stringify(["store", provider.instanceId, entry.id]));
   const notice = useThirdPartyNoticeText(entry.publisher);
+  const gt = useGT();
   return {
     target,
     plugin,
-    allowed,
+    allowed: allowed && ready,
     lock,
     install: () =>
       void (async () => {
+        if (!ready) return;
         if (isThirdPartyPlugin(entry) && !(await ensureLocalApi().dialogs.confirm(notice))) return;
-        await lock.run("install", async () => {
-          const result = await act({
-            environmentId,
-            input: {
-              instanceId: target.instanceId,
-              action: {
-                type: "install",
-                entryId: entry.id,
-                ...(target.instanceId !== provider.instanceId
-                  ? { sourceInstanceId: provider.instanceId }
-                  : {}),
+        // Codex allows 35s each for checking, installing and verifying, then 30s for
+        // inventory. Also bound the wait for a reply on an otherwise live connection.
+        const deadline = target.driver === "codex" ? AbortSignal.timeout(3 * 60_000) : undefined;
+        const outcome = await lock.run("install", async () => {
+          const result = await act(
+            {
+              environmentId,
+              input: {
+                instanceId: target.instanceId,
+                action: {
+                  type: "install",
+                  entryId: entry.id,
+                  ...(entry.kind === "shared" && target.instanceId !== provider.instanceId
+                    ? { sourceInstanceId: provider.instanceId }
+                    : {}),
+                },
               },
             },
-          });
+            { signal: deadline },
+          );
           refresh();
           return result;
         });
+        if (outcome && deadline?.aborted && isAtomCommandInterrupted(outcome)) {
+          lock.setError(gt`Codex didn’t confirm the install. Check Installed before trying again.`);
+        }
       })(),
   };
 }
@@ -140,6 +160,7 @@ export function StoreInstall({
   const gt = useGT();
   const { target, plugin, allowed, lock, install } = useStoreInstall(provider, entry, refresh);
   const installed = entry.installed || plugin !== undefined;
+  if (entry.storeUnavailable && !installed) return <AgentSetupLink provider={provider} />;
   if (installed && plugin?.canUninstall)
     return <StoreRemove provider={target} plugin={plugin} refresh={refresh} compact={compact} />;
   if (compact && installed)

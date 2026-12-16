@@ -13,6 +13,8 @@ import type { ProviderInventoryView } from "./providerInventory";
 import CLAUDE_CONNECTORS from "./claudeConnectors.json" with { type: "json" };
 import {
   audienceReaches,
+  codexStoreReady,
+  installedStorePlugin,
   providerAvailable,
   providerLabel,
   providerStoreAudience,
@@ -744,9 +746,6 @@ export function accountServiceRoutes(
   });
 }
 
-/** A Scient Agent route's reason when it is signed in to nothing; RouteAction offers ChatGPT. */
-export const NOT_SIGNED_IN_REASON = msg("Not signed in");
-
 function signedInElsewhereReason(
   others: ReadonlyArray<string>,
   service: string,
@@ -798,7 +797,7 @@ function storeRoute(
   // Antigravity reports its plugins once its store answers; until then nothing is claimed.
   if (family === "antigravity-store" && provider.plugins === undefined)
     return { ...route, state: "checking" };
-  const plugin = (provider.plugins ?? []).find((entry) => entry.id === id || entry.name === id);
+  const plugin = installedStorePlugin(provider, id);
   if (plugin?.enabled === false)
     return {
       ...route,
@@ -868,13 +867,17 @@ function accountServiceRoutesFromInventory(
         // A Codex plugin reaches a Scient Agent that loads Codex's plugins from the same home,
         // installed through that home's Codex, when that agent loads it at all.
         const codexId = service.stores?.codex;
+        const home = provider.pluginHomes?.codex;
+        if (!codexId || !home || !scientAgentLoadsCodexPlugin(provider, codexId)) return [];
+        // Reading an existing copy needs no store session. Only new installs need one.
         const codex =
-          codexId && scientAgentLoadsCodexPlugin(provider, codexId)
-            ? storeInstallTarget(provider, "codex", providers)
-            : undefined;
-        return codex && codexId
-          ? [storeRoute(codex, base, "codex-store", codexId, service, resolve)]
-          : [];
+          live.find(
+            (item) =>
+              item.driver === "codex" &&
+              item.pluginHomes?.codex === home &&
+              installedStorePlugin(item, codexId),
+          ) ?? storeInstallTarget(provider, "codex", providers);
+        return codex ? [storeRoute(codex, base, "codex-store", codexId, service, resolve)] : [];
       }
       const chatgpt = chatgptRoute(appId);
       const chatGptSignedIn = (provider.connection?.accounts ?? []).some(
@@ -902,14 +905,19 @@ function accountServiceRoutesFromInventory(
             reason:
               others.length > 0
                 ? signedInElsewhereReason(others, service.name, resolve)
-                : resolve(NOT_SIGNED_IN_REASON),
+                : resolve(msg("Not signed in")),
           },
         ];
       }
       return [chatgptApp(chatgpt, scientHas(provider, service))];
     }
     if (provider.driver === "codex") {
-      if (appId === undefined) return fromStore("codex-store", service.stores?.codex);
+      if (appId === undefined) {
+        const id = service.stores?.codex;
+        return id && (installedStorePlugin(provider, id) || codexStoreReady(provider))
+          ? fromStore("codex-store", id)
+          : [];
+      }
       const chatgpt = chatgptRoute(appId);
       if (provider.auth.status !== "authenticated" || provider.auth.type !== "chatgpt")
         return [
@@ -998,6 +1006,7 @@ export function nextAccountServiceStep(
   return (
     pending.find((route) => route.family === "chatgpt") ??
     pending.find((route) => route.family === "claude-store") ??
+    pending.find((route) => route.family === "codex-store" && route.driver === "codex") ??
     pending[0]
   );
 }
