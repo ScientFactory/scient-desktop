@@ -56,6 +56,7 @@ vi.mock("electron", () => ({
   }),
 }));
 
+import { UPDATE_NOTICE } from "../ipc/channels.ts";
 import * as ElectronWindow from "./ElectronWindow.ts";
 
 const layerTestFor = (platform: NodeJS.Platform) =>
@@ -179,6 +180,31 @@ describe("ElectronWindow", () => {
         yield* windows.sendAll("desktop:update-state", state);
         assert.deepEqual(send.mock.calls, [["desktop:update-state", state]]);
         assert.deepEqual(closed.mock.calls, []);
+      }).pipe(Effect.provide(layerTestFor("win32"))),
+  );
+
+  it.effect(
+    "reports failed notice delivery after notifying other windows, but ordinary IPC fails fast",
+    () =>
+      Effect.gen(function* () {
+        const send = vi.fn();
+        const closing = () => {
+          throw new Error("closed during send");
+        };
+        getAllWindowsMock.mockReturnValue([
+          {
+            id: 1,
+            isDestroyed: () => false,
+            webContents: { isDestroyed: () => false, send: closing },
+          },
+          { id: 2, isDestroyed: () => false, webContents: { isDestroyed: () => false, send } },
+        ]);
+        const windows = yield* ElectronWindow.ElectronWindow;
+        for (const channel of [UPDATE_NOTICE, "other-channel"]) {
+          const exit = yield* Effect.exit(windows.sendAll(channel, false));
+          assert.equal(exit._tag, "Failure");
+        }
+        assert.deepEqual(send.mock.calls, [[UPDATE_NOTICE, false]]);
       }).pipe(Effect.provide(layerTestFor("win32"))),
   );
 

@@ -15,6 +15,8 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+// SCIENT-FORK: distinguish update snapshots from automatic restart notices.
+import { UPDATE_STATE_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
@@ -53,7 +55,8 @@ export interface UpdatesHarnessOptions {
   readonly packageType?: string | undefined;
   readonly appUpdateYml?: string;
   readonly extractedAppImage?: boolean;
-  // SCIENT-FORK: synthetic idle activity.
+  // SCIENT-FORK: slow window delivery and synthetic idle activity.
+  readonly beforeBroadcast?: (state: DesktopUpdateState) => Effect.Effect<void>;
   readonly idleSeconds?: () => number;
   readonly idleState?: () => ElectronPowerMonitor.ElectronIdleState;
   readonly installRecord?: string | undefined;
@@ -212,10 +215,14 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
     clearMain: () => Effect.void,
     prepareReveal: () => Effect.succeed(false),
     reveal: () => Effect.void,
-    sendAll: (_channel, state) =>
-      Effect.sync(() => {
-        sentStates.push(state as DesktopUpdateState);
-      }),
+    // SCIENT-FORK:START — hold one broadcast while a second update arrives.
+    sendAll: Effect.fn("updatesTestHarness.sendAll")(function* (channel: string, state: unknown) {
+      if (channel !== UPDATE_STATE_CHANNEL) return;
+      const snapshot = state as DesktopUpdateState;
+      if (options.beforeBroadcast) yield* options.beforeBroadcast(snapshot);
+      sentStates.push(snapshot);
+    }),
+    // SCIENT-FORK:END
     destroyAll: Effect.sync(() => {
       installSteps.push("destroyAll");
     }),
