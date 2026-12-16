@@ -684,6 +684,8 @@ The thread continues there in a new worktree of the project with the same reposi
 
 If the other machine's branch is not checked out there and has commits this one lacks, the move is refused and nothing changes on either side. A thread whose folder is not a Git repository with at least one commit cannot move.
 
+In the desktop or web app you can also move the conversation alone: tick **Move conversation only** before you move. The thread's files, uncommitted edits and branches, subagent branches included, stay on this machine, and the agent on the other machine is told so. If no single repository matches, choose a project on the destination machine. Wait for running subagents to finish first. No Git bundle is sent. This works when another repository in the project has uncommitted changes, when the thread's worktree is gone, or when its folder is not a Git repository. The thread continues in the project's folder there. **Try again** after a failed move keeps the choice. The machine the thread is on needs a version of Scient that has this choice.
+
 Update Scient on both machines before moving a thread with Git LFS files or subagent branches. Stage any renames, copies or deletions of LFS files before moving. Commit and push new or changed LFS content first. LFS files inside a submodule cannot move.
 
 Git LFS files arrive as pointers. To download their contents, the other machine needs Git LFS installed and a trusted LFS endpoint. If the agent cannot verify the endpoint, it will ask you to confirm it before downloading.
