@@ -898,8 +898,8 @@ describe("rendered Markdown select all", () => {
     const contents = `first\r\r# ${"x\r\r# ".repeat(2_000)}end`;
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {/* SCIENT-FORK: a read-only file renders in the upstream viewer */}
-        {markdownPreview(false, contents, "/outside/cr.md", true)}
+        {/* SCIENT-FORK: .mdx opens the upstream viewer with Scient's citation prop. */}
+        {markdownPreview(false, contents, "cr.mdx", false, true)}
       </div>,
     );
     const firstChunk = await vi.waitFor(() => {
@@ -1168,8 +1168,8 @@ describe("rendered Markdown fragment links", () => {
     const contents = `[Jump](#bottom-section)\n\n## Setup\n\n${sections.join("\n\n")}\n\n## Bottom Section\n\n<a id="setup">Explicit</a> [Back](#setup-1)\n`;
     await using screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {/* SCIENT-FORK: a read-only file renders in the upstream viewer */}
-        {markdownPreview(false, contents, "/outside/long.md", true)}
+        {/* SCIENT-FORK: .mdx opens the upstream viewer with Scient's citation prop. */}
+        {markdownPreview(false, contents, "long.mdx", false, true)}
       </div>,
     );
     const link = screen.getByRole("link", { name: "Jump" });
