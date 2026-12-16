@@ -2774,26 +2774,31 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             ...payload.regions.map((target) => target.rect),
             ...payload.strokes.map((target) => target.bounds),
           ];
+          // Older guests omit this flag. A timed-out guest may still show the
+          // comment over the target, so keep the annotation without those pixels.
+          const paintReady = args[4] !== false;
+          const capture = capturePageWithRetry(
+            { operation: "captureAnnotationScreenshot", tabId, webContentsId: wc.id },
+            tabId,
+            wc,
+          ).pipe(
+            Effect.map((image) =>
+              cropAnnotationScreenshot(
+                flattenOntoWhite(image),
+                cropRect,
+                devicePixelRatio,
+                targetRects,
+              ),
+            ),
+            Effect.tapError((error) =>
+              Effect.logWarning("preview annotation screenshot failed").pipe(
+                Effect.annotateLogs({ tabId, webContentsId: wc.id, error: error.message }),
+              ),
+            ),
+            Effect.withSpan("PreviewManager.captureAnnotationScreenshot"),
+          );
           runFork(
-            capturePageWithRetry(
-              { operation: "captureAnnotationScreenshot", tabId, webContentsId: wc.id },
-              tabId,
-              wc,
-            ).pipe(
-              Effect.map((image) =>
-                cropAnnotationScreenshot(
-                  flattenOntoWhite(image),
-                  cropRect,
-                  devicePixelRatio,
-                  targetRects,
-                ),
-              ),
-              Effect.tapError((error) =>
-                Effect.logWarning("preview annotation screenshot failed").pipe(
-                  Effect.annotateLogs({ tabId, webContentsId: wc.id, error: error.message }),
-                ),
-              ),
-              Effect.withSpan("PreviewManager.captureAnnotationScreenshot"),
+            (paintReady ? capture : Effect.succeed(null)).pipe(
               Effect.match({
                 onFailure: (): PreviewAnnotationSubmissionResult => ({
                   annotation: payload,

@@ -131,6 +131,14 @@ All four passed on the second attempt. Five jobs across five runs including Web 
 
 ## Fixed
 
+On 2026-12-16 UTC, [Test Web 12](https://github.com/ScientFactory/scient-desktop/actions/runs/49914003869/job/153835122603)
+failed once in `FilePreviewPanel.browser.test.tsx` › rendered Markdown keyboard scrolling ›
+pages with Space and Shift+Space instead of typing into the composer.
+The test expected `scrollTop` to be 0 and got 20. On the same queue commit, saving a
+20 px offset for the preceding PageDown fixture reproduced the failure. Space went
+from 20 to 540 and Shift+Space returned to 20. The Space test now uses its own
+file path and checks that it starts and finishes at zero. Owner: Files.
+
 On 2026-12-15, `fileOverwriteRecovery.scient.browser.test.tsx` in the Test step
 found the disk still `null` after clicking Recreate file. The coordinator now offers
 recreation after it finishes recording the missing file. Six runs across two cases.

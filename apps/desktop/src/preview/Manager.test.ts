@@ -2604,6 +2604,7 @@ describe("PreviewManager", () => {
       cropRect: PreviewAnnotationRect | null,
       targets: Partial<Pick<PreviewAnnotationPayload, "elements" | "regions" | "strokes">> = {},
       emptyImage?: "viewport" | "crop",
+      paintReady?: boolean,
     ) =>
       withManager((manager) =>
         Effect.gen(function* () {
@@ -2661,15 +2662,29 @@ describe("PreviewManager", () => {
             cropRect,
             "attach",
             2,
+            paintReady,
           );
 
           const result = yield* Fiber.join(pick);
-          expect(capturePage).toHaveBeenCalledExactlyOnceWith();
+          if (paintReady === false) expect(capturePage).not.toHaveBeenCalled();
+          else expect(capturePage).toHaveBeenCalledExactlyOnceWith();
           expect(result?.annotation.comment).toBe("Tighten this spacing");
           expect(result?.submission).toBe("attach");
           return { result, crop };
         }),
       );
+
+    // SCIENT-FORK:START — exercise the private guest capture fixture.
+    effectIt.effect(
+      "keeps the annotation without stale pixels when the guest could not repaint",
+      () =>
+        Effect.gen(function* () {
+          const { result } = yield* captureAnnotation(null, {}, undefined, false);
+          expect(result?.annotation.screenshot).toBeNull();
+          expect(result?.screenshotFailed).toBe(true);
+        }),
+    );
+    // SCIENT-FORK:END
 
     effectIt.effect("clips a partially visible selection to the captured viewport", () =>
       Effect.gen(function* () {
