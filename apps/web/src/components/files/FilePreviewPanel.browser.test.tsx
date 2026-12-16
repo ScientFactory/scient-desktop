@@ -270,16 +270,17 @@ function markdownPreview(
   contents = "- [ ] Keep the rest of this file\n",
   relativePath = "tasks.md",
   readOnly = false,
+  withCite = false,
 ) {
   state.file = {
     relativePath,
     contents,
     byteLength: truncated ? 1_200_000 : contents.length,
     truncated,
-    // A file outside the workspace is read-only, and only then renders in the upstream viewer.
+    // Files outside the workspace are read-only.
     ...(readOnly ? { readOnly: true, outsideWorkspace: true } : {}),
   };
-  return filePreview(relativePath);
+  return filePreview(relativePath, null, null, threadRef, withCite);
 }
 
 function filePreview(
@@ -287,6 +288,7 @@ function filePreview(
   workspaceMutationId: string | null = null,
   reveal: { line: number; requestId: number } | null = null,
   thread = threadRef,
+  withCite = false,
 ) {
   return (
     <FilePreviewPanel
@@ -302,6 +304,7 @@ function filePreview(
       revealLine={reveal?.line ?? null}
       revealRequestId={reveal?.requestId ?? 0}
       onOpenFile={vi.fn()}
+      {...(withCite ? { onCiteFile: () => true } : {})}
       // SCIENT-FORK:START — the panel's Scient props
       htmlPresentationRequest={null}
       latexPresentationRequest={null}
@@ -950,7 +953,7 @@ describe("rendered Markdown select all", () => {
     ).join("\n");
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, contents, "/outside/long.md", true)}
+        {markdownPreview(false, contents, "long.mdx", false, true)}
       </div>,
     );
     const heading = await vi.waitFor(() => {
@@ -988,7 +991,7 @@ describe("rendered Markdown select all", () => {
     ).join("\n");
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, contents, "/outside/dragged.md", true)}
+        {markdownPreview(false, contents, "dragged.mdx", false, true)}
       </div>,
     );
     const paragraphText = (index: number) =>
@@ -1068,7 +1071,7 @@ describe("rendered Markdown keyboard scrolling", () => {
     using _style = withAppCss();
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, longMarkdown, "/outside/long.md", true)}
+        {markdownPreview(false, longMarkdown, "long.mdx", false, true)}
       </div>,
     );
     const heading = await vi.waitFor(() => {
@@ -1093,7 +1096,7 @@ describe("rendered Markdown keyboard scrolling", () => {
     };
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, longMarkdown, "/outside/long.md", true)}
+        {markdownPreview(false, longMarkdown, "long.mdx", false, true)}
       </div>,
     );
     window.addEventListener("keydown", redirect, true);
@@ -1133,7 +1136,7 @@ describe("rendered Markdown keyboard scrolling", () => {
         style={{ height: 600, display: "flex", flexDirection: "column" }}
       >
         <div data-right-panel-surface-content style={{ display: "contents" }}>
-          {markdownPreview(false, longMarkdown, "/outside/long.md", true)}
+          {markdownPreview(false, longMarkdown, "long.mdx", false, true)}
         </div>
       </div>,
     );
