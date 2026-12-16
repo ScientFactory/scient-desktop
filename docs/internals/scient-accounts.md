@@ -2239,7 +2239,10 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   window fills the ID and email on the HUJI enrollment form. The person handles SMS and
   explicitly imports the QR and optional PIN. The desktop seals them for the local backend
   for ten minutes, bound to the account, revision and ID. A phone sample selects one interval
-  before any trial. Only the trial’s own successful private submission may save a verified
+  before any trial. Allow the preceding interval for a phone code typed just as it changes.
+  The setup thread uses an isolated server browser context, even with the desktop open.
+  Consume the capture immediately before sending and pause retries for a minute after a failed
+  submission. A preflight conflict keeps the capture. Only the trial’s own successful private submission may save a verified
   setup under the same account revision. A session alone provides no proof.
   On a HUJI membership `hujiOtp` chooses the enrolled interval. Dedicated `hujiId`, `hujiPin` and
   `hujiKey` stay in Scient. Only the HUJI ID and OTP form receives the numeric ID and combined code.

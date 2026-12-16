@@ -57,7 +57,12 @@ it("opens the add-account picker outside the Extensions page", async () => {
   await expect.element(page.getByLabelText("Password", { exact: true })).toHaveValue("");
 });
 
-const browser = vi.hoisted(() => ({ open: vi.fn(), signIn: vi.fn(), saved: [] as unknown[] }));
+const browser = vi.hoisted(() => ({
+  open: vi.fn(),
+  signIn: vi.fn(),
+  setupError: vi.fn(),
+  saved: [] as unknown[],
+}));
 vi.mock("~/scient/sameHost", async () => ({
   sameHostEnvironmentIdsAtom: (await import("effect/reactivity")).Atom.make(new Set(["synthetic"])),
 }));
@@ -67,6 +72,8 @@ vi.mock("./useAccounts", async (original) => ({
   ...(await original<typeof import("./useAccounts")>()),
   useAccountCommand: () => async (input: unknown) => {
     browser.saved.push(input);
+    const error = browser.setupError();
+    if (error) return error;
     return { ok: true, value: { accountId: "acc_synthetic_added", finished: true } };
   },
 }));
@@ -321,12 +328,28 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
     email: details.username,
     updatedAt: account.updatedAt,
   });
-  await expect.element(page.getByLabelText("Fixed HUJI PIN")).not.toBeInTheDocument();
+  const phone = page.getByLabelText("Current code from your authenticator");
+  const submit = page.getByRole("button", { name: "Test and save" });
+  browser.setupError.mockReturnValueOnce({ ok: false, conflict: true });
+  await phone.fill("123456");
+  await submit.click();
+  await expect.element(page.getByText("Setup received from HUJI")).toBeVisible();
+  await expect.element(phone).toHaveValue("");
+  browser.setupError.mockReturnValueOnce({ ok: false, conflict: true, resetHujiSetup: true });
+  await phone.fill("234567");
+  await submit.click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("Nothing was confirmed. Use your authenticator to import the setup again.");
+  await page.getByRole("button", { name: /No, help me get started/ }).click();
+  await page.getByLabelText("HUJI ID", { exact: true }).fill("123456789");
+  await page.getByRole("button", { name: "Open HUJI and fill details" }).click();
+  await page.getByLabelText("Replace imported PIN (optional)").fill("9876");
   await page.getByLabelText("Current code from your authenticator").fill("123456");
   await page.getByRole("button", { name: "Test and save" }).click();
   await expect.element(page.getByText("Automatic sign-in is ready")).toBeVisible();
   expect(browser.saved.at(-1)).toMatchObject({
-    hujiSetup: { sealed: "synthetic-capture", id: "123456789", sample: "123456" },
+    hujiSetup: { sealed: "synthetic-capture", pin: "9876", id: "123456789", sample: "123456" },
   });
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await guide.click();

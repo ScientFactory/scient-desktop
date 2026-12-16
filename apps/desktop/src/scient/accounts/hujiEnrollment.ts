@@ -10,6 +10,7 @@ import { PRELOAD_WORLD_ID } from "./loginFields.ts";
 const origin = "https://gauth.huji.ac.il";
 export const Enrollment = Schema.Struct({
   accountId: AccountId,
+  hebrew: Schema.optional(Schema.Literal(true)),
   updatedAt: Schema.String.check(Schema.isMaxLength(64)),
   id: Schema.String.check(Schema.isPattern(/^\d{9}$/)),
   email: Schema.String.check(Schema.isMaxLength(320)),
@@ -22,7 +23,7 @@ const capture = Schema.decodeUnknownSync(
   }),
 );
 
-export const fillEnrollment = (input: Pick<Input, "id" | "email">) => `(()=>{
+const fillEnrollment = (input: Pick<Input, "id" | "email">) => `(()=>{
 if(location.origin!=="https://gauth.huji.ac.il" || !["/","/index.php"].includes(location.pathname))return;
 const form=document.querySelector("form#frm"), id=form?.querySelector("input#tz9[name=tz9]"), email=form?.querySelector("input#email[name=email]");
 if(!id||!email||id.form!==form||email.form!==form||form.method!=="post"||form.action!=="https://gauth.huji.ac.il/index.php"||form.querySelector("[formaction]"))return;
@@ -32,10 +33,12 @@ if(!email.value)email.value=${JSON.stringify(input.email)};
 
 // The guide and HUJI have separate web contents. The website cannot invoke the guide's
 // import button or access the desktop bridge, other profiles or the person's conversations.
-const guide = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'">
+const guide = (
+  hebrew: boolean,
+) => `<!doctype html><html dir="${hebrew ? "rtl" : "ltr"}"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'">
 <style>:root{color-scheme:light dark}body{margin:0;padding:16px 22px;font:14px/1.5 system-ui;display:flex;gap:24px;align-items:center}
 div{flex:1}p{margin:4px 0;opacity:.82}a{color:light-dark(white,#121212);background:light-dark(#135b46,#9ae5c5);padding:9px 14px;border-radius:9px;text-decoration:none;font-weight:550}a:focus-visible{outline-offset:3px}</style>
-<div><b>Hebrew University · gauth.huji.ac.il</b><p>Check your details and request a text. Enter the SMS code below. Keep your PIN, then scan the QR with your phone.</p></div><a href="https://scient.invalid/import">Use PIN and QR in Scient</a>`;
+<div><b>${hebrew ? "האוניברסיטה העברית" : "Hebrew University"} · gauth.huji.ac.il</b><p>${hebrew ? "בדקו את הפרטים, בקשו מסרון והזינו את הקוד בעמוד למטה. שמרו את הקוד האישי וסרקו את קוד ה־QR בטלפון." : "Check your details and request a text. Enter the SMS code below. Keep your PIN, then scan the QR with your phone."}</p></div><a href="https://scient.invalid/import">${hebrew ? "ייבוא הקוד האישי וה־QR ל־Scient" : "Use PIN and QR in Scient"}</a>`;
 
 type Result = { sealed: string; hasPin: boolean } | null;
 export async function enrollHuji(
@@ -60,7 +63,7 @@ export async function enrollHuji(
     height: 780,
     minWidth: 680,
     minHeight: 560,
-    title: "Set up HUJI codes",
+    title: input.hebrew ? "הגדרת קודי HUJI" : "Set up HUJI codes",
     autoHideMenuBar: true,
     webPreferences: prefs,
   });
@@ -136,9 +139,10 @@ export async function enrollHuji(
     } catch {
       if (!host.isDestroyed())
         await Electron.dialog.showMessageBox(host, {
-          message: "Show the setup QR first",
-          detail:
-            "Finish the SMS check, then choose Show QR. If the code is unavailable, close this window and import a setup image.",
+          message: input.hebrew ? "יש להציג תחילה את קוד ה־QR" : "Show the setup QR first",
+          detail: input.hebrew
+            ? "השלימו את האימות במסרון והציגו את קוד ה־QR. אם הקוד אינו זמין, אפשר לסגור את החלון ולייבא תמונה."
+            : "Finish the SMS check, then choose Show QR. If the code is unavailable, close this window and import a setup image.",
         });
     } finally {
       importing = false;
@@ -149,11 +153,14 @@ export async function enrollHuji(
     if (url === "https://scient.invalid/import") void take().catch(() => undefined);
   });
   try {
-    await host.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(guide));
+    await host.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(guide(!!input.hebrew)));
     host.show();
-    await page.loadURL(origin + "/?lang=en");
+    await page.loadURL(origin + (input.hebrew ? "/" : "/?lang=en"));
   } catch {
-    if (!host.isDestroyed()) host.destroy();
+    if (!host.isDestroyed()) {
+      host.destroy();
+      throw new Error("Could not load HUJI enrollment.");
+    }
   }
   return ended;
 }

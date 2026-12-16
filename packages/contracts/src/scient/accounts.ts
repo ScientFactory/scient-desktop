@@ -2772,6 +2772,8 @@ export class AccountsError extends Schema.TaggedError<AccountsError>()("Accounts
     "denied",
   ]),
   message: TrimmedNonEmptyString,
+  /** A HUJI setup capture can no longer be submitted. */
+  resetHujiSetup: Schema.optional(Schema.Literal(true)),
   /** A connector tool's own reason, so analytics keep the real cause. */
   failureClass: Schema.optional(ConnectorToolFailureClass),
 }) {}

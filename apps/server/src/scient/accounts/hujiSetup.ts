@@ -13,6 +13,10 @@ import { parseAuthenticatorExport, isAuthenticatorExport } from "./authenticator
 import { hujiAuthenticator, parseTotp } from "./signIn/totp.ts";
 
 type Setup = NonNullable<AccountSignInAsPersonInput["hujiSetup"]>;
+type Capture = { readonly sealId: string; readonly end: number };
+export type PreparedSignIn = AccountSignInAsPersonInput & {
+  readonly hujiSetup?: (Setup & { readonly capture?: Capture }) | undefined;
+};
 const header = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -64,7 +68,7 @@ function enrollment(
     ),
   );
   if (choices.size !== 1) throw Error();
-  return { key: [...choices][0], pin: data.pin ?? setup.pin, seal: h };
+  return { key: [...choices][0], pin: setup.pin ?? data.pin, seal: h };
 }
 
 // Migration messages omit the interval. An explicit enrollment period is authoritative.
@@ -89,30 +93,71 @@ export function matchedHujiKey(value: string, sample: string, now: number) {
   const matches = ([30, 60] as const).filter((period) => {
     if (explicit && parsed.period !== period) return false;
     parsed.period = period;
-    return parsed.generate({ timestamp: now }) === sample;
+    const previous = now - period * 1000;
+    return (
+      parsed.generate({ timestamp: now }) === sample ||
+      (previous >= 0 && parsed.generate({ timestamp: previous }) === sample)
+    );
   });
   if (matches.length !== 1 || !matches[0]) throw Error();
   parsed.period = matches[0];
   return hujiAuthenticator(parsed.toString(), matches[0]).toString();
 }
 
+const invalidCapture = () =>
+  new AccountsError({
+    reason: "conflict",
+    resetHujiSetup: true,
+    message: "This HUJI setup is unavailable or expired. Import the HUJI entry again.",
+  });
+
+export function reportHujiFailure(input: PreparedSignIn, error: AccountsError) {
+  const capture = input.hujiSetup?.capture;
+  return capture && used.has(capture.sealId)
+    ? new AccountsError({ reason: error.reason, message: error.message, resetHujiSetup: true })
+    : error;
+}
+// Sign-ins for the same login are exclusive. Recheck expiry inside that lock,
+// then consume immediately before dispatch, never on a preflight conflict.
+export function checkHujiCapture(capture: Capture | undefined, now: number) {
+  if (capture && (now >= capture.end || used.has(capture.sealId))) return invalidCapture();
+  return undefined;
+}
+export function consumeHujiCapture(capture: Capture | undefined, now: number) {
+  const error = checkHujiCapture(capture, now);
+  if (error) return error;
+  if (capture) used.set(capture.sealId, capture.end);
+  return undefined;
+}
+
 export const prepareHuji = Effect.fn("Accounts.prepareHuji")(function* (
   input: AccountSignInAsPersonInput,
   sealKey: Buffer | undefined,
-) {
+): Effect.fn.Return<PreparedSignIn, AccountsError> {
   const setup = input.hujiSetup;
   if (!setup) return input;
   const now = yield* Clock.currentTimeMillis;
+  const data = yield* Effect.try({
+    try: () => enrollment(input, setup, sealKey, now),
+    catch: invalidCapture,
+  });
   return yield* Effect.try({
     try: () => {
-      const data = enrollment(input, setup, sealKey, now);
       if (!data.key || !data.pin || input.tabId || input.discardIfUnfinished) throw Error();
       const key = matchedHujiKey(data.key, setup.sample, now);
-      if (data.seal) used.set(data.seal.sealId, data.seal.at + lifetime);
       return {
         accountId: input.accountId,
         threadId: input.threadId,
-        hujiSetup: { id: setup.id, updatedAt: setup.updatedAt, key, pin: data.pin, sample: "" },
+        hujiSetup: {
+          id: setup.id,
+          updatedAt: setup.updatedAt,
+          key,
+          pin: data.pin,
+          sample: "",
+          ...(data.seal
+            ? { capture: { sealId: data.seal.sealId, end: data.seal.at + lifetime } }
+            : {}),
+        },
       };
     },
     catch: () =>

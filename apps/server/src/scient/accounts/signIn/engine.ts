@@ -63,6 +63,7 @@ export interface SignInOptions {
   readonly userRun?: boolean;
   /** A setup check always starts in a separate tab, never a conversation's current page. */
   readonly newTab?: true;
+  readonly beforeHujiSubmit?: Effect.Effect<void, AccountsError>;
   /** An agent's sign-in: asked right before each fill and submit, so Off or an edit stops it. */
   readonly beforeType?: (origin: string) => Effect.Effect<void, AccountsError>;
   /** The person chose this tab on the account's site: sign in there, though no agent owns it. */
@@ -1558,6 +1559,12 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             }
           : {};
       const send = keyField ? invokeSend : invoke;
+      if (
+        period &&
+        options.beforeHujiSubmit &&
+        action.fields.some(({ field }) => field === "password")
+      )
+        yield* options.beforeHujiSubmit;
       const sent = yield* (
         action.submit
           ? send<KeyDispatch | undefined>("click", { selector: action.submit, ...keySend }, target)

@@ -442,6 +442,7 @@ export interface DesktopAccountsBridge {
    */
   /** Only a sealed enrollment may leave the dedicated HUJI window. */
   readonly enrollHuji?: (input: {
+    hebrew?: true;
     accountId: string;
     updatedAt: string;
     email: string;

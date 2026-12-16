@@ -38538,7 +38538,6 @@
   "f3ce7e1373ef2087": "Open HUJI inside Scient",
   "fe0a10eee6cd7650": "Use my authenticator",
   "bdcad08a14187fa3": "Keep my existing setup",
-  "8c15606d8be6fc6f": "For new enrollment, open this account on its home desktop.",
   "278018153afb5583": "Scient will fill your ID and university email on gauth.huji.ac.il. Review them there, then enter the SMS code yourself.",
   "b54783e79c11337d": "Keep the PIN HUJI gives you. Scan the QR with your phone before importing it into Scient. Already receiving codes? Use your existing setup instead.",
   "02f7c6a8bf655b07": "Choose a setup QR or export just the HUJI entry from Google Authenticator. You can also paste a QR image here.",
@@ -38557,5 +38556,7 @@
   "4739c2e426e13777": "Waiting for HUJI…",
   "bef91844ec91beee": "Open HUJI and fill details",
   "f5decc265ad1706b": "Testing sign-in…",
-  "d476f66a86d4091a": "Test and save"
+  "d476f66a86d4091a": "Test and save",
+  "169450f79311d577": "For new enrollment, use the latest Scient desktop app on the computer that stores this account.",
+  "95d16a9123e5ae4d": "Replace imported PIN (optional)"
 }

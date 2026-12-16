@@ -8,7 +8,6 @@ import {
   type AccountId,
   type AccountKeepTypedInput,
   type AccountSignInAttempt,
-  type AccountSignInAsPersonInput,
   INCOGNITO_BROWSER_PROFILE_ID,
   type AccountSignInEnd,
   type AccountSignInOutcome,
@@ -44,6 +43,7 @@ import {
   signInReturn,
   universityDetails,
 } from "@t3tools/shared/scientPaperLinks";
+import { type PreparedSignIn, checkHujiCapture, consumeHujiCapture } from "../hujiSetup.ts";
 import { parseTotp } from "../signIn/totp.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -128,7 +128,7 @@ export type SignInCaller =
   /** The user's own press, in the invocation's thread: they see the tab and finish what's left. */
   | {
       readonly kind: "person";
-      readonly hujiSetup?: AccountSignInAsPersonInput["hujiSetup"];
+      readonly hujiSetup?: PreparedSignIn["hujiSetup"];
       /** The agent that asked the user to sign in (`scient_account_add`): its access applies. */
       readonly agent?: AccountSessionScope;
       /** Why the agent asked, for the card. */
@@ -695,7 +695,12 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const { caller } = request;
   const accounts = yield* AccountsService;
   const origin = yield* AgentInvocationContext;
-  const { typed: typedIn, pending: pendingAttempts, keptFailures } = yield* accounts.signInAttempts;
+  const {
+    typed: typedIn,
+    pending: pendingAttempts,
+    keptFailures,
+    hujiRetryAt,
+  } = yield* accounts.signInAttempts;
   const { accounts: rows, agentAccess } = yield* accounts.snapshot;
   const account = rows.find((row) => row.accountId === accountId);
   if (!account)
@@ -978,7 +983,17 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     )
       return yield* new AccountsError({
         reason: "conflict",
+        resetHujiSetup: true,
         message: "Reopen the HUJI login and try setup again.",
+      });
+    const expired = checkHujiCapture(draft.capture, now);
+    if (expired) return yield* expired;
+    for (const [login, until] of hujiRetryAt) if (until <= now) hujiRetryAt.delete(login);
+    if (hujiRetryAt.has(key))
+      return yield* new AccountsError({
+        reason: "conflict",
+        message:
+          "Wait a minute after the last HUJI test and check your ID and PIN before retrying.",
       });
     const period = parseTotp(draft.key).period;
     if (period !== 30 && period !== 60)
@@ -997,6 +1012,17 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     const result = yield* signIn(session, trial, values, undefined, {
       userRun: true,
       newTab: true,
+      beforeHujiSubmit: Effect.gen(function* () {
+        const at = yield* Clock.currentTimeMillis;
+        const error = consumeHujiCapture(draft.capture, at);
+        if (error) return yield* error;
+        if (hujiRetryAt.has(key))
+          return yield* new AccountsError({
+            reason: "conflict",
+            message: "Scient already tried this setup.",
+          });
+        hujiRetryAt.set(key, at + 60000);
+      }),
       stopAtCode: true,
       codeWaitMs: 0,
       onTab: (id, profile) => {
@@ -1027,8 +1053,9 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         message:
           result.outcome === "password-rejected"
             ? "HUJI declined the code. Check your PIN and ID. Nothing was saved."
-            : "HUJI did not confirm the new codes. If already signed in, close private sessions and try again. Nothing was saved.",
+            : "HUJI did not confirm the new codes. Check your setup before trying again. Nothing was saved.",
       };
+    hujiRetryAt.delete(key);
     yield* accounts.save(
       {
         accountId,

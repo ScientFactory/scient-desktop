@@ -2375,18 +2375,19 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
               refused: sent,
             };
       });
+      const caller: SignInCaller = {
+        kind: "person",
+        hujiSetup: {
+          id: "123456789",
+          updatedAt: base.updatedAt,
+          pin: "1234",
+          key: "otpauth://totp/HUJI?secret=JBSWY3DPEHPK3PXP&period=60",
+          sample: "",
+        },
+      };
       const result = yield* attempt.run(
         base,
-        {
-          kind: "person",
-          hujiSetup: {
-            id: "123456789",
-            updatedAt: base.updatedAt,
-            pin: "1234",
-            key: "otpauth://totp/HUJI?secret=JBSWY3DPEHPK3PXP&period=60",
-            sample: "",
-          },
-        },
+        caller,
         AccountsService.of({
           ...attempt.service,
           save: (input, version) =>
@@ -2399,6 +2400,11 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
         }),
       );
       expect(result.outcome, scenario).toBe(scenario === "accepted" ? "signed-in" : "failed");
+      if (scenario === "declined") {
+        const retry = yield* Effect.result(attempt.run(base, caller));
+        expect(retry._tag).toBe("Failure");
+        if (retry._tag === "Failure") expect(retry.failure.message).toContain("Wait a minute");
+      }
       expect(saved).toHaveLength(scenario === "accepted" ? 1 : 0);
       expect(attempt.operations.filter((op) => op === "click")).toHaveLength(
         scenario === "existing" ? 0 : 1,

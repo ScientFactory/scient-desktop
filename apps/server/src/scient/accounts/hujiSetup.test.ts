@@ -1,12 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Synthetic one-use test seals.
 import * as NodeCrypto from "node:crypto";
-import { AccountId, ThreadId } from "@t3tools/contracts";
+import { AccountId, AccountsError, ThreadId } from "@t3tools/contracts";
 import { sealPageSecrets } from "@t3tools/shared/scientPageSeal";
 import { it, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
 import { TOTP } from "otpauth";
-import { matchedHujiKey, prepareHuji } from "./hujiSetup.ts";
+import { consumeHujiCapture, reportHujiFailure, matchedHujiKey, prepareHuji } from "./hujiSetup.ts";
 import { parseTotp } from "./signIn/totp.ts";
 
 it("checks timing locally, including keys without an interval", () => {
@@ -16,6 +16,9 @@ it("checks timing locally, including keys without an interval", () => {
     const sample = token.generate({ timestamp });
     expect(parseTotp(matchedHujiKey(token.secret.base32, sample, timestamp)).period).toBe(period);
     expect(parseTotp(matchedHujiKey(token.toString(), sample, timestamp)).period).toBe(period);
+    const rollover = timestamp + period * 1000;
+    expect(parseTotp(matchedHujiKey(token.secret.base32, sample, rollover)).period).toBe(period);
+    expect(() => matchedHujiKey(token.toString(), sample, rollover + period * 1000)).toThrow();
     token.period = period === 30 ? 60 : 30;
     expect(() => matchedHujiKey(token.toString(), sample, timestamp)).toThrow();
   }
@@ -56,6 +59,19 @@ it.effect("binds a HUJI capture to the login, ID, revision and time, and consume
     }
     const prepared = yield* prepareHuji(valid, key);
     expect(prepared.hujiSetup?.key === token.toString()).toBe(true);
+    const conflict = new AccountsError({ reason: "conflict", message: "Busy." });
+    expect(reportHujiFailure(prepared, conflict).resetHujiSetup).toBeUndefined();
+    const retry = yield* prepareHuji(
+      { ...valid, hujiSetup: { ...valid.hujiSetup, pin: "4321" } },
+      key,
+    );
+    expect(retry.hujiSetup?.pin).toBe("4321");
+    const capture = retry.hujiSetup?.capture;
+    expect(capture).toBeDefined();
+    expect(consumeHujiCapture(capture, now + 600000)?.resetHujiSetup).toBe(true);
+    expect(consumeHujiCapture(capture, now)).toBeUndefined();
+    expect(consumeHujiCapture(prepared.hujiSetup?.capture, now)?.resetHujiSetup).toBe(true);
+    expect(reportHujiFailure(prepared, conflict).resetHujiSetup).toBe(true);
     expect((yield* Effect.result(prepareHuji(valid, key)))._tag).toBe("Failure");
   }),
 );

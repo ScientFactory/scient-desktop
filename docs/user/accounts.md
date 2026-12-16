@@ -573,7 +573,10 @@ For Hebrew University of Jerusalem, edit your saved university entry and choose
   entry from Google Authenticator, or enter the original setup key. A rotating code alone
   cannot replace the key. Choose this route if you already receive codes.
 - Enter any missing ID or PIN and a current six-digit code from your phone. **Test and save**
-  checks the interval and tries one private sign-in. Only a successful submission replaces
+  checks the interval and tries one sign-in in a separate temporary session. If you need to,
+  replace the imported PIN before testing. A busy login keeps your import available for up to
+  ten minutes. After a failed submission, check your ID and PIN and wait a minute before
+  trying again. Only a successful submission replaces
   your setup in Scient. Closing the guide cannot undo enrollment on HUJI’s website.
 
 For manual setup choose **University sign-in method**, then the

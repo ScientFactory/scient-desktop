@@ -1,3 +1,5 @@
+import type { PreparedSignIn } from "../hujiSetup.ts";
+import { HUJI_TRIAL_THREAD } from "../hujiTrial.ts";
 import {
   INCOGNITO_BROWSER_PROFILE_ID,
   AccountsError,
@@ -9,7 +11,6 @@ import {
   type PreviewAutomationStatus,
   type PreviewTabId,
   type AccountKeepTypedInput,
-  type AccountSignInAsPersonInput,
   type AccountTabCodeInput,
   type EnvironmentId,
   type ThreadId,
@@ -649,7 +650,7 @@ const effectiveAccess = Effect.fn("AccountsAgent.effectiveAccess")(function* (
  */
 const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
   scope: Scope.Scope,
-  input: AccountSignInAsPersonInput,
+  input: PreparedSignIn,
   environmentId: EnvironmentId,
 ) {
   const accounts = yield* AccountsService;
@@ -668,7 +669,7 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
     }).pipe(
       Effect.provideService(
         AgentInvocationContext,
-        userRunInvocation(input.threadId, environmentId),
+        userRunInvocation(HUJI_TRIAL_THREAD, environmentId),
       ),
     );
     if (result.outcome !== "signed-in" || !result.tabId)
@@ -676,7 +677,7 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
         "unavailable",
         result.message ?? "Could not verify the HUJI setup. Nothing was saved.",
       );
-    return { tabId: result.tabId, threadId: input.threadId, finished: true as const };
+    return { tabId: result.tabId, threadId: HUJI_TRIAL_THREAD, finished: true as const };
   }
   const quiet = input.quietUniversity && !input.tabId && universityDetails(account.details);
   let owner = input.threadId;
@@ -735,7 +736,7 @@ export class AccountAgentService extends Context.Service<
   AccountAgentService,
   {
     readonly signInAsPerson: (
-      input: AccountSignInAsPersonInput,
+      input: PreparedSignIn,
       environmentId: EnvironmentId,
     ) => Effect.Effect<
       { readonly tabId: PreviewTabId; readonly threadId: ThreadId; readonly finished?: true },
@@ -811,7 +812,7 @@ export const layer = Layer.effect(
         return { watching: watchingNow };
       }),
       signInAsPerson: Effect.fn("AccountAgentService.signInAsPerson")(function* (
-        input: AccountSignInAsPersonInput,
+        input: PreparedSignIn,
         environmentId: EnvironmentId,
       ) {
         if (input.hujiSetup) {
