@@ -61,6 +61,15 @@ justify dropping pasted words.
 Project assembly reuses masked text and lexical facts by exact file contents.
 The cache holds at most 2,048 entries and eight million source characters.
 Include order, setup and file ownership are resolved for each assembly.
+
+The reader and writer reuse up to eight readings of document boundaries
+and command definitions. Reuse requires identical source and preamble text
+and the same enclosing command map. Label checks share one scan per source
+version and retain the two most recent scans. When a paragraph becomes
+empty, the writer looks up its previous content by the first occurrence of
+its source ID among its siblings. Without an ID it uses position only if
+the sibling count stayed the same.
+
 Physical Undo and Redo reuse up to two full projections within a continuous
 history for one owner. An exact source and setup match is required. The owner
 still checks the inverse edit before the editor uses a cached projection.

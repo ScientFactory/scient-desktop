@@ -352,7 +352,7 @@ function readDocument(preamble: string, body: string): Reading {
   segments.forEach((masked, index) => {
     const segment = index as 0 | 1;
     const where = contexts(masked, arities, environments);
-    const spans = groupSpans(masked);
+    let spans: ReturnType<typeof groupSpans> | undefined;
     const found: Omit<Site, "segment" | "where" | "global">[] = [];
     const add = (
       at: number,
@@ -420,7 +420,10 @@ function readDocument(preamble: string, body: string): Reading {
         );
       if (context === "standing" && mayBeArgument(masked, site.at, arities)) context = "stored";
       // A local definition stays in a group whose delimiters pair and that nothing escapes.
-      const close = context === "local" && !global ? containedUntil(masked, spans, site.at) : null;
+      const close =
+        context === "local" && !global
+          ? containedUntil(masked, (spans ??= groupSpans(masked)), site.at)
+          : null;
       if (context === "local" && !global && close === null) context = "stored";
       sites.push({
         ...site,

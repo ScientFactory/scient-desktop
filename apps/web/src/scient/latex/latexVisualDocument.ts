@@ -1756,20 +1756,34 @@ function callsStatefulOwnCommand(source: string, setup: LatexVisualSetup): boole
   );
 }
 
-const ownDefinitionsCache = new Map<string, ReadonlyMap<string, LatexBodyDefinition | null>>();
+type DocumentBoundary = ReturnType<typeof latexDocumentBoundary>;
+const ownDefinitionsCache: ReturnType<typeof documentOwnDefinitions>[] = [];
 
 /** The text between `\begin{document}` and `\end{document}`, or the whole of a fragment. */
-function documentBody(source: string): string {
-  const boundary = latexDocumentBoundary(source);
+function documentBody(source: string, boundary = latexDocumentBoundary(source)): string {
   return boundary ? source.slice(boundary.bodyFrom, boundary.bodyTo) : source;
 }
 
 /** The document's own definitions and the meaning of each name by place, for one reading. */
-function withDocumentDefinitions<T>(source: string, setup: LatexVisualSetup, read: () => T): T {
+function withDocumentDefinitions<T>(
+  source: string,
+  setup: LatexVisualSetup,
+  read: (boundary: DocumentBoundary) => T,
+): T {
+  const preamble = setup.math.packages.preamble;
+  const outer = setup.opaque?.commands;
+  const cached = ownDefinitionsCache.find(
+    (entry) => entry.source === source && entry.preamble === preamble && entry.outer === outer,
+  );
+  const reading = cached ?? documentOwnDefinitions(source, setup);
+  if (!cached) {
+    ownDefinitionsCache.unshift(reading);
+    if (ownDefinitionsCache.length > 8) ownDefinitionsCache.pop();
+  }
   return withLatexDocumentDefinitions(
-    documentOwnDefinitions(source, setup),
-    read,
-    latexDocumentNames(setup.math.packages.preamble, documentBody(source)),
+    reading.definitions,
+    () => read(reading.boundary),
+    reading.names,
   );
 }
 
@@ -1777,13 +1791,9 @@ function withDocumentDefinitions<T>(source: string, setup: LatexVisualSetup, rea
  * Every command the document defines itself, in its preamble, this body or an outer body,
  * with its definition when each definition of the name is a literal one that reads the same.
  */
-function documentOwnDefinitions(
-  source: string,
-  setup: LatexVisualSetup,
-): ReadonlyMap<string, LatexBodyDefinition | null> {
-  const key = `${setup.math.packages.preamble}\u0000${source}`;
-  const cached = ownDefinitionsCache.get(key);
-  if (cached) return cached;
+function documentOwnDefinitions(source: string, setup: LatexVisualSetup) {
+  const preamble = setup.math.packages.preamble;
+  const outer = setup.opaque?.commands;
   const definitions = new Map<string, LatexBodyDefinition | null>();
   const record = (name: string, definition: LatexBodyDefinition | null | undefined) => {
     const known = definitions.get(name);
@@ -1800,18 +1810,13 @@ function documentOwnDefinitions(
       record(site.name, latexBodyDefinitionRun(masked, site.index, 1)?.definitions[0]);
   // Rule T: a name the text can redefine anywhere is the document's own everywhere, and one
   // with a definition out of place has no meaning Visual can read.
-  for (const [name, statement] of latexDocumentNames(
-    setup.math.packages.preamble,
-    documentBody(source),
-  ).names)
+  const names = latexDocumentNames(preamble, documentBody(source, boundary));
+  for (const [name, statement] of names.names)
     if (!statement || !definitions.has(name)) definitions.set(name, null);
-  for (const [name, definition] of setup.opaque?.commands ?? []) record(name, definition);
+  for (const [name, definition] of outer ?? []) record(name, definition);
   for (const name of documentOwnNames(source, setup))
     if (!definitions.has(name)) definitions.set(name, null);
-  if (ownDefinitionsCache.size >= 8)
-    ownDefinitionsCache.delete(ownDefinitionsCache.keys().next().value!);
-  ownDefinitionsCache.set(key, definitions);
-  return definitions;
+  return { source, preamble, outer, definitions, names, boundary };
 }
 
 /**
@@ -7758,11 +7763,11 @@ function projectWithSettings(
   setup: LatexVisualSetup,
 ): LatexVisualDocument {
   return withLatexBeamerSetup(setup.beamer, () =>
-    withDocumentDefinitions(source, setup, () =>
+    withDocumentDefinitions(source, setup, (boundary) =>
       withLatexLiteralSettings(
         setup.math.packages.preamble,
         literalSettingsBody(source, typeof root === "string" ? root : null),
-        () => projectWithSetup(source, depth, setup, root === source),
+        () => projectWithSetup(source, depth, setup, root === source, boundary),
         root === source ? { source, offset: latexPreambleEnd(source) } : undefined,
       ),
     ),
@@ -7785,6 +7790,7 @@ function projectWithSetup(
   depth: number,
   setup: LatexVisualSetup,
   ownSetup: boolean,
+  boundary: DocumentBoundary,
 ): LatexVisualDocument {
   const expansion = depth === 0 ? expandLatexDocumentLoop(source, setup.math.macros) : null;
   if (expansion) {
@@ -7811,7 +7817,6 @@ function projectWithSetup(
         }),
       };
   }
-  const boundary = latexDocumentBoundary(source);
   const bodyFrom = boundary?.bodyFrom ?? 0;
   const body = source.slice(bodyFrom, boundary?.bodyTo);
   const blocks: LatexVisualSourceBlock[] = [];
@@ -13999,12 +14004,12 @@ function blockReadingSetups(projection: LatexVisualDocument): (() => LatexVisual
         extended = known.get(key) ?? null;
         if (!extended) {
           // The place the projection read the block at; a generated body was read without one.
-          const bodyFrom = latexDocumentBoundary(projection.source)?.bodyFrom ?? 0;
+          const boundary = latexDocumentBoundary(projection.source);
           const names = latexDocumentNames(
             base.math.packages.preamble,
-            documentBody(projection.source),
+            documentBody(projection.source, boundary),
           );
-          const at = block.from - bodyFrom;
+          const at = block.from - (boundary?.bodyFrom ?? 0);
           const place = projection.generated ? null : { names, at };
           extended = bodyDefinitionSpan(block.source, 0, base, place)?.setup ?? base;
           if (known.size >= 64) known.clear();
@@ -14388,7 +14393,7 @@ export function applyLatexVisualDocumentChange(
   source: string,
   projection: LatexVisualDocument,
   nextContent: JSONContent,
-  context?: Parameters<typeof planLatexVisualDocumentChange>[3],
+  context?: Parameters<typeof planLatexVisualDocumentChange>[4],
 ): LatexVisualDocumentChange | null {
   // A list item's body, read its own way, always has its first slot.
   const emptied = latexWithoutEmptiedParagraphs(
@@ -14405,12 +14410,18 @@ export function applyLatexVisualDocumentChange(
     : (projection.setup ?? visualSetup(source));
   // Inline readers do not carry the document setup: the deck and code settings are set for this run.
   return withLatexBeamerSetup(setup.beamer, () =>
-    withDocumentDefinitions(source, setup, () =>
+    withDocumentDefinitions(source, setup, (boundary) =>
       withLatexLiteralSettings(
         setup.math.packages.preamble,
         literalSettingsBody(source, declarations ?? source),
         () => {
-          const change = planLatexVisualDocumentChange(source, projection, nextContent, context);
+          const change = planLatexVisualDocumentChange(
+            source,
+            projection,
+            nextContent,
+            boundary,
+            context,
+          );
           if (!change) return null;
           const patches =
             change.edit.source === projection.source
@@ -14503,6 +14514,7 @@ function planLatexVisualDocumentChange(
   source: string,
   projection: LatexVisualDocument,
   nextContent: JSONContent,
+  boundary: DocumentBoundary,
   context?: {
     rootSource?: string | null;
     setupSource?: string | null;
@@ -14524,7 +14536,7 @@ function planLatexVisualDocumentChange(
   // needs the enclosing document's definitions, even if its own text has changed.
   const reopen = (changed: string, root: string | LatexVisualSetup) => {
     const read = () => projectLatexVisualDocument(changed, 0, root);
-    return latexDocumentNamesInForce()?.body === documentBody(source)
+    return latexDocumentNamesInForce()?.body === documentBody(source, boundary)
       ? withUpdatedLatexDocumentNames(null, read)
       : read();
   };
@@ -15178,7 +15190,7 @@ function planLatexVisualDocumentChange(
     delimited = true;
   }
   let rootEdit: LatexSourceEdit["root"];
-  const ownPreamble = latexDocumentBoundary(source) !== null;
+  const ownPreamble = boundary !== null;
   const root = context?.rootSource ?? (ownPreamble ? source : null);
   let setupSource = context?.setupSource ?? root;
   let preamblePatches: readonly LatexOwnedSourcePatch[] = [];
