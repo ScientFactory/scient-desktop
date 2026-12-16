@@ -13979,10 +13979,25 @@ export function isLatexGuardedAtom(node: {
   return guardedAtom(node as JSONContent);
 }
 
-/** Locked atoms in document order. */
-function lockedAtoms(node: JSONContent): JSONContent[] {
-  return guardedAtom(node) ? [node] : (node.content ?? []).flatMap(lockedAtoms);
+/** Collect in source order without building a list for each subtree. */
+function matchingNodes(
+  node: JSONContent,
+  matches: (node: JSONContent) => boolean,
+  descendIntoMatches = false,
+) {
+  const found: JSONContent[] = [];
+  function visit(current: JSONContent) {
+    if (matches(current)) {
+      found.push(current);
+      if (!descendIntoMatches) return;
+    }
+    current.content?.forEach(visit);
+  }
+  visit(node);
+  return found;
 }
+
+const lockedAtoms = (node: JSONContent) => matchingNodes(node, guardedAtom);
 
 const extendedSetups = new WeakMap<LatexVisualSetup, Map<string, LatexVisualSetup>>();
 
@@ -14164,11 +14179,11 @@ function blockLockedSpans(
 }
 
 /** Notes and Beamer pieces in document order: no edit may drop, move or change one. */
-function retainedPieces(node: JSONContent): JSONContent[] {
-  return node.type === "latexInlineCommand" && isLatexRetainedPiece(node)
-    ? [node]
-    : (node.content ?? []).flatMap(retainedPieces);
-}
+const retainedPieces = (node: JSONContent) =>
+  matchingNodes(
+    node,
+    (child) => child.type === "latexInlineCommand" && isLatexRetainedPiece(child),
+  );
 
 /**
  * Every whole copy of the bytes of the block's locked atoms, or of the pieces `held` finds:
@@ -14229,12 +14244,13 @@ function lockedCaptionSpans(block: LatexVisualSourceBlock): LatexLockedSpan[] {
     word: false,
     open: [],
   });
-  const all = (node: JSONContent): JSONContent[] => [node, ...(node.content ?? []).flatMap(all)];
-  const figures = all(block.node).filter(
+  const figures = matchingNodes(
+    block.node,
     (node) =>
       node.type === "latexRichPreview" &&
       node.attrs?.kind === "figure" &&
       node.attrs.sourceMeta?.captionLocked,
+    true,
   );
   const spans: LatexLockedSpan[] = [];
   let cursor = 0;
@@ -14261,6 +14277,7 @@ function splitAroundLockedCaptions(
   projection: LatexVisualDocument,
   patches: readonly DocumentSourcePatch[],
 ): readonly DocumentSourcePatch[] {
+  if (patches.every((patch) => patch.start === patch.end || !patch.replacement)) return patches;
   const captions = projection.blocks.flatMap(lockedCaptionSpans);
   if (!captions.length) return patches;
   const source = projection.source;

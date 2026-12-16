@@ -108,6 +108,16 @@ export function latexVerbatimArgumentEnd(source: string, opening: number): numbe
   return null;
 }
 
+const inlineLiterals = ["verb", "lstinline", "mintinline"];
+const environments = /verbatim\*?|lstlisting|tcblisting|minted|Verbatim\*?|filecontents\*?/u;
+const literalEnvironment = new RegExp("^(?:" + environments.source + ")$", "u");
+// With no comments, only whitespace can separate an opener from its name.
+// A possible opener (even an escaped one) still goes through the scanner.
+const possibleLiteral = new RegExp(
+  String.raw`\\(?:url|${inlineLiterals.join("|")}|begin\s*\{(?:comment|alltt|${environments.source})\})`,
+  "u",
+);
+
 /** Bounded lexical facts only: alltt retains active TeX unless a display consumer opts out. */
 export function latexLexicalFacts(
   source: string,
@@ -151,7 +161,7 @@ export function latexLexicalFacts(
           continue;
         }
       }
-      if (at >= definitionTo && ["verb", "lstinline", "mintinline"].includes(name)) {
+      if (at >= definitionTo && inlineLiterals.includes(name)) {
         // Spaces may precede each argument and the delimiter. listings ends a brace form at
         // the first `}`, minted at the balancing `}`; `\verb` reads `{` as a delimiter.
         const gap = (index: number) => index + /^[\t ]*/u.exec(source.slice(index))![0].length;
@@ -194,9 +204,7 @@ export function latexLexicalFacts(
         const env = latexSourceArgument(source, end);
         if (
           env &&
-          (/^(?:verbatim\*?|lstlisting|tcblisting|minted|Verbatim\*?|filecontents\*?)$/u.test(
-            env.value,
-          ) ||
+          (literalEnvironment.test(env.value) ||
             (literalAlltt && env.value === "alltt") ||
             opaqueEnvironments.includes(env.value))
         ) {
@@ -236,6 +244,11 @@ export function maskLatexSource(
     opaqueEnvironments?: readonly string[];
   } = {},
 ): string {
+  if (
+    !source.includes("%") &&
+    (!options.literals || (!options.opaqueEnvironments && !possibleLiteral.test(source)))
+  )
+    return source;
   const facts = latexLexicalFacts(source, options.literalAlltt, options.opaqueEnvironments);
   const ranges = [...facts.comments, ...(options.literals ? facts.literals : [])].sort(
     (left, right) => left.from - right.from,

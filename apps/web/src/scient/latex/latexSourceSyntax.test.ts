@@ -70,6 +70,7 @@ describe("lossless native lexical boundaries", () => {
     const top = "See \\url{https://example.org/a%20b#page} now.";
     expect(latexCommentRanges(top)).toEqual([]);
     expect(latexCommands(top).map((command) => command[1])).toEqual(["url"]);
+    expect(latexCommands("\\url{a\\label{b}}").map((command) => command[1])).toEqual(["url"]);
     // Inside another argument or a definition, TeX has already read the `%` as a comment.
     for (const nested of [
       "\\textbf{\\url{a%20b}} now.",
