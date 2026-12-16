@@ -38431,6 +38431,6 @@
   "74fd2868df69104a": "Scient saves this setup only after a successful sign-in.",
   "d6b89442c91c0755": "Scient can now sign you in to HUJI automatically.",
   "8fa00625a4213198": "University email",
-  "e6cfd7a69fb3b74b": "O Scient preenche seu documento de identidade e e-mail. Após a verificação por SMS, testa o login uma vez e só salva a configuração se der certo.",
+  "bfd5d3df8a277be0": "Após a verificação por SMS, o Scient testa o login uma vez antes de salvar a configuração.",
   "13d07661d8823b08": "Choose or paste a QR image for just your HUJI entry."
 }

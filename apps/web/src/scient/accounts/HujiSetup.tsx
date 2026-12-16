@@ -6,6 +6,10 @@ import { useId, useRef, useState } from "react";
 import { ThreadId, type AccountSummary, type EnvironmentId } from "@t3tools/contracts";
 import { useGT, useLocale } from "gt-react";
 import {
+  ArrowRightIcon,
+  ChevronLeftIcon,
+  XIcon,
+  LoaderCircleIcon,
   CheckCircle2Icon,
   GraduationCapIcon,
   SmartphoneIcon,
@@ -17,6 +21,7 @@ import { Input } from "~/components/ui/input";
 import {
   Dialog,
   DialogHeader,
+  DialogClose,
   DialogTitle,
   DialogPopup,
   DialogPanel,
@@ -55,6 +60,8 @@ export function HujiSetup({
   const id = useRef<HTMLInputElement>(null);
   const pin = useRef<HTMLInputElement>(null);
   const sample = useRef<HTMLInputElement>(null);
+  const emailId = useId();
+  const identityId = useId();
   const keyId = useId();
   const key = useRef<HTMLInputElement>(null);
   const qr = useRef("");
@@ -202,19 +209,17 @@ export function HujiSetup({
       );
     }
   };
-  const identity = (
-    <label className="grid gap-1.5 text-center">
-      {gt`ID number (ת״ז)`}
-      <Input
-        ref={id}
-        className={numericField}
-        type="text"
-        dir="ltr"
-        inputMode="numeric"
-        autoComplete="off"
-        disabled={busy}
-      />
-    </label>
+  const idInput = (
+    <Input
+      id={identityId}
+      ref={id}
+      className={numericField}
+      type="text"
+      dir="ltr"
+      inputMode="numeric"
+      autoComplete="off"
+      disabled={busy}
+    />
   );
   const pinInput = (
     <label className="grid gap-1.5 text-center">
@@ -239,6 +244,7 @@ export function HujiSetup({
       }}
     >
       <DialogPopup
+        className={step === "enroll" ? "max-w-[452px]" : undefined}
         onPaste={(e) => {
           const image = e.clipboardData.files[0];
           if (step === "existing" && image && !busy) {
@@ -247,12 +253,36 @@ export function HujiSetup({
           }
         }}
         data-accounts-dialog
-        showCloseButton={!busy}
+        showCloseButton={!busy && step !== "enroll"}
       >
-        <DialogHeader>
-          <DialogTitle>
-            {step === "done" ? gt`Automatic sign-in is ready` : gt`Automatic HUJI sign-in`}
-          </DialogTitle>
+        <DialogHeader size={step === "enroll" ? "compact" : "default"}>
+          {step === "enroll" ? (
+            <div className="flex items-center gap-2 max-sm:-mx-2 max-sm:gap-1">
+              <Button
+                size="icon"
+                variant="ghost-inset"
+                aria-label={gt`Back`}
+                disabled={busy}
+                onClick={reset}
+              >
+                <ChevronLeftIcon className="rtl:rotate-180" />
+              </Button>
+              <DialogTitle size="large">{gt`Automatic HUJI sign-in`}</DialogTitle>
+              <div className="ms-auto">
+                <DialogClose
+                  aria-label={gt({ context: "button, closes the dialog" })`Close`}
+                  disabled={busy}
+                  render={<Button size="icon" variant="ghost-inset" />}
+                >
+                  <XIcon />
+                </DialogClose>
+              </div>
+            </div>
+          ) : (
+            <DialogTitle>
+              {step === "done" ? gt`Automatic sign-in is ready` : gt`Automatic HUJI sign-in`}
+            </DialogTitle>
+          )}
           {step === "start" && (
             <p className="text-sm text-muted-foreground">
               {account.secrets.hujiKey
@@ -291,32 +321,74 @@ export function HujiSetup({
               </>
             )}
             {step === "enroll" && (
-              <>
-                {editEmail ? (
-                  <label className="grid gap-1.5">
-                    {gt`University email`}
-                    <Input
-                      type="email"
-                      value={email}
-                      autoComplete="off"
-                      disabled={busy}
-                      onChange={(e) => setEmail(e.target.value)}
-                    />
-                  </label>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <span className="truncate">{email}</span>
+              <form
+                className="grid min-w-0 gap-y-3 min-[440px]:grid-cols-[32%_minmax(0,1fr)] min-[440px]:gap-x-2"
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!busy) void open();
+                }}
+              >
+                <div className="col-span-full grid grid-cols-subgrid min-h-8 items-center gap-y-1">
+                  {editEmail ? (
+                    <>
+                      <label
+                        className="font-medium"
+                        htmlFor={emailId}
+                      >{gt`University email`}</label>
+                      <Input
+                        id={emailId}
+                        type="email"
+                        dir="ltr"
+                        value={email}
+                        autoComplete="off"
+                        disabled={busy}
+                        onChange={(event) => setEmail(event.target.value)}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-medium">{gt`University email`}</span>
+                      <div className="flex min-w-0 items-center justify-between gap-2">
+                        <bdi className="wrap-anywhere" dir="ltr">
+                          {email}
+                        </bdi>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost-inset"
+                          disabled={busy}
+                          onClick={() => setEditEmail(true)}
+                        >
+                          <span className="text-primary">{gt`Change`}</span>
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                </div>
+                <div className="col-span-full grid grid-cols-subgrid items-center gap-y-1.5 border-t pt-3">
+                  <label className="font-medium" htmlFor={identityId}>{gt`ID number (ת״ז)`}</label>
+                  <div className="flex min-w-0 items-center gap-2">
+                    {idInput}
                     <Button
-                      size="xs"
-                      variant="ghost-muted"
+                      type="submit"
+                      variant="ghost-inset"
                       disabled={busy}
-                      onClick={() => setEditEmail(true)}
-                    >{gt`Change`}</Button>
+                      aria-label={busy ? gt`Waiting for HUJI…` : undefined}
+                    >
+                      <span className="inline-flex items-center gap-1.5 text-primary">
+                        {gt`Continue`}
+                        {busy ? (
+                          <LoaderCircleIcon className="animate-spin text-current" />
+                        ) : (
+                          <ArrowRightIcon className="text-current rtl:rotate-180" />
+                        )}
+                      </span>
+                    </Button>
                   </div>
-                )}
-                {identity}
-                <p className="text-muted-foreground">{gt`Scient fills in your ID and email. After SMS verification, it tests one sign-in and saves your setup only if it works.`}</p>
-              </>
+                </div>
+                <p className="col-span-full mt-1 text-muted-foreground">{gt`After SMS verification, Scient tests one sign-in before saving.`}</p>
+              </form>
             )}
             {step === "existing" && (
               <>
@@ -389,7 +461,12 @@ export function HujiSetup({
                     </details>
                   </div>
                 )}
-                {!captured && identity}
+                {!captured && (
+                  <label className="grid gap-1.5 text-center">
+                    {gt`ID number (ת״ז)`}
+                    {idInput}
+                  </label>
+                )}
                 {!captured?.hasPin && pinInput}
                 {needsSample && (
                   <label className="grid gap-1.5 text-center">
@@ -433,24 +510,21 @@ export function HujiSetup({
             )}
           </div>
         </DialogPanel>
-        <DialogFooter>
-          {step !== "done" && (
-            <Button variant="ghost" disabled={busy} onClick={step === "start" ? onClose : reset}>
-              {step === "start" ? gt`Cancel` : gt`Back`}
-            </Button>
-          )}
-          {step === "enroll" && (
-            <Button disabled={busy} onClick={() => void open()}>
-              {busy ? gt`Waiting for HUJI…` : gt`Set up automatic sign-in`}
-            </Button>
-          )}
-          {step === "review" && !busy && (
-            <Button disabled={busy} onClick={() => void verify()}>
-              {gt`Test and save`}
-            </Button>
-          )}
-          {step === "done" && <Button onClick={onSaved}>{gt`Done`}</Button>}
-        </DialogFooter>
+        {step !== "enroll" && (
+          <DialogFooter>
+            {step !== "done" && (
+              <Button variant="ghost" disabled={busy} onClick={step === "start" ? onClose : reset}>
+                {step === "start" ? gt`Cancel` : gt`Back`}
+              </Button>
+            )}
+            {step === "review" && !busy && (
+              <Button disabled={busy} onClick={() => void verify()}>
+                {gt`Test and save`}
+              </Button>
+            )}
+            {step === "done" && <Button onClick={onSaved}>{gt`Done`}</Button>}
+          </DialogFooter>
+        )}
       </DialogPopup>
     </Dialog>
   );
