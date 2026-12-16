@@ -10,31 +10,13 @@ import {
   latexWrapperRuns,
   isLatexFrameEnvironment,
 } from "./latexBeamer";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 import { LatexBeamerMark } from "./LatexSlideView";
+import { project, retype, save, walk } from "./latexVisualDocument.testkit";
 
 const deck = (body: string, preamble = "", options = "") =>
   `\\documentclass${options}{beamer}\n${preamble}\\title{Talk}\n\\author{Ada}\n\\begin{document}\n${body}\n\\end{document}\n`;
 const crlf = (source: string) => source.replace(/\n/gu, "\r\n");
 
-function walk(node: JSONContent): JSONContent[] {
-  return [node, ...(node.content ?? []).flatMap(walk)];
-}
-function project(source: string) {
-  const projection = projectLatexVisualDocument(source);
-  return { projection, content: structuredClone(projection.content) };
-}
-function save(source: string, change: (content: JSONContent) => void) {
-  const { projection, content } = project(source);
-  change(content);
-  return applyLatexVisualDocumentChange(source, projection, content)?.source ?? null;
-}
-/** Replace text inside the first text node that contains it. */
-const retype = (from: string, to: string) => (content: JSONContent) => {
-  const node = walk(content).find((item) => item.type === "text" && item.text?.includes(from));
-  if (!node) throw new Error(`no text ${from}`);
-  node.text = node.text!.replace(from, to);
-};
 const raws = (source: string) =>
   walk(project(source).content)
     .filter((node) => node.type === "latexRawBlock")

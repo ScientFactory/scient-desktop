@@ -14,6 +14,7 @@ import {
   projectLatexVisualDocument,
   serializeLatexVisualBlock,
 } from "./latexVisualDocument";
+import { project, retype, save, walk } from "./latexVisualDocument.testkit";
 
 const document = (body: string, preamble: string) =>
   `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\nAfter text.\n\\end{document}\n`;
@@ -22,27 +23,9 @@ const pseudocode = "\\usepackage{algorithm}\n\\usepackage{algpseudocode}";
 const uppercase = "\\usepackage{algorithm}\n\\usepackage{algorithmic}";
 const twoE = "\\usepackage[ruled,lined]{algorithm2e}";
 
-function walk(node: JSONContent): JSONContent[] {
-  return [node, ...(node.content ?? []).flatMap(walk)];
-}
-function project(source: string) {
-  const projection = projectLatexVisualDocument(source);
-  return { projection, content: structuredClone(projection.content) };
-}
 const algorithm = (source: string) => project(source).content.content![0]!;
 const lines = (source: string) =>
   algorithm(source).content!.map((line) => String(line.attrs!.command));
-function save(source: string, change: (content: JSONContent) => void) {
-  const { projection, content } = project(source);
-  change(content);
-  return applyLatexVisualDocumentChange(source, projection, content)?.source ?? null;
-}
-/** Replace text inside the first text node that contains it. */
-const retype = (from: string, to: string) => (content: JSONContent) => {
-  const node = walk(content).find((item) => item.type === "text" && item.text?.includes(from));
-  if (!node) throw new Error(`no text ${from}`);
-  node.text = node.text!.replace(from, to);
-};
 /** No raw fallback, no-change save, a narrow edit and an edit in the next paragraph. */
 function fidelity(source: string, from: string, to: string) {
   expect(walk(project(source).content).some((node) => node.type === "latexRawBlock")).toBe(false);

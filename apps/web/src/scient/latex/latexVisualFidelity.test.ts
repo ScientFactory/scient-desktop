@@ -1,4 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
+import { walk as nodes } from "./latexVisualDocument.testkit";
 import { describe, expect, it } from "vite-plus/test";
 import { titleEntries, typeInTitleField } from "./latexTitleBlock.testkit";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
@@ -25,10 +26,6 @@ import {
 const r = String.raw;
 const document = (body: string, preamble = "") =>
   `\\documentclass{article}\n${preamble ? `${preamble}\n` : ""}\\begin{document}\n${body}\n\\end{document}`;
-
-function nodes(node: JSONContent): JSONContent[] {
-  return [node, ...(node.content ?? []).flatMap(nodes)];
-}
 
 /** Applies `action` to the first block and returns the accepted source, or null when refused. */
 function edit(source: string, action: (block: JSONContent, doc: JSONContent) => void) {
@@ -63,6 +60,23 @@ function fieldValue(source: string, update: (text: string) => string): string {
   return serializeLatexVisualBlock(paragraph)!;
 }
 
+function editCell(source: string, row: number, column: number, update: (text: string) => string) {
+  return edit(source, (node) => {
+    const cells = node.attrs!.rows[row] as string[];
+    cells[column] = fieldValue(cells[column]!, update);
+  });
+}
+
+const graphicx = "\\usepackage{graphicx}";
+const appendCaption = (node: JSONContent) => {
+  node.attrs!.caption += "X";
+};
+
+const appendToItem = (index: number) => (node: JSONContent) => {
+  node.attrs!.items[index].body += "X";
+};
+const appendX = (text: string) => `${text}X`;
+
 describe("comments inside nested fields", () => {
   it("never treats a commented-out description item as an item", () => {
     const body = r`\begin{description}
@@ -74,16 +88,8 @@ describe("comments inside nested fields", () => {
     const block = firstBlock(source);
     expect(block.attrs?.items.map((item: { label: string }) => item.label)).toEqual(["A", "B"]);
     expect(block.attrs?.editable).toBe(true);
-    expect(
-      edit(source, (node) => {
-        node.attrs!.items[0].body += "X";
-      }),
-    ).toBe(document(body.replace("Beta", "BetaX")));
-    expect(
-      edit(source, (node) => {
-        node.attrs!.items[1].body += "X";
-      }),
-    ).toBe(document(body.replace("Next", "NextX")));
+    expect(edit(source, appendToItem(0))).toBe(document(body.replace("Beta", "BetaX")));
+    expect(edit(source, appendToItem(1))).toBe(document(body.replace("Next", "NextX")));
   });
 
   it("keeps a comment before the first description item in place", () => {
@@ -91,11 +97,7 @@ describe("comments inside nested fields", () => {
       "\\begin{description}\n% \\item[Old] outdated\n\\item[New] latest\n\\end{description}";
     const source = document(body);
     expect(firstBlock(source).attrs?.items).toEqual([{ label: "New", body: "latest" }]);
-    expect(
-      edit(source, (node) => {
-        node.attrs!.items[0].body += "X";
-      }),
-    ).toBe(document(body.replace("latest", "latestX")));
+    expect(edit(source, appendToItem(0))).toBe(document(body.replace("latest", "latestX")));
   });
 
   it("locks a description whose item text contains a comment", () => {
@@ -116,11 +118,7 @@ describe("comments inside nested fields", () => {
       expect(block.attrs?.editable).toBe(true);
       expect(block.attrs?.cellRanges[0][0]).toBeNull();
       expect(block.attrs?.sourceMeta.lockedCells[0][0]).toBe(cell);
-      expect(
-        edit(source, (node) => {
-          node.attrs!.rows[0][1] = fieldValue(node.attrs!.rows[0][1], (text) => `${text}X`);
-        }),
-      ).toBe(source.replace("B\\\\", "BX\\\\"));
+      expect(editCell(source, 0, 1, appendX)).toBe(source.replace("B\\\\", "BX\\\\"));
       expect(
         edit(source, (node) => {
           node.attrs!.rows[0][0] = "Beta";
@@ -139,33 +137,21 @@ describe("comments inside nested fields", () => {
         ["A", "B"],
         ["C", "D"],
       ]);
-      expect(
-        edit(source, (node) => {
-          node.attrs!.rows[1][0] = fieldValue(node.attrs!.rows[1][0], (text) => `${text}X`);
-        }),
-      ).toBe(document(body.replace("C &", "CX &")));
+      expect(editCell(source, 1, 0, appendX)).toBe(document(body.replace("C &", "CX &")));
     }
   });
 
   it("keeps a comment at the end of a cell outside the edited text", () => {
     const body = "\\begin{tabular}{ll}\nA & B % note\n\\\\\nC & D\\\\\n\\end{tabular}";
     const source = document(body);
-    expect(
-      edit(source, (node) => {
-        node.attrs!.rows[0][1] = fieldValue(node.attrs!.rows[0][1], (text) => `${text}X`);
-      }),
-    ).toBe(document(body.replace("B %", "BX %")));
+    expect(editCell(source, 0, 1, appendX)).toBe(document(body.replace("B %", "BX %")));
   });
 
   it("treats an escaped percent sign as cell text", () => {
     const body = "\\begin{tabular}{ll}\n50\\% & B\\\\\n\\end{tabular}";
     const source = document(body);
     expect(firstBlock(source).attrs?.editable).toBe(true);
-    expect(
-      edit(source, (node) => {
-        node.attrs!.rows[0][1] = fieldValue(node.attrs!.rows[0][1], (text) => `${text}X`);
-      }),
-    ).toBe(document(body.replace("B\\\\", "BX\\\\")));
+    expect(editCell(source, 0, 1, appendX)).toBe(document(body.replace("B\\\\", "BX\\\\")));
   });
 
   it("locks the comment in a title, author or date and edits the text beside it", () => {
@@ -198,9 +184,7 @@ describe("comments inside nested fields", () => {
     );
     expect(firstBlock(figure).attrs?.sourceMeta?.captionLocked).toBe(true);
     for (const source of [figure, table]) {
-      const changed = edit(source, (node) => {
-        node.attrs!.caption += "X";
-      });
+      const changed = edit(source, appendCaption);
       expect(changed).toBeNull();
     }
   });
@@ -225,40 +209,49 @@ describe("comments inside nested fields", () => {
 });
 
 describe("caption edits", () => {
-  const graphicx = "\\usepackage{graphicx}";
-  const appendCaption = (node: JSONContent) => {
-    node.attrs!.caption += "X";
-  };
-
-  it("keeps formatting around a figure caption's text", () => {
-    const body =
-      "\\begin{figure}\n\\centering\n\\includegraphics{f}\n\\caption{\\textbf{Beta}}\n\\end{figure}";
-    expect(edit(document(body, graphicx), appendCaption)).toBe(
-      document(body.replace("{Beta}", "{BetaX}"), graphicx),
-    );
-  });
-
-  it("changes only the caption text of a figure without an alignment command", () => {
-    for (const body of [
+  it.each([
+    [
+      "a bold figure caption",
+      "\\begin{figure}\n\\centering\n\\includegraphics{f}\n\\caption{\\textbf{Beta}}\n\\end{figure}",
+      graphicx,
+    ],
+    [
+      "an unaligned figure",
       "\\begin{figure}\n\\includegraphics{f}\n\\caption{Beta}\n\\end{figure}",
+      graphicx,
+    ],
+    [
+      "an indented figure",
       "\\begin{figure}\n  \\includegraphics{f}\n  \\caption{Beta}\n\\end{figure}",
+      graphicx,
+    ],
+    [
+      "a centred CRLF figure with a label",
       "\\begin{figure}[htbp]\r\n\\centering\r\n  \\includegraphics[width=.5\\linewidth]{f}\r\n\\caption{Beta}\\label{fig:a}\r\n\\end{figure}",
+      graphicx,
+    ],
+    [
+      "a caption before its image",
       "\\begin{figure}\n\\caption{Beta}\n\\includegraphics{f}\n\\end{figure}",
-    ]) {
-      expect(edit(document(body, graphicx), appendCaption)).toBe(
-        document(body.replace("{Beta}", "{BetaX}"), graphicx),
-      );
-    }
+      graphicx,
+    ],
+    [
+      "a bold table caption",
+      "\\begin{table}\n  \\caption{\\textbf{Beta}}\n  \\begin{tabular}{ll}A & B\\\\\n  \\end{tabular}\n\\end{table}",
+      "",
+    ],
+  ])("changes only the caption text in %s", (_name, body, preamble) => {
+    expect(edit(document(body, preamble), appendCaption)).toBe(
+      document(body.replace("{Beta}", "{BetaX}"), preamble),
+    );
   });
 
   it("changes only a figure's label text", () => {
     const body =
       "\\begin{figure}\n  \\includegraphics{f}\n  \\caption{Beta}\\label{fig:a}\n\\end{figure}";
-    expect(
-      edit(document(body, graphicx), (node) => {
-        node.attrs!.label = "fig:b";
-      }),
-    ).toBe(document(body.replace("fig:a", "fig:b"), graphicx));
+    expect(editFigure(document(body, graphicx), { label: "fig:b" })).toBe(
+      document(body.replace("fig:a", "fig:b"), graphicx),
+    );
   });
 
   it("locks a figure caption that mixes text and formatting", () => {
@@ -269,37 +262,24 @@ describe("caption edits", () => {
     const changed = edit(source, appendCaption);
     expect(changed === null || changed.includes("\\textbf{Beta}")).toBe(true);
   });
-
-  it("keeps formatting around a table caption's text", () => {
-    const body =
-      "\\begin{table}\n  \\caption{\\textbf{Beta}}\n  \\begin{tabular}{ll}A & B\\\\\n  \\end{tabular}\n\\end{table}";
-    expect(edit(document(body), appendCaption)).toBe(document(body.replace("{Beta}", "{BetaX}")));
-  });
 });
 
 describe("source spelling in edited fields", () => {
   const spellings = ["Beta~one", "Beta--one", "Beta---one", "Beta \\ae{} one", "Beta~3--5"];
-  const appendX = (text: string) => `${text}X`;
 
   it("keeps the spelling of unchanged text in a table cell", () => {
     for (const cell of spellings) {
       const body = `\\begin{tabular}{ll}\n${cell} & B\\\\\n\\end{tabular}`;
-      expect(
-        edit(document(body), (node) => {
-          node.attrs!.rows[0][0] = fieldValue(node.attrs!.rows[0][0], appendX);
-        }),
-      ).toBe(document(body.replace(`${cell} &`, `${cell}X &`)));
+      expect(editCell(document(body), 0, 0, appendX)).toBe(
+        document(body.replace(`${cell} &`, `${cell}X &`)),
+      );
     }
   });
 
   it("keeps the spelling of unchanged text in a description item", () => {
     for (const text of spellings) {
       const body = `\\begin{description}\n\\item[A] ${text}\n\\end{description}`;
-      expect(
-        edit(document(body), (node) => {
-          node.attrs!.items[0].body += "X";
-        }),
-      ).toBe(document(body.replace(text, `${text}X`)));
+      expect(edit(document(body), appendToItem(0))).toBe(document(body.replace(text, `${text}X`)));
     }
   });
 
@@ -315,11 +295,9 @@ describe("source spelling in edited fields", () => {
           "",
         ],
       ] as const) {
-        expect(
-          edit(document(body, preamble), (node) => {
-            node.attrs!.caption += "X";
-          }),
-        ).toBe(document(body.replace(`{${text}}`, `{${text}X}`), preamble));
+        expect(edit(document(body, preamble), appendCaption)).toBe(
+          document(body.replace(`{${text}}`, `{${text}X}`), preamble),
+        );
       }
     }
   });
@@ -357,27 +335,29 @@ describe("source spelling in edited fields", () => {
 describe("field edits that change more than an append", () => {
   it("replaces a word between a nonbreaking space and a dash", () => {
     const body = "\\begin{tabular}{ll}\nBeta~one--two & B\\\\\n\\end{tabular}";
-    expect(
-      edit(document(body), (node) => {
-        node.attrs!.rows[0][0] = fieldValue(node.attrs!.rows[0][0], (text) =>
-          text.replace("one", "three"),
-        );
-      }),
-    ).toBe(document(body.replace("one", "three")));
+    expect(editCell(document(body), 0, 0, (text) => text.replace("one", "three"))).toBe(
+      document(body.replace("one", "three")),
+    );
   });
 
   it("escapes a typed percent sign and keeps a formula in the cell", () => {
     const body = "\\begin{tabular}{ll}\nBeta $x$ & B\\\\\n\\end{tabular}";
-    expect(
-      edit(document(body), (node) => {
-        node.attrs!.rows[0][0] = fieldValue(node.attrs!.rows[0][0], (text) => `${text}5%`);
-      }),
-    ).toBe(document(body.replace("Beta $x$", "Beta 5\\%$x$")));
+    expect(editCell(document(body), 0, 0, (text) => `${text}5%`)).toBe(
+      document(body.replace("Beta $x$", "Beta 5\\%$x$")),
+    );
   });
 });
 
 describe("text next to a control word", () => {
   const twoMacros = "\\newcommand{\\foo}{Foo}\\newcommand{\\footest}{Other}";
+
+  function editAfterMacro(source: string, from: string, to: string) {
+    return edit(source, (block) => {
+      const text = block.content![1]!;
+      expect(text.text).toBe(from);
+      text.text = to;
+    });
+  }
 
   it("draws a macro and the word after it as TeX prints them", () => {
     for (const preamble of ["\\newcommand{\\foo}{Foo}", twoMacros]) {
@@ -388,10 +368,7 @@ describe("text next to a control word", () => {
         ["\\LaTeX test", "\\LaTeX Xtest"],
       ] as const) {
         const source = document(body, preamble);
-        const changed = edit(source, (block) => {
-          expect(block.content![1]!.text).toBe("test");
-          block.content![1]!.text = "Xtest";
-        });
+        const changed = editAfterMacro(source, "test", "Xtest");
         expect(changed).toBe(document(typed, preamble));
       }
       // The review's probe: a space typed after the skipped one is saved so that it prints,
@@ -418,20 +395,14 @@ describe("text next to a control word", () => {
         ]);
       }
       expect(firstBlock(document("\\foo\\ test", preamble)).content![1]!.text).toBe(" test");
-      const changed = edit(document("\\foo{} test", preamble), (block) => {
-        expect(block.content![1]!.text).toBe(" test");
-        block.content![1]!.text = "test";
-      });
+      const changed = editAfterMacro(document("\\foo{} test", preamble), " test", "test");
       expect(changed).toBe(document("\\foo{}test", preamble));
       const macro = nodes(projectLatexVisualDocument(changed!).content).find(
         (node) => node.attrs?.name === "proseMacro",
       );
       expect(macro?.attrs?.argument).toBe("foo");
       // Deleting a visible separator creates the one TeX needs: "Foo.test" to "Footest".
-      const joined = edit(document("\\foo.test", preamble), (block) => {
-        expect(block.content![1]!.text).toBe(".test");
-        block.content![1]!.text = "test";
-      });
+      const joined = editAfterMacro(document("\\foo.test", preamble), ".test", "test");
       expect(joined).toBe(document("\\foo{}test", preamble));
       expect(firstBlock(joined!).content!.map((node) => node.attrs?.argument ?? node.text)).toEqual(
         ["foo", "test"],
@@ -462,20 +433,14 @@ describe("text next to a control word", () => {
       const preamble = `\\newcommand{\\foo}{Foo}\\newcommand{\\foo${word[0]}}{Other}`;
       expect(firstBlock(document(`\\foo ${word}`, preamble)).content![1]!.text).toBe(word);
       const source = document(`\\foo{} ${word}`, preamble);
-      const changed = edit(source, (block) => {
-        expect(block.content![1]!.text).toBe(` ${word}`);
-        block.content![1]!.text = word;
-      });
+      const changed = editAfterMacro(source, ` ${word}`, word);
       expect(changed).toBe(document(`\\foo{}${word}`, preamble));
       const reopened = nodes(projectLatexVisualDocument(changed!).content);
       expect(reopened.find((node) => node.attrs?.name === "proseMacro")?.attrs?.argument).toBe(
         "foo",
       );
       // Deleting a visible separator creates the one TeX needs.
-      const joined = edit(document(`\\foo.${word}`, preamble), (block) => {
-        expect(block.content![1]!.text).toBe(`.${word}`);
-        block.content![1]!.text = word;
-      });
+      const joined = editAfterMacro(document(`\\foo.${word}`, preamble), `.${word}`, word);
       expect(joined).toBe(document(`\\foo{}${word}`, preamble));
       expect(firstBlock(joined!).content!.map((node) => node.attrs?.argument ?? node.text)).toEqual(
         ["foo", word],
@@ -517,10 +482,7 @@ describe("text next to a control word", () => {
   it("deletes the gap between a macro and a number", () => {
     const preamble = "\\newcommand{\\foo}{Foo}";
     expect(firstBlock(document("\\foo 123", preamble)).content![1]!.text).toBe("123");
-    const changed = edit(document("\\foo{} 123", preamble), (block) => {
-      expect(block.content![1]!.text).toBe(" 123");
-      block.content![1]!.text = "123";
-    });
+    const changed = editAfterMacro(document("\\foo{} 123", preamble), " 123", "123");
     expect(changed).toBe(document("\\foo{}123", preamble));
     const reopened = firstBlock(changed!);
     expect(reopened.type).toBe("paragraph");
@@ -529,10 +491,7 @@ describe("text next to a control word", () => {
       "123",
     ]);
     // Deleting a visible separator before a number needs none: a digit ends the name.
-    const joined = edit(document("\\foo.123", preamble), (block) => {
-      expect(block.content![1]!.text).toBe(".123");
-      block.content![1]!.text = "123";
-    });
+    const joined = editAfterMacro(document("\\foo.123", preamble), ".123", "123");
     expect(joined).toBe(document("\\foo123", preamble));
     expect(firstBlock(joined!).content?.map((node) => node.attrs?.argument ?? node.text)).toEqual([
       "foo",
@@ -940,7 +899,6 @@ function editTwice(
   return again?.source ?? null;
 }
 
-const graphicx = "\\usepackage{graphicx}";
 const simpleFigure = (caption: string) =>
   `\\begin{figure}\n\\centering\n\\includegraphics{f}\n\\caption{${caption}}\n\\end{figure}`;
 const descriptionItem = (body: string) =>
@@ -967,11 +925,7 @@ describe("literal text, spacing and references inside fields", () => {
   it("shows literal text in a cell with its spaces and never edits that cell", () => {
     const body = oneCellTable("Beta \\verb|a  b|");
     expect(firstBlock(document(body)).attrs?.rows[0][0]).toBe("Beta \\verb|a  b|");
-    expect(
-      edit(document(body), (node) => {
-        node.attrs!.rows[0][0] = fieldValue(node.attrs!.rows[0][0], (text) => `X${text}`);
-      }),
-    ).toBeNull();
+    expect(editCell(document(body), 0, 0, (text) => `X${text}`)).toBeNull();
   });
 
   it("keeps a reference or citation beside the typed text as written", () => {
@@ -1231,100 +1185,75 @@ describe("commented-out float captions", () => {
       "\\begin{table}\n% \\caption{Fake}\n\\caption{Real}\n\\begin{tabular}{ll}A & B\\\\\\end{tabular}\n\\end{table}";
     const source = document(body);
     expect(firstBlock(source).attrs?.caption).toBe("Real");
-    expect(
-      edit(source, (node) => {
-        node.attrs!.caption += "X";
-      }),
-    ).toBe(document(body.replace("{Real}", "{RealX}")));
+    expect(edit(source, appendCaption)).toBe(document(body.replace("{Real}", "{RealX}")));
   });
 });
+
+function editFigure(source: string, fields: Record<string, string | boolean>) {
+  return edit(source, (node) => {
+    Object.assign(node.attrs!, fields);
+  });
+}
 
 describe("figure caption removal and read-only captions", () => {
   const body =
     "\\begin{figure}\n  \\includegraphics{f}\n  \\caption{A}\\label{fig:a}\n\\end{figure}";
 
   it("keeps an empty caption when its text is deleted", () => {
-    expect(
-      edit(document(body, graphicx), (node) => {
-        node.attrs!.caption = "";
-      }),
-    ).toBe(document(body.replace("{A}", "{}"), graphicx));
+    expect(editFigure(document(body, graphicx), { caption: "" })).toBe(
+      document(body.replace("{A}", "{}"), graphicx),
+    );
   });
 
   it("removes only the caption and label commands when the caption is removed", () => {
     for (const eol of ["\n", "\r\n"]) {
       const source = document(body.replaceAll("\n", eol), graphicx);
-      expect(
-        edit(source, (node) => {
-          Object.assign(node.attrs!, { caption: "", captionRemoved: true, label: "" });
-        }),
-      ).toBe(document(`\\begin{figure}${eol}  \\includegraphics{f}${eol}\\end{figure}`, graphicx));
+      expect(editFigure(source, { caption: "", captionRemoved: true, label: "" })).toBe(
+        document(`\\begin{figure}${eol}  \\includegraphics{f}${eol}\\end{figure}`, graphicx),
+      );
     }
   });
 
   it("removes only the label command when the label is cleared", () => {
-    expect(
-      edit(document(body, graphicx), (node) => {
-        node.attrs!.label = "";
-      }),
-    ).toBe(document(body.replace("\\label{fig:a}", ""), graphicx));
+    expect(editFigure(document(body, graphicx), { label: "" })).toBe(
+      document(body.replace("\\label{fig:a}", ""), graphicx),
+    );
   });
 
   it("keeps a comment at a caption's end when editing or removing the caption", () => {
     const figure = body.replace("{A}", "{A% secret\n}");
     const source = document(figure, graphicx);
-    expect(
-      edit(source, (node) => {
-        node.attrs!.caption += "X";
-      }),
-    ).toBe(document(figure.replace("{A%", "{AX%"), graphicx));
-    expect(
-      edit(source, (node) => {
-        Object.assign(node.attrs!, { caption: "", captionRemoved: true, label: "" });
-      }),
-    ).toBeNull();
+    expect(edit(source, appendCaption)).toBe(document(figure.replace("{A%", "{AX%"), graphicx));
+    expect(editFigure(source, { caption: "", captionRemoved: true, label: "" })).toBeNull();
   });
 
   it("keeps a caption with a comment read-only and the rest of the figure editable", () => {
-    for (const caption of ["Beta% note\nnext"]) {
-      const figure = body.replace("{A}", `{${caption}}`);
-      const source = document(figure, graphicx);
-      const block = firstBlock(source);
-      expect(block.type).toBe("latexRichPreview");
-      expect(block.attrs?.editable).toBe(true);
-      expect(block.attrs?.sourceMeta?.captionLocked).toBe(true);
-      expect(
-        edit(source, (node) => {
-          node.attrs!.label = "fig:b";
-        }),
-      ).toBe(document(figure.replace("fig:a", "fig:b"), graphicx));
-      expect(
-        edit(source, (node) => {
-          node.attrs!.path = "g";
-        }),
-      ).toBe(document(figure.replace("{f}", "{g}"), graphicx));
-      // The width is spliced into the image's own options, around the caption.
-      expect(
-        edit(source, (node) => {
-          node.attrs!.figureWidth = "0.5\\linewidth";
-        }),
-      ).toBe(
-        document(
-          figure.replace("\\includegraphics{f}", "\\includegraphics[width=0.5\\linewidth]{f}"),
-          graphicx,
-        ),
-      );
-      for (const change of [
-        { caption: "", captionRemoved: true, label: "" },
-        { caption: "Other" },
-        { caption: "Other", figureWidth: "0.5\\linewidth" },
-      ])
-        expect(
-          edit(source, (node) => {
-            Object.assign(node.attrs!, change);
-          }),
-        ).toBeNull();
-    }
+    const caption = "Beta% note\nnext";
+    const figure = body.replace("{A}", `{${caption}}`);
+    const source = document(figure, graphicx);
+    const block = firstBlock(source);
+    expect(block.type).toBe("latexRichPreview");
+    expect(block.attrs?.editable).toBe(true);
+    expect(block.attrs?.sourceMeta?.captionLocked).toBe(true);
+    expect(editFigure(source, { label: "fig:b" })).toBe(
+      document(figure.replace("fig:a", "fig:b"), graphicx),
+    );
+    expect(editFigure(source, { path: "g" })).toBe(
+      document(figure.replace("{f}", "{g}"), graphicx),
+    );
+    // The width is spliced into the image's own options, around the caption.
+    expect(editFigure(source, { figureWidth: "0.5\\linewidth" })).toBe(
+      document(
+        figure.replace("\\includegraphics{f}", "\\includegraphics[width=0.5\\linewidth]{f}"),
+        graphicx,
+      ),
+    );
+    for (const change of [
+      { caption: "", captionRemoved: true, label: "" },
+      { caption: "Other" },
+      { caption: "Other", figureWidth: "0.5\\linewidth" },
+    ])
+      expect(editFigure(source, change)).toBeNull();
   });
 });
 
@@ -1345,16 +1274,12 @@ describe("figures whose caption has maths, references or citations", () => {
       expect(block.attrs?.editable).toBe(true);
       expect(block.attrs?.sourceMeta?.captionRich).toBe(true);
       expect(block.attrs?.caption).toBe(caption);
-      expect(
-        edit(source, (node) => {
-          node.attrs!.caption = `${caption} More`;
-        }),
-      ).toBe(document(body.replace(`${caption}}`, `${caption} More}`), graphicx));
-      expect(
-        edit(source, (node) => {
-          node.attrs!.label = "fig:z";
-        }),
-      ).toBe(document(body.replace("fig:a}", "fig:z}"), graphicx));
+      expect(editFigure(source, { caption: `${caption} More` })).toBe(
+        document(body.replace(`${caption}}`, `${caption} More}`), graphicx),
+      );
+      expect(editFigure(source, { label: "fig:z" })).toBe(
+        document(body.replace("fig:a}", "fig:z}"), graphicx),
+      );
     }
   });
 
@@ -1380,11 +1305,7 @@ describe("figures whose caption has maths, references or citations", () => {
       }),
     ).toBe(document(body.replace("Rate", "Speed"), graphicx));
     // Renaming it is a source edit (the label rename), not a field patch.
-    expect(
-      edit(source, (node) => {
-        node.attrs!.label = "fig:z";
-      }),
-    ).toBeNull();
+    expect(editFigure(source, { label: "fig:z" })).toBeNull();
   });
 
   it("never takes a commented-out image for the figure's image", () => {
@@ -1404,16 +1325,8 @@ describe("figures whose caption has maths, references or citations", () => {
       "\\begin{figure}\n% \\includegraphics[width=1cm]{old}\n\\includegraphics{new}\n\\caption{Test $x$.}\n\\end{figure}";
     const live = document(body, graphicx);
     expect(firstBlock(live).attrs?.path).toBe("new");
-    expect(
-      edit(live, (node) => {
-        node.attrs!.path = "g";
-      }),
-    ).toBe(document(body.replace("{new}", "{g}"), graphicx));
-    expect(
-      edit(live, (node) => {
-        node.attrs!.figureWidth = "3cm";
-      }),
-    ).toBe(
+    expect(editFigure(live, { path: "g" })).toBe(document(body.replace("{new}", "{g}"), graphicx));
+    expect(editFigure(live, { figureWidth: "3cm" })).toBe(
       document(
         body.replace("\\includegraphics{new}", "\\includegraphics[width=3cm]{new}"),
         graphicx,
@@ -1421,63 +1334,37 @@ describe("figures whose caption has maths, references or citations", () => {
     );
   });
 
-  it("refuses a label rename through a read-only caption of a figure inside a container", () => {
-    // The re-check's probe: inside center, both \label{b} and \ref{b} were written.
-    const original = document(
-      "\\section{T}\\label{a}\n\n\\begin{center}\n\\begin{figure}\n\\includegraphics{f}\n\\caption{\\mystery{x} and \\ref{a}.}\n\\end{figure}\n\\end{center}",
-      graphicx,
-    );
-    const renamed = renameLatexLabel(original, "a", "b");
-    if ("error" in renamed) throw new Error(renamed.error);
-    expect(renamed.edit.patches).toHaveLength(2);
-    expect(latexSourceEditKeepsLocks(projectLatexVisualDocument(original), renamed.edit)).toBe(
-      false,
-    );
-    // An editable nested caption's reference is renamed with the label.
-    const editable = original.replace("\\mystery{x}", "$x$");
-    const allowed = renameLatexLabel(editable, "a", "b");
-    if ("error" in allowed) throw new Error(allowed.error);
-    expect(latexSourceEditKeepsLocks(projectLatexVisualDocument(editable), allowed.edit)).toBe(
-      true,
-    );
-  });
-
-  it("refuses a label rename that would write inside a read-only caption", () => {
-    // The review's probe: the caption is locked, so its \\ref may not change either.
-    const original = document(
-      "\\section{T}\\label{a}\n\n\\begin{figure}\n\\includegraphics{f}\n\\caption{\\mystery{x} and \\ref{a}.}\n\\end{figure}",
-      graphicx,
-    );
-    const renamed = renameLatexLabel(original, "a", "b");
-    if ("error" in renamed) throw new Error(renamed.error);
-    expect(renamed.edit.patches).toHaveLength(2);
-    expect(latexSourceEditKeepsLocks(projectLatexVisualDocument(original), renamed.edit)).toBe(
-      false,
-    );
-    // An editable caption's reference is renamed with the label.
-    const editable = original.replace("\\mystery{x}", "$x$");
-    const allowed = renameLatexLabel(editable, "a", "b");
-    if ("error" in allowed) throw new Error(allowed.error);
-    expect(latexSourceEditKeepsLocks(projectLatexVisualDocument(editable), allowed.edit)).toBe(
-      true,
-    );
-  });
+  it.each(["at top level", "inside center"])(
+    "refuses a rename through a locked caption and allows one through an editable caption %s",
+    (location) => {
+      const body =
+        "\\begin{figure}\n\\includegraphics{f}\n\\caption{\\mystery{x} and \\ref{a}.}\n\\end{figure}";
+      const container =
+        location === "inside center" ? "\\begin{center}\n" + body + "\n\\end{center}" : body;
+      const original = document("\\section{T}\\label{a}\n\n" + container, graphicx);
+      const renamed = renameLatexLabel(original, "a", "b");
+      if ("error" in renamed) throw new Error(renamed.error);
+      expect(renamed.edit.patches).toHaveLength(2);
+      expect(latexSourceEditKeepsLocks(projectLatexVisualDocument(original), renamed.edit)).toBe(
+        false,
+      );
+      // An editable caption's reference is renamed with the label.
+      const editable = original.replace("\\mystery{x}", "$x$");
+      const allowed = renameLatexLabel(editable, "a", "b");
+      if ("error" in allowed) throw new Error(allowed.error);
+      expect(latexSourceEditKeepsLocks(projectLatexVisualDocument(editable), allowed.edit)).toBe(
+        true,
+      );
+    },
+  );
 
   it("draws a caption Visual cannot edit exactly read-only", () => {
     const source = document(figure("A \\mystery{x}."), graphicx);
     const block = firstBlock(source);
     expect(block.attrs?.editable).toBe(true);
     expect(block.attrs?.sourceMeta?.captionLocked).toBe(true);
-    expect(
-      edit(source, (node) => {
-        node.attrs!.caption = "Other";
-      }),
-    ).toBeNull();
-    expect(
-      edit(source, (node) => {
-        node.attrs!.label = "fig:z";
-      }),
-    ).toBe(source.replace("fig:a}", "fig:z}"));
+    expect(editFigure(source, { caption: "Other" })).toBeNull();
+    expect(editFigure(source, { label: "fig:z" })).toBe(source.replace("fig:a}", "fig:z}"));
   });
 
   it("changes a figure's width, placement, alignment and star around a read-only caption", () => {
@@ -1487,46 +1374,24 @@ describe("figures whose caption has maths, references or citations", () => {
       graphicx,
     );
     expect(firstBlock(source).attrs?.sourceMeta?.captionLocked).toBe(true);
-    expect(
-      edit(source, (node) => {
-        node.attrs!.figureWidth = "3cm";
-      }),
-    ).toBe(source.replace("\\includegraphics{f}", "\\includegraphics[width=3cm]{f}"));
-    expect(
-      edit(source, (node) => {
-        node.attrs!.figurePlacement = "t";
-        node.attrs!.figureStarred = true;
-      }),
-    ).toBe(
+    expect(editFigure(source, { figureWidth: "3cm" })).toBe(
+      source.replace("\\includegraphics{f}", "\\includegraphics[width=3cm]{f}"),
+    );
+    expect(editFigure(source, { figurePlacement: "t", figureStarred: true })).toBe(
       source
         .replace("\\begin{figure}", "\\begin{figure*}[t]")
         .replace("\\end{figure}", "\\end{figure*}"),
     );
     const centred = source.replace("\\includegraphics", "\\centering\n\\includegraphics");
-    expect(
-      edit(centred, (node) => {
-        node.attrs!.figureAlignment = "left";
-        node.attrs!.figureWidth = "3cm";
-      }),
-    ).toBe(
+    expect(editFigure(centred, { figureAlignment: "left", figureWidth: "3cm" })).toBe(
       centred
         .replace("\\centering", "\\raggedright")
         .replace("\\includegraphics{f}", "\\includegraphics[width=3cm]{f}"),
     );
     // The caption itself stays read-only, alone or with a width change.
-    expect(
-      edit(source, (node) => {
-        node.attrs!.figureWidth = "3cm";
-        node.attrs!.caption = "Other";
-      }),
-    ).toBeNull();
+    expect(editFigure(source, { figureWidth: "3cm", caption: "Other" })).toBeNull();
     const labelled = source.replace("\\mystery{x}}", "\\mystery{x}\\label{a}}");
-    expect(
-      edit(labelled, (node) => {
-        node.attrs!.figureWidth = "3cm";
-        node.attrs!.label = "";
-      }),
-    ).toBeNull();
+    expect(editFigure(labelled, { figureWidth: "3cm", label: "" })).toBeNull();
   });
 
   it("appends to a rich caption that ends in a brace group", () => {
@@ -1574,16 +1439,10 @@ describe("figures whose caption has maths, references or citations", () => {
         Object.assign(node, withLatexFieldEdits(node, [[["caption"], edited]]));
       }),
     ).toBe(source.replace("Rate $x$ end.", "Rate  end."));
-    expect(
-      edit(source, (node) => {
-        node.attrs!.caption = "Rate  end.";
-      }),
-    ).toBe(source.replace("Rate $x$ end.", "Rate  end."));
-    expect(
-      edit(source, (node) => {
-        node.attrs!.caption = "";
-      }),
-    ).toBe(source.replace("Rate $x$ end.", ""));
+    expect(editFigure(source, { caption: "Rate  end." })).toBe(
+      source.replace("Rate $x$ end.", "Rate  end."),
+    );
+    expect(editFigure(source, { caption: "" })).toBe(source.replace("Rate $x$ end.", ""));
   });
 
   it("changes a width whose value holds a space", () => {
@@ -1593,22 +1452,17 @@ describe("figures whose caption has maths, references or citations", () => {
         `\\begin{figure}\n\\includegraphics[width=${value}, angle=0]{f}\n\\caption{A \\mystery{x}}\n\\end{figure}`,
         graphicx,
       );
-      expect(
-        edit(source, (node) => {
-          node.attrs!.figureWidth = "3cm";
-        }),
-        value,
-      ).toBe(source.replace(`width=${value},`, "width=3cm,"));
+      expect(editFigure(source, { figureWidth: "3cm" }), value).toBe(
+        source.replace(`width=${value},`, "width=3cm,"),
+      );
     }
     const plain = document(
       "\\begin{figure}\n\\includegraphics[width=2 cm]{f}\n\\end{figure}",
       graphicx,
     );
-    expect(
-      edit(plain, (node) => {
-        node.attrs!.figureWidth = "3cm";
-      }),
-    ).toBe(plain.replace("width=2 cm", "width=3cm"));
+    expect(editFigure(plain, { figureWidth: "3cm" })).toBe(
+      plain.replace("width=2 cm", "width=3cm"),
+    );
   });
 
   it("changes a width with spaces beside the equals sign, keeping them", () => {
@@ -1629,12 +1483,9 @@ describe("figures whose caption has maths, references or citations", () => {
           (node) => node.attrs?.kind === "figure",
         );
         expect(figure?.attrs?.figureWidth, written + caption).toBe(value);
-        expect(
-          edit(source, (node) => {
-            node.attrs!.figureWidth = "3cm";
-          }),
-          written + caption,
-        ).toBe(source.replace(written, written.replace(value, "3cm")));
+        expect(editFigure(source, { figureWidth: "3cm" }), written + caption).toBe(
+          source.replace(written, written.replace(value, "3cm")),
+        );
       }
   });
 
@@ -1646,23 +1497,13 @@ describe("figures whose caption has maths, references or citations", () => {
     );
     const before = after.replace("[width=2cm% keep this\n]", "[% keep this\nwidth=2cm]");
     for (const source of [after, before])
-      expect(
-        edit(source, (node) => {
-          node.attrs!.figureWidth = "3cm";
-        }),
-      ).toBe(source.replace("width=2cm", "width=3cm"));
+      expect(editFigure(source, { figureWidth: "3cm" })).toBe(
+        source.replace("width=2cm", "width=3cm"),
+      );
     // A value with a comment inside is refused, and removing the key never cuts a comment.
     const split = after.replace("width=2cm% keep this\n", "width=2% split\ncm");
-    expect(
-      edit(split, (node) => {
-        node.attrs!.figureWidth = "3cm";
-      }),
-    ).toBeNull();
-    expect(
-      edit(before, (node) => {
-        node.attrs!.figureWidth = "";
-      }),
-    ).toBeNull();
+    expect(editFigure(split, { figureWidth: "3cm" })).toBeNull();
+    expect(editFigure(before, { figureWidth: "" })).toBeNull();
   });
 
   it("keeps a figure with unknown material beside the image as source", () => {

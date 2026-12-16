@@ -557,6 +557,18 @@ describe("what a body definition can reach", () => {
   const kinds = (source: string) =>
     projectLatexVisualDocument(source).blocks.map((block) => block.node.type);
 
+  function expectEditableProse(source: string, from: string, to: string) {
+    const projection = projectLatexVisualDocument(source);
+    expect(
+      applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))?.edit
+        .patches,
+    ).toEqual([]);
+    expect(
+      applyLatexVisualDocumentChange(source, projection, replaceText(projection.content, from, to))
+        ?.source,
+    ).toBe(source.replace(from, to));
+  }
+
   it("reads a quotation with the definitions in force where it stands", () => {
     const source = document(
       String.raw`\let\qtynum\othernum
@@ -590,38 +602,62 @@ After.`),
     ).toEqual(["latexRichPreview", "latexRawBlock", "latexRawBlock"]);
   });
 
-  it("stops at a name built with csname or an environment a definition changed", () => {
-    expect(
-      kinds(
-        document(String.raw`\long\def\hide#1.{}
+  it.each([
+    [
+      "a name built with csname",
+      String.raw`\long\def\hide#1.{}
 
 \csname hide\endcsname
 
-Secret.`),
-      ).at(-1),
-    ).toBe("latexRawBlock");
-    expect(
-      kinds(
-        document(String.raw`\let\itemize\enumerate
+Secret.`,
+    ],
+    [
+      "an environment changed by a definition",
+      String.raw`\let\itemize\enumerate
 \let\enditemize\endenumerate
 
 \begin{itemize}
 \item Secret.
-\end{itemize}`),
-      ).at(-1),
-    ).toBe("latexRawBlock");
-  });
-
-  it("stops at a counter value that calls a command", () => {
-    expect(
-      kinds(
-        document(String.raw`\newcommand{\startnum}{1\gdef\emph##1{}}
+\end{itemize}`,
+    ],
+    [
+      "a counter value that calls a command",
+      String.raw`\newcommand{\startnum}{1\gdef\emph##1{}}
 \setcounter{section}{\startnum}
 
-\emph{Secret.}`),
-      ).at(-1),
-    ).toBe("latexRawBlock");
-    // Numbers and counter values are read where they stand.
+\emph{Secret.}`,
+    ],
+    [
+      "a running head whose replacement changes definitions",
+      String.raw`\renewcommand{\sectionmark}[1]{\gdef\emph##1{}}
+
+\section{A}
+
+\emph{Secret.}`,
+    ],
+    [
+      "a copy of an already changed internal command",
+      String.raw`\makeatletter
+\def\@startsection#1#2#3#4#5#6#7{}
+\let\backup\@startsection
+\makeatother
+
+\section{Secret}`,
+    ],
+    [
+      "a running head copied from an opaque command",
+      String.raw`\newcommand{\hideit}[1]{\gdef\emph##1{}}
+\let\sectionmark\hideit
+
+\section{A}
+
+\emph{Secret.}`,
+    ],
+  ])("keeps the final block as source after %s", (_name, body) => {
+    expect(kinds(document(body)).at(-1)).toBe("latexRawBlock");
+  });
+
+  it("reads numbers and counter values where they stand", () => {
     expect(
       kinds(
         document(String.raw`\setcounter{section}{\value{figure} + 2}
@@ -629,18 +665,6 @@ Secret.`),
 \emph{Shown.}`),
       ),
     ).toEqual(["latexRichPreview", "paragraph"]);
-  });
-
-  it("stops at a running head whose replacement changes definitions", () => {
-    expect(
-      kinds(
-        document(String.raw`\renewcommand{\sectionmark}[1]{\gdef\emph##1{}}
-
-\section{A}
-
-\emph{Secret.}`),
-      ).at(-1),
-    ).toBe("latexRawBlock");
   });
 
   it("keeps drawing after a new command that changes state, until it is used", () => {
@@ -653,32 +677,12 @@ Middle words.\r
 \r
 After words.`);
     const source = body(String.raw`\newcommand`);
-    expect(kinds(source)).toEqual([
-      "latexRichPreview",
-      "paragraph",
-      "latexRawBlock",
-      "latexRawBlock",
-    ]);
-    const projection = projectLatexVisualDocument(source);
-    expect(
-      applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))?.edit
-        .patches,
-    ).toEqual([]);
-    expect(
-      applyLatexVisualDocumentChange(
-        source,
-        projection,
-        replaceText(projection.content, "Middle words.", "Middle words, typed."),
-      )?.source,
-    ).toBe(source.replace("Middle words.", "Middle words, typed."));
+    const expected = ["latexRichPreview", "paragraph", "latexRawBlock", "latexRawBlock"];
+    expect(kinds(source)).toEqual(expected);
+    expectEditableProse(source, "Middle words.", "Middle words, typed.");
     // A redefinition reads the same: an earlier call is checked at its own place (Rule T).
     for (const definer of [String.raw`\renewcommand`, String.raw`\providecommand`])
-      expect(kinds(body(definer))).toEqual([
-        "latexRichPreview",
-        "paragraph",
-        "latexRawBlock",
-        "latexRawBlock",
-      ]);
+      expect(kinds(body(definer))).toEqual(expected);
     expect(
       kinds(
         document(
@@ -753,18 +757,7 @@ After words.`);
       String.raw`\newcommand{\enterkey}{\raisebox{-1pt}{\includegraphics[height=1em]{keys/enter}}}`,
     );
     expect(kinds(source).at(-1)).toBe("paragraph");
-    const projection = projectLatexVisualDocument(source);
-    expect(
-      applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))?.edit
-        .patches,
-    ).toEqual([]);
-    expect(
-      applyLatexVisualDocumentChange(
-        source,
-        projection,
-        replaceText(projection.content, "After words.", "After words, typed."),
-      )?.source,
-    ).toBe(source.replace("After words.", "After words, typed."));
+    expectEditableProse(source, "After words.", "After words, typed.");
     expect(
       kinds(
         body(String.raw`\def\enterkey{\begin{tikzpicture}\draw (0,0) -- (1,0);\end{tikzpicture}}`),
@@ -809,19 +802,6 @@ After.`),
     ).toEqual(["latexRichPreview", "latexRawBlock", "paragraph"]);
   });
 
-  it("counts a copy of a changed internal command as no restore", () => {
-    expect(
-      kinds(
-        document(String.raw`\makeatletter
-\def\@startsection#1#2#3#4#5#6#7{}
-\let\backup\@startsection
-\makeatother
-
-\section{Secret}`),
-      ).at(-1),
-    ).toBe("latexRawBlock");
-  });
-
   it("stops after an argument that a macro passes on without a group", () => {
     for (const call of ["\\applyit{", "\\applyit%\n{"])
       expect(
@@ -845,18 +825,7 @@ ${call}\\def\\emph#1{}}
     ).toBe("paragraph");
   });
 
-  it("stops at a copy of a command whose meaning Visual cannot read", () => {
-    // The class calls a running head by itself: the copy is judged where it stands.
-    expect(
-      kinds(
-        document(String.raw`\newcommand{\hideit}[1]{\gdef\emph##1{}}
-\let\sectionmark\hideit
-
-\section{A}
-
-\emph{Secret.}`),
-      ).at(-1),
-    ).toBe("latexRawBlock");
+  it("keeps drawing through successive copies of a built-in until it is used", () => {
     // A copy of a built-in still draws until it is used; copying it again does not use it.
     expect(
       kinds(

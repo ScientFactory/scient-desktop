@@ -1,32 +1,29 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 import { inlineLatexLiteralOutsideArguments, inlineLatexLiteralSource } from "./latexLiteral";
 import { renameLatexLabel } from "./latexLabelAuthoring";
 import { assembleVisualProject } from "./latexProjectVisual";
 import { latexKeptEnds, type LatexKeptRuns } from "./latexEditRanges";
+import { project, save, walk } from "./latexVisualDocument.testkit";
 
 const document = (body: string, preamble = "\\usepackage{minted,listings,fancyvrb}") =>
   `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\nAfter text.\n\\end{document}\n`;
 const crlf = (source: string) => source.replace(/\n/gu, "\r\n");
 
-function walk(node: JSONContent): JSONContent[] {
-  return [node, ...(node.content ?? []).flatMap(walk)];
-}
-function project(source: string) {
-  const projection = projectLatexVisualDocument(source);
-  return { projection, content: structuredClone(projection.content) };
-}
 /** The first top-level node, which every case places before the trailing paragraph. */
 function first(source: string) {
   return project(source).content.content![0]!;
 }
-function save(source: string, change: (content: JSONContent) => void) {
-  const { projection, content } = project(source);
-  change(content);
-  return applyLatexVisualDocumentChange(source, projection, content)?.source ?? null;
-}
 const codeBlock = (content: JSONContent) => content.content![0]!;
+function editCode(
+  source: string,
+  fields: { body?: string; label?: string; caption?: string | null },
+) {
+  return save(source, (content) => {
+    Object.assign(codeBlock(content).attrs!, fields);
+  });
+}
+
 const editNeighbour = (content: JSONContent) => {
   const after = walk(content).find((node) => node.text?.includes("After text."))!;
   after.text = after.text!.replace("After", "Later");
@@ -74,20 +71,14 @@ describe("minted", () => {
     const source = crlf(document("\\begin{minted}\n[autogobble]{c++}\n\tint x;\n\\end{minted}"));
     expect(first(source).attrs!.body).toBe("\tint x;");
     fidelity(source, "int x;", "int y;");
-    expect(
-      save(source, (content) => {
-        codeBlock(content).attrs!.body = "\tint x;\n\tint y;";
-      }),
-    ).toBe(source.replace("\tint x;", "\tint x;\r\n\tint y;"));
+    expect(editCode(source, { body: "\tint x;\n\tint y;" })).toBe(
+      source.replace("\tint x;", "\tint x;\r\n\tint y;"),
+    );
   });
 
   it("refuses a body line that would close the environment", () => {
     const source = document("\\begin{minted}{python}\nx\n\\end{minted}");
-    expect(
-      save(source, (content) => {
-        codeBlock(content).attrs!.body = "x\n\\end{minted}\ny";
-      }),
-    ).toBeNull();
+    expect(editCode(source, { body: "x\n\\end{minted}\ny" })).toBeNull();
   });
 
   it("shows a listing float caption and patches only edited caption, label or body bytes", () => {
@@ -102,21 +93,11 @@ describe("minted", () => {
       sourceMeta: { float: true, listingPresentation: { captionPosition: "b" } },
     });
     fidelity(source, "print(1)", "print(2)");
-    expect(
-      save(source, (content) => {
-        codeBlock(content).attrs!.caption = "Hello planet";
-      }),
-    ).toBe(source.replace("world", "planet"));
-    expect(
-      save(source, (content) => {
-        codeBlock(content).attrs!.label = "lst:greeting";
-      }),
-    ).toBe(source.replace("lst:hello", "lst:greeting"));
-    expect(
-      save(source, (content) => {
-        codeBlock(content).attrs!.caption = null;
-      }),
-    ).toBeNull();
+    expect(editCode(source, { caption: "Hello planet" })).toBe(source.replace("world", "planet"));
+    expect(editCode(source, { label: "lst:greeting" })).toBe(
+      source.replace("lst:hello", "lst:greeting"),
+    );
+    expect(editCode(source, { caption: null })).toBeNull();
   });
 
   it("keeps a caption the text mapper cannot edit visible and locked", () => {
@@ -128,11 +109,7 @@ describe("minted", () => {
       sourceMeta: { captionLocked: true, listingPresentation: { captionPosition: "t" } },
     });
     fidelity(source, "print(1)", "print(2)");
-    expect(
-      save(source, (content) => {
-        codeBlock(content).attrs!.caption = "Cost";
-      }),
-    ).toBeNull();
+    expect(editCode(source, { caption: "Cost" })).toBeNull();
   });
 
   it("renders an included minted file as a locked file reference", () => {
@@ -301,12 +278,9 @@ describe("inline code", () => {
 });
 
 describe("review findings", () => {
+  const setBody = (source: string, body: string) => editCode(source, { body });
   const raw = (source: string) =>
     walk(project(source).content).some((node) => node.type === "latexRawBlock");
-  const setBody = (source: string, body: string) =>
-    save(source, (content) => {
-      codeBlock(content).attrs!.body = body;
-    });
 
   // Finding 2: the package ends the body at its closing text anywhere in a line.
   it.each([
@@ -426,39 +400,31 @@ describe("review findings", () => {
     expect(save(source, () => {})).toBe(source);
   });
 
-  // Re-check BD12: a body setting holds for the code after it, not before it.
-  it("scopes a body setting to the code after it", () => {
-    const source = document(
-      "\\begin{lstlisting}\nhello\n\\end{lstlisting}\n\n\\lstset{escapechar=@}\n\n\\begin{lstlisting}\n@\\textbf{hi}@\n\\end{lstlisting}",
-      "\\usepackage{listings}",
-    );
-    expect(codeBlock(project(source).content).attrs!.sourceMeta.codeLocked).toBeUndefined();
-    expect(
-      save(source, (content) => {
-        codeBlock(content).attrs!.body = "bye";
-      }),
-    ).toBe(source.replace("hello", "bye"));
-    lockedCode(source, (content) => content.content![2]!);
-  });
-
-  // Re-check R12: identical listings on either side of a setting are read where each stands.
+  const escaped = "@\\textbf{hi}@";
+  const listings = "\\usepackage{listings}";
+  const escapeSetting = "\\lstset{escapechar=@}";
   it.each([
-    ["\\lstset{escapechar=@}", ""],
-    ["\\lstset{style=demo}", "\\lstdefinestyle{demo}{escapechar=@}"],
-  ])("scopes %s to the identical listing after it", (setting, preamble) => {
-    const code = "\\begin{lstlisting}\n@\\textbf{hi}@\n\\end{lstlisting}";
-    const source = document(
-      `${code}\n\n${setting}\n\n${code}`,
-      `\\usepackage{listings}\n${preamble}`,
-    );
-    expect(codeBlock(project(source).content).attrs!.sourceMeta.codeLocked).toBeUndefined();
-    expect(
-      save(source, (content) => {
-        codeBlock(content).attrs!.body = "bye";
-      }),
-    ).toBe(source.replace("@\\textbf{hi}@", "bye"));
-    lockedCode(source, (content) => content.content![2]!);
-  });
+    ["plain text", "hello", escapeSetting, listings],
+    ["identical code", escaped, escapeSetting, listings + "\n"],
+    [
+      "identical code before a style change",
+      escaped,
+      "\\lstset{style=demo}",
+      listings + "\n\\lstdefinestyle{demo}{escapechar=@}",
+    ],
+  ])(
+    "keeps earlier %s editable and locks only the following listing",
+    (_name, before, setting, preamble) => {
+      const codeListing = (body: string) => `\\begin{lstlisting}\n${body}\n\\end{lstlisting}`;
+      const source = document(
+        `${codeListing(before)}\n\n${setting}\n\n${codeListing(escaped)}`,
+        preamble,
+      );
+      expect(first(source).attrs!.sourceMeta.codeLocked).toBeUndefined();
+      expect(editCode(source, { body: "bye" })).toBe(source.replace(before, "bye"));
+      lockedCode(source, (content) => content.content![2]!);
+    },
+  );
 
   // Re-check R7: a macro that sets options or selects a style, through another macro too.
   it.each([
@@ -851,11 +817,9 @@ describe("review findings", () => {
       "\\begin{listing}\n\\begin{minted}[label={Python},frame=single]{python}\nhello\n\\end{minted}\n\\caption{Cost}\\label{lst:real}\n\\end{listing}\nSee \\ref{lst:real}.",
     );
     expect(first(source).attrs).toMatchObject({ caption: "Cost", label: "lst:real" });
-    expect(
-      save(source, (content) => {
-        codeBlock(content).attrs!.label = "lst:new";
-      }),
-    ).toBe(source.replace("\\label{lst:real}", "\\label{lst:new}"));
+    expect(editCode(source, { label: "lst:new" })).toBe(
+      source.replace("\\label{lst:real}", "\\label{lst:new}"),
+    );
   });
 
   // Finding 11: an included listing's caption and label number it.
