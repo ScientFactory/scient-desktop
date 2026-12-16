@@ -96,7 +96,8 @@ export const handoffHistoryRowsSql = (
         positions === undefined
           ? sql``
           : sql`AND position BETWEEN COALESCE((SELECT MAX(position) FROM scient_handoff_history_ranges
-              WHERE source_id = ${sourceId} AND position <= ${positions[0]}), ${positions[0]}) AND ${positions[1]}`
+              WHERE source_id = ${sourceId} AND position <= ${positions[0]}), ${positions[0]}) AND ${positions[1]}
+              AND position + item_count - 1 >= ${positions[0]}`
       }
   )
   SELECT source_id, position, view_thread_id, source_thread_id, source_item_id, fork_position,

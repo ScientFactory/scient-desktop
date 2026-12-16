@@ -1364,24 +1364,33 @@ it.effect("reopens overlapping full and delta handoffs and records delivery once
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("batches captured bodies under row and byte limits without changing selection", () =>
+const observePages =
+  (pages: number[][]): Statement.Transformer =>
+  (statement) => {
+    const [query, params] = statement.compile();
+    if (query.includes("scient_read_turn_items") && query.includes("AS requested")) {
+      const rows = JSON.parse(String(params[0])) as Array<{ bytes: number }>;
+      pages.push(rows.map((r) => r.bytes));
+    }
+    return Effect.succeed(statement);
+  };
+
+it.effect("bounds body reads across budgets without dropping earlier messages that still fit", () =>
   Effect.gen(function* () {
-    const items = Array.from({ length: 190 }, (_, i) =>
-      item(i, i % 9 === 0 ? "x".repeat(100_000) : "item " + i),
-    );
+    const items = Array.from({ length: 540 }, (_, i) => ({
+      ...item(i, i === 4 ? "a" : "A moderately sized message with a newline.\n".repeat(2)),
+      id: TurnItemId.make(`item:01K7W6MFWZ9NBMX6JSF09RD${String(i).padStart(3, "0")}`),
+      runId: RunId.make("e797e69c-7a72-4f1b-a644-5e045b637418"),
+      providerThreadId: ProviderThreadId.make("9c252173-97b0-4311-b75c-13c67390909c"),
+    }));
     const { store, handoff } = yield* fixture(items);
-    const pages: number[][] = [];
-    const observe: Statement.Transformer = (statement) => {
-      const [query, params] = statement.compile();
-      if (query.includes("scient_read_turn_items") && query.includes("AS requested")) {
-        const rows = JSON.parse(String(params[0])) as Array<{ bytes: number }>;
-        pages.push(rows.map((r) => r.bytes));
-      }
-      return Effect.succeed(statement);
-    };
     const coverage = "Earlier history";
-    for (const budget of [80_000, 3_000, 3_100, 3_200]) {
-      pages.length = 0;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE scient_handoff_history SET run_status = 'completed' WHERE source_id = ${handoff.id}`;
+    const messages = items.map((i) => ({ ...historicalMessage(i)!, runStatus: "completed" }));
+    let includedShort = false;
+    for (let budget = 3000; budget <= 3500; budget += 25) {
+      const pages: number[][] = [];
       const result = yield* store
         .resolveContextHistory({
           handoffs: [handoff],
@@ -1389,24 +1398,89 @@ it.effect("batches captured bodies under row and byte limits without changing se
           coverage,
           alreadyDeliveredItemIds: new Set(),
         })
-        .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+        .pipe(Effect.provideService(Statement.CurrentTransformer, observePages(pages)));
+      const expected = selectHistory({ messages, budget, coverage });
+      assert.deepEqual(result.messages, expected.messages);
+      assert.deepEqual(result.omittedItemIds, expected.omittedItemIds);
+      assert.equal(result.context, expected.context);
+      includedShort ||= result.messages.some((m) => m.itemId === items[4]!.id);
+      assert.isAtLeast(pages.length, 1);
+      assert.isAtMost(pages.length, 2, `read too many pages at budget ${budget}`);
+    }
+    assert.isTrue(includedShort);
+  }).pipe(Effect.provide(TestLayer)),
+);
+
+it.effect(
+  "reads eligible oversized bodies alone and limits ordinary pages by bytes and count",
+  () =>
+    Effect.gen(function* () {
+      const items = Array.from({ length: 190 }, (_, i) =>
+        item(
+          i,
+          i === 187 ? "x".repeat(600 * 1024) : i % 9 === 0 ? "x".repeat(100_000) : "item " + i,
+        ),
+      );
+      const { store, handoff } = yield* fixture(items);
+      const pages: number[][] = [];
+      const coverage = "Earlier history";
+      const budget = 3_000_000;
+      const result = yield* store
+        .resolveContextHistory({
+          handoffs: [handoff],
+          budget,
+          coverage,
+          alreadyDeliveredItemIds: new Set(),
+        })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, observePages(pages)));
       const expected = selectHistory({
         messages: items.map((i) => historicalMessage(i)!),
         budget,
         coverage,
       });
       assert.deepEqual(result.messages, expected.messages);
-      assert.deepEqual(result.omittedItemIds, expected.omittedItemIds);
-      assert.equal(result.context, expected.context);
-      if (budget === 80_000) assert.isAbove(pages.length, 1);
-      assert.isBelow(pages.length, 15);
+      assert.lengthOf(result.messages, items.length);
+      assert.isTrue(pages.some((page) => page.some((size) => size > 512 * 1024)));
+      assert.isTrue(
+        pages.some((page) => page.reduce((a, b) => a + b, 0) > 490_000 && page.length > 1),
+      );
       for (const page of pages) {
         assert.isAtMost(page.length, 64);
-        assert.isAtMost(
-          page.reduce((a, b) => a + b, 0),
-          512 * 1024,
-        );
+        if (page.length > 1)
+          assert.isAtMost(
+            page.reduce((a, b) => a + b, 0),
+            512 * 1024,
+          );
       }
+    }).pipe(Effect.provide(TestLayer)),
+);
+
+it.effect("keeps admission order when an inline handoff falls between captured messages", () =>
+  Effect.gen(function* () {
+    const items = [item(0, "First"), item(1, "Answer".repeat(50)), item(3, "Latest".repeat(50))];
+    const { store, handoff } = yield* fixture(items);
+    const { historySource: _source, ...base } = handoff;
+    const inline = historicalMessage(item(4, "Inline".repeat(50)))!;
+    const coverage = "Earlier history";
+    const messages = [...items.map((i) => historicalMessage(i)!), inline];
+    for (const budget of [1200, 1800, 2400]) {
+      const result = yield* store.resolveContextHistory({
+        handoffs: [
+          handoff,
+          {
+            ...base,
+            id: ContextHandoffId.make("inline"),
+            history: { coverage, messages: [inline], omittedItems: 0 },
+          },
+        ],
+        budget,
+        coverage,
+        alreadyDeliveredItemIds: new Set(),
+      });
+      const expected = selectHistory({ messages, budget, coverage });
+      assert.deepEqual(result.messages, expected.messages);
+      assert.deepEqual(result.omittedItemIds, expected.omittedItemIds);
+      assert.equal(result.context, expected.context);
     }
   }).pipe(Effect.provide(TestLayer)),
 );
@@ -1429,7 +1503,18 @@ it.effect("lets unrelated writes commit while selecting captured handoff bodies"
     yield* sql`CREATE TABLE unrelated (value INTEGER)`;
     const reading = yield* Deferred.make<void>();
     const writer = yield* Effect.forkChild(
-      Deferred.await(reading).pipe(Effect.andThen(sql`INSERT INTO unrelated VALUES (1)`)),
+      Deferred.await(reading).pipe(
+        Effect.andThen(sql`INSERT INTO unrelated VALUES (1)`),
+        Effect.andThen(
+          store.apply({
+            id: EventId.make("freeze-during-read"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: item(0, "Changed while selecting"),
+          }),
+        ),
+      ),
     );
     const observe: Statement.Transformer = (statement) =>
       Effect.gen(function* () {
@@ -1453,6 +1538,11 @@ it.effect("lets unrelated writes commit while selecting captured handoff bodies"
       .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
     assert.isTrue(yield* Deferred.isDone(reading));
     yield* Fiber.join(writer);
+    const [updated] = yield* sql<{
+      text: string;
+    }>`SELECT json_extract(payload_json, '$.text') AS text
+      FROM orchestration_v2_projection_turn_items WHERE thread_id=${threadId} AND turn_item_id=${itemBase(0).id}`;
+    assert.equal(updated?.text, "Changed while selecting");
     assert.include(result.context, "Shared summary");
     assert.deepEqual(
       result.messages.map((m) => m.text),

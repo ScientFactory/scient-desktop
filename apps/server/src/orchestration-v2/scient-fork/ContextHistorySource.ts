@@ -454,7 +454,8 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
       .map((message) => ({
         itemId: message.itemId,
         kind: message.kind,
-        bytes: Buffer.byteLength(message.text),
+        role: message.role,
+        minimumBytes: Buffer.byteLength(message.text),
         read: () => Effect.succeed(message as OrchestrationV2HistoricalMessage | null),
       }));
   }
@@ -498,7 +499,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
       .map((row) => ({
         itemId: row.item_id,
         kind: row.kind ?? "",
-        bytes: row.bytes,
+        minimumBytes: row.bytes,
         read: Effect.fn("ContextHistorySource.read")(function* () {
           if (row.raw_bytes > readLimit) return null;
           const body = yield* sql<{ readonly payload_json: string }>`${
@@ -513,10 +514,23 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         }),
       }));
   }
+  const payload = sql`COALESCE(frozen.item_json, body.item_json, item.payload_json)`;
+  // A fork presents inherited messages with its own thread and null run IDs.
+  // Only count text for kinds whose formatter can append but never truncate it.
   const index = yield* sql<CapturedItem>`
     SELECT history.source_thread_id, history.source_item_id, history.view_thread_id,
       history.fork_position, history.body_id, history.run_status,
-      COALESCE(json_extract(COALESCE(frozen.item_json, body.item_json, item.payload_json), '$.type'), '') AS kind,
+      COALESCE(json_extract(${payload}, '$.type'), '') AS kind,
+      CASE WHEN json_extract(${payload}, '$.type') IN ('user_message','assistant_message')
+        THEN octet_length(json_quote(json_extract(${payload}, '$.text'))) - 2
+        ELSE 0 END
+      + CASE WHEN history.fork_position IS NOT NULL AND json_extract(${payload}, '$.threadId') <> history.view_thread_id
+        THEN octet_length(history.view_thread_id) + octet_length('imported') + octet_length('none')
+        ELSE octet_length(json_extract(${payload}, '$.threadId'))
+          + octet_length(COALESCE(json_extract(${payload}, '$.runId'), 'imported'))
+          + octet_length(COALESCE(json_extract(${payload}, '$.providerThreadId'), 'none'))
+        END
+      + octet_length(json_extract(${payload}, '$.status')) AS minimum_bytes,
       CASE WHEN frozen.item_json IS NULL AND body.item_json IS NULL AND item.scient_packed IS NOT NULL
         THEN (
           -- The correlated subquery decodes just this row once. SQLite otherwise
@@ -528,7 +542,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
             THEN octet_length(decoded.payload) END
           FROM (SELECT CAST(scient_unpack_v1(item.scient_packed) AS TEXT) AS payload) AS decoded
         )
-        ELSE octet_length(${contextItemSql(sql, sql`COALESCE(frozen.item_json, body.item_json, item.payload_json)`)})
+        ELSE octet_length(${contextItemSql(sql, payload)})
       END AS bytes
     FROM (${handoffHistoryRowsSql(sql, sql`${source.id}`)}) AS history
     LEFT JOIN scient_handoff_frozen_items AS body ON body.body_id = history.body_id
@@ -558,20 +572,25 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
   return visible.map((row) => ({
     itemId: row.source_item_id,
     kind: row.kind,
-    // Full payload bytes bound the read, not the eventual message cost.
-    bytes: 0,
+    role:
+      row.kind === "user_message" || row.kind === "user_input_request"
+        ? ("user" as const)
+        : ("assistant" as const),
+    runStatus: row.run_status,
+    minimumBytes: row.minimum_bytes ?? 0,
     row,
   }));
 });
 
 interface CapturedItem {
+  readonly minimum_bytes: number | null;
   readonly source_thread_id: string;
   readonly source_item_id: string;
   readonly kind: string;
   readonly view_thread_id: string;
   readonly fork_position: number | null;
   readonly body_id: string | null;
-  readonly run_status: OrchestrationV2HistoricalMessage["runStatus"] | null;
+  readonly run_status: string | null;
   readonly bytes: number | null;
 }
 
@@ -731,7 +750,7 @@ const selectCapturedContextHistory = Effect.fn("ContextHistory.selectCaptured")(
     if (page.length === 0) return;
     const bodies = yield* readCapturedPage(sql, page);
     for (const [offset, { index, row }] of page.entries()) {
-      if (!selection.canRead(0)) break;
+      if (!selection.canRead(candidates[index]!)) continue;
       const message = yield* capturedMessage(row, bodies[offset]!.payload_json);
       admit(index, message);
     }
@@ -741,20 +760,22 @@ const selectCapturedContextHistory = Effect.fn("ContextHistory.selectCaptured")(
   });
   for (const index of selection.order) {
     const candidate = candidates[index]!;
-    if (!selection.canRead(0)) break;
+    if (!selection.canRead()) break;
     if ("row" in candidate) {
       const size = candidate.row.bytes!;
-      if (size > readLimit) continue;
+      if (size > readLimit || !selection.canRead(candidate)) continue;
       // Larger eligible items retain the existing single-item limit.
-      if (bytes + size > PAGE_BYTES) yield* flush;
-      if (!selection.canRead(0)) break;
+      if (bytes + size > PAGE_BYTES && page.length > 0) {
+        yield* flush;
+        if (!selection.canRead(candidate)) continue;
+      }
       page.push({ index, row: candidate.row });
       bytes += size;
       if (page.length === PAGE_ITEMS || bytes >= PAGE_BYTES) yield* flush;
     } else {
       // Inline and legacy messages participate in the same selection order.
       yield* flush;
-      if (selection.canRead(candidate.bytes) && admit(index, yield* candidate.read()))
+      if (selection.canRead(candidate) && admit(index, yield* candidate.read()))
         yield* Effect.yieldNow;
     }
   }
