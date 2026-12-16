@@ -165,6 +165,58 @@ describe("durable generic file publication", () => {
     });
   });
 
+  it.each(["refusal", "retained"] as const)(
+    "offers recreation only after the missing-file review is durable (%s)",
+    async (path) => {
+      const writing = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      const store: MarkdownDraftCheckpointStore = {
+        ...indexedDbMarkdownDrafts,
+        replace: async (key, token, next) => {
+          if (next?.currentMissing) {
+            writing.resolve();
+            await finish.promise;
+          }
+          return indexedDbMarkdownDrafts.replace(key, token, next);
+        },
+      };
+      const persist = vi.fn<FileSaveCoordinatorOptions<Result, Error>["persist"]>(async () =>
+        AsyncResult.success({ revision: "rB" }),
+      );
+      const offered = vi.fn<(accepted: boolean) => void>();
+      const owner = open({
+        journal: { key: `missing-${path}`, store },
+        persist,
+        ...(path === "retained" ? { initialAttention: attention } : {}),
+        publicationOutcome: () => "unchanged",
+        readForRecovery: async () => ({ missing: true, revision: null }),
+        resolveRecovery: async () => ({ revision: null }),
+        onCurrentMissingChange: (missing) => {
+          if (missing) offered(owner.recreateMissingCurrent());
+        },
+      });
+      await owner.ready();
+      owner.change("B");
+      if (path === "refusal") owner.noteMutationFailure(new Error("gone"), "prior");
+      const review =
+        path === "refusal"
+          ? owner.reviewUnchangedRefusal(null)
+          : owner.resolveRetainedAttention("review", null);
+      await writing.promise;
+      try {
+        expect(owner.currentMissing).toBe(false);
+        expect(offered).not.toHaveBeenCalled();
+        expect(persist).not.toHaveBeenCalled();
+      } finally {
+        finish.resolve();
+        await review;
+      }
+      expect(offered).toHaveBeenCalledExactlyOnceWith(true);
+      await expect(owner.flush()).resolves.toBe(true);
+      expect(persist).toHaveBeenCalledExactlyOnceWith("B", undefined, expect.any(String), true);
+    },
+  );
+
   it("keeps accepted physical absence across reconstruction and typing until explicit create-only recreation", async () => {
     let disk: { source: string; revision: string } | null = null;
     let retained = true;
