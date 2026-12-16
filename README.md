@@ -1,4 +1,21 @@
-# Scient desktop
+# Scient Desktop
+
+[Scient](https://scientfactory.com/) is a desktop AI workspace for research and
+development built by [ScientFactory](https://scientfactory.com/about/). Open a
+project folder and work with AI agents on the papers, data, code and drafts
+already in it.
+
+**[Download Scient for macOS, Windows or Linux](https://scientfactory.com/about/#downloads)**
+· [Getting started](https://scientfactory.com/docs/getting-started/)
+· [Connect an AI provider](https://scientfactory.com/docs/providers/)
+
+## Try a project
+
+- [Compare three papers](https://scientfactory.com/guides/literature-review/) and check a claim against the original pages.
+- [Run an analysis in Python](https://scientfactory.com/guides/data-analysis/) and see how one observation changes the result.
+- [Write up the result in LaTeX](https://scientfactory.com/guides/scientific-writing/) and check the compiled PDF.
+
+## Development and releases
 
 This repository is the active Scient Desktop application and the sole source of
 current desktop releases. It preserves the official T3 history while keeping
