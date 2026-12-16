@@ -44,7 +44,13 @@ export function useAccountCommand<A, E, I>(
     options?: { quiet?: boolean },
   ): Promise<
     | { ok: true; value: A }
-    | { ok: false; conflict?: boolean; resetHujiSetup?: boolean; message?: string }
+    | {
+        ok: false;
+        conflict?: boolean;
+        resetHujiSetup?: boolean;
+        invalidInput?: boolean;
+        message?: string;
+      }
   > => {
     const result = await run({ environmentId, input });
     if (result._tag === "Success") {
@@ -71,6 +77,7 @@ export function useAccountCommand<A, E, I>(
     return {
       ok: false,
       ...(isAccountsError(error) ? { message: error.message } : {}),
+      invalidInput: isAccountsError(error) && error.reason === "invalid-input",
       resetHujiSetup: isAccountsError(error) && error.resetHujiSetup === true,
       conflict: isAccountsError(error) && error.reason === "conflict",
     };

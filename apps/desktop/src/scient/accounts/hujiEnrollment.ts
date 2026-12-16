@@ -165,10 +165,10 @@ export async function enrollHuji(
     } catch {
       if (!host.isDestroyed())
         await Electron.dialog.showMessageBox(host, {
-          message: input.hebrew ? "יש להציג תחילה את קוד ה־QR" : "Show the setup QR first",
+          message: input.hebrew ? "לא ניתן לקרוא את קוד ה־QR" : "Scient couldn’t read this QR code",
           detail: input.hebrew
-            ? "השלימו את האימות במסרון והציגו את קוד ה־QR. אם הקוד אינו זמין, אפשר לסגור את החלון ולייבא תמונה."
-            : "Finish the SMS check, then choose Show QR. If the code is unavailable, close this window and import a setup image.",
+            ? "סרקו את הקוד בטלפון ושמרו את הקוד האישי. כשמופיעות שש ספרות, סגרו את החלון, חזרו לשלב הקודם ובחרו להשתמש באפליקציית הקודים."
+            : "Scan the QR with your phone and keep your PIN. Once you see six digits, close this window, go back and choose Use my authenticator.",
         });
     } finally {
       importing = false;

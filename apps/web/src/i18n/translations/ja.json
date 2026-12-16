@@ -36883,9 +36883,10 @@
   "d476f66a86d4091a": "Test and save",
   "169450f79311d577": "For new enrollment, use the latest Scient desktop app on the computer that stores this account.",
   "95d16a9123e5ae4d": "Replace imported PIN (optional)",
-  "f7f432864ef4e6f4": "Use my authenticator to import your HUJI entry again. You don’t need to enroll again.",
   "6a85433a62b351f7": "Verify your authenticator",
   "1fde36af2216146d": "QR code and PIN received from HUJI",
-  "b24a356c6ed22c7d": "Trying one private sign-in. This can take up to 30 seconds.",
-  "6d995c2621f03c16": "Enter the six digits next to HUJI on your phone. Scient saves this setup only if sign-in succeeds. Your password stays separate."
+  "6d995c2621f03c16": "Enter the six digits next to HUJI on your phone. Scient saves this setup only if sign-in succeeds. Your password stays separate.",
+  "7f9deb60f3338a7c": "Trying one private sign-in. HUJI may take up to a minute to respond.",
+  "aff9b63d346310d3": "If you missed the scan, go back and choose “No, help me get started”. Keep your PIN and scan the QR before importing.",
+  "b9795e08dfefb503": "Already scanned? Choose “Use my authenticator”. Otherwise, choose “No, help me get started”."
 }

@@ -1043,18 +1043,19 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       personSubmitted: () => (typedIn.get(attemptId)?.submitted ?? 0) > 0,
     }).pipe(
       Effect.provideService(AgentInvocationContext, invocation),
-      Effect.timeoutOrElse({
-        duration: "30 seconds",
-        orElse: () =>
-          Effect.fail(
-            new AccountsError({
-              reason: "unavailable",
-              message: submitted
-                ? "HUJI did not answer in time. Nothing was saved. Wait a minute before trying again."
-                : "The HUJI page took too long to open. Check your connection and try a fresh phone code.",
-            }),
-          ),
-      }),
+      // Allow a slow redirect after dispatch to finish without sending a second code.
+      Effect.raceFirst(
+        Effect.gen(function* () {
+          yield* Effect.sleep("30 seconds");
+          if (submitted) yield* Effect.sleep("30 seconds");
+          return yield* new AccountsError({
+            reason: "unavailable",
+            message: submitted
+              ? "HUJI did not answer in time. Nothing was saved. Wait a minute before trying again."
+              : "The HUJI page took too long to open. Check your connection and try a fresh phone code.",
+          });
+        }),
+      ),
       Effect.ensuring(
         Effect.suspend(() => (opened ? closeTab(invocation, opened) : Effect.void)).pipe(
           Effect.ensuring(endAttempt(attemptId)),
@@ -1065,7 +1066,11 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       return {
         outcome: "failed",
         message: !submitted
-          ? "Scient could not use “With OTP” on the HUJI page. No code was sent. Try a fresh phone code or sign in manually."
+          ? result.outcome === "limited"
+            ? "HUJI is limiting sign-ins. No code was sent. Try again later."
+            : result.outcome === "needs-user"
+              ? "Scient could not complete “With OTP” privately. No code was sent. Sign in manually if HUJI needs another step."
+              : "The private HUJI sign-in could not start. No code was sent. Check your connection and try a fresh phone code."
           : result.outcome === "password-rejected"
             ? "HUJI declined the code. Check your PIN and ID. Nothing was saved."
             : "HUJI did not confirm the new codes. Check your setup before trying again. Nothing was saved.",

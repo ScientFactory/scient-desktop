@@ -2243,7 +2243,8 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   before any trial. Allow the preceding interval for a phone code typed just as it changes.
   The setup thread uses an isolated server browser context, even with the desktop open.
   On the HUJI login page the trial may choose **With OTP** once, then checks the form
-  again. A private trial stops at a handoff and has a 30-second browser time limit.
+  again. A private trial stops at a handoff. It allows 30 seconds to submit and up to a minute
+  total if HUJI has yet to respond.
   Consume the capture immediately before sending and pause retries for a minute after a failed
   submission. A preflight conflict keeps the capture. Only the trial’s own successful private submission may save a verified
   setup under the same account revision. A session alone provides no proof.

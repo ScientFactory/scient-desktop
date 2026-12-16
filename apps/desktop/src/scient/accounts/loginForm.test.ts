@@ -521,6 +521,12 @@ it("reveals HUJI’s QR once after the PIN and waits for a visible scan target",
   using _text = vi.spyOn(document.body, "innerText", "get").mockImplementation(() => text);
   look();
   text = "PIN: 1234";
+  const logo = document.body.appendChild(document.createElement("canvas"));
+  logo.className = "logo";
+  logo.getClientRects = () => ({ length: 1 }) as DOMRectList;
+  logo.checkVisibility = () => true;
+  logo.getBoundingClientRect = qr.getBoundingClientRect;
+  expect(look(false)).toBeUndefined();
   button.type = "submit";
   look();
   button.type = "button";

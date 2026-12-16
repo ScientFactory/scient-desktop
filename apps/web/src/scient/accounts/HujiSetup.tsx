@@ -115,6 +115,7 @@ export function HujiSetup({
     setCaptured(data);
     go("review");
   };
+  const missedScan = gt`If you missed the scan, go back and choose “No, help me get started”. Keep your PIN and scan the QR before importing.`;
   const verify = async () => {
     const value = enrolledId || id.current?.value.trim() || "";
     const fixed = pin.current?.value.trim();
@@ -137,7 +138,11 @@ export function HujiSetup({
       return;
     }
     if (!/^\d{6}$/.test(code)) {
-      setError(gt`Enter the six digits currently on your phone.`);
+      setError(
+        [gt`Enter the six digits currently on your phone.`, captured && missedScan]
+          .filter(Boolean)
+          .join(" "),
+      );
       return;
     }
     setBusy(true);
@@ -168,12 +173,15 @@ export function HujiSetup({
       setError(
         [
           !result.ok && result.message,
-          gt`Use my authenticator to import your HUJI entry again. You don’t need to enroll again.`,
+          gt`Already scanned? Choose “Use my authenticator”. Otherwise, choose “No, help me get started”.`,
         ]
           .filter(Boolean)
           .join(" "),
       );
-    } else if (result && !result.ok && result.message) setError(result.message);
+    } else if (result && !result.ok && result.message)
+      setError(
+        [result.message, captured && result.invalidInput && missedScan].filter(Boolean).join(" "),
+      );
     else setError(gt`Setup wasn’t confirmed. Check the details before trying again.`);
   };
   const identity = (
@@ -328,13 +336,12 @@ export function HujiSetup({
                 </label>
                 <p className="text-muted-foreground" role="status">
                   {busy
-                    ? gt`Trying one private sign-in. This can take up to 30 seconds.`
+                    ? gt`Trying one private sign-in. HUJI may take up to a minute to respond.`
                     : gt`Enter the six digits next to HUJI on your phone. Scient saves this setup only if sign-in succeeds. Your password stays separate.`}
                 </p>
                 {captured?.hasPin && (
                   <details className="text-muted-foreground">
                     <summary className="cursor-pointer">
-                      {" "}
                       {gt`Replace imported PIN (optional)`}
                     </summary>
                     <div className="mt-2 text-foreground">{pinInput}</div>

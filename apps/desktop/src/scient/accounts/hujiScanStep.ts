@@ -17,11 +17,15 @@ export const scanStep = String.raw`((reveal)=>{
     return width>=96 && width<=1200 && Math.abs(width-height)<=0.2*width;
   });
   const marked=squares.filter(el=>el.closest('[id*="qr" i],[class*="qr" i],[alt*="qr" i],[src*="/qr" i]'));
-  const codes=marked.length ? marked : squares.filter(el=>!el.closest('header,footer,nav,[alt*="logo" i],[class*="logo" i]'));
+  // An unlabelled square only qualifies if it appeared after revealing the QR.
+  // A pre-existing logo or a hidden setup link must never enable the handoff.
+  const before=globalThis.scientRevealed;
+  const codes=marked.length ? marked : squares.filter(el=>before && !before.has(el));
   const qr=codes.length===1 ? codes[0] : undefined;
-  if(!marked.length && controls.length && !globalThis.scientRevealed){
+  if(!qr && controls.length && !before){
     if(!reveal || !hasPin || controls.length!==1)return;
-    globalThis.scientRevealed=true;
+    if(squares.some(el=>!el.closest('header,footer,nav,[alt*="logo" i],[class*="logo" i]')) && controls[0].getAttribute("aria-expanded")!=="false")return;
+    globalThis.scientRevealed=new WeakSet(squares);
     controls[0].click();
     return;
   }

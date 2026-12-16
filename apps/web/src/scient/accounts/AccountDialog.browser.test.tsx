@@ -331,6 +331,12 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   const phone = page.getByLabelText("Current code from your authenticator");
   const submit = page.getByRole("button", { name: "Test and save" });
   await expect.element(page.getByLabelText("Fixed HUJI PIN")).not.toBeVisible();
+  await submit.click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent(
+      "Enter the six digits currently on your phone. If you missed the scan, go back and choose “No, help me get started”. Keep your PIN and scan the QR before importing.",
+    );
   browser.setupError.mockReturnValueOnce({
     ok: false,
     conflict: true,
@@ -347,7 +353,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await expect
     .element(page.getByRole("alert"))
     .toHaveTextContent(
-      "Use my authenticator to import your HUJI entry again. You don’t need to enroll again.",
+      "Already scanned? Choose “Use my authenticator”. Otherwise, choose “No, help me get started”.",
     );
   await page.getByRole("button", { name: /No, help me get started/ }).click();
   await page.getByLabelText("ID number (ת״ז)", { exact: true }).fill("123456789");
