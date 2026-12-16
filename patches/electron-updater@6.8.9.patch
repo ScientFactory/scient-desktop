@@ -345,3 +345,56 @@ diff --git a/out/MacUpdater.js b/out/MacUpdater.js
                      this.nativeUpdater.once("error", reject);
                      // This will trigger fetching and installing the file on Squirrel side
                      this.nativeUpdater.checkForUpdates();
+diff --git a/out/AppUpdater.js b/out/AppUpdater.js
+--- a/out/AppUpdater.js
++++ b/out/AppUpdater.js
+@@ -692,10 +692,36 @@
+                 return null;
+             };
+             const newBlockMapData = await downloadBlockMap(blockmapFileUrls[1]);
+-            await saveBlockMapToCacheDir(newBlockMapData, this.downloadedUpdateHelper.cacheDirForPendingUpdate);
++            // NSIS replaces installer.exe at install time, but done() promotes the
++            // pending map at download time. Bind that map to its exact installer.
++            const nsis = oldInstallerFileName === builder_util_runtime_1.CURRENT_APP_INSTALLER_FILE_NAME;
++            const pendingMap = nsis ? { ...newBlockMapData, scientInstallerSha512: fileInfo.info.sha512 } : newBlockMapData;
++            await saveBlockMapToCacheDir(pendingMap, this.downloadedUpdateHelper.cacheDirForPendingUpdate);
+             // get old blockmap from cache dir first, if not found, download it
+             let oldBlockMapData = await getBlockMapFromCacheDir(this.downloadedUpdateHelper.cacheDir);
+-            if (oldBlockMapData == null) {
++            if (nsis) {
++                const size = (await (0, fs_extra_1.stat)(downloadOptions.oldFile)).size;
++                const expected = oldBlockMapData?.scientInstallerSha512;
++                const coversInstaller = map => map?.files?.length === 1 && map.files[0]?.offset === 0 &&
++                    Array.isArray(map.files[0].sizes) && map.files[0].sizes.reduce((sum, n) => sum + n, 0) === size;
++                if (!expected || !coversInstaller(oldBlockMapData) ||
++                    expected !== await (0, DownloadedUpdateHelper_1.hashFile)(downloadOptions.oldFile)) {
++                    try {
++                        oldBlockMapData = await downloadBlockMap(blockmapFileUrls[0]);
++                    }
++                    catch (error) {
++                        // Older releases may have left the mirror. Only an untagged
++                        // legacy map can still be tried under the final digest check.
++                        if (expected || !oldBlockMapData || downloadUpdateOptions.cancellationToken.cancelled) {
++                            throw error;
++                        }
++                    }
++                }
++                if (!coversInstaller(oldBlockMapData)) {
++                    throw new Error("Installed block map does not cover the cached installer");
++                }
++            }
++            else if (oldBlockMapData == null) {
+                 oldBlockMapData = await downloadBlockMap(blockmapFileUrls[0]);
+             }
+             await new GenericDifferentialDownloader_1.GenericDifferentialDownloader(fileInfo.info, this.httpExecutor, downloadOptions).download(oldBlockMapData, newBlockMapData);
+diff --git a/out/DownloadedUpdateHelper.js b/out/DownloadedUpdateHelper.js
+--- a/out/DownloadedUpdateHelper.js
++++ b/out/DownloadedUpdateHelper.js
+@@ -2,6 +2,7 @@
+ Object.defineProperty(exports, "__esModule", { value: true });
+ exports.DownloadedUpdateHelper = void 0;
+ exports.createTempUpdateFile = createTempUpdateFile;
++exports.hashFile = hashFile;
+ const crypto_1 = require("crypto");
+ const fs_1 = require("fs");
+ // @ts-ignore
