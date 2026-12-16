@@ -61,6 +61,8 @@ const EMPTY_PAGE_SETTLE_CHECKS = 3;
 export interface SignInOptions {
   /** The user's own check: their profile's agent access doesn't apply. */
   readonly userRun?: boolean;
+  /** A setup check always starts in a separate tab, never a conversation's current page. */
+  readonly newTab?: true;
   /** An agent's sign-in: asked right before each fill and submit, so Off or an edit stops it. */
   readonly beforeType?: (origin: string) => Effect.Effect<void, AccountsError>;
   /** The person chose this tab on the account's site: sign in there, though no agent owns it. */
@@ -140,7 +142,10 @@ export interface SignInOptions {
   /** Why an agent asked the user to sign in, for the card. */
   readonly reason?: string;
   /** Told the attempt's tab as soon as it has one. */
-  readonly onTab?: (tabId: PreviewTabId, profileId: string | undefined) => Effect.Effect<void>;
+  readonly onTab?: (
+    tabId: PreviewTabId,
+    profileId: string | undefined,
+  ) => Effect.Effect<void, AccountsError>;
   /** Told each page it looks at: its origin, whether it asked for anything, and for a password. */
   readonly onPage?: (page: {
     readonly origin: string;
@@ -324,11 +329,12 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   // works anywhere) or in the account's profile, where it is sent to the site. A new tab opens the
   // sign-in page, this page, or the account's first site.
   const reuse =
-    options.resume !== undefined ||
-    (options.personTab === true && tabId !== undefined && onSite) ||
-    (!options.person?.onInteraction &&
-      current?.ownedByCaller === true &&
-      (sameProfile || (tabId !== undefined && onSite)));
+    !options.newTab &&
+    (options.resume !== undefined ||
+      (options.personTab === true && tabId !== undefined && onSite) ||
+      (!options.person?.onInteraction &&
+        current?.ownedByCaller === true &&
+        (sameProfile || (tabId !== undefined && onSite))));
   const firstSite = details.sites[0];
   const siteUrl =
     firstSite && (firstSite.startsWith("https://") ? firstSite : `https://${firstSite}`);

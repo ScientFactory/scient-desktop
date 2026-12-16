@@ -7434,6 +7434,15 @@ it.effect(
         ))._tag,
       ).toBe("Failure");
       const { accountId } = yield* service.save(input);
+      const version = (yield* service.snapshot).accounts.find(
+        (a) => a.accountId === accountId,
+      )!.updatedAt;
+      const tested = yield* service.save({ ...input, accountId }, version);
+      expect(tested.account?.secrets.hujiKey?.verifiedAt).toBeDefined();
+      expect((yield* service.signInFactors)[accountId]).toBe("none");
+      expect((yield* Effect.result(service.save({ ...input, accountId }, version)))._tag).toBe(
+        "Failure",
+      );
       const wire = yield* encodeSnapshot(yield* service.snapshot);
       expect(wire.includes(key) || wire.includes("test-pin") || wire.includes("123456789")).toBe(
         false,

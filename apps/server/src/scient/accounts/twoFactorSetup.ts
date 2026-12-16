@@ -42,7 +42,7 @@ const SealedPage = Schema.Struct({
 const decodeSealedPage = Schema.decodeUnknownOption(Schema.fromJsonString(SealedPage));
 
 /** Reads a QR from the page's dark-or-light pixels, one bit each, as the setup script sends them. */
-function readQr(image: AccountSetupPage["images"][number]): string | undefined {
+export function readQr(image: AccountSetupPage["images"][number]): string | undefined {
   const packed = Buffer.from(image.bits, "base64");
   const count = image.width * image.height;
   if (image.width <= 0 || image.height <= 0 || packed.length !== Math.ceil(count / 8))

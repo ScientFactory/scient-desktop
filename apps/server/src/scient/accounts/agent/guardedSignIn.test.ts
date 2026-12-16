@@ -2358,6 +2358,55 @@ it.effect("a returned university form stays private and editable until the perso
   }),
 );
 
+it.effect("guided HUJI setup only saves after its own submission succeeds", () =>
+  Effect.gen(function* () {
+    const origin = "https://idp.cc.huji.ac.il";
+    const base = university("trial", origin + "/entity");
+    for (const scenario of ["accepted", "declined", "existing"]) {
+      const saved: string[] = [];
+      const attempt = world([base], undefined, new Set(), undefined, "incognito", () => {
+        const sent = attempt.operations.includes("click");
+        return scenario === "existing" || (sent && scenario === "accepted")
+          ? { ...signedInPage, origin }
+          : {
+              ...signInPage(origin),
+              url: origin + "/simplesaml/module.php/hujicc/login",
+              hujiForm: true,
+              refused: sent,
+            };
+      });
+      const result = yield* attempt.run(
+        base,
+        {
+          kind: "person",
+          hujiSetup: {
+            id: "123456789",
+            updatedAt: base.updatedAt,
+            pin: "1234",
+            key: "otpauth://totp/HUJI?secret=JBSWY3DPEHPK3PXP&period=60",
+            sample: "",
+          },
+        },
+        AccountsService.of({
+          ...attempt.service,
+          save: (input, version) =>
+            Effect.sync(() => {
+              expect(version).toBe(base.updatedAt);
+              expect(input.details).toMatchObject({ hujiOtp: 60 });
+              saved.push(input.name);
+              return { accountId: base.accountId };
+            }),
+        }),
+      );
+      expect(result.outcome, scenario).toBe(scenario === "accepted" ? "signed-in" : "failed");
+      expect(saved).toHaveLength(scenario === "accepted" ? 1 : 0);
+      expect(attempt.operations.filter((op) => op === "click")).toHaveLength(
+        scenario === "existing" ? 0 : 1,
+      );
+      expect(attempt.operations).toContain("close");
+    }
+  }),
+);
 it.effect("a refused HUJI code records a code rejection without another password attempt", () =>
   Effect.gen(function* () {
     const origin = "https://idp.cc.huji.ac.il";

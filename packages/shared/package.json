@@ -63,6 +63,10 @@
       "types": "./src/scientLoginFields.ts",
       "import": "./src/scientLoginFields.ts"
     },
+    "./scientAuthenticatorExport": {
+      "types": "./src/scientAuthenticatorExport.ts",
+      "import": "./src/scientAuthenticatorExport.ts"
+    },
     "./scientSetupPage": {
       "types": "./src/scientSetupPage.ts",
       "import": "./src/scientSetupPage.ts"

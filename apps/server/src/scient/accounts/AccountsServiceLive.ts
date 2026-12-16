@@ -2589,9 +2589,12 @@ export const layer = Layer.effect(
       reuse?: string,
       /** A first username it fills is the same login (`namedAs`): its Previous and Undo stand. */
       naming?: true,
+      verifiedHujiVersion?: string,
     ) {
       const existing = input.accountId ? findAccount(input.accountId) : undefined;
       if (input.accountId && !existing) return yield* missing();
+      if (verifiedHujiVersion !== undefined && existing?.summary.updatedAt !== verifiedHujiVersion)
+        return yield* fail("conflict", "This university login changed. Reopen it and test again.");
       const oldDetails = existing?.summary.details;
       const wasSimple = oldDetails?.kind === "cli-login" && !!oldDetails.simpleSecret;
       const simple = input.details.kind === "cli-login" && input.details.simpleSecret;
@@ -2906,8 +2909,13 @@ export const layer = Layer.effect(
               ? { ...fresh, refusedAt: priorKey.refusedAt }
               : fresh;
         } else if (priorKey) secrets.hujiKey = priorKey;
+        if (verifiedHujiVersion !== undefined) {
+          const { refusedAt: _refused, ...key } = secrets.hujiKey;
+          secrets.hujiKey = { ...key, verifiedAt: timestamp };
+        }
       }
       const resetAttempt =
+        verifiedHujiVersion !== undefined ||
         hujiChanged ||
         (!period && (input.secrets.password || input.secrets.totp || input.secrets.token));
       const summary = (): AccountSummary => ({
@@ -2955,20 +2963,23 @@ export const layer = Layer.effect(
       // Each field this save writes counts one write more, even the same value again: a receipt or
       // a deferred copy of an earlier write then no longer applies.
       const prior = existing?.revisions ?? {};
+      const next = replaceAccount({
+        summary: summary(),
+        values: { ...values },
+        pendingCopies: { ...pendingCopies },
+        ...(previous ? { previous } : {}),
+        ...(existing?.usedCodes ? { usedCodes: existing.usedCodes } : {}),
+        revisions: {
+          ...prior,
+          ...Object.fromEntries(
+            Object.keys(input.secrets).map((field) => [field, ownCount(prior, field) + 1]),
+          ),
+        },
+      });
       yield* commit(
-        replaceAccount({
-          summary: summary(),
-          values: { ...values },
-          pendingCopies: { ...pendingCopies },
-          ...(previous ? { previous } : {}),
-          ...(existing?.usedCodes ? { usedCodes: existing.usedCodes } : {}),
-          revisions: {
-            ...prior,
-            ...Object.fromEntries(
-              Object.keys(input.secrets).map((field) => [field, ownCount(prior, field) + 1]),
-            ),
-          },
-        }),
+        verifiedHujiVersion === undefined
+          ? next
+          : { ...next, signInFactors: { ...next.signInFactors, [accountId]: "none" } },
         undefined,
         undefined,
         undefined,
@@ -5737,10 +5748,16 @@ export const layer = Layer.effect(
       }),
       bindingRevision: Effect.sync(() => (initialized ? bindingRevision : undefined)),
       changes: Stream.fromPubSub(events),
-      save: Effect.fn("AccountsService.saveInput")(function* (raw) {
+      save: Effect.fn("AccountsService.saveInput")(function* (raw, verifiedHujiVersion) {
         const input = yield* decodeSave(raw).pipe(
           Effect.mapError(() => fail("invalid-input", "Account input is invalid.")),
         );
+        if (verifiedHujiVersion !== undefined) {
+          // The sign-in engine supplies the revision internally. No RPC save can assert proof.
+          return yield* locked(
+            save(input, undefined, undefined, undefined, undefined, undefined, verifiedHujiVersion),
+          );
+        }
         // Linking a copied value to the Keychain or 1Password reads it there: before the permit,
         // and only for the row and store as they still are when it saves.
         const fields = Object.keys(input.secrets);

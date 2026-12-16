@@ -563,9 +563,20 @@ check the list of affected logins and choose **Use this one**. If sharing needs 
 resolve it in the university entry first. A shared restore updates all listed passwords together.
 Choose **Undo** to put each one back.
 
-For Hebrew University of Jerusalem, if you enrolled in its authenticator service, edit the
-university entry after your first sign-in. Keep your usual email or username in **Username**.
-Choose **University sign-in method**, then the
+For Hebrew University of Jerusalem, edit your saved university entry and choose
+**Set up automatic HUJI sign-in**. Keep your usual email or username in **Username**.
+
+- **No, help me get started** opens HUJI inside the desktop app. Review the ID and email,
+  request the text and enter the SMS code on HUJI’s page. Keep your PIN and scan the QR
+  with your phone. Choose **Use PIN and QR in Scient** when the QR is visible.
+- **Use my authenticator** lets you paste or choose a setup QR image, export just the HUJI
+  entry from Google Authenticator, or enter the original setup key. A rotating code alone
+  cannot replace the key. Choose this route if you already receive codes.
+- Enter any missing ID or PIN and a current six-digit code from your phone. **Test and save**
+  checks the interval and tries one private sign-in. Only a successful submission replaces
+  your setup in Scient. Closing the guide cannot undo enrollment on HUJI’s website.
+
+For manual setup choose **University sign-in method**, then the
 **HUJI PIN + code** interval that matches your authenticator. Enter your numeric **HUJI ID**, fixed PIN and
 authenticator setup key in their private fields. Keep the regular password separate. Scient
 combines the PIN with a fresh code only on the HUJI ID and code form. Email sign-in stays manual in

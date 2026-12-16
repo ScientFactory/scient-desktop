@@ -1,3 +1,4 @@
+import { Enrollment, enrollHuji } from "./hujiEnrollment.ts";
 import { previewOwner } from "../multiWindow/previewHostWindows.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Local restart request binds the vault marker to a native confirmation.
 import {
@@ -139,6 +140,7 @@ const Capture = Schema.Struct({
   newPassword: Schema.optional(Value),
 });
 
+const decodeEnrollment = Schema.decodeUnknownOption(Enrollment);
 const decodeFill = Schema.decodeUnknownOption(Fill);
 const decodeSites = Schema.decodeUnknownOption(Sites);
 const SignOut = Schema.Struct({
@@ -1077,6 +1079,32 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
   yield* ipc.handle({ channel: Channels.FILL, handler: fill });
   yield* ipc.handle({ channel: Channels.LOGIN_FORM, handler: inspectLoginForm });
   yield* ipc.handle({ channel: Channels.SIGN_IN_PAGE, handler: inspectSignInPage });
+  yield* ipc.handle({
+    channel: Channels.ENROLL_HUJI,
+    handler: Effect.fn("DesktopAccounts.enrollHuji")(function* (
+      raw: unknown,
+      event?: AccountsInvokeEvent,
+    ) {
+      if (!(yield* appWindowSender(event))) return null;
+      const owner = Electron.BrowserWindow.getFocusedWindow();
+      const input = decodeEnrollment(raw);
+      if (!owner || owner.webContents.id !== event?.sender.id || Option.isNone(input)) return null;
+      const config = yield* (yield* (yield* DesktopBackendPool.DesktopBackendPool).primary)
+        .currentConfig;
+      const secret = Option.isSome(config)
+        ? config.value.bootstrap.desktopPageSealSecret
+        : undefined;
+      if (!secret) return null;
+      const clock = yield* Clock.Clock;
+      return yield* Effect.tryPromise({
+        try: () =>
+          enrollHuji(owner, input.value, pageSealKey(secret), () =>
+            clock.currentTimeMillisUnsafe(),
+          ),
+        catch: unavailable,
+      });
+    }),
+  });
   yield* ipc.handle({ channel: Channels.PAGE_SECRETS, handler: readPageSecrets });
   yield* ipc.handle({ channel: Channels.SEEK_PASSWORD_PAGE, handler: seekPasswordPage });
   if (!Electron.app.isPackaged)

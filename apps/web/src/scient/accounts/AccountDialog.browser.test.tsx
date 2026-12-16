@@ -58,13 +58,16 @@ it("opens the add-account picker outside the Extensions page", async () => {
 });
 
 const browser = vi.hoisted(() => ({ open: vi.fn(), signIn: vi.fn(), saved: [] as unknown[] }));
+vi.mock("~/scient/sameHost", async () => ({
+  sameHostEnvironmentIdsAtom: (await import("effect/reactivity")).Atom.make(new Set(["synthetic"])),
+}));
 vi.mock("./useAccountBrowser", () => ({ useAccountBrowser: () => browser.open }));
 vi.mock("./useSignIn", () => ({ useSignIn: () => browser.signIn }));
 vi.mock("./useAccounts", async (original) => ({
   ...(await original<typeof import("./useAccounts")>()),
   useAccountCommand: () => async (input: unknown) => {
     browser.saved.push(input);
-    return { ok: true, value: { accountId: "acc_synthetic_added" } };
+    return { ok: true, value: { accountId: "acc_synthetic_added", finished: true } };
   },
 }));
 
@@ -282,10 +285,19 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
     accountId: AccountId.make("acc_synthetic03"),
     details: { ...other.details, profileId: "work" },
   };
+  const enrollHuji = vi.fn(async () => ({ sealed: "synthetic-capture", hasPin: true }));
+  using _bridge = stubGlobal("desktopBridge", {
+    accounts: { enrollHuji, signedInSites: vi.fn(async () => []) },
+  });
   const dialog = (accountsProtocol: number) => (
     <AccountDialog
       environmentId={EnvironmentId.make("synthetic")}
-      snapshot={{ ...emptySnapshot, accountsProtocol, accounts: [account, other, copy] }}
+      snapshot={{
+        ...emptySnapshot,
+        accountsProtocol,
+        pendingFeatures: ["page-seal"],
+        accounts: [account, other, copy],
+      }}
       account={account}
       canWrite
       onClose={() => undefined}
@@ -294,6 +306,55 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await using screen = await render(dialog(7));
   const method = page.getByLabelText("University sign-in method");
   await expect.element(method).not.toBeInTheDocument();
+  await screen.rerender(dialog(8));
+  const guide = page.getByRole("button", { name: "Set up automatic HUJI sign-in" });
+  await expect.element(guide).not.toBeInTheDocument();
+  await screen.rerender(dialog(9));
+  await guide.click();
+  await page.getByRole("button", { name: /No, help me get started/ }).click();
+  await page.getByLabelText("HUJI ID", { exact: true }).fill("123456789");
+  await page.getByRole("button", { name: "Open HUJI and fill details" }).click();
+  await expect.element(page.getByText("Setup received from HUJI")).toBeVisible();
+  expect(enrollHuji).toHaveBeenCalledWith({
+    accountId: account.accountId,
+    id: "123456789",
+    email: details.username,
+    updatedAt: account.updatedAt,
+  });
+  await expect.element(page.getByLabelText("Fixed HUJI PIN")).not.toBeInTheDocument();
+  await page.getByLabelText("Current code from your authenticator").fill("123456");
+  await page.getByRole("button", { name: "Test and save" }).click();
+  await expect.element(page.getByText("Automatic sign-in is ready")).toBeVisible();
+  expect(browser.saved.at(-1)).toMatchObject({
+    hujiSetup: { sealed: "synthetic-capture", id: "123456789", sample: "123456" },
+  });
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await guide.click();
+  await page.getByRole("button", { name: /Use my authenticator/ }).click();
+  await page.getByRole("button", { name: /Enter setup key/ }).click();
+  const test = page.getByRole("button", { name: "Test and save" });
+  await test.click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("Enter the nine digits of your HUJI ID.");
+  await page.getByLabelText("Authenticator setup key", { exact: true }).fill("synthetic-key");
+  await page.getByLabelText("HUJI ID", { exact: true }).fill("123456789");
+  await page.getByLabelText("Fixed HUJI PIN").fill("1234");
+  await page.getByLabelText("Current code from your authenticator").fill("123456");
+  await test.click();
+  await expect.element(page.getByText("Automatic sign-in is ready")).toBeVisible();
+  expect(browser.saved.at(-1)).toMatchObject({
+    accountId: account.accountId,
+    hujiSetup: {
+      id: "123456789",
+      pin: "1234",
+      sample: "123456",
+      key: "synthetic-key",
+      updatedAt: account.updatedAt,
+    },
+  });
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect.element(page.getByText("Automatic sign-in is ready")).not.toBeInTheDocument();
   await screen.rerender(dialog(8));
   await method.selectOptions("60");
   await page.getByRole("checkbox", { name: /Share password/ }).click();

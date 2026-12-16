@@ -1,0 +1,159 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Each enrollment has a unique in-memory browser partition.
+import * as NodeCrypto from "node:crypto";
+import { AccountId, AccountSetupPage } from "@t3tools/contracts";
+import { setupPageScript } from "@t3tools/shared/scientSetupPage";
+import { sealPageSecrets } from "@t3tools/shared/scientPageSeal";
+import * as Schema from "effect/Schema";
+import * as Electron from "electron";
+import { PRELOAD_WORLD_ID } from "./loginFields.ts";
+
+const origin = "https://gauth.huji.ac.il";
+export const Enrollment = Schema.Struct({
+  accountId: AccountId,
+  updatedAt: Schema.String.check(Schema.isMaxLength(64)),
+  id: Schema.String.check(Schema.isPattern(/^\d{9}$/)),
+  email: Schema.String.check(Schema.isMaxLength(320)),
+});
+type Input = typeof Enrollment.Type;
+const capture = Schema.decodeUnknownSync(
+  Schema.Struct({
+    setup: AccountSetupPage,
+    pin: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{4}$/))),
+  }),
+);
+
+export const fillEnrollment = (input: Pick<Input, "id" | "email">) => `(()=>{
+if(location.origin!=="https://gauth.huji.ac.il" || !["/","/index.php"].includes(location.pathname))return;
+const form=document.querySelector("form#frm"), id=form?.querySelector("input#tz9[name=tz9]"), email=form?.querySelector("input#email[name=email]");
+if(!id||!email||id.form!==form||email.form!==form||form.method!=="post"||form.action!=="https://gauth.huji.ac.il/index.php"||form.querySelector("[formaction]"))return;
+if(!id.value)id.value=${JSON.stringify(input.id)};
+if(!email.value)email.value=${JSON.stringify(input.email)};
+})()`;
+
+// The guide and HUJI have separate web contents. The website cannot invoke the guide's
+// import button or access the desktop bridge, other profiles or the person's conversations.
+const guide = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'">
+<style>:root{color-scheme:light dark}body{margin:0;padding:16px 22px;font:14px/1.5 system-ui;display:flex;gap:24px;align-items:center}
+div{flex:1}p{margin:4px 0;opacity:.82}a{color:light-dark(white,#121212);background:light-dark(#135b46,#9ae5c5);padding:9px 14px;border-radius:9px;text-decoration:none;font-weight:550}a:focus-visible{outline-offset:3px}</style>
+<div><b>Hebrew University · gauth.huji.ac.il</b><p>Check your details and request a text. Enter the SMS code below. Keep your PIN, then scan the QR with your phone.</p></div><a href="https://scient.invalid/import">Use PIN and QR in Scient</a>`;
+
+type Result = { sealed: string; hasPin: boolean } | null;
+export async function enrollHuji(
+  parent: Electron.BrowserWindow,
+  input: Input,
+  key: Buffer,
+  now: () => number,
+): Promise<Result> {
+  const partition = "huji-" + NodeCrypto.randomUUID();
+  const prefs = {
+    partition,
+    sandbox: true,
+    contextIsolation: true,
+    nodeIntegration: false,
+    spellcheck: false,
+  };
+  const host = new Electron.BrowserWindow({
+    parent,
+    modal: true,
+    show: false,
+    width: 950,
+    height: 780,
+    minWidth: 680,
+    minHeight: 560,
+    title: "Set up HUJI codes",
+    autoHideMenuBar: true,
+    webPreferences: prefs,
+  });
+  const view = new Electron.WebContentsView({ webPreferences: prefs });
+  const page = view.webContents;
+  const session = page.session;
+  session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  session.setPermissionCheckHandler(() => false);
+  session.on("will-download", (event) => event.preventDefault());
+  session.webRequest.onBeforeRequest((details, reply) =>
+    reply({
+      cancel:
+        details.resourceType === "mainFrame" &&
+        details.webContentsId === page.id &&
+        URL.parse(details.url)?.origin !== origin,
+    }),
+  );
+  host.contentView.addChildView(view);
+  const layout = () => {
+    const { width, height } = host.getContentBounds();
+    view.setBounds({ x: 0, y: 130, width, height: height - 130 });
+  };
+  layout();
+  host.on("resize", layout);
+  const run = (code: string): Promise<unknown> =>
+    page.executeJavaScriptInIsolatedWorld(PRELOAD_WORLD_ID, [{ code }]);
+  const trusted = () => !page.isDestroyed() && URL.parse(page.getURL())?.origin === origin;
+  let result: Result = null;
+  const ended = new Promise<Result>((resolve) =>
+    host.once("closed", () => {
+      if (!page.isDestroyed()) page.close();
+      session.webRequest.onBeforeRequest(null);
+      void session.clearStorageData().catch(() => undefined);
+      resolve(result);
+    }),
+  );
+  for (const wc of [page, host.webContents]) wc.setWindowOpenHandler(() => ({ action: "deny" }));
+  page.on("will-navigate", (event, url) => {
+    if (URL.parse(url)?.origin !== origin) event.preventDefault();
+  });
+  page.on("dom-ready", () => {
+    if (trusted()) void run(fillEnrollment(input)).catch(() => undefined);
+  });
+  let importing = false;
+  const take = async () => {
+    if (importing || !trusted()) return;
+    importing = true;
+    try {
+      const frame = page.mainFrame;
+      const raw = await run(`(()=>{
+       if(location.origin!=="https://gauth.huji.ac.il" || document.querySelector("form#frm #tz9")?.getClientRects().length)return;
+       const text=document.body.innerText;
+       const pins=Array.from(text.matchAll(/(?:\\bPIN(?: code)?|קוד קבוע)\\s*[:–-]?\\s*(\\d{4})(?!\\d)/gi),m=>m[1]);
+       return {setup:${setupPageScript},...(pins.length===1?{pin:pins[0]}:{})};
+     })()`);
+      if (!trusted() || page.mainFrame !== frame || host.isDestroyed()) return;
+      const data = capture(raw);
+      if (!data.setup.uris.length && !data.setup.images.length) throw Error();
+      const sealed = sealPageSecrets(
+        key,
+        {
+          offer: "huji",
+          origin,
+          accountId: input.accountId,
+          updatedAt: input.updatedAt,
+          at: now(),
+        },
+        JSON.stringify({ ...data, id: input.id }),
+      );
+      if (!sealed) throw Error();
+      result = { sealed, hasPin: data.pin !== undefined };
+      host.destroy();
+    } catch {
+      if (!host.isDestroyed())
+        await Electron.dialog.showMessageBox(host, {
+          message: "Show the setup QR first",
+          detail:
+            "Finish the SMS check, then choose Show QR. If the code is unavailable, close this window and import a setup image.",
+        });
+    } finally {
+      importing = false;
+    }
+  };
+  host.webContents.on("will-navigate", (event, url) => {
+    event.preventDefault();
+    if (url === "https://scient.invalid/import") void take().catch(() => undefined);
+  });
+  try {
+    await host.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(guide));
+    host.show();
+    await page.loadURL(origin + "/?lang=en");
+  } catch {
+    if (!host.isDestroyed()) host.destroy();
+  }
+  return ended;
+}

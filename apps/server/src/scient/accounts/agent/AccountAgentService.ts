@@ -661,6 +661,23 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
       reason: "invalid-input",
       message: "Choose a website or university to sign in to.",
     });
+  if (input.hujiSetup) {
+    const result = yield* guardedSignIn({
+      signIn: account,
+      caller: { kind: "person", hujiSetup: input.hujiSetup },
+    }).pipe(
+      Effect.provideService(
+        AgentInvocationContext,
+        userRunInvocation(input.threadId, environmentId),
+      ),
+    );
+    if (result.outcome !== "signed-in" || !result.tabId)
+      return yield* fail(
+        "unavailable",
+        result.message ?? "Could not verify the HUJI setup. Nothing was saved.",
+      );
+    return { tabId: result.tabId, threadId: input.threadId, finished: true as const };
+  }
   const quiet = input.quietUniversity && !input.tabId && universityDetails(account.details);
   let owner = input.threadId;
   const opened = yield* Deferred.make<PreviewTabId>();
@@ -797,6 +814,17 @@ export const layer = Layer.effect(
         input: AccountSignInAsPersonInput,
         environmentId: EnvironmentId,
       ) {
+        if (input.hujiSetup) {
+          if (
+            opening.has(input.accountId) ||
+            (yield* accounts.attempts).some((item) => item.accountId === input.accountId)
+          )
+            return yield* fail("conflict", "Finish the current sign-in before testing HUJI codes.");
+          // A test cannot join a sign-in opened with different credentials.
+          return yield* signInAsPerson(scope, input, environmentId).pipe(
+            Effect.provideService(AccountsService, accounts),
+          );
+        }
         const start = yield* Effect.cached(
           Effect.gen(function* () {
             const current = (yield* accounts.attempts).find(

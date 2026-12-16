@@ -1,0 +1,61 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Synthetic one-use test seals.
+import * as NodeCrypto from "node:crypto";
+import { AccountId, ThreadId } from "@t3tools/contracts";
+import { sealPageSecrets } from "@t3tools/shared/scientPageSeal";
+import { it, expect } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Clock from "effect/Clock";
+import { TOTP } from "otpauth";
+import { matchedHujiKey, prepareHuji } from "./hujiSetup.ts";
+import { parseTotp } from "./signIn/totp.ts";
+
+it("checks timing locally, including keys without an interval", () => {
+  const timestamp = 1723456789000;
+  for (const period of [30, 60]) {
+    const token = new TOTP({ period, secret: "JBSWY3DPEHPK3PXP" });
+    const sample = token.generate({ timestamp });
+    expect(parseTotp(matchedHujiKey(token.secret.base32, sample, timestamp)).period).toBe(period);
+    expect(parseTotp(matchedHujiKey(token.toString(), sample, timestamp)).period).toBe(period);
+    token.period = period === 30 ? 60 : 30;
+    expect(() => matchedHujiKey(token.toString(), sample, timestamp)).toThrow();
+  }
+});
+
+it.effect("binds a HUJI capture to the login, ID, revision and time, and consumes it once", () =>
+  Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const token = new TOTP({ period: 60 });
+    const key = NodeCrypto.randomBytes(32);
+    const accountId = AccountId.make("acc_synthetic01");
+    const id = "123456789";
+    const updatedAt = "2026-12-01T00:00:00.000Z";
+    const input = (at: number, uris = [token.toString()]) => ({
+      accountId,
+      threadId: ThreadId.make("scient-accounts-check"),
+      hujiSetup: {
+        id,
+        updatedAt,
+        sample: token.generate({ timestamp: now }),
+        sealed: sealPageSecrets(
+          key,
+          { at, offer: "huji", accountId, updatedAt, origin: "https://gauth.huji.ac.il" },
+          JSON.stringify({ id, setup: { uris, images: [] }, pin: "1234" }),
+        )!,
+      },
+    });
+    const valid = input(now);
+    for (const wrong of [
+      input(now - 600001),
+      input(now + 1),
+      input(now, [token.toString(), new TOTP().toString()]),
+      { ...valid, accountId: AccountId.make("acc_synthetic02") },
+      { ...valid, hujiSetup: { ...valid.hujiSetup, id: "987654321" } },
+      { ...valid, hujiSetup: { ...valid.hujiSetup, updatedAt: "2026-12-02T00:00:00.000Z" } },
+    ]) {
+      expect((yield* Effect.result(prepareHuji(wrong, key)))._tag).toBe("Failure");
+    }
+    const prepared = yield* prepareHuji(valid, key);
+    expect(prepared.hujiSetup?.key === token.toString()).toBe(true);
+    expect((yield* Effect.result(prepareHuji(valid, key)))._tag).toBe("Failure");
+  }),
+);

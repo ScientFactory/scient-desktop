@@ -54,6 +54,7 @@ import * as Queue from "effect/Queue";
 import { makeSignInAttempts } from "./agent/signInAttempts.ts";
 import { AccountsService, type AccountsServiceShape } from "./AccountsService.ts";
 import { checkKey } from "./keyCheck.ts";
+import { prepareHuji } from "./hujiSetup.ts";
 import { keepFromPage } from "./twoFactorSetup.ts";
 import { RemoteSessions, type AccountsCallerSession } from "./remoteSessions.ts";
 import type { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
@@ -491,7 +492,14 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsSignInAsPerson]: (input) =>
       observe(
         WS_METHODS.accountsSignInAsPerson,
-        feature("university.sign_in", "as_person")(papers.signInAsPerson(input)),
+        feature(
+          "university.sign_in",
+          "as_person",
+        )(
+          prepareHuji(input, pageSealKey).pipe(
+            Effect.flatMap((ready) => papers.signInAsPerson(ready)),
+          ),
+        ),
       ),
     [WS_METHODS.accountsTabCode]: (input) =>
       observe(WS_METHODS.accountsTabCode, papers.tabCode(input)),
@@ -505,7 +513,14 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsUniversitySignIn]: (input) =>
       observe(
         WS_METHODS.accountsUniversitySignIn,
-        feature("university.sign_in", "legacy_rpc")(papers.signInAsPerson(input)),
+        feature(
+          "university.sign_in",
+          "legacy_rpc",
+        )(
+          prepareHuji(input, pageSealKey).pipe(
+            Effect.flatMap((ready) => papers.signInAsPerson(ready)),
+          ),
+        ),
       ),
     [WS_METHODS.accountsUniversitySignOut]: (input) =>
       observe(WS_METHODS.accountsUniversitySignOut, papers.universitySignOut(input)),

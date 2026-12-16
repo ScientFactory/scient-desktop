@@ -94,6 +94,7 @@ export function makeDesktopAccountsBridge(
     qualifySessionCopy: () => ipc.invoke(Channels.QUALIFY_SESSION_COPY),
     loginForm: (tabId) => ipc.invoke(Channels.LOGIN_FORM, { tabId }),
     signInPage: (tabId) => ipc.invoke(Channels.SIGN_IN_PAGE, { tabId }),
+    enrollHuji: (input) => ipc.invoke(Channels.ENROLL_HUJI, input),
     pageSecrets: (tabId, offer, documentId) =>
       ipc.invoke(Channels.PAGE_SECRETS, { tabId, offer, documentId }),
     seekPasswordPage: (tabId, origin) => ipc.invoke(Channels.SEEK_PASSWORD_PAGE, { tabId, origin }),

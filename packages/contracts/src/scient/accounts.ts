@@ -1630,6 +1630,16 @@ export const UniversitySearchInput = Schema.Struct({
 });
 /** The user's own sign-in to any website row, a university's included, in a tab beside `threadId`. */
 export const AccountSignInAsPersonInput = Schema.Struct({
+  hujiSetup: Schema.optional(
+    Schema.Struct({
+      updatedAt: IsoDateTime,
+      id: Schema.String.check(Schema.isPattern(/^\d{9}$/)),
+      pin: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{4}$/))),
+      key: Schema.optional(Schema.String.check(Schema.isMaxLength(8192))),
+      sealed: Schema.optional(Schema.String.check(Schema.isMaxLength(100_000))),
+      sample: Schema.String.check(Schema.isPattern(/^\d{6}$/)),
+    }),
+  ),
   accountId: AccountId,
   /** The conversation it opens beside. */
   threadId: ThreadId,
@@ -1925,7 +1935,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; later
  * changes are listed by version below.
  */
-export const ACCOUNTS_PROTOCOL = 8;
+export const ACCOUNTS_PROTOCOL = 9;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -1955,6 +1965,8 @@ export const ACCOUNTS_PROTOCOL_6 = 6;
 export const ACCOUNTS_PROTOCOL_7 = 7;
 /** University password sharing and HUJI authenticator credentials. */
 export const ACCOUNTS_PROTOCOL_8 = 8;
+/** Test a HUJI setup before committing it. */
+export const ACCOUNTS_PROTOCOL_9 = 9;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,

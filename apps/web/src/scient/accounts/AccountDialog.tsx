@@ -9,6 +9,7 @@ import {
   ACCOUNTS_PROTOCOL_2,
   ACCOUNTS_PROTOCOL_7,
   ACCOUNTS_PROTOCOL_8,
+  ACCOUNTS_PROTOCOL_9,
   defaultAccountControls,
   type AccountAccess,
   ACCOUNTS_PROTOCOL_1,
@@ -94,6 +95,8 @@ import {
 import { CliPasswordPicker } from "./CliPasswordStores";
 import { SaveStores } from "./SaveStores";
 import { useAccountBrowser } from "./useAccountBrowser";
+import { sameHostEnvironmentIdsAtom } from "~/scient/sameHost";
+import { HujiSetup } from "./HujiSetup";
 import { useSignIn } from "./useSignIn";
 import { useAccountCommand } from "./useAccounts";
 
@@ -632,6 +635,8 @@ export function AccountDialog({
   const signIn = useSignIn(environmentId);
   const newTabProfileId =
     useClientSettings((settings) => settings.browserDefaultProfileId) ?? DEFAULT_BROWSER_PROFILE_ID;
+  const [guiding, setGuiding] = useState(false);
+  const local = useAtomValue(sameHostEnvironmentIdsAtom).has(environmentId);
   const [connecting, setConnecting] = useState(false);
   const configuredProfiles = useClientSettings((settings) => settings.browserProfiles);
   const searchUrlTemplate = useClientSettings(resolveSearchUrlTemplate);
@@ -1220,6 +1225,52 @@ export function AccountDialog({
                   <>
                     {hujiAccount(details) || details.hujiOtp ? (
                       <>
+                        {(snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_9 &&
+                        hujiAccount(account.details) ? (
+                          <>
+                            <Button
+                              variant="outline"
+                              disabled={!canWrite || busy}
+                              onClick={() => {
+                                if (
+                                  name !== account.name ||
+                                  JSON.stringify(details) !== JSON.stringify(account.details) ||
+                                  Object.keys(secrets).length ||
+                                  [...secretInputs.current.values()].some((field) => field.value)
+                                ) {
+                                  setError(
+                                    gt`Save or discard your edits before setting up HUJI codes.`,
+                                  );
+                                  return;
+                                }
+                                setError(false);
+                                setGuiding(true);
+                              }}
+                            >
+                              {account.secrets.hujiKey
+                                ? gt`Change automatic HUJI sign-in`
+                                : gt`Set up automatic HUJI sign-in`}
+                            </Button>
+                            {guiding ? (
+                              <HujiSetup
+                                key={account.accountId}
+                                environmentId={environmentId}
+                                account={account}
+                                canEnroll={
+                                  local &&
+                                  !!window.desktopBridge?.accounts?.enrollHuji &&
+                                  !!snapshot.pendingFeatures?.includes("page-seal")
+                                }
+                                onClose={() => setGuiding(false)}
+                                onSaved={() => {
+                                  setGuiding(false);
+                                  onSaved?.(account.accountId);
+                                  onClose();
+                                }}
+                              />
+                            ) : null}
+                          </>
+                        ) : null}
                         <AccountField label={gt`University sign-in method`}>
                           <NativeSelect
                             aria-label={gt`University sign-in method`}

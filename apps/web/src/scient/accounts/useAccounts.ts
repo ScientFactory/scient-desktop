@@ -42,7 +42,9 @@ export function useAccountCommand<A, E, I>(
   return async (
     input: I,
     options?: { quiet?: boolean },
-  ): Promise<{ ok: true; value: A } | { ok: false; conflict?: boolean }> => {
+  ): Promise<
+    { ok: true; value: A } | { ok: false; conflict?: boolean; invalidInput?: boolean }
+  > => {
     const result = await run({ environmentId, input });
     if (result._tag === "Success") {
       const value = result.value;
@@ -65,7 +67,11 @@ export function useAccountCommand<A, E, I>(
         type: "error",
         title: isAccountsError(error) ? error.message : m(msg("Account action failed")),
       });
-    return { ok: false, conflict: isAccountsError(error) && error.reason === "conflict" };
+    return {
+      ok: false,
+      invalidInput: isAccountsError(error) && error.reason === "invalid-input",
+      conflict: isAccountsError(error) && error.reason === "conflict",
+    };
   };
 }
 

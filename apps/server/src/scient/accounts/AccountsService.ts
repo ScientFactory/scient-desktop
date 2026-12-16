@@ -492,7 +492,10 @@ export interface AccountsServiceShape {
   readonly apiKeys: Effect.Effect<ReadonlyArray<AccountSummary>, AccountsError>;
   readonly externalIdentities: Effect.Effect<AccountsExternalIdentitiesResult, AccountsError>;
   readonly changes: Stream.Stream<AccountsSnapshot>;
-  readonly save: (input: AccountSaveInput) => Effect.Effect<AccountSaveResult, AccountsError>;
+  readonly save: (
+    input: AccountSaveInput,
+    verifiedHujiVersion?: string,
+  ) => Effect.Effect<AccountSaveResult, AccountsError>;
   readonly remove: (
     accountId: AccountId,
     seenAt?: string | undefined,

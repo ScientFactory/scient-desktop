@@ -440,6 +440,13 @@ export interface DesktopAccountsBridge {
    * runs (a key only the two derive), once, with the page's origin, profile and document bound to
    * it: the app only carries it, and no other server opens it. Null otherwise.
    */
+  /** Only a sealed enrollment may leave the dedicated HUJI window. */
+  readonly enrollHuji?: (input: {
+    accountId: string;
+    updatedAt: string;
+    email: string;
+    id: string;
+  }) => Promise<{ sealed: string; hasPin: boolean } | null>;
   readonly pageSecrets?: (
     tabId: string,
     offer: AccountPageOffer,
