@@ -54,7 +54,6 @@ import {
   type LatexSourceNavigation,
 } from "./latexSourceNavigation";
 import { useLatexCitationOpener, useLatexSourceCitationOpen } from "./useLatexCitationOpener";
-import { isLatexPreviewFile } from "~/components/files/filePreviewMode";
 import { projectFileCacheKey } from "~/components/files/fileContentRevision";
 import { type DraftId } from "~/composerDraftStore";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
@@ -1455,12 +1454,13 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
     ).finally(() => {
       preparing.current -= 1;
     });
+    if (!ownsDocument()) return null;
     if (!result.ok) {
       setSyncNotice({ label: gt`Document not ready`, message: result.message });
       return null;
     }
     setSyncNotice(null);
-    return result;
+    return { ...result, isCurrent: () => ownsDocument() && result.isCurrent() };
   };
   const pdfVisible = activePreview === "pdf";
   const compilerState = useLatexDocumentCompiler({
@@ -1492,6 +1492,16 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       compilerOwner.current = { target: null, persistence: null, blocked: true };
     };
   }, [target, persistence, compilerEditBlocked]);
+  const ownsDocument = () => {
+    const current = compilerOwner.current;
+    return (
+      target !== null &&
+      current.target?.environmentId === target.environmentId &&
+      current.target.cwd === target.cwd &&
+      current.target.relativePath === target.relativePath &&
+      current.persistence === persistence
+    );
+  };
   const buildRequestInFlight = useRef(false);
   const saveAndBuild = async (reprobe = false, compile = true) => {
     if (buildRequestInFlight.current || buildBlocked) return;
@@ -1614,9 +1624,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
           compiler,
           prepare: prepareDocument,
           blocked: () => compilerOwner.current.blocked,
-          isActive: () =>
-            compilerOwner.current.target === target &&
-            compilerOwner.current.persistence === persistence,
+          isActive: ownsDocument,
         });
         if (!result.ok) setSyncNotice({ label: gt`Compiler not changed`, message: result.message });
         else requestLatexRebuild(target, { reprobeToolchain: true });
@@ -1837,14 +1845,20 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
         relativePath: target.relativePath,
       });
       if (!prepared.isCurrent()) return;
-      const current = { ...build, snapshot };
+      const fresh = latexStatusStripModel({ ...build, snapshot }, props.cwd, messages);
+      // The compiler can skip literal includes. Require proof for the root and
+      // open file, then compare every prepared source the recorder actually saw.
+      const recorded = snapshot?.visualSourceRevisions;
       if (
         !snapshot?.descriptor ||
-        latexStatusStripModel(current, props.cwd, messages).stale ||
-        latexStatusStripModel(current, props.cwd, messages).busy ||
+        snapshot.state !== "succeeded" ||
+        snapshot.rootRelativePath !== target.relativePath ||
+        fresh.stale ||
+        fresh.busy ||
+        !recorded?.[target.relativePath] ||
+        !recorded[props.relativePath] ||
         [...prepared.revisions].some(
-          ([path, revision]) =>
-            isLatexPreviewFile(path) && snapshot.visualSourceRevisions?.[path] !== revision,
+          ([path, revision]) => Object.hasOwn(recorded, path) && recorded[path] !== revision,
         )
       ) {
         setSyncNotice({

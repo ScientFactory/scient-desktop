@@ -304,11 +304,17 @@ admitted as a workspace input.
 A run naming more than `MAX_RECORDER_DEPENDENCIES = 256` workspace inputs
 reports `truncated: true` with an _empty_ list rather than its first 256. A
 missing, malformed, truncated, or root-less recorder is also unusable. The
-service then performs its shallow preamble dependency discovery, marks the
-result incomplete, and the evidence layer deliberately narrows that truncated
-claim to the root document alone: a narrower claim beats a partial one
-presented as complete. Such evidence can keep ordinary root-file freshness but
-can never authorize direct Visual source writes.
+service retains root-only freshness in that case. Incomplete evidence cannot
+establish Visual source revisions.
+
+Before the first compile, the service samples the root, literal candidates and
+previously recorded dependencies. A complete recorder may add a file or omit
+an inactive include. If the sets or hashes differ, the service can compile
+once more. It samples exactly the first recorder's paths before that pass.
+Adding static candidates again would reject every stable partial build.
+A second verified change fails the build. Only matching, complete evidence
+authorizes source revisions. After restart the saved proof must also match
+the recorded hashes for this PDF revision.
 
 The check runs on every status poll of a finished, successful entry, and is
 built for that cadence: one `stat` per dependency, a size difference decides on

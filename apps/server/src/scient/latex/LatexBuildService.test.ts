@@ -1,6 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fs watchers are the completion receipts for evidence persistence.
-import * as NodeFS from "node:fs";
-
 import { LogicalDocumentKey } from "@scientfactory/document-artifacts";
 import { type ExecutionProcessRequest } from "@scientfactory/execution";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -52,6 +49,11 @@ import {
   awaitLatexBuildTerminal as awaitTerminal,
   observeLatexBuilds,
 } from "./latexBuildCompletion.testkit.ts";
+import {
+  decodePublishedLatexBuildEvidence,
+  encodePublishedLatexBuildEvidence,
+} from "./latexBuildEvidence.ts";
+
 const publicationHelper = await filePublicationTestHelper();
 
 /** Byte-for-byte the fixture shape the document store's own tests accept. */
@@ -157,6 +159,8 @@ interface FakeCompile {
    * compile directory, so a fixture never has to know the temporary workspace.
    */
   readonly fls?: string;
+  /** External edit after the pre-compile snapshot, before the recorder is collected. */
+  readonly edit?: { readonly path: string; readonly contents: string };
   readonly outputNeverEnds?: boolean;
 }
 
@@ -233,6 +237,12 @@ const makeHarness = (input: {
           yield* Queue.offer(started, request);
           const exitSignal = yield* Deferred.make<number>();
           const finish = Effect.gen(function* () {
+            if (compile.edit) {
+              yield* fileSystem.writeFileString(
+                path.join(workspaceRoot, compile.edit.path),
+                compile.edit.contents,
+              );
+            }
             if (compile.pdf !== null || compile.fls !== undefined) {
               yield* fileSystem.makeDirectory(outputDirectory(request), { recursive: true });
             }
@@ -343,37 +353,17 @@ const makeHarness = (input: {
     };
   });
 
-/**
- * Succeeded binding precedes evidence persistence. Before simulating restart, wait for the evidence
- * write's atomic rename receipt rather than a timer.
- */
-const awaitPersistedEvidence = (latexDir: string) =>
+/** A successful terminal state follows the evidence write. */
+const persistedEvidencePath = (latexDir: string) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = path.join(latexDir, "evidence");
-    // The atomic write creates this directory on first persist; a watcher can
-    // only subscribe to a directory that already exists.
-    yield* fileSystem.makeDirectory(directory, { recursive: true });
-    return yield* Effect.callback<ReadonlyArray<string>>((resume) => {
-      let watcher: NodeFS.FSWatcher | undefined;
-      const finish = (effect: Effect.Effect<ReadonlyArray<string>>) => {
-        watcher?.close();
-        watcher = undefined;
-        resume(effect);
-      };
-      const inspect = () => {
-        // The atomic write stages into a temporary directory alongside the
-        // target, so "something is in here" is not yet "the file has landed".
-        const written = NodeFS.readdirSync(directory).filter((entry) => entry.endsWith(".json"));
-        if (written.length > 0) finish(Effect.succeed(written));
-      };
-      // Subscribe before the initial read so the rename cannot fall in a gap.
-      watcher = NodeFS.watch(directory, inspect);
-      watcher.on("error", (cause) => finish(Effect.die(cause)));
-      inspect();
-      return Effect.sync(() => watcher?.close());
-    });
+    const files = (yield* fileSystem.readDirectory(directory)).filter((name) =>
+      name.endsWith(".json"),
+    );
+    expect(files).toHaveLength(1);
+    return path.join(directory, files[0]!);
   });
 
 describe("LatexBuildService", () => {
@@ -586,6 +576,123 @@ describe("LatexBuildService", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
+  const partialBook = {
+    "main.tex": [
+      "\\documentclass{book}",
+      "\\includeonly{sections/intro}",
+      "\\begin{document}",
+      "\\include{sections/intro}",
+      "\\include{two}",
+      "\\end{document}",
+    ].join("\n"),
+    "sections/intro.tex": "Introduction.\n",
+    "two.tex": "Excluded.\n",
+  };
+  const firstPass = {
+    transcript: "",
+    exitCode: 0,
+    pdf: minimalPdf("partial"),
+    fls: RECORDER_MANIFEST,
+  };
+  const buildPartialBook = (retry: FakeCompile) =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ files: partialBook, compiles: [firstPass, retry] });
+      return yield* Effect.gen(function* () {
+        const service = yield* LatexBuildService;
+        yield* service.requestBuild(harness.buildInput);
+        const finished = yield* awaitTerminal(service, harness.buildInput);
+        expect(yield* Ref.get(harness.startCount)).toBe(2);
+        return finished;
+      }).pipe(Effect.provide(harness.serviceLayer));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped);
+
+  it.live("qualifies only the chapters read by an unchanged includeonly build", () =>
+    Effect.gen(function* () {
+      const finished = yield* buildPartialBook(firstPass);
+      expect(finished).toMatchObject({ state: "succeeded", failureSummary: null });
+      expect(Object.keys(finished.visualSourceRevisions ?? {}).sort()).toEqual([
+        "main.tex",
+        "sections/intro.tex",
+      ]);
+    }),
+  );
+
+  it.live.each([
+    {
+      change: "edits a recorded chapter",
+      retry: { edit: { path: "sections/intro.tex", contents: "Changed.\n" } },
+    },
+    { change: "drops a recorded chapter", retry: { fls: "INPUT main.tex\nOUTPUT main.pdf\n" } },
+    { change: "adds the skipped chapter", retry: { fls: `INPUT two.tex\n${RECORDER_MANIFEST}` } },
+  ] as const)("rejects a qualification run that $change", ({ retry }) =>
+    Effect.gen(function* () {
+      const finished = yield* buildPartialBook({ ...firstPass, ...retry });
+      expect(finished).toMatchObject({ state: "failed", failureClass: "sources_changed" });
+      expect(finished.visualSourceRevisions).toBeUndefined();
+    }),
+  );
+
+  it.live("withholds source proof if the second recorder omits the root", () =>
+    Effect.gen(function* () {
+      const finished = yield* buildPartialBook({
+        ...firstPass,
+        fls: "INPUT sections/intro.tex\nOUTPUT main.pdf\n",
+      });
+      expect(finished.state).toBe("succeeded");
+      expect(finished.visualSourceRevisions).toEqual({});
+    }),
+  );
+
+  it.live("qualifies an indirect input but never infers missing proof after restart", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const compile = { ...firstPass, fls: `INPUT nested.tex\n${RECORDER_MANIFEST}` };
+      const harness = yield* makeHarness({
+        files: {
+          "main.tex": SOURCE_WITH_INCLUDE,
+          "sections/intro.tex": "\\input{nested}\n",
+          "nested.tex": "Nested.\n",
+        },
+        compiles: [compile, compile],
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* LatexBuildService;
+        yield* service.requestBuild(harness.buildInput);
+        const finished = yield* awaitTerminal(service, harness.buildInput);
+        expect(finished.state).toBe("succeeded");
+        expect(yield* Ref.get(harness.startCount)).toBe(2);
+        expect(finished.visualSourceRevisions?.["nested.tex"]).toMatch(/^sha256:[a-f0-9]{64}$/u);
+      }).pipe(Effect.provide(harness.serviceLayer));
+
+      const path = yield* persistedEvidencePath(harness.latexDir);
+      const receipt = decodePublishedLatexBuildEvidence(yield* fs.readFileString(path));
+      const rootRevision = receipt?.sourceRevisions?.["main.tex"];
+      if (!receipt || !rootRevision) return yield* Effect.die("missing build proof");
+      const readAfterRestart = Effect.gen(function* () {
+        const restarted = yield* makeHarness({ reuse: harness, compiles: [] });
+        const restored = yield* LatexBuildService.use((service) =>
+          service.status(harness.buildInput),
+        ).pipe(Effect.provide(restarted.serviceLayer));
+        expect(restored.state).toBe("succeeded");
+        return restored.visualSourceRevisions;
+      });
+      expect(yield* readAfterRestart).toEqual(receipt.sourceRevisions);
+
+      // Legacy or partial proof cannot identify all compiled inputs.
+      const { sourceRevisions: _proof, ...legacy } = receipt;
+      yield* fs.writeFileString(path, encodePublishedLatexBuildEvidence(legacy));
+      expect(yield* readAfterRestart).toEqual({});
+      yield* fs.writeFileString(
+        path,
+        encodePublishedLatexBuildEvidence({
+          ...legacy,
+          sourceRevisions: { "main.tex": rootRevision },
+        }),
+      );
+      expect(yield* readAfterRestart).toEqual({});
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
   it.live("never lends an older revision's evidence to a newer PDF after restart", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -616,9 +723,7 @@ describe("LatexBuildService", () => {
           firstFinished.descriptor?._tag === "generated-pdf"
             ? firstFinished.descriptor.revisionId
             : null;
-        const evidenceFiles = yield* awaitPersistedEvidence(first.latexDir);
-        expect(evidenceFiles).toHaveLength(1);
-        evidencePath = path.join(first.latexDir, "evidence", evidenceFiles[0] ?? "missing");
+        evidencePath = yield* persistedEvidencePath(first.latexDir);
         oldEvidence = yield* fileSystem.readFileString(evidencePath);
 
         yield* fileSystem.writeFileString(

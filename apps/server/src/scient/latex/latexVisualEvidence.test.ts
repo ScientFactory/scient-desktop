@@ -23,22 +23,13 @@ describe("visual compile evidence", () => {
   it("fails closed when input changed during compilation", () => {
     expect(latexVisualSourceRevisions(evidence(), evidence("b".repeat(64)))).toEqual({});
   });
-  it("fails closed for unknown, missing, truncated or newly discovered inputs", () => {
+  it("fails closed for unknown, missing or truncated inputs", () => {
     for (const digest of ["unverified", "missing", "oversize", ""])
       expect(latexVisualSourceRevisions(evidence(digest), evidence(digest))).toEqual({});
     expect(latexVisualSourceRevisions({ ...evidence(), truncated: true }, evidence())).toEqual({});
     expect(latexVisualSourceRevisions(evidence(), { ...evidence(), truncated: true })).toEqual({});
-    expect(
-      latexVisualSourceRevisions(evidence(), {
-        ...evidence(),
-        dependencies: [
-          ...evidence().dependencies,
-          { path: "chapter.tex", sha256: "c".repeat(64), byteLength: 12 },
-        ],
-      }),
-    ).toEqual({});
   });
-  it("requests only one bounded stabilization opportunity for newly known complete inputs", () => {
+  it("withholds proof until the complete recorder inputs stabilize", () => {
     const discovered = {
       ...evidence(),
       dependencies: [
@@ -46,6 +37,8 @@ describe("visual compile evidence", () => {
         { path: "chapter.tex", sha256: "c".repeat(64), byteLength: 12 },
       ],
     };
+    expect(latexVisualSourceRevisions(evidence(), discovered)).toEqual({});
+    expect(latexVisualSourceRevisions(discovered, evidence())).toEqual({});
     expect(latexVisualNeedsRequalification(evidence(), discovered)).toBe(true);
     expect(latexVisualNeedsRequalification(discovered, discovered)).toBe(false);
     expect(latexVisualNeedsRequalification(evidence(), evidence("b".repeat(64)))).toBe(true);

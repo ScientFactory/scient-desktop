@@ -1326,6 +1326,24 @@ describe("document actions before Visual has ever mounted", () => {
       expect(visual.props).toBeNull();
     },
   );
+  it("does not start a build after its view closes during a chapter save", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture6(fixture));
+    await _setupFixture5(fixture);
+    const gate = deferred<void>();
+    writeGate = gate.promise;
+    await editChapter();
+    await triggerBuild(fixture, "button");
+    await writeStarted.promise;
+    await act(async () => {
+      await fixture.root2.rerender(null);
+    });
+    gate.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(disk.get("chapter.tex")).toBe("Unsaved chapter.");
+    expect(requestLatexRebuild).not.toHaveBeenCalled();
+  });
+
   it("On save builds from Source-only after the independent chapter has saved", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture6(_fixture));
@@ -1376,6 +1394,9 @@ describe("document actions before Visual has ever mounted", () => {
     _fixture.cleanup.defer(() => _cleanupFixture6(_fixture));
     await _setupFixture5(_fixture);
 
+    // The static reader follows this include, but the compiler did not read it.
+    disk.set("data.txt", "\\input{unused}");
+    disk.set("unused.tex", "Excluded by the compiler.");
     expect(exportMenu.props!.pdfDisabled).toBe(false);
     await act(async () => {
       exportMenu.props!.onPdfExport();
@@ -1388,7 +1409,7 @@ describe("document actions before Visual has ever mounted", () => {
     expect(savePdfCopy).toHaveBeenCalledExactlyOnceWith(freshDescriptor());
     expect(registry.has({ environmentId, cwd, relativePath: "data.txt" })).toBe(false);
   });
-  it.each(["tex", "nontex"] as const)(
+  it.each(["tex", "nontex", "missing root"] as const)(
     "PDF export refuses refreshed %s evidence that no longer matches the document",
     async (kind) => {
       await using _fixture = _createFixture();
@@ -1396,7 +1417,9 @@ describe("document actions before Visual has ever mounted", () => {
       await _setupFixture5(_fixture);
 
       const status = buildSnapshot();
-      if (kind === "tex") {
+      if (kind === "missing root") {
+        Reflect.deleteProperty(status.visualSourceRevisions, "paper.tex");
+      } else if (kind === "tex") {
         status.visualSourceRevisions["chapter.tex"] = revisionOf("Older compiled chapter.");
       } else {
         disk.set("data.txt", "New data saved by another editor.");
