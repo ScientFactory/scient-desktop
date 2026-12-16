@@ -23,6 +23,8 @@ export function hasScientContextHistory(
 ): boolean {
   const { thread } = projection;
   return (
+    // Command projections only load pending transfers. A side chat keeps its fork after delivery.
+    thread.lineage.sideChat === true ||
     thread.historyOrigin === "v1_import" ||
     thread.historyOrigin === "conversation_import" ||
     thread.historyOrigin === "scient_fork" ||

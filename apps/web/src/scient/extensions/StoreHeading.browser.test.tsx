@@ -15,6 +15,7 @@ const provider = (driver: string) => ({
   installed: true,
   enabled: true,
   status: "ready",
+  auth: { status: "authenticated", type: "chatgpt" },
   pluginHomes: { claude: "claude-home", codex: "codex-home" },
 });
 const scient = {

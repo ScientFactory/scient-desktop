@@ -144,24 +144,88 @@ type ComposerPersistState =
   | PersistedComposerDraftStoreState;
 
 // SCIENT-FORK:START — merge with other app windows' draft writes.
+// Drafts sent or cleared here since the last save. What is typed next is a new message,
+// so it must not take over images another window saved for the old one. A draft restored
+// unchanged (undo, failed send) equals the last save and is skipped like any unedited draft.
+const composerDraftClearedKeys = new Set<string>();
+let composerDraftPendingWrite: {
+  readonly text: string;
+  readonly merged: PersistedComposerDraftStoreState;
+  readonly cleared: ReadonlySet<string>;
+} | null = null;
+
 const composerCrossWindowSync =
   createComposerDraftCrossWindowSync<PersistedComposerDraftStoreState>({
     storage: typeof localStorage !== "undefined" ? localStorage : createMemoryStorage(),
     key: COMPOSER_DRAFT_STORAGE_KEY,
     version: COMPOSER_DRAFT_STORAGE_VERSION,
   });
+
+function serializeComposerDraftState(value: StorageValue<ComposerPersistState>): string | null {
+  if (!("capturedState" in value.state)) {
+    return JSON.stringify({ state: value.state, version: value.version });
+  }
+  const { capturedState } = value.state;
+  const { draftsByThreadKey, sendingDraftsByThreadKey } = capturedState;
+  // While only the uploading message is saved, its clear stays pending for what replaces it.
+  const cleared = new Set(
+    [...composerDraftClearedKeys].filter(
+      (key) =>
+        sendingDraftsByThreadKey[key] === undefined ||
+        composerDraftHasUserContent(draftsByThreadKey[key]),
+    ),
+  );
+  let merged: PersistedComposerDraftStoreState;
+  try {
+    merged = composerCrossWindowSync.mergeForWrite(
+      (baseline, stored) => partializeComposerDraftStoreState(capturedState, baseline, stored),
+      // An edit that leaves this window's images alone keeps the ones another window added,
+      // replaced or removed. A message typed after a send has no images of its own.
+      (key, draft, previous) =>
+        (draft.attachments.length > 0 || !cleared.has(key)) &&
+        persistedComposerDraftHasUserContent(previous) &&
+        persistedComposerDraftHasUserContent(draft),
+    );
+  } catch {
+    // A failed read can hide drafts saved by other windows. Retry the merge on the next flush.
+    return null;
+  }
+  const text = JSON.stringify({ state: merged, version: value.version });
+  composerDraftPendingWrite = { text, merged, cleared };
+  return text;
+}
+
 const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPersistState>>(
-  composerCrossWindowSync.storage,
-  ({ state, version }) =>
-    JSON.stringify({
-      state:
-        "capturedState" in state
-          ? composerCrossWindowSync.mergeForWrite((baseline, stored) =>
-              partializeComposerDraftStoreState(state.capturedState, baseline, stored),
-            )
-          : state,
-      version,
-    }),
+  {
+    getItem: (name) => {
+      try {
+        return composerCrossWindowSync.storage.getItem(name);
+      } catch {
+        return null;
+      }
+    },
+    setItem: (name, text) => {
+      try {
+        composerCrossWindowSync.storage.setItem(name, text);
+        if (composerDraftPendingWrite?.text === text) {
+          for (const key of composerDraftPendingWrite.cleared) composerDraftClearedKeys.delete(key);
+          confirmWrittenAttachments(composerDraftPendingWrite.merged);
+        }
+      } catch {
+        // Attachment verification reads storage and detects the failed write.
+      }
+      composerDraftPendingWrite = null;
+    },
+    removeItem: (name) => {
+      try {
+        composerCrossWindowSync.storage.removeItem(name);
+      } catch {
+        // Ignore storage removal errors.
+      }
+      composerDraftClearedKeys.clear();
+    },
+  },
+  serializeComposerDraftState,
   COMPOSER_PERSIST_DEBOUNCE_MS,
 );
 // SCIENT-FORK:END
@@ -733,16 +797,17 @@ interface ComposerDraftStoreState {
     records: ReadonlyArray<EnvironmentContextRecord>,
   ) => void;
   clearPersistedAttachments: (threadRef: ComposerThreadTarget) => void;
+  /** Resolves false when the write was deferred, so storage could not confirm the records yet. */
   syncPersistedAttachments: (
     threadRef: ComposerThreadTarget,
     attachments: PersistedComposerImageAttachment[],
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   /** Saves records for the supplied images that the draft still owns after serialization. */
   appendPersistedAttachments: (
     threadRef: ComposerThreadTarget,
     images: ReadonlyArray<ComposerImageAttachment>,
     attachments: ReadonlyArray<PersistedComposerImageAttachment>,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   clearComposerContent: (
     threadRef: ComposerThreadTarget,
     options?: {
@@ -2568,6 +2633,8 @@ export function partializeComposerDraftStoreState(
       ...persistedDraftThread,
       // Written even when false, so an older unmarked row can be told apart from an inherited one.
       workspaceExplicit: draftThread.workspaceExplicit === true,
+      // The turn is dispatched only after its uploads finish, so a reload restores an unsent draft.
+      ...(state.sendingDraftsByThreadKey[threadKey] !== undefined && { promotedTo: null }),
       ...(worktreeRepositories ? { worktreeRepositories: [...worktreeRepositories] } : {}),
     };
   }
@@ -2701,14 +2768,13 @@ function verifyPersistedAttachments(
         ) => ComposerDraftStoreState | Partial<ComposerDraftStoreState>),
     replace?: false,
   ) => void,
-): void {
-  let saved: ReadonlyArray<PersistedComposerImageAttachment>;
+): boolean {
+  let saved: ReadonlyArray<PersistedComposerImageAttachment> = [];
+  let deferred = false;
   try {
-    composerDebouncedStorage.flush();
-    saved = readPersistedAttachmentsFromStorage(threadKey);
-  } catch {
-    saved = [];
-  }
+    deferred = !composerDebouncedStorage.flush();
+    if (!deferred) saved = readPersistedAttachmentsFromStorage(threadKey);
+  } catch {}
   set((state) => {
     const current = state.draftsByThreadKey[threadKey];
     if (!current) {
@@ -2716,10 +2782,13 @@ function verifyPersistedAttachments(
     }
     const imageIdSet = new Set(current.images.map((image) => image.id));
     const savedUrls = new Map(saved.map(({ id, dataUrl }) => [id, dataUrl]));
-    const persistedAttachments = current.persistedAttachments.filter(
-      ({ id, dataUrl }) => imageIdSet.has(id) && savedUrls.get(id) === dataUrl,
+    const ownedAttachments = current.persistedAttachments.filter(({ id }) => imageIdSet.has(id));
+    const confirmedAttachments = ownedAttachments.filter(
+      ({ id, dataUrl }) => savedUrls.get(id) === dataUrl,
     );
-    const persistedIdSet = new Set(persistedAttachments.map(({ id }) => id));
+    // A deferred write still carries the unconfirmed records; it clears their warning when it lands.
+    const persistedAttachments = deferred ? ownedAttachments : confirmedAttachments;
+    const persistedIdSet = new Set(confirmedAttachments.map(({ id }) => id));
     const nonPersistedImageIds: string[] = [];
     for (const image of current.images) {
       if (!persistedIdSet.has(image.id)) {
@@ -2738,6 +2807,32 @@ function verifyPersistedAttachments(
       nextDraftsByThreadKey[threadKey] = nextDraft;
     }
     return { draftsByThreadKey: nextDraftsByThreadKey };
+  });
+  return !deferred;
+}
+
+function confirmWrittenAttachments(written: PersistedComposerDraftStoreState): void {
+  composerDraftStore.setState((state) => {
+    let nextDraftsByThreadKey: Record<string, ComposerThreadDraftState> | null = null;
+    for (const [threadKey, draft] of Object.entries(state.draftsByThreadKey)) {
+      if (draft.nonPersistedImageIds.length === 0) continue;
+      const savedUrls = new Map(
+        (written.draftsByThreadKey[threadKey]?.attachments ?? []).map(({ id, dataUrl }) => [
+          id,
+          dataUrl,
+        ]),
+      );
+      const confirmedIds = new Set(
+        draft.persistedAttachments
+          .filter(({ id, dataUrl }) => savedUrls.get(id) === dataUrl)
+          .map(({ id }) => id),
+      );
+      const nonPersistedImageIds = draft.nonPersistedImageIds.filter((id) => !confirmedIds.has(id));
+      if (nonPersistedImageIds.length === draft.nonPersistedImageIds.length) continue;
+      nextDraftsByThreadKey ??= { ...state.draftsByThreadKey };
+      nextDraftsByThreadKey[threadKey] = { ...draft, nonPersistedImageIds };
+    }
+    return nextDraftsByThreadKey ? { draftsByThreadKey: nextDraftsByThreadKey } : state;
   });
 }
 
@@ -3345,6 +3440,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (!hasDraftThread && !hasLogicalProjectMapping && !hasComposerDraft) {
               return state;
             }
+            if (hasComposerDraft) composerDraftClearedKeys.add(threadKey);
             return removeDraftThreadReferences(state, threadKey);
           });
         },
@@ -4620,7 +4716,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         syncPersistedAttachments: async (threadRef, attachments) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
           if (!threadKey) {
-            return;
+            return true;
           }
           const attachmentIdSet = new Set(attachments.map((attachment) => attachment.id));
           set((state) => {
@@ -4644,24 +4740,24 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
           await Promise.resolve();
-          verifyPersistedAttachments(threadKey, set);
+          return verifyPersistedAttachments(threadKey, set);
         },
         appendPersistedAttachments: async (threadRef, images, attachments) => {
           const current = get().getComposerDraft(threadRef);
-          if (!current || attachments.length === 0) return;
+          if (!current || attachments.length === 0) return true;
           const ownedImages = new Set(current.images);
           const ownedIds = new Set(
             images.filter((image) => ownedImages.has(image)).map(({ id }) => id),
           );
           const ownedRecords = attachments.filter(({ id }) => ownedIds.has(id));
-          if (ownedRecords.length === 0) return;
+          if (ownedRecords.length === 0) return true;
           const persistedById = new Map(
             current.persistedAttachments.map((record) => [record.id, record]),
           );
           for (const record of ownedRecords) {
             if (!persistedById.has(record.id)) persistedById.set(record.id, record);
           }
-          await get().syncPersistedAttachments(threadRef, [...persistedById.values()]);
+          return get().syncPersistedAttachments(threadRef, [...persistedById.values()]);
         },
         clearComposerContent: (threadRef, options) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
@@ -4678,6 +4774,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (!current) {
             return;
           }
+          composerDraftClearedKeys.add(threadKey);
           const nextDraft: ComposerThreadDraftState = {
             ...current,
             ...composerDraftContent(createEmptyThreadDraft()),
@@ -4719,6 +4816,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (!current) {
               return state;
             }
+            composerDraftClearedKeys.add(threadKey);
             for (const image of current.images) {
               revokeObjectPreviewUrl(image.previewUrl);
             }

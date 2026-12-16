@@ -12,7 +12,10 @@ import {
   scientHandoffDeliveryProvenance,
   usesScientHandoffBudget,
 } from "./ScientContextHandoffPolicy.ts";
-import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
+import {
+  classifyCodexManagedError,
+  isCodexRejectedAudioInput,
+} from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -49,6 +52,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 // SCIENT-FORK:START — portable history and the frozen conversation-fork start.
@@ -371,7 +375,7 @@ const nativeSessionMissesKeptTurns = (
   if (newest === undefined) return false;
   // Inherited fork history is kept even when every local run was rolled back.
   const keepsHistory =
-    (projection.thread.forkedFrom?.type === "run" && projection.thread.lineage.sideChat !== true) ||
+    projection.thread.forkedFrom?.type === "run" ||
     accepted.some((attempt) => {
       const source = runsById.get(attempt.runId);
       return (
@@ -1150,14 +1154,15 @@ export const layer: Layer.Layer<
           (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
           isPendingForRun(handoff),
       );
-      // Carried forward until a provider turn accepts them, also after a provider switch. A fresh
+      // Carried forward until a provider turn accepts them, and re-sent when a fresh native
+      // session rebuilds full history (provider switch, resume recovery, or rewind). A fresh
       // session starts without them, and an unscheduled fresh run retires them. A schedule's fresh
       // run is a side conversation, so the thread's next turn still gets them.
-      const carriedSideChatHandoffs = projection.contextHandoffs.filter(
-        (handoff) =>
-          isSideChatHandoff(handoff) &&
-          handoff.delivery === undefined &&
-          isPendingForRun(handoff, true),
+      const activeSideChatHandoffs = projection.contextHandoffs.filter(
+        (handoff) => isSideChatHandoff(handoff) && handoff.status === "ready",
+      );
+      const carriedSideChatHandoffs = activeSideChatHandoffs.filter(
+        (handoff) => handoff.delivery === undefined && isPendingForRun(handoff, true),
       );
       const sideChatHandoff = run.freshContext === true ? undefined : carriedSideChatHandoffs[0];
       const nativeForkTransfer = projection.contextTransfers.find(
@@ -1182,7 +1187,7 @@ export const layer: Layer.Layer<
         });
       }
       if (
-        carriedSideChatHandoffs.length > 0 &&
+        activeSideChatHandoffs.length > 0 &&
         run.freshContext === true &&
         !isScheduledFreshRun(run, projection.turnItems)
       ) {
@@ -1192,7 +1197,7 @@ export const layer: Layer.Layer<
           runId,
           activeAttemptId: attempt.id,
           expectedStatus: "starting",
-          events: yield* Effect.forEach(carriedSideChatHandoffs, (handoff) =>
+          events: yield* Effect.forEach(activeSideChatHandoffs, (handoff) =>
             Effect.map(idAllocator.allocate.event({ threadId: projection.thread.id }), (id) => ({
               id,
               type: "context-handoff.updated" as const,
@@ -1634,12 +1639,18 @@ export const layer: Layer.Layer<
             }),
       );
       // SCIENT-FORK:START — portable history is read before the native offer.
+      const referenceOnly = !forceBytePolicy && hasScientContextHistory(projection);
+      const inheritedHistory = ContextHandoffService.readRunForkAncestorItems(
+        projectionStore,
+        projection.thread,
+        referenceOnly,
+      );
       const prepareHistoryBeforeStart = makeTurnStartHistory({
         projectionStore,
         threadId: input.threadId,
         runs: projection.runs,
         willRetry: input.willRetry,
-        referenceOnly: !forceBytePolicy && hasScientContextHistory(projection),
+        referenceOnly,
         settleStartFailure,
       });
       const prepareFullHistoryBeforeStart = makeTurnStartHistory({
@@ -2368,23 +2379,10 @@ export const layer: Layer.Layer<
           const history = yield* prepareHistoryBeforeStart();
           if (history === undefined) return undefined;
           // SCIENT-FORK:END
-          // SCIENT-FORK:START — history may be body-less candidates; only a fresh run sets a boundary.
-          const boundary = projection.runs.some((source) => source.freshContext === true)
-            ? contextBoundaryOrdinal({
-                runs: projection.runs,
-                turnItems: yield* projectionStore.getTurnStartHistory(projection.thread.id),
-              })
-            : 0;
-          // SCIENT-FORK:END
-          const inherited =
-            boundary === 0
-              ? yield* ContextHandoffService.readInheritedHandoffItems(
-                  projectionStore,
-                  projection.thread,
-                )
-              : [];
-          // SCIENT-FORK:START — copied frozen rows are also the thread's own runless rows.
-          const inheritedIds = new Set<string>(inherited.map((item) => item.id));
+          // SCIENT-FORK:START — turn-start context already includes the fresh prompts. Both
+          // history readers include the fork's frozen rows, apart from hidden side-chat ancestry.
+          const boundary = contextBoundary;
+          const inherited = boundary === 0 ? yield* inheritedHistory : [];
           // SCIENT-FORK:END
           const from = Math.max(1, boundary);
           // One kept-run predicate feeds both the stored range and the item filter below, so
@@ -2420,9 +2418,7 @@ export const layer: Layer.Layer<
             items: [
               ...inherited,
               ...history.filter((item) =>
-                item.runId === null
-                  ? boundary === 0 && !inheritedIds.has(item.id)
-                  : includedRunIds.has(item.runId),
+                item.runId === null ? boundary === 0 : includedRunIds.has(item.runId),
               ),
             ],
             createdAt,
@@ -2559,6 +2555,7 @@ export const layer: Layer.Layer<
               resolvedRuntimePolicy,
               loadFromProvider,
               prepareHistoryBeforeStart,
+              inheritedHistory,
               startError: (cause) => new ProviderTurnStartError({ runId, cause }),
               stillStarting: isCurrentAttemptInStatus("starting"),
               nativeForkFailureMessage: (failure) =>
@@ -2861,7 +2858,8 @@ export const layer: Layer.Layer<
               item.nodeId === previous.rootNodeId &&
               (item.failure.code === "invalid_encrypted_content" ||
                 classifyCodexManagedError(item.failure.message)?.code ===
-                  "invalid_encrypted_content"),
+                  "invalid_encrypted_content" ||
+                isCodexRejectedAudioInput(item.failure)),
           );
         });
         const rejectedHistory = yield* readRejectedHistory;
@@ -3152,11 +3150,28 @@ export const layer: Layer.Layer<
       // SCIENT-FORK:START — a failed portable-history read has already settled this start.
       if (retryHandoff === undefined) return;
       // SCIENT-FORK:END
+      const sideChatHandoffForThread = (targetThread: OrchestrationV2ProviderThread) => {
+        if (run.freshContext === true) return undefined;
+        if (sideChatHandoff !== undefined) return sideChatHandoff;
+        if (contextBoundary > 0) return undefined;
+        const hasFullSummary = effectiveHandoffs.some(
+          (handoff) => handoff.strategy === "full_thread_summary",
+        );
+        // Native IDs are only unique within one provider thread.
+        const deliveredToTarget = (handoff: OrchestrationV2ContextHandoff) =>
+          handoff.toProviderThreadId === targetThread.id &&
+          handoff.delivery !== undefined &&
+          handoff.delivery.nativeThreadId === targetThread.nativeThreadRef?.nativeId;
+        return activeSideChatHandoffs.find(
+          (handoff) =>
+            (hasFullSummary || isForkHistoryOfRewoundRun(handoff)) && !deliveredToTarget(handoff),
+        );
+      };
       const carriesPendingContext =
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
-        sideChatHandoff !== undefined ||
+        sideChatHandoffForThread(loadedProviderThread) !== undefined ||
         turnContext !== "" ||
         noteContinuation;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
@@ -3542,11 +3557,25 @@ export const layer: Layer.Layer<
             });
           yield* preparedSkills.publish;
           const start = compact ? session.compactThread! : session.startTurn;
+          const activeSideChatHandoff = sideChatHandoffForThread(targetThread);
+          const pendingSideChatHandoff =
+            activeSideChatHandoff === undefined
+              ? undefined
+              : {
+                  ...Struct.omit(activeSideChatHandoff, ["delivery"]),
+                  targetRunId: run.id,
+                  toProviderThreadId: targetThread.id,
+                };
+          // A handoff an earlier session took goes back to pending until this session takes it.
+          const redeliveredSideChatHandoff =
+            activeSideChatHandoff?.delivery === undefined ? undefined : pendingSideChatHandoff;
+          const deferSideChatContext =
+            activeSideChatHandoff !== undefined && (compact || slashCommand);
           // Like history, the side chat context waits for a turn that sends a prompt.
           const sideChatContext =
-            sideChatHandoff === undefined || compact || slashCommand
+            activeSideChatHandoff === undefined || deferSideChatContext
               ? ""
-              : sideChatHandoff.summaryText;
+              : activeSideChatHandoff.summaryText;
           // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
           inlineDeliveredHandoffs = [
             ...delivery.inlineHandoffs.map((handoff) =>
@@ -3554,7 +3583,7 @@ export const layer: Layer.Layer<
                 ? { ...handoff, status: "superseded" as const }
                 : handoff,
             ),
-            ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
+            ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
           ];
           const context = [delivery.context, sideChatContext, turnContext]
             .filter((part) => part !== "")
@@ -3598,7 +3627,15 @@ export const layer: Layer.Layer<
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
             Effect.tapError((error) =>
               refusedBeforePrompt(error) || nativeSessionLoadFailed(error)
-                ? delivery.unsent.pipe(
+                ? Effect.all(
+                    [
+                      delivery.unsent,
+                      ...(redeliveredSideChatHandoff === undefined
+                        ? []
+                        : [persistHandoff(redeliveredSideChatHandoff)]),
+                    ],
+                    { discard: true },
+                  ).pipe(
                     Effect.catchCause(() =>
                       Effect.logWarning("Failed to restore unsent context handoffs", {
                         runId: run.id,
@@ -3630,22 +3667,24 @@ export const layer: Layer.Layer<
               yield* Effect.forEach(
                 [
                   delivery.delivered,
-                  ...(sideChatContext === "" ||
-                  sideChatHandoff === undefined ||
-                  nativeThreadId == null
-                    ? []
-                    : [
-                        persistHandoff({
-                          ...sideChatHandoff,
-                          toProviderThreadId: targetThread.id,
-                          delivery: {
-                            nativeThreadId,
-                            status: "inline" as const,
-                            runId: run.id,
-                            itemIds: [],
-                          },
-                        }),
-                      ]),
+                  ...(deferSideChatContext && redeliveredSideChatHandoff !== undefined
+                    ? [persistHandoff(redeliveredSideChatHandoff)]
+                    : sideChatContext === "" ||
+                        activeSideChatHandoff === undefined ||
+                        nativeThreadId == null
+                      ? []
+                      : [
+                          persistHandoff({
+                            ...activeSideChatHandoff,
+                            toProviderThreadId: targetThread.id,
+                            delivery: {
+                              nativeThreadId,
+                              status: "inline" as const,
+                              runId: run.id,
+                              itemIds: [],
+                            },
+                          }),
+                        ]),
                 ],
                 (record) =>
                   record.pipe(

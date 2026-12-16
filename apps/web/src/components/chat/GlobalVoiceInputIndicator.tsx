@@ -1,4 +1,5 @@
 import { useGT } from "gt-react";
+import { textDirection } from "~/textDirection";
 import { useVoiceTranscriptionDestination } from "../../speech/useEnvironmentSpeechInput";
 import {
   useRetainedVoiceInputSession,
@@ -36,7 +37,9 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
           onClick={() => target.open?.()}
           className="min-w-0 shrink"
         >
-          <span className="truncate">{target.label ?? gt`Untitled thread`}</span>
+          <span className="truncate" dir={textDirection(target.label ?? gt`Untitled thread`)}>
+            {target.label ?? gt`Untitled thread`}
+          </span>
         </Button>
         <ComposerSpeechRecordingPill
           rawAudio={Boolean(target.attachRecording)}

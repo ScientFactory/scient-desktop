@@ -22,6 +22,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import { extractedTextPath } from "../../attachmentPaths.ts";
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import { CloudManagedEndpointRuntime } from "../../cloud/ManagedEndpointRuntime.ts";
@@ -307,12 +308,12 @@ it.effect("keeps guest documents and extracted text only for accepted posts", ()
     const notes = { name: "notes.rtf", contentType: "application/rtf", path: upload };
     yield* rooms.post(token, { text: "My notes", to: "people" }, [notes]);
     const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-    const extracted = (yield* fileSystem.readDirectory(attachmentsDir, { recursive: true })).filter(
-      (entry) => entry.endsWith(".rtf-v2.txt"),
+    const uploaded = (yield* fileSystem.readDirectory(attachmentsDir, { recursive: true })).filter(
+      (entry) => entry.endsWith(".rtf"),
     );
-    assert.lengthOf(extracted, 1);
+    assert.lengthOf(uploaded, 1);
     assert.equal(
-      yield* fileSystem.readFileString(`${attachmentsDir}/${extracted[0]}`),
+      yield* fileSystem.readFileString(extractedTextPath(`${attachmentsDir}/${uploaded[0]}`)),
       "Available",
     );
 

@@ -20,7 +20,7 @@
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20260601.1",
+    "@cloudflare/workers-types": "catalog:",
     "@effect/vitest": "catalog:",
     "@t3tools/shared": "workspace:*",
     "@types/node": "catalog:",

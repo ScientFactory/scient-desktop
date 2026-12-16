@@ -334,7 +334,7 @@ jobs:
           export SCIENT_TEST_PYTHON
           report="$RUNNER_TEMP/compute-product.json"
           vp test run src/scient/compute/ComputeProduct.integration.test.ts \
-            --reporter=default --reporter=json --outputFile.json="$report"
+            --project server-isolated --reporter=default --reporter=json --outputFile.json="$report"
           # The suite skips without SCIENT_TEST_PYTHON; a skip must not pass as a run.
           node -e 'const r = require(process.argv[1]); if (r.numPassedTests !== 1 || r.numTotalTests !== 1) { console.error("Expected exactly one Compute product case to run", r.numPassedTests, r.numTotalTests); process.exit(1); }' "$report"
 

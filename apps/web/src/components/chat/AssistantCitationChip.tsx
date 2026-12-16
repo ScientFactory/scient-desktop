@@ -60,10 +60,10 @@ import {
 import {
   assistantCitationRoute,
   openAssistantCitation,
+  useSideChatParentId,
 } from "../../lib/assistantCitationNavigation";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "~/lib/utils";
-import { useQuietThreadShell } from "~/state/entities";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
@@ -93,7 +93,7 @@ export function isDocumentCitation(
 function useCitationSourceLinkProps(citation: ComposerCitation) {
   // SCIENT-FORK:END
   const navigate = useNavigate();
-  const sourceThread = useQuietThreadShell(
+  const parentThreadId = useSideChatParentId(
     scopeThreadRef(citation.environmentId, citation.threadId),
   );
   return {
@@ -112,7 +112,7 @@ function useCitationSourceLinkProps(citation: ComposerCitation) {
                 : fileCitationHash(citation),
           resetScroll: false,
         }
-      : assistantCitationRoute(citation, sourceThread)),
+      : assistantCitationRoute(citation, parentThreadId)),
     "data-markdown-copy": serializeComposerCitation(citation),
     // SCIENT-FORK:END
     onClick: (event: ReactMouseEvent<HTMLAnchorElement>) => {
@@ -123,7 +123,7 @@ function useCitationSourceLinkProps(citation: ComposerCitation) {
       // SCIENT-FORK:START — a file quote opens its file at the quoted lines; a PDF quote its page;
       // a Compute quote its run or cell.
       if (!isDocumentCitation(citation)) {
-        openAssistantCitation(navigate, citation, sourceThread);
+        openAssistantCitation(navigate, citation, parentThreadId);
         return;
       }
       const destination = isPdfCitation(citation)

@@ -1,11 +1,15 @@
 import type { ProviderStoreEntry, ServerProvider } from "@t3tools/contracts";
-import { supportsScientClaudePlugins } from "@t3tools/contracts";
 import { msg, useGT } from "gt-react";
 import { ProviderInstanceIcon } from "../../components/chat/ProviderInstanceIcon";
 import type { MessageResolver } from "../../i18n/messages";
 import { useExtensionsEnvironment } from "./ExtensionsPage";
 import { storeEntryAudience } from "./accountServices";
-import { audienceReaches, providerAvailable, providerStoreAudience } from "./extensionsView";
+import {
+  audienceReaches,
+  canLoadClaudePlugins,
+  providerAvailable,
+  providerStoreAudience,
+} from "./extensionsView";
 
 type Kind = ProviderStoreEntry["kind"];
 type Row = { readonly provider: ServerProvider; readonly entry: ProviderStoreEntry };
@@ -35,14 +39,7 @@ function storeAgents(
     : sources.map((provider) => providerStoreAudience(provider, kind, providers));
   return providers.filter((agent) => {
     if (!providerAvailable(agent)) return false;
-    // A Scient instance can list the Claude marketplace even on a build that
-    // cannot load plugins. An owner match alone would count that instance.
-    if (
-      kind === "shared" &&
-      agent.driver === "scient" &&
-      !(agent.usesClaudePlugins && supportsScientClaudePlugins(agent.version))
-    )
-      return false;
+    if (kind === "shared" && !canLoadClaudePlugins(agent)) return false;
     // A connected app can be available through other stores, too. Keep each
     // native agent on its own store and show Scient Agent where it can join.
     if (kind === "codex" && agent.driver !== "scient")

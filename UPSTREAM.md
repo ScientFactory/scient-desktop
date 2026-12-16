@@ -759,6 +759,14 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`e783df705d01577366c19e6bb2743c1386b07261` is recorded in
+[the 2026-12-16 e783df705d0 receipt](docs/internals/t3-upstream-sync-20261216-e783df705d0.md), Scient PR #1437.
+Literal merge `eadfb3f3016564e82c63e18e0bf650bb50112775` retains the 293 official commits after
+`ba20e03593a` from owned base `b5a1a65a8736ff04cce1bf258bf6643d58445166`.
+Keep Scient's fork and import ownership rules in both maintenance paths and carry hidden
+side-chat ancestry through switches and promotion. T3's widget migrations are 157 and 158 here.
+
+The previous committed alignment through
 `ba20e03593aacdeedf79df00619551dfe682c8bf` is recorded in
 [the 2026-12-15 ba20e03593a receipt](docs/internals/t3-upstream-sync-20261215-ba20e03593a.md), Scient PR #1422.
 Literal merge `fd39fc29d826a8c3eac9ecea11b7e5867e8fd017` retains the 111 official commits after
@@ -2892,9 +2900,8 @@ subagents all use it. A copy carried Scient's own thread state into every subage
 forked conversation claimed to be that fork, so `delegate_task` from a fork failed and fork, import,
 rollback and usage-limit readers misjudged the subagent. `SCIENT_DERIVED_THREAD_RESETS`
 (`scientDerivedThread.ts`) is spread after the copy inside the `derived-thread-fields` seam. It also
-resets the parent's opens, list position and snooze wake, as T3's own fork does. The seam's other
-line drops `delegatedFrom`, matching T3's open pingdotgg/t3code#30334 word for word; once T3 merges
-it, that line gives way to T3's. The field table in `scient-fork/DelegatedTaskFromFork.test.ts`
+resets the parent's opens, list position and snooze wake, as T3's own fork does. T3 now drops
+`delegatedFrom` itself. The field table in `scient-fork/DelegatedTaskFromFork.test.ts`
 decides every thread field for subagents, so an alignment that adds one fails typecheck until it
 is classified.
 

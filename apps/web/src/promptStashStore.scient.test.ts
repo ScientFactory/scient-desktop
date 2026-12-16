@@ -123,9 +123,10 @@ describe("prompt stash across app windows", () => {
       const finalized = { ...target, pendingImageCount: 0, unreadableImageNames: ["photo.png"] };
       expect(storedEntries(storage)).toEqual(operation === "take" ? [added] : [added, finalized]);
       expect(first.ids()).toEqual(operation === "take" ? ["added"] : ["added", "target"]);
+      // The other window is still encoding its image, so the entry stays pending here.
       expect(first.store.getState().entries[0]).toMatchObject({
-        pendingImageCount: 0,
-        prompt: "See",
+        pendingImageCount: 1,
+        prompt: added.prompt,
       });
     },
   );

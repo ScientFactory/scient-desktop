@@ -18,6 +18,8 @@ import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { composerTargetKey, useComposerDraftStore } from "../../composerDraftStore.ts";
+import { pendingDraftWork } from "../../components/chat/pendingDraftWork";
+import { ScientVoiceComposerControl } from "./ScientVoiceComposerControl";
 import { toastManager } from "../../components/ui/toast.tsx";
 import type { UseVoiceRecorderOptions } from "./useVoiceRecorder.ts";
 import {
@@ -38,6 +40,7 @@ const recorder = vi.hoisted(() => ({
 }));
 const analytics = vi.hoisted(() => vi.fn());
 vi.mock("./useVoiceRecorder.ts", () => ({
+  MAX_RECORDING_MS: 60_000,
   useVoiceRecorder: (_options: UseVoiceRecorderOptions) => recorder,
 }));
 vi.mock("../analytics/client.ts", () => ({
@@ -74,6 +77,10 @@ const snapshot = {
   ],
 } satisfies VoiceSetupSnapshot;
 
+vi.mock("./catalogDictation", () => ({
+  useCatalogDictation: () => ({ setup: { getModelsState: async () => snapshot } }),
+}));
+
 const LOCAL = EnvironmentId.make("environment-local");
 const REMOTE = EnvironmentId.make("environment-remote");
 const THREAD_A = scopeThreadRef(LOCAL, ThreadId.make("thread-a"));
@@ -95,6 +102,61 @@ function originFor(target: typeof THREAD_A): VoiceDraftOrigin {
 const nextFrame = (_fixture: _Fixture) => {
   for (const frame of _fixture.frames.splice(0)) frame(0);
 };
+
+it.each(["find", "menu", "drawer", "suggestions"] as const)(
+  "leaves Escape to the open %s before cancelling the recording",
+  async (layer) => {
+    const control = (open: boolean) => {
+      const shortcut = {
+        keybindings: [],
+        terminalOpen: false,
+        modelPickerOpen: false,
+        menuOpen: open && layer === "suggestions",
+      };
+      return (
+        <>
+          <ScientVoiceComposerControl shortcut={shortcut} onTranscript={vi.fn()} />
+          {open && layer === "find" && <div data-thread-find-bar />}
+          {open && layer === "menu" && <div data-slot="menu-popup" data-open />}
+          {open && layer === "drawer" && <div data-composer-stash-drawer="true" />}
+        </>
+      );
+    };
+    await using screen = await _fixtureRender(control(true));
+    await screen.getByRole("button", { name: "Dictate a voice message" }).click();
+    const recording = screen.getByRole("button", { name: "Cancel recording (Esc)" });
+    await expect.element(recording).toBeVisible();
+    const escape = () => {
+      const event = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      });
+      document.body.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    await act(async () => {
+      expect(escape()).toBe(false);
+    });
+    await expect.element(recording).toBeVisible();
+    await screen.rerender(control(false));
+    await act(async () => {
+      expect(escape()).toBe(true);
+    });
+    await expect.element(recording).not.toBeInTheDocument();
+  },
+);
+
+it("still cancels on Escape in a voice control without a chat shortcut", async () => {
+  await using screen = await _fixtureRender(<ScientVoiceComposerControl onTranscript={vi.fn()} />);
+  await screen.getByRole("button", { name: "Dictate a voice message" }).click();
+  const recording = screen.getByRole("button", { name: "Cancel recording (Esc)" });
+  await expect.element(recording).toBeVisible();
+  await act(async () => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  await expect.element(recording).not.toBeInTheDocument();
+});
 
 describe("committed composer dictation outlives navigation", () => {
   let client: VoiceSetupClient & { cancelTranscription: () => Promise<void> };
@@ -258,7 +320,10 @@ describe("committed composer dictation outlives navigation", () => {
     const a = mountComposer(_fixture, THREAD_A);
     await show(_fixture, THREAD_A);
     await record(_fixture);
+    // A previous failure on A and a concurrent one on B do not invalidate this send.
+    await pendingDraftWork.stageAttachment(composerTargetKey(THREAD_A), async () => false);
     const { done } = await stop(_fixture, true);
+    await pendingDraftWork.stageAttachment(composerTargetKey(THREAD_B), async () => false);
     expect(_fixture.control.phase).toBe("transcribing");
     await transcribe(done);
     expect(a.insert).toHaveBeenCalledExactlyOnceWith("dictated words");
@@ -268,6 +333,35 @@ describe("committed composer dictation outlives navigation", () => {
     expect(_fixture.control.phase).toBe("idle");
     expect(toastManager.add).not.toHaveBeenCalled();
   });
+
+  it.each(["transcription", "submit frame"] as const)(
+    "saves the transcript without sending when attachment staging fails before the %s finishes",
+    async (timing) => {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+      await _setupFixture0(_fixture);
+      const a = mountComposer(_fixture, THREAD_A);
+      await show(_fixture, THREAD_A);
+      await record(_fixture);
+      const attachment = deferred<boolean>();
+      const staged = pendingDraftWork.stageAttachment(
+        composerTargetKey(THREAD_A),
+        () => attachment.promise,
+      );
+      const { done } = await stop(_fixture, true);
+      if (timing === "submit frame") await transcribe(done);
+      attachment.resolve(false);
+      await staged;
+      if (timing === "transcription") await transcribe(done);
+      await act(() => nextFrame(_fixture));
+
+      expect(a.insert).toHaveBeenCalledExactlyOnceWith("dictated words");
+      expect(a.submit).not.toHaveBeenCalled();
+      expect(toastManager.add).toHaveBeenCalledWith(
+        expect.objectContaining({ description: "Message not sent." }),
+      );
+    },
+  );
 
   it("a question arriving before completion keeps the text in the ordinary draft, unsent", async () => {
     await using _fixture = _createFixture();
