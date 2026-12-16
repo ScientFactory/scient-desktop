@@ -1080,8 +1080,7 @@ describe("what a copy must not carry over", () => {
   it("rebases connector folders and never lets a copy own a folder outside its state", async () => {
     const root = scratch();
     const { home } = makeFileVaultHome(NodePath.join(root, "home"));
-    const checkout = NodePath.join(root, "scient-desktop-identity");
-    write(NodePath.join(home.root, "dev-identity-home.json"), JSON.stringify({ checkout }));
+    const checkout = linkHomeCheckout(root, home);
     const homeServerDir = NodePath.join(checkout, ".scient-next", "scient-next-dev");
     write(
       NodePath.join(home.stateDir, "scient-extensions.json"),

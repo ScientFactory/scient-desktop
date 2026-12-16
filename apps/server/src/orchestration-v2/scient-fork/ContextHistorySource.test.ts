@@ -30,6 +30,9 @@ import { historyCost, selectHistory } from "@t3tools/provider-core/server/handof
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as Statement from "effect/sql/Statement";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -1263,68 +1266,372 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
   );
 });
 
-it.effect("validates cold legacy history on the writer of a file-backed database", () =>
+const fileHandoffLayer = Layer.unwrap(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-cold-legacy-" });
-    const database = layerFromPath(path.join(directory, "statev2.sqlite"));
-    const stores = Layer.mergeAll(ProjectionStore.layer, EventStore.layer).pipe(
-      Layer.provideMerge(database),
-    );
-    const dependencies = Layer.mergeAll(
-      stores,
-      ContextHandoffService.layer.pipe(
-        Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
-      ),
-    );
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const text = "Original cold legacy constraints 🧪";
-      const original = item(0, text);
-      const { store, handoff } = yield* fixture([original]);
-      const { historySource: _source, ...legacy } = handoff;
-      const body = encodeHandoff({
-        ...legacy,
-        history: { ...legacy.history!, messages: [historicalMessage(original)!] },
-      });
-      const sourceId = `legacy-projection:${handoff.id}`;
-      yield* sql`UPDATE orchestration_v2_projection_context_handoffs
-        SET payload_json = ${body} WHERE context_handoff_id = ${handoff.id}`;
-      yield* sql`INSERT INTO scient_handoff_legacy_sources (source_id, payload_json)
-        VALUES (${sourceId}, ${body})`;
-      const cold = yield* sql`SELECT messages_indexed, shape_json
-        FROM scient_handoff_legacy_sources WHERE source_id = ${sourceId}`;
-      assert.deepEqual(cold, [{ messages_indexed: 0, shape_json: null }]);
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-handoff-" });
+    return handoffDatabase(path.join(directory, "statev2.sqlite"));
+  }),
+);
 
-      assert.deepEqual(yield* store.getUnreadableThreadIds(), []);
-      const indexed = yield* sql<{
-        readonly messages_indexed: number;
-        readonly shape_json: string | null;
-        readonly payload_json: string;
-      }>`
-        SELECT messages_indexed, shape_json, payload_json FROM scient_handoff_legacy_sources
-        WHERE source_id = ${sourceId}`;
-      assert.equal(indexed[0]!.messages_indexed, 1);
-      assert.isNotNull(indexed[0]!.shape_json);
-      assert.equal(indexed[0]!.payload_json, body);
-      const records = yield* store.getThreadRecords(threadId, ["contextHandoffs"]);
-      const compact = records.contextHandoffs.find((candidate) => candidate.id === handoff.id)!;
-      const recovered = yield* store.resolveContextHistory({
-        handoffs: [compact],
-        budget: 16_000,
-        coverage: "Cold recovery",
+const handoffDatabase = (filename: string) =>
+  Layer.mergeAll(
+    ProjectionStore.layer.pipe(Layer.provideMerge(layerFromPath(filename))),
+    ContextHandoffService.layer.pipe(
+      Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
+    ),
+  );
+
+it.effect("reopens overlapping full and delta handoffs and records delivery once per owner", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-retry-" });
+    const open = () => handoffDatabase(path.join(directory, "retry.sqlite"));
+    const items = [
+      item(0, "/clear Earlier question"),
+      item(1, "Shared answer"),
+      item(2, "Last detail"),
+    ];
+    const delta = ContextHandoffId.make("retry-delta");
+    const full = yield* Effect.gen(function* () {
+      const { store, handoff } = yield* fixture(items);
+      yield* store.apply({
+        id: EventId.make("delta"),
+        type: "context-handoff.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...handoff,
+          id: delta,
+          strategy: "delta_since_target_last_seen",
+          historySource: {
+            id: delta,
+            itemCount: 2,
+            entries: items.slice(1).map(({ id }) => ({ threadId, itemId: id })),
+          },
+        },
+      });
+      return handoff.id;
+    }).pipe(Effect.provide(open()));
+    // Simulate a restart before delivery, then a refused prompt and a successful retry.
+    yield* Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const read = () =>
+        store
+          .getThreadRecords(threadId, ["contextHandoffs"])
+          .pipe(Effect.map((r) => r.contextHandoffs));
+      let sequence = 0;
+      const send = () =>
+        Effect.gen(function* () {
+          const handoffs = yield* read();
+          return yield* deliverContextHandoffs({
+            handoffs,
+            providerThread: providerThread(full),
+            budget: 16_000,
+            alreadyDeliveredItemIds: new Set(),
+            resolveHistory: store.resolveContextHistory,
+            persist: (payload) =>
+              store.apply({
+                id: EventId.make(`delivery:${sequence++}`),
+                type: "context-handoff.updated",
+                threadId,
+                occurredAt: now,
+                payload,
+              }),
+          });
+        });
+      const refused = yield* send();
+      yield* refused.unsent;
+      const retry = yield* send();
+      assert.equal(retry.context, refused.context);
+      assert.include(retry.context, "/\u2060clear Earlier question");
+      assert.match(retry.context, /Earlier question[\s\S]*Shared answer[\s\S]*Last detail/);
+      assert.equal(retry.context.split("Shared answer").length, 2);
+      yield* retry.delivered;
+      const saved = yield* read();
+      for (const id of [full, delta]) {
+        const receipt = saved.find((h) => h.id === id)?.delivery;
+        assert.equal(receipt?.status, "inline");
+        assert.deepEqual(
+          receipt?.itemIds,
+          items.slice(id === full ? 0 : 1).map((i) => i.id),
+        );
+      }
+      assert.equal((yield* send()).context, "");
+    }).pipe(Effect.provide(open()));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+const observePages =
+  (pages: number[][]): Statement.Transformer =>
+  (statement) => {
+    const [query, params] = statement.compile();
+    if (query.includes("scient_read_turn_items") && query.includes("AS requested")) {
+      const rows = JSON.parse(String(params[0])) as Array<{ bytes: number }>;
+      pages.push(rows.map((r) => r.bytes));
+    }
+    return Effect.succeed(statement);
+  };
+
+it.effect("bounds body reads across budgets without dropping earlier messages that still fit", () =>
+  Effect.gen(function* () {
+    const items = Array.from({ length: 540 }, (_, i) => ({
+      ...item(i, i === 4 ? "a" : "A moderately sized message with a newline.\n".repeat(2)),
+      id: TurnItemId.make(`item:01K7W6MFWZ9NBMX6JSF09RD${String(i).padStart(3, "0")}`),
+      runId: RunId.make("e797e69c-7a72-4f1b-a644-5e045b637418"),
+      providerThreadId: ProviderThreadId.make("9c252173-97b0-4311-b75c-13c67390909c"),
+    }));
+    const { store, handoff } = yield* fixture(items);
+    const coverage = "Earlier history";
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE scient_handoff_history SET run_status = 'completed' WHERE source_id = ${handoff.id}`;
+    const messages = items.map((i) => ({ ...historicalMessage(i)!, runStatus: "completed" }));
+    let includedShort = false;
+    for (let budget = 3000; budget <= 3500; budget += 25) {
+      const pages: number[][] = [];
+      const result = yield* store
+        .resolveContextHistory({
+          handoffs: [handoff],
+          budget,
+          coverage,
+          alreadyDeliveredItemIds: new Set(),
+        })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, observePages(pages)));
+      const expected = selectHistory({ messages, budget, coverage });
+      assert.deepEqual(result.messages, expected.messages);
+      assert.deepEqual(result.omittedItemIds, expected.omittedItemIds);
+      assert.equal(result.context, expected.context);
+      includedShort ||= result.messages.some((m) => m.itemId === items[4]!.id);
+      assert.isAtLeast(pages.length, 1);
+      assert.isAtMost(pages.length, 2, `read too many pages at budget ${budget}`);
+    }
+    assert.isTrue(includedShort);
+  }).pipe(Effect.provide(TestLayer)),
+);
+
+it.effect(
+  "reads eligible oversized bodies alone and limits ordinary pages by bytes and count",
+  () =>
+    Effect.gen(function* () {
+      const items = Array.from({ length: 190 }, (_, i) =>
+        item(
+          i,
+          i === 187 ? "x".repeat(600 * 1024) : i % 9 === 0 ? "x".repeat(100_000) : "item " + i,
+        ),
+      );
+      const { store, handoff } = yield* fixture(items);
+      const pages: number[][] = [];
+      const coverage = "Earlier history";
+      const budget = 3_000_000;
+      const result = yield* store
+        .resolveContextHistory({
+          handoffs: [handoff],
+          budget,
+          coverage,
+          alreadyDeliveredItemIds: new Set(),
+        })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, observePages(pages)));
+      const expected = selectHistory({
+        messages: items.map((i) => historicalMessage(i)!),
+        budget,
+        coverage,
+      });
+      assert.deepEqual(result.messages, expected.messages);
+      assert.lengthOf(result.messages, items.length);
+      assert.isTrue(pages.some((page) => page.some((size) => size > 512 * 1024)));
+      assert.isTrue(
+        pages.some((page) => page.reduce((a, b) => a + b, 0) > 490_000 && page.length > 1),
+      );
+      for (const page of pages) {
+        assert.isAtMost(page.length, 64);
+        if (page.length > 1)
+          assert.isAtMost(
+            page.reduce((a, b) => a + b, 0),
+            512 * 1024,
+          );
+      }
+    }).pipe(Effect.provide(TestLayer)),
+);
+
+it.effect("keeps admission order when an inline handoff falls between captured messages", () =>
+  Effect.gen(function* () {
+    const items = [item(0, "First"), item(1, "Answer".repeat(50)), item(3, "Latest".repeat(50))];
+    const { store, handoff } = yield* fixture(items);
+    const { historySource: _source, ...base } = handoff;
+    const inline = historicalMessage(item(4, "Inline".repeat(50)))!;
+    const coverage = "Earlier history";
+    const messages = [...items.map((i) => historicalMessage(i)!), inline];
+    for (const budget of [1200, 1800, 2400]) {
+      const result = yield* store.resolveContextHistory({
+        handoffs: [
+          handoff,
+          {
+            ...base,
+            id: ContextHandoffId.make("inline"),
+            history: { coverage, messages: [inline], omittedItems: 0 },
+          },
+        ],
+        budget,
+        coverage,
         alreadyDeliveredItemIds: new Set(),
       });
-      assert.deepEqual(
-        recovered.messages.map((message) => message.text),
-        [text],
-      );
-      yield* sql`UPDATE scient_handoff_legacy_messages SET metadata_json = 'null'
+      const expected = selectHistory({ messages, budget, coverage });
+      assert.deepEqual(result.messages, expected.messages);
+      assert.deepEqual(result.omittedItemIds, expected.omittedItemIds);
+      assert.equal(result.context, expected.context);
+    }
+  }).pipe(Effect.provide(TestLayer)),
+);
+
+it.effect("lets unrelated writes commit while selecting captured handoff bodies", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { store, handoff } = yield* fixture([item(0, "Original")]);
+    // Converted legacy sources keep their marker, but no longer need lazy indexing.
+    const { history: _history, historySource: _source, ...base } = handoff;
+    yield* store.apply({
+      id: EventId.make("legacy:converted"),
+      type: "context-handoff.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...base, id: ContextHandoffId.make("earlier"), summaryText: "Shared summary" },
+    });
+    assert.equal((yield* shareLegacyContextHistories(sql, Effect.void)).converted, 1);
+    const { contextHandoffs } = yield* store.getThreadRecords(threadId, ["contextHandoffs"]);
+    yield* sql`CREATE TABLE unrelated (value INTEGER)`;
+    const reading = yield* Deferred.make<void>();
+    const writer = yield* Effect.forkChild(
+      Deferred.await(reading).pipe(
+        Effect.andThen(sql`INSERT INTO unrelated VALUES (1)`),
+        Effect.andThen(
+          store.apply({
+            id: EventId.make("freeze-during-read"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: item(0, "Changed while selecting"),
+          }),
+        ),
+      ),
+    );
+    const observe: Statement.Transformer = (statement) =>
+      Effect.gen(function* () {
+        if (statement.compile()[0].includes("scient_read_turn_items")) {
+          yield* Deferred.succeed(reading, undefined);
+          const committed = yield* Fiber.await(writer).pipe(
+            Effect.timeoutOption("3 seconds"),
+            TestClock.withLive,
+          );
+          assert.equal(committed._tag, "Some", "The handoff held the writer while reading a body");
+        }
+        return statement;
+      });
+    const result = yield* store
+      .resolveContextHistory({
+        handoffs: contextHandoffs,
+        budget: 16_000,
+        coverage: "Earlier",
+        alreadyDeliveredItemIds: new Set(),
+      })
+      .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+    assert.isTrue(yield* Deferred.isDone(reading));
+    yield* Fiber.join(writer);
+    const [updated] = yield* sql<{
+      text: string;
+    }>`SELECT json_extract(payload_json, '$.text') AS text
+      FROM orchestration_v2_projection_turn_items WHERE thread_id=${threadId} AND turn_item_id=${itemBase(0).id}`;
+    assert.equal(updated?.text, "Changed while selecting");
+    assert.include(result.context, "Shared summary");
+    assert.deepEqual(
+      result.messages.map((m) => m.text),
+      ["Original"],
+    );
+  }).pipe(Effect.provide(fileHandoffLayer), Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("rolls back provisional history after a file-backed handoff fit check", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const original = item(0, "Provisional");
+    const { store, handoff } = yield* fixture([original]);
+    const id = ContextHandoffId.make("not-yet-committed");
+    const result = yield* store.resolveContextHistory({
+      handoffs: [
+        {
+          ...handoff,
+          id,
+          historySource: {
+            ...handoff.historySource!,
+            id,
+            entries: [{ threadId, itemId: original.id }],
+          },
+        },
+      ],
+      budget: 16_000,
+      coverage: "Earlier",
+      alreadyDeliveredItemIds: new Set(),
+    });
+    assert.deepEqual(
+      result.messages.map((m) => m.text),
+      ["Provisional"],
+    );
+    assert.deepEqual(yield* sql`SELECT 1 FROM scient_handoff_history WHERE source_id=${id}`, []);
+  }).pipe(Effect.provide(fileHandoffLayer), Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("validates cold legacy history on the writer of a file-backed database", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const text = "Original cold legacy constraints 🧪";
+    const original = item(0, text);
+    const { store, handoff } = yield* fixture([original]);
+    const { historySource: _source, ...legacy } = handoff;
+    const body = encodeHandoff({
+      ...legacy,
+      history: { ...legacy.history!, messages: [historicalMessage(original)!] },
+    });
+    const sourceId = `legacy-projection:${handoff.id}`;
+    yield* sql`UPDATE orchestration_v2_projection_context_handoffs
+        SET payload_json = ${body} WHERE context_handoff_id = ${handoff.id}`;
+    yield* sql`INSERT INTO scient_handoff_legacy_sources (source_id, payload_json)
+        VALUES (${sourceId}, ${body})`;
+    const cold = yield* sql`SELECT messages_indexed, shape_json
+        FROM scient_handoff_legacy_sources WHERE source_id = ${sourceId}`;
+    assert.deepEqual(cold, [{ messages_indexed: 0, shape_json: null }]);
+
+    assert.deepEqual(yield* store.getUnreadableThreadIds(), []);
+    const indexed = yield* sql<{
+      readonly messages_indexed: number;
+      readonly shape_json: string | null;
+      readonly payload_json: string;
+    }>`
+        SELECT messages_indexed, shape_json, payload_json FROM scient_handoff_legacy_sources
         WHERE source_id = ${sourceId}`;
-      assert.deepEqual(yield* store.getUnreadableThreadIds(), [threadId]);
-    }).pipe(Effect.provide(dependencies));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    assert.equal(indexed[0]!.messages_indexed, 1);
+    assert.isNotNull(indexed[0]!.shape_json);
+    assert.equal(indexed[0]!.payload_json, body);
+    const records = yield* store.getThreadRecords(threadId, ["contextHandoffs"]);
+    const compact = records.contextHandoffs.find((candidate) => candidate.id === handoff.id)!;
+    // Exercise delivery before the startup scan has indexed the source, too.
+    yield* sql`DELETE FROM scient_handoff_legacy_messages WHERE source_id = ${sourceId}`;
+    yield* sql`UPDATE scient_handoff_legacy_sources SET messages_indexed = 0, shape_json = NULL
+      WHERE source_id = ${sourceId}`;
+    const recovered = yield* store.resolveContextHistory({
+      handoffs: [compact],
+      budget: 16_000,
+      coverage: "Cold recovery",
+      alreadyDeliveredItemIds: new Set(),
+    });
+    assert.deepEqual(
+      recovered.messages.map((message) => message.text),
+      [text],
+    );
+    yield* sql`UPDATE scient_handoff_legacy_messages SET metadata_json = 'null'
+        WHERE source_id = ${sourceId}`;
+    assert.deepEqual(yield* store.getUnreadableThreadIds(), [threadId]);
+  }).pipe(Effect.provide(fileHandoffLayer), Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("serves a legacy handoff summary and history after pruning deletes its event", () =>

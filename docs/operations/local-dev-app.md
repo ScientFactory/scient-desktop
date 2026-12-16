@@ -288,9 +288,9 @@ cd ~/scient-desktop-identity && pnpm install && pnpm dev:app:start
   that has `scripts/dev-identity.mjs`), named so the app shows as
   `Scient (Dev) · identity`. Its `.scient-next` is a link to
   `~/.scient-next/dev-identity`, so removing or recreating that checkout keeps
-  the home. To update it, stop the home app, check out a newer `origin/main`
-  there and start it again; `seed` refuses a home checkout older than its own
-  dev identity version.
+  the home. Use [the update and rollback commands](#maintain-the-identity-home)
+  to change its code. Running `setup` again keeps the existing checkout at its
+  current commit.
   Only that registered checkout may run on the home: any other checkout whose
   app data, or the state folder inside it, leads into the home is refused by
   `pnpm dev:app:*` before it touches anything, and by `pnpm dev:desktop` and
@@ -386,6 +386,57 @@ cd ~/scient-desktop-identity && pnpm install && pnpm dev:app:start
   sign-in per connector. Older checkouts still copy grants until they update.
 - `SCIENT_DEV_IDENTITY=off pnpm dev:app:start` starts a candidate with only its
   own accounts. `pnpm dev:identity status` shows the home.
+
+### Maintain the identity home
+
+Use a separate, up-to-date worktree of the same repository. Start with a preview.
+
+```sh
+git fetch origin main
+pnpm dev:identity status
+pnpm dev:identity check
+pnpm dev:identity update
+```
+
+`status` shows the registered checkout, commits, identity protocols, database
+migration, vault format, copy mode and last import from the installed app.
+Run it in a candidate to see its last copy from this home. Pending database
+writes can hide the migration number until the home stops.
+`check` compares the home with the last fetched `origin/main`. The launcher
+checks protocol compatibility after an import or a protected start. A newer
+commit alone appears only in `check` and `status`. Neither command fetches or
+updates code. If protocols differ, automatic copies pause and candidates
+keep their existing accounts. Use matching versions for seed, refresh, trust
+and protected sync.
+
+1. In the registered home checkout, run `pnpm dev:app:stop`. Close any other
+   home runners. Keep the checkout detached and preserve any tracked edits first.
+2. In the separate worktree, run `pnpm dev:identity update --apply`. This
+   verifies a private copy of `scient-next-dev` before advancing the checkout
+   to the local `origin/main`. Allow space for a full copy and time for several
+   reads of large attachments and profiles. The backup skips transient sockets
+   and named pipes. An untracked runtime download can stay unless a tracked file would replace it.
+3. In the home checkout, run `pnpm install --frozen-lockfile` and
+   `pnpm dev:app:start`. Check the home and run `pnpm dev:identity status`
+   again. Refresh accounts and change vault protection separately, after
+   confirming the update works.
+
+Starting newer code can migrate the database. To undo the latest update,
+stop the home and run `pnpm dev:identity rollback` in the separate worktree.
+Review the paths, then run `pnpm dev:identity rollback --apply` there.
+Repeat step 3 with the restored checkout. If Git reports a file collision,
+move the local file aside and retry. If rollback stops partway through, leave
+the app stopped and resume with the same rollback command. A changed checkout, vault format
+or switch to protected sync can prevent automatic rollback.
+
+Treat `~/.scient-next/dev-identity/identity-backup-*` as private app data.
+These folders can contain sign-ins and local keys. Keep them out of Git
+and shared storage. Rollback keeps the newer state under `after-update`.
+Older backups stay on disk. Rollback leaves sibling `worktrees/`, `workflows/`
+and `caches/` folders in place. The restored database may lack records created
+after the backup. Check those folders before removing anything that appears
+unused. Keychain items, worktree grants, other apps and external files stay
+in place. Rollback cannot undo remote account changes or renew an expired sign-in.
 
 ### Optional shared ChatGPT sign-in for Scient Agent
 

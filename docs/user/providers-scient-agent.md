@@ -192,8 +192,8 @@ What the operating system asks for:
 - **macOS:** Scient needs **Screen & System Audio Recording** (to see windows) and
   **Accessibility** (to read windows and act in them). macOS asks on behalf of Scient, not the
   agent. Select **Set up** in the provider’s settings or beside a step macOS refused.
-  Turn on Scient in the pane that opens. If it is missing, select **Can’t find Scient?**
-  and drag Scient into the list. You can also select **+** and choose Scient.
+  Drag Scient from the helper into the list, or select **+** and choose Scient.
+  If Scient is already listed, turn on its switch.
   **Not now** pauses setup. Select **Resume setup** to check which permissions remain.
   In Screen & System Audio Recording, use the top list; **System Audio Recording Only** does not
   let the agent see windows. When you turn on screen recording, macOS offers to quit and reopen

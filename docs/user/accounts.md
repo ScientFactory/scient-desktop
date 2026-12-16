@@ -343,9 +343,10 @@ when it expires or you leave the window. For HUJI, this shows the rotating digit
 ### Codes from messages and mail
 
 Codes come from, in order: the saved 2FA key; **Codes from this Mac**, Messages and Mail on the
-computer Scient's server runs on; a code an agent reads from your own mail; and you. **Codes from messages and mail** says **Enabled**, **Off** or **Needs Full Disk Access** on that computer. On that Mac,
-select **Open Full Disk Access** and turn on Scient. If it’s missing, select **Can’t find Scient?**
-and drag Scient into the list. When you return, Scient checks access again. Restart only if
+computer Scient's server runs on; a code an agent reads from your own mail; and you. **Codes from
+messages and mail** shows the status on that computer. On that Mac, select **Open Full Disk Access**.
+Drag Scient from the helper into the list. If Scient is already listed, turn on its switch.
+When you return, Scient checks access again. Restart only if
 prompted. On another computer, the dialog names the Mac where you need to allow access. It's on unless you turn it off. Texts reach
 the Mac through Text Message Forwarding on your iPhone.
 

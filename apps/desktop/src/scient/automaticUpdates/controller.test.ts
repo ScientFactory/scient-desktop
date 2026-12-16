@@ -9,6 +9,8 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { DesktopEnvironment } from "../../app/DesktopEnvironment.ts";
 import { ElectronUpdaterPrepareUpdateError } from "../../electron/ElectronUpdater.ts";
+import { ElectronWindow } from "../../electron/ElectronWindow.ts";
+import { UPDATE_NOTICE } from "../../ipc/channels.ts";
 import { DesktopState } from "../../app/DesktopState.ts";
 import { DesktopAppSettings } from "../../settings/DesktopAppSettings.ts";
 import { DesktopUpdates } from "../../updates/DesktopUpdates.ts";
@@ -48,6 +50,49 @@ it.effect("only a downloaded version starts the idle countdown, and returning ca
     }),
   ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
 });
+
+it.effect.each([true, false])(
+  "a failed notice (visible=%s) cancels this restart and permits a fresh countdown",
+  (failOn) => {
+    const harness = makeHarness({ idleSeconds: () => 1800 });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates;
+        const windows = yield* ElectronWindow;
+        yield* updates.configure;
+        const notices: unknown[] = [];
+        let failed = false;
+        yield* startAutomaticUpdates(Effect.succeed(true)).pipe(
+          Effect.provideService(ElectronWindow, {
+            ...windows,
+            sendAll: (channel, visible) =>
+              Effect.sync(() => {
+                assert.equal(channel, UPDATE_NOTICE);
+                assert.isBoolean(visible);
+                notices.push(visible);
+                if (!failed && visible === failOn) {
+                  failed = true;
+                  throw new Error("window closed during notice");
+                }
+              }),
+          }),
+        );
+        const { changes } = yield* updates.subscribe;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* Stream.runHead(changes);
+        yield* TestClock.adjust("30 minutes");
+        if (!failOn) yield* TestClock.adjust("30 seconds");
+        assert.deepEqual(notices, [true, false]);
+        yield* TestClock.adjust("89 seconds");
+        assert.deepEqual(notices, [true, false, true]);
+        assert.deepEqual(harness.relaunches, []);
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(notices, [true, false, true, false]);
+        assert.deepEqual(harness.relaunches, [true]);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  },
+);
 
 it.effect("a locked screen counts as idle after 30 minutes", () => {
   const harness = makeHarness({

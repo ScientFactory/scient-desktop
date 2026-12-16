@@ -185,7 +185,8 @@ export const removeAttachmentFiles = Effect.fn("AttachmentStore.removeAttachment
   path: string,
 ) {
   return Effect.forEach(
-    attachmentStoragePaths(path),
+    // ID lookup on retry requires the original to outlive all of its sidecars.
+    attachmentStoragePaths(path).reverse(),
     (stored) => fileSystem.remove(stored, { force: true }),
     { discard: true },
   );

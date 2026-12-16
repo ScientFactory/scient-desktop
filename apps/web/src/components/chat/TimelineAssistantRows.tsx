@@ -1,4 +1,6 @@
-import { isImageAttachment } from "../../types";
+import { type ChatImageAttachment, isImageAttachment } from "../../types";
+import { useAssetUrls } from "../../assets/assetUrls";
+import { selectMessageImageResources } from "../../session-logic";
 import { buildExpandedImagePreview } from "./ExpandedImagePreview";
 import { messageCopyHtml } from "~/scient/clipboard/messageCopyHtml";
 import { ScientForkMessageButton } from "./scient-fork/ScientForkMessageButton";
@@ -68,6 +70,37 @@ function createAgentDirectoriesReader(
     ];
   };
 }
+
+// SCIENT-FORK:START — only mounted replies with images need asset subscriptions.
+function AssistantImageGallery({
+  images,
+  className,
+}: {
+  images: ReadonlyArray<ChatImageAttachment>;
+  className: string | undefined;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const resources = selectMessageImageResources(images.filter((image) => !image.previewUrl));
+  const urls = useAssetUrls(ctx.activeThreadEnvironmentId, resources);
+  const urlsById = new Map(
+    resources.map((resource, index) => [resource.attachmentId, urls[index]]),
+  );
+  const previews = images.map((image) => {
+    const previewUrl = urlsById.get(image.id);
+    return previewUrl ? { ...image, previewUrl } : image;
+  });
+  return (
+    <ScientChatImageGallery
+      className={className}
+      images={previews}
+      onExpand={(imageId) => {
+        const preview = buildExpandedImagePreview(previews, imageId);
+        if (preview) ctx.onImageExpand(preview);
+      }}
+    />
+  );
+}
+// SCIENT-FORK:END
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -142,14 +175,12 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                 onImageExpand={ctx.onImageExpand}
                 mediaSizes={row.message.mediaSizes}
               />
-              <ScientChatImageGallery
-                className={messageText.length > 0 ? "mt-3" : undefined}
-                images={assistantImages}
-                onExpand={(imageId) => {
-                  const preview = buildExpandedImagePreview(assistantImages, imageId);
-                  if (preview) ctx.onImageExpand(preview);
-                }}
-              />
+              {assistantImages.length > 0 && (
+                <AssistantImageGallery
+                  className={messageText.length > 0 ? "mt-3" : undefined}
+                  images={assistantImages}
+                />
+              )}
               {/* The end of the answer's readable content (withReadingEnd). */}
               <span data-reading-end="true" aria-hidden="true" className="block h-0" />
             </>

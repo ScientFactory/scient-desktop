@@ -16,6 +16,7 @@ import * as DesktopIpc from "../../ipc/DesktopIpc.ts";
 import type { DesktopFeedback } from "./DesktopFeedback.ts";
 
 const SubmitRequest = Schema.Struct({
+  includeInstallationId: Schema.Boolean,
   message: Schema.String.check(Schema.isMaxLength(FEEDBACK_MESSAGE_MAX_LENGTH)),
   source: FeedbackSource,
   screen: FeedbackScreen,

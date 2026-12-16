@@ -74,7 +74,7 @@ export function pinchPdfZoom(scale: number, factor: number): number {
   return normalizePdfZoom(scale * factor);
 }
 
-export function stepPdfZoom(scale: number, direction: "in" | "out"): number {
+function stepPdfZoom(scale: number, direction: "in" | "out"): number {
   const percent = normalizePdfZoom(scale) * 100;
   const epsilon = 0.001;
   const steppedPercent =
@@ -82,6 +82,16 @@ export function stepPdfZoom(scale: number, direction: "in" | "out"): number {
       ? Math.ceil((percent + epsilon) / PDF_ZOOM_STEP_PERCENT) * PDF_ZOOM_STEP_PERCENT
       : Math.floor((percent - epsilon) / PDF_ZOOM_STEP_PERCENT) * PDF_ZOOM_STEP_PERCENT;
   return normalizePdfZoom(steppedPercent / 100);
+}
+
+export function applyPdfZoomStep(
+  scale: number,
+  direction: "in" | "out",
+  apply: (next: number) => void,
+): void {
+  const next = stepPdfZoom(scale, direction);
+  // Fit can lie outside the manual range. Keep it until a step moves in the requested direction.
+  if (direction === "in" ? next > scale : next < scale) apply(next);
 }
 
 export function parseSafePdfExternalUrl(rawUrl: string): string | null {

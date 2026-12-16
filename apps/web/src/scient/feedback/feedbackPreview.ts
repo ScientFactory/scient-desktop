@@ -14,6 +14,7 @@ export interface FeedbackPreviewInput {
   readonly screen: FeedbackScreen;
   readonly email: string;
   readonly details: FeedbackAppDetails;
+  readonly includeInstallationId: boolean;
   readonly error: FeedbackErrorContext | null;
   readonly screenshot: boolean;
   readonly logs: boolean;
@@ -104,6 +105,12 @@ export function feedbackPreviewRows(
   }
   if (input.email.trim().length > 0) {
     rows.push({ label: resolve(msg("Reply to")), value: input.email.trim() });
+  }
+  if (input.includeInstallationId) {
+    rows.push({
+      label: resolve(msg("Installation")),
+      value: resolve(msg("Installation ID")),
+    });
   }
   rows.push(
     { label: resolve(msg("Scient version")), value: `${details.version} (${details.channel})` },

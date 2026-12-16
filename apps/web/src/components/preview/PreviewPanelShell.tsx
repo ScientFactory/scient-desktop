@@ -201,7 +201,8 @@ function PreviewPanelShellFrame(
           ? maximized
             ? // Maximizing meets the sidebar border or window edge; omit the duplicate border.
               "flex-1"
-            : "shrink-0 border-s border-border"
+            : // SCIENT-FORK: share the inset between the drag target and native page layout.
+              "shrink-0 border-s border-border [--scient-panel-grab:8px]"
           : "w-full",
         collapsible &&
           "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
@@ -224,7 +225,6 @@ function PreviewPanelShellFrame(
       data-preview-panel-mode={props.mode}
       data-preview-panel-maximized={maximized ? "true" : "false"}
     >
-      {isInline && !maximized ? <RightPanelResizeHandle handlers={handlers} /> : null}
       {/* Content stays pinned to the right edge, so closing uncovers the chat
           instead of sliding the tab bar under the title bar controls. The width
           is passed through explicitly because the property does not inherit. */}
@@ -249,6 +249,8 @@ function PreviewPanelShellFrame(
           {props.children}
         </div>
       </div>
+      {/* SCIENT-FORK: Electron must see the no-drag edge after the title bar drag region. */}
+      {isInline && !maximized ? <RightPanelResizeHandle panelEdge handlers={handlers} /> : null}
     </div>
   );
 }

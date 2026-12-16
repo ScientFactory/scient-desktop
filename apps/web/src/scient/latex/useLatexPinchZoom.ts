@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
-import { normalizePdfZoom } from "../pdf/pdfReaderModel";
+import { normalizePdfZoom, pinchPdfZoom } from "../pdf/pdfReaderModel";
 
 /** Chromium trackpad pinches arrive as Ctrl+wheel, just as in our PDF reader. */
 export function useLatexPinchZoom(
@@ -65,7 +65,7 @@ export function useLatexPinchZoom(
       frame = requestAnimationFrame(() => {
         frame = 0;
         const current = latest.current.zoom;
-        const next = normalizePdfZoom(current * factor);
+        const next = pinchPdfZoom(current, factor);
         factor = 1;
         if (next === current) return;
         latest.current.onNavigation();

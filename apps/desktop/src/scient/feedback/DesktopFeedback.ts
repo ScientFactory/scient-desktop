@@ -30,7 +30,8 @@ import * as Electron from "electron";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import { installFeedbackIpc } from "./ipc.ts";
-import { scientAnalyticsMetadata } from "../../backend/scientAnalyticsMetadata.ts";
+import { desktopAnalyticsSettings } from "../../backend/desktopAnalyticsSettings.ts";
+import { makeFeedbackInstallationReader } from "./feedbackInstallation.ts";
 import {
   excerpt,
   feedbackEndpoint,
@@ -169,13 +170,9 @@ export const layer = Layer.effect(
         Config.withDefault(""),
       ),
     });
-    const channel = buildChannel(
-      scientAnalyticsMetadata({
-        appVersion: environment.appVersion,
-        isDevelopment: environment.isDevelopment,
-        isPackaged: environment.isPackaged,
-      }).SCIENT_ANALYTICS_BUILD_CHANNEL,
-    );
+    const analytics = yield* desktopAnalyticsSettings;
+    const channel = buildChannel(analytics.metadata.SCIENT_ANALYTICS_BUILD_CHANNEL);
+    const installationId = yield* makeFeedbackInstallationReader(environment, analytics.enabled);
     const lock = yield* Semaphore.make(1);
 
     const identity = (): ClientIdentity => {
@@ -384,7 +381,10 @@ export const layer = Layer.effect(
       Effect.forkScoped,
     );
 
-    const writeOutbox = (request: FeedbackSubmitRequest) =>
+    const writeOutbox = (
+      request: FeedbackSubmitRequest,
+      installationIdForReport: string | undefined,
+    ) =>
       Effect.sync(() => {
         const id = NodeCrypto.randomUUID() as FeedbackReportId;
         const parts: Array<{
@@ -417,7 +417,10 @@ export const layer = Layer.effect(
           source: request.source,
           screen: request.screen,
           ...(email ? { contactEmail: email } : {}),
-          app: request.details,
+          app: {
+            ...request.details,
+            ...(installationIdForReport ? { installationId: installationIdForReport } : {}),
+          },
           ...(request.error === null ? {} : { error: request.error }),
           attachments: parts.map((part) => ({ kind: part.kind, bytes: part.bytes.length })),
         };
@@ -464,14 +467,17 @@ export const layer = Layer.effect(
       });
 
     const service = DesktopFeedback.of({
-      prepare: Effect.sync(() => ({
-        details: details(),
-        lastContactEmail:
-          readJson<{ readonly lastContactEmail?: string }>(settingsFile, {}).lastContactEmail ??
-          null,
-        canSend: endpoint !== null,
-        pendingReports: pending().length,
-      })),
+      prepare: installationId.pipe(
+        Effect.map((id) => ({
+          includeInstallationId: id !== undefined,
+          details: details(),
+          lastContactEmail:
+            readJson<{ readonly lastContactEmail?: string }>(settingsFile, {}).lastContactEmail ??
+            null,
+          canSend: endpoint !== null,
+          pendingReports: pending().length,
+        })),
+      ),
 
       captureScreenshot: Effect.fn("DesktopFeedback.captureScreenshot")(function* (senderId) {
         return yield* Effect.promise(async () => {
@@ -534,7 +540,11 @@ export const layer = Layer.effect(
       }),
 
       submit: Effect.fn("DesktopFeedback.submit")(function* (request) {
-        const saved = yield* writeOutbox(request).pipe(
+        // Freeze the link at submission. A queued report must never acquire an ID on retry.
+        const installationIdForReport = request.includeInstallationId
+          ? yield* installationId
+          : undefined;
+        const saved = yield* writeOutbox(request, installationIdForReport).pipe(
           Effect.catchDefect(() =>
             Effect.succeed({
               _tag: "invalid",
