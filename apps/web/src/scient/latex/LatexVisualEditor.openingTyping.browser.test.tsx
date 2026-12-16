@@ -7,6 +7,8 @@ import { describe, expect, it, vi, type TestContext } from "vite-plus/test";
 import { page } from "vitest/browser";
 
 import { act, render } from "../../../test/render";
+import { createLatexEditorSourceSnapshot } from "./latexSourceEditPlan";
+import { processVisualDocument } from "./visualProcessing";
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { batch, click, typing } from "./latexCdpInput.testkit";
 import {
@@ -19,6 +21,7 @@ import { waitForLatexVisualTestReadiness } from "./latexVisualTestReadiness";
 import { clearVisualDraft } from "./visualDrafts";
 import { clearTypingDraft } from "./visualTyping";
 
+vi.mock(import("./visualProcessing"), { spy: true });
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
 // Hold only the loader's first scheduled slice while the browser delivers
@@ -188,6 +191,37 @@ async function settledTop(mounted: Awaited<ReturnType<typeof reopenMidway>>, con
 // frame. Before, keys typed meanwhile were dropped, and a nested field entered
 // meanwhile lost focus, so the chat's type-to-focus could take the next keys.
 describe("typing while a long document loads", () => {
+  it("keeps an opening parse through owner changes but restarts for new declarations", async () => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    const source = "A paragraph. ".repeat(1000);
+    const cancel = vi.fn();
+    const process = vi.mocked(processVisualDocument);
+    process.mockImplementation(() => cancel);
+    const show = (setup: string) => (
+      <LatexVisualEditor
+        draftKey="loading-book"
+        fileRevision="r1"
+        source={source}
+        sourceSnapshot={createLatexEditorSourceSnapshot(source, null, setup)}
+        disabled={false}
+        onEditingChange={() => {}}
+        onOpenSource={() => {}}
+        onEdit={() => ({ accepted: false, reason: "unavailable" })}
+      />
+    );
+    try {
+      await using screen = await render(show(""), { router: false });
+      expect(process).toHaveBeenCalledOnce();
+      await screen.rerender(show(""));
+      expect(cancel).not.toHaveBeenCalled();
+      await screen.rerender(show("\\usepackage{amsmath}"));
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(process).toHaveBeenCalledTimes(2);
+    } finally {
+      process.mockReset();
+    }
+  });
+
   it("keeps keys typed into the shown pages", async (context) => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     await using mounted = await mountLoading(context);

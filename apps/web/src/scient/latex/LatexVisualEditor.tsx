@@ -7095,21 +7095,25 @@ function projectWithoutWorker(source: string, setup: string): LatexVisualDocumen
 export function LatexVisualEditor(props: LatexVisualEditorProps) {
   const gt = useGT();
   const identity = props.editorInstanceKey ?? props.draftKey;
-  const requestIdentity = useRef(props);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring request props for async projection callbacks to read
-  useLayoutEffect(() => {
-    requestIdentity.current = props;
-  }, [props]);
+  const {
+    source,
+    sourceSnapshot: { setupSource },
+  } = props;
   const [prepared, setPrepared] = useState(() => {
-    const setup = props.sourceSnapshot.setupSource;
-    const cached = visualProjectionCache.get(props.source, setup);
+    const cached = visualProjectionCache.get(source, setupSource);
     if (cached) return { key: identity, projection: cached };
-    if (props.source.length >= 12_000 && typeof Worker !== "undefined") return null;
-    const projection = projectLatexVisualDocument(props.source, 0, setup);
-    visualProjectionCache.put(props.source, setup, projection);
+    if (source.length >= 12_000 && typeof Worker !== "undefined") return null;
+    const projection = projectLatexVisualDocument(source, 0, setupSource);
+    visualProjectionCache.put(source, setupSource, projection);
     return { key: identity, projection };
   });
-  const [failure, setFailure] = useState(false);
+  const [failed, setFailed] = useState<{
+    identity: string;
+    source: string;
+    setupSource: string;
+  } | null>(null);
+  const failure =
+    failed?.identity === identity && failed.source === source && failed.setupSource === setupSource;
   const [retry, setRetry] = useState(0);
   const [recoveryPrepared, setRecoveryPrepared] = useState<string | null>(null);
   const [recoveryFailure, setRecoveryFailure] = useState(false);
@@ -7135,54 +7139,40 @@ export function LatexVisualEditor(props: LatexVisualEditorProps) {
       active = false;
     };
   }, [identity, props.draftKey, recoveryPrepared, recoveryFailure]);
-  // A cached projection, or one made here without a worker, is adopted while rendering;
-  // a worker prepares the rest.
-  const preparationRequest = JSON.stringify([
-    identity,
-    props.source,
-    props.sourceSnapshot.id,
-    retry,
-  ]);
-  const [startedPreparation, setStartedPreparation] = useState<string | null>(null);
-  if (prepared?.key !== identity && startedPreparation !== preparationRequest) {
-    setStartedPreparation(preparationRequest);
-    setFailure(false);
-    const setup = props.sourceSnapshot.setupSource;
-    const cached = visualProjectionCache.get(props.source, setup);
+  // Parsing depends only on the source and declarations. While chapters
+  // acquire owners the edit snapshot can change without changing either.
+  // The mounted editor still binds every edit to the latest owner snapshot.
+  const ready = prepared?.key === identity;
+  if (!ready && !failure) {
+    const cached = visualProjectionCache.get(source, setupSource);
     if (cached) setPrepared({ key: identity, projection: cached });
     else if (typeof Worker === "undefined") {
-      const projection = projectWithoutWorker(props.source, setup);
+      const projection = projectWithoutWorker(source, setupSource);
       if (projection) setPrepared({ key: identity, projection });
-      else setFailure(true);
+      else setFailed({ identity, source, setupSource });
     }
   }
-  const setupSource = props.sourceSnapshot.setupSource;
-  const sourceSnapshotId = props.sourceSnapshot.id;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projects the document in the background worker when the source identity changes
+  const accept = useEffectEvent(
+    (key: string, text: string, setup: string, projection: LatexVisualDocument | null) => {
+      if (identity !== key || text !== source || setup !== setupSource) return;
+      if (projection) setPrepared({ key, projection });
+      else setFailed({ identity, source, setupSource });
+    },
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prepares the projection for a new editor, cancelling obsolete reads
   useEffect(() => {
-    if (prepared?.key === identity || failure || typeof Worker === "undefined") return;
-    if (visualProjectionCache.get(props.source, setupSource)) return;
-    return processVisualDocument(
-      { kind: "project", source: props.source, setupSource },
-      (result) => {
-        const current = requestIdentity.current;
-        if (
-          (current.editorInstanceKey ?? current.draftKey) !== identity ||
-          current.sourceSnapshot.id !== sourceSnapshotId
-        )
-          return;
-        if (result?.kind === "project") {
-          visualProjectionCache.put(props.source, setupSource, result.projection);
-          setPrepared({ key: identity, projection: result.projection });
-        } else setFailure(true);
-      },
-    );
-  }, [prepared, failure, identity, props.source, setupSource, sourceSnapshotId]);
+    if (ready || failure || typeof Worker === "undefined") return;
+    return processVisualDocument({ kind: "project", source, setupSource }, (result) => {
+      const projection = result?.kind === "project" ? result.projection : null;
+      if (projection) visualProjectionCache.put(source, setupSource, projection);
+      accept(identity, source, setupSource, projection);
+    });
+  }, [ready, failure, identity, source, setupSource]);
   const reportOpenFailure = useEffectEvent((reason: "recovery" | "projection") => {
     props.onOpenResult?.({ outcome: "open-error", reason });
   });
   const observingOpen = props.onOpenResult !== undefined;
-  const projectionFailed = prepared?.key !== identity && failure && recoveryPrepared === identity;
+  const projectionFailed = !ready && failure && recoveryPrepared === identity;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports the terminal preparation error for the visible opening
   useEffect(() => {
     if (observingOpen && (recoveryFailure || projectionFailed))
@@ -7200,19 +7190,14 @@ export function LatexVisualEditor(props: LatexVisualEditorProps) {
         </button>
       </div>
     );
-  if ((prepared?.key !== identity && !failure) || recoveryPrepared !== identity)
-    return <LatexDocumentPreparation />;
-  if (prepared?.key !== identity)
+  if ((!ready && !failure) || recoveryPrepared !== identity) return <LatexDocumentPreparation />;
+  if (!ready)
     return (
-      <div className="scient-latex-placeholder" role="status" aria-busy={!failure}>
-        {failure
-          ? gt`Visual could not prepare this document. Your source is unchanged and remains available in Source.`
-          : gt`Preparing Visual…`}
-        {failure && (
-          <button type="button" onClick={() => setRetry((value) => value + 1)}>
-            <T>Retry Visual</T>
-          </button>
-        )}
+      <div className="scient-latex-placeholder" role="status">
+        {gt`Visual could not prepare this document. Your source is unchanged and remains available in Source.`}
+        <button type="button" onClick={() => setFailed(null)}>
+          <T>Retry Visual</T>
+        </button>
       </div>
     );
   return (
