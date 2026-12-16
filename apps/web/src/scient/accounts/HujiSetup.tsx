@@ -66,7 +66,7 @@ export function HujiSetup({
     setEnrolledId("");
     go("start");
   };
-  const badId = gt`Enter the nine digits of your HUJI ID.`;
+  const badId = gt`Enter all nine digits of your ID number.`;
   const read = async (image: File) => {
     setBusy(true);
     setError("");
@@ -167,7 +167,7 @@ export function HujiSetup({
   };
   const identity = (
     <label className="grid gap-1.5 text-sm">
-      {gt`HUJI ID`}
+      {gt`ID number (ת״ז)`}
       <Input
         ref={id}
         type="password"

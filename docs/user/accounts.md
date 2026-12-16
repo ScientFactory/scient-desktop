@@ -565,6 +565,7 @@ Choose **Undo** to put each one back.
 
 For Hebrew University of Jerusalem, edit your saved university entry and choose
 **Set up automatic HUJI sign-in**. Keep your usual email or username in **Username**.
+In **ID number (ת״ז)**, enter the nine-digit ID number you use to sign in to HUJI.
 
 - **No, help me get started** opens HUJI inside the desktop app. Review the ID and email,
   request the text and enter the SMS code on HUJI’s page. Keep your PIN and scan the QR
@@ -580,9 +581,9 @@ For Hebrew University of Jerusalem, edit your saved university entry and choose
   your setup in Scient. Closing the guide cannot undo enrollment on HUJI’s website.
 
 For manual setup choose **University sign-in method**, then the
-**HUJI PIN + code** interval that matches your authenticator. Enter your numeric **HUJI ID**, fixed PIN and
+**HUJI PIN + code** interval that matches your authenticator. Enter your **ID number (ת״ז)**, fixed PIN and
 authenticator setup key in their private fields. Keep the regular password separate. Scient
-combines the PIN with a fresh code only on the HUJI ID and code form. Email sign-in stays manual in
+combines the PIN with a fresh code only on HUJI’s ID and code form. Email sign-in stays manual in
 this mode. Switching back to **Password** and saving removes the dedicated ID, PIN and key.
 
 You can use HUJI codes without saving a regular password. Scient marks this method ready only

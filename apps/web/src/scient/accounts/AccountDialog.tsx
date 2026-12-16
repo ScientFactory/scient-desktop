@@ -812,7 +812,7 @@ export function AccountDialog({
     if (details.kind === "website" && details.hujiOtp) {
       const id = fieldSecrets.hujiId;
       if (id ? id.type !== "scient" || !/^\d+$/.test(id.value) : !account?.secrets.hujiId) {
-        setError(messages(msg("Use your numeric HUJI ID for PIN and code sign-in.")));
+        setError(messages(msg("Enter your ID number using digits only.")));
         return;
       }
       for (const field of ["hujiPin", "hujiKey"]) {
@@ -1291,13 +1291,13 @@ export function AccountDialog({
                         </AccountField>
                         {details.hujiOtp ? (
                           <>
-                            <p className="text-xs text-muted-foreground">{gt`Keep your usual username above. Only Scient stores your HUJI ID, PIN and setup key.`}</p>
+                            <p className="text-xs text-muted-foreground">{gt`Keep your usual username above. Only Scient stores your ID number, PIN and setup key.`}</p>
                             {HUJI_SIGN_IN_FIELDS.map((field) => (
                               <AccountField
                                 key={field}
                                 label={
                                   field === "hujiId"
-                                    ? gt`HUJI ID`
+                                    ? gt`ID number (ת״ז)`
                                     : field === "hujiPin"
                                       ? gt`HUJI PIN`
                                       : gt`HUJI authenticator setup key`
@@ -1319,7 +1319,7 @@ export function AccountDialog({
                             ))}
                           </>
                         ) : account.details.kind === "website" && account.details.hujiOtp ? (
-                          <p className="text-xs text-muted-foreground">{gt`Saving removes the HUJI ID, PIN and setup key.`}</p>
+                          <p className="text-xs text-muted-foreground">{gt`Saving removes the ID number, PIN and setup key.`}</p>
                         ) : null}
                       </>
                     ) : null}

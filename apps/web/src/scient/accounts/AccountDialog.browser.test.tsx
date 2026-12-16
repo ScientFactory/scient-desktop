@@ -319,7 +319,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await screen.rerender(dialog(9));
   await guide.click();
   await page.getByRole("button", { name: /No, help me get started/ }).click();
-  await page.getByLabelText("HUJI ID", { exact: true }).fill("123456789");
+  await page.getByLabelText("ID number (ת״ז)", { exact: true }).fill("123456789");
   await page.getByRole("button", { name: "Open HUJI and fill details" }).click();
   await expect.element(page.getByText("Setup received from HUJI")).toBeVisible();
   expect(enrollHuji).toHaveBeenCalledWith({
@@ -342,7 +342,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
     .element(page.getByRole("alert"))
     .toHaveTextContent("Nothing was confirmed. Use your authenticator to import the setup again.");
   await page.getByRole("button", { name: /No, help me get started/ }).click();
-  await page.getByLabelText("HUJI ID", { exact: true }).fill("123456789");
+  await page.getByLabelText("ID number (ת״ז)", { exact: true }).fill("123456789");
   await page.getByRole("button", { name: "Open HUJI and fill details" }).click();
   await page.getByLabelText("Replace imported PIN (optional)").fill("9876");
   await page.getByLabelText("Current code from your authenticator").fill("123456");
@@ -359,9 +359,9 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await test.click();
   await expect
     .element(page.getByRole("alert"))
-    .toHaveTextContent("Enter the nine digits of your HUJI ID.");
+    .toHaveTextContent("Enter all nine digits of your ID number.");
   await page.getByLabelText("Authenticator setup key", { exact: true }).fill("synthetic-key");
-  await page.getByLabelText("HUJI ID", { exact: true }).fill("123456789");
+  await page.getByLabelText("ID number (ת״ז)", { exact: true }).fill("123456789");
   await page.getByLabelText("Fixed HUJI PIN").fill("1234");
   await page.getByLabelText("Current code from your authenticator").fill("123456");
   await test.click();
@@ -385,8 +385,8 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await save.click();
   await expect
     .element(page.getByRole("alert"))
-    .toHaveTextContent("Use your numeric HUJI ID for PIN and code sign-in.");
-  await page.getByLabelText("HUJI ID", { exact: true }).fill(" 123456789 ");
+    .toHaveTextContent("Enter your ID number using digits only.");
+  await page.getByLabelText("ID number (ת״ז)", { exact: true }).fill(" 123456789 ");
   await save.click();
   await expect
     .element(page.getByRole("alert"))
