@@ -28,35 +28,34 @@ export function naturalTextLines(
   text: globalThis.Node,
   range: Range,
 ): { offset: number; top: number; bottom: number; right: number; hyphenated: boolean }[] {
-  const length = text.textContent?.length ?? 0;
+  const value = text.textContent ?? "";
+  const length = value.length;
   if (!length) return [];
   range.selectNodeContents(text);
-  const rectangles = [...range.getClientRects()].filter(
-    (rect) => rect.width > 0 && rect.height > 0,
-  );
+  const rectangles = range.getClientRects();
   let start = 0;
-  return rectangles.flatMap((rect) => {
+  return [...rectangles].flatMap(({ width, height, top, bottom, right }) => {
+    if (!width || !height) return [];
+    // One visible run can start after a collapsed break. Only skip the
+    // offset search for a single box without leading whitespace or breaks.
     let low = start,
-      high = length;
+      high = rectangles.length === 1 && /^\S/.test(value) && !/[\r\n]/.test(value) ? 0 : length;
+    let hyphenated = false;
     while (low < high) {
       const middle = Math.floor((low + high) / 2);
       range.setStart(text, middle);
-      range.setEnd(text, Math.min(length, middle + 1));
-      // The first letter after a hyphenation break also reports the hyphen
-      // left on the previous line; its own glyph box is the last with width.
-      const glyph = [...range.getClientRects()].findLast((box) => box.width > 0);
-      if ((glyph ?? range.getBoundingClientRect()).top < rect.top - 0.5) low = middle + 1;
-      else high = middle;
+      range.setEnd(text, middle + 1);
+      // At a hyphenated break the previous line's hyphen precedes the
+      // actual glyph. Keep this evidence when we narrow the upper bound.
+      const boxes = [...range.getClientRects()].filter((box) => box.width > 0);
+      if ((boxes.at(-1) ?? range.getBoundingClientRect()).top < top - 0.5) low = middle + 1;
+      else {
+        high = middle;
+        hyphenated = middle > 0 && boxes.length > 1;
+      }
     }
     start = low;
-    if (start >= length) return [];
-    // After a hyphenation break the first letter also reports the hyphen
-    // printed on the previous line: evidence that this break hyphenates.
-    range.setStart(text, start);
-    range.setEnd(text, start + 1);
-    const hyphenated =
-      start > 0 && [...range.getClientRects()].filter((box) => box.width > 0).length > 1;
-    return [{ offset: start, top: rect.top, bottom: rect.bottom, right: rect.right, hyphenated }];
+    return start < length ? [{ offset: start, top, bottom, right, hyphenated }] : [];
   });
 }
 
