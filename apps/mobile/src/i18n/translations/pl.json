@@ -3102,6 +3102,8 @@
   "6b02d0bb48326582": "Dodaj nazwę, prompt, projekt, model, prawidłowy harmonogram i w razie potrzeby ścieżkę checkoutu.",
   "8291edd601f8134e": "Projekt niedostępny",
   "064fe3bf831fc9ef": "Wybierz projekt w tym środowisku.",
+  "c9611b1c5741ee59": "Właśnie zmieniono zadanie w innym miejscu",
+  "c4295f920e793f1f": "Sprawdź najnowsze ustawienia i zapisz ponownie.",
   "aed7d9326b2354d5": "Nie udało się zapisać zadania",
   "39ca41c35271387c": "O konkretnej godzinie",
   "c762ca23f1fbabe1": "Jednorazowo",
@@ -14421,11 +14423,14 @@
   "a96c8598ac960564": "Odrzuć zmiany",
   "ca125bcb6f054c11": "Połącz środowisko, aby utworzyć zaplanowane zadanie.",
   "6736b8861264ef69": "Żadne środowiska nie pasują do bieżących filtrów. Zmień filtry, aby utworzyć zadanie.",
+  "70812fb653314036": "Zadanie zmieniono w innym miejscu",
+  "b6ae918ef6934c5d": "Formularz pokazuje najnowsze ustawienia z zachowaniem Twoich zmian. Sprawdź je i zapisz ponownie.",
   "e8b34875e694bedd": [
     "To środowisko działa na starszej wersji ",
     ["product"],
     ". Zaktualizuj ją, aby zaplanować jednorazowe zadanie, albo wybierz inny harmonogram."
   ],
+  "a44e48c35c90d99c": "Zapisz ponownie, aby sprawdzić najnowsze ustawienia.",
   "88371b74f569f3ce": ["Czas, ", ["time"], " ", ["zone"]],
   "a274f39c481a4760": ["Czas, ", ["time"]],
   "350a8c37a8518226": "Powtarzaj",

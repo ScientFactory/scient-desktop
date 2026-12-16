@@ -18,6 +18,9 @@ import {
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
 } from "./orchestrationV2.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
+// SCIENT-FORK:START — a save names the revision it read, so settings changed since refuse it.
+import { ScheduledTaskRevision } from "./scient/scheduledTaskRevision.ts";
+// SCIENT-FORK:END
 
 const TimeOfDay = TrimmedNonEmptyString.check(
   Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/),
@@ -297,6 +300,9 @@ export const ScheduledTask = Schema.Struct({
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
+  // SCIENT-FORK:START — what an edit sends back as `expectedRevision`. Older servers omit it.
+  revision: Schema.optional(ScheduledTaskRevision),
+  // SCIENT-FORK:END
 });
 export type ScheduledTask = typeof ScheduledTask.Type;
 
@@ -349,6 +355,11 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   gateScript: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
+  // SCIENT-FORK:START — an edit is refused if the task changed after the read it started from.
+  expectedRevision: Schema.optional(ScheduledTaskRevision).annotate({
+    description: "Reject the save if the task changed after the read that returned this revision.",
+  }),
+  // SCIENT-FORK:END
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 
@@ -469,5 +480,8 @@ export class ScheduledTaskError extends Schema.TaggedError<ScheduledTaskError>()
     message: Schema.String,
     taskId: Schema.optional(ScheduledTaskId),
     cause: Schema.optional(Schema.Defect()),
+    // SCIENT-FORK:START — why a save was refused, for clients that recover from it.
+    reason: Schema.optional(Schema.String),
+    // SCIENT-FORK:END
   },
 ) {}

@@ -16,6 +16,12 @@ import {
   SCHEDULED_TASK_SEND_MODE_COPY,
   SCHEDULED_TASK_SEND_MODES,
 } from "@t3tools/client-runtime/scheduled-task-send-mode";
+// SCIENT-FORK:START — a save is refused if the task changed after the form last took it.
+import {
+  isScheduledTaskChangedElsewhere,
+  scheduledTaskEditRevision,
+} from "@t3tools/client-runtime/scient-scheduled-task-edits";
+// SCIENT-FORK:END
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -660,6 +666,9 @@ function ScheduledTaskEditor(props: {
     }
     const input: ScheduledTaskUpsertInput = {
       ...(task === null ? {} : { id: task.id, requireExisting: true }),
+      // SCIENT-FORK:START — the live task the form last merged, which the server checks.
+      ...scheduledTaskEditRevision(currentDraft.task),
+      // SCIENT-FORK:END
       title: currentDraft.title.trim(),
       prompt: currentDraft.prompt.trim(),
       enabled: currentDraft.enabled,
@@ -704,6 +713,18 @@ function ScheduledTaskEditor(props: {
     setSaving(false);
     if (result._tag === "Failure") {
       submissionPending.current = false;
+      // SCIENT-FORK:START — the form takes the change as it arrives; the user reviews it.
+      if (
+        !isAtomCommandInterrupted(result) &&
+        isScheduledTaskChangedElsewhere(squashAtomCommandFailure(result))
+      ) {
+        void showAlert(
+          m(msg("This task just changed elsewhere")),
+          m(msg("Review its latest settings, then save again.")),
+        );
+        return;
+      }
+      // SCIENT-FORK:END
       alertFailure(m(msg("Could not save task")), result);
       return;
     }

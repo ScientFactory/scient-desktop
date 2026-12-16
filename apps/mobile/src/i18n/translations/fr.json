@@ -2977,6 +2977,8 @@
   "6b02d0bb48326582": "Ajoutez un nom, un prompt, un projet, un modèle, une planification valide et un chemin de checkout si nécessaire.",
   "8291edd601f8134e": "Projet indisponible",
   "064fe3bf831fc9ef": "Choisissez un projet dans cet environnement.",
+  "c9611b1c5741ee59": "La tâche vient d’être modifiée ailleurs",
+  "c4295f920e793f1f": "Vérifiez les derniers réglages, puis enregistrez à nouveau.",
   "aed7d9326b2354d5": "Impossible d’enregistrer la tâche",
   "39ca41c35271387c": "À une heure",
   "c762ca23f1fbabe1": "Une fois",
@@ -13367,11 +13369,14 @@
   "a96c8598ac960564": "Abandonner les modifications",
   "ca125bcb6f054c11": "Connectez un environnement pour créer une tâche planifiée.",
   "6736b8861264ef69": "Aucun environnement ne correspond aux filtres actuels. Modifiez les filtres pour créer une tâche.",
+  "70812fb653314036": "La tâche a été modifiée ailleurs",
+  "b6ae918ef6934c5d": "Le formulaire affiche les derniers réglages et conserve vos modifications. Vérifiez-les et enregistrez à nouveau.",
   "e8b34875e694bedd": [
     "Cet environnement exécute une ancienne version de ",
     ["product"],
     ". Mettez-le à jour pour planifier une tâche ponctuelle, ou choisissez une autre planification."
   ],
+  "a44e48c35c90d99c": "Enregistrez à nouveau pour vérifier les derniers réglages.",
   "88371b74f569f3ce": ["Heure, ", ["time"], " ", ["zone"]],
   "a274f39c481a4760": ["Heure, ", ["time"]],
   "350a8c37a8518226": "Répétition",

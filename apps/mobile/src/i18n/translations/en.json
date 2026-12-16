@@ -2921,6 +2921,8 @@
   "6b02d0bb48326582": "Add a name, prompt, project, model, valid schedule, and checkout path if needed.",
   "8291edd601f8134e": "Project unavailable",
   "064fe3bf831fc9ef": "Choose a project in this environment.",
+  "c9611b1c5741ee59": "This task just changed elsewhere",
+  "c4295f920e793f1f": "Review its latest settings, then save again.",
   "aed7d9326b2354d5": "Could not save task",
   "39ca41c35271387c": "At a time",
   "c762ca23f1fbabe1": "Once",
@@ -13109,11 +13111,14 @@
   "a96c8598ac960564": "Discard changes",
   "ca125bcb6f054c11": "Connect an environment to create a scheduled task.",
   "6736b8861264ef69": "No environments match the current filters. Change the filters to create a task.",
+  "70812fb653314036": "This task changed elsewhere",
+  "b6ae918ef6934c5d": "The form now shows its latest settings, with your changes kept. Review them and save again.",
   "e8b34875e694bedd": [
     "This environment runs an older version of ",
     ["product"],
     ". Update it to schedule a one-time task, or pick another schedule."
   ],
+  "a44e48c35c90d99c": "Save again to review its latest settings.",
   "88371b74f569f3ce": ["Time, ", ["time"], " ", ["zone"]],
   "a274f39c481a4760": ["Time, ", ["time"]],
   "350a8c37a8518226": "Repeat",
