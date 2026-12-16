@@ -745,7 +745,7 @@ export function updateLatexVisualLayoutSource(
   );
   const begin = findDelimiter(source, "\\begin{document}", 0);
   if (classAt < 0 || !documentClass || begin < 0 || classAt > begin) return null;
-  const eol = source.includes("\r\n") ? "\r\n" : "\n";
+  const eol = sourceLineEnding(source);
   const targetClass = update.documentClass ?? documentClass[2];
   if (targetClass !== documentClass[2]) {
     if (
@@ -1114,19 +1114,26 @@ function closingBrace(source: string, opening: number): number | null {
   return null;
 }
 
+function sourceLineEnding(source: string) {
+  return source.includes("\r\n") ? "\r\n" : "\n";
+}
+
+type FieldPatch = { from: number; to: number; value: string };
+
 /** Applies non-overlapping patches from the end, so earlier offsets stay valid. */
-function applyPatches(source: string, patches: { from: number; to: number; value: string }[]) {
+function applyPatches(
+  source: string,
+  patches: FieldPatch[],
+  order = (a: FieldPatch, b: FieldPatch) => b.from - a.from,
+) {
   let result = source;
-  for (const patch of patches.sort((a, b) => b.from - a.from))
-    result = result.slice(0, patch.from) + patch.value + result.slice(patch.to);
+  for (const { from, to, value } of patches.sort(order))
+    result = result.slice(0, from) + value + result.slice(to);
   return result;
 }
 
 /** Sort disjoint fields in place. At one offset, later insertions appear first. */
-function patchDisjointFields(
-  source: string,
-  patches: { from: number; to: number; value: string }[],
-) {
+function patchDisjointFields(source: string, patches: FieldPatch[]) {
   let boundary = source.length;
   for (const { from, to, value } of patches.sort((a, b) => b.from - a.from)) {
     if (from < 0 || to < from || to > boundary) return null;
@@ -2090,6 +2097,19 @@ function parseInline(source: string, setup?: LatexVisualSetup, depth = 0): JSONC
   return readInline(source, setup, depth) ?? null;
 }
 
+/** Projection and source mapping put the same outer mark on each child. An empty
+ * wrapper owns a zero-width piece carrying the surrounding text marks. */
+function wrappedInlineNode(
+  wrapper: NonNullable<ReturnType<typeof latexInlineWrapper>>,
+  marks: readonly string[],
+  child?: JSONContent,
+): JSONContent {
+  const mark = { type: latexInlineWrapperMark(wrapper.attrs), attrs: wrapper.attrs };
+  return child
+    ? { ...child, marks: [mark, ...(child.marks ?? [])] }
+    : latexEmptyWrapperNode(mark, marks.map(latexMarkNode));
+}
+
 // Only a syntax miss (null) can be retried as a layout wrapper. On exhaustion
 // (undefined), peeling off one group and trying again would restart the same work.
 function readInline(
@@ -2111,35 +2131,16 @@ function readInline(
       LATEX_CONTROL_WORD.exec(source.slice(source[at] === "{" ? at + 1 : at))?.[1] ?? "",
       setup,
     );
-    const colored: ReturnType<typeof latexInlineWrapper> = own
-      ? null
-      : latexInlineWrapper(source, at, runs);
-    if (colored && !colored.body.value) {
-      nodes.push(
-        latexEmptyWrapperNode(
-          { type: latexInlineWrapperMark(colored.attrs), attrs: colored.attrs },
-          currentMarks.map(latexMarkNode),
-        ),
-      );
-      at = colored.body.end;
-      continue;
-    }
-    if (colored) {
-      const content = readInline(colored.body.value, setup, depth + 1, currentMarks, scoped, runs);
-      if (!content) return content;
-      nodes.push(
-        ...content.map((node) => ({
-          ...node,
-          marks: [
-            {
-              type: latexInlineWrapperMark(colored.attrs),
-              attrs: colored.attrs,
-            },
-            ...(node.marks ?? []),
-          ],
-        })),
-      );
-      at = colored.body.end;
+    const wrapper = own ? null : latexInlineWrapper(source, at, runs);
+    if (wrapper) {
+      const { value, end } = wrapper.body;
+      if (!value) nodes.push(wrappedInlineNode(wrapper, currentMarks));
+      else {
+        const content = readInline(value, setup, depth + 1, currentMarks, scoped, runs);
+        if (!content) return content;
+        for (const child of content) nodes.push(wrappedInlineNode(wrapper, currentMarks, child));
+      }
+      at = end;
       continue;
     }
     let piece = own ? null : inlinePiece(source, at, currentMarks, scoped, depth);
@@ -2927,7 +2928,7 @@ function patchedBlockquote(
     const changed = withFrontmatterBody(false, 0, () => patchNestedBody(body, node, setup, null));
     return changed === null ? undefined : opening + changed + ending;
   }
-  const patches: { from: number; to: number; value: string }[] = [];
+  const patches: FieldPatch[] = [];
   for (const [index, child] of projected.blocks.entries()) {
     const value = patchedChildBlock(child, after[index]!, setup);
     if (value === null) return null;
@@ -3315,17 +3316,28 @@ function hiddenAuthor(source: string): string {
   }
 }
 
+function textWithBreaks(nodes: readonly JSONContent[]) {
+  return nodes.map((node) => (node.type === "hardBreak" ? "\n" : (node.text ?? ""))).join("");
+}
+
+function plainInlineText(source: string, allowMarks = false) {
+  const nodes = parseInline(source);
+  if (
+    !nodes ||
+    nodes.some(
+      (node) =>
+        (node.type !== "text" && node.type !== "hardBreak") || (!allowMarks && node.marks?.length),
+    )
+  )
+    return null;
+  return textWithBreaks(nodes);
+}
+
 /** Decode editable metadata without treating escaped percent signs as comments. */
 export function metadataText(value: string): string | null {
   // Plain text cannot carry a comment back to its source.
   if (hasLatexComment(value)) return null;
-  const nodes = parseInline(value);
-  if (
-    !nodes ||
-    nodes.some((node) => (node.type !== "text" && node.type !== "hardBreak") || node.marks?.length)
-  )
-    return null;
-  return nodes.map((node) => (node.type === "hardBreak" ? "\n" : (node.text ?? ""))).join("");
+  return plainInlineText(value);
 }
 
 /** The names a document defines itself, read the same way by a fragment's view and writer. */
@@ -3615,7 +3627,7 @@ function ensureLatexTitleBlock(
     )
   )
     return source;
-  const eol = source.includes("\r\n") ? "\r\n" : "\n";
+  const eol = sourceLineEnding(source);
   let changed = source;
   // Existing declarations keep every byte, including `\title[Short]{…}` and
   // authblk's `\author[1]{…}`; only a missing one is created. A declaration
@@ -3703,7 +3715,7 @@ export function prepareLatexDocumentTitle(
         changed,
         "title",
         escapeText(title),
-        source.includes("\r\n") ? "\r\n" : "\n",
+        sourceLineEnding(source),
         record,
       ) ?? changed;
   }
@@ -3760,18 +3772,21 @@ function parseDocumentFrontMatter(
   documentSource: string,
   setupPreamble = "",
 ): JSONContent | null {
+  const preview = (attrs: Record<string, unknown>) => ({
+    type: "latexRichPreview",
+    attrs: { ...attrs, editable: true },
+  });
+  const documentCommand = (environment: string, body = "", pieces?: readonly LatexFieldPiece[]) =>
+    preview({
+      kind: "documentCommand",
+      raw: source,
+      environment,
+      body,
+      ...(pieces ? { pieces } : {}),
+    });
   const declaration = latexContentDeclarations(source);
   if (declaration.from === source.trimEnd().length && Object.keys(declaration.style).length > 0)
-    return {
-      type: "latexRichPreview",
-      attrs: {
-        kind: "documentCommand",
-        environment: "declaration",
-        raw: source,
-        body: "",
-        editable: true,
-      },
-    };
+    return preview({ kind: "documentCommand", environment: "declaration", raw: source, body: "" });
   // Ordinary body text needs no preamble lookup. Only a declaration,
   // keyword environment or title command can depend on the class here.
   const candidate = latexDocumentCommand(source.trim());
@@ -3794,72 +3809,33 @@ function parseDocumentFrontMatter(
     // A keyword list or CCS concept is drawn as its pieces, each text field patched in place.
     const list = (environment: string, value: string) => {
       const pieces = latexFieldPieces(value, fieldReading(own, fields, environment));
-      return {
-        type: "latexRichPreview",
-        attrs: {
-          kind: "documentCommand",
-          raw: source,
-          environment,
-          body: latexFieldPiecesText(pieces),
-          pieces,
-          editable: true,
-        },
-      };
+      return documentCommand(environment, latexFieldPiecesText(pieces), pieces);
     };
     if (command && command.end === source.trim().length && field(command.name)) {
       if (command.name === "keywords" || command.name === "ccsdesc")
         return list(command.name, command.value);
-      return {
-        type: "latexRichPreview",
-        attrs: {
-          kind: "documentCommand",
-          raw: source,
-          environment: command.name,
-          body: ["pagenumbering", "thispagestyle"].includes(command.name) ? command.value : "",
-          editable: true,
-        },
-      };
+      return documentCommand(
+        command.name,
+        ["pagenumbering", "thispagestyle"].includes(command.name) ? command.value : "",
+      );
     }
     // Keyword environments (Elsevier's, IEEE's) print a keyword line, like `\keywords`.
     if (keywordList && fields.keywordEnvironments.has(keywordList.environment))
       return list("keywords", keywordList.value);
-    if (isLatexMaketitle(source, fields.documentClass)) {
-      return {
-        type: "latexRichPreview",
-        attrs: {
-          kind: "title",
-          raw: source,
-          ...titleMetadata(documentSource, setupPreamble),
-          editable: true,
-        },
-      };
-    }
+    if (isLatexMaketitle(source, fields.documentClass))
+      return preview({
+        kind: "title",
+        raw: source,
+        ...titleMetadata(documentSource, setupPreamble),
+      });
   }
   // acmart's CCS XML prints nothing; it stays a small locked piece.
   if (/^\\begin\{CCSXML\}[\s\S]*\\end\{CCSXML\}$/u.test(source.trim()))
-    return {
-      type: "latexRichPreview",
-      attrs: {
-        kind: "documentCommand",
-        raw: source,
-        environment: "CCSXML",
-        body: "",
-        editable: true,
-      },
-    };
+    return documentCommand("CCSXML");
   const toc = /^\\(tableofcontents|listoffigures|listoftables)\*?$/u.exec(source.trim());
-  if (toc) {
-    return {
-      type: "latexRichPreview",
-      attrs: { kind: "toc", environment: toc[1], raw: source, editable: true },
-    };
-  }
-  if (/^\\(?:newpage|clearpage|cleardoublepage)(?:\{\})?$/u.test(source.trim())) {
-    return {
-      type: "latexRichPreview",
-      attrs: { kind: "pagebreak", raw: source, editable: true },
-    };
-  }
+  if (toc) return preview({ kind: "toc", environment: toc[1], raw: source });
+  if (/^\\(?:newpage|clearpage|cleardoublepage)(?:\{\})?$/u.test(source.trim()))
+    return preview({ kind: "pagebreak", raw: source });
   const opening = /^\\begin\{abstract\}/u.exec(source);
   const ending = source.lastIndexOf("\\end{abstract}");
   if (!opening || ending < opening[0].length) return null;
@@ -3871,9 +3847,7 @@ function parseDocumentFrontMatter(
       raw: source,
       body: body?.display ?? exactMetadataSource(source.slice(opening[0].length, ending)),
       editable: body !== null,
-      sourceMeta: body
-        ? { bodyRange: { from: body.from, to: body.to, original: body.display } }
-        : null,
+      sourceMeta: body ? { bodyRange: fieldRange(body) } : null,
     },
   };
 }
@@ -3881,17 +3855,22 @@ function parseDocumentFrontMatter(
 const SIMPLE_LAYOUT_ENVIRONMENTS = new Set([
   "quotation",
   "verse",
-  "verbatim",
-  "verbatim*",
   "alltt",
-  "lstlisting",
-  "tcblisting",
-  "minted",
-  "Verbatim",
-  "Verbatim*",
+  ...LATEX_LITERAL_BLOCK_ENVIRONMENTS,
   "flushleft",
   "flushright",
 ]);
+
+/** A caption the text mapper cannot edit stays visible as its source, locked. */
+function listingCaption(
+  source: string,
+  option: NonNullable<ReturnType<typeof latexLiteralObject>>["caption"],
+) {
+  const field = option
+    ? editableTableCell(source.slice(option.from, option.to), option.from)
+    : null;
+  return { field, locked: option !== undefined && field === null };
+}
 
 function parseSimpleLayout(source: string, preamble: string): JSONContent | null {
   const file = latexLiteralFileInput(source);
@@ -3954,12 +3933,7 @@ function parseSimpleLayout(source: string, preamble: string): JSONContent | null
         ))
     )
       return null;
-    const captionOption = range.caption;
-    const caption = captionOption
-      ? editableTableCell(source.slice(captionOption.from, captionOption.to), captionOption.from)
-      : null;
-    // A caption the text mapper cannot edit stays visible as its source, locked.
-    const captionLocked = captionOption !== undefined && caption === null;
+    const { field: caption, locked: captionLocked } = listingCaption(source, range.caption);
     return {
       type: "latexRichPreview",
       attrs: {
@@ -3967,7 +3941,7 @@ function parseSimpleLayout(source: string, preamble: string): JSONContent | null
         environment,
         body: source.slice(range.bodyFrom, range.bodyTo),
         title: boxTitle,
-        caption: caption?.display ?? (captionLocked ? captionOption.value : null),
+        caption: caption?.display ?? range.caption?.value ?? null,
         label: range.label?.value ?? null,
         raw: source,
         editable: true,
@@ -3978,9 +3952,7 @@ function parseSimpleLayout(source: string, preamble: string): JSONContent | null
           ...(codeLocked ? { codeLocked: true } : {}),
           boxLayout: range.box?.layout ?? null,
           listingPresentation: presentation,
-          captionRange: caption
-            ? { from: caption.from, to: caption.to, original: caption.display }
-            : null,
+          captionRange: caption ? fieldRange(caption) : null,
         },
       },
     };
@@ -3989,26 +3961,17 @@ function parseSimpleLayout(source: string, preamble: string): JSONContent | null
     .slice(opening[0].length, -closing.length)
     .replace(/^\r?\n/u, "")
     .replace(/\r?\n$/u, "");
-  const code = ["verbatim", "verbatim*", "alltt", "lstlisting"].includes(environment);
-  const inline = code
-    ? null
-    : parseInline(
-        interior
-          .trim()
-          .replace(/\\par\b/gu, "\n\n")
-          .replace(/\\\\\s*\r?\n/gu, "\n"),
-      );
-  const editable =
-    code ||
-    (inline !== null &&
-      inline.every(
-        (node) => (node.type === "text" || node.type === "hardBreak") && !node.marks?.length,
-      ));
-  const body = code
-    ? interior
-    : editable
-      ? inline!.map((node) => (node.type === "hardBreak" ? "\n" : (node.text ?? ""))).join("")
-      : exactMetadataSource(interior);
+  const text =
+    environment === "alltt"
+      ? interior
+      : plainInlineText(
+          interior
+            .trim()
+            .replace(/\\par\b/gu, "\n\n")
+            .replace(/\\\\\s*\r?\n/gu, "\n"),
+        );
+  const editable = text !== null;
+  const body = text ?? exactMetadataSource(interior);
   return {
     type: "latexRichPreview",
     attrs: { kind: "simple", environment, body, raw: source, editable },
@@ -4066,6 +4029,16 @@ export function latexRomanNumber(value: number): string {
   return result;
 }
 
+interface BibliographyEntry {
+  key: string;
+  displayLabel: string | null;
+  body: string;
+  source: string;
+  bodyFrom: number;
+  bodyTo: number;
+  editable: boolean;
+}
+
 function parseBibliographyPreview(source: string): JSONContent | null {
   const biblatex = /^\\printbibliography(?![A-Za-z@])\s*$/u.test(source);
   if (
@@ -4092,7 +4065,7 @@ function parseBibliographyPreview(source: string): JSONContent | null {
   const matches = [...masked.matchAll(/\\bibitem\s*(?:\[([^[\]]*)\]\s*)?\{([^{}\\\s]+)\}/gu)];
   if (matches.length > 100) return null;
   const firstEntry = matches[0]?.index ?? body.length;
-  const entries = matches.map((match, index) => {
+  const entries: BibliographyEntry[] = matches.map((match, index) => {
     const start = match.index + match[0].length;
     const end = matches[index + 1]?.index ?? body.length;
     const text = masked.slice(start, end);
@@ -4100,17 +4073,17 @@ function parseBibliographyPreview(source: string): JSONContent | null {
     const from = start + text.length - text.trimStart().length;
     const to = Math.max(from, start + text.trimEnd().length);
     const raw = body.slice(from, to);
+    const displayLabel = match[1] === undefined ? null : metadataText(match[1]);
     return {
       key: match[2]!,
-      displayLabel: match[1] === undefined ? null : metadataText(match[1]),
+      displayLabel,
       body: raw,
       source: body.slice(match.index, end),
       bodyFrom: from - match.index,
       bodyTo: to - match.index,
       // A comment inside an entry's text, or content its field cannot hold, keeps it locked.
       editable:
-        latexInlineFieldContent(raw) !== null &&
-        (match[1] === undefined || metadataText(match[1]) !== null),
+        latexInlineFieldContent(raw) !== null && (match[1] === undefined || displayLabel !== null),
     };
   });
   return {
@@ -4135,7 +4108,7 @@ function parseBibliographyPreview(source: string): JSONContent | null {
  * change, or null refuses the edit.
  */
 function bibliographyEntrySource(
-  entry: { source: string; body: string; bodyFrom: number; bodyTo: number },
+  entry: BibliographyEntry,
   body: string,
   change: LatexFieldChange | null,
 ): string | null {
@@ -4162,16 +4135,6 @@ function commandArgument(source: string, command: string): string | null {
   const opening = match.index + match[0].lastIndexOf("{");
   const close = closingBrace(source, opening);
   return close === null ? null : source.slice(opening + 1, close);
-}
-
-function commandArgumentRange(
-  source: string,
-  command: string,
-): { source: string; from: number; to: number } | null {
-  const full = commandFullRange(source, command);
-  return full
-    ? { source: full.argument.source, from: full.argument.from, to: full.argument.to }
-    : null;
 }
 
 interface TabularBody {
@@ -4216,16 +4179,6 @@ function tabularBody(source: string): TabularBody | null {
     width: shape.width,
     long: shape.long,
   };
-}
-
-/* Source parsing, presentation and editing use the same column grammar. */
-function tableAlignments(
-  columnSpec: string,
-  width: number,
-  types?: ReturnType<typeof latexTableColumnTypes>,
-): TableAlignment[] {
-  const columns = latexTableColumns(columnSpec, types);
-  return Array.from({ length: width }, (_, index) => columns?.[index]?.alignment ?? "left");
 }
 
 type TableAlignment = "left" | "center" | "right";
@@ -4279,7 +4232,7 @@ export function latexVisualTablePresentation(source: string, rootSource = "") {
   const columnKinds = columns.map((column) =>
     "pmbwW".includes(column.kind) ? "fixed" : column.kind === "X" ? "flexible" : "natural",
   );
-  const caption = commandArgumentRange(source, "caption");
+  const caption = commandFullRange(source, "caption")?.argument ?? null;
   const relativeWidth =
     /^((?:\d+(?:\.\d*)?|\.\d+)?)\s*\\(?:textwidth|linewidth|columnwidth)$/u.exec(
       body?.width?.trim() ?? "",
@@ -4370,6 +4323,13 @@ interface EditableTableCell {
   readonly display: string;
   readonly from: number;
   readonly to: number;
+}
+
+/** Source offsets and the value shown before editing a cell, caption or other field. */
+type FieldRange = { from: number; to: number; original: string };
+
+function fieldRange({ from, to, display }: EditableTableCell): FieldRange {
+  return { from, to, original: display };
 }
 
 function splitTable(source: string, delimiter: "row" | "cell"): TableSourceSlice[] {
@@ -4628,11 +4588,10 @@ export function latexTableSelectionBounds(
 
 /** Literal spans, colors and rules keep their source; only cell bodies are editable. */
 function parseSpannedTable(
-  body: NonNullable<ReturnType<typeof tabularBody>>,
-  documentColors: Record<string, string>,
-  types?: ReturnType<typeof latexTableColumnTypes>,
+  body: TabularBody,
+  columns: ReturnType<typeof latexTableColumns>,
+  { colors: documentColors, tableColumnTypes: types }: LatexVisualSetup,
 ) {
-  const columns = latexTableColumns(body.columnSpec, types);
   if (!columns) return null;
   const width = columns.length;
   const slices = splitTable(body.source, "row");
@@ -4646,9 +4605,7 @@ function parseSpannedTable(
     Array.from({ length: width }, () => null),
   );
   const rows = Array.from({ length: count }, () => Array.from({ length: width }, () => ""));
-  const ranges: ({ from: number; to: number; original: string } | null)[][] = rows.map((row) =>
-    row.map(() => null),
-  );
+  const ranges: (FieldRange | null)[][] = rows.map((row) => row.map(() => null));
   const sources: ({ raw: string; display: string; from: number; to: number } | null)[][] = rows.map(
     (row) => row.map(() => null),
   );
@@ -4994,9 +4951,7 @@ function parseLongTablePreview(
       foot,
       lastFoot,
       originalAttributes: Object.fromEntries(
-        ["rowIds", "columnIds", "columnAlignments", "tableStyle", "tableKind", "hasHeader"].map(
-          (key) => [key, table.attrs![key]],
-        ),
+        TABLE_STRUCTURE_ATTRIBUTES.map((key) => [key, table.attrs![key]]),
       ),
     },
   };
@@ -5028,7 +4983,9 @@ function parseTablePreview(
     /\\(?:multicolumn|multirow|rowcolor|cellcolor|cline|cmidrule|morecmidrules|addlinespace|specialrule|hhline|noalign|arrayrulecolor)\b|\\(?:toprule|midrule|bottomrule)\s*\[/u.test(
       body.source,
     ) || /\\columncolor\b/u.test(body.columnSpec);
-  let spanned = needsSpans ? parseSpannedTable(body, setup.colors, setup.tableColumnTypes) : null;
+  // Resolve the document's column definitions once for geometry, editing and validation.
+  const columns = latexTableColumns(body.columnSpec, setup.tableColumnTypes);
+  let spanned = needsSpans ? parseSpannedTable(body, columns, setup) : null;
   if (needsSpans && !spanned) return null;
   const plainRows = spanned
     ? null
@@ -5051,9 +5008,7 @@ function parseTablePreview(
               const core = editableTableCell(clean, 0, true);
               return core ? { raw: clean, ...core } : null;
             }),
-            ranges: editableCells.map((cell) =>
-              cell ? { from: cell.from, to: cell.to, original: cell.display } : null,
-            ),
+            ranges: editableCells.map((cell) => (cell ? fieldRange(cell) : null)),
             end: body.from + row.next,
             terminated: row.to < body.source.length,
           };
@@ -5064,16 +5019,15 @@ function parseTablePreview(
   // with only those cells locked.
   // A defined letter can stand for several columns: rows are as wide as the
   // resolved spec, not as each other.
-  const specWidth = latexTableColumns(body.columnSpec, setup.tableColumnTypes)?.length;
   if (
     plainRows &&
     !plainRows.every(
       (row) =>
-        row.rows.length === (specWidth ?? plainRows[0]!.rows.length) &&
+        row.rows.length === (columns?.length ?? plainRows[0]!.rows.length) &&
         row.ranges.every((cell) => cell !== null),
     )
   )
-    spanned = parseSpannedTable(body, setup.colors, setup.tableColumnTypes);
+    spanned = parseSpannedTable(body, columns, setup);
   const parsedRows = spanned?.parsedRows ?? plainRows!;
   const rows = parsedRows.map((row) => row.rows);
   const width = Math.max(0, ...rows.map((row) => row.length));
@@ -5081,11 +5035,11 @@ function parseTablePreview(
   const editable =
     rows.every((row) => row.length === width) &&
     (spanned !== null || parsedRows.every((row) => row.ranges.every((cell) => cell !== null)));
-  const captionArgument = commandArgumentRange(source, "caption");
+  const captionArgument = commandFullRange(source, "caption")?.argument;
   const captionCell = captionArgument
     ? editableTableCell(captionArgument.source, captionArgument.from)
     : null;
-  const labelArgument = commandArgumentRange(source, "label");
+  const labelArgument = commandFullRange(source, "label")?.argument;
   const labelCell =
     labelArgument && safeLatexLabel(labelArgument.source) !== null
       ? { display: labelArgument.source, from: labelArgument.from, to: labelArgument.to }
@@ -5119,7 +5073,10 @@ function parseTablePreview(
   const structure = {
     rowIds: rows.map((_, index) => `table-row-${index}`),
     columnIds: Array.from({ length: width }, (_, index) => `table-column-${index}`),
-    columnAlignments: tableAlignments(body.columnSpec, width, setup.tableColumnTypes),
+    columnAlignments: Array.from(
+      { length: width },
+      (_, index) => columns?.[index]?.alignment ?? "left",
+    ),
     tableStyle,
     tableKind,
     hasHeader,
@@ -5145,15 +5102,10 @@ function parseTablePreview(
             tableLayout: spanned?.layout ?? null,
             lockedCells: spanned?.locked ?? null,
             // Read with the document's column types: a defined S column checks numbers too.
-            columnKinds:
-              latexTableColumns(body.columnSpec, setup.tableColumnTypes)?.map(
-                (column) => column.kind,
-              ) ?? null,
+            columnKinds: columns?.map((column) => column.kind) ?? null,
             originalCells: parsedRows.map((row) => row.sources),
             originalHasHeader: hasHeader,
-            captionRange: captionCell
-              ? { from: captionCell.from, to: captionCell.to, original: captionCell.display }
-              : null,
+            captionRange: captionCell ? fieldRange(captionCell) : null,
             insertAt: parsedRows.at(-1)!.end,
             originalRowCount: rows.length,
             bodyFrom: body.from,
@@ -5165,9 +5117,7 @@ function parseTablePreview(
             hasFloat,
             // A new caption goes outside any box around the grid, or nowhere.
             outerInsertAt: latexTableCaptionSlot(source, body, null)?.before ?? null,
-            labelRange: labelCell
-              ? { from: labelCell.from, to: labelCell.to, original: labelCell.display }
-              : null,
+            labelRange: labelCell ? fieldRange(labelCell) : null,
           }
         : null,
       editable,
@@ -5282,8 +5232,8 @@ function parseScientificEnvironment(source: string): JSONContent | null {
             originalEnvironment: environment,
             openingTo,
             endingFrom,
-            titleRange: title ? { from: title.from, to: title.to, original: title.display } : null,
-            bodyRange: body ? { from: body.from, to: body.to, original: body.display } : null,
+            titleRange: title ? fieldRange(title) : null,
+            bodyRange: body ? fieldRange(body) : null,
             labelCommandRange: labelCommand
               ? {
                   from: openingTo + labelCommand.from,
@@ -5313,7 +5263,7 @@ export interface LatexFigureArtwork {
   vertical: "center" | "bottom";
   angle: number;
   path: string | null;
-  textRange: { from: number; to: number; original: string };
+  textRange: FieldRange;
 }
 
 export interface LatexFigurePanel extends LatexFigureArtwork {
@@ -5321,8 +5271,8 @@ export interface LatexFigurePanel extends LatexFigureArtwork {
   subfigure: boolean;
   rowBreakBefore?: boolean;
   alignment?: string;
-  captionRange: { from: number; to: number; original: string } | null;
-  labelRange: { from: number; to: number; original: string } | null;
+  captionRange: FieldRange | null;
+  labelRange: FieldRange | null;
 }
 
 function figureLength(source: string): string | null {
@@ -5430,7 +5380,7 @@ function parseFigureArtwork(
       vertical: "center",
       angle: graphics.angle,
       path: value.display,
-      textRange: { from: value.from, to: value.to, original: value.display },
+      textRange: fieldRange(value),
     };
   }
   if (command && Object.hasOwn(setup.math.macros, command[1]!)) {
@@ -5448,7 +5398,7 @@ function parseFigureArtwork(
     const body = editableTableCell(argument.source, argument.from);
     if (!template || template.textRange.original !== "#1" || template.path !== null || !body)
       return null;
-    return { ...template, textRange: { from: body.from, to: body.to, original: body.display } };
+    return { ...template, textRange: fieldRange(body) };
   }
   let height: string | null = null;
   const rule = /^\\rule\s*\{\s*0(?:\.0+)?(?:pt|mm|cm|in)\s*\}\s*\{([^{}]+)\}\s*/u.exec(raw);
@@ -5476,8 +5426,14 @@ function parseFigureArtwork(
     vertical: height ? "bottom" : "center",
     angle: 0,
     path: null,
-    textRange: { from: body.from, to: body.to, original: body.display },
+    textRange: fieldRange(body),
   };
+}
+
+function figureField(name: string, argument: { source: string; from: number }, offset = 0) {
+  const cell = editableTableCell(argument.source, offset + argument.from);
+  if (!cell || (name === "label" && safeLatexLabel(cell.display) === null)) return null;
+  return fieldRange(cell);
 }
 
 /** Boxes and panels are a bounded source projection, never arbitrary TeX execution. */
@@ -5519,10 +5475,8 @@ function parseFigureLayout(source: string, setup: LatexVisualSetup): JSONContent
       const command = /^\\(caption|label)\b/u.exec(source.slice(cursor, to));
       const argument = command && requiredArgument(source, cursor + command[0].length);
       if (!command || !argument || argument.next > to) return false;
-      const value = editableTableCell(argument.source, argument.from);
-      if (!value || (command[1] === "label" && safeLatexLabel(value.display) === null))
-        return false;
-      const range = { from: value.from, to: value.to, original: value.display };
+      const range = figureField(command[1]!, argument);
+      if (!range) return false;
       if (command[1] === "caption") {
         if (caption) return false;
         caption = range;
@@ -5599,9 +5553,8 @@ function parseFigureLayout(source: string, setup: LatexVisualSetup): JSONContent
       ["label", label],
     ] as const) {
       if (!range) continue;
-      const cell = editableTableCell(range.argument.source, cursor + range.argument.from);
-      if (!cell || (name === "label" && safeLatexLabel(cell.display) === null)) return null;
-      const value = { from: cell.from, to: cell.to, original: cell.display };
+      const value = figureField(name, range.argument, cursor);
+      if (!value) return null;
       if (name === "caption") outer.captionRange = value;
       else outer.labelRange = value;
     }
@@ -5643,24 +5596,23 @@ function serializeFigureLayout(node: JSONContent): string | null {
     items.length !== meta.panels.length
   )
     return null;
-  const patches: { from: number; to: number; value: string }[] = [];
+  const patches: FieldPatch[] = [];
   const patch = (
-    range: LatexFigurePanel["captionRange"],
+    range: FieldRange | null,
     value: unknown,
-    label = false,
-    path = false,
+    kind: "text" | "label" | "path" = "text",
   ) => {
     if (
       typeof value !== "string" ||
-      (label && safeLatexLabel(value) === null) ||
-      (path && !graphicsPathCell(value, 0))
+      (kind === "label" && safeLatexLabel(value) === null) ||
+      (kind === "path" && !graphicsPathCell(value, 0))
     )
       return false;
     if (!range) return value === "";
     if (range.from < 0 || range.to < range.from || range.to > raw.length) return false;
     if (value !== range.original) {
       const text =
-        label || path ? value : patchedPlainFieldSource(raw.slice(range.from, range.to), value);
+        kind !== "text" ? value : patchedPlainFieldSource(raw.slice(range.from, range.to), value);
       if (text === null) return false;
       patches.push({ from: range.from, to: range.to, value: text });
     }
@@ -5668,28 +5620,18 @@ function serializeFigureLayout(node: JSONContent): string | null {
   };
   for (const [index, panel] of meta.panels.entries()) {
     const item = items[index]!;
+    if (!item) return null;
     if (panel.tikz) {
-      if (!item || item.body !== panel.textRange.original) return null;
-      if (!patch(panel.captionRange, item.caption) || !patch(panel.labelRange, item.label, true))
-        return null;
-      continue;
-    }
-    if (
-      !item ||
-      !patch(
-        panel.textRange,
-        panel.path === null ? item.body : item.path,
-        false,
-        panel.path !== null,
-      ) ||
-      !patch(panel.captionRange, item.caption) ||
-      !patch(panel.labelRange, item.label, true)
-    )
+      if (item.body !== panel.textRange.original) return null;
+    } else if (panel.path === null) {
+      if (!patch(panel.textRange, item.body)) return null;
+    } else if (!patch(panel.textRange, item.path, "path")) return null;
+    if (!patch(panel.captionRange, item.caption) || !patch(panel.labelRange, item.label, "label"))
       return null;
   }
   if (
     !patch(meta.captionRange, node.attrs?.caption) ||
-    !patch(meta.labelRange, node.attrs?.label, true)
+    !patch(meta.labelRange, node.attrs?.label, "label")
   )
     return null;
   return patchDisjointFields(raw, patches);
@@ -5711,8 +5653,10 @@ function parseFigurePreview(source: string): JSONContent | null {
   const pathClose = closingBrace(source, pathOpening);
   if (pathClose === null || pathClose > endingFrom) return null;
   const path = graphicsPathCell(source.slice(pathOpening + 1, pathClose), pathOpening + 1);
-  const captionRange = commandArgumentRange(source, "caption");
-  const labelRange = commandArgumentRange(source, "label");
+  const captionCommand = commandFullRange(source, "caption");
+  const labelCommand = commandFullRange(source, "label");
+  const captionRange = captionCommand?.argument ?? null;
+  const labelRange = labelCommand?.argument ?? null;
   const caption = captionRange ? editableTableCell(captionRange.source, captionRange.from) : null;
   // A caption with maths, references or citations is an inline field written back by patch.
   const richCaption =
@@ -5721,12 +5665,11 @@ function parseFigurePreview(source: string): JSONContent | null {
       : null;
   // Any other caption is drawn read-only; the image and label stay editable because their
   // ranges are mapped on their own.
-  const captionLocked = captionRange !== null && caption === null && richCaption === null;
+  const captionCell = caption ?? richCaption;
+  const captionLocked = captionRange !== null && captionCell === null;
   const label = labelRange ? editableTableCell(labelRange.source, labelRange.from) : null;
   const options = include[1] ?? "";
   if (!latexGraphicsOptions(options)) return null;
-  const captionCommand = commandFullRange(source, "caption");
-  const labelCommand = commandFullRange(source, "label");
   // A label written inside the caption is part of the caption's source.
   const labelInCaption =
     captionCommand !== null &&
@@ -5758,8 +5701,7 @@ function parseFigurePreview(source: string): JSONContent | null {
       kind: "figure",
       raw: source,
       path: path?.display ?? exactMetadataSource(source.slice(pathOpening + 1, pathClose)),
-      caption:
-        caption?.display ?? richCaption?.display ?? exactMetadataSource(captionRange?.source ?? ""),
+      caption: captionCell?.display ?? exactMetadataSource(captionRange?.source ?? ""),
       label: label?.display ?? exactMetadataSource(labelRange?.source ?? ""),
       figureWidth: graphicsWidth(options),
       figureOptions: options,
@@ -5770,16 +5712,9 @@ function parseFigurePreview(source: string): JSONContent | null {
       editable,
       sourceMeta: editable
         ? {
-            pathRange: { from: path!.from, to: path!.to, original: path!.display },
-            captionRange:
-              (caption ?? richCaption)
-                ? {
-                    from: (caption ?? richCaption)!.from,
-                    to: (caption ?? richCaption)!.to,
-                    original: (caption ?? richCaption)!.display,
-                  }
-                : null,
-            labelRange: label ? { from: label.from, to: label.to, original: label.display } : null,
+            pathRange: fieldRange(path!),
+            captionRange: captionCell ? fieldRange(captionCell) : null,
+            labelRange: label ? fieldRange(label) : null,
             ...(captionLocked ? { captionLocked: true } : {}),
             ...(richCaption ? { captionRich: true } : {}),
             ...(labelInCaption ? { labelInCaption: true } : {}),
@@ -6100,12 +6035,28 @@ function pageLayoutBody(source: string, setup: LatexVisualSetup) {
   return { ...opening, from: bodyFrom, to };
 }
 
+/** A layout keeps its own wrapper source and the projection of its inner blocks. */
+function layoutBlock(
+  raw: string,
+  environment: string,
+  layout: object,
+  body: LatexVisualDocument,
+): JSONContent {
+  return {
+    type: "latexScientific",
+    attrs: { environment, title: "", raw, layout },
+    content: body.content.content ?? [{ type: "paragraph" }],
+  };
+}
+
 function parsePageLayoutStructure(
   source: string,
   depth: number,
   setup: LatexVisualSetup,
 ): JSONContent | null {
   if (depth >= 32) return null;
+  const projectBody = ({ from, to }: { from: number; to: number }) =>
+    projectLatexVisualDocument(source.slice(from, to), depth + 1, setup);
   const plainSource = source.replace(/^\\noindent\b\s*/u, "");
   const heading = latexContentHeading(source, setup.contentHeadings);
   const wrapper = heading ? null : latexContentWrapper(source);
@@ -6113,16 +6064,11 @@ function parsePageLayoutStructure(
   if (owned) {
     if ("color" in owned.layout && !latexColorCss(String(owned.layout.color), setup.colors))
       return null;
-    const body = projectLatexVisualDocument(source.slice(owned.from, owned.to), depth + 1, setup);
-    return {
-      type: "latexScientific",
-      attrs: { environment: owned.layout.kind, title: "", raw: source, layout: owned.layout },
-      content: body.content.content ?? [{ type: "paragraph" }],
-    };
+    return layoutBlock(source, owned.layout.kind, owned.layout, projectBody(owned));
   }
   const figure = latexFramedFigureOpening(source);
   if (figure) {
-    const body = projectLatexVisualDocument(source.slice(figure.from, figure.to), depth + 1, setup);
+    const body = projectBody(figure);
     const caption = figure.caption ? metadataText(figure.caption.value) : "";
     if (body.rawBlocks || caption === null) return null;
     return {
@@ -6149,7 +6095,7 @@ function parsePageLayoutStructure(
   ) {
     const caption = float.caption ? metadataText(float.caption.value) : "";
     if (caption === null || (float.label && !safeLatexLabel(float.label.value))) return null;
-    const body = projectLatexVisualDocument(source.slice(float.from, float.to), depth + 1, setup);
+    const body = projectBody(float);
     return {
       type: "latexScientific",
       attrs: {
@@ -6171,21 +6117,7 @@ function parsePageLayoutStructure(
         .every((color) => latexColorCss(color, setup.colors))
     )
       return null;
-    const body = projectLatexVisualDocument(
-      source.slice(basicBox.from, basicBox.to),
-      depth + 1,
-      setup,
-    );
-    return {
-      type: "latexScientific",
-      attrs: {
-        environment: basicBox.layout.command,
-        title: "",
-        raw: source,
-        layout: basicBox.layout,
-      },
-      content: body.content.content ?? [{ type: "paragraph" }],
-    };
+    return layoutBlock(source, basicBox.layout.command, basicBox.layout, projectBody(basicBox));
   }
   const algorithm = latexAlgorithmWordsDefined(documentOwnNames(source, setup), setup.algorithm2e)
     ? null
@@ -6233,12 +6165,8 @@ function parsePageLayoutStructure(
   }
   const box = latexColorBoxOpening(source);
   if (box) {
-    const titleNodes = parseInline(box.title);
-    if (!titleNodes || titleNodes.some((node) => !["text", "hardBreak"].includes(node.type ?? "")))
-      return null;
-    const title = titleNodes
-      .map((node) => (node.type === "hardBreak" ? "\n" : (node.text ?? "")))
-      .join("");
+    const title = plainInlineText(box.title, true);
+    if (title === null) return null;
     if (
       ![
         box.layout.colback,
@@ -6260,21 +6188,19 @@ function parsePageLayoutStructure(
     const bodies = parts.map((part) => projectLatexVisualDocument(part, depth + 1, setup));
     if (bodies.some((body) => body.rawBlocks > 0)) return null;
     const content = split
-      ? bodies.map((body, index) => ({
-          type: "latexScientific",
-          attrs: {
-            environment: index ? "tcblower" : "tcbupper",
-            title: "",
-            raw: parts[index],
-            layout: {
+      ? bodies.map((body, index) =>
+          layoutBlock(
+            parts[index]!,
+            index ? "tcblower" : "tcbupper",
+            {
               kind: "boxRegion",
               background: index
                 ? box.layout.colbacklower || box.layout.colback
                 : box.layout.colback,
             },
-          },
-          content: body.content.content ?? [{ type: "paragraph" }],
-        }))
+            body,
+          ),
+        )
       : (bodies[0]!.content.content ?? [{ type: "paragraph" }]);
     return {
       type: "latexScientific",
@@ -6303,18 +6229,13 @@ function parsePageLayoutStructure(
   }
   const opening = pageLayoutBody(source, setup);
   if (!opening) return null;
-  const { from: bodyFrom, to } = opening;
-  const body = projectLatexVisualDocument(source.slice(bodyFrom, to), depth + 1, setup);
+  const body = projectBody(opening);
   // Minipage footnotes have independent numbering and placement, not page footnotes.
   const containsFootnote = (node: JSONContent): boolean =>
     (node.type === "latexInlineCommand" && node.attrs?.name === "footnote") ||
     (node.content?.some(containsFootnote) ?? false);
   if (opening.layout.kind === "minipage" && containsFootnote(body.content)) return null;
-  return {
-    type: "latexScientific",
-    attrs: { environment: opening.environment, title: "", raw: source, layout: opening.layout },
-    content: body.content.content ?? [{ type: "paragraph" }],
-  };
+  return layoutBlock(source, opening.environment, opening.layout, body);
 }
 
 /** Apply the nested edit with its own origins and the enclosing document's declarations. */
@@ -6429,10 +6350,10 @@ function patchPageLayoutStructure(
       return null;
     const content = next.content ?? [];
     if (!content.length) return null;
-    const patches: { from: number; to: number; value: string }[] = [];
+    const patches: FieldPatch[] = [];
     const title = String(next.attrs.title ?? "");
     const label = safeLatexLabel(layout.label ?? "");
-    const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+    const eol = sourceLineEnding(raw);
     if (
       label === null ||
       (!layout.captioned && (title || label)) ||
@@ -6536,9 +6457,8 @@ function patchPageLayoutStructure(
     if (loop && body.includes(loop.expanded)) body = body.replace(loop.expanded, () => loop.raw);
     let head = raw.slice(0, box.from);
     const title = String(next.attrs.title ?? "");
-    const originalTitle = parseInline(box.title)
-      ?.map((node) => (node.type === "hardBreak" ? "\n" : (node.text ?? "")))
-      .join("");
+    const titleNodes = parseInline(box.title);
+    const originalTitle = titleNodes && textWithBreaks(titleNodes);
     if (title !== originalTitle || next.attrs.titleRemoved === true) {
       const changed = setLatexEnvironmentOption(
         head,
@@ -6710,16 +6630,12 @@ function parseEnvironmentContainer(
   );
   // A body that opens only as source gains nothing from a container around it.
   if (!body.blocks.some((block) => block.editable)) return null;
-  return {
-    type: "latexScientific",
-    attrs: {
-      environment: range.environment,
-      title: "",
-      raw: source,
-      layout: environmentContainerLayout(source, range, setup),
-    },
-    content: body.content.content ?? [{ type: "paragraph" }],
-  };
+  return layoutBlock(
+    source,
+    range.environment,
+    environmentContainerLayout(source, range, setup),
+    body,
+  );
 }
 
 /** Only the body changes; the opening and closing source are kept byte for byte. */
@@ -6819,12 +6735,14 @@ function statementUnits(nodes: readonly JSONContent[]): StatementUnit[] {
   return nodes.flatMap((node): StatementUnit[] => {
     const { sourceId: _sourceId, ...attrs } = node.attrs ?? {};
     const math = node.type === "latexInlineMath" || node.type === "latexDisplayMath";
-    if (node.type === "text")
-      return [...(node.text ?? "")].map((character) => ({
-        key: `${JSON.stringify(node.marks ?? [])}${character}`,
+    if (node.type === "text") {
+      const marks = JSON.stringify(node.marks ?? []);
+      return Array.from(node.text ?? "", (character) => ({
+        key: marks + character,
         locked: false,
         math: false,
       }));
+    }
     const key = JSON.stringify(
       math
         ? [
@@ -6855,6 +6773,27 @@ function statementUnits(nodes: readonly JSONContent[]): StatementUnit[] {
 }
 
 /**
+ * Unchanged ends around one edit. Equal copies can match either end, so writers without
+ * an edit range try both preferences and accept only when the source bytes agree.
+ */
+function matchingEnds(
+  before: number,
+  after: number,
+  same: (old: number, next: number) => boolean,
+  prefer: "start" | "end" = "start",
+) {
+  const limit = Math.min(before, after);
+  let prefix = 0;
+  let suffix = 0;
+  if (prefer === "end")
+    while (suffix < limit && same(before - 1 - suffix, after - 1 - suffix)) suffix++;
+  while (prefix < limit - suffix && same(prefix, prefix)) prefix++;
+  if (prefer === "start")
+    while (suffix < limit - prefix && same(before - 1 - suffix, after - 1 - suffix)) suffix++;
+  return { prefix, suffix };
+}
+
+/**
  * Locked formulas may be removed but never changed. `before` is the statement as projected, so
  * the check does not rely on flags the edit carries: a locked formula outside the edited stretch
  * is identical by construction; inside it, each must survive unchanged or be deleted. Putting
@@ -6863,16 +6802,11 @@ function statementUnits(nodes: readonly JSONContent[]): StatementUnit[] {
 function keepsLockedMath(before: readonly JSONContent[], after: readonly JSONContent[]): boolean {
   const old = statementUnits(before);
   const next = statementUnits(after);
-  let prefix = 0;
-  while (prefix < old.length && prefix < next.length && old[prefix]!.key === next[prefix]!.key)
-    prefix++;
-  let suffix = 0;
-  while (
-    suffix < old.length - prefix &&
-    suffix < next.length - prefix &&
-    old.at(-1 - suffix)!.key === next.at(-1 - suffix)!.key
-  )
-    suffix++;
+  const { prefix, suffix } = matchingEnds(
+    old.length,
+    next.length,
+    (i, j) => old[i]!.key === next[j]!.key,
+  );
   const removed = old.slice(prefix, old.length - suffix);
   const added = next.slice(prefix, next.length - suffix);
   const locked = removed.filter((unit) => unit.locked);
@@ -8438,7 +8372,7 @@ export function latexCitationSource(
 ): string | null {
   const citation = latexCitationParts(raw);
   if (!citation) return null;
-  const patches: { from: number; to: number; value: string }[] = [];
+  const patches: FieldPatch[] = [];
   if (next.name !== undefined && next.name !== citation.name) {
     // Only the command word changes; a star stays, so a form that takes none is refused.
     if (citation.commandEnd > citation.name.length + 1 && !STARRED_CITATIONS.has(next.name))
@@ -8913,28 +8847,18 @@ function splicedLiteralBody(
     }
     return result;
   }
-  const start = (limit: number) => {
-    let length = 0;
-    while (length < limit && before[length] === after[length]) length++;
-    return length;
+  // Equal lines can have different endings.
+  const placed = (prefer: "start" | "end") => {
+    const { prefix, suffix } = matchingEnds(
+      before.length,
+      after.length,
+      (i, j) => before[i] === after[j],
+      prefer,
+    );
+    return splicedAt(original, before, after, fallbackEol, prefix, suffix);
   };
-  const end = (limit: number) => {
-    let length = 0;
-    while (
-      length < limit &&
-      before[before.length - 1 - length] === after[after.length - 1 - length]
-    )
-      length++;
-    return length;
-  };
-  // Without it, which of two equal lines changed is unknown: placed after the longest common start or
-  // before the longest common end, the change must give the same bytes, as it does unless
-  // those lines end differently.
-  const shorter = Math.min(before.length, after.length);
-  const [prefix, suffix] = [start(shorter), end(shorter)];
-  const first = splicedAt(original, before, after, fallbackEol, prefix, end(shorter - prefix));
-  const last = splicedAt(original, before, after, fallbackEol, start(shorter - suffix), suffix);
-  return first === last ? first : null;
+  const first = placed("start");
+  return first === placed("end") ? first : null;
 }
 
 function splicedAt(
@@ -8968,18 +8892,16 @@ function splicedAt(
   return middle === null ? null : original.slice(0, from) + middle + original.slice(to);
 }
 
-/**
- * For each line of `lines`, the line of `old` it keeps, matching from the start or the end;
- * `skipNew` breaks ties toward the other of two lines that could be kept.
- */
-function keptLines(
-  old: readonly string[],
-  lines: readonly string[],
+/** Longest common subsequence of source lines or inline units, with explicit tie breaking.
+ * Callers bound the matrix size and check for ambiguous edits in both directions. */
+function matchingPairs(
+  before: readonly string[],
+  after: readonly string[],
   fromEnd: boolean,
   skipNew = false,
 ) {
-  const a = fromEnd ? [...old].reverse() : old;
-  const b = fromEnd ? [...lines].reverse() : lines;
+  const a = fromEnd ? [...before].reverse() : before;
+  const b = fromEnd ? [...after].reverse() : after;
   const lengths = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
   for (let i = a.length - 1; i >= 0; i--)
     for (let j = b.length - 1; j >= 0; j--)
@@ -8987,28 +8909,40 @@ function keptLines(
         a[i] === b[j]
           ? lengths[i + 1]![j + 1]! + 1
           : Math.max(lengths[i + 1]![j]!, lengths[i]![j + 1]!);
-  const kept = Array.from<number>({ length: b.length }).fill(-1);
-  const anchors: [number, number][] = [[-1, -1]];
+  const pairs: [number, number][] = [];
   for (let i = 0, j = 0; i < a.length && j < b.length;) {
     if (a[i] === b[j]) {
-      anchors.push([i, j]);
-      kept[j++] = i++;
-    } else if (
-      skipNew
-        ? lengths[i + 1]![j]! > lengths[i]![j + 1]!
-        : lengths[i + 1]![j]! >= lengths[i]![j + 1]!
-    )
-      i++;
+      pairs.push([i++, j++]);
+      continue;
+    }
+    const dropOld = lengths[i + 1]![j]!;
+    const dropNew = lengths[i]![j + 1]!;
+    if (dropOld > dropNew || (dropOld === dropNew && !skipNew)) i++;
     else j++;
   }
-  anchors.push([a.length, b.length]);
+  return fromEnd
+    ? pairs.map(([i, j]) => [a.length - 1 - i, b.length - 1 - j] as const).reverse()
+    : pairs;
+}
+
+/** The old line supplying each new line's ending, or -1 for a new line. */
+function keptLines(
+  old: readonly string[],
+  lines: readonly string[],
+  fromEnd: boolean,
+  skipNew: boolean,
+) {
+  const pairs = matchingPairs(old, lines, fromEnd, skipNew);
+  const kept = Array.from<number>({ length: lines.length }).fill(-1);
+  for (const [i, j] of pairs) kept[j] = i;
+  const anchors = [[-1, -1] as const, ...pairs, [old.length, lines.length] as const];
   // Between matches, as many new lines as old ones are those lines edited in place.
   for (let index = 1; index < anchors.length; index++) {
     const [i0, j0] = anchors[index - 1]!;
     const [i1, j1] = anchors[index]!;
     if (i1 - i0 === j1 - j0) for (let j = j0 + 1; j < j1; j++) kept[j] = i0 + (j - j0);
   }
-  return fromEnd ? kept.reverse().map((line) => (line < 0 ? -1 : old.length - 1 - line)) : kept;
+  return kept;
 }
 
 /**
@@ -9097,7 +9031,6 @@ function algorithmContent(
 }
 
 type ParsedAlgorithm = NonNullable<ReturnType<typeof parseLatexAlgorithm>>;
-type AlgorithmPatch = { from: number; to: number; value: string };
 
 /**
  * Patches that turn the parsed rows into `content`. Rows Steps marked keep their source
@@ -9110,7 +9043,7 @@ function algorithmRowsPatches(
   original: readonly JSONContent[],
   content: readonly JSONContent[],
   eol: string,
-): AlgorithmPatch[] | null {
+): FieldPatch[] | null {
   const identities = content.map((node) =>
     typeof node.attrs?.source === "string" ? node.attrs.source : null,
   );
@@ -9136,26 +9069,8 @@ function algorithmRowsPatches(
   if (algorithm.dialect === "algorithm2e" && content.length !== original.length) return null;
   const same = (a: number, b: number) =>
     roundTripSignature(content[b]!) === roundTripSignature(original[a]!);
-  const shortest = Math.min(content.length, original.length);
-  const align = (preferStart: boolean) => {
-    let prefix = 0,
-      suffix = 0;
-    const grow = {
-      prefix: (limit: number) => {
-        while (prefix < limit && same(prefix, prefix)) prefix++;
-      },
-      suffix: (limit: number) => {
-        while (suffix < limit && same(original.length - 1 - suffix, content.length - 1 - suffix))
-          suffix++;
-      },
-    };
-    if (preferStart) {
-      grow.prefix(shortest);
-      grow.suffix(shortest - prefix);
-    } else {
-      grow.suffix(shortest);
-      grow.prefix(shortest - suffix);
-    }
+  const align = (prefer: "start" | "end") => {
+    const { prefix, suffix } = matchingEnds(original.length, content.length, same, prefer);
     const mapping: (number | null)[] = content.map((_, index) =>
       index < prefix
         ? index
@@ -9178,9 +9093,9 @@ function algorithmRowsPatches(
     if (paired < original.length && paired < content.length) return null;
     return algorithmMappedPatches(raw, algorithm, original, content, mapping, eol, false);
   };
-  const start = align(true);
+  const start = align("start");
   if (!start) return null;
-  const end = align(false);
+  const end = align("end");
   // Equal-looking rows that could each be the changed one must produce one result.
   if (!end || applyPatches(raw, [...start]) !== applyPatches(raw, [...end])) return null;
   return start;
@@ -9194,10 +9109,10 @@ function algorithmMappedPatches(
   mapping: readonly (number | null)[],
   eol: string,
   structural: boolean,
-): AlgorithmPatch[] | null {
+): FieldPatch[] | null {
   const rows = algorithm.rows;
   const dialect = algorithm.dialect;
-  const patches: AlgorithmPatch[] = [];
+  const patches: FieldPatch[] = [];
   const lineFrom = (at: number) => raw.lastIndexOf("\n", at - 1) + 1;
   const lineTo = (at: number) => {
     const newline = raw.indexOf("\n", at);
@@ -9328,7 +9243,7 @@ function algorithmRowCommandPatches(
   original: JSONContent,
   next: JSONContent,
   dialect: AlgorithmDialect,
-): AlgorithmPatch[] | null {
+): FieldPatch[] | null {
   const content = (node: JSONContent) =>
     roundTripSignature({ type: "paragraph", content: node.content ?? [] });
   if (content(next) !== content(original)) return null;
@@ -9363,6 +9278,14 @@ function algorithmRowCommandPatches(
   ];
 }
 
+function algorithmLineParts(node: JSONContent) {
+  if (node.type !== "latexAlgorithmLine") return null;
+  const content = node.content ?? [];
+  const comment = content.at(-1)?.type === "latexAlgorithmComment" ? content.at(-1)! : null;
+  const body = comment ? content.slice(0, -1) : content;
+  return body.some((child) => child.type === "latexAlgorithmComment") ? null : { body, comment };
+}
+
 /** Patches inside one row's text and comment ranges, or null when its structure changed. */
 function algorithmRowPatches(
   raw: string,
@@ -9370,12 +9293,10 @@ function algorithmRowPatches(
   next: JSONContent,
   dialect: AlgorithmDialect,
 ) {
-  if (next.type !== "latexAlgorithmLine" || next.attrs?.command !== row.command) return null;
-  const content = next.content ?? [];
-  const comment = content.at(-1)?.type === "latexAlgorithmComment" ? content.at(-1)! : null;
-  const body = comment ? content.slice(0, -1) : content;
-  if (body.some((node) => node.type === "latexAlgorithmComment")) return null;
-  const patches: { from: number; to: number; value: string }[] = [];
+  const parts = algorithmLineParts(next);
+  if (!parts || next.attrs?.command !== row.command) return null;
+  const { body, comment } = parts;
+  const patches: FieldPatch[] = [];
   const patch = (segments: readonly AlgorithmSegment[], nodes: readonly JSONContent[]) => {
     let index = 0;
     for (const slot of algorithmTextSlots(segments)) {
@@ -9424,30 +9345,30 @@ function serializeAlgorithmLine(
   node: JSONContent,
   dialect: AlgorithmDialect = "algpseudocode",
 ): string | null {
-  if (node.type !== "latexAlgorithmLine") return null;
-  const content = node.content ?? [];
-  const comments = content.filter((child) => child.type === "latexAlgorithmComment");
-  if (comments.length > 1 || (comments.length && content.at(-1) !== comments[0])) return null;
+  const parts = algorithmLineParts(node);
+  if (!parts) return null;
   return algorithmLineSource(
     String(node.attrs?.command),
-    serializeInline(content.filter((child) => child.type !== "latexAlgorithmComment")),
-    comments[0] ? serializeInline(comments[0].content) : null,
+    serializeInline(parts.body),
+    parts.comment ? serializeInline(parts.comment.content) : null,
     dialect,
   );
 }
 
-function canonicalTableColumnSpec(
-  alignments: readonly TableAlignment[],
-  kind: string,
-  style: string,
-): string {
+function canonicalTableWrapper(alignments: readonly TableAlignment[], kind: string, style: string) {
   const columns = alignments.map((alignment) => {
     if (kind !== "stretch") return alignment === "center" ? "c" : alignment === "right" ? "r" : "l";
     if (alignment === "center") return ">{\\centering\\arraybackslash}X";
     if (alignment === "right") return ">{\\raggedleft\\arraybackslash}X";
     return ">{\\raggedright\\arraybackslash}X";
   });
-  return style === "grid" ? `|${columns.join("|")}|` : columns.join(" ");
+  const spec = style === "grid" ? `|${columns.join("|")}|` : columns.join(" ");
+  const environment = kind === "stretch" ? "tabularx" : kind === "long" ? "longtable" : "tabular";
+  const width = kind === "stretch" ? "{\\textwidth}" : "";
+  return {
+    opening: `\\begin{${environment}}${width}{${spec}}`,
+    ending: `\\end{${environment}}`,
+  };
 }
 
 function canonicalTableBody(
@@ -9498,18 +9419,13 @@ export function latexVisualTableSource(
   const kind = preset === "stretch" ? "stretch" : "fixed";
   const style = preset === "stretch" ? "booktabs" : preset;
   const alignments = Array.from({ length: rows[0]!.length }, () => "left" as const);
-  const columnSpec = canonicalTableColumnSpec(alignments, kind, style);
-  const environment = kind === "stretch" ? "tabularx" : "tabular";
-  const opening =
-    kind === "stretch"
-      ? `\\begin{${environment}}{\\textwidth}{${columnSpec}}`
-      : `\\begin{${environment}}{${columnSpec}}`;
+  const { opening, ending } = canonicalTableWrapper(alignments, kind, style);
   return [
     "\\begin{table}[htbp]",
     "\\centering",
     opening,
     canonicalTableBody(rows, style, !cells, "\n").trim(),
-    `\\end{${environment}}`,
+    ending,
     "\\end{table}",
   ].join("\n");
 }
@@ -9666,7 +9582,7 @@ function tableMetadataPatches(node: JSONContent, source: string) {
   if (addCaption === null || addLabel === null) return null;
   if (!addCaption && !addLabel) return patches;
   if (!meta.hasFloat && !meta.longtable) return null;
-  const eol = source.includes("\r\n") ? "\r\n" : "\n";
+  const eol = sourceLineEnding(source);
   if (addCaption) {
     const at = meta.longtable ? meta.bodyFrom : meta.outerInsertAt;
     if (!Number.isInteger(at) || at < 0 || at > source.length) return null;
@@ -9771,13 +9687,17 @@ function serializeScientificPreview(node: JSONContent): string | null {
   const body = typeof node.attrs?.body === "string" ? node.attrs.body : null;
   const label = safeLatexLabel(node.attrs?.label ?? "");
   if (body === null || label === null) return null;
-  const eol = String(node.attrs?.raw ?? "").includes("\r\n") ? "\r\n" : "\n";
+  const eol = sourceLineEnding(String(node.attrs?.raw ?? ""));
   return [
     `\\begin{${environment}}${title ? `[${escapeText(title)}]` : ""}`,
     ...(label ? [`\\label{${label}}`] : []),
     escapeText(body),
     `\\end{${environment}}`,
   ].join(eol);
+}
+
+function figureAlignmentCommand(alignment: unknown) {
+  return alignment === "left" ? "raggedright" : alignment === "right" ? "raggedleft" : "centering";
 }
 
 const FIGURE_APPEARANCE = [
@@ -9792,11 +9712,11 @@ const FIGURE_APPEARANCE = [
  * lines, its alignment and any formatting around the caption text stay as written.
  * Returns undefined for a structural change, which rebuilds the float.
  */
-function patchFigurePreviewFields(node: JSONContent): string | null | undefined {
-  const raw = node.attrs?.raw;
-  if (typeof raw !== "string") return undefined;
-  const original = parseFigurePreview(raw)?.attrs;
-  if (!original?.editable || !original.sourceMeta) return undefined;
+function patchFigurePreviewFields(
+  node: JSONContent,
+  raw: string,
+  original: NonNullable<JSONContent["attrs"]>,
+): string | null | undefined {
   const meta = original.sourceMeta;
   const locked = meta.captionLocked === true;
   const removeCaption = node.attrs?.captionRemoved === true;
@@ -9820,13 +9740,13 @@ function patchFigurePreviewFields(node: JSONContent): string | null | undefined 
   if (path === null || label === null || typeof caption !== "string") return null;
   // A label written inside the caption is part of the caption's text: renaming it is a source edit.
   if (meta.labelInCaption && label !== original.label) return null;
-  type Field = [{ from: number; to: number; original: string } | null, string, boolean];
+  type Field = [FieldRange | null, string, boolean];
   const fields: Field[] = [
     [meta.pathRange, path, false],
     [meta.labelRange, label, false],
   ];
   if (!removeCaption && !locked) fields.push([meta.captionRange, caption, true]);
-  const patches: { from: number; to: number; value: string }[] = [];
+  const patches: FieldPatch[] = [];
   const removed: string[] = removeCaption ? ["caption"] : [];
   let captionAdded = false;
   for (const [range, value, text] of fields) {
@@ -9872,17 +9792,14 @@ function patchFigurePreviewFields(node: JSONContent): string | null | undefined 
  * `\caption{text}` right after a figure's graphic: on a line of its own, indented like the
  * graphic, when the graphic ends its line; null without one readable graphic.
  */
-function addedFigureCaption(
-  raw: string,
-  caption: string,
-): { from: number; to: number; value: string } | null {
+function addedFigureCaption(raw: string, caption: string): FieldPatch | null {
   const graphic = commandFullRange(raw, "includegraphics");
   if (!graphic) return null;
   const value = `\\caption{${escapeText(caption)}}`;
   const lineStart = raw.lastIndexOf("\n", graphic.from - 1) + 1;
   const indent = raw.slice(lineStart, graphic.from);
   const ownLine = /^[\t ]*$/u.test(indent) && /^[\t ]*\r?\n/u.test(raw.slice(graphic.to));
-  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const eol = sourceLineEnding(raw);
   return {
     from: graphic.to,
     to: graphic.to,
@@ -9925,11 +9842,12 @@ function removedCommandRanges(
  * bytes; captions (with any short caption), comments and option order stay.
  * Undefined when a change needs more than a splice.
  */
-function spliceFigureAppearance(node: JSONContent): string | null | undefined {
-  const raw = node.attrs?.raw;
-  if (typeof raw !== "string" || node.attrs?.captionRemoved === true) return undefined;
-  const original = parseFigurePreview(raw)?.attrs;
-  if (!original?.editable || !original.sourceMeta) return undefined;
+function spliceFigureAppearance(
+  node: JSONContent,
+  raw: string,
+  original: NonNullable<JSONContent["attrs"]>,
+): string | null | undefined {
+  if (node.attrs?.captionRemoved === true) return undefined;
   const label = safeLatexLabel(node.attrs?.label ?? "");
   // Adding or removing a label; renaming one is a field patch.
   const labelChanged =
@@ -9937,7 +9855,7 @@ function spliceFigureAppearance(node: JSONContent): string | null | undefined {
   if (labelChanged && original.sourceMeta.labelInCaption) return null;
   if (!labelChanged && FIGURE_APPEARANCE.every((key) => node.attrs?.[key] === original[key]))
     return undefined;
-  const patches: { from: number; to: number; value: string }[] = [];
+  const patches: FieldPatch[] = [];
   const opening = /^\\begin\{(figure\*?)\}(?:\[([^\]]*)\])?/u.exec(raw)!;
   const endingFrom = raw.lastIndexOf(`\\end{${opening[1]}}`);
   if (node.attrs?.figureStarred !== original.figureStarred) {
@@ -9963,9 +9881,7 @@ function spliceFigureAppearance(node: JSONContent): string | null | undefined {
     const commands = latexSourceCommands(raw).filter((command) =>
       ["centering", "raggedleft", "raggedright"].includes(command.name),
     );
-    const alignment = node.attrs?.figureAlignment;
-    const name =
-      alignment === "left" ? "raggedright" : alignment === "right" ? "raggedleft" : "centering";
+    const name = figureAlignmentCommand(node.attrs?.figureAlignment);
     if (commands.length !== 1) return undefined;
     patches.push({ from: commands[0]!.from + 1, to: commands[0]!.to, value: name });
   }
@@ -10042,23 +9958,30 @@ function spliceFigureAppearance(node: JSONContent): string | null | undefined {
   const changed = patchDisjointFields(raw, patches);
   if (changed === null) return null;
   // Caption, label and path text changes in the same edit patch their own text.
-  const figureOptions = parseFigurePreview(changed)?.attrs?.figureOptions;
-  const fields = patchFigurePreviewFields({
-    ...node,
-    attrs: { ...node.attrs, raw: changed, figureOptions },
-  });
-  return fields === undefined ? null : fields;
+  const parsed = parseFigurePreview(changed)?.attrs;
+  if (!parsed?.editable || !parsed.sourceMeta) return null;
+  const fields = patchFigurePreviewFields(
+    {
+      ...node,
+      attrs: { ...node.attrs, raw: changed, figureOptions: parsed.figureOptions },
+    },
+    changed,
+    parsed,
+  );
+  return fields ?? null;
 }
 
 function serializeFigurePreview(node: JSONContent): string | null {
-  const fields = patchFigurePreviewFields(node);
-  if (fields !== undefined) return fields;
-  const spliced = spliceFigureAppearance(node);
-  if (spliced !== undefined) return spliced;
-  // Rebuilding writes captions and lines from display text: only a figure the
-  // rebuild reproduces byte for byte may be rebuilt, never one with a read-only caption.
   const raw = node.attrs?.raw;
   const original = typeof raw === "string" ? parseFigurePreview(raw) : null;
+  if (original?.attrs?.editable && original.attrs.sourceMeta) {
+    const fields = patchFigurePreviewFields(node, raw, original.attrs);
+    if (fields !== undefined) return fields;
+    const spliced = spliceFigureAppearance(node, raw, original.attrs);
+    if (spliced !== undefined) return spliced;
+  }
+  // Rebuilding writes captions and lines from display text: only a figure the
+  // rebuild reproduces byte for byte may be rebuilt, never one with a read-only caption.
   if (original?.attrs?.sourceMeta?.captionLocked === true) return null;
   if (original && rebuildFigurePreview(original) !== raw) return null;
   return rebuildFigurePreview(node);
@@ -10081,14 +10004,9 @@ function rebuildFigurePreview(node: JSONContent): string | null {
   )
     return null;
   const environment = node.attrs?.figureStarred === true ? "figure*" : "figure";
-  const alignment =
-    node.attrs?.figureAlignment === "left"
-      ? "\\raggedright"
-      : node.attrs?.figureAlignment === "right"
-        ? "\\raggedleft"
-        : "\\centering";
+  const alignment = "\\" + figureAlignmentCommand(node.attrs?.figureAlignment);
   const options = figureOptionsWithWidth(originalOptions, width);
-  const eol = String(node.attrs?.raw ?? "").includes("\r\n") ? "\r\n" : "\n";
+  const eol = sourceLineEnding(String(node.attrs?.raw ?? ""));
   const metadata = [
     ...(latexVisualFloatHasCaption(node) ? [`\\caption{${escapeText(caption)}}`] : []),
     ...(node.attrs?.captionRemoved !== true && label ? [`\\label{${label}}`] : []),
@@ -10103,42 +10021,34 @@ function rebuildFigurePreview(node: JSONContent): string | null {
   ].join(eol);
 }
 
+function serializeChildren(node: JSONContent, eol = "\n") {
+  const blocks = (node.content ?? []).map(serializeLatexVisualBlock);
+  return blocks.includes(null) ? null : blocks.join(eol + eol);
+}
+
+function listOpeningOptions(node: JSONContent, environment: string, start: number) {
+  if (!Number.isSafeInteger(start) || start < 1) return null;
+  return environment === "enumerate"
+    ? latexListOptionsSource(node.attrs?.latexListOptions, start, node.attrs?.resume === true)
+    : "";
+}
+
 export function serializeLatexVisualBlock(node: JSONContent): string | null {
   if (node.type === "latexAlgorithmLine") return serializeAlgorithmLine(node);
   if (node.type === "latexScientific") {
-    if (node.attrs?.layout)
-      return patchPageLayoutStructure(
-        String(node.attrs.raw ?? ""),
-        node,
-        visualSetup(String(node.attrs.raw ?? "")),
-        null,
-      );
+    const raw = String(node.attrs?.raw ?? "");
+    if (node.attrs?.layout) return patchPageLayoutStructure(raw, node, visualSetup(raw), null);
     const environment = safeLatexArgument(node.attrs?.environment);
     // Custom names are accepted only when reprojection finds a supported root declaration.
     if (!environment || !/^[A-Za-z]+\*?$/u.test(environment)) return null;
     const title = typeof node.attrs?.title === "string" ? node.attrs.title : "";
     if (!node.attrs?.titleSource && /[[\]]/u.test(title)) return null;
-    const blocks = (node.content ?? []).map(serializeLatexVisualBlock);
-    if (blocks.some((block) => block === null)) return null;
-    const eol = String(node.attrs?.raw ?? "").includes("\r\n") ? "\r\n" : "\n";
-    return (
-      "\\begin{" +
-      environment +
-      "}" +
-      (title
-        ? "[" +
-          (typeof node.attrs?.titleSource === "string"
-            ? node.attrs.titleSource
-            : escapeText(title)) +
-          "]"
-        : "") +
-      eol +
-      blocks.join(eol + eol) +
-      eol +
-      "\\end{" +
-      environment +
-      "}"
-    );
+    const eol = sourceLineEnding(raw);
+    const body = serializeChildren(node, eol);
+    if (body === null) return null;
+    const original = node.attrs?.titleSource;
+    const option = title ? `[${typeof original === "string" ? original : escapeText(title)}]` : "";
+    return `\\begin{${environment}}${option}${eol}${body}${eol}\\end{${environment}}`;
   }
   if (node.type === "paragraph")
     return (
@@ -10153,9 +10063,8 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
     return `\\${command}${star}{${serializeInline(node.content)}}${label ? `\\label{${label}}` : ""}`;
   }
   if (node.type === "blockquote") {
-    const blocks = (node.content ?? []).map(serializeLatexVisualBlock);
-    if (blocks.some((block) => block === null)) return null;
-    return `\\begin{quote}\n${blocks.join("\n\n")}\n\\end{quote}`;
+    const body = serializeChildren(node);
+    return body === null ? null : `\\begin{quote}\n${body}\n\\end{quote}`;
   }
   if (node.type === "latexDisplayMath") {
     if (typeof node.attrs?.lockedSource === "string")
@@ -10177,137 +10086,50 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
     );
   }
   if (node.type === "latexRawBlock") return String(node.attrs?.raw ?? "");
-  if (node.type === "latexRichPreview") {
-    const raw = String(node.attrs?.raw ?? "");
-    if (node.attrs?.editable !== true) return raw;
-    if (node.attrs.kind === "bibliography" && node.attrs.sourceMeta?.externalBibliography)
-      return raw;
-    if (
-      [
-        "title",
-        "toc",
-        "pagebreak",
-        "spacing",
-        "rule",
-        "columnMode",
-        "documentCommand",
-        "switch",
-      ].includes(String(node.attrs.kind))
-    )
-      return raw;
-    if (node.attrs.kind === "part") {
-      const title = typeof node.attrs.title === "string" ? node.attrs.title : null;
-      const label = safeLatexLabel(node.attrs.label ?? "");
-      if (title === null || label === null) return null;
-      return `\\part${node.attrs.unnumbered === true ? "*" : ""}{${escapeText(title)}}${label ? `\\label{${label}}` : ""}`;
+  if (node.type === "bulletList" || node.type === "orderedList") return serializeList(node);
+  if (node.type !== "latexRichPreview") return null;
+  const attrs = node.attrs;
+  const raw = String(attrs?.raw ?? "");
+  if (attrs?.editable !== true) return raw;
+  switch (attrs.kind) {
+    case "part": {
+      const label = safeLatexLabel(attrs.label ?? "");
+      if (typeof attrs.title !== "string" || label === null) return null;
+      return `\\part${attrs.unnumbered === true ? "*" : ""}{${escapeText(attrs.title)}}${label ? `\\label{${label}}` : ""}`;
     }
-    if (node.attrs.kind === "simple" && node.attrs.sourceMeta?.file) return raw;
-    if (node.attrs.kind === "simple") {
-      const environment = String(node.attrs.environment ?? "");
-      const body = typeof node.attrs.body === "string" ? node.attrs.body : null;
-      if (!SIMPLE_LAYOUT_ENVIRONMENTS.has(environment) || body === null) return null;
-      if (LATEX_LITERAL_BLOCK_ENVIRONMENTS.has(environment)) {
-        const range = latexLiteralObject(raw);
-        if (!range || range.environment !== environment) return null;
-        // The package ends the body at this text wherever it appears in a line.
-        if (body.includes(`\\end{${environment}}`)) return null;
-        if (node.attrs.sourceMeta?.codeLocked && body !== raw.slice(range.bodyFrom, range.bodyTo))
-          return null;
-        const captionOption = range.caption;
-        const eol = raw.includes("\r\n") ? "\r\n" : "\n";
-        let bodyValue = splicedLiteralBody(
-          raw.slice(range.bodyFrom, range.bodyTo),
-          body,
-          eol,
-          latexCodeEdit(node),
-        );
-        if (bodyValue === null) return null;
-        // An empty body without a line of its own gets one before the closing line.
-        if (bodyValue && range.bodyFrom === range.bodyTo && range.bodyTo === range.closingLineFrom)
-          bodyValue = raw[range.bodyFrom - 1] === "\n" ? bodyValue + eol : eol + bodyValue + eol;
-        const patches = [{ from: range.bodyFrom, to: range.bodyTo, value: bodyValue }];
-        if (environment === "tcblisting") {
-          const originalTitle = range.boxTitle ? metadataText(range.boxTitle.value) : "";
-          if ((node.attrs.title ?? "") !== originalTitle) {
-            if (!range.boxTitle || typeof node.attrs.title !== "string") return null;
-            patches.push({
-              from: range.boxTitle.from,
-              to: range.boxTitle.to,
-              value: escapeText(node.attrs.title),
-            });
-          }
-        }
-        const originalCaption = captionOption
-          ? editableTableCell(raw.slice(captionOption.from, captionOption.to), captionOption.from)
-          : null;
-        const captionLocked = captionOption !== undefined && originalCaption === null;
-        if (captionLocked) {
-          if (
-            node.attrs.caption !== captionOption.value ||
-            (node.attrs.label ?? null) !== (range.label?.value ?? null)
-          )
-            return null;
-        } else if ((node.attrs.caption ?? null) !== (originalCaption?.display ?? null)) {
-          if (originalCaption && typeof node.attrs.caption === "string") {
-            const original = raw.slice(originalCaption.from, originalCaption.to);
-            const value = patchArgumentText(original, node.attrs.caption);
-            if (value === null) return null;
-            patches.push({ from: originalCaption.from, to: originalCaption.to, value });
-          }
-        }
-        if (environment !== "lstlisting") {
-          const label = node.attrs.label ?? null;
-          // Only an existing float caption is patched; adding or removing one is refused.
-          if ((captionOption === undefined) !== ((node.attrs.caption ?? null) === null))
-            return null;
-          if (label !== (range.label?.value ?? null)) {
-            const safe = safeLatexLabel(label ?? "");
-            if (!range.label || !safe) return null;
-            patches.push({ from: range.label.from, to: range.label.to, value: safe });
-          }
-        }
-        let result = applyPatches(raw, patches);
-        if (environment === "lstlisting") {
-          const changedCaption =
-            !captionLocked && (node.attrs.caption ?? null) !== (originalCaption?.display ?? null);
-          if (changedCaption && (!originalCaption || node.attrs.caption === null)) {
-            if (node.attrs.caption !== null && typeof node.attrs.caption !== "string") return null;
-            const changed = setLatexEnvironmentOption(
-              result,
-              environment,
-              "caption",
-              node.attrs.caption === null ? null : `{${escapeText(node.attrs.caption)}}`,
-            );
-            if ("error" in changed) return null;
-            result = changed.source;
-          }
-          const originalLabel = range.options.get("label")?.value ?? null;
-          if ((node.attrs.label ?? null) !== originalLabel) {
-            const label = safeLatexLabel(node.attrs.label ?? "");
-            if (label === null) return null;
-            const changed = setLatexEnvironmentOption(
-              result,
-              environment,
-              "label",
-              label ? `{${label}}` : null,
-            );
-            if ("error" in changed) return null;
-            result = changed.source;
-          }
-        }
-        // The saved block must read back as exactly the body that was written.
-        const reread = latexLiteralObject(result);
-        if (
-          !reread ||
-          reread.environment !== environment ||
-          result.slice(reread.bodyFrom, reread.bodyTo).replace(/\r\n/gu, "\n") !==
-            body.replace(/\r\n/gu, "\n")
-        )
-          return null;
-        return result;
-      }
-      const code = ["verbatim", "verbatim*", "alltt", "lstlisting"].includes(environment);
-      const text = code
+    case "abstract": {
+      if (typeof attrs.body !== "string") return null;
+      const eol = sourceLineEnding(raw);
+      return `\\begin{abstract}${eol}${escapeText(attrs.body)}${eol}\\end{abstract}`;
+    }
+    case "scientific":
+      return serializeScientificPreview(node);
+    case "figureLayout":
+      return serializeFigureLayout(node);
+    case "figure":
+      return serializeFigurePreview(node);
+    case "simple":
+      return attrs.sourceMeta?.file ? raw : serializeSimplePreview(node, raw);
+    case "bibliography":
+      return attrs.sourceMeta?.externalBibliography ? raw : serializeBibliography(node, raw);
+    case "description":
+      return serializeDescription(attrs, raw);
+    case "table":
+      return serializeTablePreview(node, raw);
+    // Title, contents, page commands, switches and unknown previews keep their exact source.
+    default:
+      return raw;
+  }
+}
+
+function serializeSimplePreview(node: JSONContent, raw: string): string | null {
+  const attrs = node.attrs!;
+  const environment = String(attrs.environment ?? "");
+  const body = typeof attrs.body === "string" ? attrs.body : null;
+  if (!SIMPLE_LAYOUT_ENVIRONMENTS.has(environment) || body === null) return null;
+  if (!LATEX_LITERAL_BLOCK_ENVIRONMENTS.has(environment)) {
+    const text =
+      environment === "alltt"
         ? body
         : environment === "verse"
           ? body
@@ -10315,395 +10137,441 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
               .map((line) => escapeText(line))
               .join(" \\\\\n")
           : escapeText(body);
-      return `\\begin{${environment}}\n${text}\n\\end{${environment}}`;
+    return `\\begin{${environment}}\n${text}\n\\end{${environment}}`;
+  }
+  const range = latexLiteralObject(raw);
+  if (!range || range.environment !== environment) return null;
+  // The package ends the body at this text wherever it appears in a line.
+  if (body.includes(`\\end{${environment}}`)) return null;
+  if (attrs.sourceMeta?.codeLocked && body !== raw.slice(range.bodyFrom, range.bodyTo)) return null;
+  const captionOption = range.caption;
+  const eol = sourceLineEnding(raw);
+  let bodyValue = splicedLiteralBody(
+    raw.slice(range.bodyFrom, range.bodyTo),
+    body,
+    eol,
+    latexCodeEdit(node),
+  );
+  if (bodyValue === null) return null;
+  // An empty body without a line of its own gets one before the closing line.
+  if (bodyValue && range.bodyFrom === range.bodyTo && range.bodyTo === range.closingLineFrom)
+    bodyValue = raw[range.bodyFrom - 1] === "\n" ? bodyValue + eol : eol + bodyValue + eol;
+  const patches = [{ from: range.bodyFrom, to: range.bodyTo, value: bodyValue }];
+  if (environment === "tcblisting") {
+    const originalTitle = range.boxTitle ? metadataText(range.boxTitle.value) : "";
+    if ((attrs.title ?? "") !== originalTitle) {
+      if (!range.boxTitle || typeof attrs.title !== "string") return null;
+      patches.push({
+        from: range.boxTitle.from,
+        to: range.boxTitle.to,
+        value: escapeText(attrs.title),
+      });
     }
-    if (node.attrs.kind === "bibliography") {
-      const items = Array.isArray(node.attrs.items) ? node.attrs.items : null;
-      const widestLabel = safeLatexArgument(node.attrs.widestLabel ?? "99");
-      if (!items || widestLabel === null) return null;
-      if (node.attrs.sourceMeta?.bibliographySource === true) {
-        const original = parseBibliographyPreview(raw)?.attrs;
-        if (!original?.editable) return null;
-        const retained = original.sourceMeta.entries as {
-          key: string;
-          body: string;
-          source: string;
-          bodyFrom: number;
-          bodyTo: number;
-          editable: boolean;
-        }[];
-        const keys = new Set<string>();
-        const eol = raw.includes("\r\n") ? "\r\n" : "\n";
-        const entries: string[] = [];
-        for (const [index, item] of items.entries()) {
-          const key = safeLatexLabel(item?.label);
-          if (!key || keys.has(key) || typeof item.body !== "string") return null;
-          keys.add(key);
-          const entry = retained.find((candidate) => candidate.key === key);
-          if (entry) {
-            const source =
-              entry.body === item.body
-                ? entry.source
-                : entry.editable
-                  ? bibliographyEntrySource(
-                      entry,
-                      item.body,
-                      latexFieldChange(node, ["items", index, "body"]),
-                    )
-                  : null;
-            if (source === null) return null;
-            entries.push(source);
-          } else {
-            // Entry contents remain source-owned until their editing interaction is designed.
-            if (item.body !== "") return null;
-            // A new entry starts a line of its own; kept entries keep their separators.
-            const before = entries.at(-1) ?? original.sourceMeta.header;
-            entries.push(`${before.endsWith("\n") ? "" : eol}\\bibitem{${key}} ${eol}`);
-          }
-        }
-        return original.sourceMeta.header + entries.join("") + "\\end{thebibliography}";
-      }
-      const entries: string[] = [];
-      for (const item of items) {
-        if (!item || typeof item !== "object" || !("label" in item) || !("body" in item))
-          return null;
-        const key = safeLatexLabel(item.label);
-        if (!key || typeof item.body !== "string") return null;
-        entries.push(`\\bibitem{${key}} ${escapeText(item.body)}`);
-      }
-      return `\\begin{thebibliography}{${widestLabel}}\n${entries.join("\n")}\n\\end{thebibliography}`;
-    }
-    if (node.attrs.kind === "abstract") {
-      if (typeof node.attrs.body !== "string") return null;
-      const eol = raw.includes("\r\n") ? "\r\n" : "\n";
-      return `\\begin{abstract}${eol}${escapeText(node.attrs.body)}${eol}\\end{abstract}`;
-    }
-    if (node.attrs.kind === "scientific") return serializeScientificPreview(node);
-    if (node.attrs.kind === "figureLayout") return serializeFigureLayout(node);
-    if (node.attrs.kind === "figure") return serializeFigurePreview(node);
-    if (node.attrs.kind === "description") {
-      const items = Array.isArray(node.attrs.items) ? node.attrs.items : null;
-      const itemIds = Array.isArray(node.attrs.itemIds) ? node.attrs.itemIds : null;
-      const sourceMeta = node.attrs.sourceMeta;
-      if (
-        !items ||
-        !itemIds ||
-        items.length === 0 ||
-        items.length !== itemIds.length ||
-        !hasFields(sourceMeta, { head: "string", tail: "string" }) ||
-        !Array.isArray(sourceMeta.originalItems)
-      )
-        return null;
-      const originals = new Map<string, Record<string, unknown>>();
-      for (const candidate of sourceMeta.originalItems as unknown[]) {
-        if (
-          candidate &&
-          typeof candidate === "object" &&
-          "id" in candidate &&
-          typeof candidate.id === "string"
-        )
-          originals.set(candidate.id, candidate as Record<string, unknown>);
-      }
-      const eol = raw.includes("\r\n") ? "\r\n" : "\n";
-      const chunks: string[] = [];
-      for (const [index, item] of items.entries()) {
-        const id = itemIds[index];
-        if (!hasFields(item, { label: "string", body: "string" }) || typeof id !== "string")
-          return null;
-        const original = originals.get(id);
-        if (!original) {
-          chunks.push(`\\item[${escapeText(item.label)}] ${escapeText(item.body)}${eol}`);
-          continue;
-        }
-        if (
-          !hasFields(original, {
-            raw: "string",
-            label: "string",
-            body: "string",
-            labelFrom: "number",
-            labelTo: "number",
-            bodyFrom: "number",
-            bodyTo: "number",
-          })
-        )
-          return null;
-        const replacements = [];
-        for (const [field, from, to] of [
-          ["label", original.labelFrom, original.labelTo],
-          ["body", original.bodyFrom, original.bodyTo],
-        ] as const) {
-          if (item[field] === original[field]) continue;
-          const value = patchedPlainFieldSource(original.raw.slice(from, to), item[field]);
-          if (value === null) return null;
-          replacements.push({ from, to, value });
-        }
-        let chunk = original.raw;
-        for (const { from, to, value } of replacements.sort((a, b) => b.from - a.from)) {
-          if (from < 0 || to < from || to > chunk.length) return null;
-          chunk = chunk.slice(0, from) + value + chunk.slice(to);
-        }
-        chunks.push(chunk);
-      }
-      return sourceMeta.head + chunks.join("") + sourceMeta.tail;
-    }
-    if (node.attrs.kind !== "table") return raw;
-    const rows = tableRows(node.attrs.rows);
-    const ranges = Array.isArray(node.attrs.cellRanges) ? node.attrs.cellRanges : null;
-    const sourceMeta = node.attrs.sourceMeta;
-    if (!rows) return null;
-    const longtable = sourceMeta?.longtable;
-    if (longtable) {
-      if (
-        !ranges ||
-        rows.length !== ranges.length ||
-        node.attrs.tableCanonical ||
-        typeof longtable.virtualRaw !== "string" ||
-        !Array.isArray(longtable.expansions)
-      )
-        return null;
-      for (const [key, value] of Object.entries(longtable.originalAttributes ?? {}))
-        if (JSON.stringify(node.attrs[key]) !== JSON.stringify(value)) return null;
-    } else if (sourceMeta?.preserveStructure === true) {
-      // The layout was read with the document's colors and column types; reading
-      // the block alone would differ. The metadata must belong to this source.
-      const original = sourceMeta.originalAttributes;
-      if (
-        !original ||
-        sourceMeta.rawDigest !== tableSourceDigest(raw) ||
-        node.attrs.tableCanonical === true ||
-        rows.length !== original.rowIds?.length
-      )
-        return null;
-      for (const key of TABLE_STRUCTURE_ATTRIBUTES)
-        if (JSON.stringify(node.attrs[key]) !== JSON.stringify(original[key])) return null;
-    }
-    if (node.attrs.tableCanonical === true) {
-      if (
-        !hasFields(sourceMeta, {
-          bodyFrom: "number",
-          bodyTo: "number",
-          openingFrom: "number",
-          openingTo: "number",
-          endingFrom: "number",
-          endingTo: "number",
-          captionRange: "unknown",
-          labelRange: "unknown",
-          hasFloat: "boolean",
-        })
-      )
-        return null;
-      const style = ["plain", "booktabs", "grid"].includes(String(node.attrs.tableStyle))
-        ? String(node.attrs.tableStyle)
-        : "plain";
-      const kind = ["fixed", "stretch", "long"].includes(String(node.attrs.tableKind))
-        ? String(node.attrs.tableKind)
-        : "fixed";
-      const alignments = Array.isArray(node.attrs.columnAlignments)
-        ? node.attrs.columnAlignments.map((alignment) =>
-            alignment === "center" || alignment === "right" ? alignment : "left",
-          )
-        : [];
-      if (alignments.length !== rows[0]!.length) return null;
-      const eol = raw.includes("\r\n") ? "\r\n" : "\n";
-      const environment =
-        kind === "stretch" ? "tabularx" : kind === "long" ? "longtable" : "tabular";
-      const columnSpec = canonicalTableColumnSpec(alignments, kind, style);
-      const opening =
-        kind === "stretch"
-          ? `\\begin{${environment}}{\\textwidth}{${columnSpec}}`
-          : `\\begin{${environment}}{${columnSpec}}`;
-      const metadata = tableMetadataPatches(node, raw);
-      if (metadata === null) return null;
-      const replacements: { from: number; to: number; value: string }[] = [
-        ...metadata,
-        { from: sourceMeta.openingFrom, to: sourceMeta.openingTo, value: opening },
-        {
-          from: sourceMeta.bodyFrom,
-          to: sourceMeta.bodyTo,
-          value: canonicalTableBody(
-            rows,
-            style,
-            node.attrs.hasHeader === true,
-            eol,
-            preservedTableCells(node, rows),
-          ),
-        },
-        {
-          from: sourceMeta.endingFrom,
-          to: sourceMeta.endingTo,
-          value: `\\end{${environment}}`,
-        },
-      ];
-      replacements.sort((left, right) => right.from - left.from || right.to - left.to);
-      let serialized = raw;
-      for (const replacement of replacements) {
-        if (
-          replacement.from < 0 ||
-          replacement.to < replacement.from ||
-          replacement.to > raw.length
-        )
-          return null;
-        serialized =
-          serialized.slice(0, replacement.from) +
-          replacement.value +
-          serialized.slice(replacement.to);
-      }
-      return serialized;
-    }
-    if (!ranges || rows.length < ranges.length) return null;
+  }
+  const { field: originalCaption, locked: captionLocked } = listingCaption(raw, captionOption);
+  const changedCaption =
+    !captionLocked && (attrs.caption ?? null) !== (originalCaption?.display ?? null);
+  if (captionLocked) {
     if (
-      !longtable &&
-      (!hasFields(sourceMeta, {
-        originalRowCount: "number",
-        insertAt: "number",
-        captionRange: "unknown",
-      }) ||
-        sourceMeta.originalRowCount !== ranges.length ||
-        sourceMeta.insertAt < 0 ||
-        sourceMeta.insertAt > raw.length)
+      attrs.caption !== captionOption!.value ||
+      (attrs.label ?? null) !== (range.label?.value ?? null)
     )
       return null;
-    // Longtable cells refer to expanded rows. Map their patches back only after
-    // all unchanged and locked fields have been accounted for in that source.
-    const cellSource = longtable ? longtable.virtualRaw : raw;
-    const replacements = tableMetadataPatches(node, cellSource);
-    if (replacements === null) return null;
-    const columnKinds = sourceMeta.columnKinds ?? undefined;
-    for (const [rowIndex, row] of rows.slice(0, ranges.length).entries()) {
-      const rowRanges = ranges[rowIndex];
-      if ((!longtable && !Array.isArray(rowRanges)) || row.length !== rowRanges?.length)
+  } else if (changedCaption && originalCaption && typeof attrs.caption === "string") {
+    const { from, to } = originalCaption;
+    const value = patchArgumentText(raw.slice(from, to), attrs.caption);
+    if (value === null) return null;
+    patches.push({ from, to, value });
+  }
+  if (environment !== "lstlisting") {
+    const label = attrs.label ?? null;
+    // Only an existing float caption is patched; adding or removing one is refused.
+    if ((captionOption === undefined) !== ((attrs.caption ?? null) === null)) return null;
+    if (label !== (range.label?.value ?? null)) {
+      const safe = safeLatexLabel(label ?? "");
+      if (!range.label || !safe) return null;
+      patches.push({ from: range.label.from, to: range.label.to, value: safe });
+    }
+  }
+  let result = applyPatches(raw, patches);
+  if (environment === "lstlisting") {
+    if (changedCaption && (!originalCaption || attrs.caption === null)) {
+      if (attrs.caption !== null && typeof attrs.caption !== "string") return null;
+      const changed = setLatexEnvironmentOption(
+        result,
+        environment,
+        "caption",
+        attrs.caption === null ? null : `{${escapeText(attrs.caption)}}`,
+      );
+      if ("error" in changed) return null;
+      result = changed.source;
+    }
+    const originalLabel = range.options.get("label")?.value ?? null;
+    if ((attrs.label ?? null) !== originalLabel) {
+      const label = safeLatexLabel(attrs.label ?? "");
+      if (label === null) return null;
+      const changed = setLatexEnvironmentOption(
+        result,
+        environment,
+        "label",
+        label ? `{${label}}` : null,
+      );
+      if ("error" in changed) return null;
+      result = changed.source;
+    }
+  }
+  // The saved block must read back as exactly the body that was written.
+  const reread = latexLiteralObject(result);
+  if (
+    !reread ||
+    reread.environment !== environment ||
+    result.slice(reread.bodyFrom, reread.bodyTo).replace(/\r\n/gu, "\n") !==
+      body.replace(/\r\n/gu, "\n")
+  )
+    return null;
+  return result;
+}
+
+function serializeBibliography(node: JSONContent, raw: string): string | null {
+  const attrs = node.attrs!;
+  const items = Array.isArray(attrs.items) ? attrs.items : null;
+  const widestLabel = safeLatexArgument(attrs.widestLabel ?? "99");
+  if (!items || widestLabel === null) return null;
+  if (attrs.sourceMeta?.bibliographySource === true) {
+    const original = parseBibliographyPreview(raw)?.attrs;
+    if (!original?.editable) return null;
+    const retained = original.sourceMeta.entries as BibliographyEntry[];
+    const keys = new Set<string>();
+    const eol = sourceLineEnding(raw);
+    const entries: string[] = [];
+    for (const [index, item] of items.entries()) {
+      const key = safeLatexLabel(item?.label);
+      if (!key || keys.has(key) || typeof item.body !== "string") return null;
+      keys.add(key);
+      const entry = retained.find((candidate) => candidate.key === key);
+      if (entry) {
+        const source =
+          entry.body === item.body
+            ? entry.source
+            : entry.editable
+              ? bibliographyEntrySource(
+                  entry,
+                  item.body,
+                  latexFieldChange(node, ["items", index, "body"]),
+                )
+              : null;
+        if (source === null) return null;
+        entries.push(source);
+      } else {
+        // Entry contents remain source-owned until their editing interaction is designed.
+        if (item.body !== "") return null;
+        // A new entry starts a line of its own; kept entries keep their separators.
+        const before = entries.at(-1) ?? original.sourceMeta.header;
+        entries.push(`${before.endsWith("\n") ? "" : eol}\\bibitem{${key}} ${eol}`);
+      }
+    }
+    return original.sourceMeta.header + entries.join("") + "\\end{thebibliography}";
+  }
+  const entries: string[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== "object" || !("label" in item) || !("body" in item)) return null;
+    const key = safeLatexLabel(item.label);
+    if (!key || typeof item.body !== "string") return null;
+    entries.push(`\\bibitem{${key}} ${escapeText(item.body)}`);
+  }
+  return `\\begin{thebibliography}{${widestLabel}}\n${entries.join("\n")}\n\\end{thebibliography}`;
+}
+
+function serializeDescription(
+  attrs: NonNullable<JSONContent["attrs"]>,
+  raw: string,
+): string | null {
+  const { items, itemIds } = attrs;
+  const sourceMeta = attrs.sourceMeta;
+  if (
+    !Array.isArray(items) ||
+    !Array.isArray(itemIds) ||
+    items.length === 0 ||
+    items.length !== itemIds.length ||
+    !hasFields(sourceMeta, { head: "string", tail: "string" }) ||
+    !Array.isArray(sourceMeta.originalItems)
+  )
+    return null;
+  const originals = new Map<string, unknown>();
+  for (const candidate of sourceMeta.originalItems as unknown[])
+    if (hasFields(candidate, { id: "string" })) originals.set(candidate.id, candidate);
+  const eol = sourceLineEnding(raw);
+  const chunks: string[] = [];
+  for (const [index, item] of items.entries()) {
+    const id = itemIds[index];
+    if (!hasFields(item, { label: "string", body: "string" }) || typeof id !== "string")
+      return null;
+    const original = originals.get(id);
+    if (!original) {
+      chunks.push(`\\item[${escapeText(item.label)}] ${escapeText(item.body)}${eol}`);
+      continue;
+    }
+    if (
+      !hasFields(original, {
+        raw: "string",
+        label: "string",
+        body: "string",
+        labelFrom: "number",
+        labelTo: "number",
+        bodyFrom: "number",
+        bodyTo: "number",
+      })
+    )
+      return null;
+    const replacements = [];
+    for (const [field, from, to] of [
+      ["label", original.labelFrom, original.labelTo],
+      ["body", original.bodyFrom, original.bodyTo],
+    ] as const) {
+      if (item[field] === original[field]) continue;
+      const value = patchedPlainFieldSource(original.raw.slice(from, to), item[field]);
+      if (value === null) return null;
+      replacements.push({ from, to, value });
+    }
+    let chunk = original.raw;
+    for (const { from, to, value } of replacements.sort((a, b) => b.from - a.from)) {
+      if (from < 0 || to < from || to > chunk.length) return null;
+      chunk = chunk.slice(0, from) + value + chunk.slice(to);
+    }
+    chunks.push(chunk);
+  }
+  return sourceMeta.head + chunks.join("") + sourceMeta.tail;
+}
+
+function serializeTablePreview(node: JSONContent, raw: string): string | null {
+  const attrs = node.attrs!;
+  const rows = tableRows(attrs.rows);
+  const ranges = Array.isArray(attrs.cellRanges) ? attrs.cellRanges : null;
+  const sourceMeta = attrs.sourceMeta;
+  if (!rows) return null;
+  const longtable = sourceMeta?.longtable;
+  if (longtable) {
+    if (
+      !ranges ||
+      rows.length !== ranges.length ||
+      attrs.tableCanonical ||
+      typeof longtable.virtualRaw !== "string" ||
+      !Array.isArray(longtable.expansions)
+    )
+      return null;
+    for (const [key, value] of Object.entries(longtable.originalAttributes ?? {}))
+      if (JSON.stringify(attrs[key]) !== JSON.stringify(value)) return null;
+  } else if (sourceMeta?.preserveStructure === true) {
+    // The layout was read with the document's colors and column types; reading
+    // the block alone would differ. The metadata must belong to this source.
+    const original = sourceMeta.originalAttributes;
+    if (
+      !original ||
+      sourceMeta.rawDigest !== tableSourceDigest(raw) ||
+      attrs.tableCanonical === true ||
+      rows.length !== original.rowIds?.length
+    )
+      return null;
+    for (const key of TABLE_STRUCTURE_ATTRIBUTES)
+      if (JSON.stringify(attrs[key]) !== JSON.stringify(original[key])) return null;
+  }
+  if (attrs.tableCanonical === true) {
+    if (
+      !hasFields(sourceMeta, {
+        bodyFrom: "number",
+        bodyTo: "number",
+        openingFrom: "number",
+        openingTo: "number",
+        endingFrom: "number",
+        endingTo: "number",
+        captionRange: "unknown",
+        labelRange: "unknown",
+        hasFloat: "boolean",
+      })
+    )
+      return null;
+    const style = ["plain", "booktabs", "grid"].includes(String(attrs.tableStyle))
+      ? String(attrs.tableStyle)
+      : "plain";
+    const kind = ["fixed", "stretch", "long"].includes(String(attrs.tableKind))
+      ? String(attrs.tableKind)
+      : "fixed";
+    const alignments = Array.isArray(attrs.columnAlignments)
+      ? attrs.columnAlignments.map((alignment) =>
+          alignment === "center" || alignment === "right" ? alignment : "left",
+        )
+      : [];
+    if (alignments.length !== rows[0]!.length) return null;
+    const eol = sourceLineEnding(raw);
+    const { opening, ending } = canonicalTableWrapper(alignments, kind, style);
+    const metadata = tableMetadataPatches(node, raw);
+    if (metadata === null) return null;
+    const replacements: FieldPatch[] = [
+      ...metadata,
+      { from: sourceMeta.openingFrom, to: sourceMeta.openingTo, value: opening },
+      {
+        from: sourceMeta.bodyFrom,
+        to: sourceMeta.bodyTo,
+        value: canonicalTableBody(
+          rows,
+          style,
+          attrs.hasHeader === true,
+          eol,
+          preservedTableCells(node, rows),
+        ),
+      },
+      { from: sourceMeta.endingFrom, to: sourceMeta.endingTo, value: ending },
+    ];
+    if (replacements.some(({ from, to }) => from < 0 || to < from || to > raw.length)) return null;
+    // Replace a range before inserting at its start (e.g. a caption before the table).
+    return applyPatches(raw, replacements, (a, b) => b.from - a.from || b.to - a.to);
+  }
+  if (!ranges || rows.length < ranges.length) return null;
+  if (
+    !longtable &&
+    (!hasFields(sourceMeta, {
+      originalRowCount: "number",
+      insertAt: "number",
+      captionRange: "unknown",
+    }) ||
+      sourceMeta.originalRowCount !== ranges.length ||
+      sourceMeta.insertAt < 0 ||
+      sourceMeta.insertAt > raw.length)
+  )
+    return null;
+  // Longtable cells refer to expanded rows. Map their patches back only after
+  // all unchanged and locked fields have been accounted for in that source.
+  const cellSource = longtable ? longtable.virtualRaw : raw;
+  const replacements = tableMetadataPatches(node, cellSource);
+  if (replacements === null) return null;
+  const columnKinds = sourceMeta.columnKinds ?? undefined;
+  for (const [rowIndex, row] of rows.slice(0, ranges.length).entries()) {
+    const rowRanges = ranges[rowIndex];
+    if ((!longtable && !Array.isArray(rowRanges)) || row.length !== rowRanges?.length) return null;
+    for (const [cellIndex, value] of row.entries()) {
+      const range = rowRanges[cellIndex];
+      const locked = sourceMeta.lockedCells?.[rowIndex]?.[cellIndex];
+      if (range === null && typeof locked === "string") {
+        // A locked cell has no field; its source is kept exactly.
+        if (value !== locked) return null;
+        continue;
+      }
+      if (range === null && (longtable || sourceMeta.preserveStructure === true) && value === "")
+        continue;
+      if (
+        !hasFields(range, { from: "number", to: "number", original: "string" }) ||
+        (!longtable && (range.from < 0 || range.to < range.from || range.to > raw.length))
+      )
         return null;
-      for (const [cellIndex, value] of row.entries()) {
-        const range = rowRanges[cellIndex];
-        const locked = sourceMeta.lockedCells?.[rowIndex]?.[cellIndex];
-        if (range === null && typeof locked === "string") {
-          // A locked cell has no field; its source is kept exactly.
-          if (value !== locked) return null;
-          continue;
-        }
-        if (range === null && (longtable || sourceMeta.preserveStructure === true) && value === "")
-          continue;
-        if (
-          !hasFields(range, { from: "number", to: "number", original: "string" }) ||
-          (!longtable && (range.from < 0 || range.to < range.from || range.to > raw.length))
-        )
-          return null;
-        if (value === range.original) continue;
-        const escaped = tableCellPatchValue(
-          cellSource,
-          range,
-          value,
-          latexFieldChange(node, ["rows", rowIndex, cellIndex]),
-        );
-        if (escaped === null) return null;
-        if (longtable) {
-          if (numericCellRefuses(columnKinds, cellIndex, cellSource, range, escaped)) return null;
-          replacements.push({ from: range.from, to: range.to, value: escaped });
-          continue;
-        }
-        const layout = sourceMeta.tableLayout?.[rowIndex]?.[cellIndex];
-        if (
-          (!layout || layout.colSpan === 1) &&
-          !String(sourceMeta.originalCells?.[rowIndex]?.[cellIndex]?.raw ?? "").startsWith(
-            "\\multicolumn",
-          ) &&
-          numericCellRefuses(columnKinds, cellIndex, raw, range, escaped)
-        )
-          return null;
-        // Without a separator an empty final row of one cell would vanish on readback.
-        const needsTerminator =
-          !escaped.trim() &&
-          row.length === 1 &&
-          rowIndex === ranges.length - 1 &&
-          typeof sourceMeta.bodyTo === "number" &&
-          !raw.slice(range.to, sourceMeta.bodyTo).trim();
-        const needsRuleSeparator =
-          range.from === range.to &&
-          /\\(?:toprule|midrule|bottomrule|hline)$/u.test(raw.slice(0, range.from));
-        replacements.push({
-          from: range.from,
-          to: range.to,
-          value: needsTerminator
-            ? `${escaped}\\\\`
-            : needsRuleSeparator && escaped
-              ? ` ${escaped}`
-              : escaped,
-        });
+      if (value === range.original) continue;
+      const escaped = tableCellPatchValue(
+        cellSource,
+        range,
+        value,
+        latexFieldChange(node, ["rows", rowIndex, cellIndex]),
+      );
+      if (escaped === null) return null;
+      if (longtable) {
+        if (numericCellRefuses(columnKinds, cellIndex, cellSource, range, escaped)) return null;
+        replacements.push({ from: range.from, to: range.to, value: escaped });
+        continue;
       }
-    }
-    if (longtable)
-      return physicalLongTablePatches(raw, cellSource, longtable.expansions, replacements);
-    const addedRows = rows.slice(ranges.length);
-    if (addedRows.length > 0) {
-      const eol = raw.includes("\r\n") ? "\r\n" : "\n";
-      const lines: string[] = [];
-      for (const row of addedRows) {
-        lines.push(`${row.map((cell) => serializeTableCellValue(cell)).join(" & ")} \\\\`);
-      }
+      const layout = sourceMeta.tableLayout?.[rowIndex]?.[cellIndex];
+      if (
+        (!layout || layout.colSpan === 1) &&
+        !String(sourceMeta.originalCells?.[rowIndex]?.[cellIndex]?.raw ?? "").startsWith(
+          "\\multicolumn",
+        ) &&
+        numericCellRefuses(columnKinds, cellIndex, raw, range, escaped)
+      )
+        return null;
+      // Without a separator an empty final row of one cell would vanish on readback.
+      const needsTerminator =
+        !escaped.trim() &&
+        row.length === 1 &&
+        rowIndex === ranges.length - 1 &&
+        typeof sourceMeta.bodyTo === "number" &&
+        !raw.slice(range.to, sourceMeta.bodyTo).trim();
+      const needsRuleSeparator =
+        range.from === range.to &&
+        /\\(?:toprule|midrule|bottomrule|hline)$/u.test(raw.slice(0, range.from));
       replacements.push({
-        from: sourceMeta.insertAt,
-        to: sourceMeta.insertAt,
-        value: `${eol}${lines.join(eol)}`,
+        from: range.from,
+        to: range.to,
+        value: needsTerminator
+          ? `${escaped}\\\\`
+          : needsRuleSeparator && escaped
+            ? ` ${escaped}`
+            : escaped,
       });
     }
-    return applyPatches(raw, replacements);
   }
-  if (node.type === "bulletList" || node.type === "orderedList") {
-    if (node.attrs?.sourceMeta?.items) return serializeLosslessList(node);
-    // A new list of items from other lists (a partial conversion, an indent)
-    // writes each item from its authored bytes, as a list read from them would.
-    const authored = (node.content ?? []).flatMap((item) =>
-      typeof item.attrs?.sourceMeta?.source === "string"
-        ? [`${item.attrs.sourceMeta.from}\u0000${item.attrs.sourceMeta.source}`]
-        : [],
-    );
-    // Exam items indented into a new list make the level below theirs: questions make parts.
-    const nested =
-      node.type === "orderedList"
-        ? latexExamNestedEnvironment(authored.map((item) => item.split("\u0000")[1]!))
-        : undefined;
-    if (nested === null) return null;
-    const environment = nested ?? (node.type === "bulletList" ? "itemize" : "enumerate");
-    if (authored.length) {
-      // Two parts of one split item cannot tell which keeps its comments.
-      if (new Set(authored).size < authored.length) return null;
-      const eol = authored.some((item) => item.includes("\r\n")) ? "\r\n" : "\n";
-      let raw = `\\begin{${environment}}${eol}`;
-      const content = (node.content ?? []).map((item) => {
-        const authoredSource: unknown = item.attrs?.sourceMeta?.source;
-        if (typeof authoredSource !== "string") return item;
-        // Only the item's command changes with its level.
-        const command = /^\\[A-Za-z]+/u.exec(authoredSource)?.[0] ?? "";
-        const written = nested ? latexExamOpeningIn(command, environment) : command;
-        const source = `${written ?? command}${authoredSource.slice(command.length)}`;
-        const from = raw.length;
-        raw += source;
-        return {
-          ...item,
-          attrs: { ...item.attrs, sourceMeta: { ...item.attrs!.sourceMeta, from, source } },
-        };
-      });
-      raw += `\\end{${environment}}`;
-      const list = parseList(raw, 0, visualSetup(raw));
-      return list ? serializeLosslessList({ ...node, content }, list) : null;
+  if (longtable)
+    return physicalLongTablePatches(raw, cellSource, longtable.expansions, replacements);
+  const addedRows = rows.slice(ranges.length);
+  if (addedRows.length > 0) {
+    const eol = sourceLineEnding(raw);
+    const lines: string[] = [];
+    for (const row of addedRows) {
+      lines.push(`${row.map((cell) => serializeTableCellValue(cell)).join(" & ")} \\\\`);
     }
-    const items = (node.content ?? []).map((item) => {
-      const children = (item.content ?? []).map(serializeLatexVisualBlock);
-      const prefix = authoredItemPrefix(item, environment);
-      if (prefix === null || children.some((child) => child === null)) return null;
-      return `${prefix}${children.join("\n\n")}`;
+    replacements.push({
+      from: sourceMeta.insertAt,
+      to: sourceMeta.insertAt,
+      value: `${eol}${lines.join(eol)}`,
     });
-    if (items.some((item) => item === null)) return null;
-    const start = Number(node.attrs?.start ?? 1);
-    if (!Number.isSafeInteger(start) || start < 1) return null;
-    const options =
-      environment !== "enumerate"
-        ? ""
-        : latexListOptionsSource(node.attrs?.latexListOptions, start, node.attrs?.resume === true);
-    if (options === null) return null;
-    return `\\begin{${environment}}${options}\n${items.join("\n")}\n\\end{${environment}}`;
   }
-  return null;
+  return applyPatches(raw, replacements);
+}
+
+function serializeList(node: JSONContent): string | null {
+  if (node.attrs?.sourceMeta?.items) return serializeLosslessList(node);
+  // A new list of items from other lists (a partial conversion, an indent)
+  // writes each item from its authored bytes, as a list read from them would.
+  const authored = (node.content ?? []).flatMap((item) =>
+    typeof item.attrs?.sourceMeta?.source === "string"
+      ? [`${item.attrs.sourceMeta.from}\u0000${item.attrs.sourceMeta.source}`]
+      : [],
+  );
+  // Exam items indented into a new list make the level below theirs: questions make parts.
+  const nested =
+    node.type === "orderedList"
+      ? latexExamNestedEnvironment(authored.map((item) => item.split("\u0000")[1]!))
+      : undefined;
+  if (nested === null) return null;
+  const environment = nested ?? (node.type === "bulletList" ? "itemize" : "enumerate");
+  if (authored.length) {
+    // Two parts of one split item cannot tell which keeps its comments.
+    if (new Set(authored).size < authored.length) return null;
+    const eol = authored.some((item) => item.includes("\r\n")) ? "\r\n" : "\n";
+    let raw = `\\begin{${environment}}${eol}`;
+    const content = (node.content ?? []).map((item) => {
+      const authoredSource: unknown = item.attrs?.sourceMeta?.source;
+      if (typeof authoredSource !== "string") return item;
+      // Only the item's command changes with its level.
+      const command = /^\\[A-Za-z]+/u.exec(authoredSource)?.[0] ?? "";
+      const written = nested ? latexExamOpeningIn(command, environment) : command;
+      const source = `${written ?? command}${authoredSource.slice(command.length)}`;
+      const from = raw.length;
+      raw += source;
+      return {
+        ...item,
+        attrs: { ...item.attrs, sourceMeta: { ...item.attrs!.sourceMeta, from, source } },
+      };
+    });
+    raw += `\\end{${environment}}`;
+    const list = parseList(raw, 0, visualSetup(raw));
+    return list ? serializeLosslessList({ ...node, content }, list) : null;
+  }
+  const items = (node.content ?? []).map((item) => {
+    const children = serializeChildren(item);
+    const prefix = authoredItemPrefix(item, environment);
+    return prefix === null || children === null ? null : prefix + children;
+  });
+  if (items.includes(null)) return null;
+  const options = listOpeningOptions(node, environment, Number(node.attrs?.start ?? 1));
+  if (options === null) return null;
+  return `\\begin{${environment}}${options}\n${items.join("\n")}\n\\end{${environment}}`;
 }
 
 interface ComparableVisualNode {
@@ -10736,114 +10604,101 @@ function examListStartAttributes(node: JSONContent): Record<string, unknown> | u
   return { ...node.attrs, latexListLead: null, start: Number(set[2]) + 1 };
 }
 
+// A preview shares its schema with other kinds. Ignore their defaults and values
+// derived on read (including header status and the unparsed graphics options).
+const PREVIEW_DERIVED = new Set([
+  "raw",
+  "cellRanges",
+  "editable",
+  "sourceMeta",
+  "tocEntries",
+  "itemIds",
+  "rowIds",
+  "columnIds",
+  "tableCanonical",
+  "hasHeader",
+  "figureOptions",
+]);
+
+const FIGURE_FIELDS = new Set(["path", "figureCaptionPosition", ...FIGURE_APPEARANCE]);
+
+function previewCompares(attrs: NonNullable<JSONContent["attrs"]>, key: string) {
+  const { kind } = attrs;
+  if (PREVIEW_DERIVED.has(key)) return false;
+  if (key === "environment")
+    return ["scientific", "simple", "spacing", "toc", "documentCommand"].includes(String(kind));
+  if (key === "title")
+    return (
+      ["scientific", "title", "part"].includes(String(kind)) ||
+      (kind === "simple" && attrs.environment === "tcblisting")
+    );
+  if (key === "body")
+    return ["scientific", "abstract", "simple", "documentCommand"].includes(String(kind));
+  if (key === "widestLabel") return kind === "bibliography";
+  if (["author", "date", "frontMatter"].includes(key)) return kind === "title";
+  if (["descriptionStyle", "descriptionLeftMargin"].includes(key)) return kind === "description";
+  if (["columnAlignments", "tableStyle", "tableKind"].includes(key)) return kind === "table";
+  if (FIGURE_FIELDS.has(key)) return kind === "figure";
+  return true;
+}
+
+const FALSE_BY_DEFAULT = new Set([
+  "unnumbered",
+  "resume",
+  "latexNoIndent",
+  "captionRemoved",
+  "titleRemoved",
+]);
+
+/** The authored part of an attribute, or null for a default or a source location. */
+function comparableAttribute(node: JSONContent, key: string, value: unknown): unknown {
+  const { type, attrs } = node;
+  if (key === "sourceId" || key === "examAnswerSetting" || key === "latexCommand") return null;
+  if (!isLatexListCompared(type, key)) return null;
+  if (type === "latexRichPreview" && !previewCompares(attrs!, key)) return null;
+  if (type === "heading" && key === "latexSource") return null;
+  if (type === "latexDisplayMath" && key === "numberingSource") return null;
+  if (type === "latexScientific") {
+    if (key === "raw" || key === "titleSource") return null;
+    // Solution visibility depends on settings elsewhere in the document.
+    if (key === "layout" && value) return { ...(value as object), hidden: undefined };
+  }
+  if (type === "latexInlineCommand" && key === "raw") return null;
+  if (key === "argument") {
+    if (isLatexEmptyWrapper(node)) return null;
+    // The note's field and its source spell the same text differently (– and --).
+    if (type === "latexInlineCommand" && attrs?.name === "footnote")
+      return latexTableInlineContent(String(value ?? "")) ?? value;
+  }
+  if (key === "sourceMeta") {
+    if (type === "bulletList" || type === "orderedList") return null;
+    // An item's own marker is content; its source offsets are not.
+    if (type === "listItem") return (value as { itemLabel?: unknown } | null)?.itemLabel;
+  }
+  if (key === "latexListOptions") return parseLatexListOptions(String(value ?? ""))?.label;
+  if (key === "latexExamList") return (value as { kind?: unknown } | null)?.kind;
+  if (key === "latexExamItem" && value) {
+    // The opening determines how the points and title print.
+    const item = value as { opening?: unknown };
+    return {
+      ...item,
+      points: undefined,
+      title: undefined,
+      opening: latexExamOpeningIdentity(item.opening),
+    };
+  }
+  if (value === false && FALSE_BY_DEFAULT.has(key)) return null;
+  if (key === "referenceLabel" && value === "") return null;
+  if (key === "start" && value === 1) return null;
+  if (key === "wrapper" && (value === "paren" || value === "bracket")) return null;
+  return value;
+}
+
 function comparableNode(node: JSONContent): ComparableVisualNode {
   const attrs = Object.fromEntries(
     Object.entries(examListStartAttributes(node) ?? {})
-      .map(
-        ([key, value]) =>
-          [
-            key,
-            key === "latexListOptions"
-              ? (parseLatexListOptions(String(value ?? ""))?.label ?? null)
-              : // An item's own marker is content; its source offsets are not.
-                node.type === "listItem" && key === "sourceMeta"
-                ? ((value as { itemLabel?: unknown } | null)?.itemLabel ?? null)
-                : // What answer and point settings make of a solution, a list or points is read
-                  // again from the whole document; a block alone reads them from its preamble.
-                  key === "layout" && node.type === "latexScientific" && value
-                  ? { ...(value as object), hidden: undefined }
-                  : key === "latexExamList"
-                    ? (value as { kind?: unknown } | null)?.kind
-                    : key === "latexExamItem" && value
-                      ? {
-                          ...(value as object),
-                          // Both are read from the opening: points as they print, the title.
-                          points: undefined,
-                          title: undefined,
-                          opening: latexExamOpeningIdentity(
-                            (value as { opening?: unknown }).opening,
-                          ),
-                        }
-                      : node.type === "latexInlineCommand" &&
-                          node.attrs?.name === "footnote" &&
-                          key === "argument"
-                        ? // The note's field and its source spell the same text differently (– and --).
-                          (latexTableInlineContent(String(value ?? "")) ?? value)
-                        : value,
-          ] as const,
-      )
-      .filter(([key, value]) => {
-        if (
-          key === "sourceId" ||
-          key === "examAnswerSetting" ||
-          // On a list or an item only what the author wrote is content.
-          !isLatexListCompared(node.type, key) ||
-          (["bulletList", "orderedList"].includes(node.type ?? "") && key === "sourceMeta") ||
-          (node.type === "latexInlineCommand" && key === "raw") ||
-          // An empty wrapper's piece is its marks: what it shows is read again from them.
-          (key === "argument" && isLatexEmptyWrapper(node)) ||
-          (node.type === "latexScientific" && (key === "raw" || key === "titleSource")) ||
-          (node.type === "latexDisplayMath" && key === "numberingSource") ||
-          key === "latexCommand" ||
-          (node.type === "heading" && key === "latexSource") ||
-          (node.type === "latexRichPreview" &&
-            (key === "raw" ||
-              key === "cellRanges" ||
-              key === "editable" ||
-              key === "sourceMeta" ||
-              key === "tocEntries" ||
-              key === "itemIds" ||
-              key === "rowIds" ||
-              key === "columnIds" ||
-              key === "tableCanonical" ||
-              (node.attrs?.kind === "table" && key === "hasHeader") ||
-              (node.attrs?.kind === "figure" && key === "figureOptions") ||
-              (node.attrs?.kind !== "figure" &&
-                (key === "path" ||
-                  key === "figureWidth" ||
-                  key === "figureOptions" ||
-                  key === "figurePlacement" ||
-                  key === "figureAlignment" ||
-                  key === "figureCaptionPosition" ||
-                  key === "figureStarred")) ||
-              (!["scientific", "simple", "spacing", "toc", "documentCommand"].includes(
-                String(node.attrs?.kind),
-              ) &&
-                key === "environment") ||
-              (!["scientific", "title", "part"].includes(String(node.attrs?.kind)) &&
-                !(node.attrs?.kind === "simple" && node.attrs?.environment === "tcblisting") &&
-                key === "title") ||
-              (!["scientific", "abstract", "simple", "documentCommand"].includes(
-                String(node.attrs?.kind),
-              ) &&
-                key === "body") ||
-              (node.attrs?.kind !== "bibliography" && key === "widestLabel") ||
-              (node.attrs?.kind !== "title" && ["author", "date", "frontMatter"].includes(key)) ||
-              (node.attrs?.kind !== "description" &&
-                ["descriptionStyle", "descriptionLeftMargin"].includes(key)) ||
-              (node.attrs?.kind !== "table" &&
-                (key === "columnAlignments" ||
-                  key === "tableStyle" ||
-                  key === "tableKind" ||
-                  key === "hasHeader")))) ||
-          value === null ||
-          value === undefined
-        )
-          return false;
-        if (
-          (key === "unnumbered" ||
-            key === "resume" ||
-            key === "latexNoIndent" ||
-            key === "captionRemoved" ||
-            key === "titleRemoved") &&
-          value === false
-        )
-          return false;
-        if (key === "referenceLabel" && value === "") return false;
-        if (key === "start" && value === 1) return false;
-        if (key === "wrapper" && (value === "paren" || value === "bracket")) return false;
-        return true;
-      })
+      .map(([key, value]) => [key, comparableAttribute(node, key, value)] as const)
+      .filter(([, value]) => value != null)
       .sort(([left], [right]) => left.localeCompare(right)),
   );
   const content: ComparableVisualNode[] = [];
@@ -10961,159 +10816,110 @@ function roundTripSignature(node: JSONContent): string {
     }
     return {
       ...value,
-      ...(value.type === "latexScientific" && value.attrs
-        ? {
-            attrs: {
-              ...value.attrs,
-              titleRemoved: false,
-              ...(value.attrs.layout?.kind === "colorBox"
-                ? {
-                    title:
-                      metadataText(escapeText(String(value.attrs.title ?? ""))) ??
-                      value.attrs.title,
-                  }
-                : {}),
-            },
-          }
-        : {}),
-      // Exam items indented into a new list are written as the list a level below theirs.
-      ...(value.type === "orderedList" && !value.attrs?.latexExamList && !value.attrs?.sourceMeta
-        ? examNestedListAttributes(value)
-        : {}),
-      // A Steps identity names where a row came from, not what it says.
-      ...(value.type === "latexAlgorithmLine" && value.attrs?.source != null
-        ? { attrs: { ...value.attrs, source: null } }
-        : {}),
-      ...(value.type === "latexDisplayMath" && value.attrs?.numberingSource
-        ? {
-            attrs: {
-              ...value.attrs,
-              tex: projectMathNumbering(String(value.attrs.tex ?? ""))?.tex ?? value.attrs.tex,
-            },
-          }
-        : {}),
-      ...(value.type === "latexRichPreview" && value.attrs
-        ? {
-            attrs: Object.fromEntries(
-              Object.entries(value.attrs).map(([key, item]) => [
-                key,
-                key === "captionRemoved" || key === "titleRemoved"
-                  ? false
-                  : key === "figureCaptionPosition" &&
-                      value.attrs?.kind === "figure" &&
-                      !latexVisualFloatHasCaption(value)
-                    ? "below"
-                    : // A rich caption is inline source: `{a}b` and `{ab}` typeset the same.
-                      key === "caption" &&
-                        value.attrs?.kind === "figure" &&
-                        value.attrs.sourceMeta?.captionRich === true &&
-                        typeof item === "string" &&
-                        latexTableInlineContent(item)
-                      ? richCaptionSignature(latexTableInlineContent(item)!)
-                      : // A line drawn as pieces is its pieces.
-                        key === "body" && Array.isArray(value.attrs?.pieces)
-                        ? null
-                        : ["title", "author", "date", "caption", "body"].includes(key) &&
-                            typeof item === "string"
-                          ? value.attrs?.kind === "simple" &&
-                            (value.attrs.environment === "alltt" ||
-                              LATEX_LITERAL_BLOCK_ENVIRONMENTS.has(String(value.attrs.environment)))
-                            ? value.attrs?.sourceMeta?.literal === true && key === "body"
-                              ? item.replace(/\r\n/gu, "\n")
-                              : key === "caption"
-                                ? prose(item).trim()
-                                : item
-                            : prose(item).trim()
-                          : key === "frontMatter" || key === "pieces"
-                            ? shownPieces(item)
-                            : item,
-              ]),
-            ),
-          }
-        : {}),
-      ...(value.type === "latexRichPreview" && value.attrs?.kind === "table"
-        ? {
-            attrs: {
-              ...value.attrs,
-              // Removal is an editing intent; its source representation is
-              // the absence of a caption, not a serialized attribute.
-              captionRemoved: false,
-              // The live cell keeps exactly what was typed. Compare the
-              // reparsed TeX using its whitespace semantics, just like prose.
-              ...(Array.isArray(value.attrs.rows)
-                ? {
-                    // Header status is inferred from rules and cell formatting.
-                    // Compare the actual inline content, including formatting
-                    // added explicitly by a structural header operation.
-                    rows: (value.attrs.tableCanonical
-                      ? preservedTableCells(value, value.attrs.rows)
-                      : value.attrs.rows
-                    ).map((row: unknown) =>
-                      Array.isArray(row)
-                        ? row.map((cell: unknown) =>
-                            typeof cell === "string"
-                              ? comparableNode(
-                                  normalize({
-                                    type: "paragraph",
-                                    content:
-                                      latexTableInlineContent(serializeTableCellValue(cell)) ?? [],
-                                  }),
-                                )
-                              : cell,
-                          )
-                        : row,
-                    ),
-                  }
-                : {}),
-              ...(typeof value.attrs.caption === "string"
-                ? { caption: prose(value.attrs.caption).trim() }
-                : {}),
-            },
-          }
-        : {}),
-      ...(value.type === "latexRichPreview" && value.attrs?.kind === "figureLayout"
-        ? {
-            attrs: {
-              ...value.attrs,
-              ...(typeof value.attrs.caption === "string"
-                ? { caption: prose(value.attrs.caption).trim() }
-                : {}),
-              items: Array.isArray(value.attrs.items)
-                ? value.attrs.items.map((item: Record<string, unknown>) =>
-                    Object.fromEntries(
-                      Object.entries(item).map(([key, text]) => [
-                        key,
-                        typeof text === "string" ? prose(text).trim() : text,
-                      ]),
-                    ),
-                  )
-                : value.attrs.items,
-            },
-          }
-        : {}),
-      ...(value.type === "latexRichPreview" && value.attrs?.kind === "bibliography"
-        ? {
-            attrs: {
-              ...value.attrs,
-              items: Array.isArray(value.attrs.items)
-                ? value.attrs.items.map((item: unknown) =>
-                    item &&
-                    typeof item === "object" &&
-                    "body" in item &&
-                    typeof item.body === "string"
-                      ? { ...item, body: prose(item.body).trim() }
-                      : item,
-                  )
-                : value.attrs.items,
-            },
-          }
-        : {}),
+      ...normalizedAttributes(value),
       ...(value.text === undefined ? {} : { text: prose(value.text) }),
       ...(children
         ? { content: children.filter((child) => child.type !== "text" || child.text !== "") }
         : {}),
     };
   };
+  function normalizedAttributes(value: JSONContent) {
+    const { attrs, type } = value;
+    // Indented exam items form the list a level below theirs.
+    if (type === "orderedList" && !attrs?.latexExamList && !attrs?.sourceMeta)
+      return examNestedListAttributes(value);
+    if (!attrs) return {};
+    if (type === "latexScientific") {
+      const result = { ...attrs, titleRemoved: false };
+      if (attrs.layout?.kind === "colorBox")
+        return {
+          attrs: {
+            ...result,
+            title: metadataText(escapeText(String(attrs.title ?? ""))) ?? attrs.title,
+          },
+        };
+      return { attrs: result };
+    }
+    // A Steps identity names where a row came from, not what it says.
+    if (type === "latexAlgorithmLine" && attrs.source != null)
+      return { attrs: { ...attrs, source: null } };
+    if (type === "latexDisplayMath" && attrs.numberingSource) {
+      const tex = projectMathNumbering(String(attrs.tex ?? ""))?.tex ?? attrs.tex;
+      return { attrs: { ...attrs, tex } };
+    }
+    if (type !== "latexRichPreview") return {};
+    const result = { ...attrs };
+    if (attrs.kind === "bibliography") {
+      if (Array.isArray(attrs.items))
+        result.items = attrs.items.map((item: unknown) =>
+          hasFields(item, { body: "string" }) ? { ...item, body: prose(item.body).trim() } : item,
+        );
+      return { attrs: result };
+    }
+    if (typeof attrs.caption === "string") result.caption = prose(attrs.caption).trim();
+    if (attrs.kind === "figureLayout") {
+      if (Array.isArray(attrs.items))
+        result.items = attrs.items.map((item: Record<string, unknown>) =>
+          Object.fromEntries(
+            Object.entries(item).map(([key, text]) => [
+              key,
+              typeof text === "string" ? prose(text).trim() : text,
+            ]),
+          ),
+        );
+      return { attrs: result };
+    }
+    // Removal is an editing intent. In the source the caption is simply absent.
+    result.captionRemoved = false;
+    if (attrs.kind === "table") {
+      // Header status is inferred. Compare the actual inline content, including
+      // formatting added explicitly by a structural header operation.
+      if (Array.isArray(attrs.rows)) {
+        const rows = attrs.tableCanonical ? preservedTableCells(value, attrs.rows) : attrs.rows;
+        result.rows = rows.map((row: unknown) =>
+          Array.isArray(row)
+            ? row.map((cell: unknown) =>
+                typeof cell === "string"
+                  ? comparableNode(
+                      normalize({
+                        type: "paragraph",
+                        content: latexTableInlineContent(serializeTableCellValue(cell)) ?? [],
+                      }),
+                    )
+                  : cell,
+              )
+            : row,
+        );
+      }
+      return { attrs: result };
+    }
+    result.titleRemoved = false;
+    if (attrs.kind === "figure") {
+      if ("figureCaptionPosition" in attrs && !latexVisualFloatHasCaption(value))
+        result.figureCaptionPosition = "below";
+      // A rich caption is inline source: `{a}b` and `{ab}` typeset the same.
+      if (attrs.sourceMeta?.captionRich === true && typeof attrs.caption === "string") {
+        const content = latexTableInlineContent(attrs.caption);
+        if (content) result.caption = richCaptionSignature(content);
+      }
+    }
+    const code =
+      attrs.kind === "simple" &&
+      (attrs.environment === "alltt" ||
+        LATEX_LITERAL_BLOCK_ENVIRONMENTS.has(String(attrs.environment)));
+    for (const key of ["title", "author", "date", "body"]) {
+      const text = attrs[key];
+      if (typeof text !== "string") continue;
+      if (!code) result[key] = prose(text).trim();
+      else if (key === "body" && attrs.sourceMeta?.literal === true)
+        result.body = text.replace(/\r\n/gu, "\n");
+    }
+    // A line drawn as pieces is its pieces.
+    if (Array.isArray(attrs.pieces)) result.body = null;
+    for (const key of ["frontMatter", "pieces"])
+      if (key in attrs) result[key] = shownPieces(attrs[key]);
+    return { attrs: result };
+  }
   // Plain text compares as a plain caption shows it, so an edit that removes the last maths or
   // formatting (and turns the caption plain) still matches.
   const richCaptionSignature = (content: JSONContent[]) =>
@@ -11478,7 +11284,7 @@ function updateTitleMetadata(
     declarations.all.some((command) => command.name === name)
   )
     return null;
-  const eol = source.includes("\r\n") ? "\r\n" : "\n";
+  const eol = sourceLineEnding(source);
   let changed = source;
   const begin = findDelimiter(changed, "\\begin{document}", 0);
   // The legacy note of a former author goes once an author is declared.
@@ -11593,66 +11399,54 @@ export function latexInlineEditingScopes(
   source: string,
 ): readonly LatexInlineEditingScope[] | null {
   const runs: LatexWrapperRuns = new Map();
+  const scopes: LatexInlineEditingScope[] = [];
+  // Keep one editor position across nested calls. Open a scope before reading its children
+  // so the outer scope precedes them even when all of them are empty.
+  let position = 0;
   const read = (
     text: string,
     marks: readonly string[],
     scoped: boolean,
     depth: number,
-  ): { size: number; scopes: LatexInlineEditingScope[] } | null => {
-    if (depth > MAX_INLINE_DEPTH) return null;
-    let size = 0;
+    mark?: string,
+    attrs?: Record<string, unknown>,
+  ): boolean => {
+    if (depth > MAX_INLINE_DEPTH) return false;
+    const scope = mark
+      ? { from: position, to: position, mark, ...(attrs ? { attrs } : {}), depth: depth - 1 }
+      : null;
+    if (scope) scopes.push(scope);
     let currentMarks = marks;
-    const scopes: LatexInlineEditingScope[] = [];
     for (let at = 0; at < text.length;) {
-      const colored = latexInlineWrapper(text, at, runs);
-      if (colored) {
-        const children = read(colored.body.value, currentMarks, scoped, depth + 1);
-        if (!children) return null;
-        scopes.push({
-          from: size,
-          to: size + children.size,
-          mark: latexInlineWrapperMark(colored.attrs),
-          attrs: colored.attrs,
-          depth,
-        });
-        scopes.push(
-          ...children.scopes.map((scope) => ({
-            ...scope,
-            from: size + scope.from,
-            to: size + scope.to,
-          })),
-        );
-        size += children.size;
-        at = colored.body.end;
+      const wrapper = latexInlineWrapper(text, at, runs);
+      if (wrapper) {
+        const { body, attrs } = wrapper;
+        if (
+          !read(body.value, currentMarks, scoped, depth + 1, latexInlineWrapperMark(attrs), attrs)
+        )
+          return false;
+        at = body.end;
         continue;
       }
       const piece = inlinePiece(text, at, currentMarks, scoped, depth);
-      if (!piece) return null;
+      if (!piece) return false;
       if (piece.declaration) currentMarks = withLatexTextMark(currentMarks, piece.declaration);
       else if (piece.group) {
         const group = piece.group;
-        const children = read(text.slice(group.from, group.to), group.marks, true, depth + 1);
-        if (!children) return null;
         const command = /^\\([A-Za-z]+)/u.exec(group.prefix)?.[1];
-        const mark = command
+        const groupMark = command
           ? LATEX_INLINE_MARKS[command]
           : group.marks.find((name) => !currentMarks.includes(name));
-        if (mark) scopes.push({ from: size, to: size + children.size, mark, depth });
-        scopes.push(
-          ...children.scopes.map((scope) => ({
-            ...scope,
-            from: size + scope.from,
-            to: size + scope.to,
-          })),
-        );
-        size += children.size;
+        if (!read(text.slice(group.from, group.to), group.marks, true, depth + 1, groupMark))
+          return false;
       } else if (piece.node)
-        size += piece.node.type === "text" ? (piece.node.text?.length ?? 0) : 1;
+        position += piece.node.type === "text" ? (piece.node.text?.length ?? 0) : 1;
       at = piece.end;
     }
-    return { size, scopes };
+    if (scope) scope.to = position;
+    return true;
   };
-  return read(source, [], false, 0)?.scopes ?? null;
+  return read(source, [], false, 0) ? scopes : null;
 }
 
 /** A source map for supported inline content, including TeX whitespace and aliases. */
@@ -11670,53 +11464,62 @@ function inlineSourceUnits(
   const units: InlineSourceUnit[] = [];
   let currentMarks = marks;
   let currentWrappers = wrappers;
+  const append = (
+    node: JSONContent,
+    from: number,
+    to: number,
+    command?: InlineSourceUnit["command"],
+  ) => {
+    units.push({
+      key: latexVisualNodeSignature(node),
+      node,
+      from: offset + from,
+      to: offset + to,
+      marks: currentMarks,
+      wrappers: currentWrappers,
+      ...(command ? { command } : {}),
+    });
+  };
   for (let at = 0; at < source.length;) {
-    const color = latexInlineWrapper(source, at, runs);
-    if (color && !color.body.value) {
-      // An empty wrapper's piece stands where its text would go.
-      const type = latexInlineWrapperMark(color.attrs);
-      const node = latexEmptyWrapperNode(
-        { type, attrs: color.attrs },
-        currentMarks.map(latexMarkNode),
-      );
-      const place = offset + color.body.from;
-      units.push({
-        key: latexVisualNodeSignature(node),
-        node,
-        from: place,
-        to: place,
-        marks: [type, ...currentMarks],
-        wrappers: [...currentWrappers, source.slice(at, color.body.from)],
-      });
-      at = color.body.end;
-      continue;
-    }
-    if (color) {
-      const type = latexInlineWrapperMark(color.attrs);
-      const children = inlineSourceUnits(
-        color.body.value,
-        offset + color.body.from,
-        currentMarks,
-        [...currentWrappers, source.slice(at, color.body.from)],
-        scoped,
-        literalSpaces,
-        retainedAtoms,
-        runs,
-      );
-      if (!children) return null;
-      for (const child of children) {
-        const node = {
-          ...child.node,
-          marks: [{ type, attrs: color.attrs }, ...(child.node.marks ?? [])],
-        };
+    const wrapper = latexInlineWrapper(source, at, runs);
+    if (wrapper) {
+      const { body, attrs } = wrapper;
+      const type = latexInlineWrapperMark(attrs);
+      const nested = [...currentWrappers, source.slice(at, body.from)];
+      const place = offset + body.from;
+      if (!body.value) {
+        const node = wrappedInlineNode(wrapper, currentMarks);
         units.push({
-          ...child,
-          node,
           key: latexVisualNodeSignature(node),
-          marks: [type, ...child.marks],
+          node,
+          from: place,
+          to: place,
+          marks: [type, ...currentMarks],
+          wrappers: nested,
         });
+      } else {
+        const children = inlineSourceUnits(
+          body.value,
+          place,
+          currentMarks,
+          nested,
+          scoped,
+          literalSpaces,
+          retainedAtoms,
+          runs,
+        );
+        if (!children) return null;
+        for (const child of children) {
+          const node = wrappedInlineNode(wrapper, currentMarks, child.node);
+          units.push({
+            ...child,
+            node,
+            key: latexVisualNodeSignature(node),
+            marks: [type, ...child.marks],
+          });
+        }
       }
-      at = color.body.end;
+      at = body.end;
       continue;
     }
     const token = LATEX_CONTROL_WORD.exec(source.slice(at))?.[0];
@@ -11775,17 +11578,8 @@ function inlineSourceUnits(
         raw.length > 1 &&
         /^\p{ASCII}+$/u.test(raw);
       if (plainRun) {
-        for (let index = 0; index < raw.length; index++) {
-          const character = { ...node, text: raw[index]! };
-          units.push({
-            key: latexVisualNodeSignature(character),
-            node: character,
-            from: offset + at + index,
-            to: offset + at + index + 1,
-            marks: currentMarks,
-            wrappers: currentWrappers,
-          });
-        }
+        for (let index = 0; index < raw.length; index++)
+          append({ ...node, text: raw[index]! }, at + index, at + index + 1);
       } else {
         // One command can print several graphemes (\qquad is two em spaces). The editor
         // compares graphemes, so the first owns the command and the rest sit at its end.
@@ -11793,29 +11587,12 @@ function inlineSourceUnits(
           node.type === "text"
             ? Array.from(textGraphemes.segment(node.text ?? ""), ({ segment }) => segment)
             : [];
-        const command = { from: offset + at, to: offset + piece.end };
-        if (graphemes.length > 1)
-          graphemes.forEach((text, index) => {
-            const character = { ...node, text };
-            units.push({
-              key: latexVisualNodeSignature(character),
-              node: character,
-              from: offset + (index ? piece.end : at),
-              to: offset + piece.end,
-              marks: currentMarks,
-              wrappers: currentWrappers,
-              command,
-            });
-          });
-        else
-          units.push({
-            key: latexVisualNodeSignature(node),
-            node,
-            from: offset + at,
-            to: offset + piece.end,
-            marks: currentMarks,
-            wrappers: currentWrappers,
-          });
+        if (graphemes.length > 1) {
+          const command = { from: offset + at, to: offset + piece.end };
+          graphemes.forEach((text, index) =>
+            append({ ...node, text }, index ? piece.end : at, piece.end, command),
+          );
+        } else append(node, at, piece.end);
       }
     }
     at = piece.end;
@@ -11831,6 +11608,10 @@ function retainedAtom(nodes: readonly JSONContent[] | undefined, marks: readonly
       return types.length === marks.length && types.every((type, index) => type === marks[index]);
     }) ?? nodes?.at(-1)
   );
+}
+
+function matchesUnits(units: readonly InlineSourceUnit[] | null, keys: readonly string[]) {
+  return units?.length === keys.length && units.every((unit, index) => unit.key === keys[index]);
 }
 
 type InlineSourceBlock = Pick<LatexVisualSourceBlock, "node" | "source">;
@@ -11924,11 +11705,7 @@ export function latexVisualInlineSourceRange(
       : null;
   const start = heading?.title.from ?? trimmed[0] + (prefix?.[0].length ?? 0);
   const end = heading ? heading.title.to : trimmed[1];
-  const nodes = inlineEditorUnits(block.node.content ?? []);
-  const matches = (units: readonly InlineSourceUnit[] | null) =>
-    units &&
-    units.length === nodes.length &&
-    units.every((unit, index) => unit.key === latexVisualNodeSignature(nodes[index]!));
+  const keys = inlineEditorUnits(block.node.content ?? []).map(latexVisualNodeSignature);
   // Live typing can retain trailing or repeated spaces that TeX would collapse.
   // Prefer the full spelling when it matches, then the parser's trimmed body.
   const candidates: readonly (readonly [number, number])[] =
@@ -11947,7 +11724,7 @@ export function latexVisualInlineSourceRange(
         bodyFrom,
         literalSpaces,
       );
-      if (matches(candidate)) {
+      if (matchesUnits(candidate, keys)) {
         units = candidate;
         break;
       }
@@ -12362,14 +12139,11 @@ function serializeLosslessList(
   // editor gives it (a lift keeping later numbers) is the class's counter, set before the first
   // item.
   const exam = latexExamItemCommand(meta.environment) !== null;
-  const examStart = exam ? Number(node.attrs?.start ?? 1) : 1;
+  const start = Number(node.attrs?.start ?? 1);
+  const examStart = exam ? start : 1;
   if (
     exam &&
-    (node.type !== "orderedList" ||
-      node.attrs?.latexListOptions ||
-      node.attrs?.resume === true ||
-      !Number.isSafeInteger(examStart) ||
-      examStart < 1)
+    (node.type !== "orderedList" || node.attrs?.latexListOptions || node.attrs?.resume === true)
   )
     return null;
   const environment = exam
@@ -12377,19 +12151,14 @@ function serializeLosslessList(
     : node.type === "bulletList"
       ? "itemize"
       : "enumerate";
-  const start = Number(node.attrs?.start ?? 1);
-  if (!Number.isSafeInteger(start) || start < 1) return null;
-  const options =
-    environment === "enumerate"
-      ? latexListOptionsSource(node.attrs?.latexListOptions, start, node.attrs?.resume === true)
-      : "";
+  const options = listOpeningOptions(node, environment, start);
   if (options === null) return null;
   const oldItems =
     original?.content ?? parseList(meta.raw, 0, visualSetup(meta.raw))?.content ?? [];
   const authoredParagraphs = authoredListParagraphs(meta.items.flatMap((owner) => owner.blocks));
   const claimedUnits = new Set<number>();
   const used = new Set<number>();
-  const eol = meta.raw.includes("\r\n") ? "\r\n" : "\n";
+  const eol = sourceLineEnding(meta.raw);
   const values: string[] = [];
   const itemOwners: number[] = [];
   const splitValues = new Map<number, string>();
@@ -12822,7 +12591,7 @@ const SOURCE_WRAPPERS = new Set(["heading", "blockquote", "bulletList", "ordered
  */
 function respellsProse(block: InlineSourceBlock) {
   if (!["paragraph", ...SOURCE_WRAPPERS].includes(block.node.type ?? "")) return false;
-  const eol = block.source.includes("\r\n") ? "\r\n" : "\n";
+  const eol = sourceLineEnding(block.source);
   return serializeLatexVisualBlock(block.node)?.replace(/\r?\n/gu, eol) !== block.source;
 }
 
@@ -13122,14 +12891,9 @@ function minimallyPatchedBlock(
   const previousKeys = completeUnits
     ? inlineEditorUnits(block.node.content ?? []).map(latexVisualNodeSignature)
     : null;
-  const matchesPrevious = (units: readonly InlineSourceUnit[] | null) =>
-    units &&
-    previousKeys &&
-    units.length === previousKeys.length &&
-    units.every((unit, index) => unit.key === previousKeys[index]);
-  if (completeUnits && !matchesPrevious(completeUnits))
+  if (previousKeys && !matchesUnits(completeUnits, previousKeys))
     completeUnits = blockInlineSourceUnits(block, block.source, 0, true);
-  const completeMatches = matchesPrevious(completeUnits);
+  const completeMatches = previousKeys && matchesUnits(completeUnits, previousKeys);
   const trimmed: readonly [number, number] =
     (before !== null && block.source === escapeText(before)) || completeMatches
       ? [0, block.source.length]
@@ -13141,15 +12905,11 @@ function minimallyPatchedBlock(
   const after = plainText(next.content);
   if (before !== null && after !== null && block.source.slice(from, to) === escapeText(before)) {
     // Only the changed text is written: the text around it keeps its bytes.
-    let head = 0;
-    while (head < before.length && head < after.length && before[head] === after[head]) head++;
-    let tail = 0;
-    while (
-      tail < before.length - head &&
-      tail < after.length - head &&
-      before.at(-1 - tail) === after.at(-1 - tail)
-    )
-      tail++;
+    const { prefix: head, suffix: tail } = matchingEnds(
+      before.length,
+      after.length,
+      (i, j) => before[i] === after[j],
+    );
     const left = block.source.slice(0, from) + escapeText(before.slice(0, head));
     const right = escapeText(before.slice(before.length - tail)) + block.source.slice(to);
     if (left + escapeText(before.slice(head, before.length - tail)) + right === block.source)
@@ -13170,15 +12930,8 @@ function minimallyPatchedBlock(
   // shifts: equal wrappers are told apart by their place. What is written is checked with them.
   const was = oldUnits.map((unit) => latexVisualNodeSignature(latexWithoutWrapperRuns(unit.node)));
   const now = nextUnits.map((node) => latexVisualNodeSignature(latexWithoutWrapperRuns(node)));
-  let prefix = 0;
-  while (prefix < oldUnits.length && prefix < keys.length && was[prefix] === now[prefix]) prefix++;
-  let suffix = 0;
-  while (
-    suffix < oldUnits.length - prefix &&
-    suffix < keys.length - prefix &&
-    was.at(-1 - suffix) === now.at(-1 - suffix)
-  )
-    suffix++;
+  const same = (i: number, j: number) => was[i] === now[j];
+  let { prefix, suffix } = matchingEnds(was.length, now.length, same);
   // The editor's own ranges: every unit it did not change keeps its source.
   const base = latexProseEditBase(block.node.content ?? []);
   const edit = latexProseEdit(next);
@@ -13192,11 +12945,12 @@ function minimallyPatchedBlock(
   } else {
     // Without them, where a change among repeated units happened is unknown: placed after
     // the longest common start or before the longest common end, it must give the same bytes.
-    const shorter = Math.min(oldUnits.length, keys.length);
-    let endSuffix = 0;
-    while (endSuffix < shorter && was.at(-1 - endSuffix) === now.at(-1 - endSuffix)) endSuffix++;
-    let endPrefix = 0;
-    while (endPrefix < shorter - endSuffix && was[endPrefix] === now[endPrefix]) endPrefix++;
+    const { prefix: endPrefix, suffix: endSuffix } = matchingEnds(
+      was.length,
+      now.length,
+      same,
+      "end",
+    );
     const unchanged = prefix === oldUnits.length && prefix === keys.length;
     if (!unchanged && (endPrefix !== prefix || endSuffix !== suffix)) {
       const placed = (head: number, tail: number) =>
@@ -13263,6 +13017,10 @@ function minimallyPatchedBlock(
       acrossStyles = () => latexSlicedPatch(block, from, to, oldUnits, nextUnits, prefix, suffix);
   }
   const oldEnd = oldUnits.length - suffix;
+  const matchesCandidate = (candidate: string, literalSpaces = false) => {
+    const inline = candidate.slice(from, to + candidate.length - block.source.length);
+    return matchesUnits(blockInlineSourceUnits(block, inline, from, literalSpaces), keys);
+  };
   /** The block patched around unchanged anchor units, each keeping its source; null if unproved. */
   const patchedAround = (
     anchors: readonly {
@@ -13308,14 +13066,7 @@ function minimallyPatchedBlock(
       sourceAt = anchor.unit.to;
     }
     candidate += block.source.slice(to);
-    const units = blockInlineSourceUnits(
-      block,
-      candidate.slice(from, to + candidate.length - block.source.length),
-      from,
-    );
-    return units?.length === keys.length && units.every((unit, index) => unit.key === keys[index])
-      ? candidate
-      : null;
+    return matchesCandidate(candidate) ? candidate : null;
   };
   // Several edits published together: the units between them that did not change keep
   // their source. Matching from the start and from the end must agree.
@@ -13323,25 +13074,7 @@ function minimallyPatchedBlock(
     const old = was.slice(prefix, oldEnd);
     const desired = now.slice(prefix, keys.length - suffix);
     if (!old.length || !desired.length || old.length * desired.length > 250_000) return [];
-    const a = fromEnd ? [...old].reverse() : old;
-    const b = fromEnd ? [...desired].reverse() : desired;
-    const lengths = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
-    for (let i = a.length - 1; i >= 0; i--)
-      for (let j = b.length - 1; j >= 0; j--)
-        lengths[i]![j] =
-          a[i] === b[j]
-            ? lengths[i + 1]![j + 1]! + 1
-            : Math.max(lengths[i + 1]![j]!, lengths[i]![j + 1]!);
-    const pairs: [number, number][] = [];
-    for (let i = 0, j = 0; i < a.length && j < b.length;) {
-      if (a[i] === b[j]) pairs.push([i++, j++]);
-      else if (lengths[i + 1]![j]! >= lengths[i]![j + 1]!) i++;
-      else j++;
-    }
-    const ordered = fromEnd
-      ? pairs.map(([i, j]) => [a.length - 1 - i, b.length - 1 - j] as const).reverse()
-      : pairs;
-    return ordered.map(([i, j]) => ({
+    return matchingPairs(old, desired, fromEnd).map(([i, j]) => ({
       unit: oldUnits[prefix + i]!,
       index: prefix + i,
       position: prefix + j,
@@ -13520,7 +13253,7 @@ function minimallyPatchedBlock(
           const preserved = preserveSourceComments(
             block.source.slice(start, end),
             inserted,
-            block.source.includes("\r\n") ? "\r\n" : "\n",
+            sourceLineEnding(block.source),
             block.source.slice(end),
             movablePieces(oldUnits.slice(prefix, oldEnd).map((unit) => unit.node)),
           );
@@ -13532,21 +13265,7 @@ function minimallyPatchedBlock(
           // The block classifier trims boundary whitespace when reopening source.
           // Validate the edited inline argument itself so a still-typing trailing
           // space can stay in the guarded snapshot without rewriting its wrappers.
-          let candidateUnits = blockInlineSourceUnits(
-            block,
-            candidate.slice(from, to + candidate.length - block.source.length),
-            from,
-          );
-          const matches = (units: readonly InlineSourceUnit[] | null) =>
-            units?.length === keys.length && units.every((unit, index) => unit.key === keys[index]);
-          if (!matches(candidateUnits))
-            candidateUnits = blockInlineSourceUnits(
-              block,
-              candidate.slice(from, to + candidate.length - block.source.length),
-              from,
-              true,
-            );
-          if (matches(candidateUnits)) return candidate;
+          if (matchesCandidate(candidate) || matchesCandidate(candidate, true)) return candidate;
           // The looser comparison trims edge spaces, so it cannot prove a change to printed
           // spaces, and an unchanged source never carries a changed paragraph.
           if (commandPart || candidate === block.source) continue;
@@ -13599,7 +13318,7 @@ function patchScientificStructure(
   );
   if (!body) return null;
   let changedBody = body.source;
-  const eol = block.source.includes("\r\n") ? "\r\n" : "\n";
+  const eol = sourceLineEnding(block.source);
   if (!originalBody.trim() && changedBody.trim() && !/[\r\n]$/u.test(changedBody))
     changedBody += eol;
   if (ranges.command)
@@ -13637,7 +13356,7 @@ function patchRichTextBlock(block: LatexVisualSourceBlock, next: JSONContent): s
   if (kind !== "scientific" && kind !== "abstract") return null;
   const meta = original.attrs.sourceMeta;
   if (!meta || typeof meta !== "object") return null;
-  const patches: { from: number; to: number; value: string }[] = [];
+  const patches: FieldPatch[] = [];
   for (const field of kind === "scientific" ? ["body", "title"] : ["body"]) {
     const value = next.attrs?.[field];
     if (typeof value !== "string") return null;
@@ -13670,7 +13389,7 @@ function patchRichTextBlock(block: LatexVisualSourceBlock, next: JSONContent): s
         value: preserveSourceComments(
           argument.source,
           "",
-          block.source.includes("\r\n") ? "\r\n" : "\n",
+          sourceLineEnding(block.source),
           block.source.slice(argument.end),
         ),
       });
@@ -13700,7 +13419,7 @@ function patchRichTextBlock(block: LatexVisualSourceBlock, next: JSONContent): s
             : { from: range.from, to: range.to, value: "" },
         );
       else if (label) {
-        const eol = block.source.includes("\r\n") ? "\r\n" : "\n";
+        const eol = sourceLineEnding(block.source);
         patches.push({
           from: meta.openingTo,
           to: meta.openingTo,
@@ -14753,7 +14472,7 @@ function planLatexVisualDocumentChange(
       structural: false,
     };
   }
-  const eol = source.includes("\r\n") ? "\r\n" : "\n";
+  const eol = sourceLineEnding(source);
   const split = oldChanged.length === 1 ? splitParagraphSource(oldChanged[0]!, newChanged) : null;
   let listPatches: readonly DocumentSourcePatch[] | undefined;
   const authoredParagraphs = oldChanged.some((block) =>
