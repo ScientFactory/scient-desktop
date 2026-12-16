@@ -1,5 +1,5 @@
 import { updateClientSettings } from "../../hooks/useSettings";
-import { render as _fixtureRender, type Screen, act } from "../../../test/render";
+import { render as _fixtureRender, act } from "../../../test/render";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Editor } from "@tiptap/core";
 
@@ -36,9 +36,7 @@ describe("visual LaTeX page layout", () => {
   const undoKeyboard = () =>
     userEvent.keyboard(isMacKeyboard() ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}");
   it("offers an accepted checkpoint before an outside update when recovery storage is occupied", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const key = "browser-statement-test";
     const slot = `scient:latex-visual-draft:source:${key}`;
@@ -74,7 +72,7 @@ describe("visual LaTeX page layout", () => {
         />
       );
     }
-    const render = () => _fixture.root0.rerender(<SourceHarness />);
+    const render = () => _fixture.screen.rerender(<SourceHarness />);
     await render();
     await expect
       .poll(() => _fixture.container.querySelector(".scient-latex-visual-document"))
@@ -125,9 +123,7 @@ describe("visual LaTeX page layout", () => {
   });
 
   it("retains a composing title and its focus when document preparation is refused", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     let current = String.raw`\documentclass{article}
 \newtheorem{theorem}{Theorem}
@@ -164,7 +160,7 @@ Body.
         />
       );
     }
-    await _fixture.root0.rerender(<Harness />);
+    await _fixture.screen.rerender(<Harness />);
     await expect
       .poll(() => _fixture.container.querySelector(".scient-latex-statement-title-text"))
       .toBeTruthy();
@@ -213,27 +209,22 @@ Body.
     expect(finishing.current?.()).toBe(true);
   });
 
-  async function _setupFixture0(_fixture: _Fixture) {
+  type _Fixture = Awaited<ReturnType<typeof setup>>;
+  async function setup() {
+    await using resources = new AsyncDisposableStack();
     clearVisualDraft("browser-statement-test");
+    resources.defer(() => clearVisualDraft("browser-statement-test"));
     await page.viewport(1400, 900);
-    _fixture.container = document.createElement("div");
-    Object.assign(_fixture.container.style, { width: "1200px", height: "900px" });
-    document.body.append(_fixture.container);
-    _fixture.root0 = _fixture.stack.use(
-      await _fixtureRender(null, { container: _fixture.container, router: false }),
-    );
-  }
-
-  async function _cleanupFixture1(_fixture: _Fixture) {
-    await _fixture.root0.unmount();
-    _fixture.container.remove();
-    clearVisualDraft("browser-statement-test");
+    // Layout is measured in the bounded editor, independent of navigation.
+    const screen = resources.use(await _fixtureRender(null, { router: false }));
+    const container = screen.container;
+    Object.assign(container.style, { width: "1200px", height: "900px" });
+    const stack = resources.move();
+    return { container, screen, [Symbol.asyncDispose]: () => stack.disposeAsync() };
   }
 
   it("saves and undoes a compound prose edit without rewriting protected commands", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const original =
       "\\documentclass{article}\n\\begin{document}\n" +
@@ -262,7 +253,7 @@ Body.
         />
       );
     }
-    await _fixture.root0.rerender(<Harness />);
+    await _fixture.screen.rerender(<Harness />);
     const editor = () =>
       (
         _fixture.container.querySelector(".scient-latex-visual-document") as
@@ -296,9 +287,7 @@ Body.
   });
 
   it("opens a new footnote's text field, so typing goes into the note", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     await updateClientSettings({ formattingRowVisible: true });
     // The review's probe: the next keystroke replaced the empty note.
@@ -319,9 +308,7 @@ Body.
   });
 
   it("lifts quoted prose with Backspace as Paragraph does, keeping its bytes", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     // The review's probe: Backspace at Alpha made no write.
     const body = "Before.\n\\begin{quote}\nAlpha \\textit{B}\n\\end{quote}\nAfter.";
@@ -335,9 +322,7 @@ Body.
   });
 
   it("lifts a one-item list beside prose with Backspace or Shift-Tab", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     // The review's probe: both keys made no write without blank lines around the list.
     for (const [environment, key] of [
@@ -360,9 +345,7 @@ Body.
   });
 
   it("lifts a middle numbered item with Shift-Tab and keeps the next number, in one undo", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     // The review's probe: Shift-Tab at Alpha restarted C at 1.
     const body = "Intro.\n\n\\begin{enumerate}\n\\item A\n\\item Alpha\n\\item C\n\\end{enumerate}";
@@ -415,15 +398,13 @@ Body.
         />
       );
     }
-    await _fixture.root0.rerender(<Harness />);
+    await _fixture.screen.rerender(<Harness />);
     await readingViewReady(_fixture);
     return () => current;
   }
 
   it("edits the exact source of a scientific block with unsupported commands", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const onOpenResult = vi.fn();
     const raw =
@@ -452,7 +433,7 @@ Body.
         />
       );
     }
-    await _fixture.root0.rerender(<Harness />);
+    await _fixture.screen.rerender(<Harness />);
     await expect
       .poll(() => onOpenResult.mock.calls[0]?.[0])
       .toEqual({
@@ -468,9 +449,7 @@ Body.
   });
 
   it("moves out of a figure's maths caption on Tab", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     // The review's probe: after Tab, a typed Q landed in the caption.
     let current =
@@ -498,7 +477,7 @@ Body.
         />
       );
     }
-    await _fixture.root0.rerender(<Harness />);
+    await _fixture.screen.rerender(<Harness />);
     const caption = () =>
       _fixture.container.querySelector<HTMLElement>(
         ".scient-latex-figure-preview figcaption [contenteditable='true']",
@@ -514,9 +493,7 @@ Body.
   });
 
   it("removes an emptied maths caption and its label on a further Backspace", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     // The review's probe: the emptied caption kept \\caption[short]{} and \\label{a}.
     let current =
@@ -544,7 +521,7 @@ Body.
         />
       );
     }
-    await _fixture.root0.rerender(<Harness />);
+    await _fixture.screen.rerender(<Harness />);
     const caption = () =>
       _fixture.container.querySelector<HTMLElement>(
         ".scient-latex-figure-preview figcaption [contenteditable='true']",
@@ -567,9 +544,7 @@ Body.
   });
 
   it("shows a source box as left-to-right monospace with its reason in the tooltip", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const raw =
       "\\begin{theorem}\nA long line of words that would be justified.\n\\custom{Keep}\n\\end{theorem}";
@@ -590,7 +565,7 @@ Body.
         />
       );
     }
-    await _fixture.root0.rerender(<Harness />);
+    await _fixture.screen.rerender(<Harness />);
     const box = () => _fixture.container.querySelector<HTMLElement>(".scient-latex-visual-raw");
     await expect.poll(box).toBeTruthy();
     const pre = box()!.querySelector("pre")!;
@@ -605,22 +580,3 @@ Body.
     expect(box()!.querySelectorAll(":scope > p")).toHaveLength(0);
   });
 });
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    container: undefined! as HTMLDivElement,
-    stack,
-    cleanup,
-    root0: undefined! as Screen,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;

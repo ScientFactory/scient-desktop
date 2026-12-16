@@ -43,7 +43,7 @@ const typing = (baseSource: string, text: string) =>
     content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] },
   });
 
-async function _cleanupFixture0(_fixture: _Fixture) {
+function clearTestState() {
   clearVisualDraft(KEY);
   clearTypingDraft(KEY);
   localStorage.clear();
@@ -54,10 +54,8 @@ const SOURCE = `scient:latex-visual-draft:source:${KEY}`;
 const parked = () => JSON.parse(localStorage.getItem(PARKED) ?? "[]") as unknown[];
 
 describe("saved object field input", () => {
-  it("offers orphaned field input as readable recovery before retiring its original slot", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("offers orphaned field input as readable recovery before retiring its original slot", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const slot = `scient.latex.field:${KEY}:old-object:title`;
     localStorage.setItem(slot, JSON.stringify({ base: "old title", text: "unsaved title" }));
     const startup = readStartupRecovery(KEY, { source: tex("Object removed") });
@@ -67,10 +65,8 @@ describe("saved object field input", () => {
     expect(localStorage.getItem(slot)).toBeNull();
   });
 
-  it("retains the live field when making a recovery copy during an outside update", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("retains the live field when making a recovery copy during an outside update", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const slot = `scient.latex.field:${KEY}:object:body`;
     const record = JSON.stringify({ base: "body", text: "unfinished input" });
     localStorage.setItem(slot, record);
@@ -81,10 +77,8 @@ describe("saved object field input", () => {
     expect(parked()).toHaveLength(1);
   });
 
-  it("keeps the original slot available when recovery storage is full", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("keeps the original slot available when recovery storage is full", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const slot = `scient.latex.field:${KEY}:object:title`;
     const record = JSON.stringify({ base: "title", text: "unsaved" });
     localStorage.setItem(slot, record);
@@ -112,9 +106,8 @@ function withoutRoomToPark<T>(run: () => T): T {
 }
 
 describe("recovery when a document opens", () => {
-  it("keeps two large projects recoverable without serializing their unchanged chapters", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  it("keeps two large projects recoverable without serializing their unchanged chapters", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const unchanged = "Ordinary text. ".repeat(185000);
     const keys = ["book-a", "book-b"];
     try {
@@ -138,9 +131,8 @@ describe("recovery when a document opens", () => {
     }
   });
 
-  it("retains the last project on failure and never overwrites or confirms a competing chapter", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  it("retains the last project on failure and never overwrites or confirms a competing chapter", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const book = (source: string) => tex("Other chapter. ".repeat(20) + source);
     const checkpoint = (source: string) =>
       checkpointVisualDraft(KEY, book(source), "r1", [
@@ -187,10 +179,8 @@ describe("recovery when a document opens", () => {
     }
   });
 
-  it("reinstalls a typing snapshot only over the source it was typed on", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("reinstalls a typing snapshot only over the source it was typed on", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     typing(tex("Base"), "Base and more");
     const startup = readStartupRecovery(KEY, { source: tex("Base") });
     expect(startup.typing?.baseSource).toBe(tex("Base"));
@@ -200,10 +190,8 @@ describe("recovery when a document opens", () => {
     expect(readTypingDraft(KEY)).not.toBeNull();
   });
 
-  it("parks a typing snapshot from an older file as recovered source, never reinstalling it", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("parks a typing snapshot from an older file as recovered source, never reinstalling it", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     typing(tex("Base"), "Base and more");
     const startup = readStartupRecovery(KEY, { source: tex("Base\n\nAgent paragraph.") });
     expect(startup.typing).toBeNull();
@@ -218,10 +206,8 @@ describe("recovery when a document opens", () => {
     expect(parked()).toHaveLength(1);
   });
 
-  it("parks a source copy with its base revision and frees the live slot", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("parks a source copy with its base revision and frees the live slot", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     checkpointVisualDraft(KEY, tex("Mine"), "r1");
     flushVisualDraft(KEY);
     const { recovery } = readStartupRecovery(KEY, { source: tex("File") });
@@ -230,10 +216,8 @@ describe("recovery when a document opens", () => {
     expect(isRecoveryStored(KEY, recovery!)).toBe(true);
   });
 
-  it("offers the newest work first and keeps the rest", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("offers the newest work first and keeps the rest", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     typing(tex("Base"), "Typed later");
     checkpointVisualDraft(KEY, tex("Source copy"), "r1");
     flushVisualDraft(KEY);
@@ -244,10 +228,8 @@ describe("recovery when a document opens", () => {
     expect(readStoredRecovery(KEY)).toMatchObject({ origin: "typing", source: tex("Typed later") });
   });
 
-  it("considers only stored records, never this window's unwritten checkpoint", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("considers only stored records, never this window's unwritten checkpoint", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     // This window is mid-session with an unwritten checkpoint; another window
     // stored different work. Only the stored record is recovered work.
     localStorage.setItem(SOURCE, JSON.stringify({ source: tex("Theirs"), baseRevision: "r2" }));
@@ -260,10 +242,8 @@ describe("recovery when a document opens", () => {
     expect(readVisualDraft(KEY)).toEqual({ source: tex("Ours, unwritten"), baseRevision: "r1" });
   });
 
-  it("leaves a snapshot that converts to exactly what the editor holds", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("leaves a snapshot that converts to exactly what the editor holds", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     // The editor's source may be an unsaved buffer, so the snapshot is not removed.
     typing(tex("Base"), "Same as buffer");
     const startup = readStartupRecovery(KEY, { source: tex("Same as buffer") });
@@ -271,10 +251,8 @@ describe("recovery when a document opens", () => {
     expect(readTypingDraft(KEY)).not.toBeNull();
   });
 
-  it("adopts a stored copy equal to the opening source and checkpoints later writing", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("adopts a stored copy equal to the opening source and checkpoints later writing", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const stored = JSON.stringify({ source: tex("Same"), baseRevision: "r1" });
     localStorage.setItem(SOURCE, stored);
     expect(readStartupRecovery(KEY, { source: tex("Same") }).recovery).toBeNull();
@@ -286,10 +264,8 @@ describe("recovery when a document opens", () => {
     expect(readVisualDraft(KEY)).toEqual({ source: tex("Same, then more"), baseRevision: "r1" });
   });
 
-  it("does not replace a different record written after adopting the opening checkpoint", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("does not replace a different record written after adopting the opening checkpoint", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     localStorage.setItem(SOURCE, JSON.stringify({ source: tex("Same"), baseRevision: "r1" }));
     expect(readStartupRecovery(KEY, { source: tex("Same") }).recovery).toBeNull();
     checkpointVisualDraft(KEY, tex("Same, then more"), "r1");
@@ -306,10 +282,8 @@ describe("recovery when a document opens", () => {
     expect(readVisualDraft(KEY)).toEqual({ source: tex("Same, then more"), baseRevision: "r1" });
   });
 
-  it("adopts an explicitly applied live-source record before rebasing its checkpoint", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("adopts an explicitly applied live-source record before rebasing its checkpoint", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const source = tex("Recovered");
     localStorage.setItem(SOURCE, JSON.stringify({ source, baseRevision: "r1" }));
     const { recovery } = withoutRoomToPark(() => readStartupRecovery(KEY, { source: tex("File") }));
@@ -330,10 +304,8 @@ describe("recovery when a document opens", () => {
     });
   });
 
-  it("does not claim another window's replacement when journaling applied live-source work", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("does not claim another window's replacement when journaling applied live-source work", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const source = tex("Recovered");
     localStorage.setItem(SOURCE, JSON.stringify({ source, baseRevision: "r1" }));
     const { recovery } = withoutRoomToPark(() => readStartupRecovery(KEY, { source: tex("File") }));
@@ -352,10 +324,8 @@ describe("recovery when a document opens", () => {
     expect(localStorage.getItem(SOURCE)).toBe(theirs);
   });
 
-  it("offers the same recovered source once, whatever revision each copy was based on", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("offers the same recovered source once, whatever revision each copy was based on", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     checkpointVisualDraft(KEY, tex("Mine"), "r1");
     flushVisualDraft(KEY);
     readStartupRecovery(KEY, { source: tex("File") });
@@ -370,10 +340,8 @@ describe("recovery when a document opens", () => {
 });
 
 describe("readable text of writing that cannot be converted", () => {
-  it("includes writing kept in attributes, block by block", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("includes writing kept in attributes, block by block", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const text = readableSnapshotText({
       type: "doc",
       content: [
@@ -392,10 +360,8 @@ describe("readable text of writing that cannot be converted", () => {
     expect(text).toBe("Before typed\n\nMy abstract writing\n\nE = mc^2\n\nAfter typed");
   });
 
-  it("reads a raw block as its source, not its display label", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("reads a raw block as its source, not its display label", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     // As the editor stores it: the label is presentation, the source is the writing.
     expect(
       readableSnapshotText({
@@ -421,10 +387,8 @@ describe("readable text of writing that cannot be converted", () => {
     ).toBe("\\newcommand{\\only}{Only copy}\n\nSee \\cite{knuth}.");
   });
 
-  it("includes labels, equation tags and paths typed into fields", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("includes labels, equation tags and paths typed into fields", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const text = readableSnapshotText({
       type: "doc",
       content: [
@@ -462,10 +426,8 @@ describe("readable text of writing that cannot be converted", () => {
     );
   });
 
-  it("uses a block's original source only when it has no other writing", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("uses a block's original source only when it has no other writing", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     expect(
       readableSnapshotText({
         type: "doc",
@@ -480,18 +442,14 @@ describe("readable text of writing that cannot be converted", () => {
     ).toBe("\\begin{tikzpicture}\\end{tikzpicture}\n\nNew");
   });
 
-  it("returns the snapshot itself when nothing readable can be extracted", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("returns the snapshot itself when nothing readable can be extracted", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const snapshot = { type: "doc", content: [{ type: "mystery", attrs: { payload: 7 } }] };
     expect(JSON.parse(readableSnapshotText(snapshot))).toEqual(snapshot);
   });
 
-  it("never throws on malformed stored content", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("never throws on malformed stored content", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     for (const bad of [
       null,
       7,
@@ -508,10 +466,8 @@ describe("readable text of writing that cannot be converted", () => {
 });
 
 describe("another window sharing the same storage", () => {
-  it("never removes a source copy another window replaced", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("never removes a source copy another window replaced", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     checkpointVisualDraft(KEY, tex("A"), "r1");
     flushVisualDraft(KEY);
     expect(readVisualDraft(KEY)).toEqual({ source: tex("A"), baseRevision: "r1" });
@@ -527,10 +483,8 @@ describe("another window sharing the same storage", () => {
     expect(JSON.parse(localStorage.getItem(SOURCE)!).source).toBe(tex("B"));
   });
 
-  it("parks the record that is in storage now, not one read earlier", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("parks the record that is in storage now, not one read earlier", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     checkpointVisualDraft(KEY, tex("A"), "r1");
     flushVisualDraft(KEY);
     localStorage.setItem(SOURCE, JSON.stringify({ source: tex("B"), baseRevision: "r2" }));
@@ -550,10 +504,8 @@ describe("a typing snapshot the editor cannot load", () => {
       },
     });
 
-  it("is parked as readable text and leaves the live slot", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("is parked as readable text and leaves the live slot", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     unloadable();
     const original = typingDraftIdentity(KEY);
     const recovery = parkUninstalledTypingDraft(KEY);
@@ -569,10 +521,8 @@ describe("a typing snapshot the editor cannot load", () => {
     expect(parked()[0]).toMatchObject({ snapshot: original });
   });
 
-  it("stays in its slot, marked as not parked, when it cannot be parked", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("stays in its slot, marked as not parked, when it cannot be parked", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     unloadable();
     const recovery = withoutRoomToPark(() => parkUninstalledTypingDraft(KEY));
     expect(recovery).toMatchObject({ source: null, text: "Only copy of writing", parked: false });
@@ -581,10 +531,8 @@ describe("a typing snapshot the editor cannot load", () => {
 });
 
 describe("work that cannot be parked", () => {
-  it("is offered from its live slot, which is left untouched", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("is offered from its live slot, which is left untouched", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     checkpointVisualDraft(KEY, tex("Mine"), "r1");
     flushVisualDraft(KEY);
     const { recovery, typing: reinstall } = withoutRoomToPark(() =>
@@ -598,10 +546,8 @@ describe("work that cannot be parked", () => {
     expect(readVisualDraft(KEY)).toBeNull();
   });
 
-  it("is not replaced by a checkpoint this window had not written yet", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("is not replaced by a checkpoint this window had not written yet", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     // An older checkpoint of this window is still unwritten; another window
     // stored the work that is now offered from the slot.
     const theirs = { source: tex("Theirs"), baseRevision: "r2" };
@@ -618,10 +564,8 @@ describe("work that cannot be parked", () => {
     expect(readVisualDraft(KEY)).toEqual({ source: tex("Ours, unwritten"), baseRevision: "r1" });
   });
 
-  it("keeps guarding the slot for another editor of the same document", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("keeps guarding the slot for another editor of the same document", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     // Offered from its slot over F, with an older checkpoint of this window unwritten.
     const record = { source: tex("R"), baseRevision: "r1" };
     localStorage.setItem(SOURCE, JSON.stringify(record));
@@ -638,10 +582,8 @@ describe("work that cannot be parked", () => {
     expect(isRecoveryStored(KEY, first.recovery!)).toBe(true);
   });
 
-  it("stops guarding the slot once the record's source is saved", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("stops guarding the slot once the record's source is saved", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     localStorage.setItem(SOURCE, JSON.stringify({ source: tex("R"), baseRevision: "r1" }));
     checkpointVisualDraft(KEY, tex("Older"), "r0");
     withoutRoomToPark(() => readStartupRecovery(KEY, { source: tex("File") }));
@@ -656,10 +598,8 @@ describe("work that cannot be parked", () => {
     expect(readVisualDraft(KEY)).toEqual({ source: tex("R, then more"), baseRevision: "r2" });
   });
 
-  it("preserves another window's replacement until that exact record is resolved", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("preserves another window's replacement until that exact record is resolved", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     localStorage.setItem(SOURCE, JSON.stringify({ source: tex("Theirs"), baseRevision: "r2" }));
     const first = withoutRoomToPark(() => readStartupRecovery(KEY, { source: tex("File") }));
     const newer = JSON.stringify({ source: tex("Newer"), baseRevision: "r3" });
@@ -681,10 +621,8 @@ describe("work that cannot be parked", () => {
     expect(readVisualDraft(KEY)).toEqual({ source: tex("Ours"), baseRevision: "r3" });
   });
 
-  it("holds back a typing snapshot that would otherwise be reinstalled", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("holds back a typing snapshot that would otherwise be reinstalled", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     // Reinstalled typing is converted and checkpointed into the slot the
     // unparked work still occupies, so it waits until that work is resolved.
     typing(tex("File"), "File and more");
@@ -700,10 +638,8 @@ describe("work that cannot be parked", () => {
     expect(next.recovery).toBeNull();
   });
 
-  it("offers the source slot before a typing snapshot that cannot be parked either", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("offers the source slot before a typing snapshot that cannot be parked either", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     // Applying recovered work checkpoints into the source slot, so what that
     // slot holds has to be resolved before anything else is applied.
     typing(tex("Base"), "Base and more");
@@ -720,10 +656,8 @@ describe("work that cannot be parked", () => {
 describe("an edit that was never published", () => {
   const edit = tex("Heading made but not published");
 
-  it("is parked like work found on opening", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("is parked like work found on opening", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const recovery = parkUnpublishedSource(KEY, edit, "r1");
     expect(recovery).toMatchObject({
       origin: "source",
@@ -734,10 +668,8 @@ describe("an edit that was never published", () => {
     expect(readVisualDraft(KEY)).toBeNull();
   });
 
-  it("uses the live slot when it cannot be parked and the slot is free", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("uses the live slot when it cannot be parked and the slot is free", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const recovery = withoutRoomToPark(() => parkUnpublishedSource(KEY, edit, "r1"));
     expect(recovery).toMatchObject({ source: edit, parked: false });
     expect(readVisualDraft(KEY)).toEqual({ source: edit, baseRevision: "r1" });
@@ -749,10 +681,8 @@ describe("an edit that was never published", () => {
     expect(flushVisualDraft(KEY)).toBe(true);
   });
 
-  it("never takes a slot that holds other unsaved work", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("never takes a slot that holds other unsaved work", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const theirs = { source: tex("Another view's unsaved work"), baseRevision: "r3" };
     localStorage.setItem(SOURCE, JSON.stringify(theirs));
     const failed = vi.fn();
@@ -785,20 +715,16 @@ describe("an occupied slot while unstored work is offered", () => {
     return recovery;
   };
 
-  it("is not replaced by an older checkpoint this window still holds", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("is not replaced by an older checkpoint this window still holds", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     checkpointVisualDraft(KEY, tex("Older, unwritten"), "r0");
     offerUnstored();
     expect(flushVisualDraft(KEY)).toBe(false);
     expect(readVisualDraft(KEY)).toEqual(theirs);
   });
 
-  it("is not replaced when the unstored work is applied", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("is not replaced when the unstored work is applied", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const recovery = offerUnstored();
     expect(
       journalAppliedRecovery(
@@ -812,10 +738,8 @@ describe("an occupied slot while unstored work is offered", () => {
 });
 
 describe("acting only on the entry that was shown", () => {
-  it("removes one parked entry and leaves the others", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("removes one parked entry and leaves the others", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     checkpointVisualDraft(KEY, tex("A"), "r1");
     flushVisualDraft(KEY);
     const first = readStartupRecovery(KEY, { source: tex("File") }).recovery!;
@@ -831,10 +755,8 @@ describe("acting only on the entry that was shown", () => {
     expect(parked()).toHaveLength(1);
   });
 
-  it("removes a typing snapshot only if it is still the version read", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("removes a typing snapshot only if it is still the version read", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     typing(tex("Base"), "First");
     const identity = typingDraftIdentity(KEY)!;
     typing(tex("Base"), "Second, written by another view");
@@ -854,19 +776,15 @@ describe("the check made when recovered work is applied", () => {
   };
   const file = (source: string, singleFile = true) => ({ source, singleFile });
 
-  it("applies only against the exact source the user compared", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("applies only against the exact source the user compared", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     expect(canApplyRecovery(recovery, tex("Agent"), file(tex("Agent")))).toBe(true);
     // The file, or the unsaved writing in it, changed after the comparison.
     expect(canApplyRecovery(recovery, tex("Agent"), file(tex("Agent 2")))).toBe(false);
   });
 
-  it("never applies to a document assembled from several files", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("never applies to a document assembled from several files", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     expect(canApplyRecovery(recovery, tex("Base"), file(tex("Base"), false))).toBe(false);
 
     // A small book can use the original whole-source encoding. Removing
@@ -884,10 +802,8 @@ describe("the check made when recovered work is applied", () => {
     expect(canApplyRecovery(offered, "Root", file("Root"))).toBe(false);
   });
 
-  it("never applies writing that has no source form", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("never applies writing that has no source form", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     expect(canApplyRecovery({ ...recovery, source: null, text: "words" }, "x", file("x"))).toBe(
       false,
     );
@@ -895,10 +811,8 @@ describe("the check made when recovered work is applied", () => {
 });
 
 describe("comparison for display", () => {
-  it("reports separate changes separately, with the line in the current file", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("reports separate changes separately, with the line in the current file", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const current = ["one", "two", "three", "four", "five", "six"].join("\n");
     const recovered = ["one", "TWO", "three", "four", "six", "seven"].join("\n");
     expect(compareRecoveredSource(current, recovered)).toEqual([
@@ -908,10 +822,8 @@ describe("comparison for display", () => {
     ]);
   });
 
-  it("shows both sides of a change to the same region", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("shows both sides of a change to the same region", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     expect(compareRecoveredSource(tex("Base\n\nAgent paragraph."), tex("Monday text"))).toEqual([
       { line: 3, current: ["Base", "", "Agent paragraph."], recovered: ["Monday text"] },
     ]);
@@ -919,9 +831,8 @@ describe("comparison for display", () => {
 });
 
 describe("unapplied raw source recovery", () => {
-  it("offers exact incomplete input for copying after reopening on a different source", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  it("offers exact incomplete input for copying after reopening on a different source", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     localStorage.clear();
 
     const raw = "\\unsupported{incomplete\n😀";
@@ -929,9 +840,8 @@ describe("unapplied raw source recovery", () => {
     const recovery = readStartupRecovery("raw-test", { source: "outside source" }).recovery;
     expect(recovery).toMatchObject({ source: null, text: raw, parked: true });
   });
-  it("keeps the previous durable draft when the replacement cannot be stored", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  it("keeps the previous durable draft when the replacement cannot be stored", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     localStorage.clear();
 
     const first = parkUnappliedInput("raw-test", "first", "view-one", null);
@@ -948,9 +858,8 @@ describe("unapplied raw source recovery", () => {
     expect(isRecoveryStored("raw-test", first)).toBe(true);
     expect(readStartupRecovery("raw-test", { source: "outside" }).recovery?.text).toBe("first");
   });
-  it("coalesces one interaction without deleting another view's input", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  it("coalesces one interaction without deleting another view's input", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     localStorage.clear();
 
     const first = parkUnappliedInput("raw-test", "draft", "view-one", null);
@@ -963,20 +872,3 @@ describe("unapplied raw source recovery", () => {
     expect(isRecoveryStored("raw-test", latest)).toBe(true);
   });
 });
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    stack,
-    cleanup,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;

@@ -323,9 +323,12 @@ describe("retiring the project's recovery copy", () => {
     );
   }
 
-  async function _setupFixture0(_fixture: _Fixture) {
-    _fixture.stack.use(await _fixtureRender(null, { router: false }));
-    _fixture.stack.use(fakeTimers());
+  type _Fixture = Awaited<ReturnType<typeof setup>>;
+  async function setup() {
+    await using resources = new AsyncDisposableStack();
+    // The project fixture supplies file sessions directly.
+    resources.use(await _fixtureRender(null, { router: false }));
+    resources.use(fakeTimers());
     analyticsBegin.mockClear();
     analyticsFinish.mockClear();
     cwd = `/synthetic-retirement-${(workspace += 1)}`;
@@ -338,8 +341,6 @@ describe("retiring the project's recovery copy", () => {
     denied.clear();
     optimistic.clear();
     visual.props = null;
-    _fixture.containers = [];
-    _fixture.root0 = [];
     leases = [];
     writes = 0;
     writePaths = [];
@@ -369,14 +370,14 @@ describe("retiring the project's recovery copy", () => {
       subscribe: () => () => {},
       project: () => {},
     }));
-  }
-  async function _cleanupFixture1(_fixture: _Fixture) {
-    for (const root of _fixture.root0) await act(async () => await root.unmount());
-    for (const container of _fixture.containers) container.remove();
-    for (const lease of leases) lease.release();
-    clearVisualDraft(KEY);
-    for (const file of disk.keys()) clearVisualDraft(`${environmentId}\0${cwd}\0${file}`);
-    vi.unstubAllGlobals();
+    resources.defer(() => {
+      for (const lease of leases) lease.release();
+      clearVisualDraft(KEY);
+      for (const file of disk.keys()) clearVisualDraft(`${environmentId}\0${cwd}\0${file}`);
+      vi.unstubAllGlobals();
+    });
+    const stack = resources.move();
+    return { stack, screens: [] as Screen[], [Symbol.asyncDispose]: () => stack.disposeAsync() };
   }
 
   async function mount(_fixture: _Fixture, element: React.ReactElement) {
@@ -385,17 +386,14 @@ describe("retiring the project's recovery copy", () => {
     const root = _fixture.stack.use(
       await _fixtureRender(null, { container: container, router: false }),
     );
-    _fixture.containers.push(container);
-    _fixture.root0.push(root);
+    _fixture.screens.push(root);
     await act(async () => await root.rerender(element));
     return async (next: React.ReactElement) => await act(async () => await root.rerender(next));
   }
   const settle = async (ms: number) => await act(() => vi.advanceTimersByTimeAsync(ms));
 
   it("keeps a prepared owned edit and its exact undo across a same-owner filename rename", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const original = tex("% preserve 😀\r\nBefore \\textit{original} after.\r\n\\input{chapter}");
     disk.set(path, { source: original, revision: "r1" });
@@ -464,9 +462,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("rejects prepared authority when the same owner moves into another root directory", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const original = tex("Original body.");
     disk.set(path, { source: original, revision: "r1" });
@@ -501,9 +497,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("rejects prepared authority for a byte-equal replacement owner at a new filename", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const original = tex("Original body.");
     disk.set(path, { source: original, revision: "r1" });
@@ -525,9 +519,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("rejects selected-file authority after native bytes change away and back", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const original = tex("Original body.");
     disk.set(path, { source: original, revision: "r1" });
@@ -548,9 +540,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("routes pre-rename history inverses to the moved owner after a revision-only save receipt", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const original = tex("% exact 😀 bytes\r\nBefore \\textit{original} after.\r\n");
     disk.set(path, { source: original, revision: "r1" });
@@ -606,9 +596,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("keeps accepted native bytes and undo authority when a render echoes old selected props", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const original = tex("Original body.");
     disk.set(path, { source: original, revision: "r1" });
@@ -636,9 +624,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("keeps the newly included chapter out of root-only recovery before the render catches up", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
     const original = tex("Intro.");
     disk.set(path, { source: original, revision: "r1" });
     disk.set("chapter.tex", { source: "Short.", revision: "c1" });
@@ -663,9 +649,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("recovers both physical edits before the file timers and retires only after both receipts", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
     const original = tex("Intro.\n\n\\input{chapter}\n\n\\input{other}");
     disk.set(path, { source: original, revision: "r1" });
     disk.set("chapter.tex", { source: "Chapter.", revision: "c1" });
@@ -733,9 +717,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("clears a stored copy that equals a file with nothing unsaved", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     disk.set(path, { source: RECOVERED, revision: "r1" });
     localStorage.setItem(SLOT, record);
@@ -744,9 +726,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("reference confirmation flushes the selected file's actual session", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     disk.set(path, { source: tex("File"), revision: "r1" });
     const lease = acquire(path);
@@ -770,9 +750,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("assembles reference confirmation from selected and included confirmed baselines", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const manual = (body: string) =>
       `\\begin{thebibliography}{99}\n\\bibitem{known} ${body}\n\\end{thebibliography}\n`;
@@ -805,9 +783,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("confirms a saved manual reference in a writable root with a read-only TeX include", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     disk.set(path, {
       source: tex(
@@ -850,9 +826,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("confirms a reference without saving another file's draft it does not prove it reads", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     // The review's probe: `\input{a}` inside an import may read x/a.tex or a.tex, so neither is
     // shown, and a draft of a.tex in another tab is not the reference's to publish.
@@ -880,9 +854,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("keeps it when a second view opens while the file's session still has that source unsaved", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     disk.set(path, { source: tex("File"), revision: "r1" });
     // A first view put the source into the file's session; its write has not returned.
@@ -907,9 +879,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("keeps it when an included file returns while its session has unsaved work", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const withChapter = tex("Root intro.\n\n\\input{chapter}");
     const withoutChapter = tex("Root intro.");
@@ -951,9 +921,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("does not open a second saver for an included file another view already has open", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     disk.set("chapter.tex", { source: "Chapter text.\n", revision: "c1" });
     const chapter = acquire("chapter.tex");
@@ -987,9 +955,7 @@ describe("retiring the project's recovery copy", () => {
       ["Ending.\n", "prepend", "New Ending.\n"],
       ["Ending.\r\n", "prepend", "New Ending.\r\n"],
     ] as const)("%j %s reaches the chapter's own session", async ([original, side, expected]) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
+      await using _fixture = await setup();
 
       const root = tex("Root intro.\n\n\\input{chapter}");
       disk.set(path, { source: root, revision: "r1" });
@@ -1034,9 +1000,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("takes each keystroke typed at a newline-free chapter end, with no error or root draft", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const root = tex("Root intro.\n\n\\input{chapter}");
     disk.set(path, { source: root, revision: "r1" });
@@ -1079,9 +1043,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("assembles the project once for each accepted keystroke", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const root = tex("Root intro.\n\n\\input{chapter}");
     disk.set(path, { source: root, revision: "r1" });
@@ -1117,7 +1079,7 @@ describe("retiring the project's recovery copy", () => {
     const edited = (from: string, to: string) => visual.props!.source.replace(from, to);
     let rootEdits: ReturnType<typeof vi.fn<() => boolean>>;
 
-    async function _setupFixture2(_fixture: _Fixture) {
+    async function mountRootWithChapter(_fixture: _Fixture) {
       disk.set("chapter.tex", { source: "Chapter text.\n", revision: "c1" });
       rootEdits = vi.fn(() => true);
       await mount(_fixture, <FixedSurface source={root} onEdit={rootEdits} />);
@@ -1126,10 +1088,8 @@ describe("retiring the project's recovery copy", () => {
     }
 
     it("refuses a root declaration plus chapter edit before changing either file", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      await _setupFixture2(_fixture);
+      await using _fixture = await setup();
+      await mountRootWithChapter(_fixture);
 
       const chapter = acquire("chapter.tex");
       const before = visual.props!.source;
@@ -1172,9 +1132,7 @@ describe("retiring the project's recovery copy", () => {
     });
 
     it("keeps a refused quiet edit out of the project's error state", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
+      await using _fixture = await setup();
 
       // A typed prefix's conversion of a paragraph that continues into the chapter.
       const root = tex("Alpha \\input{chapter}");
@@ -1208,9 +1166,7 @@ describe("retiring the project's recovery copy", () => {
     });
 
     it("refuses one formatting range across two copies of a chapter, and takes it within one", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
+      await using _fixture = await setup();
 
       const root = tex("\\input{chapter}\n\n\\input{chapter}");
       disk.set("chapter.tex", { source: "Alpha.\n\nBeta.", revision: "c1" });
@@ -1264,10 +1220,8 @@ describe("retiring the project's recovery copy", () => {
     });
 
     it("keeps the project's recovery copy until that file's save lands", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      await _setupFixture2(_fixture);
+      await using _fixture = await setup();
+      await mountRootWithChapter(_fixture);
 
       // The Visual editor stores its copy when an edit is accepted; the project
       // must not retire it in the same update, before the session reports pending.
@@ -1294,10 +1248,8 @@ describe("retiring the project's recovery copy", () => {
     });
 
     it("refuses an edit made on text another view has since changed", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      await _setupFixture2(_fixture);
+      await using _fixture = await setup();
+      await mountRootWithChapter(_fixture);
 
       const chapter = acquire("chapter.tex");
       const stale = visual.props!.source;
@@ -1313,9 +1265,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("opens around a chapter that is not there and a file of the TeX distribution", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     // The review's probe and the lab manual's `\input epsf`: TeX's own epsf.tex is not a file
     // of the project. Both commands stay in place; the rest of the document opens.
@@ -1330,9 +1280,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("lets a clean chapter deleted on disk go and keeps the rest editable", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     // The review's probe: a chapter is there, then deleted, then back.
     const root = tex("Before.\n\n\\input{a}\n\n\\input{b}\n\nAfter.");
@@ -1371,9 +1319,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("opens no session for a chapter past the text limit", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const root = tex("\\input{a}\n\n\\input{b}\n\n\\input{c}");
     disk.set(path, { source: root, revision: "r1" });
@@ -1393,9 +1339,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("keeps a deleted chapter's unsaved text", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const root = tex("Before.\n\n\\input{a}\n\nAfter.");
     disk.set(path, { source: root, revision: "r1" });
@@ -1414,9 +1358,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("reads a package created after the document opened", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     // The review's probe: notes.sty is not there when the document opens, then is created.
     const root =
@@ -1434,9 +1376,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("opens a sibling subfile inside its root and saves an edit to it", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     // The review's probe: \subfile{a} with a.tex beside the root.
     const root = tex("Before.\n\n\\subfile{a}\n\nAfter.").replace(
@@ -1478,9 +1418,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("opens a chapter no document is found for on its own, its includes in place", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     // Two documents include the chapter, with different preambles: no root is chosen. TeX's
     // directory is not known, so \input{other} could be either file.
@@ -1518,9 +1456,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("opens around a chapter it may not read, never reading another file in its place", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     // TeX would read locked.tex, not the bare `locked` it tries after a missing one.
     const root = tex("Before.\n\n\\input{locked}");
@@ -1537,9 +1473,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("keeps the includes in place when a package of the document may not be read", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     // The review's probe: the package may set a search path, so `\input{a}` may not be a.tex.
     const root = tex("Before.\n\n\\input{a}").replace(
@@ -1559,9 +1493,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("opens a file on its own when the document chosen for it never reaches it", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     // The review's probe: a bare `\input a` in skipped text named main.tex as the document.
     disk.set(path, { source: tex("Other book.\n\\iffalse\n\\input a\n\\fi"), revision: "r1" });
@@ -1574,9 +1506,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("still saves and builds after an include is removed", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     disk.set("chapter.tex", { source: "Chapter text.\n", revision: "c1" });
     const render = await mount(
@@ -1592,9 +1522,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("shows an included file of another kind without taking over its saving", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     disk.set("data.txt", { source: "Plain data.\n", revision: "d1" });
     await mount(_fixture, <FixedSurface source={tex("Root intro.\n\n\\input{data.txt}")} />);
@@ -1604,7 +1532,7 @@ describe("retiring the project's recovery copy", () => {
     optimistic.set("data.txt", "Typed elsewhere, unsaved.\n");
     await act(
       async () =>
-        await _fixture.root0[0]!.rerender(
+        await _fixture.screens[0]!.rerender(
           <FixedSurface source={tex("Root intro.\n\n\\input{data.txt}")} />,
         ),
     );
@@ -1625,9 +1553,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("updates repeated appearances from one native edit and undoes exact bytes before rendering", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const root = tex("Root intro.\n\n\\input{chapter}\n\\input{chapter}");
     const original = "Before \\textit{original} after.\r\n";
@@ -1651,9 +1577,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("edits a raw included block at native offsets without rewriting root or neighboring source", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const root = tex("Root intro.\n\n\\input{chapter}");
     const original = "% keep 😀 comment\r\n\\unknown{original}\r\n";
@@ -1673,9 +1597,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it("edits native root declarations with a read-only include and restores exact source on undo", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const root = tex("Root intro.\n\n\\input{chapter}");
     disk.set(path, { source: root, revision: "r1" });
@@ -1710,22 +1632,3 @@ describe("retiring the project's recovery copy", () => {
     expect(writes).toBe(0);
   });
 });
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    containers: undefined! as HTMLDivElement[],
-    stack,
-    cleanup,
-    root0: undefined! as Screen[],
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;

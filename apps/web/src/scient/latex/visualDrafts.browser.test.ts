@@ -47,15 +47,13 @@ function readVisualDraft(key: string) {
   return readPersistedVisualDraft(key);
 }
 
-async function _cleanupFixture0(_fixture: _Fixture) {
+function clearTestState() {
   for (const key of keys) clearVisualDraft(key);
 }
 
 describe("Visual draft recovery", () => {
-  it("finds a queued checkpoint without taking an unrelated view's stored record", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("finds a queued checkpoint without taking an unrelated view's stored record", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const slot = "scient:latex-visual-draft:source:pending";
     const theirs = JSON.stringify({ source: before, baseRevision: "other-view" });
     localStorage.setItem(slot, theirs);
@@ -82,10 +80,8 @@ describe("Visual draft recovery", () => {
     });
   });
 
-  it("finds the persisted buffer until its exact save is acknowledged", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("finds the persisted buffer until its exact save is acknowledged", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     retain("confirmed", after);
     expect(flushVisualDraft("confirmed")).toBe(true);
     expect(readVisualDraftForSource("confirmed", after)?.source).toBe(after);
@@ -94,10 +90,8 @@ describe("Visual draft recovery", () => {
     expect(readVisualDraftForSource("confirmed", after)).toBeNull();
   });
 
-  it("replaces only its own successfully stored checkpoint with later writing", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("replaces only its own successfully stored checkpoint with later writing", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     retain("newer", after);
     expect(flushVisualDraft("newer")).toBe(true);
     retain("newer", afterBoth);
@@ -108,10 +102,8 @@ describe("Visual draft recovery", () => {
     });
   });
 
-  it("keeps another window's replacement of its successfully stored checkpoint", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("keeps another window's replacement of its successfully stored checkpoint", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const slot = "scient:latex-visual-draft:source:newer";
     retain("newer", after);
     expect(flushVisualDraft("newer")).toBe(true);
@@ -132,10 +124,8 @@ describe("Visual draft recovery", () => {
     });
   });
 
-  it("retains its pending work when another window replaces the write before acknowledgement", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("retains its pending work when another window replaces the write before acknowledgement", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const slot = "scient:latex-visual-draft:source:pending";
     const theirs = JSON.stringify({ source: before, baseRevision: "other-view" });
     const setItem = Storage.prototype.setItem;
@@ -169,30 +159,24 @@ describe("Visual draft recovery", () => {
     });
   });
 
-  it("preserves the complete source when a save fails or confirms different contents", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("preserves the complete source when a save fails or confirms different contents", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     checkpointVisualDraft("failed", after, "disk-one");
 
     expect(confirmVisualDraft("failed", before)).toBe(false);
     expect(readVisualDraft("failed")?.source).toBe(after);
   });
 
-  it("clears only after the exact complete checkpoint reaches a confirmed disk write", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("clears only after the exact complete checkpoint reaches a confirmed disk write", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     checkpointVisualDraft("confirmed", after, "disk-one");
 
     expect(confirmVisualDraft("confirmed", after)).toBe(true);
     expect(readVisualDraft("confirmed")).toBeNull();
   });
 
-  it("does not let an older save confirmation erase newer uncheckpointed source", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("does not let an older save confirmation erase newer uncheckpointed source", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     checkpointVisualDraft("newer", after, "disk-one");
     retain("newer", afterBoth);
 
@@ -200,10 +184,8 @@ describe("Visual draft recovery", () => {
     expect(readVisualDraft("newer")?.source).toBe(afterBoth);
   });
 
-  it("fails closed instead of using a last-block proof for a nonexact save", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("fails closed instead of using a last-block proof for a nonexact save", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     checkpointVisualDraft("nonexact", after, "disk-one");
     const later = `% unrelated edit\n${after}`;
 
@@ -211,10 +193,8 @@ describe("Visual draft recovery", () => {
     expect(readVisualDraft("nonexact")?.source).toBe(after);
   });
 
-  it("clears a transaction only for a matching Discard identity while Retry can retain it", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("clears a transaction only for a matching Discard identity while Retry can retain it", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     checkpointVisualDraft("discarded", after, "disk-one");
     retain("discarded", afterBoth);
 
@@ -238,10 +218,8 @@ describe("Visual draft recovery", () => {
     expect(readVisualDraft("wrong-discard")?.source).toBe(after);
   });
 
-  it("judges this window's unwritten checkpoint and the stored record separately", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  it("judges this window's unwritten checkpoint and the stored record separately", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const stored = "scient:latex-visual-draft:source:shared";
     const other = JSON.stringify({ source: afterBoth, baseRevision: "disk-two" });
     try {
@@ -275,20 +253,3 @@ describe("Visual draft recovery", () => {
     }
   });
 });
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    stack,
-    cleanup,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;

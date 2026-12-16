@@ -1,6 +1,6 @@
 import "../../index.css";
 import "./scient-latex.css";
-import { fakeTimers, render as _fixtureRender, type Screen, act } from "../../../test/render";
+import { fakeTimers, render as _fixtureRender, act } from "../../../test/render";
 import { waitForTestReceipt } from "../../../test/receipt";
 import type { Editor, NodeViewRenderer, NodeViewRendererProps } from "@tiptap/core";
 import type { LatexMathFieldHandle } from "./LatexMathField";
@@ -112,8 +112,20 @@ describe("writing editor source transactions", () => {
   /** `documentClass` is a class name, or `[options]{name}`. */
   const tex = (body: string) =>
     `\\documentclass${documentClass.startsWith("[") ? documentClass : `{${documentClass}}`}\n\\begin{document}\n${body}\n\\end{document}\n`;
-  async function _setupFixture0(_fixture: _Fixture) {
-    _fixture.restoreFonts = stubLatexReadingFonts();
+  type _Fixture = Awaited<ReturnType<typeof setup>>;
+  async function setup(context: TestContext) {
+    await using resources = new AsyncDisposableStack();
+    resources.defer(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+    resources.defer(stubLatexReadingFonts());
+    resources.defer(() => {
+      clearVisualDraft("synthetic-editor-test");
+      clearTypingDraft("synthetic-editor-test");
+    });
+    // The editor must unmount before its clock is restored.
+    const timers = resources.use(new AsyncDisposableStack());
     writes.mockReset();
     confirmed = null;
     refuseResult = null;
@@ -126,40 +138,43 @@ describe("writing editor source transactions", () => {
     // Most cases drive the writing row's menus; the row case below starts from the default.
     await updateClientSettings({ formattingRowVisible: true });
     reloadKeyboardPreferences();
-    _fixture.container = document.createElement("div");
+    const container = document.createElement("div");
     // The application bounds this surface; auto height feeds pagination back into its observer.
-    _fixture.container.style.cssText =
+    container.style.cssText =
       "display:flex;flex-direction:column;height:800px;min-height:0;overflow:hidden";
-    document.body.append(_fixture.container);
-    _fixture.root0 = _fixture.stack.use(
-      await _fixtureRender(null, { container: _fixture.container, router: false }),
-    );
+    document.body.append(container);
+    // This editor drives the writing row without a routed page.
+    const screen = resources.use(await _fixtureRender(null, { container, router: false }));
+    resources.defer(async () => {
+      // References keeps forms across remounts. Discard this test's form.
+      const cancel = [...container.querySelectorAll<HTMLButtonElement>("form button")].find(
+        (button) => button.textContent === "Cancel",
+      );
+      if (cancel) await act(() => cancel.click());
+    });
+    const cleanup = resources.move();
+    return {
+      context,
+      container,
+      screen,
+      timers,
+      cleanup,
+      clock: undefined as Disposable | undefined,
+      [Symbol.asyncDispose]: () => cleanup.disposeAsync(),
+    };
   }
   async function renderMountedEditor(_fixture: _Fixture, ui: ReactNode) {
     _fixture.clock?.[Symbol.dispose]();
     _fixture.clock = undefined;
-    await _fixture.root0.rerender(ui);
+    await _fixture.screen.rerender(ui);
     await waitForLatexVisualTestReadiness(
       _fixture.container,
       _fixture.context,
       "source transactions",
     );
-    _fixture.clock = _fixture.stack.use(fakeTimers());
+    _fixture.clock = _fixture.timers.use(fakeTimers());
   }
-  async function _cleanupFixture1(_fixture: _Fixture) {
-    // References keeps forms across remounts; discard this fixture's retained form.
-    const cancel = [..._fixture.container.querySelectorAll<HTMLButtonElement>("form button")].find(
-      (button) => button.textContent === "Cancel",
-    );
-    if (cancel) await act(() => cancel.click());
-    await act(async () => await _fixture.root0.unmount());
-    _fixture.container.remove();
-    clearVisualDraft("synthetic-editor-test");
-    clearTypingDraft("synthetic-editor-test");
-    _fixture.restoreFonts();
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-  }
+
   // Find & Replace is in the writing row's Document menu, named and keyed as in Markdown.
   async function openFindAndReplace(_fixture: _Fixture, _headerSlot: HTMLElement) {
     const row = _fixture.container.querySelector('[role="toolbar"][aria-label="Writing tools"]')!;
@@ -328,9 +343,7 @@ describe("writing editor source transactions", () => {
   ] as const)(
     "turns %j at a paragraph start into the block its menu item makes, with the same source",
     async ([prefix, [button, ...path]], testContext) => {
-      await using _fixture = _createFixture(testContext);
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
+      await using _fixture = await setup(testContext);
 
       await mount(_fixture, "Alpha words.");
       await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "words")));
@@ -358,9 +371,7 @@ describe("writing editor source transactions", () => {
   );
 
   it("deletes the first of two repeated words where the editor deleted it", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     await mount(_fixture, "A test test  note.");
     const published = nextWriteReceipt(_fixture, (source) => !source.includes("test test"));
@@ -398,9 +409,7 @@ describe("writing editor source transactions", () => {
   it.for(["undo", "redo"] as const)(
     "deletes the first repeated word where the editor deleted it after %s",
     async (history, testContext) => {
-      await using _fixture = _createFixture(testContext);
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
+      await using _fixture = await setup(testContext);
 
       await mount(_fixture, "A test test  note.\n\nOther.");
       await act(() =>
@@ -428,9 +437,7 @@ describe("writing editor source transactions", () => {
 
   // Re-check R2: a refused publication keeps its ranges; the retry offers the same bytes.
   it("retries a refused deletion of a repeated word with the same bytes", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     let finish: (() => boolean) | null = null;
     await mount(_fixture, "A test test  note.\n\nOther.", "", null, (value) => {
@@ -465,9 +472,7 @@ describe("writing editor source transactions", () => {
   ] as const)(
     "deletes the first repeated word and types after %s in one transaction",
     async ([word, body, expected], testContext) => {
-      await using _fixture = _createFixture(testContext);
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
+      await using _fixture = await setup(testContext);
 
       await mount(_fixture, body);
       const published = nextWriteReceipt(_fixture, (source) => !source.includes("test test"));
@@ -490,9 +495,7 @@ describe("writing editor source transactions", () => {
   ] as const)(
     "deletes a repeated word and types after %s in separate edits during composition",
     async ([word, index, body, expected], testContext) => {
-      await using _fixture = _createFixture(testContext);
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
+      await using _fixture = await setup(testContext);
 
       await mount(_fixture, body);
       const view = editor(_fixture).view;
@@ -510,9 +513,7 @@ describe("writing editor source transactions", () => {
   );
 
   it("deletes a different repeated word in each of two equal paragraphs", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     await mount(_fixture, "A test test  note.\n\nA test test  note.");
     const published = nextWriteReceipt(_fixture, (source) => !source.includes("test test"));
@@ -601,9 +602,7 @@ describe("writing editor source transactions", () => {
   ] as const)(
     "saves code %j after the field's inputs %j",
     async ([body, inputs, saved], testContext) => {
-      await using _fixture = _createFixture(testContext);
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
+      await using _fixture = await setup(testContext);
 
       const listing = (code: string) => `\\begin{minted}{python}\n${code}\n\\end{minted}`;
       await mount(_fixture, listing(body), "\\usepackage{minted}\n");
@@ -624,9 +623,7 @@ describe("writing editor source transactions", () => {
   // Round 4 rule: an Undo to a text the field never had has lost its runs, and an
   // ambiguous line ending is refused rather than picked.
   it("refuses code whose runs an Undo lost when a line ending is ambiguous", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     const listing = (code: string) => `\\begin{minted}{python}\n${code}\n\\end{minted}`;
     await mount(_fixture, listing("q\nx\r\nx\nz"), "\\usepackage{minted}\n");
@@ -641,9 +638,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("maps # to the first level the menu offers for the document class", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     documentClass = "report";
     await mount(_fixture, "Alpha.\n\nBeta.");
@@ -656,9 +651,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("gives the typed prefix back on Backspace or Undo right after a conversion", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     await mount(_fixture, "Alpha.\n\nBeta.");
     await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Alpha")));
@@ -686,9 +679,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("leaves prefixes literal in nested paragraphs, past the first three levels, and when the owner refuses", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     await mount(
       _fixture,
@@ -722,9 +713,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("keeps every untouched byte when a typed prefix converts a paragraph", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     await mount(
       _fixture,
@@ -756,9 +745,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("writes the same exact bytes from the Text and List menus", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     await mount(_fixture, "Alpha~beta -- x  y.\n\nWords \\textit{kept}.\n\nGamma  -- z.");
     await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "beta")));
@@ -777,9 +764,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("returns a heading or quote to Paragraph by removing only its wrapper", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     // The review's probes: spacing, dashes, commands and the comment's line stay as written.
     const labelled =
@@ -805,9 +790,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("returns a list to paragraphs by removing only its wrapper, never its markers", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     // The review's probes: each item keeps its own spacing and its comment's line.
     const marked = "\\begin{itemize}\n\\item[Proof] Gamma\n\\end{itemize}";
@@ -828,9 +811,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("lifts a middle numbered item with No list and adds the package the next number needs", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     // The review's probe: without enumitem, No list was disabled on selected Alpha.
     await mount(
@@ -848,9 +829,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("keeps a referenced item's number: its list cannot become bullets or plain paragraphs", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     // The review's probe: bullets and lifting wrote the label without its number.
     const body = "\\begin{enumerate}\n\\item Alpha\\label{s}\n\\end{enumerate}\n\nSee \\ref{s}.";
@@ -864,9 +843,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("allows list changes that keep every referenced number, and no others", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     // The review's probe: a label on A blocked Bullet list and No list for Alpha alone.
     const body =
@@ -889,9 +866,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("keeps a referenced heading numbered", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     // The review's probe: switching numbering off wrote \section* with the label kept.
     const body = "\\section{Alpha}\\label{s}\n\nSee \\ref{s}.";
@@ -907,9 +882,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("disables a paragraph style it cannot write exactly, and leaves that prefix literal", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     // A heading's closing brace would be commented out.
     await mount(_fixture, "Alpha. % tail\n\nBeta.");
@@ -930,9 +903,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("leaves a prefix literal when its characters are code, spacing or other digits", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     await mount(_fixture, "\\texttt{-}Alpha.\n\n~-Beta.\n\nGamma.\n\nDelta.");
     // Literal typing: the space after code joins the code, as any typed character would.
@@ -957,9 +928,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("enables the toolbar Undo once text is typed", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     await mount(_fixture, "Alpha.");
     const undo = () =>
@@ -980,9 +949,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("aligns the current paragraph from the Text menu, shows it, and a second choice removes it", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     const body = "Alpha \\emph{kept} 50\\% words.\n\nBeta.";
     await mount(_fixture, body);
@@ -1013,9 +980,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("makes the selected paragraphs a long quotation, and Paragraph removes it", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     const body = "Alpha words.\n\nBeta words.\n\nGamma.";
     await mount(_fixture, body);
@@ -1049,9 +1014,7 @@ describe("writing editor source transactions", () => {
   const disabled = (row: HTMLElement) => row.getAttribute("aria-disabled") === "true";
 
   it("aligns rich text and offers Long quotation only where Visual can show it", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     const body = "Alpha $x$ and \\textbf{bold} words.\n\nPlain words.";
     await mount(_fixture, body);
@@ -1087,9 +1050,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("removes a long quotation without joining paragraphs or hiding text behind a comment", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     await mount(_fixture, "Before.\n\\begin{quotation}\nAlpha.\n\\end{quotation}\nNext.");
     await selectBlock(_fixture, "latexRichPreview");
@@ -1110,9 +1071,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("leaves a generated loop and the wrapper around a nested heading or list alone", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     const loop = "\\n=0\\loop\\advance\\n by 1 Paragraph \\the\\n.\\par\\ifnum\\n<2\\repeat";
     await mount(_fixture, `Before.\n\n${loop}\n\nAfter.`, "\\newcount\\n\n");
@@ -1150,9 +1109,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("formats a mixed selection only when it ends before the next block's text", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     for (const [body, first] of [
       ["Alpha.\n\n\\begin{itemize}\n\\item Beta.\n\\item Gamma.\n\\end{itemize}", "Beta"],
@@ -1184,9 +1141,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("writes underline, keeps an existing superscript, and clears them", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     await mount(_fixture, "Hello \\underline{world} x\\textsuperscript{2}");
     const style = async (label: string) => {
@@ -1230,9 +1185,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("stops replacing when the document changes under it, and never touches the new text", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     const headerSlot = document.createElement("div");
     document.body.append(headerSlot);
@@ -1271,9 +1224,7 @@ describe("writing editor source transactions", () => {
 
   // regression: Find counted a match across a LaTeX piece that Replace then skipped.
   it("never finds a match across a locked piece", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     const headerSlot = document.createElement("div");
     document.body.append(headerSlot);
@@ -1293,9 +1244,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("draws a REVTeX title block where it is declared and writes one author line narrowly", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     // Keywords are drawn whatever the printing switches, here without showkeys.
     documentClass = "revtex4-2";
 
@@ -1330,9 +1279,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("saves a second edit in Elsevier's frontmatter against the first one's bytes", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     documentClass = "elsarticle";
     const body = "\\begin{frontmatter}\n\\title{T}\n\\author{Ann}\n\\end{frontmatter}\nBody.";
     await mount(_fixture, body);
@@ -1349,9 +1296,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("saves typing after a field's edge space once, in its own bytes", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     const body = "\\title{T}\n\\author{Ann }\n\\maketitle\nBody.";
     await mount(_fixture, body);
     const author = () =>
@@ -1366,9 +1311,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("saves typing at either edge of a spaced or multi-line affiliation", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     documentClass = "revtex4-2";
     const body =
       "\\title{T}\n\\author{Ann}\n\\affiliation{ Lab }\n\\author{Bo}\n\\affiliation{%\n First institution\\\\\n Second line}\n\\maketitle\nBody.";
@@ -1398,9 +1341,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("shows a REVTeX switch as source and still saves the author beside it", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     documentClass = "revtex4-2";
     const body = "\\title{T}\n\\author{Ann}\n\\noaffiliation\n\\maketitle\nBody.";
     await mount(_fixture, body);
@@ -1421,9 +1362,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("never takes typing into an Elsevier value declared before the document", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     documentClass = "elsarticle";
     const body = "\\begin{frontmatter}\n\\title{T}\n\\end{frontmatter}\nBody.";
     const preamble = "\\author{Ann}\n";
@@ -1448,9 +1387,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("clears a date, and Undo shows it again for good", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     const preamble = "\\title{T}\n\\author{Ann}\n\\date{May}\n";
     await mount(_fixture, "\\maketitle\nBody.", preamble);
     const original = current;
@@ -1479,9 +1416,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("clears and fills a lone author in its own declaration, and undoes both", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     const preamble = "\\title{T}\n\\author{Ann}\n";
     await mount(_fixture, "\\maketitle\nBody.", preamble);
     const original = current;
@@ -1510,9 +1445,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("adds a missing author, which then is an entry, and Undo takes it away", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     const preamble = "\\title{T}\n";
     await mount(_fixture, "\\maketitle\nBody.", preamble);
     const original = current;
@@ -1540,9 +1473,7 @@ describe("writing editor source transactions", () => {
 
   // Round 7, decision 1: a field's edit is its input's changes, placed where each stands.
   it("deletes the selected spelling and keeps both edits of one input where they stand", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     const preamble = '\\title{A M\\"uller\nStudy}\n\\author{M\u00fcller, M\\"uller}\n';
     await mount(_fixture, "\\maketitle\nBody.", preamble);
     const original = current;
@@ -1566,9 +1497,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("types on after a space it saved, without writing the space again", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     await mount(_fixture, "\\maketitle\nBody.", "\\title{T}\n\\author{Ann\\\\Bob}\n");
     const original = current;
     const author = () =>
@@ -1593,9 +1522,7 @@ describe("writing editor source transactions", () => {
 
   // Round 7, decision 2: text typed after a bare command saves.
   it("saves a place after \\today and a word after a logo", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     let finish: (() => boolean) | null = null;
     await mount(
       _fixture,
@@ -1640,9 +1567,7 @@ describe("writing editor source transactions", () => {
     });
 
   it("keeps the accent and source line end through paste and Shift+Enter", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     await mount(_fixture, "\\maketitle\nBody.", '\\title{M\\"uller\nStudy}\n');
     const original = current;
     const title = _fixture.container.querySelector<HTMLTextAreaElement>(
@@ -1666,9 +1591,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("removes only the space typed before an existing line end and break", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     await mount(_fixture, "\\maketitle\nBody.", "\\author{Ann\n\\\\Bob}\n");
     const original = current;
     const author = () =>
@@ -1693,9 +1616,7 @@ describe("writing editor source transactions", () => {
   it.for(["undo", "refusal"] as const)(
     "removes a saved space after %s before typing on",
     async (action, testContext) => {
-      await using _fixture = _createFixture(testContext);
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
+      await using _fixture = await setup(testContext);
       await mount(_fixture, "\\maketitle\nBody.", "\\author{Ann\\\\Bob}\n");
       const original = current;
       const author = () =>
@@ -1720,9 +1641,7 @@ describe("writing editor source transactions", () => {
   );
 
   it("edits a keyword gap between comments and refills the middle keyword", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     documentClass = "elsarticle";
     await mount(
       _fixture,
@@ -1754,9 +1673,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("splits only an accepted keyed affiliation and continues in its second run", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     documentClass = "elsarticle";
     let finish: (() => boolean) | null = null;
     await mount(
@@ -1802,9 +1719,7 @@ describe("writing editor source transactions", () => {
   // Round 7, decision 4: Shift+Enter in a title or byline writes a line break; a pasted line
   // end is a space; elsewhere Shift+Enter does nothing.
   it("writes Shift+Enter in a title as a break and types on in the line after it", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     let finish: (() => boolean) | null = null;
     await mount(
       _fixture,
@@ -1853,9 +1768,7 @@ describe("writing editor source transactions", () => {
 
   // Round 7, decision 3: a refused edit does not stay on screen as a draft.
   it("keeps \\maketitle's star as source, and the paragraph after it never joins it", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     documentClass = "scrartcl";
     await mount(_fixture, "\\maketitle*\nBody.", "\\title{T}\n");
     const original = current;
@@ -1888,9 +1801,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("edits a slide title whose short form carries a comment", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     documentClass = "beamer";
     await mount(
       _fixture,
@@ -1908,9 +1819,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("draws a grouped title as written, with no field that adds another", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     await mount(_fixture, "\\maketitle\nBody.", "{\\title{Long Title}}\n\\author{Ann}\n");
     const original = current;
     const block = _fixture.container.querySelector<HTMLElement>(".scient-latex-title-preview")!;
@@ -1926,9 +1835,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("shows the source again when a title field's edit is refused", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     let finish: (() => boolean) | null = null;
     await mount(_fixture, "\\maketitle\nBody.", "\\title{Plain}\n", null, (value) => {
       finish = value;
@@ -1948,9 +1855,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("edits the LNCS names beside their institute marks", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     documentClass = "llncs";
     const body =
       "\\title{T}\n\\author{Ann\\inst{1} \\and Bo\\inst{2}}\n\\institute{Lab}\n\\maketitle\nBody.";
@@ -1970,9 +1875,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("saves typing in a quote inside a list item and keeps its line breaks", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     const body =
       "\\begin{itemize}\n\\item Romagny\n\\begin{quote}\nfirst line\nsecond line\n\\end{quote}\n\\item Next\n\\end{itemize}";
     await mount(_fixture, body);
@@ -1993,9 +1896,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("draws enumitem marks, label fonts and a list's own counter setting", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     await mount(
       _fixture,
@@ -2015,9 +1916,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("draws a letter as the letter class prints it and writes its opening narrowly", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     documentClass = "letter";
 
     const body =
@@ -2050,9 +1949,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("types in a reference list entry and writes only the typed text", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     const body =
       "\\begin{thebibliography}{9}\n%% numbered\n\\bibitem{a}\n  A. Author,\n  \\textit{Title}.\n\\bibitem{b} B.,% note\n Other.\n\\end{thebibliography}";
@@ -2071,9 +1968,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("keeps Backspace typed in the title inside the title, whatever the document selects", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     await mount(_fixture, "\\maketitle\nFirst.\n\nSecond.", "\\title{Title}\n");
     const title = _fixture.container.querySelector<HTMLTextAreaElement>(
@@ -2102,9 +1997,7 @@ describe("writing editor source transactions", () => {
     expect(current).toContain("Second.");
   });
   it("keeps an accepted raw edit recoverable when Cancel and Escape cannot checkpoint it", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     const raw = "\\custom{Original}";
     const draft = "\\custom{Retained}";
@@ -2152,9 +2045,7 @@ describe("writing editor source transactions", () => {
     expect(finish.current?.()).toBe(true);
   });
   it("keeps distinct native undo events when two nonadjacent typing edits coalesce", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     await mount(_fixture, "First words.\n\nSecond words.");
     const original = current;
@@ -2191,9 +2082,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("splits the correct native list item immediately after typing shifts its range", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     await mount(
       _fixture,
@@ -2234,9 +2123,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("does not join a page break to prose on deletion or the next edit", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     await mount(_fixture, "\\newpage.Body.");
     const from = textPosition(_fixture, ".Body.");
     const original = current;
@@ -2253,9 +2140,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("starts with the writing row hidden, remembers the toggle, and runs Insert from / at any width", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     // No saved client settings, as after a fresh install.
     localStorage.clear();
     __resetClientSettingsPersistenceForTests();
@@ -2338,9 +2223,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("does not write on mount; spaces, Enter and undo save real source", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     await mount(_fixture);
     expect(writes).not.toHaveBeenCalled();
@@ -2376,9 +2259,7 @@ describe("writing editor source transactions", () => {
     expect(current).toContain("Next");
   });
   it("keeps a table caption's short title and label when its text is deleted", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     // The review's probe: the reference would lose its label.
     const table = (caption: string) =>
@@ -2394,9 +2275,7 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(tex(table("")));
   });
   it("retains rapid edits in different table cells", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     await mount(_fixture, "\\begin{tabular}{ll}\nOne & Two\\\\\n\\end{tabular}");
     const fields = [..._fixture.container.querySelectorAll<HTMLElement>("[data-table-cell]")].map(
@@ -2410,9 +2289,7 @@ describe("writing editor source transactions", () => {
     expect(current).toContain("First & Second");
   });
   it("rejects a destructive transaction spanning protected source", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     await mount(_fixture, "Hello\n\n\\custom{keep}");
     const before = current;
@@ -2427,9 +2304,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("projects each physical undo target once and checks the accepted setup on replay", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     const original = tex("First paragraph.\n\n% preserve\nSecond paragraph.");
     const owner = createLatexVisualTestOwner(original);
@@ -2494,9 +2369,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("discards obsolete undo history when external source is adopted", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     const renderEditor = (source: string) => {
       const owner = createLatexVisualTestOwner(source);
@@ -2534,9 +2407,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("keeps the body caret after an external source change so typing cannot replace the title", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
 
     const titled = (body: string) =>
       `\\documentclass{article}\n\\title{Keep this title}\n\\begin{document}\n\\maketitle\n\n${body}\n\\end{document}\n`;
@@ -2625,9 +2496,7 @@ describe("writing editor source transactions", () => {
   const failure = "This change could not be applied";
 
   it("refuses a column insert it cannot patch and leaves the table as written", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     const table = "\\begin{tabular}{*{2}{c}}\n  A  &  B\\\\[3pt]\n  C  &  D\\\\\n\\end{tabular}";
     await mount(_fixture, table);
     const before = current;
@@ -2637,9 +2506,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("inserts a column before the first one in place", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     const table = "\\begin{tabular}{@{}l r@{}}\n  A  &  B\\\\[3pt]\n  C  &  D\\\\\n\\end{tabular}";
     await mount(_fixture, table);
     const before = current;
@@ -2661,9 +2528,7 @@ describe("writing editor source transactions", () => {
   ] as const)(
     "applies %s › %s once without a failure notice",
     async ([submenu, label, expected], testContext) => {
-      await using _fixture = _createFixture(testContext);
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
+      await using _fixture = await setup(testContext);
       await mount(_fixture, "\\begin{tabular}{ll}A&B\\\\C&D\\\\\\end{tabular}");
       const before = current;
       await tableMenu(_fixture, 0, 0, submenu, label);
@@ -2674,9 +2539,7 @@ describe("writing editor source transactions", () => {
   );
 
   it("adds a row in place when Tab leaves the last cell of a ruled table", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     await mount(
       _fixture,
       "\\begin{tabular}{ll}\n\\hline\nA&B\\\\\nC&D\\\\\n\\hline\n\\end{tabular}",
@@ -2697,9 +2560,7 @@ describe("writing editor source transactions", () => {
   });
 
   it("shows a threeparttable note marker in a locked cell as a superscript", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup(testContext);
     await mount(
       _fixture,
       "\\begin{table}\\begin{threeparttable}\\begin{tabular}{ll}A\\tnote{a} & B\\\\C&D\\\\\\end{tabular}\\begin{tablenotes}\\item[a] Nice\\end{tablenotes}\\end{threeparttable}\\end{table}",
@@ -2719,26 +2580,3 @@ describe("writing editor source transactions", () => {
     expect(writes).not.toHaveBeenCalled();
   });
 });
-
-function _createFixture(context: TestContext) {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    context,
-    restoreFonts: () => {},
-
-    container: undefined! as HTMLDivElement,
-    stack,
-    cleanup,
-    clock: undefined as Disposable | undefined,
-    root0: undefined! as Screen,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;
