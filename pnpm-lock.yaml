@@ -469,7 +469,7 @@ patchedDependencies:
   nitro-ui-renderer@0.6.1: 2e91cba9e49ae2ceede8c5fc6bd923f32de11eb468e160b814dee850aa83ccd8
   nitro-ui-runtime@0.6.1: 8f0ab04c397f5a8b094bef519276c1231e21aacb16057b3cde9d571aa1a34718
   node-pty@1.2.0-beta.15: baeeeb71bb6889010408bed607ca71f8699497fc26ca4cc7e0eefd006a806eff
-  pdfjs-dist@6.4.299: 1a0d496598841e92d9de3fa5343ad6e0455804e818ff1ac0fc2699548c745280
+  pdfjs-dist@6.4.299: c668477a760df5fa3cd2238d6d38a897aa35571be1f5de7f552c4312074a35e1
   react-native-gesture-handler@3.5.0: 171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98
   react-native-image-viewing@0.2.2: b70ddce65547daead76b04b418af905d20e0e6da79696052db8063feb43a114c
   react-native-keyboard-controller@1.23.0: 2ed70ef8fcad54320fc4028dc81b1a4f9df88d5c5add79631462bdd4d24ab13b
@@ -1745,7 +1745,7 @@ importers:
         version: 1.17.1
       pdfjs-dist:
         specifier: 6.4.299
-        version: 6.4.299(patch_hash=1a0d496598841e92d9de3fa5343ad6e0455804e818ff1ac0fc2699548c745280)
+        version: 6.4.299(patch_hash=c668477a760df5fa3cd2238d6d38a897aa35571be1f5de7f552c4312074a35e1)
       pele:
         specifier: 'catalog:'
         version: 1.8.0
@@ -29519,7 +29519,7 @@ snapshots:
     optionalDependencies:
       '@napi-rs/canvas': 1.0.3
 
-  pdfjs-dist@6.4.299(patch_hash=1a0d496598841e92d9de3fa5343ad6e0455804e818ff1ac0fc2699548c745280):
+  pdfjs-dist@6.4.299(patch_hash=c668477a760df5fa3cd2238d6d38a897aa35571be1f5de7f552c4312074a35e1):
     optionalDependencies:
       '@napi-rs/canvas': 1.0.13
 

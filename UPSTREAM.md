@@ -2620,10 +2620,21 @@ this is accepted to keep one shared rule. A keyboard selection keeps T3's left e
 LaTeX, Markdown and Compute surfaces share this through `SelectionCitationToolbar`, and
 the PDF reader through `PdfQuoteLayer`.
 
+## Finding words across PDF lines
+
+Scient keeps PDF.js Find for native and OCR text. The legacy viewer patch calls
+`ScientPdfFindController.prepareFindText` once per page before PDF.js removes
+line ends. A soft hyphen stands for a wrapped word's hyphen, so either spelling
+matches while the text layer keeps the original offsets. A second consecutive
+line end stays a newline that PDF.js's flexible spaces cannot cross. Keep these
+rules when updating PDF.js. Check `pdfFindController.browser.test.ts`,
+`pdfRuntime.find.browser.test.ts` and `pdfOcrFind.browser.test.ts` against the
+installed viewer.
+
 ## Typing beside an open PDF
 
-The web client's PDF.js 6.4.299 carries `patches/pdfjs-dist@6.4.299.patch`, a
-single condition in the legacy viewer that Scient imports. On every `keyup` and
+The web client's PDF.js 6.4.299 carries `patches/pdfjs-dist@6.4.299.patch`.
+It also guards a DOM update in the legacy viewer that Scient imports. On every `keyup` and
 `selectionchange` in the app, TextLayerBuilder re-appended each text layer's
 `endOfContent`. PDF.js's DrawLayer observes that move and reads
 `Selection.isCollapsed`, which forces a full layout, so typing in chat beside a long
