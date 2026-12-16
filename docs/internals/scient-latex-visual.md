@@ -3,7 +3,7 @@
 Status: Draft
 Owner: Yaacov
 Created: 2026-10-19
-Last updated: 2026-12-13
+Last updated: 2026-12-17
 Purpose: Describe current LaTeX Visual capabilities, source and editing authorities, presentation, integration boundaries, and qualification limits.
 Doc type: Current implementation
 
@@ -19,7 +19,7 @@ and [keyboard ownership](scient-keyboard.md) own those contracts. Local document
 creation and personal template behavior are included here because they construct
 and reopen this source model.
 
-The source baseline for this reconciliation is
+The initial source baseline for this reconciliation was
 `8006e7bbdab5d2a724a628a2f3c4d3c6d81821ea`, inspected on 2026-11-10.
 Implementation statements below are source-backed unless a narrower verification
 method is stated. Tests found in source, earlier passing tests and a current
@@ -51,6 +51,19 @@ capabilities. A rich preview can be read-only. An existing imported construct
 can be editable without having an Insert command. Exact-source fallback keeps
 unsupported source available; it is not a promise of rendered layout fidelity.
 A successful compile also does not establish a Visual round trip.
+
+Inline parsing stops after 64 nested levels. A block that exceeds this
+budget stays available as source. When only the text differs on a single
+block's read-back, the fallback compares the text after normalizing TeX
+spacing, dashes and Unicode composition. A matching structure alone cannot
+justify dropping pasted words.
+
+Project assembly reuses masked text and lexical facts by exact file contents.
+The cache holds at most 2,048 entries and eight million source characters.
+Include order, setup and file ownership are resolved for each assembly.
+Physical Undo and Redo reuse up to two full projections within a continuous
+history for one owner. An exact source and setup match is required. The owner
+still checks the inverse edit before the editor uses a cached projection.
 
 Source outside accepted patch ranges remains unchanged. Within a changed range,
 the adapter can normalize spelling and whitespace; comments are retained but can
@@ -409,9 +422,8 @@ composition before blurring or flushing. An owner in active IME composition
 retains input/focus and refuses preparation until composition ends. Refused or
 unexpectedly failed conversion keeps recoverable input; it must not silently
 restore the previous accepted value. A source-conversion refusal or unresolved LaTeX recovery offer can pause further
-editing. An ordinary disk-save failure instead keeps retrying without making
-the editor read-only; it can still prevent build/export preparation from
-establishing a fully saved source.
+editing. Ordinary autosaves retry while typing stays available. A write that
+fails during document preparation waits for an edit or explicit save.
 
 Working-source acceptance, recovery checkpointing and disk acknowledgement are
 separate. Source and Visual lease the same physical-file session. An included
@@ -2118,31 +2130,31 @@ Publication-intent journal admission remains a durability requirement, so a
 storage failure can prevent a save from reaching transport even while typing
 remains available. See the saving owner for platform and publication limits.
 
-`prepareLatexDocument.ts` synchronously asks relevant mounted views to finish
-input and discovers dependencies with the same assembly and package context as
-Visual. Discovery never saves: a session's text is read as it stands, and only a
-clean session is first brought up to date. Clean unopened dependencies are read,
-not assigned competing savers. A read the server reports as not found (ENOENT or
-ENOTDIR, `latexReadFoundNothing`) makes the path absent; any other read failure
-stops preparation before anything is written. Only proved files are saved: those
-whose text the assembly shows, project packages and classes, and a subfile's main
-document. A dirty file the document reads without proving it, such as an include
-kept in place with more than one candidate, blocks preparation before any write.
-Preparation is not an automatic save. Every file it reads keeps the revision it was
-first read at; immediately before the first write disk is read again, and every
-file must still be at that revision and every path looked for still missing. If one
-moved, preparation stops as not prepared: it never assembles again with the newer
-text and never writes an edit computed from older bytes. Its flushes pass
-`stopOnConflict`, so a save that meets a change on disk ends unsaved instead of
-keeping the local text over it. A failed write keeps its publication intent and
-draft for the next ordinary save or edit. Neither a timer nor a reconnect retries
-that preparation. After the saves disk is read once more. A conflict,
-failed save, unfinished field or unsaved generic include blocks preparation. Unresolved includes also make
-independently pending workspace input relevant because the dependency set cannot
-be proven complete. Explicit linked bibliography setup remains an incomplete
-ownership boundary: pending/attention-needed bibliography sessions block rather
-than being implicitly flushed. Fully resolved unrelated files do not block.
-The receipt is checked again immediately before build/export.
+`prepareLatexDocument.ts` discovers the same files as Visual, refreshes clean
+sessions and pins open sessions for one attempt. Unopened dependencies are read
+without acquiring writers. A missing include stays absent. Other read errors
+stop preparation. Mounted views then finish their input. If that changes the
+text, preparation discovers dependencies again before saving.
+
+Only the selected file, root, projected files and proven package, class and
+main document owners can be flushed. Other dependencies must already be saved.
+Computed inputs, ambiguous graphs, figures, bibliography and external listing
+commands can make the dependency set incomplete. In that case unrelated
+pending workspace edits can also block preparation.
+
+When writes are needed, preparation checks disk revisions and absent paths
+before starting. Before each flush it checks session paths, edit versions,
+baseline revisions and pending input again. A change to the root during one
+write cannot authorize the next chapter. Earlier saves stand. A failed
+`stopOnConflict` flush waits for an ordinary save or edit, as described in
+[file saving](scient-file-saving.md). The final disk check also runs for
+clean documents. Build and export recheck the live owner and saved state.
+
+The [build service](scient-latex.md) identifies the inputs the compiler read.
+To export a current PDF the surface requires a fresh successful build, proof
+for the root and open file, and matching revisions for every prepared source
+in that proof. An inactive include can be present in Visual and absent from
+the compiler's input list.
 
 Autosaving can continue while the surface is focused. LaTeX's accepted-source
 journal observes Source-only edits as well as Visual input; Source/Split exposes

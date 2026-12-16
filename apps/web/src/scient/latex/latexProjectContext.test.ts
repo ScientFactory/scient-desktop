@@ -49,6 +49,15 @@ describe("declarations other files make for a document", () => {
   const root =
     "\\documentclass{book}\n\\usepackage{amsmath}\n\\usepackage{notes}\n\\begin{document}\n\\input{chapters/one}\n\\end{document}\n";
 
+  it("ignores an apparent document start inside an inline listing option", () => {
+    const source = "\\usepackage{notes}\n\\lstinline[foo[ \\begin{document} ]]|x|";
+    const files = workspace({ "main.tex": source, "notes.sty": style });
+    const document = assembleVisualProject("main.tex", files);
+    const context = visualProjectContext("main.tex", document, files);
+    expect(context.setupSource).toBe(source);
+    expect(context.owned).toEqual([]);
+  });
+
   it("gives no statement heading for a declaration in a package's skipped branch", () => {
     // The review's probe: the theorem is never declared; the environment is the package's own.
     const { context, projection } = open("main.tex", {

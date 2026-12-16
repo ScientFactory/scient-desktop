@@ -343,7 +343,7 @@ import {
   type LatexEditTracker,
   type LatexQueuedEdits,
 } from "./latexEditTracker";
-import { visualProjectionCache } from "./visualProjectionCache";
+import { createVisualProjectionCache, visualProjectionCache } from "./visualProjectionCache";
 import { latexNavigationEntries } from "./latexNavigationEntries";
 import {
   enterLatexObjectBody,
@@ -7041,6 +7041,39 @@ export interface LatexBackgroundCommit {
   readonly commit: () => LatexInputState;
 }
 
+/** Only full parses of consecutive, owner-approved physical history steps are reusable.
+ * Never retain a live editor projection, its pending paragraphs or its adopted nodes. */
+function createHistoryProjector() {
+  let previous: {
+    snapshotId: string;
+    documentId: string;
+    parse: typeof projectLatexVisualDocument;
+    cache: ReturnType<typeof createVisualProjectionCache>;
+  } | null = null;
+  return (
+    before: LatexEditorSourceSnapshot,
+    after: LatexEditorSourceSnapshot,
+    documentId: string,
+    parse: typeof projectLatexVisualDocument,
+  ) => {
+    const cache =
+      previous?.snapshotId === before.id &&
+      previous.documentId === documentId &&
+      previous.parse === parse
+        ? previous.cache
+        : createVisualProjectionCache(2);
+    previous = { snapshotId: after.id, documentId, parse, cache };
+    const { source, setupSource } = after;
+    const cached = cache.get(source, setupSource);
+    if (cached) return structuredClone(cached);
+    const parsed = parse(source, 0, setupSource);
+    // A future parser could return non-cloneable metadata. A cache miss must
+    // never interrupt publication after the owner has accepted the edit.
+    completes(() => cache.put(source, setupSource, structuredClone(parsed)));
+    return parsed;
+  };
+}
+
 /** Projects in this thread when no worker is available; null when the source cannot be projected. */
 function projectWithoutWorker(source: string, setup: string): LatexVisualDocument | null {
   try {
@@ -7561,13 +7594,18 @@ function LatexVisualEditorReady(
   // What the edits since the source was accepted changed: the writer keeps everything else.
   const editRanges = useRef<LatexEditTracker | null>(null);
   const explicitSourceChange = useRef(projectLatexSourceEdit);
-  const accepted = useRef<{
-    doc: ProseMirrorNode;
-    expected: string;
-    snapshot: LatexEditorSourceSnapshot;
-    change: LatexVisualDocumentChange;
-    published?: boolean;
-  } | null>(null);
+  const [projectHistory] = useState(createHistoryProjector);
+  const accepted = useRef<
+    | { doc: ProseMirrorNode; published: true }
+    | {
+        doc: ProseMirrorNode;
+        expected: string;
+        snapshot: LatexEditorSourceSnapshot;
+        change: LatexVisualDocumentChange;
+        published?: false;
+      }
+    | null
+  >(null);
   const pendingTyping = useRef<ProseMirrorNode | null>(null);
   // Documents awaiting publication when IME prevents settling an earlier PM
   // undo event. Undo itself remains exclusively in ProseMirror history.
@@ -7902,17 +7940,22 @@ function LatexVisualEditorReady(
   );
   const adoptAcceptedProjection = useStableCallback(
     (
-      change: LatexVisualDocumentChange,
+      change: LatexVisualDocumentChange | null,
       outcome: Extract<LatexVisualEditOutcome, { accepted: true }>,
       document: ProseMirrorNode,
+      before: LatexEditorSourceSnapshot,
+      physicalOwner?: string,
     ) => {
       const rebound =
+        !change ||
         outcome.snapshot.source !== change.source ||
         !!change.edit.root?.patches.length ||
         !!change.edit.physical?.length;
-      const next = rebound
-        ? projectLatexVisualDocument(outcome.snapshot.source, 0, outcome.snapshot.setupSource)
-        : change.projection;
+      const next = !rebound
+        ? change.projection
+        : physicalOwner !== undefined
+          ? projectHistory(before, outcome.snapshot, physicalOwner, projectLatexVisualDocument)
+          : projectLatexVisualDocument(outcome.snapshot.source, 0, outcome.snapshot.setupSource);
       installProjection(next, false);
       editRanges.current = latexEditsAccepted(document);
       const authored = visualDocumentJson(document).content ?? [];
@@ -7965,7 +8008,7 @@ function LatexVisualEditorReady(
         history.inverse = outcome.inverseEdit;
       }
       queuedSourceHistory.current = [];
-      adoptAcceptedProjection(change, outcome, pending.document);
+      adoptAcceptedProjection(change, outcome, pending.document, snapshot);
       checkpointVisualDraft(props.draftKey, outcome.snapshot.source, sourceRevision.current);
       setUnsynced(false);
       return true;
@@ -8152,6 +8195,7 @@ function LatexVisualEditorReady(
       let changed: LatexVisualDocumentChange | null;
       if (
         cached?.doc === doc &&
+        !cached.published &&
         cached.expected === expected &&
         cached.snapshot.id === currentSnapshot.current.id
       )
@@ -8648,7 +8692,7 @@ function LatexVisualEditorReady(
         : pendingVisualContent(transaction.doc, transaction.before);
     // Counted from the accepted document, so its blocks are the projection's.
     const tracked = content ? latexEditsAfter(editRanges.current, [transaction]) : null;
-    let change =
+    const change =
       sourceSteps.length && edits.length
         ? nativeEdit && !nativeEdit.physical?.length
           ? explicitSourceChange.current(
@@ -8680,13 +8724,7 @@ function LatexVisualEditorReady(
       !edit.physical?.length &&
       change
     ) {
-      accepted.current = {
-        doc: transaction.doc,
-        expected,
-        snapshot,
-        change,
-        published: true,
-      };
+      accepted.current = { doc: transaction.doc, published: true };
       installProjection(change.projection, false);
       editRanges.current = latexEditsAccepted(transaction.doc);
       return true;
@@ -8696,17 +8734,6 @@ function LatexVisualEditorReady(
     const outcome = edit ? acceptSourceEdit(edit, snapshot) : null;
     const supported = outcome?.accepted === true;
     if (outcome?.accepted && edit) {
-      if (!change)
-        change = {
-          source: outcome.snapshot.source,
-          edit,
-          structural: true,
-          projection: projectLatexVisualDocument(
-            outcome.snapshot.source,
-            0,
-            outcome.snapshot.setupSource,
-          ),
-        };
       let history = sourceSteps[0]?.history;
       if (history) {
         for (const step of sourceSteps) {
@@ -8724,17 +8751,17 @@ function LatexVisualEditorReady(
         history = { edit, inverse: outcome.inverseEdit };
         transaction.step(new LatexSourceStep(0, 0, Slice.empty, history));
       }
-      accepted.current = {
-        doc: transaction.doc,
-        expected,
-        snapshot,
+      accepted.current = { doc: transaction.doc, published: true };
+      adoptAcceptedProjection(
         change,
-        published: true,
-      };
-      adoptAcceptedProjection(change, outcome, transaction.doc);
+        outcome,
+        transaction.doc,
+        snapshot,
+        nativeEdit?.physical?.[0]?.documentId,
+      );
       checkpointVisualDraft(draftKeyRef.current, outcome.snapshot.source, sourceRevision.current);
       setUnsynced(false);
-      setNotice(change.materializedGenerator ? gt`The edited loop is now ordinary LaTeX.` : null);
+      setNotice(change?.materializedGenerator ? gt`The edited loop is now ordinary LaTeX.` : null);
     } else refusedChanges.current++;
     if (!supported && !quietAdmission.current)
       setNotice(
@@ -11784,11 +11811,13 @@ function LatexVisualEditorReady(
     }
     const outcome = acceptSourceEdit(edit);
     if (!outcome.accepted) return false;
+    const recovered = projectLatexVisualDocument(
+      outcome.snapshot.source,
+      0,
+      outcome.snapshot.setupSource,
+    );
     if (editor) {
-      const next = editor.schema.nodeFromJSON(
-        projectLatexVisualDocument(outcome.snapshot.source, 0, outcome.snapshot.setupSource)
-          .content,
-      );
+      const next = editor.schema.nodeFromJSON(recovered.content);
       applying.current = true;
       runThenCleanUp(
         () => {
@@ -11811,10 +11840,7 @@ function LatexVisualEditorReady(
         },
       );
     }
-    installProjection(
-      projectLatexVisualDocument(outcome.snapshot.source, 0, outcome.snapshot.setupSource),
-      false,
-    );
+    installProjection(recovered, false);
     // The recovered work stays recoverable until its save is acknowledged.
     const resolved = journalAppliedRecovery(
       props.draftKey,

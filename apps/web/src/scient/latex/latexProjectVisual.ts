@@ -144,6 +144,51 @@ const INSPECTED = new Set([
 ]);
 const TEXT_EXTENSION = /\.[A-Za-z0-9_]{1,8}$/u;
 
+// If no command can affect expansion, even braces in that file need no inspection.
+// Prefix matches are enough here. The token loop checks the full command.
+const EXPANSION_COMMAND = new RegExp(
+  `\\\\(?:if|${[...INSPECTED, ...INCLUDE_COMMANDS].join("|")})`,
+  "u",
+);
+
+interface ProjectFileScan {
+  readonly masked: string;
+  readonly uncertain: boolean;
+  readonly unfollowed: boolean;
+  readonly inspect: boolean;
+}
+
+const scans = new Map<string, ProjectFileScan>();
+let scanSize = 0;
+
+/** Cache only facts independent of paths, project declarations and the order of includes. */
+export function scanLatexProjectFile(source: string): ProjectFileScan {
+  const known = scans.get(source);
+  if (known) {
+    // Evict obsolete drafts before the chapters still read on every edit.
+    scans.delete(source);
+    scans.set(source, known);
+    return known;
+  }
+  const masked = maskLatexSource(source, { literals: true });
+  const scan = {
+    masked,
+    uncertain: latexUncertainLiterals(source).length > 0,
+    unfollowed: UNFOLLOWED.test(masked),
+    inspect: EXPANSION_COMMAND.test(masked),
+  };
+  // Keep at most two projects' worth of text, with a separate bound for tiny files.
+  if (source.length > 2 * SOURCE_LIMIT) return scan;
+  scans.set(source, scan);
+  scanSize += source.length;
+  for (const old of scans.keys()) {
+    if (scanSize <= 2 * SOURCE_LIMIT && scans.size <= 2 * READ_LIMIT) break;
+    scans.delete(old);
+    scanSize -= old.length;
+  }
+  return scan;
+}
+
 /** The project's own text: every file it has, where the document declares its own names. */
 export function latexProjectText(files: ReadonlyMap<string, VisualProjectFile>): string {
   return [...files.values()].map((file) => file.contents).join("\n");
@@ -253,8 +298,6 @@ export function assembleVisualProject(
   const chunks: string[] = [];
   let length = 0;
   let last = "";
-  // Whether a file has inline code Visual cannot read exactly, by path.
-  const uncertain = new Map<string, boolean>();
   // Every file asked for, found or not.
   const asked = new Set<string>();
   // Text of the included files read so far, shown or not. Past the text limit, or once a file
@@ -378,12 +421,13 @@ export function assembleVisualProject(
     const occurrence = ++occurrences;
     const source = file.contents;
     // An unbounded inline code span may hide or expose an include.
-    if (latexUncertainLiterals(source).length) {
+    const scan = scanLatexProjectFile(source);
+    if (scan.uncertain) {
       result.errors.push(`${path} has inline code Visual cannot read exactly.`);
       return;
     }
-    const clean = maskLatexSource(source, { literals: true, opaqueEnvironments: ["comment"] });
-    if (UNFOLLOWED.test(clean)) result.incomplete = unread = true;
+    const clean = scan.masked;
+    if (scan.unfollowed) result.incomplete = unread = true;
     let start = 0,
       end = source.length;
     if (subfile) {
@@ -409,7 +453,7 @@ export function assembleVisualProject(
     const tokens = /\\([A-Za-z]+|[^\r\n])|[{}]/gu;
     tokens.lastIndex = start;
     let token: RegExpExecArray | null;
-    while ((token = tokens.exec(clean)) && token.index < end) {
+    while (scan.inspect && (token = tokens.exec(clean)) && token.index < end) {
       const at = token.index;
       if (at < skipTo) {
         tokens.lastIndex = skipTo;
@@ -607,19 +651,16 @@ export function assembleVisualProject(
         continue;
       }
       const circular = [...stack, path].includes(targetPath);
-      // An unbounded inline code span may hide or expose an include: the file is not read here.
-      if (!uncertain.has(targetPath))
-        uncertain.set(targetPath, latexUncertainLiterals(included.contents).length > 0);
       const tail = reserve + end - (after + consumed);
       const tooLong = length + (at - cursor) + included.contents.length + tail > SOURCE_LIMIT;
       if (tooLong) full = true;
       if (
         circular ||
         included.truncated ||
-        uncertain.get(targetPath) === true ||
         stack.length + 1 >= DEPTH_LIMIT ||
         occurrences >= INCLUDE_LIMIT ||
-        tooLong
+        tooLong ||
+        scanLatexProjectFile(included.contents).uncertain
       ) {
         // Kept in place. A file already read stays part of the document's inputs; past a
         // limit its own includes are not known.

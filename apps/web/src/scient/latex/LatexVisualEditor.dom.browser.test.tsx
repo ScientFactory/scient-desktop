@@ -35,6 +35,17 @@ vi.mock("./mathReadingNodeView", async (importOriginal) => ({
     interactive(props),
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
+const projections = vi.hoisted(() => ({ observe: null as ((source: string) => void) | null }));
+vi.mock("./latexVisualDocument", async (importOriginal) => {
+  const model = await importOriginal<typeof import("./latexVisualDocument")>();
+  return {
+    ...model,
+    projectLatexVisualDocument: (...args: Parameters<typeof model.projectLatexVisualDocument>) => {
+      projections.observe?.(args[0]);
+      return model.projectLatexVisualDocument(...args);
+    },
+  };
+});
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import {
   createLatexVisualTestOwner,
@@ -2413,6 +2424,73 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(before);
     expect(editor(_fixture).state.doc).toBe(beforeDocument);
     expect(_fixture.container.textContent).toContain("This edit is unavailable in Visual");
+  });
+
+  it("projects each physical undo target once and checks the accepted setup on replay", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const original = tex("First paragraph.\n\n% preserve\nSecond paragraph.");
+    const owner = createLatexVisualTestOwner(original);
+    let setupSuffix = "";
+    const physical = { documentId: "body", path: "body.tex" };
+    const admissions: string[] = [];
+    function Harness() {
+      const [snapshot, setSnapshot] = useState(owner.snapshot);
+      return (
+        <LatexVisualEditor
+          draftKey="synthetic-editor-test"
+          fileRevision="r1"
+          source={snapshot.source}
+          sourceSnapshot={snapshot}
+          disabled={false}
+          onEditingChange={() => {}}
+          onOpenSource={() => {}}
+          onEdit={({ snapshot, edit }) => {
+            const target = edit.physical?.[0];
+            if (admissions.length) expect(target).toMatchObject(physical);
+            const result = owner.edit({ snapshot, edit: target ?? edit });
+            if (!result.accepted) return result;
+            const next = { ...result.snapshot, setupSource: result.snapshot.source + setupSuffix };
+            admissions.push(next.source);
+            setSnapshot(next);
+            return {
+              accepted: true,
+              snapshot: next,
+              inverseEdit: {
+                source: next.source,
+                patches: [],
+                physical: [{ ...physical, ...result.inverseEdit }],
+              },
+            };
+          }}
+        />
+      );
+    }
+    await renderMountedEditor(_fixture, <Harness />);
+    await act(() => {
+      editor(_fixture).commands.setTextSelection(6);
+      editor(_fixture).commands.splitBlock();
+    });
+    const split = owner.snapshot.source;
+    expect(split).not.toBe(original);
+    const parsed: string[] = [];
+    projections.observe = (source) => {
+      if (source === original || source === split) parsed.push(source);
+    };
+    _fixture.cleanup.defer(() => {
+      projections.observe = null;
+    });
+    for (let i = 0; i < 2; i++) {
+      await act(() => editor(_fixture).commands.undo());
+      await act(() => editor(_fixture).commands.redo());
+    }
+    expect(parsed).toEqual([original, split]);
+    setupSuffix = "\n% changed project setup";
+    await act(() => editor(_fixture).commands.undo());
+    expect(parsed).toEqual([original, split, original]);
+    expect(admissions).toEqual([split, original, split, original, split, original]);
   });
 
   it("discards obsolete undo history when external source is adopted", async (testContext) => {

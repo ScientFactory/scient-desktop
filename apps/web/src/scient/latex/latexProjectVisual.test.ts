@@ -1768,6 +1768,31 @@ describe("a project's includes, found as Visual asks for them", () => {
     ...new Set(project.document.spans.flatMap((span) => (span.path === root ? [] : [span.path]))),
   ];
 
+  it("rechecks includes and ownership as a draft changes and returns to its original text", () => {
+    const files = new Map([
+      ["main.tex", nativeFile("\\input{chapter}\n\\input{end}", "main")],
+      ["chapter.tex", nativeFile("\\emph{Text}", "chapter")],
+      ["end.tex", nativeFile("End.", "end")],
+    ]);
+    const read = () => assembleLatexProject("main.tex", files);
+    const original = read();
+    expect(original.document.source).toContain("End.");
+    // Draft edits keep the same disk revision.
+    files.set("chapter.tex", nativeFile("\\verb|unfinished", "chapter", 1));
+    expect(latexProjectOwners("main.tex", read())).toEqual(new Set(["main.tex"]));
+    files.set("chapter.tex", nativeFile("\\emph{Text}", "chapter", 2));
+    const restored = read();
+    expect(restored).toEqual(original);
+    const source = restored.document.source;
+    const plan = planVisualProjectEdit(
+      restored.document,
+      { source, patches: [replacement(source, "Text", "Edit")] },
+      files,
+      "main.tex",
+    );
+    expect(plan.edits.get("chapter.tex")?.basedOnVersion).toBe(2);
+  });
+
   it("opens chapters while a package named in a preamble input is still being asked for", () => {
     // The re-check's probe: a harmless local package loaded from a file the preamble reads.
     const all = {

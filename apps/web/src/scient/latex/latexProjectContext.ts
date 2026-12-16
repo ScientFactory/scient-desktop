@@ -1,5 +1,5 @@
 import { latexAliasedDefinitions, latexDefinerAliases } from "@scientfactory/scient-document/latex";
-import { latexDefinitionSites } from "./latexCommandSignatures";
+import { latexDefinitionSites, latexPreambleDefinedNames } from "./latexCommandSignatures";
 import { latexBodyDefinitionRun } from "./latexDocumentMacros";
 import {
   latexArgumentTest,
@@ -11,6 +11,7 @@ import {
   latexPathDirectory,
   latexProjectText,
   resolveLatexPath,
+  scanLatexProjectFile,
   type VisualProjectAssemblyOptions,
   type VisualProjectDocument,
   type VisualProjectFile,
@@ -688,8 +689,16 @@ export function visualProjectContext(
     readonly others?: readonly string[];
   } = {},
 ): VisualProjectContext {
-  const boundary = latexDocumentBoundary(document.source);
-  if (!boundary)
+  // Only the start matters here. A literal or environment may extend beyond
+  // the candidate start, so keep the full boundary check in those cases.
+  const preambleEnd = latexPreambleEnd(document.source);
+  const simpleStart =
+    preambleEnd < document.source.length &&
+    !/\\(?:begin|verb|lstinline|mintinline|url)/u.test(document.source.slice(0, preambleEnd));
+  if (
+    !simpleStart &&
+    (!document.source.includes("\\begin") || !latexDocumentBoundary(document.source))
+  )
     return {
       setupSource: document.source,
       paths: [],
@@ -699,7 +708,6 @@ export function visualProjectContext(
       changesIncludes: false,
       uncertain: false,
     };
-  const preambleEnd = latexPreambleEnd(document.source);
   const rootDirectory = latexPathDirectory(root);
   const directories = [rootDirectory];
   const paths = new Set<string>();
@@ -1012,17 +1020,15 @@ interface FileFacts extends IncludeFacts {
   readonly substitutions: readonly [string, string][];
 }
 
-const facts = new Map<string, FileFacts>();
-let factsSize = 0;
-// The texts remembered, in characters: past this the oldest are forgotten.
-const FACTS_SIZE = 8_000_000;
+const facts = new WeakMap<ReturnType<typeof scanLatexProjectFile>, FileFacts>();
 
 /** What one file's text does to TeX's includes, wherever it stands, comments aside. */
 function includeFacts(text: string): FileFacts {
-  const known = facts.get(text);
+  const scan = scanLatexProjectFile(text);
+  const known = facts.get(scan);
   if (known) return known;
-  const masked = maskLatexSource(text, { literals: true });
-  let changes = [...latexDocumentOwnNames(text)].some(isInclude);
+  const { masked } = scan;
+  let changes = [...latexPreambleDefinedNames(masked)].some(isInclude);
   const named = new Set<string>();
   const substitutions: [string, string][] = [];
   for (const change of masked.matchAll(FILE_CHANGES)) {
@@ -1039,13 +1045,7 @@ function includeFacts(text: string): FileFacts {
     if (change[3] !== undefined && !change[2]) substitutions.push([name, argument(4)]);
   }
   const result = { changes, named, substitutions, masked };
-  facts.set(text, result);
-  factsSize += text.length;
-  for (const old of facts.keys()) {
-    if (factsSize <= FACTS_SIZE || old === text) break;
-    facts.delete(old);
-    factsSize -= old.length;
-  }
+  facts.set(scan, result);
   return result;
 }
 

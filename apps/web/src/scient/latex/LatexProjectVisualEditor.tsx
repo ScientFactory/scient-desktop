@@ -146,6 +146,7 @@ function projectFiles(
 
 /** The projection an editor snapshot was made for, or that an accepted edit produced. */
 interface EditorProjection {
+  readonly fragment: boolean;
   readonly root: string | null;
   readonly document: VisualProjectDocument | null;
   readonly files: ReadonlyMap<string, VisualProjectFile>;
@@ -162,11 +163,13 @@ interface EditorProjection {
 function sameAssembly(
   previous: EditorProjection | null,
   root: string | null,
+  fragment: boolean,
   files: ReadonlyMap<string, VisualProjectFile>,
   absent: ReadonlySet<string>,
   unreadable: ReadonlySet<string>,
 ): previous is EditorProjection & { readonly document: VisualProjectDocument } {
   if (!previous?.document || !previous.context || previous.root !== root) return false;
+  if (previous.fragment !== fragment) return false;
   if (previous.files.size !== files.size || previous.absent.size !== absent.size) return false;
   if (previous.unreadable.size !== unreadable.size) return false;
   for (const path of absent) if (!previous.absent.has(path)) return false;
@@ -543,7 +546,7 @@ export function LatexProjectVisualEditor(props: Props) {
   const [editorProjection, setEditorProjection] = useState<EditorProjection | null>(null);
   /** The document at `path`; an accepted edit has already assembled the files it leaves. */
   const projectAt = (path: string, fragment: boolean): VisualProject =>
-    sameAssembly(editorProjection, path, files, absent, unreadable)
+    sameAssembly(editorProjection, path, fragment, files, absent, unreadable)
       ? { document: editorProjection.document, context: editorProjection.context! }
       : assembleLatexProject(path, files, { absent, unreadable, fragment });
   const chosenRoot = props.rootRelativePath ?? (alone ? props.relativePath : null);
@@ -663,9 +666,10 @@ export function LatexProjectVisualEditor(props: Props) {
           root ? files.get(root)?.contents : undefined,
           setupSource ?? document?.source ?? props.source,
         );
-  if (!keepsSnapshot || !keepsSetup)
+  if (!keepsSnapshot || !keepsSetup || editorProjection.fragment !== fragment)
     setEditorProjection({
       root,
+      fragment,
       document,
       files,
       source: props.source,
@@ -786,6 +790,14 @@ export function LatexProjectVisualEditor(props: Props) {
     }
     const plan = planVisualProjectEdit(current.document, request.edit, current.files, root);
     if (plan.error) return refuse(plan.error);
+    if (!plan.edits.size) {
+      setEditError(null);
+      return {
+        accepted: true,
+        snapshot: current.editorSnapshot,
+        inverseEdit: { source: current.document.source, patches: [], physical: [] },
+      };
+    }
     const nextFiles = new Map(current.files);
     const nextStates = new Map(current.states);
     const inverses: NonNullable<typeof request.edit.physical>[number][] = [];
@@ -830,26 +842,21 @@ export function LatexProjectVisualEditor(props: Props) {
     }
     const nextAbsent = absentPaths(nextStates);
     const nextUnreadable = unreadablePaths(nextStates);
-    const next = plan.edits.size
-      ? assembleLatexProject(root, nextFiles, {
-          absent: nextAbsent,
-          unreadable: nextUnreadable,
-          fragment,
-        })
-      : null;
-    const nextDocument = next?.document ?? current.document;
-    const nextContext = next?.context ?? null;
-    const nextSnapshot = nextContext
-      ? createLatexEditorSourceSnapshot(
-          nextDocument.source,
-          nextFiles.get(root)?.contents,
-          nextContext.setupSource,
-        )
-      : current.editorSnapshot;
+    const next = assembleLatexProject(root, nextFiles, {
+      absent: nextAbsent,
+      unreadable: nextUnreadable,
+      fragment,
+    });
+    const { document: nextDocument, context: nextContext } = next;
+    const nextSnapshot = createLatexEditorSourceSnapshot(
+      nextDocument.source,
+      nextFiles.get(root)?.contents,
+      nextContext.setupSource,
+    );
     snapshot.current = {
       root,
       document: nextDocument,
-      owners: next ? latexProjectOwners(root, next) : current.owners,
+      owners: latexProjectOwners(root, next),
       files: nextFiles,
       states: nextStates,
       selectedSnapshot,
@@ -857,6 +864,7 @@ export function LatexProjectVisualEditor(props: Props) {
     };
     setEditorProjection({
       root,
+      fragment,
       document: nextDocument,
       files: nextFiles,
       source: props.source,
@@ -865,7 +873,7 @@ export function LatexProjectVisualEditor(props: Props) {
       absent: nextAbsent,
       unreadable: nextUnreadable,
     });
-    if (plan.edits.size) setStates(nextStates);
+    setStates(nextStates);
     setEditError(null);
     return {
       accepted: true,
