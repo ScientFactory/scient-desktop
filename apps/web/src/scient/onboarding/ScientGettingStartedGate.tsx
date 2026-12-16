@@ -10,10 +10,13 @@ import {
 } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentSessionState } from "../../state/session";
-import { primaryServerConfigAtom } from "../../state/server";
+import {
+  deriveProviderInstanceEntries,
+  isProviderInstancePickerReady,
+} from "../../providerInstances";
+import { primaryServerConfigAtom, primaryServerProvidersAtom } from "../../state/server";
 import { ScientGettingStartedFlow } from "./ScientGettingStartedFlow";
-import { profileChoices } from "./model";
-import { resolveScientOnboardingEntry, shouldAskScientProfile } from "./policy";
+import { resolveScientOnboardingEntry } from "./policy";
 import { useScientOnboardingStorage } from "./storage";
 
 export function ScientGettingStartedGate(props: { readonly fallback: ReactNode }) {
@@ -27,7 +30,8 @@ export function ScientGettingStartedGate(props: { readonly fallback: ReactNode }
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryServerConfig = useAtomValue(primaryServerConfigAtom);
   const sessionState = useEnvironmentSessionState(primaryEnvironmentId);
-  const { state, profile, complete } = useScientOnboardingStorage();
+  const providers = useAtomValue(primaryServerProvidersAtom);
+  const { state, complete } = useScientOnboardingStorage();
   const [presentationActive, setPresentationActive] = useState(false);
   const operateAccess = resolvePrimaryOperateAccess({
     isPrimary: true,
@@ -42,6 +46,7 @@ export function ScientGettingStartedGate(props: { readonly fallback: ReactNode }
     primaryEnvironmentReady: primaryEnvironmentId !== null && primaryServerConfig !== null,
     operateAccess,
     hasExistingActivity,
+    providerReady: deriveProviderInstanceEntries(providers).some(isProviderInstancePickerReady),
     presentationActive,
   });
 
@@ -54,17 +59,5 @@ export function ScientGettingStartedGate(props: { readonly fallback: ReactNode }
 
   if (decision === "wait") return null;
   if (decision === "present") return <ScientGettingStartedFlow mode="automatic" />;
-  const { fields, roles } = profileChoices(profile);
-  if (
-    shouldAskScientProfile({
-      status: state.status,
-      asked: profile.askedAt !== undefined,
-      answered: fields.length > 0 || roles.length > 0,
-      shellBootstrapped,
-      primaryEnvironmentReady: primaryEnvironmentId !== null && primaryServerConfig !== null,
-      operateAccess,
-    })
-  )
-    return <ScientGettingStartedFlow mode="profile" />;
   return props.fallback;
 }

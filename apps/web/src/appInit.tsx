@@ -35,6 +35,7 @@ import { startDesktopReloadHandling } from "./lib/desktopReload";
 import { startAccountWatchers } from "./scient/accounts/accountWatchers";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — a window opened for a side panel tab shows it.
+import { startTabTransfers } from "./scient/multiWindow/tabTransfer";
 import { applyPanelTabWindowRequest } from "./scient/multiWindow/panelTabWindow";
 // SCIENT-FORK:END
 import {
@@ -281,13 +282,14 @@ export function startAppServices(): AppRouter {
   // Ahead of the history: the provider auth code must leave the address before anything reads it.
   startProviderAuthDelivery();
   // SCIENT-FORK:START — the panel tab request leaves the address before the router reads it.
-  if (isElectron) applyPanelTabWindowRequest(window);
+  const ticket = isElectron ? applyPanelTabWindowRequest(window) : undefined;
   // SCIENT-FORK:END
 
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
   const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
 
   if (isElectron) {
+    startTabTransfers(router, ticket);
     syncDocumentElectronPlatformClasses(navigator.platform);
     syncDocumentWindowControlsOverlayClass();
     // SCIENT-FORK:START desktop-reload-save-coordination

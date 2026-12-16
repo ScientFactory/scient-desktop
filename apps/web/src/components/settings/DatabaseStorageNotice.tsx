@@ -278,20 +278,23 @@ function HistoryRow({
   const gt = useGT();
   const optimize = useAtomCommand(serverEnvironment.optimizeHistory);
   const [pending, setPending] = useState(false);
-  const working = history.activity === "working";
+  const blocked = history.pacing?.blocked || history.powerBlocked;
+  const working = history.activity === "working" && !blocked;
   const paused = history.activity === "paused";
   const canPause =
-    working ||
+    history.activity === "working" ||
+    history.activity === "idle" ||
     history.activity === "checkpoint" ||
     history.activity === "low-space" ||
     history.activity === "active" ||
     history.activity === "unavailable" ||
     history.activity === "retry";
-  const change = async () => {
+  const pace = history.pacing;
+  const change = async (action: "pause" | "optimize" | "boost" | "automatic") => {
     setPending(true);
     const result = await optimize({
       environmentId,
-      input: { action: canPause ? "pause" : "optimize" },
+      input: { action },
     }).finally(() => setPending(false));
     if (result._tag !== "Success" && !isAtomCommandInterrupted(result))
       toastManager.add({
@@ -314,24 +317,87 @@ function HistoryRow({
               : history.activity === "complete"
                 ? gt`Up to date`
                 : gt`Automatic`;
+  const phase =
+    pace?.phase === "reclaim"
+      ? gt`Returning space to disk`
+      : pace?.phase === "summaries"
+        ? gt`Compressing archived messages`
+        : pace?.phase === "turn_items"
+          ? gt`Compressing tool results`
+          : pace?.phase === "forks"
+            ? gt`Sharing fork history`
+            : pace?.phase === "imports"
+              ? gt`Checking imported records`
+              : pace?.phase === "context_handoffs"
+                ? gt`Compressing handoffs`
+                : activity;
+  const labelText = paused
+    ? activity
+    : blocked
+      ? gt`Waiting for the host’s power settings`
+      : working
+        ? phase
+        : activity;
+  const speed = pace?.requested
+    ? pace.speed !== "background"
+      ? gt`Accelerated`
+      : pace.limited
+        ? gt`Running at reduced speed`
+        : undefined
+    : pace?.speed === "idle"
+      ? gt`Faster while idle`
+      : undefined;
   return (
     <SettingsRow
       title={gt`History on ${{ environment: label }}`}
-      status={activity}
+      status={
+        <>
+          <span>{labelText}</span>
+          {working && speed && <> · {speed}</>}
+          {working && pace?.minutes !== undefined && (
+            <> · {gt`About ${{ minutes: pace.minutes }} min left in this step`}</>
+          )}
+        </>
+      }
       description={
         <>
           {gt`${{ size: storageAmount(status.databaseBytes) }} database · ${{ free: storageAmount(status.reclaimableBytes) }} available for reuse`}
           {history.packed + history.removed > 0 && (
-            <div>{gt`${{ packed: history.packed.toLocaleString() }} records optimized · ${{ removed: history.removed.toLocaleString() }} import duplicates removed`}</div>
+            <span className="block">{gt`${{ packed: history.packed.toLocaleString() }} records optimized · ${{ removed: history.removed.toLocaleString() }} import duplicates removed`}</span>
+          )}
+          {pace && pace.reclaimed > 0 && (
+            <span className="block">{gt`${{ size: storageAmount(pace.reclaimed) }} returned to disk this session`}</span>
           )}
         </>
       }
       control={
-        allowed ? (
-          <Button focus="edge" disabled={pending} variant="outline" size="xs" onClick={change}>
-            {canPause ? gt`Pause` : paused ? gt`Resume` : gt`Optimize now`}
-          </Button>
-        ) : undefined
+        allowed && (
+          <div className="flex flex-wrap gap-2">
+            {pace &&
+              !paused &&
+              (history.activity !== "complete" ||
+                (status.incrementalVacuumEnabled && status.reclaimableBytes > 0)) && (
+                <Button
+                  focus="edge"
+                  disabled={pending}
+                  variant="outline"
+                  size="xs"
+                  onClick={() => change(pace.requested ? "automatic" : "boost")}
+                >
+                  {pace.requested ? gt`Return to automatic` : gt`Optimize now`}
+                </Button>
+              )}
+            <Button
+              focus="edge"
+              disabled={pending}
+              variant="outline"
+              size="xs"
+              onClick={() => change(canPause ? "pause" : "optimize")}
+            >
+              {canPause ? gt`Pause` : paused ? gt`Resume` : pace ? gt`Rescan` : gt`Optimize now`}
+            </Button>
+          </div>
+        )
       }
     />
   );

@@ -131,6 +131,7 @@ for (const previousId of [49, 50, 71] as const) {
               [153, "WorkflowStepThreadIndex"],
               [154, "PackedHistory"],
               [155, "FramedHandoffs"],
+              [156, "PackedHistoryGuards"],
             ]);
             assert.deepStrictEqual(
               yield* sql`SELECT * FROM scient_schema_migrations ORDER BY migration_id`,

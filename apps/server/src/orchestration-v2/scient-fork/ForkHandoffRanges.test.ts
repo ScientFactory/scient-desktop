@@ -693,6 +693,7 @@ it.effect("upgrades a database with per-item fork handoff rows and converts them
     assert.deepStrictEqual(yield* runScientMigrations(sql), [
       [31, "fork-handoff-history-ranges"],
       [32, "compact-history"],
+      [33, "purge-lookups"],
     ]);
     assert.deepStrictEqual(yield* rows, before);
     assert.deepStrictEqual(yield* convertForkHandoffHistory(sql, Effect.void), {

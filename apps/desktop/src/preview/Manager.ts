@@ -5,7 +5,12 @@ import {
 } from "../scient/accounts/sessionIdentity.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Multi-window: every registered app window can host preview guests.
-import { PreviewHostWindows } from "../scient/multiWindow/previewHostWindows.ts";
+import { disposePreviewSurface } from "../scient/multiWindow/nativePreview.ts";
+import {
+  previewOwner,
+  PreviewHostWindows,
+  returnPreviewFocus,
+} from "../scient/multiWindow/previewHostWindows.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Browser: Google sign-in is stopped and explained.
 import type { DesktopPreviewSignInBlockedEvent } from "@t3tools/contracts";
@@ -688,7 +693,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       }),
     );
 
-  let forwardedShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
+  // SCIENT-FORK: A renderer may register or clear only its own browser shortcuts.
+  const shortcutsByHost = new WeakMap<
+    Electron.WebContents,
+    ReadonlyArray<PreviewForwardedShortcut>
+  >();
+  let defaultShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
   const annotationThemeRef = yield* Ref.make(DEFAULT_ANNOTATION_THEME);
   const annotationSendEnabled = new Map<string, boolean>();
   const mainWindowRef = yield* Ref.make<Option.Option<BrowserWindow>>(Option.none());
@@ -1772,7 +1782,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         keys.altKey &&
         /^(?:[^a-zA-Z0-9]|Dead)$/u.test(keys.key)
       ) &&
-      forwardedShortcuts.find(({ shortcut }) =>
+      (shortcutsByHost.get(previewOwner(wc) ?? wc) ?? defaultShortcuts).find(({ shortcut }) =>
         matchesKeybindingShortcut(
           keys,
           shortcut,
@@ -1786,7 +1796,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
       syncMenuShortcuts(wc, input);
-      const host = wc.hostWebContents;
+      const host = previewOwner(wc);
       const forwarded =
         input.type === "keyDown" &&
         !input.isComposing &&
@@ -1838,12 +1848,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       }
     };
     const pageUnhandledShortcut = (_event: unknown, rawKeys?: unknown): void => {
-      const host = wc.hostWebContents;
+      const host = previewOwner(wc);
       if (!host || host.isDestroyed() || !holdsKeyboardFocus(wc)) return;
       const keys = decodePageShortcutKeys(rawKeys);
       if (Option.isNone(keys)) return;
       const forwarded = findForwardedShortcut(keys.value);
       if (!forwarded || !PAGE_FIRST_FORWARDED_COMMANDS.has(forwarded.command)) return;
+      // SCIENT-FORK:START — The native guest keeps focus until the app accepts Find.
+      if (forwarded.command === "preview.find") returnPreviewFocus(wc, host);
+      // SCIENT-FORK:END
       host.send(MENU_ACTION_CHANNEL, forwarded.command);
     };
     yield* Scope.addFinalizer(
@@ -2135,6 +2148,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       );
     }
     const updatedAt = yield* currentIso;
+    disposePreviewSurface(tabId);
     const closed: PreviewTabState = {
       ...closedTab,
       webContentsId: null,
@@ -3863,7 +3877,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }),
         );
         const wc = yield* requireWebContents(tabId);
-        const requestWebContents = wc.hostWebContents;
+        const requestWebContents = previewOwner(wc);
         if (requestWebContents === null) {
           return yield* new PreviewMainWindowClosedError({ tabId });
         }
@@ -4273,9 +4287,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     setCaptureDrawn,
     setColorScheme,
     setMainWindow,
-    setForwardedShortcuts: (shortcuts: ReadonlyArray<PreviewForwardedShortcut>) =>
+    setForwardedShortcuts: (shortcuts: ReadonlyArray<PreviewForwardedShortcut>, senderId = -1) =>
       Effect.sync(() => {
-        forwardedShortcuts = shortcuts;
+        if (senderId === -1) {
+          defaultShortcuts = shortcuts;
+          return;
+        }
+        const sender = webContents.fromId(senderId);
+        if (sender && !sender.isDestroyed()) shortcutsByHost.set(sender, shortcuts);
       }),
     startRecording,
     closePictureInPicture,
@@ -4471,6 +4490,7 @@ export class PreviewManager extends Context.Service<
     readonly setMainWindow: (window: BrowserWindow) => Effect.Effect<void, PreviewManagerError>;
     readonly setForwardedShortcuts: (
       shortcuts: ReadonlyArray<PreviewForwardedShortcut>,
+      senderId?: number,
     ) => Effect.Effect<void>;
     readonly getBrowserSession: (
       scope?: string,

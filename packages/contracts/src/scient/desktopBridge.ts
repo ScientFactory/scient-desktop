@@ -147,7 +147,42 @@ export interface ScientDesktopBridge {
    * `/<environmentId>/<threadId>`; `atCursor` opens the window under the pointer
    * instead of beside the current one. Resolves whether a window opened.
    */
-  openNewWindow?: (route?: string, options?: { readonly atCursor?: boolean }) => Promise<boolean>;
+  readonly additionalAppWindow?: boolean;
+  setWindowThread?: (key: string | null) => Promise<number>;
+  receivesPreviewReveal?: (key: string, request: string) => Promise<boolean>;
+  locateTabDrop?: (point: { x: number; y: number }) => Promise<{
+    screen: { x: number; y: number };
+    target: { id: number; x: number; y: number } | null;
+  } | null>;
+  onPreviewSurfacePress?: (listener: (lease: string) => void) => () => void;
+  previewSurface?: (request: {
+    tabId: string;
+    lease: string;
+    action: "mount" | "layout" | "release" | "focus" | "cover";
+    partition?: string | undefined;
+    src?: string | undefined;
+    layout?:
+      | {
+          x: number;
+          y: number;
+          width: number;
+          height: number;
+          left: number;
+          top: number;
+          pageWidth: number;
+          pageHeight: number;
+          scale: number;
+          visible: boolean;
+          drawing: boolean;
+          agentLabel?: string | undefined;
+          pointer?: { x: number; y: number; opacity: number; click: number } | undefined;
+        }
+      | undefined;
+  }) => Promise<number | string>;
+  openNewWindow?: (
+    route?: string,
+    options?: { readonly atCursor?: boolean; readonly dropPoint?: { x: number; y: number } },
+  ) => Promise<boolean>;
   /** Scient: another app window saved client settings. */
   onClientSettingsChanged?: (listener: (settings: ClientSettings) => void) => () => void;
   /** Scient: another app window saved the connection catalog; read it again before writing. */

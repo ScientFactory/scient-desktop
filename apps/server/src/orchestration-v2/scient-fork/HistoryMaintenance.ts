@@ -3,7 +3,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as SqlClient from "effect/sql/SqlClient";
-import { readOnly } from "@t3tools/shared/nodeSqliteClient";
+import { HistoryPacing } from "./HistoryPacing.ts";
+import { MaintenanceTiming, readOnly } from "@t3tools/shared/nodeSqliteClient";
 import { readVolume } from "../../persistence/DatabaseMaintenance.ts";
 import { shareForkPage } from "./ForkBlocks.ts";
 import { packProjectionPage, recordProgress, type Attempt } from "./PackedHistory.ts";
@@ -13,8 +14,15 @@ import { retireImportPage } from "./RetireImportDuplicates.ts";
 const MiB = 1024 * 1024;
 const WEEK = 7 * 86400000;
 
+export const hasActiveRun = (sql: SqlClient.SqlClient) =>
+  sql`SELECT 1 FROM orchestration_v2_projection_runs
+   WHERE status IN ('preparing','starting','running') LIMIT 1`.pipe(
+    readOnly,
+    Effect.map((rows) => rows.length > 0),
+  );
+
 export const storagePressure = Effect.fn("HistoryMaintenance.pressure")(
-  function* (sql: SqlClient.SqlClient, dbPath: string) {
+  function* (sql: SqlClient.SqlClient, dbPath: string, runs?: Effect.Effect<boolean>) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const database = yield* fs.realPath(dbPath);
@@ -40,9 +48,8 @@ export const storagePressure = Effect.fn("HistoryMaintenance.pressure")(
           return "checkpoint" as const;
       }
     }
-    const active = yield* sql`SELECT 1 FROM orchestration_v2_projection_runs
-   WHERE status IN ('preparing','starting','running') LIMIT 1`.pipe(readOnly);
-    return active.length ? ("active" as const) : ("idle" as const);
+    const active = yield* runs ?? hasActiveRun(sql);
+    return active ? ("active" as const) : ("idle" as const);
   },
   Effect.orElseSucceed(() => "unavailable" as const),
 );
@@ -57,6 +64,8 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
   pressure: Effect.Effect<Pressure>,
   report: (activity: Activity) => void,
   failures = new Map<string, number>(),
+  pacing = new HistoryPacing(),
+  afterPage: Effect.Effect<void> = Effect.void,
 ) {
   const state = yield* pressure;
   if (state !== "idle" && state !== "active") {
@@ -76,12 +85,19 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
       yield* sql`DELETE FROM scient_storage_progress WHERE job IN ('rescan','revisit_turn_items','revisit_context_handoffs')`;
     }),
   );
-  let started = yield* Clock.monotonicTimeNanos;
+  // Include bookkeeping writes after an empty or deferred page. They can queue
+  // behind foreground work just like payload updates.
+  const timed = Effect.provideService(MaintenanceTiming, pacing.timing);
+  const startSlice = Effect.gen(function* () {
+    pacing.timing.waitMs = pacing.timing.writerMs = 0;
+    return yield* Clock.monotonicTimeNanos;
+  });
+  let started = yield* startSlice;
   let mode = state;
   const between = Effect.gen(function* () {
     const elapsed = Number((yield* Clock.monotonicTimeNanos) - started) / 1e6;
-    // Keep the writer available. Reduce the duty cycle from 10% to 2% during provider runs.
-    yield* Effect.sleep(Math.max(10, elapsed * (mode === "idle" ? 9 : 49)));
+    yield* Effect.sleep(pacing.delay(elapsed, mode === "active"));
+    yield* afterPage;
     for (;;) {
       const next = yield* pressure;
       if (next === "idle" || next === "active") {
@@ -90,10 +106,10 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
         break;
       }
       report(next);
-      yield* Effect.sleep(next === "paused" ? "5 seconds" : "1 minute");
+      yield* Effect.sleep(next === "paused" ? "1 second" : "5 seconds");
     }
-    started = yield* Clock.monotonicTimeNanos;
-  });
+    started = yield* startSlice;
+  }).pipe(Effect.provideService(MaintenanceTiming, undefined));
   // Record the actual selection before the first fallible write. A second query
   // after rollback could see different rows, or no rows at all.
   const current: { page?: { cursor: number; count: number; owner: string } } = {};
@@ -104,21 +120,82 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
     delete current.page;
   };
   const jobs = [
-    ["context_handoffs", packProjectionPage(sql, "context_handoffs", attempt)],
-    ["turn_items", packProjectionPage(sql, "turn_items", attempt)],
-    ["forks", shareForkPage(sql, attempt)],
+    [
+      "context_handoffs",
+      Effect.suspend(() =>
+        packProjectionPage(sql, "context_handoffs", attempt, undefined, pacing.smallBatches),
+      ),
+    ],
+    [
+      "turn_items",
+      Effect.suspend(() =>
+        packProjectionPage(sql, "turn_items", attempt, undefined, pacing.smallBatches),
+      ),
+    ],
+    ["forks", Effect.suspend(() => shareForkPage(sql, attempt, pacing.smallBatches))],
     ["imports", retireImportPage(sql, attempt)],
     ["summaries", packSummaryPage(sql, between, attempt)],
   ] as const;
   const pending = new Set(jobs);
+  // A bounded, in-memory head start for newly settled tools. The regular scan
+  // remains authoritative across crashes, edits and reused rowids.
+  let tail: { cursor: number; end: number } | undefined;
+  let refreshAt = 0;
+  let lastEnd = 0;
+  let revisitAt = 0;
+  const recent = Effect.gen(function* () {
+    const nowMs = yield* Clock.currentTimeMillis;
+    if (nowMs >= refreshAt && (!tail || tail.cursor >= tail.end)) {
+      refreshAt = nowMs + 15_000;
+      const [row] = yield* sql<{
+        end: number;
+        cursor: number;
+      }>`SELECT coalesce(max(rowid),0) AS "end",
+      coalesce((SELECT cursor FROM scient_storage_progress WHERE job='turn_items'),0) AS cursor
+      FROM orchestration_v2_projection_turn_items`.pipe(readOnly);
+      // A run can settle without appending a new item. Check unchanged tails less often.
+      const revisit = nowMs >= revisitAt || (row && row.end < lastEnd);
+      tail =
+        row && (row.end !== lastEnd || revisit) && row.end - row.cursor > 512
+          ? { cursor: revisit ? row.end - 256 : Math.max(lastEnd, row.end - 256), end: row.end }
+          : undefined;
+      if (tail && revisit) revisitAt = nowMs + 60_000;
+      lastEnd = row?.end ?? 0;
+    }
+    if (!tail || tail.cursor >= tail.end) return false;
+    const advanced = yield* packProjectionPage(
+      sql,
+      "turn_items",
+      undefined,
+      tail,
+      pacing.smallBatches,
+    );
+    if (!advanced) tail = undefined;
+    return advanced;
+  });
   let failed = false;
   report("working");
   while (pending.size) {
+    // Never let the optional fast path starve a historical batch or consume
+    // the retry budget of a different record.
+    if (pacing.adaptive) {
+      const visited = yield* recent.pipe(
+        timed,
+        Effect.catch(() => {
+          tail = undefined;
+          return Effect.succeed(false);
+        }),
+      );
+      if (visited) yield* between;
+      else started = yield* startSlice;
+    }
     for (const job of pending) {
       const [name, page] = job;
+      pacing.phase = pending.size === 1 ? name : "history";
       const work: Effect.Effect<boolean, Effect.Error<typeof page>> = page;
       resetAttempt();
       const result = yield* work.pipe(
+        timed,
         Effect.match({ onFailure: () => null, onSuccess: (value) => value }),
       );
       if (result !== null) failures.delete(name);
@@ -130,19 +207,23 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
           failures.set(name, attempts);
           if (attempts >= 3 && current.page) {
             const { cursor, count, owner } = current.page;
-            yield* sql.withTransaction(
-              Effect.gen(function* () {
-                yield* recordProgress(sql, name, cursor, 0, 0, count);
-                if (name === "forks")
-                  yield* sql`UPDATE scient_storage_progress SET owner=${owner} WHERE job='forks'`;
-              }),
-            );
+            yield* sql
+              .withTransaction(
+                Effect.gen(function* () {
+                  yield* recordProgress(sql, name, cursor, 0, 0, count);
+                  if (name === "forks")
+                    yield* sql`UPDATE scient_storage_progress SET owner=${owner} WHERE job='forks'`;
+                }),
+              )
+              .pipe(timed);
             failures.delete(name);
           }
           yield* Effect.logWarning("Database cleanup deferred a history batch", { job: name });
         } else {
           const done = yield* Clock.currentTimeMillis;
-          yield* sql`UPDATE scient_storage_progress SET next_sweep=${done + WEEK} WHERE job=${name} AND next_sweep=0`;
+          yield* sql`UPDATE scient_storage_progress SET next_sweep=${done + WEEK} WHERE job=${name} AND next_sweep=0`.pipe(
+            timed,
+          );
         }
       }
       yield* between;

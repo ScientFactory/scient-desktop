@@ -4,6 +4,8 @@ import { useState } from "react";
 
 import { MacAccessibilityIcon, MacScreenRecordingIcon } from "~/components/Icons";
 import { PermissionChecklist } from "~/components/permissions/PermissionChecklist";
+import { Button } from "~/components/ui/button";
+import { useOpenPermission } from "../permissions/PermissionHelp";
 import { usePermissionStatus } from "~/components/permissions/usePermissionStatus";
 import { SettingsRow } from "~/components/settings/settingsLayout";
 import { usePrimaryEnvironmentId } from "~/state/environments";
@@ -38,8 +40,7 @@ const check = async (): Promise<Record<ToolHostPermission, boolean>> => {
 };
 
 /**
- * Both panes with live status. Allow asks macOS first, which lists Scient in the pane, then
- * opens the pane, so the user only turns Scient on.
+ * Only an explicit action requests a permission. Checking progress never opens a pane.
  */
 function ComputerControlPermissionChecklist({
   status,
@@ -47,9 +48,18 @@ function ComputerControlPermissionChecklist({
   status: Record<ToolHostPermission, boolean>;
 }) {
   const m = useMessages();
-  const [requested, setRequested] = useState<ReadonlySet<ToolHostPermission>>(new Set());
+  const open = useOpenPermission();
+  const [requested, setRequested] = useState<ToolHostPermission | null>(null);
+  const [busy, setBusy] = useState(false);
+  const request = async (permission: ToolHostPermission) => {
+    setBusy(true);
+    const opened = await open(permission).finally(() => setBusy(false));
+    if (opened) setRequested(permission);
+  };
   return (
     <PermissionChecklist
+      guided
+      busy={busy}
       permissions={ALL.map((permission) => ({
         id: permission,
         icon:
@@ -63,38 +73,52 @@ function ComputerControlPermissionChecklist({
           permission,
           {
             granted: status[permission],
-            requested: requested.has(permission),
+            requested: requested === permission,
           },
           m,
         ),
         granted: status[permission],
-        onAllow: () => {
-          setRequested((current) => new Set(current).add(permission));
-          void desktopBridge()?.openSystemSettings(permission);
-        },
+        onAllow: () => void request(permission),
       }))}
     />
   );
 }
 
-const useComputerControlPermissionStatus = () =>
-  usePermissionStatus(check, { "screen-recording": false, accessibility: false });
-
-/** Polls only while shown on the Mac running the conversation. */
 function LiveComputerControlPermissions({ refused }: { refused: boolean }) {
   const gt = useGT();
-  const { status } = useComputerControlPermissionStatus();
-  const ready = ALL.every((permission) => status[permission]);
+  const [paused, setPaused] = useState(false);
+  const { status, error, isReady } = usePermissionStatus(
+    check,
+    { "screen-recording": false, accessibility: false },
+    !paused,
+  );
+  if (paused)
+    return (
+      <Button size="sm" variant="outline" focus="edge" onClick={() => setPaused(false)}>
+        <T>Resume setup</T>
+      </Button>
+    );
+  const ready = isReady(ALL);
   return (
     <div className="space-y-2">
-      <p className="text-muted-foreground">
-        {ready
-          ? refused
-            ? gt`Both permissions are on. Ask the agent to try again.`
-            : gt`Both permissions are on.`
-          : gt`The agent needs two macOS permissions for Scient. Click Allow on each and turn Scient on in the pane that opens; macOS lists Scient for you.`}
-      </p>
-      <ComputerControlPermissionChecklist status={status} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p role="status" className="text-sm font-medium">
+          {error ??
+            (ready
+              ? refused
+                ? gt`Both permissions are on. Ask the agent to try again.`
+                : gt`Computer Control is ready.`
+              : ALL.some((permission) => status[permission])
+                ? gt`One more permission to go`
+                : gt`Set up Computer Control`)}
+        </p>
+        {!ready ? (
+          <Button variant="ghost-muted" focus="edge" size="compact" onClick={() => setPaused(true)}>
+            <T>Not now</T>
+          </Button>
+        ) : null}
+      </div>
+      {error ? null : <ComputerControlPermissionChecklist status={status} />}
     </div>
   );
 }
@@ -154,10 +178,7 @@ export function ScientAgentComputerControlPermissionsRow({
   const here = useComputerControlPermissionsHere(environmentId);
   if (!here || !computerControlOn(config)) return null;
   return (
-    <SettingsRow
-      title={gt`macOS permissions`}
-      description={gt`What macOS asks before the agent can see and use other apps.`}
-    >
+    <SettingsRow title={gt`macOS permissions`}>
       <LiveComputerControlPermissions refused={false} />
     </SettingsRow>
   );

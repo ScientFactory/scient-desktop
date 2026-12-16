@@ -1,3 +1,5 @@
+// SCIENT-FORK: device-local permission assistance.
+import { DesktopPermissions } from "~/scient/permissions/DesktopPermissions";
 import { AutomaticThreadPlacementSettings } from "../../scient/sections/AutomaticThreadPlacementSettings";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -153,6 +155,7 @@ import { LanguageSelect } from "./LanguageSelect";
 // SCIENT-FORK: fork context size preference.
 import { ForkContextSettings } from "../../scient/fork/ForkContextSettings";
 import { ScientProjectImportAction } from "../../scient/onboarding/ScientProjectImportAction";
+import { WorkProfileSettingsRow } from "../../scient/onboarding/WorkProfileSettingsRow";
 import { ScientGettingStartedSettingsRow } from "../../scient/onboarding/ScientGettingStartedSettingsRow";
 // SCIENT-FORK: Scient's settings rows that Restore defaults covers.
 import {
@@ -908,6 +911,7 @@ export function GeneralSettingsPanel() {
         description={gt`Projects and chats from Codex, Claude Code or Pi`}
         control={<ScientProjectImportAction settings />}
       />
+      <WorkProfileSettingsRow />
       <SettingsSection id="notifications" title={gt`Notifications`}>
         <NotificationSettings />
         <SettingsRow
@@ -929,6 +933,9 @@ export function GeneralSettingsPanel() {
         {/* SCIENT-FORK: the unread-answer app icon badge. */}
         <AppBadgeSettings />
       </SettingsSection>
+
+      {/* SCIENT-FORK: device permissions are independent of project settings. */}
+      <DesktopPermissions />
 
       <SettingsSection id="sidebar" title={gt`Sidebar`}>
         <SidebarNavigationSettings />

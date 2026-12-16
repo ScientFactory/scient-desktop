@@ -155,6 +155,7 @@ import {
   restoreComposerDraftEditorState,
   saveComposerDraftEditorState,
 } from "./chat/composerDraftHistory";
+import { onComposerDraftSent } from "./chat/composerDraftHistoryCache"; // SCIENT-FORK: end undo at Send.
 import type { ComposerEditorMode } from "./chat/composerDraftHistoryCache";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import {
@@ -2139,6 +2140,25 @@ function ComposerPromptEditorTiptapInner(
       return applyMode === "view" ? current.state : nextState;
     },
   );
+
+  // SCIENT-FORK:START — clearing the document with setContent would make Send undoable.
+  // Reset at handoff, before a thread switch can cache the old history or a new edit arrives.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reset the mounted ProseMirror editor when its draft is sent
+  useLayoutEffect(() => {
+    if (!editor || !isPersistentDraftKey(draftKey)) return;
+    return onComposerDraftSent((key) => {
+      if (key !== draftKey || editor.isDestroyed) return;
+      const state = editor.state;
+      editor.view.updateState(
+        withComposerContentDirection(
+          EditorState.create({ schema: editor.schema, plugins: state.plugins }),
+          state,
+        ),
+      );
+      hasAppliedControlledSelectionRef.current = false;
+    });
+  }, [draftKey, editor]);
+  // SCIENT-FORK:END
 
   // The one place the controlled value reaches the editor. Imperative handlers compare against
   // the committed value, so it is recorded here even before the editor exists.

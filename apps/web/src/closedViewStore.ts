@@ -9,6 +9,13 @@ import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import {
+  desktopWindowLocks,
+  holdLock,
+  type LockHold,
+  runWithWindowLock,
+} from "./scient/multiWindow/windowLocks";
+import { onStorageKey } from "./scient/multiWindow/crossWindowMerge";
 import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
 import { createMemoryStorage, resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
@@ -22,11 +29,11 @@ export type ClosedView =
     }
   | { kind: "browser"; threadRef: ScopedThreadRef; snapshot: PreviewSessionSnapshot };
 
-export type ClosedViewEntry = ClosedView & { id: string };
+export type ClosedViewEntry = ClosedView & { id: string; closedAt?: number };
 
 interface ClosedViewStoreState {
   entries: ClosedViewEntry[];
-  remember: (view: ClosedView) => string;
+  remember: (view: ClosedView, closedAt?: number) => string;
   defer: (id: string) => void;
   remove: (id: string) => void;
   forget: (view: ClosedView) => void;
@@ -46,6 +53,12 @@ const sameTarget = (entry: ClosedViewEntry, view: ClosedView): boolean => {
       return view.kind === "browser" && entry.snapshot.tabId === view.snapshot.tabId;
   }
 };
+
+// The launcher is consumed by choosing a tool. It is never a document to restore.
+const isLauncher = (entry: ClosedView) =>
+  entry.kind === "panel-tab" &&
+  entry.surface?.kind === "scient" &&
+  entry.surface.module === "new-tab";
 
 const isPersistentView = (entry: ClosedViewEntry) =>
   entry.kind !== "browser" || entry.snapshot.profileId !== INCOGNITO_BROWSER_PROFILE_ID;
@@ -131,37 +144,126 @@ const renamedSideChatTab = (entry: unknown): unknown => {
   return { ...view, surface: decodeThreadSurface(view.surface) };
 };
 
+// SCIENT-FORK:START — order by user intent, even when unloading a browser is asynchronous.
+const historyKey = "t3code:closed-views:v2";
+const locks = desktopWindowLocks();
+let lastClose = 0;
+export function closeOrder() {
+  lastClose = Math.max(lastClose + 0.001, performance.timeOrigin + performance.now());
+  return lastClose;
+}
+function ordered(entries: ClosedViewEntry[]) {
+  return entries.sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0)).slice(0, 20);
+}
+
+// A lock covers read + mutation + persist. Never overwrite a snapshot from another
+// renderer with this window's stale array. Private entries stay in this renderer.
+const updateHistory = (apply: () => void) => {
+  if (!locks) {
+    apply();
+    return;
+  }
+  void runWithWindowLock(locks, historyKey, async () => {
+    await useClosedViewStore.persist.rehydrate();
+    apply();
+  });
+};
+type RestoreNavigation = { id: string; navigate: () => Promise<void> };
+const reservation = historyKey + ":navigating:";
+export async function reopenInOrder(
+  run: (reserved: ReadonlySet<string>) => Promise<void | RestoreNavigation>,
+) {
+  // The global lock protects selection and consumption. A navigation blocker must
+  // only reserve its own workflow entry, never hold up unrelated windows.
+  const plan = await runWithWindowLock(locks, historyKey + ":restore", async () => {
+    const reserved = new Set<string>();
+    if (locks) {
+      await runWithWindowLock(locks, historyKey, async () => {
+        await useClosedViewStore.persist.rehydrate();
+      });
+      const held = await locks.query?.().catch(() => undefined);
+      for (const lock of held?.held ?? [])
+        if (lock.name?.startsWith(reservation)) reserved.add(lock.name.slice(reservation.length));
+    }
+    const next = await run(reserved);
+    let pending: LockHold | undefined;
+    if (locks) {
+      await runWithWindowLock(locks, historyKey, async () => {});
+      if (next && useClosedViewStore.getState().entries.some((e) => e.id === next.id)) {
+        pending = holdLock(locks, reservation + next.id, "exclusive");
+        await pending.granted;
+      }
+    }
+    return { next, pending };
+  });
+  if (!plan.next) return;
+  try {
+    await plan.next.navigate();
+  } finally {
+    if (locks && plan.pending) {
+      await runWithWindowLock(locks, historyKey, async () => {});
+      await plan.pending.release();
+    }
+  }
+}
+// SCIENT-FORK:END
 export const useClosedViewStore = create<ClosedViewStoreState>()(
   persist(
-    (set) => ({
-      entries: [],
-      remember: (view) => {
-        const id = randomUUID();
-        set((state) => ({
-          entries: [
-            { ...view, id },
-            ...state.entries.filter((entry) => !sameTarget(entry, view)),
-          ].slice(0, 20),
-        }));
-        return id;
-      },
-      defer: (id) =>
-        set((state) => {
-          const entry = state.entries.find((entry) => entry.id === id);
-          return entry
-            ? { entries: [...state.entries.filter((entry) => entry.id !== id), entry] }
-            : state;
-        }),
-      remove: (id) =>
-        set((state) => ({ entries: state.entries.filter((entry) => entry.id !== id) })),
-      forget: (view) =>
-        set((state) => {
-          const entries = state.entries.filter((entry) => !sameTarget(entry, view));
-          return entries.length === state.entries.length ? state : { entries };
-        }),
-    }),
+    (write) => {
+      const set = (
+        update: (state: ClosedViewStoreState) => Pick<ClosedViewStoreState, "entries">,
+      ) => updateHistory(() => write(update));
+      return {
+        entries: [],
+        remember: (view, closedAt = closeOrder()) => {
+          const id = randomUUID();
+          if (isLauncher(view)) return id;
+          set((state) => ({
+            entries: ordered([
+              { ...view, id, ...(locks ? { closedAt } : {}) },
+              ...state.entries.filter((entry) => !sameTarget(entry, view)),
+            ]),
+          }));
+          return id;
+        },
+        defer: (id) =>
+          set((state) => {
+            const entry = state.entries.find((entry) => entry.id === id);
+            return entry
+              ? {
+                  entries: [
+                    ...state.entries.filter((entry) => entry.id !== id),
+                    {
+                      ...entry,
+                      closedAt: Math.min(0, ...state.entries.map((item) => item.closedAt ?? 0)) - 1,
+                    },
+                  ],
+                }
+              : state;
+          }),
+        remove: (id) =>
+          set((state) => ({ entries: state.entries.filter((entry) => entry.id !== id) })),
+        forget: (view) =>
+          set((state) => {
+            const entries = state.entries.filter((entry) => !sameTarget(entry, view));
+            return entries.length === state.entries.length ? state : { entries };
+          }),
+      };
+    },
     {
-      name: "t3code:closed-views:v2",
+      name: historyKey,
+      merge: (saved, current) => {
+        const persisted = (saved as Partial<ClosedViewStoreState> | undefined)?.entries;
+        const entries = Array.isArray(persisted)
+          ? persisted.filter((entry) => entry && !isLauncher(entry))
+          : [];
+        return {
+          ...current,
+          entries: locks
+            ? ordered([...entries, ...current.entries.filter((entry) => !isPersistentView(entry))])
+            : entries,
+        };
+      },
       storage: createJSONStorage(() => {
         try {
           return resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined);
@@ -183,3 +285,5 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
     },
   ),
 );
+
+if (locks) onStorageKey(historyKey, () => void useClosedViewStore.persist.rehydrate());

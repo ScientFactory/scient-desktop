@@ -31,13 +31,7 @@ function freshClientSettings() {
 it("offers the language on the first onboarding screen, English by default, and saves the choice", async () => {
   using _settings = freshClientSettings();
   await using screen = await render(
-    <ScientGettingStartedShell
-      canGoBack={false}
-      currentStep="agent"
-      journey={["agent", "preferences", "start"]}
-      onBack={() => undefined}
-      onSkip={() => undefined}
-    >
+    <ScientGettingStartedShell canGoBack={false} onBack={() => undefined} onSkip={() => undefined}>
       <p>First step</p>
     </ScientGettingStartedShell>,
   );

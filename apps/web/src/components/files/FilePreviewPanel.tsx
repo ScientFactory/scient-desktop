@@ -149,7 +149,7 @@ import { useRemoteOpenState } from "~/remoteOpen";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 // SCIENT-FORK:START — the file list's state moved to usePanelFilesOpen
-import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useWindowPreference } from "~/scient/multiWindow/windowPreferences";
 // SCIENT-FORK:END
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
@@ -2216,17 +2216,17 @@ function FilePreviewPanelContent({
     explorerOpen: effectiveExplorerOpen,
     attachmentOpen: attachment !== undefined,
   });
-  const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
+  const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useWindowPreference(
     RENDER_MARKDOWN_STORAGE_KEY,
     SCIENT_DEFAULT_RENDER_MARKDOWN,
     Schema.Boolean,
   );
-  const [renderBrowserFilePreferred, setRenderBrowserFilePreferred] = useLocalStorage(
+  const [renderBrowserFilePreferred, setRenderBrowserFilePreferred] = useWindowPreference(
     RENDER_BROWSER_FILE_STORAGE_KEY,
     true,
     Schema.Boolean,
   );
-  const [renderTablePreferred, setRenderTablePreferred] = useLocalStorage(
+  const [renderTablePreferred, setRenderTablePreferred] = useWindowPreference(
     RENDER_TABLE_STORAGE_KEY,
     true,
     Schema.Boolean,
@@ -2237,7 +2237,7 @@ function FilePreviewPanelContent({
   );
   const breadcrumbRef = useRef<HTMLDivElement>(null);
   const isMermaid = previewPath !== null && /\.(mmd|mermaid)$/i.test(previewPath);
-  const [renderMermaidPreferred, setRenderMermaidPreferred] = useLocalStorage(
+  const [renderMermaidPreferred, setRenderMermaidPreferred] = useWindowPreference(
     "t3code.renderMermaid",
     true,
     Schema.Boolean,

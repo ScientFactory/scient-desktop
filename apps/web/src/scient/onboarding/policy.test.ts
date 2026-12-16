@@ -1,37 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  resolveResumableScientOnboardingStep,
-  resolveScientOnboardingEntry,
-  resolveScientOnboardingJourney,
-  shouldAskScientProfile,
-  shouldDismissScientOnboardingOnManualExit,
-} from "./policy";
-
-describe("shouldAskScientProfile", () => {
-  const ready = {
-    status: "completed" as const,
-    asked: false,
-    answered: false,
-    shellBootstrapped: true,
-    primaryEnvironmentReady: true,
-    operateAccess: "granted" as const,
-  };
-
-  it("asks once of someone past onboarding who never answered", () => {
-    expect(shouldAskScientProfile(ready)).toBe(true);
-    expect(shouldAskScientProfile({ ...ready, status: "dismissed" })).toBe(true);
-    expect(shouldAskScientProfile({ ...ready, asked: true })).toBe(false);
-    expect(shouldAskScientProfile({ ...ready, answered: true })).toBe(false);
-  });
-
-  it("leaves first-run onboarding and unready environments alone", () => {
-    expect(shouldAskScientProfile({ ...ready, status: "unseen" })).toBe(false);
-    expect(shouldAskScientProfile({ ...ready, status: "in-progress" })).toBe(false);
-    expect(shouldAskScientProfile({ ...ready, shellBootstrapped: false })).toBe(false);
-    expect(shouldAskScientProfile({ ...ready, operateAccess: "pending" })).toBe(false);
-  });
-});
+import { resolveScientOnboardingEntry, shouldDismissScientOnboardingOnManualExit } from "./policy";
 
 describe("resolveScientOnboardingEntry", () => {
   const ready = {
@@ -40,6 +9,7 @@ describe("resolveScientOnboardingEntry", () => {
     primaryEnvironmentReady: true,
     operateAccess: "granted" as const,
     hasExistingActivity: false,
+    providerReady: false,
   };
 
   it("presents only on an empty, ready, writable environment", () => {
@@ -68,73 +38,12 @@ describe("resolveScientOnboardingEntry", () => {
     ).toBe("complete-silently");
   });
 
-  it("does not unmount an active import when its first project reaches the shell", () => {
-    const importing = {
-      ...ready,
-      status: "in-progress" as const,
-      hasExistingActivity: true,
-      presentationActive: true,
-    };
-    expect(resolveScientOnboardingEntry(importing)).toBe("present");
-    expect(resolveScientOnboardingEntry({ ...importing, status: "completed" })).toBe("bypass");
-    expect(resolveScientOnboardingEntry({ ...importing, status: "dismissed" })).toBe("bypass");
-    // A later app launch still recognizes existing work instead of reopening setup.
-    expect(resolveScientOnboardingEntry({ ...importing, presentationActive: false })).toBe(
-      "complete-silently",
+  it("skips Connect for an existing connection but leaves Continue available after sign-in", () => {
+    const connected = { ...ready, providerReady: true };
+    expect(resolveScientOnboardingEntry(connected)).toBe("complete-silently");
+    expect(resolveScientOnboardingEntry({ ...connected, presentationActive: true })).toBe(
+      "present",
     );
-  });
-});
-
-describe("resolveScientOnboardingJourney", () => {
-  it("uses three steps only for a completely fresh setup", () => {
-    expect(
-      resolveScientOnboardingJourney({
-        mode: "automatic",
-        providerReady: false,
-        preferencesSaved: false,
-      }),
-    ).toEqual(["agent", "preferences", "start"]);
-  });
-
-  it("omits setup already completed in canonical state", () => {
-    expect(
-      resolveScientOnboardingJourney({
-        mode: "automatic",
-        providerReady: true,
-        preferencesSaved: false,
-      }),
-    ).toEqual(["preferences", "start"]);
-    expect(
-      resolveScientOnboardingJourney({
-        mode: "automatic",
-        providerReady: false,
-        preferencesSaved: true,
-      }),
-    ).toEqual(["agent", "start"]);
-    expect(
-      resolveScientOnboardingJourney({
-        mode: "automatic",
-        providerReady: true,
-        preferencesSaved: true,
-      }),
-    ).toEqual(["start"]);
-  });
-});
-
-describe("resolveResumableScientOnboardingStep", () => {
-  it("resumes only when the stored step still belongs to the journey", () => {
-    expect(
-      resolveResumableScientOnboardingStep({
-        journey: ["preferences", "start"],
-        lastStep: "preferences",
-      }),
-    ).toBe("preferences");
-    expect(
-      resolveResumableScientOnboardingStep({
-        journey: ["preferences", "start"],
-        lastStep: "agent",
-      }),
-    ).toBe("preferences");
   });
 });
 

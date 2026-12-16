@@ -12,6 +12,7 @@ import type * as SqlError from "effect/sql/SqlError";
 // SCIENT-FORK:START — Scient forks and handoffs read their sources' rows by reference.
 import {
   purgeScientThreadBatches,
+  scientBatchGraph,
   scientCandidateSources,
   scientHandoffShownThreads,
   scientHoldsDeletedThreadContent,
@@ -316,10 +317,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     // A run fork shows its source's history without copying it, through any chain of forks, and a
     // pending merge-back still reads its source. Such a deleted thread keeps its content until
     // every live thread that shows it is deleted too.
-    const purgeableThreads = (deletedThreadId: string | undefined) =>
-      sql<{
-        readonly thread_id: string;
-      }>`
+    // SCIENT-FORK:START — share all non-graph eligibility checks with the per-batch recheck.
+    const purgeGraph = (deletedThreadId: string | undefined) => sql`
+      -- SCIENT-FORK:END
       WITH RECURSIVE shown(thread_id) AS (
         SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
         UNION
@@ -363,7 +363,16 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 // SCIENT-FORK:END
               }
             `
-      })
+      })`;
+
+    // SCIENT-FORK:START
+    const purgeableThreads = (
+      deletedThreadId: string | undefined,
+      graph = purgeGraph(deletedThreadId),
+    ) =>
+      sql<{ readonly thread_id: string }>`
+      ${graph}
+      -- SCIENT-FORK:END
       SELECT thread.thread_id
       FROM candidate
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = candidate.thread_id
@@ -512,7 +521,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           PURGE_BATCH_SIZE,
           // The original fork may already have released its spans. Start from the
           // candidate itself and recheck live owners and pending work in the delete.
-          purgeableThreads(threadId),
+          purgeableThreads(threadId, scientBatchGraph(sql, threadId)),
         ))
           yield* drain(batch);
         // SCIENT-FORK:END

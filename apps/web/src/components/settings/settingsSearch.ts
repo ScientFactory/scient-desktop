@@ -1100,6 +1100,19 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/general",
     searchTerms: [msg("notification toast popup completion input approval failure")],
   },
+  // SCIENT-FORK:START — local desktop settings.
+  {
+    id: "desktop-permissions",
+    title: msg("Device permissions"),
+    to: "/settings/general",
+    desktopOnly: true,
+    searchTerms: [
+      msg(
+        "privacy microphone camera screen recording accessibility full disk access computer control browser import",
+      ),
+    ],
+  },
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — the unread-answer app icon badge.
   {
     id: "app-icon-badge",

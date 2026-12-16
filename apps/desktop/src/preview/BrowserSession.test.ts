@@ -504,6 +504,65 @@ describe("BrowserSession", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  // SCIENT-FORK:START — uses this suite's private session and dialog fixtures.
+  it.effect("keeps Windows device privacy and site consent independent", () =>
+    Effect.gen(function* () {
+      const browserSessions = yield* BrowserSession.BrowserSession;
+      const partition = yield* browserSessions.getPartition("scope-a");
+      yield* browserSessions.getSession("scope-a");
+      const browserSession = sessions.get(partition);
+      assert.isDefined(browserSession);
+      const requestHandler = browserSession.setPermissionRequestHandler.mock.calls[0]?.[0];
+      const checkHandler = browserSession.setPermissionCheckHandler.mock.calls[0]?.[0];
+
+      const requestMedia = (requestingUrl: string, mediaTypes: ReadonlyArray<string>) =>
+        Effect.callback<boolean>((resume) => {
+          requestHandler(null, "media", (granted: boolean) => resume(Effect.succeed(granted)), {
+            requestingUrl,
+            securityOrigin: requestingUrl,
+            mediaTypes,
+            isMainFrame: true,
+          });
+        });
+      const checkMedia = (origin: string, mediaType: string): boolean =>
+        checkHandler(null, "media", origin, { mediaType }) as boolean;
+
+      showMessageBox.mockReset();
+      showMessageBox.mockReturnValueOnce(0).mockReturnValueOnce(1);
+      askForMediaAccess.mockClear();
+      getMediaAccessStatus.mockClear().mockReturnValue("denied");
+      const origin = "https://allowed.test";
+      assert.isFalse(checkMedia(origin, "audio"));
+      assert.isTrue(yield* requestMedia(origin, ["audio", "video"]));
+      assert.isTrue(checkMedia(origin, "audio"));
+      assert.isTrue(checkMedia(origin, "video"));
+      getMediaAccessStatus.mockReturnValue("restricted");
+      assert.isTrue(yield* requestMedia(origin, ["audio"]));
+      assert.isFalse(yield* requestMedia("https://blocked.test", ["audio"]));
+      getMediaAccessStatus.mockReturnValue("granted");
+      assert.isFalse(checkMedia("https://blocked.test", "audio"));
+      assert.isFalse(yield* requestMedia("https://blocked.test", ["audio"]));
+      assert.strictEqual(showMessageBox.mock.calls.length, 2);
+      assert.strictEqual(getMediaAccessStatus.mock.calls.length, 0);
+      assert.strictEqual(askForMediaAccess.mock.calls.length, 0);
+    }).pipe(
+      Effect.provide(
+        BrowserSession.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              layerDialog,
+              ElectronApp.layer,
+              Layer.succeed(HostProcess.Platform, "win32"),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  // SCIENT-FORK:END
+
   it.effect("asks once per origin and device before a page uses the camera", () =>
     Effect.gen(function* () {
       const browserSessions = yield* BrowserSession.BrowserSession;

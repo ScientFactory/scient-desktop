@@ -1215,7 +1215,8 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals([
   "full-disk-access",
   "microphone",
-  // SCIENT-FORK:START — computer control asks for the panes that grant capture and input.
+  // SCIENT-FORK:START — camera and computer control settings.
+  "camera",
   "screen-recording",
   "accessibility",
   // SCIENT-FORK:END

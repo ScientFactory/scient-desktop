@@ -232,6 +232,9 @@ export interface ThreadPanelVisibility {
 
 interface RightPanelStoreState {
   byThreadKey: Record<string, ThreadRightPanelState>;
+  // SCIENT-FORK: moving a tab never closes the resource or records a closed view.
+  transferOut: (ref: ScopedThreadRef, surface: RightPanelSurface) => void;
+  transferIn: (ref: ScopedThreadRef, surface: RightPanelSurface, index: number | null) => void;
   restoreThreadState: (ref: ScopedThreadRef, state: ThreadRightPanelState) => void;
   pendingMaximizeThreadKey: string | null;
   requestMaximize: (ref: ScopedThreadRef) => void;
@@ -1183,6 +1186,36 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
   persist(
     (set, get) => ({
       byThreadKey: {},
+      // SCIENT-FORK:START
+      transferOut: (ref, surface) =>
+        set((state) =>
+          updateThread(state, scopedThreadKey(ref), (current) =>
+            current.surfaces.includes(surface)
+              ? withoutSurfaces(current, new Set([surface.id]))
+              : current,
+          ),
+        ),
+      transferIn: (ref, surface, index) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const retained = current.surfaces.find((item) => item.id === surface.id);
+            const surfaces = current.surfaces.filter((item) => item.id !== surface.id);
+            let incoming = retained ?? surface;
+            if (isPreviewFileSurface(incoming)) {
+              const { tabMode: _mode, ...kept } = incoming;
+              incoming = kept;
+            }
+            surfaces.splice(index ?? surfaces.length, 0, incoming);
+            return {
+              ...current,
+              isOpen: true,
+              activeSurfaceId: surface.id,
+              surfaces,
+              ...(index === null ? { maximized: true as const } : {}),
+            };
+          }),
+        ),
+      // SCIENT-FORK:END
       restoreThreadState: (ref, restored) =>
         set((state) => ({
           ...updateThread(state, scopedThreadKey(ref), () => restored),

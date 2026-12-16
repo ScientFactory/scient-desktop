@@ -73,6 +73,9 @@ export function createUiStateWindowSync(options: {
   const localOnlyKeys = new Set(options.localOnlyProjectExpansionKeys);
   // Each window keeps its own project scope. Storage holds the latest one chosen in any
   // window, which new windows and the next launch start from.
+  const desktop =
+    typeof window !== "undefined" && window.desktopBridge?.additionalAppWindow !== undefined;
+  let ownExpanded: UiState["projectExpandedById"] | undefined;
   let ownScope: string[] | null = null;
   const readRaw = (): string | null => {
     try {
@@ -93,7 +96,11 @@ export function createUiStateWindowSync(options: {
     merge: (local, synced, stored) =>
       mergeUiState(
         local,
-        { ...synced, sidebarProjectScopeKeys: ownScope ?? synced.sidebarProjectScopeKeys },
+        {
+          ...synced,
+          projectExpandedById: ownExpanded ?? synced.projectExpandedById,
+          sidebarProjectScopeKeys: ownScope ?? synced.sidebarProjectScopeKeys,
+        },
         stored,
         localOnlyKeys,
       ),
@@ -101,7 +108,11 @@ export function createUiStateWindowSync(options: {
       mergeUiState(
         local,
         synced,
-        { ...stored, sidebarProjectScopeKeys: local.sidebarProjectScopeKeys },
+        {
+          ...stored,
+          ...(desktop ? { projectExpandedById: local.projectExpandedById } : {}),
+          sidebarProjectScopeKeys: local.sidebarProjectScopeKeys,
+        },
         localOnlyKeys,
       ),
   });
@@ -113,7 +124,10 @@ export function createUiStateWindowSync(options: {
       options.persist(sync.mergeForWrite(local));
       const after = readRaw();
       // `persist` swallows write errors (a full quota); a failed write leaves storage as it was.
-      if (after !== before) sync.didWrite(local);
+      if (after !== before) {
+        sync.didWrite(local);
+        if (desktop) ownExpanded = local.projectExpandedById;
+      }
       // Storage can already hold this window's choice, so the bytes need not change.
       if (sameJson(parseStored(after)?.sidebarProjectScopeKeys, local.sidebarProjectScopeKeys)) {
         ownScope = local.sidebarProjectScopeKeys;
@@ -121,6 +135,7 @@ export function createUiStateWindowSync(options: {
     },
     attach: <S extends UiState>(store: StoreApi<S>): void => {
       sync.setBaseline(pickUiState(store.getState()));
+      if (desktop) ownExpanded = store.getState().projectExpandedById;
       ownScope = store.getState().sidebarProjectScopeKeys;
       onStorageKey(options.key, () => {
         const local = pickUiState(store.getState());

@@ -1798,8 +1798,12 @@ function OpenCommandPaletteDialog(props: {
   };
 
   // SCIENT-FORK:START — "New thread in…" also offers Add project
-  const { projectSnapshotsReady, newThreadAddProjectItem } =
-    useScientNewThreadAddProjectItem(openAddProjectFlow);
+  // A disconnected environment must not hide the local project actions.
+  const newThreadInGroups = buildNewThreadProjectGroups(
+    projectThreadItems,
+    useScientNewThreadAddProjectItem(openAddProjectFlow),
+    messages,
+  );
   // SCIENT-FORK:END
 
   const openNewProjectFlow = () => {
@@ -1861,7 +1865,7 @@ function OpenCommandPaletteDialog(props: {
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
       // SCIENT-FORK:START — keep project actions below the scrolling projects.
-      groups: buildNewThreadProjectGroups(projectThreadItems, newThreadAddProjectItem, messages),
+      groups: newThreadInGroups,
       // SCIENT-FORK:END
     });
   }
@@ -2449,11 +2453,6 @@ function OpenCommandPaletteDialog(props: {
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
-  // SCIENT-FORK:START — project actions sit below the projects once their catalog loaded.
-  const newThreadInGroups = projectSnapshotsReady
-    ? buildNewThreadProjectGroups(projectThreadItems, newThreadAddProjectItem, messages)
-    : [{ value: NEW_THREAD_IN_GROUP, label: gt`Projects`, items: projectThreadItems }];
-  // SCIENT-FORK:END
   const activeGroups =
     addProjectEnvironmentId !== null &&
     currentView !== null &&

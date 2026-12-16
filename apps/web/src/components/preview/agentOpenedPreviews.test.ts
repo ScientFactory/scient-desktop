@@ -394,6 +394,30 @@ describe("startAgentOpenedPreviews", () => {
       .byThreadKey[threadKeyToRead]?.surfaces.filter((surface) => surface.kind === "preview")
       .map((surface) => surface.id);
 
+  // SCIENT-FORK:START — use this suite's server event and thread fixtures.
+  it.each([true, false])(
+    "routes a reveal while the renderer is unfocused (selected=%s)",
+    async (selected) => {
+      using _following = following();
+      const receivesPreviewReveal = vi.fn(async () => selected);
+      vi.stubGlobal("window", {
+        desktopBridge: { additionalAppWindow: false, receivesPreviewReveal },
+      });
+      vi.stubGlobal("document", { hasFocus: () => false });
+      try {
+        reconcilePreviewServerSessions(ref, { sessions: [], serverEpoch, revision: 1 });
+        navigated(2, serverTab());
+        await vi.waitFor(() => expect(receivesPreviewReveal).toHaveBeenCalledOnce());
+        // Flush the asynchronous window election before checking both outcomes.
+        await new Promise<void>((resolve) => queueMicrotask(() => queueMicrotask(resolve)));
+        expect(floatingTabId()).toBe(selected ? "tab_a" : null);
+        expect(browserTabs() ?? []).toEqual(selected ? ["browser:tab_a"] : []);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+  // SCIENT-FORK:END
   it("treats the first list as a baseline and floats tabs opened later", () => {
     using _following = following();
     reconcilePreviewServerSessions(ref, {

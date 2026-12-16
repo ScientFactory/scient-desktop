@@ -136,6 +136,7 @@ import { SCIENT_PANEL_TAB_CLASS, useScientTabStrip } from "~/scient/rightPanel/t
 import { canDuplicatePanelSurface } from "~/scient/rightPanel/panelTabCommands";
 import { PanelFilesToggle } from "~/scient/rightPanel/PanelFilesColumn";
 import { AllTabsMenu } from "~/scient/rightPanel/AllTabsMenu";
+import { useClosedViewStore } from "~/closedViewStore";
 import { useTabDragOut } from "~/scient/multiWindow/tabDragOut";
 import { BrowserTabHoverCard } from "~/scient/browser/BrowserTabHoverCard";
 // SCIENT-FORK:END
@@ -214,7 +215,10 @@ export interface RightPanelTabsProps {
   onDuplicateSurface?: ((surface: RightPanelSurface) => void) | undefined;
   /** Shows a tab in a new app window; `atCursor` puts the window where a dragged tab was dropped. */
   onOpenSurfaceInNewWindow?:
-    | ((surface: RightPanelSurface, options?: { readonly atCursor?: boolean }) => void)
+    | ((
+        surface: RightPanelSurface,
+        options?: { readonly atCursor?: boolean; readonly dropPoint?: { x: number; y: number } },
+      ) => void)
     | undefined;
   // SCIENT-FORK:END
   onCopyFilePath: (path: FileSurfacePath, format: FilePathCopyFormat) => void;
@@ -317,6 +321,9 @@ const SURFACE_UNAVAILABLE_HINTS = {
 
 type TabContextMenuAction =
   // SCIENT-FORK:START
+  | "reopen"
+  | "recent"
+  | `recent:${string}`
   | "open-in-new-window"
   | "duplicate"
   // SCIENT-FORK:END
@@ -1304,7 +1311,7 @@ function SortableTabList(props: {
       }}
       onDragStart={(event) => {
         if (!mounted.current) return;
-        dragHandlers.onDragStart();
+        dragHandlers.onDragStart(event.activatorEvent);
         if (!selectedIds.includes(String(event.active.id))) props.onClearSelection();
       }}
       // SCIENT-FORK:END
@@ -1567,6 +1574,7 @@ function RightPanelTab(
   );
   return (
     <div
+      data-panel-surface={surface.id}
       data-active-tab={props.active}
       dir="auto"
       data-selected-tab={props.selected || undefined}
@@ -1908,6 +1916,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     const menuOverlay = menuPreviewTabId ? (props.desktopByTabId[menuPreviewTabId] ?? null) : null;
     const menuMuted = menuOverlay?.audioMuted ?? false;
     const menuFilePath = surface.kind === "file" ? fileSurfacePath(surface) : null;
+    const history = useClosedViewStore.getState().entries;
+    const shortcut = shortcutLabelForCommand(props.keybindings, "view.reopenClosed");
     const items: readonly ContextMenuItem<TabContextMenuAction>[] = [
       // SCIENT-FORK:START
       ...(props.onOpenSurfaceInNewWindow
@@ -1926,6 +1936,31 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         : []),
       ...(surface.kind === "device" && props.onRenameDevice
         ? ([{ id: "rename", label: gt`Rename` }] as const)
+        : []),
+      {
+        id: "reopen",
+        label: gt`Reopen closed tab`,
+        ...(shortcut ? { detail: shortcut } : {}),
+        disabled: history.length === 0,
+      },
+      ...(history.length
+        ? [
+            {
+              id: "recent",
+              label: gt`Recently closed`,
+              children: history.map((entry) => ({
+                id: `recent:${entry.id}` as const,
+                label:
+                  entry.kind === "browser"
+                    ? entry.snapshot.navStatus._tag === "Idle"
+                      ? gt`Browser`
+                      : entry.snapshot.navStatus.title || entry.snapshot.navStatus.url
+                    : entry.surface.kind === "file"
+                      ? entry.surface.relativePath
+                      : surfaceTitle(entry.surface, {}, props.terminalLabelsById, messages),
+              })),
+            } as const,
+          ]
         : []),
       ...buildTabContextMenuItems(
         {
@@ -1955,6 +1990,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       { x: event.clientX, y: event.clientY },
       contextMenuSourceOf(event),
     );
+    if (action === "reopen" || action?.startsWith("recent:")) {
+      window.dispatchEvent(
+        new CustomEvent("scient:reopen-tab", {
+          detail: action === "reopen" ? undefined : action.slice(7),
+        }),
+      );
+      return;
+    }
     switch (action) {
       case "open-in-main-view":
         if (surface.kind === "thread" || surface.kind === "linked-thread") {
@@ -2155,6 +2198,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           props.onAddNewTab ? (showsLauncher ? "launcher" : "content") : undefined
         }
         // SCIENT-FORK:END
+        data-panel-thread={props.selectionScope}
         data-right-panel-tabbar
       >
         <div ref={attachTabStrip} className="flex h-full min-w-0 flex-1 items-center gap-1">

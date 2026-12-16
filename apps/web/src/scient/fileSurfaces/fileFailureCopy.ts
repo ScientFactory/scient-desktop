@@ -50,6 +50,14 @@ function readDeniedDescription(input: {
   /** Operating system of the environment that owns the file, e.g. `darwin`. */
   readonly hostOs: string | null;
 }): string {
+  if (
+    input.hostOs === "win32" &&
+    (input.osErrorCode === "EACCES" || input.osErrorCode === "EPERM")
+  ) {
+    return msg(
+      "On the PC that holds the file, check Properties → Security for the file and its folders. If your organization manages access, ask your administrator.",
+    );
+  }
   if (input.osErrorCode === "EACCES") {
     return msg(
       "The operating system denied access to this file. Check the permissions of the file and its folders on the computer that holds it.",
