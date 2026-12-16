@@ -191,13 +191,17 @@ it("mirrors the annotation card independently of the page and the language of it
     expect(root.textContent).toContain("צירוף");
     expect(comment.placeholder).toBe("תיאור השינוי…");
     expect(comment.dir).toBe("rtl");
-    for (const [value, dir] of [
-      ["English question", "ltr"],
-      ["HTML זה טקסט בעברית", "rtl"],
+    for (const [value, dir, bidi] of [
+      ["English question", "ltr", ""],
+      ["תקן את הכותרת\nFix the title.", "rtl", "plaintext"],
+      ["Fix the title.\nתקן את הכותרת", "ltr", "plaintext"],
+      ["HTML זה טקסט בעברית\nתקן את הכותרת", "rtl", ""],
+      ["HTML זה טקסט בעברית", "rtl", ""],
     ] as const) {
       comment.value = value;
       comment.dispatchEvent(new Event("input"));
       expect(comment.dir).toBe(dir);
+      expect(comment.style.unicodeBidi).toBe(bidi);
     }
     theme("ltr", {});
     expect(comment.dir).toBe("rtl");

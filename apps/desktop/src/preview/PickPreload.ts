@@ -1,6 +1,6 @@
 // @effect-diagnostics globalDate:off globalTimers:off - This isolated Electron preload does not run inside an Effect runtime.
 import { ipcRenderer } from "electron";
-import { textDirection } from "@t3tools/shared/textDirection";
+import { LETTER, textDirection } from "@t3tools/shared/textDirection";
 import { matchesKeybindingShortcut } from "@t3tools/shared/keybindingMatching";
 import type {
   DesktopPreviewAnnotationTheme,
@@ -1087,6 +1087,14 @@ function startAnnotation(
 
   const resizeComment = (): void => {
     comment.dir = textDirection(comment.value) ?? host.dir;
+    // A textarea can resolve each paragraph by its first letter only. Keep
+    // the language-based direction when a line starts with a foreign term.
+    const usePlaintext =
+      comment.value.includes("\n") &&
+      comment.value
+        .split("\n")
+        .every((line) => textDirection(line) === textDirection(LETTER.exec(line)?.[0] ?? ""));
+    comment.style.unicodeBidi = usePlaintext ? "plaintext" : "";
     const maxHeight = 160;
     comment.style.height = "auto";
     const nextHeight = Math.min(comment.scrollHeight, maxHeight);

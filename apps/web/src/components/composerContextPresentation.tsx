@@ -33,6 +33,7 @@ import {
   type AttachmentUploadState,
 } from "~/lib/attachmentUploadState";
 import { useAttachmentUploadProgress } from "~/hooks/useAttachmentUploadProgress";
+import { PreviewAnnotationComment } from "~/scient/annotations/PreviewAnnotationComment";
 import { textDirection } from "~/textDirection";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import {
@@ -554,7 +555,11 @@ function ComposerPreviewAnnotationDetails({
       )}
       <div className="space-y-5 whitespace-pre-wrap wrap-break-word px-3 py-2.5 text-sm text-foreground">
         <div dir={textDirection(pageLabel)}>{pageLabel}</div>
-        {comment ? <div dir={textDirection(comment)}>{comment}</div> : null}
+        {comment ? (
+          <div>
+            <PreviewAnnotationComment text={comment} />
+          </div>
+        ) : null}
         {targets ? <div>{targets}</div> : null}
       </div>
     </div>

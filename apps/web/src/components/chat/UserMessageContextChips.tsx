@@ -32,6 +32,7 @@ import {
 } from "./AssistantCitationChip";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { cn } from "~/lib/utils";
+import { PreviewAnnotationComment } from "~/scient/annotations/PreviewAnnotationComment";
 import { textDirection } from "~/textDirection";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
@@ -262,11 +263,8 @@ function UserMessagePreviewAnnotationDetails(props: {
           {pageLabel}
         </div>
         {props.record.comment ? (
-          <div
-            className="mt-1 whitespace-pre-wrap wrap-break-word text-sm"
-            dir={textDirection(props.record.comment)}
-          >
-            {props.record.comment}
+          <div className="mt-1 whitespace-pre-wrap wrap-break-word text-sm">
+            <PreviewAnnotationComment text={props.record.comment} />
           </div>
         ) : null}
         <div className="mt-1 flex items-center gap-2 text-secondary-label text-3xs">
