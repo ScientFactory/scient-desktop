@@ -850,7 +850,8 @@ a row or column, changes only those bytes of the source. When LaTeX would read
 the table differently after such a change, or a locked cell would move, the
 change is refused and the source is unchanged. Click a cell, including its blank space, to edit it. Clicking existing
 text keeps normal caret placement and selection. Type directly in cells and use
-Tab to move through the grid. At the last cell, Tab adds a row when
+Tab to move through the grid. In a wide table, the table scrolls sideways
+to show the cell you move to. At the last cell, Tab adds a row when
 structural editing is available; otherwise it leaves the table. Up and Down
 move between lines inside a cell, and from its first or last line to the cell
 above or below in the same column, past covered and read-only cells. Above the

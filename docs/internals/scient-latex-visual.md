@@ -2091,6 +2091,12 @@ excluding borders/scrollbar. Initial fit measures before paint; hidden panes
 retain their last useful dimensions. Explicit fit measures the current pane.
 Observer-free compatibility measurement occurs after editor paint.
 
+A numbered display uses the full line if its gutters are too narrow. Visual
+shifts the formula left or places the number below it to avoid a collision.
+In a multi-row display, a number can move below its row only when the next
+row leaves room. Otherwise the formula clips at the number column until
+editing starts. Removing numbering also clears those placement styles.
+
 Overfull display math keeps its natural size and can extend into the margin;
 the paper/frame clips horizontal ink so it cannot enlarge outer document scroll
 geometry. Only an active formula gets a horizontal math viewport. Trackpad,

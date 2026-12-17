@@ -1601,6 +1601,11 @@ tr[data-latex-longtable-band] {
   /* Menus and popovers inside it position against the page, not the block. */
   contain: none;
 }
+/* TeX lets an overfull display run into the right margin; containment would clip it
+   2em past the column. Chromium drops calc() here, so this takes the margin as it is. */
+.scient-latex-visual-document > .node-latexDisplayMath {
+  overflow-clip-margin: var(--scient-latex-margin-right, 2em);
+}
 @media print {
   .scient-latex-visual-document > * {
     content-visibility: visible;
@@ -1621,6 +1626,55 @@ tr[data-latex-longtable-band] {
   transform: translateY(-50%);
   line-height: 1;
   white-space: nowrap;
+}
+/* A numbered formula or number too wide for the 3em gutters is placed as amsmath places
+   a right tag (mathEquationNumbers.ts): centred on the whole line, moved left just clear
+   of its number, or given the line alone with the number below it. Numbers sit on the
+   physical right in either direction, so these use physical sides. */
+.scient-latex-visual-display-math[data-equation-numbered]:is(
+    [data-equation-fit="center"],
+    [data-equation-fit="below"]
+  ) {
+  padding-inline: 0;
+}
+.scient-latex-visual-display-math[data-equation-numbered]:is(
+    [data-equation-fit="beside"],
+    [data-equation-clip]
+  ) {
+  padding-left: 0;
+  padding-right: var(--scient-equation-tag-space, 3em);
+}
+.scient-latex-visual-display-math[data-equation-numbered][data-equation-fit="beside"] {
+  text-align: right;
+}
+/* A single number takes the line under its formula, wrapping if it is wider than it. Rows'
+   numbers stay absolute, now placed against the block, as the band takes no space. */
+.scient-latex-visual-display-math[data-equation-fit="below"] > .scient-latex-equation-numbers {
+  position: static;
+  display: block;
+  text-align: right;
+}
+.scient-latex-visual-display-math[data-equation-fit="below"]
+  > .scient-latex-equation-numbers
+  > span:only-child {
+  position: static;
+  /* Shrink-wrapped, so a number that fits keeps its own width when it is measured again. */
+  display: inline-block;
+  transform: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* In a multi-row display only a row whose ink reaches its number moves that number
+   under the row; the last such number needs a line under the block. */
+.scient-latex-visual-display-math[data-equation-last-below] {
+  padding-block-end: 1.2em;
+}
+/* Rows too long for their numbers whose numbers cannot move below them (the next row is
+   in the way) stop at the number column instead of painting over it; editing pans. */
+.scient-latex-visual-display-math[data-equation-clip]
+  > .scient-latex-mathfield:not([data-math-viewport-active]) {
+  overflow-x: clip;
+  overflow-clip-margin: content-box;
 }
 .scient-latex-visual-display-math[data-reference-highlight],
 .scient-latex-scientific-structure[data-reference-highlight],
@@ -2901,7 +2955,15 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-rich-table-scroll {
   max-width: 100%;
   padding: 0;
-  overflow: auto;
+  /* Only a table wider than its column scrolls, sideways; the page owns vertical scrolling. */
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+/* The page stays white in the dark theme, where the app's thumb is a translucent white.
+   A table wider than its column scrolls inside the page, so keep its thumb visible. */
+.scient-latex-visual-paper {
+  --app-scrollbar-thumb: rgb(0 0 0 / 15%);
+  --app-scrollbar-thumb-hover: rgb(0 0 0 / 25%);
 }
 .scient-latex-rich-preview table {
   width: auto;
