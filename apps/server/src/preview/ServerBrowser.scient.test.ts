@@ -1419,6 +1419,97 @@ it.live("a user-initiated paper or account check cannot type over the person's e
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("helps the person in their own tab at once, while an agent there waits for them", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      yield* browserHostReady;
+      const tabId = PreviewTabId.make(
+        (yield* manager.open({ threadId: scope.threadId, runtime: "server" })).tabId,
+      );
+      const call =
+        (caller: typeof scope, guardedSignIn?: true) =>
+        (operation: Broker.PreviewAutomationInvokeInput["operation"], input: object = {}) =>
+          broker.invoke<PreviewAutomationStatus>({
+            scope: caller,
+            tabId,
+            operation,
+            ...(guardedSignIn ? { guardedSignIn } : {}),
+            input,
+          });
+      const own = { ...scope, providerSessionId: personRunSession(scope.threadId) };
+      const browsing = call(own);
+      const codeFill = call(own, true);
+      const agent = call(scope);
+      yield* browsing("status");
+      const { page, sessions } = desktopConnections[0]!.context;
+      page.commit("https://example.test/article");
+      sessions[0]!.emit("Runtime.bindingCalled", {
+        name: "__scientBrowserActivity",
+        payload: JSON.stringify(["keydown", 1, true, false]),
+      });
+      const act = { expression: "act()" };
+      // regression: their own press refused the code fill and the reload through their university.
+      expect((yield* codeFill("open", { reuseExistingTab: true, open: false })).tabId).toBe(tabId);
+      yield* codeFill("evaluate", act);
+      yield* browsing("evaluate", act);
+      expect((yield* browsing("navigate", { url: "https://example.test/through" })).url).toBe(
+        "https://example.test/through",
+      );
+      expect(yield* Effect.flip(agent("evaluate", act))).toMatchObject({ reason: "humanControl" });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a sign-in joins an agent's tab a person is using, and types only once they pause", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      const { page } = contexts[0]!;
+      page.commit("https://example.test/verify");
+      const step = (
+        operation: Broker.PreviewAutomationInvokeInput["operation"],
+        input: object = {},
+      ) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation,
+          guardedSignIn: true,
+          input,
+        });
+      const join = step("open", { reuseExistingTab: true, open: false });
+      const look = step("evaluate", { world: "accounts", expression: signInDetectionScript });
+      const type = step("evaluate", { expression: "act()" });
+      const inUse = { reason: "humanControl" };
+      const using = yield* Scope.make();
+      const viewer = yield* browser
+        .attachViewer(viewerInput(tabId, true))
+        .pipe(Scope.provide(using));
+      yield* viewer.input({
+        type: "takeControl",
+        temporary: true,
+        generation: (yield* step("status")).control!.generation,
+      });
+      yield* viewer.input({ type: "text", text: "synthetic-human-input" });
+      yield* Scope.close(using, Exit.void);
+      // regression: joining was refused as if it typed, so the sign-in ended before its first look.
+      expect((yield* join).tabId).toBe(tabId);
+      const elsewhere = step("open", { reuseExistingTab: true, url: "https://example.test/" });
+      expect(yield* Effect.flip(elsewhere)).toMatchObject(inUse);
+      expect(yield* Effect.flip(type)).toMatchObject(inUse);
+      now += 15_000;
+      expect(yield* Effect.flip(type)).toMatchObject(inUse);
+      yield* look;
+      yield* type;
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("protects the page as soon as the job begins sign-in, even before a phone connects", () =>
   Effect.scoped(
     Effect.gen(function* () {

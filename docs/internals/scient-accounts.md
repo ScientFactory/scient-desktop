@@ -862,6 +862,8 @@ access still win.
 Only an agent has to look again. Scient's own work (`scientOwnWork`: papers,
 checks, connectors, and clearing or closing after a sign-in) goes on as soon
 as the person is done, because nobody would take that snapshot for it.
+In a tab the person opened, what Scient runs for them (a code fill, opening an
+article through their university) never pauses: it answers what they just did.
 
 **Take over** on an agent's tab is the same pause started by a button: it ends by
 the same quiet period, when the person leaves, or with **Hand back**. A streamed

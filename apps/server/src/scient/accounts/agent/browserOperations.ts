@@ -1219,8 +1219,8 @@ export async function statusOffPrivateHistory(
 
 /** The provider session of the person's own runs in Scient: a code answered in their tab, its hand-off. */
 export const personRunSession = (threadId: string) => `user-run:${threadId}`;
-/** The broker keys a caller as environment, session, thread. */
-const personRun = (agentSessionId: string | undefined) =>
+/** Run by Scient, not an agent. The broker keys a caller as environment, session, thread. */
+export const personRun = (agentSessionId: string | undefined) =>
   agentSessionId?.split("\u0000")[1]?.startsWith(personRunSession("")) === true;
 
 /**

@@ -72,6 +72,7 @@ import {
   waitForAccountPage,
   accountHistory,
   accountsOwnRequest,
+  personRun,
   scientOwnWork,
   outsidePrivateHistory,
   statusOffPrivateHistory,
@@ -3621,12 +3622,18 @@ const make = Effect.gen(function* () {
   const onlyReads = (request: PreviewAutomationRequest) =>
     READ_OPERATIONS.has(request.operation) ||
     request.operation === "accountCookies" ||
+    // A sign-in joins a tab as it is, the person's own included, before it looks at the page.
+    (request.scientSignIn === true &&
+      request.operation === "open" &&
+      asRecord(request.input)?.url === undefined) ||
     signInObservation(request);
   const writeGuard = (tab: ServerTab, request: PreviewAutomationRequest) => {
     if (onlyReads(request)) return constVoid;
     const own = scientOwnWork(request);
-    if (own) tab.human.settle();
-    const check = tab.human.assertWritable(own || request.scientSignIn);
+    // In the person's own tab Scient acts on what they just did, a click or a password: no pause.
+    const theirs = tab.control.agentId === null && personRun(request.agentSessionId);
+    if (own && !theirs) tab.human.settle();
+    const check = theirs ? constVoid : tab.human.assertWritable(own || request.scientSignIn);
     const assertCurrent = () => {
       check();
       if (!request.scientSignIn && tab.privateSignIn?.())
