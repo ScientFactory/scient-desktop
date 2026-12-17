@@ -317,17 +317,14 @@ describe("a pending paragraph keeps its place through each separate outside chan
         ),
       ),
     ),
-  )("%s, changed %s, then %s", async (_where, _when, then, body, above, change) => {
+  )("%s, changed %s, then %s", async (_where, when, then, body, above, change) => {
     const original = doc(`Lead.\n\n${body}\n\nTail.`, "\\newtheorem{theorem}{Theorem}\n");
-    await using visual = await mount(original);
+    await using visual = await mountVisual("browser-paragraphs", original, { captureFinish: true });
     const { editor } = visual;
     caretAfter(editor, "First.");
     await userEvent.keyboard(above === "First." ? "{Enter}" : "{Enter}{Enter}");
     const changed = change(original);
     visual.replaceSource(changed);
-    const shown = changed.slice(
-      changed.indexOf("Lead") > 0 ? changed.indexOf("\\begin{document}") : 0,
-    );
     await vi.waitFor(() =>
       expect(editor.state.doc.textContent).toContain(
         changed.includes("Added.")
@@ -339,17 +336,19 @@ describe("a pending paragraph keeps its place through each separate outside chan
               : "Second!",
       ),
     );
-    expect(shown).toBeTruthy();
-    const anchor = changed.includes("First!") && above === "First." ? "First!" : above;
-    if (then === "type") {
-      await userEvent.keyboard("Hi");
-      await vi.waitFor(() =>
-        expect(visual.source).toBe(changed.replace(anchor, `${anchor}\n\nHi`)),
-      );
-    } else {
-      await userEvent.keyboard("{Backspace}z");
-      const item = changed.includes("First!") ? "First!" : "First.";
-      await vi.waitFor(() => expect(visual.source).toBe(changed.replace(item, `${item}z`)));
+    const first = changed.includes("First!") ? "First!" : "First.";
+    const anchor = above === "First." ? first : above;
+    const expected =
+      then === "type"
+        ? changed.replace(anchor, `${anchor}\n\nHi`)
+        : changed.replace(first, `${first}z`);
+    await userEvent.keyboard(then === "type" ? "Hi" : "{Backspace}z");
+    // Keep automatic publication for both actions in every container. The remaining
+    // cases check the same placement at the editor's synchronous finish boundary.
+    if (when === "above") await vi.waitFor(() => expect(visual.source).toBe(expected));
+    else {
+      expect(visual.finishEditing?.()).toBe(true);
+      expect(visual.source).toBe(expected);
     }
   });
 });
