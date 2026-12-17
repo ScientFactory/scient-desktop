@@ -198,10 +198,11 @@ import type {
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
 import { Dialog, DialogPopup, DialogTitle, DialogDescription } from "~/components/ui/dialog";
 import { Button } from "~/components/ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { Switch } from "~/components/ui/switch";
 import { LatexReferenceLabelControl } from "./LatexReferenceLabelControl";
 import { LatexSourceResizeHandle } from "./LatexSourceResizeHandle";
-import { ChevronDown, ChevronUp, CodeXml } from "lucide-react";
+import { ChevronDown, ChevronUp, CodeXml, XIcon } from "lucide-react";
 import type { EditorView } from "@tiptap/pm/view";
 import { LatexInsertMenu, LatexInsertMenuContent, type LatexInsertAction } from "./LatexInsertMenu";
 import {
@@ -6734,6 +6735,31 @@ function projectWithoutWorker(source: string, setup: string): LatexVisualDocumen
   }
 }
 
+/**
+ * One row of a fixed height, which the reading area takes out of its end space, so the paper never
+ * moves when a notice appears, changes or closes. The message truncates, and it is a button that
+ * shows the whole message with every action, including those a narrow row leaves out.
+ */
+function LatexVisualNotice(props: { message: ReactNode; children: ReactNode }) {
+  return (
+    <div className="scient-latex-visual-notice" role="status" aria-live="polite">
+      <Popover modal={false}>
+        <PopoverTrigger
+          render={<button type="button" className="scient-latex-visual-notice-text" />}
+        >
+          <span>{props.message}</span>
+          <ChevronUp aria-hidden />
+        </PopoverTrigger>
+        <PopoverPopup side="top" align="start" width="md" padding="comfortable">
+          <p className="text-xs">{props.message}</p>
+          <div className="mt-2 flex flex-wrap gap-1">{props.children}</div>
+        </PopoverPopup>
+      </Popover>
+      {props.children}
+    </div>
+  );
+}
+
 export function LatexVisualEditor(props: LatexVisualEditorProps) {
   const gt = useGT();
   const identity = props.editorInstanceKey ?? props.draftKey;
@@ -13099,18 +13125,20 @@ function LatexVisualEditorReady(
                               />
                             </div>
                             {(props.sourceError ?? notice) !== null ? (
-                              <div
-                                className="scient-latex-visual-notice"
-                                role="status"
-                                aria-live="polite"
-                              >
-                                <span>{props.sourceError ?? notice}</span>
+                              <LatexVisualNotice message={props.sourceError ?? notice}>
                                 <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
                                   <T>Open Source</T>
                                 </Button>
                                 {!unsynced && !props.sourceError && (
-                                  <Button size="xs" variant="ghost" onClick={() => setNotice(null)}>
-                                    <T>Dismiss</T>
+                                  <Button
+                                    size="icon-xs"
+                                    variant="ghost"
+                                    onClick={() => setNotice(null)}
+                                  >
+                                    <XIcon aria-hidden />
+                                    <span className="sr-only">
+                                      <T>Dismiss</T>
+                                    </span>
                                   </Button>
                                 )}
                                 {unsynced ? (
@@ -13118,6 +13146,7 @@ function LatexVisualEditorReady(
                                     <Button
                                       size="xs"
                                       variant="ghost"
+                                      data-notice-overflow
                                       onClick={() =>
                                         setNotice(
                                           gt`Your draft is kept locally and has not replaced the file.`,
@@ -13129,6 +13158,7 @@ function LatexVisualEditorReady(
                                     <Button
                                       size="xs"
                                       variant="ghost"
+                                      data-notice-overflow
                                       onClick={() => {
                                         cancelTyping.current?.();
                                         cancelSourcePublish.current?.();
@@ -13185,20 +13215,19 @@ function LatexVisualEditorReady(
                                     </Button>
                                   </>
                                 ) : null}
-                              </div>
+                              </LatexVisualNotice>
                             ) : documentLanguage.issues.length > 0 ? (
-                              <div className="scient-latex-visual-notice" role="status">
-                                <span>
-                                  {gt`${{
-                                    issues: documentLanguage.issues
-                                      .map((issue) => messages(issue))
-                                      .join(" "),
-                                  }} Compare with PDF for the resolved language and direction.`}
-                                </span>
+                              <LatexVisualNotice
+                                message={gt`${{
+                                  issues: documentLanguage.issues
+                                    .map((issue) => messages(issue))
+                                    .join(" "),
+                                }} Compare with PDF for the resolved language and direction.`}
+                              >
                                 <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
                                   <T>Open Source</T>
                                 </Button>
-                              </div>
+                              </LatexVisualNotice>
                             ) : null}
                             {readerHost ? null : searchBar}
                             {readerHost ? (

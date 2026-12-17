@@ -159,22 +159,66 @@
 .scient-latex-context-tools-slot:empty {
   display: none;
 }
+/* One row, as tall as its touch or desktop buttons. The reading area gives the
+   same height from its 72px end space, so its scroll range never changes and the
+   paper stays still when a notice appears, changes or closes. */
+.scient-latex-visual-workspace {
+  --scient-latex-visual-notice-height: 33px;
+}
+@media (width < 40rem), (pointer: coarse) {
+  .scient-latex-visual-workspace {
+    --scient-latex-visual-notice-height: 44px;
+  }
+}
+.scient-latex-visual-workspace:has(> .scient-latex-visual-notice) .scient-latex-visual-scroll {
+  padding-bottom: calc(72px - var(--scient-latex-visual-notice-height));
+}
 .scient-latex-visual-notice {
   display: flex;
   flex: none;
   align-items: center;
-  flex-wrap: wrap;
   gap: 8px;
-  padding: 4px 10px;
+  height: var(--scient-latex-visual-notice-height);
+  padding: 0 10px;
   border-top: 1px solid var(--border);
   background: var(--muted);
   color: var(--muted-foreground);
   font-size: 12px;
 }
-.scient-latex-visual-notice > span {
-  flex: 1 1 210px;
+.scient-latex-visual-notice-text {
+  display: flex;
+  flex: 1;
+  align-self: stretch;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
-  overflow-wrap: anywhere;
+  border-radius: 4px;
+  color: inherit;
+  text-align: start;
+}
+.scient-latex-visual-notice-text:hover {
+  color: var(--foreground);
+}
+.scient-latex-visual-notice-text:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.scient-latex-visual-notice-text > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scient-latex-visual-notice-text > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+/* The message's button keeps these actions when the row is narrow. */
+@container scient-writing (max-width: 559px) {
+  .scient-latex-visual-notice > [data-notice-overflow] {
+    display: none;
+  }
 }
 
 .scient-latex-visual-body {

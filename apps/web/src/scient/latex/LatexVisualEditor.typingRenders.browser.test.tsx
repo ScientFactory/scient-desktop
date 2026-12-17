@@ -241,6 +241,55 @@ describe("typing in LaTeX Visual", () => {
     expect(position()).toEqual(origin);
   });
 
+  it("keeps the paper still while a warning appears, changes and closes at the end", async () => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    const paragraphs = Array.from(
+      { length: 40 },
+      (_, index) => `Paragraph ${index} keeps going with ordinary words, end${index}.`,
+    );
+    await using mounted = await mountAt(document_(paragraphs.join("\n\n")), "end39");
+    const { view } = mounted.editor;
+    const host = view.dom.closest(".scient-latex-visual-workspace")!;
+    const scroll = host.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
+    const end = () => scroll.scrollHeight - scroll.clientHeight;
+    let last = -1;
+    await expect
+      .poll(() => {
+        const settled = end() === last;
+        last = end();
+        return settled;
+      })
+      .toBe(true);
+    await act(() => {
+      window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: KEY }));
+    });
+    // The warning's one row comes out of the space under the paper, so the end stays put.
+    await expect.poll(end).toBe(last);
+    scroll.scrollTop = scroll.scrollHeight;
+    const paper = () => [scroll.scrollTop, view.dom.getBoundingClientRect().top];
+    const origin = paper();
+    expect(scroll.scrollTop).toBeGreaterThan(0);
+    const warning = host.querySelector(".scient-latex-visual-notice")!;
+    expect(warning.textContent).toContain("Recovery copy unavailable");
+    // A shorter message takes the same row.
+    const files = new DataTransfer();
+    files.items.add(new File(["x"], "notes.txt", { type: "text/plain" }));
+    const page = view.dom.closest("[data-document-class]")!;
+    await act(() => {
+      page.dispatchEvent(
+        new DragEvent("drop", { dataTransfer: files, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(warning.textContent).toContain("Drop a PNG or JPEG image");
+    expect(paper()).toEqual(origin);
+    const dismiss = [...warning.querySelectorAll("button")].find(
+      (button) => button.textContent === "Dismiss",
+    )!;
+    await act(() => dismiss.click());
+    expect(host.querySelector(".scient-latex-visual-notice")).toBeNull();
+    expect(paper()).toEqual(origin);
+  });
+
   it("renders nothing for a key or its page plan", async () => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     const anchor = "sits in the text.";
