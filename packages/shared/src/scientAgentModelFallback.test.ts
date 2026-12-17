@@ -11,8 +11,10 @@ import { describe, expect, it } from "vite-plus/test";
 import { scientAgentAlternativeModel } from "./scientAgentModelFallback.ts";
 import {
   evaluateRouteQuota,
+  newThreadFallbackInstanceIds,
   resolveNewThreadModelSelection,
   resolveUsageLimitFallback,
+  usageEvaluationDeadlines,
 } from "./usageLimits.ts";
 
 const NOW = Date.parse("2026-11-13T12:00:00.000Z");
@@ -723,5 +725,86 @@ describe("subscription fallback policy", () => {
         now: NOW,
       }).selection,
     ).toEqual({ instanceId: agent.instanceId, model: currentModel });
+  });
+});
+
+describe("new-thread quota deadlines", () => {
+  const sol = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
+  const fable = { instanceId: ProviderInstanceId.make("claude"), model: "claude-fable-5-1" };
+  const native = (
+    selection: { instanceId: ProviderInstanceId; model: string },
+    driver: string,
+    checkedAt: string,
+  ): ServerProvider => ({
+    ...scientAgent([]),
+    instanceId: selection.instanceId,
+    driver: ProviderDriverKind.make(driver),
+    auth: { status: "authenticated" },
+    models: [{ slug: selection.model, name: selection.model, isCustom: false, capabilities: null }],
+    usageLimits: {
+      checkedAt,
+      windows: [
+        {
+          id: "primary",
+          kind: "session",
+          label: "5 Hour",
+          usedPercent: 100,
+          resetsAt: "2026-11-13T15:00:00.000Z",
+        },
+      ],
+    },
+  });
+  const agent: ServerProvider = (() => {
+    const base = scientAgent(
+      [account("openai-codex"), account("anthropic"), account("muse-code")],
+      "openai-codex",
+    );
+    return {
+      ...base,
+      models: [model("openai-codex/gpt-6.1-sol"), model("anthropic/claude-opus-5-5")],
+      usageLimits: {
+        ...base.usageLimits!,
+        windows: [
+          ...base.usageLimits!.windows,
+          {
+            id: "anthropic:5h",
+            kind: "session",
+            label: "Anthropic · 5 hours",
+            providerIds: ["anthropic"],
+            status: "ok",
+            fetchedAt: "2026-11-13T11:59:00.000Z",
+            usedPercent: 20,
+            resetsAt: "2026-11-13T15:00:00.000Z",
+          },
+        ],
+      },
+    };
+  })();
+
+  it("re-evaluates when the Scient Agent reading behind an ineligible fallback expires", () => {
+    // The default and the configured fallback are both spent; Scient Agent stands in for them.
+    const providers = [
+      native(sol, "codex", "2026-11-13T11:59:00.000Z"),
+      native(fable, "claudeAgent", "2026-11-13T11:59:30.000Z"),
+      agent,
+    ];
+    const resolve = (now: number) =>
+      resolveNewThreadModelSelection({
+        defaultSelection: sol,
+        fallbackSelection: fable,
+        providers,
+        now,
+      }).selection;
+    const next = Math.min(
+      ...[sol.instanceId, ...newThreadFallbackInstanceIds(fable, providers)]
+        .flatMap((instanceId) =>
+          usageEvaluationDeadlines(providers.find((entry) => entry.instanceId === instanceId)),
+        )
+        .filter((deadline) => deadline > NOW),
+    );
+    expect(resolve(NOW)?.instanceId).toBe(agent.instanceId);
+    expect(resolve(next - 1)?.instanceId).toBe(agent.instanceId);
+    // Without a fresh reading the agent no longer stands in, and the view must notice it then.
+    expect(resolve(next)).toEqual(sol);
   });
 });

@@ -462,6 +462,24 @@ export function resolveUsageLimitFallback(input: {
 }
 
 /**
+ * The instances whose quota can change which model a new thread starts on: the configured
+ * fallback and every Scient Agent (searched when that fallback is ineligible), or every instance
+ * when no fallback is configured.
+ */
+export function newThreadFallbackInstanceIds(
+  fallbackSelection: ModelSelection | null,
+  providers: ReadonlyArray<ServerProvider>,
+): ProviderInstanceId[] {
+  if (!fallbackSelection) return providers.map((provider) => provider.instanceId);
+  return [
+    fallbackSelection.instanceId,
+    ...providers
+      .filter((provider) => provider.driver === "scient")
+      .map((provider) => provider.instanceId),
+  ];
+}
+
+/**
  * The epoch-ms times at which `evaluateRouteQuota` can change for `provider` without a new
  * reading: a window reaching its reset turns unknown, and so does a reading growing stale.
  */

@@ -23,8 +23,10 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   resolveNewThreadModelSelection,
-  // SCIENT-FORK: quota freshness deadlines.
+  // SCIENT-FORK:START — quota freshness deadlines.
+  newThreadFallbackInstanceIds,
   usageEvaluationDeadlines,
+  // SCIENT-FORK:END
 } from "@t3tools/shared/usageLimits";
 import { readThreadProjection } from "../state/entities";
 import { deriveTimelineEntriesFromVisibleTurnItemsWithState } from "../session-logic";
@@ -1215,14 +1217,15 @@ function ChatViewContent(props: ChatViewProps) {
     : null;
   // SCIENT-FORK:END
   const draftFallbackResetDeadlines = (() => {
-    // SCIENT-FORK:START — an explicit pick is never replaced; without a project fallback, Scient
-    // looks for an automatic alternative on any provider, so any provider's reset can change it.
+    // SCIENT-FORK:START — an explicit pick is never replaced; Scient also looks for an automatic
+    // alternative, so the quota of every instance it may search can change the start model.
     if (!draftThread || !draftResolvedDefaultSelection || draftExplicitModelSelection !== null) {
       return EMPTY_DEADLINES;
     }
-    const fallbackInstanceIds = draftFallbackModelSelection
-      ? [draftFallbackModelSelection.instanceId]
-      : draftProviders.map((entry) => entry.instanceId);
+    const fallbackInstanceIds = newThreadFallbackInstanceIds(
+      draftFallbackModelSelection,
+      draftProviders,
+    );
     // SCIENT-FORK:END
     const deadlines: number[] = [];
     for (const instanceId of [

@@ -143,7 +143,8 @@ describe("usageEvaluationDeadlines", () => {
     instanceId: sol.instanceId,
     driver: ProviderDriverKind.make("codex"),
     models: [{ slug: sol.model, name: "Sol", isCustom: false, capabilities: null }],
-    usageLimits: { checkedAt, windows: [quota("five_hour", 100)] },
+    // Checked after the replacement, so each case below turns on the replacement's expiry.
+    usageLimits: { checkedAt: "2026-09-03T11:59:30.000Z", windows: [quota("five_hour", 100)] },
   });
   const replacement = (usageLimits: ServerProviderUsageLimits) =>
     provider({
