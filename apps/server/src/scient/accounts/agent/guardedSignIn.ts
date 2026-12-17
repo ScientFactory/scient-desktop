@@ -370,10 +370,12 @@ const keepCandidate = Effect.fn("AccountsAgent.keepCandidate")(function* (
 const browserOf = Effect.fn("AccountsAgent.browserOf")(function* (
   invocation: Invocation,
   persistentKey?: string,
+  guardedSignIn?: true,
 ) {
   const broker = yield* PreviewAutomationBroker;
   return previewInvoker(broker, invocation, {
     updateCurrentTab: false,
+    ...(guardedSignIn ? { guardedSignIn } : {}),
     ...(persistentKey ? { persistent: { scientPersistentKey: persistentKey } } : {}),
   });
 });
@@ -416,7 +418,8 @@ export const settleKeptOnClose = (events: PubSub.Subscription<PreviewEvent>) =>
 const stillOpen = Effect.fn("AccountsAgent.stillOpen")(function* (key: string) {
   const kept = (yield* (yield* AccountsService).signInAttempts).pending.get(key);
   if (!kept) return false;
-  const invoke = yield* browserOf(kept.invocation, kept.persistentKey);
+  // Only Accounts hears that a Chrome tab closed; an agent is told to list the tabs again.
+  const invoke = yield* browserOf(kept.invocation, kept.persistentKey, true);
   const status = yield* invoke<PreviewAutomationStatus>("status", {}, kept.tabId).pipe(
     Effect.option,
   );

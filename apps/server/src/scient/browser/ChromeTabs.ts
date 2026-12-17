@@ -71,6 +71,8 @@ type Loan = Awaited<ReturnType<typeof connectChrome>> & {
   dialog?: Dialog;
   chooser?: FileChooser;
   idle: ReturnType<typeof setTimeout>;
+  /** A code may still show in the person's page: nothing lets go of it before then. */
+  heldUntil?: number;
 };
 
 const ownerOf = ({ scope }: Request) =>
@@ -157,6 +159,14 @@ const accountDetection = (request: Request) =>
   request.guardedSignIn === true &&
   request.operation === "evaluate" &&
   isAccountsDetection(request.input);
+
+/** Longer than the gap between two tries at clearing a code (`keepPrivateUntil`), and their time. */
+const HELD_MS = 120_000;
+/** A try at showing that a code Scient typed is nowhere in the tab. */
+const clearingCode = ({ guardedSignIn, operation, input }: Request) =>
+  guardedSignIn === true &&
+  operation === "accountType" &&
+  (input as { absent?: boolean } | undefined)?.absent === true;
 
 /** Capture the current generation before queueing. Even if a fresh observation later
  * returns control, it must never authorize a stale submission already in flight. */
@@ -641,6 +651,20 @@ export class ChromeTabs {
   }
 
   async invoke(request: Request, signal: AbortSignal) {
+    try {
+      return await this.perform(request, signal);
+    } catch (error) {
+      // Each try that fails to show a code gone holds the tab past the next one.
+      const loan = this.loans.get(request.tabId ?? "");
+      if (loan && clearingCode(request)) {
+        loan.heldUntil = performance.now() + HELD_MS;
+        loan.idle.refresh();
+      }
+      throw error;
+    }
+  }
+
+  private async perform(request: Request, signal: AbortSignal) {
     const { operation, tabId } = request;
     const owner = ownerOf(request);
     const timeout = request.timeoutMs ?? 15000;
@@ -781,12 +805,15 @@ export class ChromeTabs {
       return safeStatus();
     }
     if (operation === "close") {
+      const closes = loan.created && !loan.human.usedByPerson;
+      if (!closes && (loan.heldUntil ?? 0) > performance.now())
+        throw new Error("The person is clearing a code from this Chrome tab.");
       this.loans.delete(tabId);
       void loan.control.close();
       const cancel = () => loan.lifetime.abort();
       stop.addEventListener("abort", cancel, { once: true });
       try {
-        await loan.release(loan.created && !loan.human.usedByPerson);
+        await loan.release(closes);
       } finally {
         stop.removeEventListener("abort", cancel);
         cancel();

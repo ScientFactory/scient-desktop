@@ -92,9 +92,11 @@ function fixture(chromeLifetime?: AbortController, cancelOnConnect?: AbortContro
     input: object = {},
     caller = scope,
     timeoutMs = 15000,
+    signIn = false,
   ) =>
     (await tabs.invoke(
       {
+        ...(signIn ? { guardedSignIn: true as const } : {}),
         ...(operation === "open" && chromeLifetime ? { chromeLifetime } : {}),
         scope: caller,
         operation,
@@ -250,6 +252,35 @@ it("drops created handles on disconnect and idle expiry without closing their pa
     await vi.advanceTimersByTimeAsync(600000);
     await expect(invoke("close", second.tabId!)).rejects.toThrow("unavailable");
     expect(releases).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not let go of a tab by itself while a code in it can't be shown gone", async () => {
+  vi.useFakeTimers();
+  try {
+    const { invoke, choose, page, loans } = fixture();
+    const { tabId } = await invoke("open", await choose(), { open: false });
+    // A site's dialog stops every try at clearing the code.
+    page.emit("dialog", { type: () => "alert", message: () => "", defaultValue: () => "" });
+    const clear = () =>
+      invoke(
+        "accountType",
+        tabId!,
+        { text: "", expected: "123456", absent: true },
+        undefined,
+        1,
+        true,
+      );
+    // regression: the idle limit let go of the tab after ten minutes, code and all.
+    for (let minute = 0; minute < 20; minute++) {
+      await expect(clear()).rejects.toThrow("dialog");
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
+    expect(loans[0]!.signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(loans[0]!.signal.aborted).toBe(true);
   } finally {
     vi.useRealTimers();
   }
@@ -643,6 +674,35 @@ it("Stop ends a running loan without pressing a key or closing its page", async 
   expect(page.isClosed()).toBe(false);
   expect(released).toEqual([]);
   await expect(invoke("status")).rejects.toThrow("unavailable");
+});
+
+it("keeps a person's tab until a code Scient typed shows nowhere in it", async () => {
+  await using loan = await localChromeLoan();
+  const { page, invoke, released } = loan;
+  const typed = { origin: "https://example.test", selector: "#name", clear: true };
+  await invoke("accountType", { ...typed, text: "482913" }, true);
+  // The site redraws its form, so the code is in a box Scient never typed in.
+  await page.evaluate(
+    "document.body.innerHTML = '<input id=other>'; document.querySelector('#other').value = '482913'",
+  );
+  await page.mouse.click(5, 5);
+  const clear = () =>
+    invoke(
+      "accountType",
+      { ...typed, text: "", expected: "482913", absent: true, gone: true },
+      true,
+    );
+  using clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  await expect(clear()).rejects.toThrow("could not be filled");
+  // regression: another cleanup closed the tab, which only let go of it with the code in it.
+  for (const signIn of [true, false])
+    await expect(invoke("close", {}, signIn)).rejects.toThrow("clearing a code");
+  expect(released).toEqual([]);
+  await page.evaluate("document.querySelector('#other').value = ''");
+  await clear();
+  clock.mockReturnValue(120_000);
+  await invoke("close");
+  expect(released).toEqual([false]);
 });
 
 it("tells a sign-in, and nobody else, that a closed tab is gone", async () => {

@@ -1577,7 +1577,16 @@ it.effect(
 it.effect("a code that won't clear in a person's Chrome tab is never let go with the tab", () =>
   Effect.gen(function* () {
     const tabId = PreviewTabId.make("chrome:tab:fixture");
-    const trouble = { clearFails: Number.POSITIVE_INFINITY, tabGone: false, tabId };
+    const clears: unknown[] = [];
+    const trouble = {
+      clearFails: Number.POSITIVE_INFINITY,
+      tabGone: false,
+      tabId,
+      inUse: (_operation: string, input: unknown) => {
+        if ((input as { expected?: string } | undefined)?.expected === "999999") clears.push(input);
+        return false;
+      },
+    };
     let kit: ReturnType<typeof fakeAccounts> | undefined;
     const held = yield* run(
       { codes: finding(sure("999999"), unsure()).codes },
@@ -1593,6 +1602,8 @@ it.effect("a code that won't clear in a person's Chrome tab is never let go with
     expect(held.closed).toEqual([]);
     expect([...kit!.attempts.values()].map((attempt) => attempt.tabId)).toEqual([tabId]);
     expect(kit!.handoffs.size).toBe(1);
+    // Not just the box it was typed in: nothing in the tab may show it.
+    expect(clears.at(-1)).toMatchObject({ text: "", absent: true, gone: true });
     // The person closes it themselves.
     trouble.tabGone = true;
     yield* TestClock.adjust("30 seconds");

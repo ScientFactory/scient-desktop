@@ -1023,7 +1023,9 @@ is theirs in an ordinary tab too.
 The browser's transport answers a refused press with a message alone, so
 `keepInterruption` keeps the reason for both Chrome and the desktop window. In
 shared Chrome, closing a person's tab only lets go of it, so a code that won't
-clear keeps it private until the code or the tab is gone.
+clear keeps it private until the code or the tab is gone. Each failed try at
+clearing it holds the loan for two minutes (`HELD_MS`), so neither the idle
+limit nor another cleanup can let go of the tab first.
 
 A computer with a managed HTTPS endpoint can serve its own `/finish` page.
 The guest page starts no workspace connection. It posts the locator and a

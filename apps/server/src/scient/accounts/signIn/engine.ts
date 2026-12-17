@@ -2101,7 +2101,11 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           ).pipe(Effect.provideService(AccountsService, accounts)));
           return;
         }
-        let codes: ReadonlyArray<Typed> = signedInAtEnd ? [] : typedCodes;
+        // A Chrome tab may be the person's: as in their own, the code must show nowhere in it.
+        const shown = chrome ? { absent: true as const, gone: true as const } : {};
+        let codes: ReadonlyArray<Typed> = signedInAtEnd
+          ? []
+          : typedCodes.map((code) => ({ ...code, ...shown }));
         if (codes.length === 0) return;
         // A code on screen never goes back to an agent: the tab stays private and the person's
         // until it's cleared or the tab really closed.
