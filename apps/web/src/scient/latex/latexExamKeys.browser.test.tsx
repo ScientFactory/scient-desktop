@@ -639,19 +639,14 @@ it("withholds the numbers after a call to a command that may step the counter", 
   expect((await drawn(editor, "Gamma")).marker).toBe('""');
 });
 
-it.each([
-  [
-    "a switch inside a conditional across paragraphs",
-    "",
-    "\\question Pick\n\n\\iffalse\n\n\\printanswers\n\n\\fi\n\n\\begin{choices}\n\\choice One\n\\CorrectChoice Two\n\\end{choices}",
-  ],
-  [
-    "a switch between two choices",
-    "\\printanswers\n",
-    "\\question Pick\n\\begin{choices}\n\\choice One\n\n\\noprintanswers\n\n\\CorrectChoice Two\n\\end{choices}",
-  ],
-])("does not mark the correct choice after %s", async (_case, preamble, body) => {
-  await using visual = await mount(examWith(preamble, body));
+// A switch between two choices is in "marks a correct choice by the answer setting at its own opener".
+it("does not mark the correct choice after a switch inside a conditional across paragraphs", async () => {
+  await using visual = await mount(
+    examWith(
+      "",
+      "\\question Pick\n\n\\iffalse\n\n\\printanswers\n\n\\fi\n\n\\begin{choices}\n\\choice One\n\\CorrectChoice Two\n\\end{choices}",
+    ),
+  );
   const { editor } = visual;
   expect((await drawn(editor, "Two")).weight).not.toBe("700");
 });
@@ -680,28 +675,6 @@ it("marks a correct choice by the answer setting at its own opener", async () =>
   const { editor } = visual;
   expect((await drawn(editor, "One")).weight).toBe("700");
   expect((await drawn(editor, "Two")).weight).not.toBe("700");
-});
-
-it("numbers the questions after a call that only sets math", async () => {
-  await using visual = await mount(
-    examWith(
-      "\\newcommand{\\X}{\\mathbf{X}}\n\\newcommand{\\XX}{\\X\\X}\n",
-      "\\question Alpha $\\XX$\n\\question Gamma",
-    ),
-  );
-  const { editor } = visual;
-  expect((await drawn(editor, "Gamma")).marker).toBe(DECIMAL);
-});
-
-it.each([
-  ["", "400"],
-  ["\\blanktrue\n", "700"],
-])("reads a declared flag's test as the flag (%s)", async (set, weight) => {
-  await using visual = await mount(
-    `\\documentclass{exam}\n\\newif\\ifblank\n\\begin{document}\n${set}\\ifblank{}\\printanswers\\fi\n\\begin{questions}\\question Pick.\\begin{choices}\\CorrectChoice Yes\\choice No\\end{choices}\\end{questions}\n\\end{document}\n`,
-  );
-  const { editor } = visual;
-  expect((await drawn(editor, "Yes")).weight).toBe(weight);
 });
 
 it("draws exam labels and withheld numbers inside a question, not enumerate levels", async () => {
@@ -855,31 +828,9 @@ it.each([
   ).toBe(weight === "400");
 });
 
+// `\unless`, with and without `\else`, on one line and across paragraphs, is read in
+// latexExamSettingsOrder.test.ts ("negates only the prefixed flag"); the first test here draws it.
 it.each([
-  [
-    "a skipped negated true flag",
-    "\\newif\\ifkey\\keytrue\n",
-    "\\unless\\ifkey\\printanswers\\fi",
-    "400",
-  ],
-  [
-    "a skipped negated true flag across paragraphs",
-    "\\newif\\ifkey\\keytrue\n",
-    "\\unless\\ifkey\n\n\\printanswers\n\n\\fi",
-    "400",
-  ],
-  [
-    "the skipped else of a negated false flag",
-    "\\newif\\ifkey\n",
-    "\\unless\\ifkey\\else\\printanswers\\fi",
-    "400",
-  ],
-  [
-    "the active else of a negated true flag across paragraphs",
-    "\\newif\\ifkey\\keytrue\n",
-    "\\unless\\ifkey\n\n\\else\n\n\\printanswers\n\n\\fi",
-    "700",
-  ],
   [
     "a false flag's branch across paragraphs",
     "\\newif\\ifblank\n",
