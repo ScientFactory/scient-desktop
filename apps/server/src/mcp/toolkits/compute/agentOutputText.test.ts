@@ -1,0 +1,315 @@
+import { describe, expect, it } from "@effect/vitest";
+
+import {
+  agentOutputText,
+  displayText,
+  errorText,
+  fitText,
+  htmlText,
+  tableText,
+  type AgentOutputRecord,
+} from "./agentOutputText.ts";
+
+const bundle = (data: Record<string, string | null>) =>
+  Object.entries(data).map(([mediaType, text]) => ({ mediaType, text }));
+
+const read = (records: ReadonlyArray<AgentOutputRecord<number>>, budget = 4000) =>
+  agentOutputText(records, { budget, headShare: 0.25, figureNumber: (index) => index + 1 }).text;
+
+describe("displayText", () => {
+  it("reads IPython Math, Latex and Markdown objects as their source", () => {
+    expect(
+      displayText(
+        bundle({
+          "text/plain": "<IPython.core.display.Math object>",
+          "text/latex": "$\\displaystyle \\frac{a}{b} = c$",
+        }),
+      ),
+    ).toBe("$\\displaystyle \\frac{a}{b} = c$");
+    expect(
+      displayText(
+        bundle({ "text/plain": "<IPython.core.display.Latex object>", "text/latex": "$x^2$" }),
+      ),
+    ).toBe("$x^2$");
+    expect(
+      displayText(
+        bundle({
+          "text/plain": "<IPython.core.display.Markdown object>",
+          "text/markdown": "**bold** result\n",
+        }),
+      ),
+    ).toBe("**bold** result");
+  });
+
+  it("keeps informative plain text over LaTeX, so distinct symbols stay distinct", () => {
+    // SymPy renders both x1 and x_1 as x_{1}; only the plain text tells them apart.
+    expect(
+      displayText(
+        bundle({ "text/plain": "x1 + x_1", "text/latex": "$\\displaystyle x_{1} + x_{1}$" }),
+      ),
+    ).toBe("x1 + x_1");
+    // A code object's LaTeX is markup around the same code.
+    expect(
+      displayText(
+        bundle({ "text/plain": "2+2", "text/latex": "\\begin{Verbatim}2+2\\end{Verbatim}" }),
+      ),
+    ).toBe("2+2");
+  });
+
+  it("does not take literal angle brackets in a value for a placeholder", () => {
+    expect(displayText(bundle({ "text/plain": "<0.05", "text/html": "<b>&lt;0.05</b>" }))).toBe(
+      "<0.05",
+    );
+    expect(displayText(bundle({ "text/plain": "[<A object>, <B object>]" }))).toBe(
+      "[<A object>, <B object>]",
+    );
+  });
+
+  it("reads a Styler as its table, with the displayed units, not its address or CSS", () => {
+    const html =
+      '<style type="text/css">#T_1 td { color: red }</style><table id="T_1"><thead><tr><th></th><th>share</th></tr></thead>' +
+      "<tbody><tr><th>0</th><td>12.35%</td></tr></tbody></table>";
+    expect(
+      displayText(
+        bundle({
+          "text/plain": "<pandas.io.formats.style.Styler at 0x10f2c3d90>",
+          "text/html": html,
+        }),
+      ),
+    ).toBe("\tshare\n0\t12.35%");
+  });
+
+  it("reads JSON and table previews when plain text says nothing", () => {
+    expect(
+      displayText(
+        bundle({
+          "text/plain": "<IPython.core.display.JSON object>",
+          "application/json": '{"n": 0, "ok": false, "v": null}',
+        }),
+      ),
+    ).toBe('{"n": 0, "ok": false, "v": null}');
+    const table = JSON.stringify({
+      schema: { fields: [{ name: "group" }, { name: "note" }, { name: "dose" }] },
+      data: [
+        { group: "a", note: "x\ty", dose: 5 },
+        { group: "null", note: "", dose: null },
+      ],
+      scientPreview: { truncated: true },
+    });
+    expect(displayText(bundle({ "application/vnd.dataresource+json": table }))).toBe(
+      'group\tnote\tdose\na\t"x\\ty"\t5\n"null"\t""\tnull\n' +
+        "[table preview: 2 rows shown; the table has more rows or columns]",
+    );
+  });
+
+  it("prefers informative plain text over a table preview", () => {
+    expect(
+      displayText(
+        bundle({
+          "text/plain": "   a\n0  1",
+          "application/vnd.dataresource+json":
+            '{"schema":{"fields":[{"name":"a"}]},"data":[{"a":1}]}',
+        }),
+      ),
+    ).toBe("   a\n0  1");
+  });
+
+  it("marks visuals once and keeps only a caption that says something", () => {
+    expect(
+      displayText(
+        bundle({ "text/plain": "<Figure size 640x480 with 1 Axes>", "image/png": null }),
+        2,
+      ),
+    ).toBe("[figure 2]");
+    expect(
+      displayText(
+        bundle({ "text/plain": "<Figure size 640x480 with 1 Axes>", "image/png": "AAA" }),
+        null,
+      ),
+    ).toBe("[figure, not attached]");
+    expect(
+      displayText(
+        bundle({
+          "text/plain": "IntSlider(value=7, description='dose')",
+          "application/vnd.jupyter.widget-view+json": '{"model_id":"abc"}',
+        }),
+      ),
+    ).toBe("[interactive widget; its state now may differ] IntSlider(value=7, description='dose')");
+    expect(
+      displayText(bundle({ "application/vnd.plotly.v1+json": "{}", "text/html": "<div/>" })),
+    ).toBe("[Plotly chart]");
+  });
+
+  it("names what it cannot read instead of returning nothing", () => {
+    expect(
+      displayText(
+        bundle({ "text/plain": "<IPython.core.display.Math object>", "text/latex": null }),
+      ),
+    ).toBe("[output not readable here: Math; text/latex]");
+    expect(displayText(bundle({ "application/x-custom": "{}" }))).toBe(
+      "[output: application/x-custom]",
+    );
+  });
+});
+
+describe("htmlText", () => {
+  it("skips scripts, styles and hidden content and keeps empty cells in their columns", () => {
+    expect(
+      htmlText(
+        "<script>alert(1)</script><p>Result</p><div hidden>secret</div><table><tr><th>a</th><th>b</th></tr><tr><td></td><td>2</td></tr></table>",
+      ),
+    ).toBe("Result\na\tb\n\t2");
+  });
+
+  it("leaves out a table with merged cells rather than shifting values", () => {
+    expect(
+      htmlText(
+        '<table><tr><th>group</th><th>dose</th><th>response</th></tr><tr><td rowspan="2">A</td><td>1</td><td>0.5</td></tr><tr><td>5</td><td>0.8</td></tr></table>',
+      ),
+    ).toBe("[table with merged cells left out]");
+  });
+
+  it("keeps preformatted text as written", () => {
+    expect(htmlText("<pre>a  b\n  c</pre>")).toBe("a  b\n  c");
+  });
+});
+
+describe("tableText", () => {
+  it("rejects what is not a table preview", () => {
+    expect(tableText("not json")).toBeNull();
+    expect(tableText('{"schema":{"fields":[{"name":"a"},{"name":"a"}]},"data":[]}')).toBeNull();
+  });
+});
+
+describe("errorText", () => {
+  it("keeps the traceback and adds the cause only when the traceback does not end in it", () => {
+    expect(
+      errorText({
+        name: "ZeroDivisionError",
+        message: "division by zero",
+        traceback: [
+          "\u001b[31m----> 8\u001b[0m 1/0",
+          "\u001b[31mZeroDivisionError\u001b[0m: division by zero",
+        ],
+      }).text,
+    ).toBe("----> 8 1/0\nZeroDivisionError: division by zero");
+    // SQL gives only a line; the cause must still be there.
+    expect(
+      errorText({ name: "OperationalError", message: "no such table: t", traceback: ["line 3"] })
+        .text,
+    ).toBe("line 3\nOperationalError: no such table: t");
+    expect(errorText({ name: "Error", message: "boom", traceback: [] }).text).toBe("Error: boom");
+  });
+});
+
+describe("agentOutputText", () => {
+  it("reads progress redraws as the terminal shows them and keeps channels apart", () => {
+    expect(
+      read([
+        { _tag: "stream", channel: "stdout", text: "\r 0%|" },
+        { _tag: "stream", channel: "stdout", text: "     |\r 50%|##   |" },
+        { _tag: "stream", channel: "stdout", text: "\r100%|#####|\n" },
+        { _tag: "stream", channel: "stderr", text: "warning: slow\n" },
+        { _tag: "stream", channel: "stdout", text: "done" },
+      ]),
+    ).toBe("100%|#####|\n[stderr]\nwarning: slow\ndone");
+  });
+
+  it("replays cursor moves and line erases instead of leaving stale characters", () => {
+    expect(read([{ _tag: "stream", channel: "stdout", text: "10%\u001b[3D20%" }])).toBe("20%");
+    expect(read([{ _tag: "stream", channel: "stdout", text: "Processing…\r\u001b[2KDone" }])).toBe(
+      "Done",
+    );
+  });
+
+  // Insert-character (CSI @) replay comes with T3 cf467214c58 in the next alignment; this
+  // starts passing then, and `fails` must be removed.
+  it.fails("inserts characters the way a terminal does", () => {
+    expect(read([{ _tag: "stream", channel: "stdout", text: "ready\r\u001b[2@✓ " }])).toBe(
+      "✓ ready",
+    );
+  });
+
+  it("joins an escape sequence split across chunks before replaying it", () => {
+    expect(
+      read([
+        { _tag: "stream", channel: "stdout", text: "\u001b[3" },
+        { _tag: "stream", channel: "stdout", text: "1mred\u001b[0m\n" },
+      ]),
+    ).toBe("red");
+  });
+
+  it("keeps a stream without a final newline apart from the next result", () => {
+    expect(
+      read([
+        { _tag: "stream", channel: "stdout", text: "computing" },
+        { _tag: "display", representations: bundle({ "text/plain": "42" }), figure: null },
+      ]),
+    ).toBe("computing\n42");
+  });
+
+  it("numbers attached figures and says which are not attached", () => {
+    const text = agentOutputText<number>(
+      [
+        { _tag: "image", mediaType: "image/png", figure: 0 },
+        { _tag: "image", mediaType: "image/png", figure: 1 },
+        { _tag: "image", mediaType: "image/svg+xml", figure: null },
+      ],
+      { budget: 4000, headShare: 0.25, figureNumber: (index) => (index === 1 ? 1 : null) },
+    ).text;
+    expect(text).toBe("[figure, not attached]\n[figure 1]\n[SVG figure]");
+  });
+
+  it("summarizes a failure for outlines, else the start of the result", () => {
+    const failed = agentOutputText<number>(
+      [
+        { _tag: "stream", channel: "stdout", text: "loading\n" },
+        { _tag: "error", name: "KeyError", message: "'dose'", traceback: [] },
+      ],
+      { budget: 4000, headShare: 0.25 },
+    );
+    expect(failed).toMatchObject({ summary: "KeyError: 'dose'", failed: true });
+    expect(
+      agentOutputText<number>([{ _tag: "stream", channel: "stdout", text: "mean 4.2\nsd 1" }], {
+        budget: 4000,
+        headShare: 0.25,
+      }),
+    ).toMatchObject({ summary: "mean 4.2", failed: false });
+  });
+});
+
+describe("fitText", () => {
+  const lines = (count: number, prefix: string) =>
+    Array.from({ length: count }, (_, index) => `${prefix} ${index}`).join("\n");
+
+  it("keeps the start and the end within the budget, gap marked", () => {
+    const text = lines(2000, "row");
+    const fitted = fitText(text, 4000, 0.25);
+    expect(fitted.length).toBeLessThanOrEqual(4000);
+    expect(fitted.startsWith("row 0\n")).toBe(true);
+    expect(fitted.endsWith("row 1999")).toBe(true);
+    expect(fitted).toMatch(/\n\[… \d+ characters left out …\]\n/u);
+  });
+
+  it("keeps a failure that falls in the part left out", () => {
+    const error = "Traceback\n  File x, line 3\nValueError: bad dose";
+    const text = `${lines(1000, "log")}\n${error}\n${lines(1000, "cleanup")}`;
+    const fitted = fitText(text, 4000, 0.25, error);
+    expect(fitted.length).toBeLessThanOrEqual(4000);
+    expect(fitted).toContain("ValueError: bad dose");
+    expect(fitted.endsWith("cleanup 999")).toBe(true);
+  });
+
+  it("never splits a surrogate pair", () => {
+    const text = "🧪".repeat(3000);
+    const fitted = fitText(text, 1000, 0.5);
+    expect(fitted.length).toBeLessThanOrEqual(1000);
+    expect(fitted).not.toMatch(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u,
+    );
+  });
+
+  it("returns short text unchanged", () => {
+    expect(fitText("ok", 10, 0.25)).toBe("ok");
+  });
+});
