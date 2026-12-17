@@ -739,7 +739,10 @@ export function LiveWorkEntryTimelineRow({
   const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
   // SCIENT-FORK:START — the path shows compactly, with its full path on hover.
   const pathLabel = (
-    <TracePathLabel text={label} path={workEntryPathPresentation(row.entry, ctx.workspaceRoot)} />
+    <TracePathLabel
+      text={label}
+      path={workEntryPathPresentation(row.entry, ctx.workspaceRoot, m)}
+    />
   );
   // SCIENT-FORK:END
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);

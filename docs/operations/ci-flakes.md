@@ -97,21 +97,13 @@ once ([above](#when-the-queue-drops-a-pull-request)).
 | Overleaf Windows › Sign in in a Chrome and an Edge window on Windows › `unit` `chromeWindow.real.test.ts` › brings Edge's sign-in back, read by Edge itself      | `Edge did not request the page within 45 s` or `Error: Test timed out in 120000ms.` with no page request in the Edge window abort logs.     | [PR on 2026-11-14](https://github.com/ScientFactory/scient-desktop/actions/runs/43543762156) (1), [PR on 11-30](https://github.com/ScientFactory/scient-desktop/actions/runs/46507323217/job/142161488845) (2, first request after F5, attempt 2 passed). Closed on 12-07. [Queue on 12-11](https://github.com/ScientFactory/scient-desktop/actions/runs/48810540234/job/150072724507) removed #1229 (3).                                                                                                                | Listed. Two page loads after the stall probe make the first launch inconclusive. #1366 removes the reload and second launch and retains the same 45 s limit as Chrome. Startup delay unresolved. Owner: Accounts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Overleaf Windows › Sign in in a Chrome and an Edge window on Windows › `unit` `chromeWindow.real.test.ts` › brings Edge's sign-in back, read by Edge itself      | `AssertionError: expected [] to deeply equal [ [ '127.0.0.1' ] ]` on `outcome.units` after `outcome.outcome` was `read`                     | 11-28, PR run [46133493187](https://github.com/ScientFactory/scient-desktop/actions/runs/46133493187/job/140943715286), passed on the same head on attempt 2 (1)                                                                                                                                                                                                                                                                                                                                                         | Listed. Cause open. The test reached the read assertion and got no units. Trace the cookie read and the test page's requests on the next occurrence. Owner: Accounts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
-### December 15, 2026
+### December 16, 2026
 
-- Test Server 6 › Test › `ServerBrowserPage.test.ts` › stops typing when clearing the target or typing a character moves focus.
-  The rejection had the expected tag but its message did not match `1 of 5` at line 308.
-  Three PR runs, [49528834707](https://github.com/ScientFactory/scient-desktop/actions/runs/49528834707/job/152487738686),
-  [49629414156](https://github.com/ScientFactory/scient-desktop/actions/runs/49629414156/job/152846606615),
-  [49667648957](https://github.com/ScientFactory/scient-desktop/actions/runs/49667648957/job/152983113353).
-  The first two passed on rerun. Browser owns tracing focus and the character count at the rejection.
-- Test Web 5 › Test › `fileOverwriteRecovery.scient.browser.test.tsx` › after a restart, the kept text of a refused save whose file stays gone has a way forward.
-  Expected `base mine more` on disk and received `base mine`.
-  Three PR runs, [49616174084](https://github.com/ScientFactory/scient-desktop/actions/runs/49616174084/job/152798773405),
-  [49656953236](https://github.com/ScientFactory/scient-desktop/actions/runs/49656953236/job/152945040891),
-  [49669628074](https://github.com/ScientFactory/scient-desktop/actions/runs/49669628074/job/152990391107).
-  The first and third passed on rerun. Files owns tracing the last draft write before restart.
-  The case where the file comes back showed the shorter text in the [editor](https://github.com/ScientFactory/scient-desktop/actions/runs/49653220178/job/152931663285) once. Track it separately.
+- Test Server 12 › Test › `storageCleanup.test.ts` › removes a task folder's clean worktrees and keeps the one with uncommitted work.
+  The dirty checkout survived. Its reason was `Git: Git index is locked. Status will resume when the index lock is removed.`
+  instead of `Has uncommitted changes (1 file)`. One [PR run](https://github.com/ScientFactory/scient-desktop/actions/runs/49834135782/job/153550187523).
+  All 167 tests passed on the [same commit](https://github.com/ScientFactory/scient-desktop/actions/runs/49834135782/job/153557655966).
+  Storage owns tracing which command held the nested checkout's index lock during inspection.
 
 ### Web checkout
 
@@ -130,6 +122,46 @@ and [Document Lab on 12-13](https://github.com/ScientFactory/scient-desktop/acti
 All four passed on the second attempt. Five jobs across five runs including Web 12.
 
 ## Fixed
+
+### December 16, 2026
+
+- Test Server 6 › Test › `ServerBrowserPage.test.ts` › stops typing when clearing the target or typing a character moves focus.
+  The rejection had the expected tag but missed `1 of 5`. Four PR runs, three on December 15
+  ([49528834707](https://github.com/ScientFactory/scient-desktop/actions/runs/49528834707/job/152487738686),
+  [49629414156](https://github.com/ScientFactory/scient-desktop/actions/runs/49629414156/job/152846606615),
+  [49667648957](https://github.com/ScientFactory/scient-desktop/actions/runs/49667648957/job/152983113353))
+  and [49747795828](https://github.com/ScientFactory/scient-desktop/actions/runs/49747795828/job/153251737209) on December 16. The first two passed on rerun.
+  #1437 checks what reached both fields and allows for keys sent before blur was reported.
+- Test Web 5 › Test › `fileOverwriteRecovery.scient.browser.test.tsx`. After restart the text was
+  `base mine` instead of `base mine more`. With the file still missing, five PR runs wrote the shorter text to disk.
+  Three on December 15 ([49616174084](https://github.com/ScientFactory/scient-desktop/actions/runs/49616174084/job/152798773405),
+  [49656953236](https://github.com/ScientFactory/scient-desktop/actions/runs/49656953236/job/152945040891),
+  [49669628074](https://github.com/ScientFactory/scient-desktop/actions/runs/49669628074/job/152990391107))
+  and two on December 16 ([49751492283](https://github.com/ScientFactory/scient-desktop/actions/runs/49751492283/job/153271758184),
+  [49834754184](https://github.com/ScientFactory/scient-desktop/actions/runs/49834754184/job/153570956975)).
+  The first and third December 15 runs passed on rerun.
+  With the file back, two PR runs failed in the editor, [49653220178](https://github.com/ScientFactory/scient-desktop/actions/runs/49653220178/job/152931663285) on December 15
+  and [49834754184](https://github.com/ScientFactory/scient-desktop/actions/runs/49834754184/job/153552203330) on December 16 (also [attempt two](https://github.com/ScientFactory/scient-desktop/actions/runs/49834754184/job/153564354244)).
+  The pending discard case received `outside more` instead of `base mine more` on December 16
+  in two PR runs, [49751492283](https://github.com/ScientFactory/scient-desktop/actions/runs/49751492283/job/153263890582) (also [attempt three](https://github.com/ScientFactory/scient-desktop/actions/runs/49751492283/job/153275672293))
+  and [49834754184](https://github.com/ScientFactory/scient-desktop/actions/runs/49834754184/job/153576046052), and one [queue run](https://github.com/ScientFactory/scient-desktop/actions/runs/49851190446/job/153611028484).
+  #1458 waits for the saved draft before restart and the missing-file state before restoring the disk.
+- Test Web 12 › Test › `FilePreviewPanel.browser.test.tsx` › rendered Markdown keyboard scrolling ›
+  pages with Space and Shift+Space instead of typing into the composer. On December 16,
+  `scrollTop` ended between 1 and 20 instead of zero in 11 runs.
+  Seven PR runs ([49755078062](https://github.com/ScientFactory/scient-desktop/actions/runs/49755078062/job/153276007929),
+  [49759524471](https://github.com/ScientFactory/scient-desktop/actions/runs/49759524471/job/153290847595),
+  [49800684235](https://github.com/ScientFactory/scient-desktop/actions/runs/49800684235/job/153431893339),
+  [49803544968](https://github.com/ScientFactory/scient-desktop/actions/runs/49803544968/job/153441978717),
+  [49807615046](https://github.com/ScientFactory/scient-desktop/actions/runs/49807615046/job/153456110194),
+  [49824481896](https://github.com/ScientFactory/scient-desktop/actions/runs/49824481896/job/153517412914),
+  [49913781082](https://github.com/ScientFactory/scient-desktop/actions/runs/49913781082/job/153834090903)),
+  two queue runs ([49762906480](https://github.com/ScientFactory/scient-desktop/actions/runs/49762906480/job/153302483866),
+  [49914003869](https://github.com/ScientFactory/scient-desktop/actions/runs/49914003869/job/153835122603)),
+  one [main push](https://github.com/ScientFactory/scient-desktop/actions/runs/49854328553/job/153622330833) and one [scheduled run](https://github.com/ScientFactory/scient-desktop/actions/runs/49810960894/job/153467975128).
+  Saving a 20 px offset for the preceding PageDown fixture reproduced the failure on the
+  second queue commit. Space moved from 20 to 540 and Shift+Space returned to 20.
+  #1463 gives the Space test its own path and checks both positions. Files owns this check.
 
 On 2026-12-15, `fileOverwriteRecovery.scient.browser.test.tsx` in the Test step
 found the disk still `null` after clicking Recreate file. The coordinator now offers

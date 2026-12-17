@@ -31,12 +31,17 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ConnectorSessionDelivery from "../../scient/extensions/ConnectorSessionDelivery.ts";
 import * as ExtensionDeliveryReceipts from "../../scient/extensions/ExtensionDeliveryReceipts.ts";
 import { ExtensionDeliveryReceipts as ExtensionDeliveryReceiptsTag } from "../../scient/extensions/ExtensionsServices.ts";
-import { openCode2ReplayAdapter } from "./OpenCode2Adapter.testkit.ts";
+import {
+  OPENCODE2_HTTP_PROTOCOL,
+  openCode2ReplayAdapter,
+  replayServer,
+} from "./OpenCode2Adapter.testkit.ts";
 
 const SESSION = "ses_f148ca2deffeJcwCnRQtb0YFNX";
 const WORK = "/work/opencode2";
@@ -551,6 +556,57 @@ it.layer(testLayer)("OpenCode2 adapter (Scient)", (it) => {
       assert.equal(a.providerSessionId, b.providerSessionId);
       assert.notEqual(a.id, b.id);
     }),
+  );
+
+  // A recovering runtime subscribes, reads history over HTTP, and only then reads its events.
+  it.effect(
+    "replays past a subscriber that is not reading yet, and still sends it every frame",
+    () =>
+      Effect.gen(function* () {
+        const started = ev("session.execution.started", { sessionID: SESSION });
+        const succeeded = ev("session.execution.succeeded", { sessionID: SESSION });
+        const server = yield* replayServer({
+          provider: "opencode",
+          protocol: OPENCODE2_HTTP_PROTOCOL,
+          version: "2.0.18",
+          scenario: "opencode2_unread_subscriber",
+          entries: [
+            out("event.subscribe"),
+            out("event.subscribe"),
+            started,
+            succeeded,
+            started,
+            ...req("model.list", "<any>", modelCatalog),
+            succeeded,
+            started,
+            succeeded,
+            { type: "runtime_exit", status: "success" },
+          ],
+        });
+        const expected = [
+          "session.execution.started",
+          "session.execution.succeeded",
+          "session.execution.started",
+          "session.execution.succeeded",
+          "session.execution.started",
+          "session.execution.succeeded",
+        ];
+        yield* server.withConnection((connection) =>
+          Effect.gen(function* () {
+            const types = <E>(events: Stream.Stream<{ readonly type: string }, E>) =>
+              events.pipe(
+                Stream.map((event) => event.type),
+                Stream.runCollect,
+              );
+            const reading = yield* connection.events;
+            const unread = yield* connection.events;
+            const read = yield* types(reading).pipe(Effect.forkScoped);
+            yield* connection.client.model.list({ location: { directory: WORK } });
+            assert.deepEqual(yield* Fiber.join(read), expected);
+            assert.deepEqual(yield* types(unread), expected);
+          }),
+        );
+      }),
   );
 
   describe("Scient connectors", () => {

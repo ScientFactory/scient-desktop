@@ -7,7 +7,12 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { exhaustedUsageWindow, providersReadingAccounts } from "./usageLimits.ts";
+import {
+  exhaustedUsageWindow,
+  providersReadingAccounts,
+  resolveNewThreadModelSelection,
+  usageEvaluationDeadlines,
+} from "./usageLimits.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 const checkedAt = "2026-09-03T11:59:00.000Z";
@@ -128,5 +133,98 @@ describe("providersReadingAccounts", () => {
 
   it("matches nothing when neither side names the account", () => {
     expect(providersReadingAccounts([local("agy-local", {})], [hubAccount({})])).toEqual([]);
+  });
+});
+
+describe("usageEvaluationDeadlines", () => {
+  const sol = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
+  const fable = { instanceId: ProviderInstanceId.make("claude"), model: "claude-fable-5-1" };
+  const spent = provider({
+    instanceId: sol.instanceId,
+    driver: ProviderDriverKind.make("codex"),
+    models: [{ slug: sol.model, name: "Sol", isCustom: false, capabilities: null }],
+    // Checked after the replacement, so each case below turns on the replacement's expiry.
+    usageLimits: { checkedAt: "2026-09-03T11:59:30.000Z", windows: [quota("five_hour", 100)] },
+  });
+  const replacement = (usageLimits: ServerProviderUsageLimits) =>
+    provider({
+      instanceId: fable.instanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      models: [{ slug: fable.model, name: "Fable", isCustom: false, capabilities: null }],
+      usageLimits,
+    });
+  const resolve = (claude: ServerProvider, at: number) =>
+    resolveNewThreadModelSelection({
+      defaultSelection: sol,
+      fallbackSelection: fable,
+      providers: [spent, claude],
+      now: at,
+    }).selection;
+
+  it.each([
+    ["an hour after its check", { checkedAt, windows: [quota("five_hour", 40)] }],
+    [
+      "an hour after its fetch",
+      {
+        checkedAt,
+        windows: [
+          { ...quota("five_hour", 40), status: "ok" as const, fetchedAt: "2026-09-03T11:50:00Z" },
+        ],
+      },
+    ],
+    [
+      "at a window reset",
+      { checkedAt, windows: [{ ...quota("five_hour", 40), resetsAt: "2026-09-03T12:10:00Z" }] },
+    ],
+  ])("the replacement's reading expires %s", (_name, usageLimits) => {
+    const claude = replacement(usageLimits);
+    const next = Math.min(
+      ...[spent, claude].flatMap(usageEvaluationDeadlines).filter((deadline) => deadline > now),
+    );
+    expect(resolve(claude, now)).toEqual(fable);
+    expect(resolve(claude, next - 1)).toEqual(fable);
+    // An unconfirmed replacement no longer stands in for the spent default.
+    expect(resolve(claude, next)).toEqual(sol);
+  });
+});
+
+describe("which plan windows hold back a model route", () => {
+  const route = (driver: string, windows: ReadonlyArray<ReturnType<typeof quota>>) =>
+    provider({
+      driver: ProviderDriverKind.make(driver),
+      usageLimits: {
+        checkedAt,
+        windows: windows.map((window) => ({ ...window, fetchedAt: checkedAt })),
+      },
+    });
+
+  it("spends Codex credits only past a seat plan's own windows", () => {
+    const credits = quota("individual", 100);
+    expect(exhaustedUsageWindow(route("codex", [credits]), now, "gpt-5.5")?.id).toBe("individual");
+    expect(
+      exhaustedUsageWindow(route("codex", [quota("primary", 20), credits]), now, "gpt-5.5"),
+    ).toBeUndefined();
+    expect(
+      exhaustedUsageWindow(route("codex", [quota("secondary", 20), credits]), now, "gpt-5.5"),
+    ).toBeUndefined();
+    expect(
+      exhaustedUsageWindow(route("codex", [quota("primary", 100), credits]), now, "gpt-5.5")?.id,
+    ).toBe("primary");
+  });
+
+  it("spends Claude's monthly cap only past its rolling allowances", () => {
+    const spend = quota("monthly_spend", 100);
+    const model = "claude-opus-5-5";
+    expect(exhaustedUsageWindow(route("claudeAgent", [spend]), now, model)?.id).toBe(
+      "monthly_spend",
+    );
+    expect(
+      exhaustedUsageWindow(route("claudeAgent", [quota("five_hour", 20), spend]), now, model),
+    ).toBeUndefined();
+  });
+
+  it("never holds a route back on a window marked as not gating", () => {
+    const shown = { ...quota("individual", 100), gating: false };
+    expect(exhaustedUsageWindow(route("codex", [shown]), now, "gpt-5.5")).toBeUndefined();
   });
 });

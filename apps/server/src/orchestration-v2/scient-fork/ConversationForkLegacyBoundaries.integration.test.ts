@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
-import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapterSupport.ts";
 import * as Registry from "../ProviderAdapterRegistry.ts";
 import * as ProjectStore from "../ProjectStore.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";

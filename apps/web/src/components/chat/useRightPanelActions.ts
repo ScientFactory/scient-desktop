@@ -8,7 +8,6 @@ import {
 import { useMessages, msg } from "gt-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
-import type { ThreadPreviewState } from "../../previewStateStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   type DeviceServiceState,
@@ -37,7 +36,7 @@ import {
   withPullRequestUrlHost,
 } from "../../rightPanelStore";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
-import { setActivePreviewTab } from "../../previewStateStore";
+import { readThreadPreviewState, setActivePreviewTab } from "../../previewStateStore";
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { focusActivePanelTerminal, focusTerminal } from "../../lib/terminalFocus";
@@ -64,7 +63,6 @@ interface RightPanelActionsInput {
   readonly openFileSurfaceNow: (relativePath: string, tabMode?: FileTabMode) => void;
   readonly activeThreadRef: ScopedThreadRef | null;
   readonly activeRightPanelSurface: RightPanelSurface | null;
-  readonly activePreviewState: ThreadPreviewState;
   readonly serverSettings: ServerSettings | null;
   readonly pullRequestPanelTarget: ReturnType<typeof threadPullRequestPanelTarget> | null;
   readonly threadPanelPresentation: ThreadPanelPresentation;
@@ -101,7 +99,6 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const {
     activeThreadRef,
     activeRightPanelSurface,
-    activePreviewState,
     serverSettings,
     pullRequestPanelTarget,
     threadPanelPresentation,
@@ -139,6 +136,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       onDiffPanelOpen?.();
       open(activeThreadRef, "diff");
     });
+    // SCIENT-FORK:END
   };
   const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
     if (!activeThreadRef || !canOperatePreview) return;
@@ -222,7 +220,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       if (source) {
         floatPanelSurfaceOnClose(activeThreadRef, source, {
           autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
-          previewState: activePreviewState,
+          previewState: readThreadPreviewState(activeThreadRef),
           deviceState:
             source.kind === "device" ? readLoadedDeviceState(activeThreadRef.environmentId) : null,
         });
@@ -244,7 +242,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       activeThreadRef,
     );
     const tabId = panelBrowserTabId(
-      activePreviewState,
+      readThreadPreviewState(activeThreadRef),
       panelSurface?.kind === "preview" ? panelSurface.resourceId : null,
     );
     if (tabId) {

@@ -1,8 +1,8 @@
-import { pipe } from "effect/Function";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -304,15 +304,27 @@ function sameFrame(
   ignoredConfigKeys: ReadonlySet<string> = new Set(),
   strict = false,
 ): boolean {
+  // SCIENT-FORK:START — strict mode compares fixture-materialized frames exactly.
   const normalize = (frame: unknown) =>
     strict
-      ? stableStringify(normalizeReplayFrame(frame, true))
-      : pipe(
-          normalizeReplayFrame(frame),
-          (request) => normalizeThreadRequest(request, ignoredConfigKeys),
-          stableStringify,
-        );
-  return normalize(left) === normalize(right);
+      ? normalizeReplayFrame(frame, true)
+      : normalizeThreadRequest(normalizeReplayFrame(frame), ignoredConfigKeys);
+  const expected = normalize(left);
+  const actual = normalize(right);
+  // SCIENT-FORK:END
+  // Older recordings predate turn triggers. Keep comparing any trigger the recorder captured.
+  if (
+    Predicate.isObject(expected) &&
+    expected.method === "turn/start" &&
+    Predicate.isObject(expected.params) &&
+    !("turnTrigger" in expected.params) &&
+    Predicate.isObject(actual) &&
+    actual.method === "turn/start" &&
+    Predicate.isObject(actual.params)
+  ) {
+    delete actual.params.turnTrigger;
+  }
+  return stableStringify(expected) === stableStringify(actual);
 }
 
 function normalizeLegacyInboundFrame(value: unknown): unknown {

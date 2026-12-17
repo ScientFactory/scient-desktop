@@ -569,6 +569,19 @@ const testLayer = ProviderHostLive.layer.pipe(
 
 it.layer(testLayer)("AntigravityDriver", (it) => {
   it.effect.skipIf(windowsHost)(
+    "advertises the host MCP channel and podcast writing before the ACP adapter loads",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        // ProviderSessionManager reads this before opening a session to decide on MCP credentials.
+        expect(h.instance.orchestrationAdapter.mcpSessionInjection).toBe(true);
+        // The registry advertises podcast writing from the presence of this operation.
+        expect(typeof h.instance.textGeneration.generatePodcastText).toBe("function");
+        expect(nativeLaunches(h)).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "classifies low, medium and high native variants by their Antigravity catalog family",
     () =>
       Effect.gen(function* () {

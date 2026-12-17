@@ -16,7 +16,7 @@ layer("059_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 158 }, (_, index) => index + 1).filter((id) => id !== 50),
+        Array.from({ length: 159 }, (_, index) => index + 1).filter((id) => id !== 50),
       );
     }),
   );
@@ -130,6 +130,7 @@ layer("059_OrchestrationV2", (it) => {
         [156, "PackedHistoryGuards"],
         [157, "HomeWidgets"],
         [158, "HomeWidgetInlineWorkOutput"],
+        [159, "ActiveThreadGroupIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -253,6 +254,7 @@ layer("059_OrchestrationV2", (it) => {
         { migration_id: 156, name: "PackedHistoryGuards" },
         { migration_id: 157, name: "HomeWidgets" },
         { migration_id: 158, name: "HomeWidgetInlineWorkOutput" },
+        { migration_id: 159, name: "ActiveThreadGroupIndex" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

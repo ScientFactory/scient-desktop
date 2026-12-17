@@ -4,10 +4,13 @@ import * as DateTime from "effect/DateTime";
 
 import {
   attemptKeys,
+  hasSavedSignIn,
   automaticSignInBlocks,
   type AutomaticSignInCaller,
   refusalCounts,
   signInChoiceLabels,
+  signInHeld,
+  signInHoldEnds,
   signInsForTab,
   signsInAlone,
 } from "./scientAccountSignIn.ts";
@@ -143,6 +146,53 @@ describe("a refused password", () => {
 });
 
 describe("signing in alone", () => {
+  it("uses the verified HUJI method independently of a rejected website password", () => {
+    const at = "2026-12-01T00:00:00.000Z";
+    const field = { source: { type: "scient" as const } };
+    const codes = {
+      ...row("legacy", {
+        username: "123456789",
+        sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+        institution: {
+          name: "HUJI",
+          domain: "huji.ac.il",
+          entityId: "https://idp.cc.huji.ac.il/entity",
+        },
+        hujiOtp: 60,
+      }),
+      secrets: {
+        hujiKey: { ...field, verifiedAt: at },
+        hujiPin: field,
+        password: { ...field, refusedAt: at },
+      },
+      signIn: { state: "password-rejected" as const, at },
+    };
+    expect(hasSavedSignIn(codes)).toBe(true);
+    const context = {
+      rows: [codes],
+      renewAutomatically: true,
+      factor: "none" as const,
+      nowMs: Date.parse(at),
+    };
+    expect(signsInAlone(codes, context)).toBe(true);
+    expect(
+      automaticSignInBlocks({
+        ...context,
+        account: codes,
+        newest: codes.signIn,
+        oneSession: false,
+        caller: "tab",
+      }),
+    ).toContain("password-rejected");
+  });
+  it("holds a refused HUJI key even without generic TOTP and leaves a typed code transient", () => {
+    const signIn = { state: "code-rejected" as const, at: "2026-12-01T00:00:00.000Z" };
+    const later = Date.parse("2026-12-03T00:00:00.000Z");
+    const saved = { signIn, secrets: { hujiKey: { source: { type: "scient" as const } } } };
+    expect(signInHeld(saved, later)).toBe(true);
+    expect(signInHoldEnds(saved)).toBeUndefined();
+    expect(signInHeld({ signIn }, later)).toBe(false);
+  });
   it("answers a recorded 2FA step only while its key is still saved", () => {
     const context = { renewAutomatically: true, factor: "totp" as const, nowMs: 0 };
     const withKey = {

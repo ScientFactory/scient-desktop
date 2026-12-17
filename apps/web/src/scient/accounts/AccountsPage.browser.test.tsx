@@ -1,7 +1,7 @@
 import "../../index.css";
 
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import {
   AccountId,
   EnvironmentId,
@@ -14,7 +14,12 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { render } from "../../../test/render";
-import { MainSiteChoice, SavedPasswordsDialog, SignInCodesDialog } from "./AccountsPage";
+import {
+  AccountsPage,
+  MainSiteChoice,
+  SavedPasswordsDialog,
+  SignInCodesDialog,
+} from "./AccountsPage";
 import { browserIconUrl, mergeProfiles } from "./accountsView";
 import { BrowserProfiles } from "./BrowserProfiles";
 import { RemoteComputers } from "./RemoteComputers";
@@ -27,6 +32,7 @@ const state = vi.hoisted(() => ({
   calls: [] as unknown[],
   protocol: 1 as number | undefined,
   primary: "synthetic" as string | null,
+  rows: [] as AccountSummary[],
   results: {} as Record<string, unknown>,
   environments: [] as unknown[],
   copy: vi.fn(),
@@ -86,7 +92,21 @@ vi.mock("~/state/use-atom-command", () => ({
 }));
 vi.mock("./useAccounts", () => ({
   useAccounts: () => ({
-    data: { accountsProtocol: state.protocol, accounts: [], profiles: [], agentAccess: true },
+    data: {
+      accountsProtocol: state.protocol,
+      pendingFeatures: ["page-seal"],
+      accounts: state.rows,
+      profiles: [],
+      agentAccess: true,
+      approvals: [],
+      customModelKeys: [],
+      recentActivity: [],
+      stores: {
+        scient: { protection: "keychain" },
+        keychain: { available: false, platform: "linux" },
+        onePassword: { state: "not-connected" },
+      },
+    },
     canWrite: true,
     refresh: state.refresh,
   }),
@@ -924,4 +944,136 @@ it("offers no one-click Remove on a server that can't undo it", async () => {
   // Each login opened in place still has Edit, where removing asks first.
   expect(page.getByRole("button", { name: "Edit", exact: true }).elements()).toHaveLength(2);
   expect(page.getByRole("button", { name: /^Remove/ }).elements()).toHaveLength(0);
+});
+
+it("offers university setup directly before a university is connected", async () => {
+  using _fixture = fixture();
+  state.results["accounts:plainKeys"] = [];
+  try {
+    await using _screen = await render(<AccountsPage />);
+    await expect.element(page.getByRole("button", { name: "Connect university" })).toBeVisible();
+    await expect
+      .element(page.getByRole("searchbox", { name: "Search saved accounts, keys and secrets" }))
+      .toBeVisible();
+  } finally {
+    delete state.results["accounts:plainKeys"];
+  }
+});
+
+it("opens automatic sign-in and verification codes directly from Accounts", async () => {
+  using _fixture = fixture();
+  const protocol = state.protocol;
+  const primary = state.primary;
+  state.primary = "synthetic";
+  state.protocol = 10;
+  Object.defineProperty(window, "desktopBridge", {
+    configurable: true,
+    value: {
+      accounts: {
+        enrollHuji: vi.fn(async () => ({ sealed: "synthetic-capture", hasPin: true })),
+        signedInSites: async () => [],
+      },
+    },
+  });
+  state.results["accounts:plainKeys"] = [];
+  state.rows = [
+    {
+      ...account,
+      name: "Example library",
+      signIn: { state: "signed-in", at: "2026-10-26T00:00:00.000Z" },
+      details: {
+        kind: "website",
+        username: "reader@mail.huji.ac.il",
+        sites: ["huji.ac.il"],
+        institution: {
+          name: "Hebrew University of Jerusalem",
+          domain: "huji.ac.il",
+          entityId: "https://idp.cc.huji.ac.il/fixture",
+        },
+      },
+      secrets: {},
+    },
+    {
+      ...account,
+      accountId: AccountId.make("acc_synthetic02"),
+      secrets: { totp: { source: { type: "scient" } } },
+    },
+  ];
+  try {
+    await using _screen = await render(<AccountsPage />);
+    await expect
+      .element(page.getByText("University access", { exact: true }))
+      .not.toBeInTheDocument();
+    const status = page.getByText("Signed in", { exact: true });
+    await expect.element(status).toBeVisible();
+    const name = page.getByText("Example library", { exact: true });
+    const nameBox = name.element().getBoundingClientRect();
+    const statusBox = status.element().getBoundingClientRect();
+    expect(statusBox.top + statusBox.height / 2).toBeLessThan(nameBox.bottom);
+    await expect.element(page.getByText("Sign-in settings", { exact: true })).toBeVisible();
+    const search = page.getByRole("searchbox", { name: "Search saved accounts, keys and secrets" });
+    await expect.element(search).toBeVisible();
+    await search.fill("no matching university");
+    await expect
+      .element(page.getByText("No matching saved accounts, keys or secrets"))
+      .toBeVisible();
+    await expect.element(page.getByText("Let agents use your accounts")).toBeVisible();
+    await search.fill("");
+    await page.getByRole("button", { name: "Add", exact: true }).first().click();
+    await expect.element(page.getByRole("menuitem", { name: "Add university" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await page.getByRole("button", { name: "Sign in automatically", exact: true }).click();
+    await expect.element(page.getByText("Sign in with HUJI", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: /Continue with HUJI/ }).click();
+    const id = page.getByLabelText("ID number (ת״ז)", { exact: true });
+    await userEvent.keyboard("0123");
+    await expect.element(id).toHaveValue("0123");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: /Continue with HUJI/ }).click();
+    await expect.element(id).toHaveValue("0123");
+    await page.getByRole("button", { name: "Change", exact: true }).click();
+    await expect.element(page.getByLabelText("University email")).toHaveFocus();
+    await expect.element(id).toHaveValue("");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    const ready = page.getByText("Automatic sign-in is ready", { exact: true });
+    await expect.element(ready).not.toBeInTheDocument();
+    await page.getByRole("button", { name: "Sign in automatically", exact: true }).click();
+    state.results["accounts:signInAsPerson"] = { finished: true };
+    await page.getByRole("button", { name: /Continue with HUJI/ }).click();
+    await id.fill("012345678");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.element(ready).toBeVisible();
+    expect(ready.element().closest('[aria-label="Edit Example library"]')).not.toBeNull();
+    await expect.element(status).toBeVisible();
+    await expect.element(ready, { timeout: 5500 }).not.toBeInTheDocument();
+    await expect.element(page.getByText(/reader@mail.huji.ac.il/)).toBeVisible();
+    await page.getByRole("button", { name: "Show verification codes" }).click();
+    await expect.element(page.getByText("••• •••")).toBeVisible();
+  } finally {
+    delete state.results["accounts:plainKeys"];
+    delete state.results["accounts:signInAsPerson"];
+    state.rows = [];
+    state.protocol = protocol;
+    state.primary = primary;
+  }
+});
+
+it("reports access for each Mac source without prompting again after a grant", async () => {
+  using _fixture = fixture();
+  const dialog = (messages: boolean) => (
+    <SignInCodesDialog
+      sources={{ messages: true }}
+      host={{ computer: "Lab Mac", readable: true, mail: true, messages }}
+      environmentId={EnvironmentId.make("synthetic")}
+      canWrite
+      onClose={() => undefined}
+    />
+  );
+  await using screen = await render(dialog(false));
+  await expect.element(page.getByText("Mail is available. Messages is unavailable.")).toBeVisible();
+  await screen.rerender(dialog(true));
+  await expect.element(page.getByText("Messages and Mail are available.")).toBeVisible();
+  await expect.element(page.getByText(/Needs Full Disk Access/)).not.toBeInTheDocument();
 });

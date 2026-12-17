@@ -30,7 +30,7 @@ import * as ExportFiles from "../../scient/conversationExport/ConversationExport
 import * as Snapshots from "../../scient/conversationExport/ConversationSnapshotService.ts";
 import { readScicPackage } from "../../scient/conversationFile/ScicReader.ts";
 import { PandocWordConverter } from "../../scient/pandoc/PandocWordConverter.ts";
-import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapterSupport.ts";
 import * as EventStore from "../EventStore.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import * as Registry from "../ProviderAdapterRegistry.ts";

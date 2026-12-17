@@ -142,6 +142,16 @@
       "purpose": "Report the plugins and MCP servers Claude announces at session init into the provider snapshot."
     },
     {
+      "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterSupport.ts",
+      "anchor": "registeredMcpServerNames",
+      "purpose": "Carry the MCP server names a Claude query registered, so connectors named like a native server are withheld (ClaudeAdapter.scient.test.ts)."
+    },
+    {
+      "path": "packages/effect-codex-app-server/src/_generated/schema.gen.ts",
+      "anchor": "EXPERIMENTAL - list available apps/connectors.",
+      "purpose": "Generated Codex app-server protocol, regenerated from upstream; Scient's Codex plugin and connector inventory reads its app and connector methods."
+    },
+    {
       "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts",
       "anchor": "McpProviderSession.connectorMcpServers(mcpSession",
       "purpose": "Deliver connectors to Codex as additional mcp_servers entries behind the session bearer."

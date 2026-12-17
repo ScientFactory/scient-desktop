@@ -8,7 +8,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Scope from "effect/Scope";
 import { piInstanceStateRoot } from "@t3tools/provider-pi/testing";
-import { makeScientPiAdapterV2 } from "../../provider/PiDriverComposition.ts";
+import { makeScientPiAdapterV2 } from "./ScientPiAdapter.testkit.ts";
 import { makePiRpcConnection, PiRpcError } from "@t3tools/provider-pi/testing";
 import { binary, ensure, fixture, json, layer } from "./PiNativeTestHarness.ts";
 

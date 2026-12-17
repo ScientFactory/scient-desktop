@@ -45,7 +45,7 @@ import { layerFromPath as makeSqlitePersistenceLive } from "../src/persistence/S
 import * as ServerSettings from "../src/serverSettings.ts";
 import { makeCodexAdapter } from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CodexSampleUsage from "../src/usage/CodexSampleUsage.ts";
-import type { CodexAppServerClientFactory } from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
+import type { CodexAppServerClientFactory } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import {
   IdAllocatorV2,
   layer as idAllocatorLayer,

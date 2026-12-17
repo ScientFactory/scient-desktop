@@ -275,6 +275,30 @@ const run = (
   );
 };
 
+it.effect("Check and Check all only look at untested or refused HUJI codes", () =>
+  Effect.gen(function* () {
+    if (shibboleth.details.kind !== "website") throw new Error("fixture");
+    const field = { source: { type: "scient" as const } };
+    const at = shibboleth.createdAt;
+    for (const hujiKey of [field, { ...field, verifiedAt: at, refusedAt: at }]) {
+      const codes = {
+        ...shibboleth,
+        details: {
+          ...shibboleth.details,
+          sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+          hujiOtp: 60 as const,
+        },
+        secrets: { hujiId: field, hujiPin: field, hujiKey },
+      };
+      for (const input of [{}, { accountId: codes.accountId }]) {
+        const { checks, uses } = yield* run([codes], true, {}, input);
+        expect(checks).toEqual([{ accountId: codes.accountId, state: "signed-out" }]);
+        expect(uses).toEqual([]);
+      }
+    }
+  }),
+);
+
 it.effect("signs a signed-out account back in once per press, and closes up", () =>
   Effect.gen(function* () {
     const allowed = { ...account, controls: { ...account.controls, access: "allowed" as const } };

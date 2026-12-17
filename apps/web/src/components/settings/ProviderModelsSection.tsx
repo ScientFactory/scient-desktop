@@ -440,10 +440,10 @@ export function ProviderModelsSection({
         {supportsCustomModels && !isAdding ? (
           <Button
             type="button"
-            size="xs"
+            size="xs-multiline"
             variant="ghost-muted"
             // The ghost padding would inset the label from the column edge the toggles align to.
-            className="-me-2 ms-auto"
+            className="-me-2 ms-auto max-w-full"
             onClick={() => setIsAdding(true)}
           >
             <PlusIcon className="size-3" />

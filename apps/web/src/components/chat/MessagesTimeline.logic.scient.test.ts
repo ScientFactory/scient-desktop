@@ -15,7 +15,11 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { deriveTimelineEntriesFromVisibleTurnItems, type TimelineEntry } from "../../session-logic";
 import { makeStreamingTimelineFixture } from "../../test-fixtures";
-import { deriveMessagesTimelineRows, workEntryDisplayLabel } from "./MessagesTimeline.logic";
+import {
+  deriveMessagesTimelineRows,
+  workEntryDisplayLabel,
+  workEntryPathPresentation,
+} from "./MessagesTimeline.logic";
 
 const decodeBoundaryItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
 const decodeJsonBoundaryItem = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
@@ -288,6 +292,56 @@ describe("deriveMessagesTimelineRows", () => {
     });
     expect(rows.find((row) => row.kind === "message")?.canForkConversation).toBe(true);
   });
+  it("names a created or edited file by its compact path after upstream's verb", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const source = fixture.visibleTurnItems[0]!;
+    const fileChange = (
+      id: string,
+      operation: "create" | "edit",
+      status: "completed" | "running" | "failed",
+    ): OrchestrationV2ProjectedTurnItem["item"] =>
+      ({
+        ...source.item,
+        type: "file_change",
+        id: TurnItemId.make(id),
+        status,
+        title: null,
+        fileName: "/work/project/apps/web/src/deep/view.tsx",
+        changes: [{ operation, path: "/work/project/apps/web/src/deep/view.tsx" }],
+      }) as OrchestrationV2ProjectedTurnItem["item"];
+    const items = [
+      fileChange("created", "create", "completed"),
+      fileChange("edited", "edit", "completed"),
+      fileChange("creating", "create", "running"),
+      fileChange("failed", "edit", "failed"),
+    ];
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: items.map((item, position) => ({
+        ...source,
+        item,
+        position,
+        sourceItemId: item.id,
+      })),
+      optimisticMessages: [],
+    }).flatMap((entry) => (entry.kind === "work" ? [entry.entry] : []));
+    const labels = entries.map((entry) => workEntryDisplayLabel(entry, "/work/project"));
+    expect(labels).toEqual([
+      "Created deep/view.tsx",
+      "Edited deep/view.tsx",
+      "Creating deep/view.tsx",
+      "Failed to edit deep/view.tsx",
+    ]);
+    // The heading keeps its compact path with the full path on hover.
+    const path = workEntryPathPresentation(entries[0]!, "/work/project");
+    expect(path).toMatchObject({
+      label: "deep/view.tsx",
+      fullPath: "/work/project/apps/web/src/deep/view.tsx",
+      prefix: "Created ",
+      suffix: "",
+      text: labels[0],
+    });
+  });
+
   it("labels Scient Agent tool rows by the call, never by the tool's output", () => {
     const fixture = makeStreamingTimelineFixture();
     const source = fixture.visibleTurnItems.find((row) => row.item.type === "dynamic_tool")!;

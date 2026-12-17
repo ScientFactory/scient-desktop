@@ -1,6 +1,11 @@
 import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
-import { AccountsError, AuthSettingsWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AccountsError,
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  type HujiTrialStop,
+} from "@t3tools/contracts";
 import type { AtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -42,7 +47,17 @@ export function useAccountCommand<A, E, I>(
   return async (
     input: I,
     options?: { quiet?: boolean },
-  ): Promise<{ ok: true; value: A } | { ok: false; conflict?: boolean }> => {
+  ): Promise<
+    | { ok: true; value: A }
+    | {
+        ok: false;
+        conflict?: boolean;
+        resetHujiSetup?: boolean;
+        hujiTrialStop?: HujiTrialStop;
+        invalidInput?: boolean;
+        message?: string;
+      }
+  > => {
     const result = await run({ environmentId, input });
     if (result._tag === "Success") {
       const value = result.value;
@@ -65,7 +80,16 @@ export function useAccountCommand<A, E, I>(
         type: "error",
         title: isAccountsError(error) ? error.message : m(msg("Account action failed")),
       });
-    return { ok: false, conflict: isAccountsError(error) && error.reason === "conflict" };
+    return {
+      ok: false,
+      ...(isAccountsError(error) ? { message: error.message } : {}),
+      invalidInput: isAccountsError(error) && error.reason === "invalid-input",
+      ...(isAccountsError(error) && error.hujiTrialStop
+        ? { hujiTrialStop: error.hujiTrialStop }
+        : {}),
+      resetHujiSetup: isAccountsError(error) && error.resetHujiSetup === true,
+      conflict: isAccountsError(error) && error.reason === "conflict",
+    };
   };
 }
 

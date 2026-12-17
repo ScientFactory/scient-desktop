@@ -86,7 +86,9 @@ export const layer = Layer.effect(
         Effect.orElseSucceed(() => null),
       );
       const cwd = thread.worktreePath ?? project?.workspaceRoot ?? null;
-      const identity = cwd === null ? null : yield* identities.resolve(cwd);
+      // A remote that can't be read only leaves the repository out of the extras.
+      const identity =
+        cwd === null ? null : yield* identities.resolve(cwd).pipe(Effect.orElseSucceed(() => null));
       const headCommit = cwd === null || identity === null ? undefined : yield* headOf(cwd);
       return {
         sidecar: {

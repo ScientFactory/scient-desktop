@@ -1211,7 +1211,9 @@ it.layer(layerProjections)("rollback history reads", (it) => {
       yield* history.rollback(2, false);
       assert.deepEqual(history.rollbackCounts, [4]);
       assert.deepEqual(history.restored, []);
-      assert.sameMembers(history.deletedRefs, [3, 5, 6].map(history.checkpointId));
+      // Every discarded checkpoint that was not already missing has its ref cleared,
+      // including the two whose snapshot failed.
+      assert.sameMembers(history.deletedRefs, [3, 4, 5, 6, 7].map(history.checkpointId));
       const records = yield* history.store.getThreadRecords(history.threadId, [
         "runs",
         "checkpoints",

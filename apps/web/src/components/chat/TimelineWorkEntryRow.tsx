@@ -39,7 +39,7 @@ import {
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
 } from "@t3tools/client-runtime/work-log/item-detail";
-import { claudeSkillInvocation } from "@t3tools/shared/toolActivity";
+import { claudeSkillInvocation, commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
@@ -497,6 +497,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   }, [labelOnly, expanded, opensFileName, labelCutOff, previewText]);
   const wrapLabel = expanded && (labelOnly || (opensFileName && labelCutOff));
   const selectableLabel = wrapLabel || opensFileName;
+  const commandNotice =
+    !wrapLabel && item?.type === "notification" && item.summary === previewText
+      ? commandNotificationLabel(item)
+      : undefined;
   // SCIENT-FORK:START — Use one outcome and the shared work-log disclosure for a Compute receipt.
   if (workEntry.projectedItem && item?.type === "dynamic_tool" && isComputeRunTool(item.toolName)) {
     return (
@@ -882,7 +886,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         <div className="min-w-0 flex-1 overflow-hidden">
           <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
             <span
-              ref={labelRef}
+              ref={commandNotice ? undefined : labelRef}
               {...workEntryLabelDirectionProps(threadLabel?.text ?? previewText, labelIsCommand)}
               onClick={
                 wrapLabel
@@ -900,7 +904,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               }
               className={cn(
                 answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
-                wrapLabel ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
+                wrapLabel
+                  ? "whitespace-pre-wrap wrap-anywhere"
+                  : commandNotice
+                    ? "flex"
+                    : "truncate",
                 selectableLabel && "select-text!",
                 headingClass,
               )}
@@ -917,13 +925,20 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                       : thoughtPreviewMarkdown(gt`Thought`)
                   }
                 />
+              ) : commandNotice ? (
+                <>
+                  <span ref={labelRef} className="truncate">
+                    {commandNotice.label}
+                  </span>
+                  <span className="shrink-0">{commandNotice.suffix}</span>
+                </>
               ) : threadLabel ? (
                 <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
               ) : (
                 // SCIENT-FORK:START — the path shows compactly, with its full path on hover.
                 <TracePathLabel
                   text={previewText}
-                  path={workEntryPathPresentation(workEntry, workspaceRoot)}
+                  path={workEntryPathPresentation(workEntry, workspaceRoot, m)}
                 />
                 // SCIENT-FORK:END
               )}

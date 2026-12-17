@@ -25,6 +25,8 @@ export const CAPTURED = "scient:accounts:captured";
 
 export const LOGIN_FORM = "scient:accounts:login-form";
 export const SIGN_IN_PAGE = "scient:accounts:sign-in-page";
+export const FINISH_HUJI_TRIAL = "scient:accounts:finish-huji-trial";
+export const ENROLL_HUJI = "scient:accounts:enroll-huji";
 export const PAGE_SECRETS = "scient:accounts:page-secrets";
 export const SEEK_PASSWORD_PAGE = "scient:accounts:seek-password-page";
 export const LOGIN_FORM_DETECTED = "scient:accounts:login-form-detected";

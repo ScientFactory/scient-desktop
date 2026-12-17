@@ -94,7 +94,9 @@ export function useThreadPreviewCanvasSource(
 ): ChatCanvasPreview | null {
   const content = miniPlayer?.content ?? null;
   const browser = useBrowserMiniPlayerSource(
-    threadRef && content ? previewMiniPlayerSourceThreadRef(threadRef, content) : threadRef,
+    threadRef && content?.kind === "browser"
+      ? previewMiniPlayerSourceThreadRef(threadRef, content)
+      : null,
     content?.kind === "browser" ? content : null,
   );
   const screen = useAtomValue(

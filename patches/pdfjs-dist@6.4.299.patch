@@ -1,8 +1,150 @@
 diff --git a/legacy/web/pdf_viewer.mjs b/legacy/web/pdf_viewer.mjs
-index 001fdcab4aa0966a555ffcde3f3881e80ac5c299..011218c924b2c83dc952fbe49f15a2ae3e34f0b4 100644
 --- a/legacy/web/pdf_viewer.mjs
 +++ b/legacy/web/pdf_viewer.mjs
-@@ -11228,7 +11228,9 @@ class TextLayerBuilder {
+@@ -5478,6 +5478,8 @@
+ const NFKC_CHARS_TO_NORMALIZE = new Map();
+ let noSyllablesRegExp = null;
+ let withSyllablesRegExp = null;
++const FIND_LATIN_OR_NUMBER = /[\p{Script=Latin}\p{N}]/u;
++const FIND_CJK = /[\p{Ideographic}々〻〱-〵ぁ-ヿㇰ-ㇿｦ-ﾟ]/u;
+ function pdf_find_controller_normalize(text, options = {}) {
+   const syllablePositions = [];
+   let m;
+@@ -5611,11 +5613,28 @@
+       return p7.slice(0, -1);
+     }
+     if (p8) {
++      // Keep the usual zero-glyph offset for all three kinds of line end.
++      let separator = " ";
++      if (options.findPage) {
++        const at = i + shiftOrigin;
++        let prev = at - 1;
++        while (normalized[prev] === " " || normalized[prev] === "\t") prev--;
++        if (normalized[prev] === "\n") {
++          separator = "\n";
++        } else if (
++          prev >= 0 && prev === at - 1 &&
++          FIND_CJK.test(String.fromCodePoint(normalized.codePointAt(at + 1) ?? 0)) &&
++          FIND_LATIN_OR_NUMBER.test(normalized[prev])
++        ) {
++          // Keep both spellings of a mixed-script wrap such as "mRNA" + "の発現".
++          separator = "\u200b";
++        }
++      }
+       positions.push(i - shift + 1, shift - 1);
+       shift -= 1;
+       shiftOrigin += 1;
+       eol += 1;
+-      return " ";
++      return separator;
+     }
+     if (i + eol === syllablePositions[syllableIndex]?.[1]) {
+       const newCharLen = syllablePositions[syllableIndex][0] - 1;
+@@ -5791,6 +5810,7 @@
+       wrapped: false
+     };
+     this._extractTextPromises = [];
++    this.#findPatterns = null;
+     this._pageContents = [];
+     this._pageDiffs = [];
+     this._hasDiacritics = [];
+@@ -5842,7 +5862,8 @@
+     }
+     return true;
+   }
+-  #convertToRegExpString(query, hasDiacritics) {
++  #findPatterns = null;
++  #convertToRegExpString(query, hasDiacritics, wraps) {
+     const {
+       matchDiacritics
+     } = this.#state;
+@@ -5856,27 +5877,34 @@
+       }
+       return query.endsWith(original) ? `[ ]*${fixed}` : `[ ]*${fixed}[ ]*`;
+     };
+-    query = query.replaceAll(SPECIAL_CHARS_REG_EXP, (match, p1, p2, p3, p4, p5) => {
++    query = query.replaceAll(SPECIAL_CHARS_REG_EXP, (match, p1, p2, p3, p4, p5, offset) => {
+       if (p1) {
+         return addExtraWhitespaces(p1, RegExp.escape(p1));
+       }
+       if (p2) {
+-        return addExtraWhitespaces(p2, RegExp.escape(p2));
++        return addExtraWhitespaces(p2, wraps ? p2.split("-").map(RegExp.escape).join("[-\\xad]") : RegExp.escape(p2));
+       }
+       if (p3) {
+-        return "[ ]+";
+-      }
++        return "[ \\u200b]+";
++      }
++      const next = offset + match.length;
++      if (p5 && offset && FIND_CJK.test(p5) && FIND_LATIN_OR_NUMBER.test(query[offset - 1])) {
++        match = p5 = "\\u200b?" + p5;
++      }
++      // Only a soft hyphen between letters can disappear. Keep punctuation
++      // mandatory in the query and the original page length for highlighting.
++      const optionalDash = wraps && /\p{L}/u.test(String.fromCodePoint(query.codePointAt(next) ?? 0)) ? "\\xad?" : "";
+       if (matchDiacritics) {
+-        return p4 || p5;
++        return match + optionalDash;
+       }
+       if (p4) {
+-        return DIACRITICS_EXCEPTION.has(p4.charCodeAt(0)) ? p4 : "";
++        return (DIACRITICS_EXCEPTION.has(p4.charCodeAt(0)) ? p4 : "") + optionalDash;
+       }
+       if (hasDiacritics) {
+         isUnicode = true;
+-        return `${p5}\\p{M}*`;
+-      }
+-      return p5;
++        return `${p5}\\p{M}*${optionalDash}`;
++      }
++      return p5 + optionalDash;
+     });
+     const trailingSpaces = "[ ]*";
+     if (query.endsWith(trailingSpaces)) {
+@@ -5933,12 +5961,20 @@
+   }
+   match(query, pageContent, pageIndex) {
+     const hasDiacritics = this._hasDiacritics[pageIndex];
++    const wraps = pageContent.includes("\xad");
+     let isUnicode = false;
+     if (typeof query === "string") {
+-      [isUnicode, query] = this.#convertToRegExpString(query, hasDiacritics);
++      // One query has at most four page variants. Reuse only immutable pattern
++      // sources, never page text, matches, or the cursor of a global RegExp.
++      const { matchDiacritics } = this.#state;
++      if (this.#findPatterns?.query !== query || this.#findPatterns.matchDiacritics !== matchDiacritics) {
++        this.#findPatterns = { query, matchDiacritics, variants: [] };
++      }
++      const variant = (hasDiacritics ? 2 : 0) + (wraps ? 1 : 0);
++      [isUnicode, query] = this.#findPatterns.variants[variant] ??= this.#convertToRegExpString(query, hasDiacritics, wraps);
+     } else {
+       query = query.sort().reverse().map(q => {
+-        const [isUnicodePart, queryPart] = this.#convertToRegExpString(q, hasDiacritics);
++        const [isUnicodePart, queryPart] = this.#convertToRegExpString(q, hasDiacritics, wraps);
+         isUnicode ||= isUnicodePart;
+         return `(${queryPart})`;
+       }).join("|");
+@@ -5964,6 +6000,9 @@
+       });
+     }
+     return matches;
++  }
++  prepareFindText(text) {
++    return text;
+   }
+   #extractText() {
+     if (this._extractTextPromises.length > 0) {
+@@ -5999,7 +6038,7 @@
+               strBuf.push("\n");
+             }
+           }
+-          [this._pageContents[i], this._pageDiffs[i], this._hasDiacritics[i]] = pdf_find_controller_normalize(strBuf.join(""));
++          [this._pageContents[i], this._pageDiffs[i], this._hasDiacritics[i]] = pdf_find_controller_normalize(this.prepareFindText(strBuf.join("")), { findPage: true });
+         } catch (ex) {
+           if (pdfDoc !== this._pdfDocument) {
+             resolve();
+@@ -11228,7 +11267,9 @@
      this.#selectionChangeAC = new AbortController();
      const signal = globalAbortSignal ? AbortSignal.any([this.#selectionChangeAC.signal, globalAbortSignal]) : this.#selectionChangeAC.signal;
      const reset = (end, textLayer) => {

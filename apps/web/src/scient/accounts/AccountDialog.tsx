@@ -8,6 +8,9 @@ import { useEnvironmentQuery } from "~/state/query";
 import {
   ACCOUNTS_PROTOCOL_2,
   ACCOUNTS_PROTOCOL_7,
+  ACCOUNTS_PROTOCOL_8,
+  ACCOUNTS_PROTOCOL_9,
+  ACCOUNTS_PROTOCOL_10,
   defaultAccountControls,
   type AccountAccess,
   ACCOUNTS_PROTOCOL_1,
@@ -54,6 +57,17 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { DiscoveryList, DiscoveryListRow } from "~/components/ui/discovery-list";
+import {
+  hujiAccount,
+  hujiSetupDetails,
+  localPassword,
+  universityChoices,
+  samePeer,
+  HUJI_SIGN_IN_FIELDS,
+  universityPassword,
+  passwordWritePlan,
+} from "@t3tools/shared/scientLoginIdentity";
+import { Checkbox } from "~/components/ui/checkbox";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
@@ -84,6 +98,8 @@ import {
 import { CliPasswordPicker } from "./CliPasswordStores";
 import { SaveStores } from "./SaveStores";
 import { useAccountBrowser } from "./useAccountBrowser";
+import { sameHostEnvironmentIdsAtom } from "~/scient/sameHost";
+import { HujiSetup } from "./HujiSetup";
 import { useSignIn } from "./useSignIn";
 import { useAccountCommand } from "./useAccounts";
 
@@ -149,7 +165,7 @@ function SecretField({
   onKeyPaste,
   reveal,
 }: {
-  /** Show and Copy for the saved value, beside the label. */
+  /** Show and Copy belong to the saved value, never an unsaved draft. */
   reveal?: ReactNode;
   inputRef?: (node: HTMLInputElement | null) => void;
   onKeyPaste?: ((value: string) => boolean) | undefined;
@@ -159,6 +175,7 @@ function SecretField({
   environmentId: EnvironmentId;
   onChange: (input: AccountSecretInput | undefined) => void;
 }) {
+  const [editingValue, setEditingValue] = useState(false);
   const [source, setSource] = useState<ValueSource>(saved?.source.type ?? "scient");
   const [service, setService] = useState(
     saved?.source.type === "keychain" ? saved.source.service : "",
@@ -217,7 +234,7 @@ function SecretField({
             </span>
           ) : null}
         </Label>
-        {reveal}
+        {source !== "scient" && reveal}
         {links.length > 0 ? (
           <Menu>
             <MenuTrigger render={<Button size="xs" variant="ghost-muted" />}>
@@ -242,19 +259,33 @@ function SecretField({
         ) : null}
       </div>
       {source === "scient" ? (
-        <Input
-          ref={inputRef}
-          onPaste={(event) => {
-            if (onKeyPaste?.(event.clipboardData.getData("text"))) event.preventDefault();
-          }}
-          aria-label={label}
-          type="password"
-          autoComplete="off"
-          placeholder={saved ? gt`Saved` : OPTIONAL_FIELDS.has(field) ? gt`Optional` : undefined}
-          onChange={() => {
-            onChange(undefined);
-          }}
-        />
+        <div className="flex min-w-0 items-center gap-1">
+          <Input
+            ref={inputRef}
+            onPaste={(event) => {
+              if (onKeyPaste?.(event.clipboardData.getData("text"))) event.preventDefault();
+            }}
+            aria-label={label}
+            type="password"
+            autoComplete="off"
+            placeholder={
+              saved
+                ? field === "password"
+                  ? "••••••••"
+                  : gt`Saved`
+                : OPTIONAL_FIELDS.has(field)
+                  ? gt`Optional`
+                  : undefined
+            }
+            onChange={(event) => {
+              setEditingValue(!!event.target.value);
+              onChange(undefined);
+            }}
+          />
+          {reveal && !editingValue && (
+            <div className="flex max-w-[60%] shrink-0 items-center">{reveal}</div>
+          )}
+        </div>
       ) : source === "keychain" ? (
         candidates?.listed ? (
           <div className="grid gap-2">
@@ -609,6 +640,7 @@ export function AccountDialog({
   onClose,
   initialApiKey,
   onSaved,
+  onHujiReady,
 }: {
   environmentId: EnvironmentId;
   snapshot: AccountsSnapshot;
@@ -617,11 +649,14 @@ export function AccountDialog({
   onClose: () => void;
   initialApiKey?: InitialApiKey;
   onSaved?: (accountId: AccountId) => void;
+  onHujiReady?: (accountId: AccountId) => void;
 }) {
   const openBrowser = useAccountBrowser(environmentId);
   const signIn = useSignIn(environmentId);
   const newTabProfileId =
     useClientSettings((settings) => settings.browserDefaultProfileId) ?? DEFAULT_BROWSER_PROFILE_ID;
+  const [guiding, setGuiding] = useState(false);
+  const local = useAtomValue(sameHostEnvironmentIdsAtom).has(environmentId);
   const [connecting, setConnecting] = useState(false);
   const configuredProfiles = useClientSettings((settings) => settings.browserProfiles);
   const searchUrlTemplate = useClientSettings(resolveSearchUrlTemplate);
@@ -765,13 +800,77 @@ export function AccountDialog({
     );
     setName(entry?.name ?? query.trim());
   };
+  const expandedHuji = (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_10;
+  const setupEligible = expandedHuji ? hujiSetupDetails : hujiAccount;
+  const currentAccount = snapshot.accounts.find((row) => row.accountId === account?.accountId);
+  const choices =
+    account && details?.kind === "website" && details.institution
+      ? universityChoices(details, account.accountId, snapshot.accounts)
+      : [];
+  // History acts on the saved selection, never on unsaved checkbox changes.
+  const restorePlan =
+    account?.secrets.password?.history?.length &&
+    universityPassword(snapshot.accounts, account.accountId)
+      ? passwordWritePlan(snapshot.accounts, account.accountId)
+      : undefined;
+  const selectedPeers = details?.kind === "website" ? (details.passwordPeers ?? []) : [];
+  const stalePeers = selectedPeers.filter(
+    (p) =>
+      !choices.some(
+        (group) =>
+          group.some((peer) => samePeer(p, peer)) &&
+          group.every((peer) => selectedPeers.some((s) => samePeer(s, peer))),
+      ),
+  );
   const submit = async () => {
     if (!canWrite || !details || busy) return;
     const fieldSecrets = { ...secrets };
     for (const [field, input] of secretInputs.current) {
-      if (input.value) fieldSecrets[field] = { type: "scient", value: input.value };
+      if (input.value)
+        fieldSecrets[field] = {
+          type: "scient",
+          value: field === "hujiId" ? input.value.trim() : input.value,
+        };
+    }
+    if (details.kind === "website" && details.hujiOtp) {
+      const id = fieldSecrets.hujiId;
+      const legacyId =
+        account?.details.kind === "website" &&
+        account.details.hujiOtp &&
+        details.username === account.details.username &&
+        /^\d+$/.test(details.username ?? "");
+      if (
+        id ? id.type !== "scient" || !/^\d+$/.test(id.value) : !account?.secrets.hujiId && !legacyId
+      ) {
+        setError(messages(msg("Enter your ID number using digits only.")));
+        return;
+      }
+      for (const field of ["hujiPin", "hujiKey"]) {
+        if (!fieldSecrets[field] && !account?.secrets[field]) {
+          setError(messages(msg("Enter your HUJI PIN and authenticator key.")));
+          return;
+        }
+      }
+    }
+    if (
+      details.kind === "website" &&
+      details.passwordPeers?.some(
+        (peer) =>
+          account?.details.kind !== "website" ||
+          !account.details.passwordPeers?.some((old) => samePeer(old, peer)),
+      ) &&
+      fieldSecrets.password?.type !== "scient"
+    ) {
+      setError(messages(msg("Enter the university password to start sharing it.")));
+      return;
     }
     const input = decodeSave({
+      ...(account?.details.kind === "website" &&
+      account.details.hujiOtp &&
+      details.kind === "website" &&
+      !details.hujiOtp
+        ? { removeHujiOtp: true }
+        : {}),
       ...(!account && details.kind === "cli-login" && details.simpleSecret
         ? { controls: { ...defaultAccountControls("cli-login"), access: secretAccess } }
         : {}),
@@ -781,7 +880,9 @@ export function AccountDialog({
       secrets: Object.fromEntries(
         Object.entries(fieldSecrets).map(([field, input]) => [
           field,
-          input.type === "scient" && !(details.kind === "api-key" && details.speechOnly)
+          input.type === "scient" &&
+          !HUJI_SIGN_IN_FIELDS.some((key) => key === field) &&
+          !(details.kind === "api-key" && details.speechOnly)
             ? { ...input, saveTo }
             : input,
         ]),
@@ -1147,6 +1248,237 @@ export function AccountDialog({
                     </T>
                   </p>
                 ) : null}
+                {account &&
+                (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_8 &&
+                details.kind === "website" &&
+                details.institution ? (
+                  <>
+                    {setupEligible(details) || details.hujiOtp ? (
+                      <>
+                        {(snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_9 &&
+                        setupEligible(account.details) ? (
+                          <>
+                            <Button
+                              variant="outline"
+                              disabled={!canWrite || busy}
+                              onClick={() => {
+                                if (
+                                  name !== account.name ||
+                                  JSON.stringify(details) !== JSON.stringify(account.details) ||
+                                  Object.keys(secrets).length ||
+                                  [...secretInputs.current.values()].some((field) => field.value)
+                                ) {
+                                  setError(
+                                    gt`Save or discard your edits before setting up HUJI codes.`,
+                                  );
+                                  return;
+                                }
+                                setError(false);
+                                setGuiding(true);
+                              }}
+                            >
+                              {account.secrets.hujiKey
+                                ? gt`Manage sign-in`
+                                : gt`Sign in automatically`}
+                            </Button>
+                            {guiding && currentAccount && setupEligible(currentAccount.details) ? (
+                              <HujiSetup
+                                key={account.accountId}
+                                environmentId={environmentId}
+                                account={currentAccount}
+                                reuseId={expandedHuji}
+                                canEnroll={
+                                  local &&
+                                  !!window.desktopBridge?.accounts?.enrollHuji &&
+                                  !!snapshot.pendingFeatures?.includes("page-seal")
+                                }
+                                onClose={() => setGuiding(false)}
+                                onSaved={() => {
+                                  setGuiding(false);
+                                  onHujiReady?.(account.accountId);
+                                  onSaved?.(account.accountId);
+                                  onClose();
+                                }}
+                              />
+                            ) : null}
+                          </>
+                        ) : null}
+                        {(snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_9 &&
+                        setupEligible(account.details) ? (
+                          account.details.kind === "website" && account.details.hujiOtp ? (
+                            details.hujiOtp ? (
+                              <Button
+                                variant="ghost-muted"
+                                size="xs"
+                                onClick={() => {
+                                  const { hujiOtp: _, ...rest } = details;
+                                  setDetails(rest);
+                                }}
+                              >{gt`Turn off automatic sign-in`}</Button>
+                            ) : (
+                              <p className="text-xs text-muted-foreground">{gt`Saving removes the ID number, PIN and setup key.`}</p>
+                            )
+                          ) : null
+                        ) : (
+                          <>
+                            <AccountField label={gt`University sign-in method`}>
+                              <NativeSelect
+                                aria-label={gt`University sign-in method`}
+                                value={details.hujiOtp ?? ""}
+                                onChange={(event) => {
+                                  const { hujiOtp: _, ...rest } = details;
+                                  setDetails(
+                                    event.target.value
+                                      ? { ...rest, hujiOtp: event.target.value === "30" ? 30 : 60 }
+                                      : rest,
+                                  );
+                                }}
+                              >
+                                <option value="">{gt`Password`}</option>
+                                <option value="30">{gt`HUJI PIN + code every 30 seconds`}</option>
+                                <option value="60">{gt`HUJI PIN + code every 60 seconds`}</option>
+                              </NativeSelect>
+                            </AccountField>
+                            {details.hujiOtp ? (
+                              <>
+                                <p className="text-xs text-muted-foreground">{gt`Keep your usual username above. Only Scient stores your ID number, PIN and setup key.`}</p>
+                                {HUJI_SIGN_IN_FIELDS.map((field) => (
+                                  <div
+                                    key={field}
+                                    className={
+                                      field === "hujiKey"
+                                        ? undefined
+                                        : "mx-auto w-full max-w-56 [&_[data-slot=label]]:justify-center"
+                                    }
+                                  >
+                                    <AccountField
+                                      label={
+                                        field === "hujiId"
+                                          ? gt`ID number (ת״ז)`
+                                          : field === "hujiPin"
+                                            ? gt`HUJI PIN`
+                                            : gt`HUJI authenticator setup key`
+                                      }
+                                    >
+                                      <Input
+                                        focusTone={field === "hujiId" ? "neutral" : "default"}
+                                        type={field === "hujiId" ? "text" : "password"}
+                                        autoComplete={field === "hujiId" ? "off" : "new-password"}
+                                        inputMode={field === "hujiKey" ? undefined : "numeric"}
+                                        dir="ltr"
+                                        className={
+                                          field === "hujiKey" ? undefined : "[&_input]:text-center"
+                                        }
+                                        placeholder={
+                                          account.secrets[field]
+                                            ? gt`Saved. Type to replace`
+                                            : undefined
+                                        }
+                                        ref={(node) => {
+                                          if (node) secretInputs.current.set(field, node);
+                                          else secretInputs.current.delete(field);
+                                        }}
+                                      />
+                                    </AccountField>
+                                  </div>
+                                ))}
+                              </>
+                            ) : account.details.kind === "website" && account.details.hujiOtp ? (
+                              <p className="text-xs text-muted-foreground">{gt`Saving removes the ID number, PIN and setup key.`}</p>
+                            ) : null}
+                          </>
+                        )}
+                      </>
+                    ) : null}
+                    {details.hujiOtp ? (
+                      <p className="text-xs text-muted-foreground">{gt`Your regular password and 2FA key below stay separate from HUJI codes.`}</p>
+                    ) : null}
+                    {selectedPeers.length > 0 && !localPassword(account) && (
+                      <p role="status" className="text-xs text-muted-foreground">
+                        {account.controls.access === "off"
+                          ? gt`Password sharing is paused while access is off.`
+                          : gt`Password sharing is paused. Check this account or uncheck the linked logins.`}
+                      </p>
+                    )}
+                    {stalePeers.length ? (
+                      <Button
+                        variant="outline"
+                        onClick={() =>
+                          setDetails({
+                            ...details,
+                            passwordPeers: selectedPeers.filter((p) => !stalePeers.includes(p)),
+                          })
+                        }
+                      >
+                        <T>Stop sharing with changed or unavailable logins</T>
+                      </Button>
+                    ) : null}
+                    {choices.length > 0 && (
+                      <details open={selectedPeers.length > 0} className="grid gap-2">
+                        <summary className="cursor-pointer text-sm">{gt`Share password with other logins`}</summary>
+                        {choices.map((group) => {
+                          const selected = group.every((peer) =>
+                            selectedPeers.some((s) => samePeer(s, peer)),
+                          );
+                          if (
+                            !selected &&
+                            (account.secrets.password?.copies?.length ||
+                              group.some((peer) =>
+                                stalePeers.some((s) => s.accountId === peer.accountId),
+                              ))
+                          )
+                            return null;
+                          const profile = group
+                            .map(
+                              (peer) =>
+                                profiles.find((p) => p.id === peer.profileId)?.name ??
+                                gt`Other profile`,
+                            )
+                            .join(", ");
+                          const { origin, tenant } = group[0]!;
+                          const site = new URL(origin).host;
+                          const accountPath = tenant === "/" ? "" : tenant;
+                          return (
+                            <label
+                              key={group[0]!.accountId}
+                              className="flex items-center gap-2 text-sm wrap-anywhere"
+                            >
+                              <Checkbox
+                                checked={selected}
+                                onCheckedChange={(checked) => {
+                                  const others = selectedPeers.filter(
+                                    (s) => !group.some((p) => samePeer(s, p)),
+                                  );
+                                  setDetails({
+                                    ...details,
+                                    passwordPeers: checked ? [...others, ...group] : others,
+                                  });
+                                }}
+                              />
+                              <span className="grid min-w-0">
+                                <span>
+                                  <span className="sr-only">{gt`Share password with`} </span>
+                                  {site} · {profile}
+                                </span>
+                                {accountPath && (
+                                  <span
+                                    className="text-xs break-all text-muted-foreground"
+                                    dir="ltr"
+                                  >
+                                    {accountPath}
+                                  </span>
+                                )}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </details>
+                    )}
+                    {details.passwordPeers?.length ? (
+                      <p className="text-xs text-muted-foreground">{gt`Enter the password below to share it across the listed profiles. Sessions stay separate.`}</p>
+                    ) : null}
+                  </>
+                ) : null}
                 {secretFields(details).map((field) => (
                   <Fragment
                     key={`${details.kind}:${details.kind === "cli-login" ? details.tool : ""}:${field}`}
@@ -1199,6 +1531,28 @@ export function AccountDialog({
                         })
                       }
                     />
+                    {field === "password" && account?.secrets.password?.passwordOrigin && (
+                      <p className="text-xs text-muted-foreground">
+                        {[
+                          account.secrets.password.passwordOrigin === "import"
+                            ? gt`Imported`
+                            : gt`Saved in Scient`,
+                          account.secrets.password.changedAt &&
+                            formatRelativeTimeLabel(
+                              account.secrets.password.changedAt,
+                              undefined,
+                              messages,
+                            ),
+                          account.secrets.password.refusedAt
+                            ? gt`Rejected`
+                            : account.secrets.password.verifiedAt
+                              ? gt`Verified`
+                              : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    )}
                     {field === "password" && universityFinding ? (
                       <p className="text-xs text-muted-foreground">
                         {messages(FIELD_LABELS.password!)} ·{" "}
@@ -1210,6 +1564,28 @@ export function AccountDialog({
                     (account.secrets.password?.history ||
                       account.secrets.password?.removedVersions) ? (
                       <>
+                        {restorePlan?.incomplete ? (
+                          <p className="text-xs text-muted-foreground">{gt`Review sharing in the university login before restoring a password.`}</p>
+                        ) : restorePlan?.copies.length ? (
+                          <p className="text-xs text-muted-foreground wrap-anywhere">
+                            <T>
+                              Restoring a password also updates{" "}
+                              <Var>
+                                {restorePlan.copies
+                                  .map((row) => {
+                                    const id =
+                                      row.details.kind === "website"
+                                        ? (row.details.profileId ?? DEFAULT_BROWSER_PROFILE_ID)
+                                        : undefined;
+                                    const profile = profiles.find((p) => p.id === id)?.name;
+                                    return profile ? `${row.name} (${profile})` : row.name;
+                                  })
+                                  .join(", ")}
+                              </Var>
+                              .
+                            </T>
+                          </p>
+                        ) : null}
                         {(account.secrets.password?.history ?? []).map((earlier) => (
                           <div
                             key={earlier.version}
@@ -1234,10 +1610,17 @@ export function AccountDialog({
                               <Button
                                 size="xs"
                                 variant="ghost-muted"
-                                disabled={busy}
+                                disabled={busy || restorePlan?.incomplete}
                                 onClick={() =>
                                   void putBack({
                                     accountId: account.accountId,
+                                    ...(restorePlan?.copies.length
+                                      ? {
+                                          sharedWith: restorePlan.copies.map(
+                                            (row) => row.accountId,
+                                          ),
+                                        }
+                                      : {}),
                                     version: earlier.version,
                                   })
                                 }

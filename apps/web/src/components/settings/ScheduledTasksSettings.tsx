@@ -3,6 +3,7 @@ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels
 import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { AsyncResult } from "effect/reactivity";
 import {
   AlarmClockIcon,
@@ -82,7 +83,11 @@ import {
   useEnvironmentHttpBaseUrl,
   type EnvironmentPresentation,
 } from "../../state/environments";
-import { useProjects, useQuietThreadShell, useDestinationThreadShells } from "../../state/entities";
+import {
+  useDestinationThreadShells,
+  useProjects,
+  useQuietThreadShellSelector,
+} from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
@@ -124,6 +129,14 @@ import {
   type ScheduleMode,
   type WorkspaceMode,
 } from "./scheduledTasksSettings.logic";
+// SCIENT-FORK:START — an edit of a task changed elsewhere is reviewed, not saved over it.
+import {
+  isScheduledTaskChangedElsewhere,
+  rebaseScheduledTaskEdit,
+  scheduledTaskChangedSince,
+  scheduledTaskEditRevision,
+} from "~/scient/settings/scheduledTaskEdits";
+// SCIENT-FORK:END
 import { Label } from "../ui/label";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuSeparator } from "../ui/menu";
 import { ToggleGroup, Toggle } from "../ui/toggle-group";
@@ -1078,6 +1091,13 @@ function ScheduledTaskRow({
   );
 }
 
+const selectShellTitle = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.title.trim();
+const selectShellModelInstanceId = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection.instanceId;
+const selectShellModel = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection.model;
+
 function ScheduledTaskThreadLink({
   environmentId,
   threadId,
@@ -1087,7 +1107,7 @@ function ScheduledTaskThreadLink({
 }) {
   const gt = useGT();
   const ref = scopeThreadRef(environmentId, threadId);
-  const title = useQuietThreadShell(ref)?.title.trim();
+  const title = useQuietThreadShellSelector(ref, selectShellTitle);
   return (
     <Link
       to="/$environmentId/$threadId"
@@ -1444,14 +1464,40 @@ const THREAD_MODE_LABELS: Record<ScheduledTaskThreadMode, string> = {
   fresh_session: msg("One thread, fresh session each run"),
 };
 
-function useScheduledTaskThread(environmentId: EnvironmentId, threadId: ThreadId | null) {
+function useScheduledTaskThreadTitle(
+  environmentId: EnvironmentId,
+  threadId: ThreadId | null,
+): string | null {
   const ref = threadId === null ? null : scopeThreadRef(environmentId, threadId);
-  const shell = useQuietThreadShell(ref);
+  const shellTitle = useQuietThreadShellSelector(ref, selectShellTitle);
   // The shell can omit older settled threads; their family read still carries the row.
   const family = useEnvironmentQuery(
-    ref !== null && shell === null ? threadFamilies.familyAtom(environmentId, ref.threadId) : null,
+    ref !== null && shellTitle === null
+      ? threadFamilies.familyAtom(environmentId, ref.threadId)
+      : null,
   );
-  return shell ?? family.data?.threads.find((row) => row.id === threadId) ?? null;
+  return (
+    shellTitle ?? family.data?.threads.find((row) => row.id === threadId)?.title.trim() ?? null
+  );
+}
+
+function useScheduledTaskThreadModelSelection(
+  environmentId: EnvironmentId,
+  threadId: ThreadId | null,
+): { readonly instanceId: ProviderInstanceId; readonly model: string } | null {
+  const ref = threadId === null ? null : scopeThreadRef(environmentId, threadId);
+  const shellInstanceId = useQuietThreadShellSelector(ref, selectShellModelInstanceId);
+  const shellModel = useQuietThreadShellSelector(ref, selectShellModel);
+  // The shell can omit older settled threads; their family read still carries the row.
+  const family = useEnvironmentQuery(
+    ref !== null && shellInstanceId === null
+      ? threadFamilies.familyAtom(environmentId, ref.threadId)
+      : null,
+  );
+  if (shellInstanceId !== null && shellModel !== null) {
+    return { instanceId: shellInstanceId, model: shellModel };
+  }
+  return family.data?.threads.find((row) => row.id === threadId)?.modelSelection ?? null;
 }
 
 function ScheduledTaskDestination({
@@ -1477,10 +1523,10 @@ function ScheduledTaskDestination({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const ref = threadId === null ? null : scopeThreadRef(environmentId, threadId);
-  const thread = useScheduledTaskThread(environmentId, threadId);
+  const threadTitle = useScheduledTaskThreadTitle(environmentId, threadId);
   const currentLabel =
     ref !== null
-      ? thread?.title.trim() || gt`Thread ${{ id: ref.threadId }}`
+      ? threadTitle || gt`Thread ${{ id: ref.threadId }}`
       : threadMode === "new_thread"
         ? gt`New thread each run`
         : gt`Started by the first run`;
@@ -1662,6 +1708,23 @@ function ScheduledTaskEditorForm({
           projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
         },
   );
+  // SCIENT-FORK:START — the task this edit started from. Changed elsewhere since, the form
+  // shows it as it is now with the user's changes kept, and the user saves again.
+  const [opened, setOpened] = useState(() => (task ? { task, draft } : null));
+  const reviewChangedTask = (latest: ScheduledTask) => {
+    if (opened === null) return;
+    const rebased = rebaseScheduledTaskEdit(opened, draft, latest);
+    setOpened(rebased.opened);
+    setDraft(rebased.draft);
+    toastManager.add(
+      stackedThreadToast({
+        type: "warning",
+        title: gt`This task changed elsewhere`,
+        description: gt`The form now shows its latest settings, with your changes kept. Review them and save again.`,
+      }),
+    );
+  };
+  // SCIENT-FORK:END
   // Pinned first. The chosen project stays listed after it is archived.
   const projects = scopedProjects
     .filter(
@@ -1712,13 +1775,13 @@ function ScheduledTaskEditorForm({
   const activeInstanceId =
     activeSelection?.instanceId ?? firstInstance?.instanceId ?? ("" as ProviderInstanceId);
   const activeModel = activeSelection?.model ?? "";
-  const boundThread = useScheduledTaskThread(
+  const boundModelSelection = useScheduledTaskThreadModelSelection(
     environmentId,
     draft.threadId ? (draft.threadId as ThreadId) : null,
   );
   // Bound runs use the thread's current model, so the locked picker shows that one.
   const shownSelection = draft.threadId
-    ? (boundThread?.modelSelection ?? null)
+    ? boundModelSelection
     : { instanceId: activeInstanceId, model: activeModel };
   const shownInstanceId = shownSelection?.instanceId ?? activeInstanceId;
   const shownModel = shownSelection?.model ?? "";
@@ -1754,6 +1817,13 @@ function ScheduledTaskEditorForm({
       automaticBaseRefLoading
     )
       return;
+    // SCIENT-FORK:START — a task changed since the form opened is reviewed before it saves.
+    const changedTask = scheduledTaskChangedSince(opened?.task ?? null, liveTask);
+    if (changedTask !== null) {
+      reviewChangedTask(changedTask);
+      return;
+    }
+    // SCIENT-FORK:END
     const selection = activeSelection;
     if (
       !draft.title.trim() ||
@@ -1817,6 +1887,9 @@ function ScheduledTaskEditorForm({
     // SCIENT-FORK:END
     const input: ScheduledTaskUpsertInput = {
       ...(draft.editingId ? { id: draft.editingId as ScheduledTaskId, requireExisting: true } : {}),
+      // SCIENT-FORK:START — the server refuses the save if the task changed after this read.
+      ...scheduledTaskEditRevision(opened?.task ?? null),
+      // SCIENT-FORK:END
       title: draft.title.trim(),
       prompt: draft.prompt.trim(),
       enabled: draft.enabled,
@@ -1826,7 +1899,9 @@ function ScheduledTaskEditorForm({
       ...(draft.threadId === "" && draft.savedThreadId !== "" ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
       // Only an edited mode is sent, so a stale form keeps a mode changed elsewhere.
-      ...(draft.sendMode === (task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
+      ...(draft.sendMode === (opened?.task.sendMode ?? "queue")
+        ? {}
+        : { sendMode: draft.sendMode }),
       workspaceStrategy,
       modelSelection: selection,
       // Tasks have no mode picker; a mode above the administrator's ceiling would fail every run.
@@ -1845,6 +1920,18 @@ function ScheduledTaskEditorForm({
     if (result._tag === "Failure") {
       submissionPending.current = false;
       if (!isAtomCommandInterrupted(result)) {
+        // SCIENT-FORK:START — changed after the check above; the next save shows the change.
+        if (isScheduledTaskChangedElsewhere(squashAtomCommandFailure(result))) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "warning",
+              title: gt`This task just changed elsewhere`,
+              description: gt`Save again to review its latest settings.`,
+            }),
+          );
+          return;
+        }
+        // SCIENT-FORK:END
         reportFailure(gt`Could not save scheduled task`, squashAtomCommandFailure(result));
       }
       return;

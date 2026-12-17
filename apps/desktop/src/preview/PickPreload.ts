@@ -1,6 +1,6 @@
 // @effect-diagnostics globalDate:off globalTimers:off - This isolated Electron preload does not run inside an Effect runtime.
 import { ipcRenderer } from "electron";
-import { textDirection } from "@t3tools/shared/textDirection";
+import { LETTER, textDirection } from "@t3tools/shared/textDirection";
 import { matchesKeybindingShortcut } from "@t3tools/shared/keybindingMatching";
 import type {
   DesktopPreviewAnnotationTheme,
@@ -484,6 +484,28 @@ function withCaptureTimeout<A>(promise: Promise<A>, millis: number): Promise<A |
   ]).finally(() => clearTimeout(timer));
 }
 
+// The first callback precedes paint. The next can still race presentation
+// in Electron, so allow one more frame before requesting the visible pixels.
+async function waitForAnnotationPaint(): Promise<boolean> {
+  let frame = 0;
+  const painted = new Promise<true>((resolve) => {
+    let remaining = 3;
+    const tick = () => {
+      if (--remaining === 0) resolve(true);
+      else frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+  });
+  // Allow a visible page to recover from a long task. Hidden guests can
+  // stop delivering frames altogether.
+  const ready = await withCaptureTimeout(
+    painted,
+    document.visibilityState === "visible" ? 2000 : 500,
+  );
+  if (!ready) window.cancelAnimationFrame(frame);
+  return ready === true;
+}
+
 const HTML_PREVIEW_MAX_CHARS = 500;
 
 /** Preserve the tag, HTML, and crop rect when React context lookup fails or stalls. */
@@ -593,6 +615,22 @@ function createUnitInput(unit: string, placeholder = "0"): HTMLInputElement {
   input.style.paddingRight = "30px";
   input.dataset.unit = unit;
   return input;
+}
+
+// Plaintext sends empty and numeric lines to the left. Use it only for
+// mixed directions, and only when first-letter detection agrees with the prose.
+function usePlaintextForComment(text: string): boolean {
+  if (!text.includes("\n")) return false;
+  let hasLtr = false;
+  let hasRtl = false;
+  for (const line of text.split("\n")) {
+    const direction = textDirection(line);
+    if (!direction) continue;
+    if (direction !== textDirection(LETTER.exec(line)?.[0] ?? "")) return false;
+    if (direction === "rtl") hasRtl = true;
+    else hasLtr = true;
+  }
+  return hasLtr && hasRtl;
 }
 
 function startAnnotation(
@@ -1069,6 +1107,7 @@ function startAnnotation(
 
   const resizeComment = (): void => {
     comment.dir = textDirection(comment.value) ?? host.dir;
+    comment.style.unicodeBidi = usePlaintextForComment(comment.value) ? "plaintext" : "";
     const maxHeight = 160;
     comment.style.height = "auto";
     const nextHeight = Math.min(comment.scrollHeight, maxHeight);
@@ -1087,7 +1126,7 @@ function startAnnotation(
       pendingVoiceSubmission = null;
       sendVoice("cancel");
     }
-    editor.style.display = hasTargets ? "flex" : "none";
+    editor.style.display = hasTargets && !pendingCapture ? "flex" : "none";
     submit.disabled = !hasTargets || voicePhase === "preparing" || pendingCapture;
     submit.style.opacity = hasTargets ? "1" : "0.45";
     send.disabled = submit.disabled;
@@ -1705,7 +1744,7 @@ function startAnnotation(
   };
 
   const onPointerMove = (event: PointerEvent): void => {
-    if (isAnnotationNode(event.target as Element)) {
+    if (pendingCapture || isAnnotationNode(event.target as Element)) {
       clearHoverOutline();
       return;
     }
@@ -1742,6 +1781,7 @@ function startAnnotation(
     if (event.button !== 0 || isAnnotationNode(event.target as Element)) return;
     event.preventDefault();
     event.stopPropagation();
+    if (pendingCapture) return;
     if (tool === "select") {
       const target = pickFromPoint(event.clientX, event.clientY);
       if (target) toggleSelected(target, event.shiftKey);
@@ -1991,7 +2031,7 @@ function startAnnotation(
         };
       }),
     )
-      .then((elements) => {
+      .then(async (elements) => {
         // A late submit must not reach a replacement pick's listener.
         if (finished) return;
         const annotation: PreviewAnnotationPayload = {
@@ -2009,6 +2049,8 @@ function startAnnotation(
         editor.style.display = "none";
         toolbar.style.display = "none";
         clearHoverOutline();
+        const paintReady = await waitForAnnotationPaint();
+        if (finished) return;
         const screenshotRect = unionRects([
           ...elements.map((target) => target.rect),
           ...submittedRegions.map((region) => region.rect),
@@ -2021,6 +2063,7 @@ function startAnnotation(
           submission === "send" && !sendEnabled ? "attach" : submission,
           // Main crops a viewport capture, whose pixels are CSS px × this.
           window.devicePixelRatio,
+          paintReady,
         );
       })
       .catch(() => {

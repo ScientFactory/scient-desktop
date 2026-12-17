@@ -1,3 +1,5 @@
+import type { PreparedSignIn } from "../hujiSetup.ts";
+import { HUJI_TRIAL_THREAD } from "../hujiTrial.ts";
 import {
   INCOGNITO_BROWSER_PROFILE_ID,
   AccountsError,
@@ -9,7 +11,6 @@ import {
   type PreviewAutomationStatus,
   type PreviewTabId,
   type AccountKeepTypedInput,
-  type AccountSignInAsPersonInput,
   type AccountTabCodeInput,
   type EnvironmentId,
   type ThreadId,
@@ -27,6 +28,7 @@ import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import { HUJI_SIGN_IN_FIELDS } from "@t3tools/shared/scientLoginIdentity";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { signInHeld } from "@t3tools/shared/scientAccountSignIn";
@@ -288,8 +290,10 @@ export const accountAgentOperations = {
             "denied",
             "This account is hidden. The user can make it readable in Settings → Accounts & secrets.",
           );
-        // Backup codes are used only on the person's tap, never handed to an agent.
-        const fields = Object.keys(account.secrets).filter((field) => field !== "recovery");
+        // Recovery codes and the dedicated HUJI fields stay in the sign-in flow.
+        const fields = Object.keys(account.secrets).filter(
+          (field) => !["recovery", ...HUJI_SIGN_IN_FIELDS].includes(field),
+        );
         const values = yield* accounts.resolveSecrets(accountId, fields);
         if (fields.some((field) => values[field] === undefined))
           return yield* fail("unavailable", "An account value is unavailable.");
@@ -646,7 +650,7 @@ const effectiveAccess = Effect.fn("AccountsAgent.effectiveAccess")(function* (
  */
 const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
   scope: Scope.Scope,
-  input: AccountSignInAsPersonInput,
+  input: PreparedSignIn,
   environmentId: EnvironmentId,
 ) {
   const accounts = yield* AccountsService;
@@ -658,6 +662,24 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
       reason: "invalid-input",
       message: "Choose a website or university to sign in to.",
     });
+  if (input.hujiSetup) {
+    const result = yield* guardedSignIn({
+      signIn: account,
+      caller: { kind: "person", hujiSetup: input.hujiSetup },
+    }).pipe(
+      Effect.provideService(
+        AgentInvocationContext,
+        userRunInvocation(HUJI_TRIAL_THREAD, environmentId),
+      ),
+    );
+    if (result.outcome !== "signed-in" || !result.tabId)
+      return yield* new AccountsError({
+        reason: "unavailable",
+        message: result.message ?? "Could not verify the HUJI setup. Nothing was saved.",
+        hujiTrialStop: result.hujiTrialStop,
+      });
+    return { tabId: result.tabId, threadId: HUJI_TRIAL_THREAD, finished: true as const };
+  }
   const quiet = input.quietUniversity && !input.tabId && universityDetails(account.details);
   let owner = input.threadId;
   const opened = yield* Deferred.make<PreviewTabId>();
@@ -715,7 +737,7 @@ export class AccountAgentService extends Context.Service<
   AccountAgentService,
   {
     readonly signInAsPerson: (
-      input: AccountSignInAsPersonInput,
+      input: PreparedSignIn,
       environmentId: EnvironmentId,
     ) => Effect.Effect<
       { readonly tabId: PreviewTabId; readonly threadId: ThreadId; readonly finished?: true },
@@ -791,9 +813,20 @@ export const layer = Layer.effect(
         return { watching: watchingNow };
       }),
       signInAsPerson: Effect.fn("AccountAgentService.signInAsPerson")(function* (
-        input: AccountSignInAsPersonInput,
+        input: PreparedSignIn,
         environmentId: EnvironmentId,
       ) {
+        if (input.hujiSetup) {
+          if (
+            opening.has(input.accountId) ||
+            (yield* accounts.attempts).some((item) => item.accountId === input.accountId)
+          )
+            return yield* fail("conflict", "Finish the current sign-in before testing HUJI codes.");
+          // A test cannot join a sign-in opened with different credentials.
+          return yield* signInAsPerson(scope, input, environmentId).pipe(
+            Effect.provideService(AccountsService, accounts),
+          );
+        }
         const start = yield* Effect.cached(
           Effect.gen(function* () {
             const current = (yield* accounts.attempts).find(

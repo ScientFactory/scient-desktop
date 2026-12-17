@@ -23,3 +23,16 @@ export function parseTotp(value: string): TOTP {
 export function accountOtp(value: string, timestamp: number): string {
   return /^\d{6,8}$/.test(value) ? value : parseTotp(value).generate({ timestamp });
 }
+
+/** The enrollment URI is authoritative. Raw keys require the interval the user selected. */
+export function hujiAuthenticator(value: string, period: 30 | 60) {
+  const totp = parseTotp(value);
+  if (
+    totp.digits !== 6 ||
+    /^\d{6,8}$/.test(value.trim()) ||
+    (value.startsWith("otpauth://") && totp.period !== period)
+  )
+    throw new Error("Check the HUJI key and interval.");
+  totp.period = period;
+  return totp;
+}

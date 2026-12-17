@@ -36,8 +36,6 @@ const LoginRow = Schema.Struct({
   password_value: Schema.Uint8Array,
   blacklisted_by_user: Schema.Number,
   password_modified_ms: Schema.optional(Schema.NullOr(Schema.Number)),
-  last_used_ms: Schema.optional(Schema.NullOr(Schema.Number)),
-  created_ms: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 const isChromiumKeyError = Schema.is(ChromiumKeyError);
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(LoginRow));
@@ -49,12 +47,8 @@ const chromiumDate = (millis: number | null | undefined) =>
         Option.map(DateTime.make(millis - 11_644_473_600_000), DateTime.formatIso),
       )
     : undefined;
-/** When the password was last changed, as Chrome knows it: changed, else last used, else saved. */
-const passwordChanged = (row: typeof LoginRow.Type) =>
-  chromiumDate(row.password_modified_ms) ??
-  chromiumDate(row.last_used_ms) ??
-  chromiumDate(row.created_ms) ??
-  "";
+/** Last use and creation cannot date a password change. */
+const passwordChanged = (row: typeof LoginRow.Type) => chromiumDate(row.password_modified_ms) ?? "";
 
 export const passwordsToCsv = (
   rows: ReadonlyArray<typeof LoginRow.Type>,
@@ -110,8 +104,7 @@ export const readPasswordDatabase = Effect.fn("DesktopAccounts.readPasswordDatab
       const sql = yield* SqlClient.SqlClient;
       // Chromium times are microseconds since 1601, past JavaScript's safe integers; divide in SQL.
       return yield* sql`select origin_url, signon_realm, username_value, password_value, blacklisted_by_user,
-                date_password_modified / 1000 as password_modified_ms,
-                date_last_used / 1000 as last_used_ms, date_created / 1000 as created_ms
+                date_password_modified / 1000 as password_modified_ms
               from logins`.pipe(Effect.flatMap(decodeRows));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: snapshot, readonly: true })));
     return passwordsToCsv(rows, keys, platform);

@@ -41,7 +41,7 @@ its own port preferences. Check the actual resolved paths and ports in output.
 ### Verify and hand off
 
 Before reporting ready, record the worktree, branch, exact commit, dirty status,
-state root, and selected ports. Confirm the desktop window opens, the backend
+state root, and selected ports. Confirm the desktop renderer loads (it can stay hidden on macOS), the backend
 is ready, and the web origin and backend `/.well-known/t3/environment` endpoint
 respond on the ports reported for this run. Check that the processes/listeners
 belong to this candidate, not another app. A running window or status message
@@ -52,6 +52,26 @@ platform's procedure only when requested or review is finished; verify its
 processes and listeners have exited without affecting other candidates. Report
 startup, feature tests, and manual acceptance separately. Microphone access,
 OAuth callbacks, and packaged-release behavior need their own checks.
+
+## Testing without taking focus
+
+Candidate starts and automatic restarts leave DevTools closed. On macOS,
+`pnpm dev:app:start` loads the window out of sight. Select the candidate in
+the Dock or use Command-Tab to show it. Opening the app yourself brings it
+forward once. Later rebuilds stay quiet. On Windows and Linux, `pnpm dev:desktop` shows the
+window without requesting focus. The window manager controls placement and
+may still activate it, especially on Wayland.
+
+For parallel tests, use one worktree per candidate. Give each a different
+free `T3CODE_DESKTOP_REMOTE_DEBUGGING_PORT` at launch. Connect automation
+to that candidate's page and capture the page directly. Avoid activating
+the app, using the system keyboard or capturing the whole desktop. For
+web-only checks use a headless browser.
+
+For tests of native focus, keyboard shortcuts or on-screen capture, start
+with `SCIENT_DEV_FOREGROUND=1` in the launch environment. This restores
+foreground startup and detached DevTools for that run. You can also open
+DevTools from the View menu. The stable review app retains its usual behavior.
 
 ## Agent-Assisted Development
 

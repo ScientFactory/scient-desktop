@@ -5,8 +5,21 @@ import { PDFFindController } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
 // matches back; every other accent still counts, as in T3's PDF find.
 const DOTTED_I = /(?<=[Ii])\u0307/g;
 
-/** PDF.js's find controller, with a typed "i" also finding Turkish İ. */
+// PDF.js already joins most ideographs and kana. These additional characters can
+// precede a wrap too, but a space or a paragraph break must still separate words.
+const KANA_WRAP = /([々〻〱-〵ㇰ-ㇿｦ-ﾟ])\n(?=[\p{Ideographic}々〻〱-〵ぁ-ヿㇰ-ㇿｦ-ﾟ])/gu;
+const WORD_WRAP = /([\p{L}\p{M}])[-‐\u00ad]\n(?=\p{L})/gu;
+
 export class ScientPdfFindController extends PDFFindController {
+  // Called once at extraction by the legacy viewer patch, before PDF.js discards
+  // line ends. A soft hyphen keeps the original glyph's width in the offset map
+  // and lets Find accept either spelling without changing literal inline dashes.
+  prepareFindText(text: string) {
+    if (text.includes("-\n") || text.includes("‐\n") || text.includes("\u00ad\n"))
+      text = text.replace(WORD_WRAP, "$1\u00ad");
+    return text.replace(KANA_WRAP, "$1");
+  }
+
   override match(query: string | string[], pageContent: string, pageIndex: number) {
     const undottedQuery =
       typeof query === "string"

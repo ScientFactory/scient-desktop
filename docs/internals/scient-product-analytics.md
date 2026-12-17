@@ -841,6 +841,18 @@ app's own platform (`getClientPlatform`), not the server's, which can be another
 - `accounts.google_signin.blocked`: Scient's browser stopped a Google sign-in page (`variant`:
   credentials, transit or rejected; `context`: tab, popup or frame), recorded once by the window hosting
   the tab. It is not the person's screen: what Google would have shown is unknown.
+- `accounts.huji_setup` records the choice of guided setup or import (`started`), opening HUJI,
+  a handoff, a local image problem or an early close. `closedAt` groups the last observed step.
+  A `no_result` may mean a window could not open or an older desktop reported a close.
+  Closing a window alone does not prove a failure. Count starts as attempts, not unique people.
+- `accounts.huji_trial` is the server result of one setup test, including preparation and saving.
+  Group by route (`variant`), `stage` and `outcome`. Only `saved` counts as success.
+  `open_timeout` occurs before dispatch. `dispatch` means the click was attempted and gives
+  no proof of delivery. `timeout` follows a dispatch attempt. Compare the
+  selected interval by source (`timing`), the last page category, whether a refusal was already
+  visible and whether the document changed. The existing university sign-in counter covers
+  the same RPC. These two HUJI events accept only fixed fields and categories. Neither sends
+  an account or attempt identifier, site, credentials, page content or error text.
 - `accounts.browser_window`: one run of the sign-in window in the person's own Chromium browser,
   with its outcome, the browser kind, its purpose and, when Google cookies came back, Google's
   answer right after the copy. `copied` means cookies were written, not that a sign-in will last.

@@ -26,7 +26,7 @@ import * as ScientTestProviderHost from "../../../testkit/ScientTestProviderHost
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { PiAdapterOptions } from "@t3tools/provider-pi/server";
-import { makeScientPiAdapterV2 } from "../../provider/PiDriverComposition.ts";
+import { makeScientPiAdapterV2 } from "./ScientPiAdapter.testkit.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 
 export const binary = process.env.SCIENT_PI_TEST_BINARY;

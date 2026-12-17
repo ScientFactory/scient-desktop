@@ -759,6 +759,14 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`51c6141ec4cea07d399ae36befd7e3f4fb0b8e1d` is recorded in
+[the 2026-12-17 51c6141ec4c receipt](docs/internals/t3-upstream-sync-20261217-51c6141ec4c.md), Scient PR #1467.
+Literal merge `5bba8b21cad590cb58f9b39d7f6cf8f693f6f692` retains the 419 official commits after
+`e783df705d0` from owned base `d4d6708e321f1ca8d2b71b0ac6dc4797218414e5`.
+T3's lazy provider wrappers carry Scient's MCP session, podcast and pooled-workspace capabilities
+only when stated, so Scient's driver wrappers state them. T3's migration 150 is 159 here.
+
+The previous committed alignment through
 `e783df705d01577366c19e6bb2743c1386b07261` is recorded in
 [the 2026-12-16 e783df705d0 receipt](docs/internals/t3-upstream-sync-20261216-e783df705d0.md), Scient PR #1437.
 Literal merge `eadfb3f3016564e82c63e18e0bf650bb50112775` retains the 293 official commits after
@@ -2629,10 +2637,23 @@ this is accepted to keep one shared rule. A keyboard selection keeps T3's left e
 LaTeX, Markdown and Compute surfaces share this through `SelectionCitationToolbar`, and
 the PDF reader through `PdfQuoteLayer`.
 
+## Finding words across PDF lines
+
+Scient keeps PDF.js Find for native and OCR text. The legacy viewer patch calls
+`ScientPdfFindController.prepareFindText` once per page before PDF.js removes
+line ends. A soft hyphen stands for a wrapped word's hyphen, so either spelling
+matches while the text layer keeps the original offsets. A zero-width space
+lets Latin text and numbers wrap into Japanese or Chinese with either query
+spacing. Explicit blank lines stop a match. PDF.js sometimes emits only one
+line end for a visual gap, which Find treats as an ordinary wrap. Keep these
+rules when updating PDF.js. Check `pdfFindController.browser.test.ts`,
+`pdfRuntime.find.browser.test.ts` and `pdfOcrFind.browser.test.ts` against the
+installed viewer.
+
 ## Typing beside an open PDF
 
-The web client's PDF.js 6.4.299 carries `patches/pdfjs-dist@6.4.299.patch`, a
-single condition in the legacy viewer that Scient imports. On every `keyup` and
+The web client's PDF.js 6.4.299 carries `patches/pdfjs-dist@6.4.299.patch`.
+It also guards a DOM update in the legacy viewer that Scient imports. On every `keyup` and
 `selectionchange` in the app, TextLayerBuilder re-appended each text layer's
 `endOfContent`. PDF.js's DrawLayer observes that move and reads
 `Selection.isCollapsed`, which forces a full layout, so typing in chat beside a long
@@ -2813,7 +2834,8 @@ When aligning, check:
   concerns the most recently used window.
 - **Window construction.** T3 changes to `createWindow` (options, load, DevTools,
   bounds persistence) apply to every app window. Keep the route and cascade
-  options, and keep DevTools opening only for the first window.
+  options. Only the first foreground development window opens DevTools. Preserve
+  quiet candidate startup and explicit activation.
 - **Persisted stores.** A T3 change to a merged store's persisted shape or
   version must keep its sync module's fields in step: `uiStateSync.ts` lists UI
   state fields, `rightPanelSync.ts` reads `byThreadKey` and
@@ -2913,16 +2935,6 @@ resets the parent's opens, list position and snooze wake, as T3's own fork does.
 `delegatedFrom` itself. The field table in `scient-fork/DelegatedTaskFromFork.test.ts`
 decides every thread field for subagents, so an alignment that adds one fails typecheck until it
 is classified.
-
-## Linked threads of a pull request held twice
-
-Links stored before a forge's key canonicalization widened can name one pull request twice in a
-thread, as T3's `applyThreadPullRequestLinkUpdate` notes. `listLinkedPullRequestThreads` returned a
-row per matching link, so such a thread was listed twice. The `linked-thread dedup` seam in
-`apps/server/src/pullRequest/linkedThreads.ts` keeps each thread once, where it first matched, as
-T3's `listLinkedIssueThreads` has since pingdotgg/t3code#57449. Tested in
-`pullRequest/linkedThreads.scient.test.ts`. Offered upstream; when T3 takes it, use its version and
-delete the seam and test.
 
 ## Copied guest links
 
@@ -3199,6 +3211,33 @@ T3 #54902 asks first-time Labs visitors to accept that its features are unstable
 decided on 2026-12-13 that Scient opens Labs without that warning. `labsWarningAccepted` decodes
 to `true` in `packages/contracts/src/settings.ts`, and the mobile Labs screen shows the warning
 only for a stored `false`, which Scient never writes. T3's warning code stays in place.
+
+## Stale scheduled-task edits
+
+A scheduled-task form opened before the task was paused or edited elsewhere used to save its
+old values back, turning a paused task on again. Scient's server names each task's settings
+with a `revision` (`apps/server/src/scient/scheduledTasks/ScheduledTaskRevision.ts`); runs,
+their history and a first run's thread binding leave it unchanged. Web, mobile and Nitro edits
+send it back as `expectedRevision`, and the server refuses a save whose task changed since
+(`ScheduledTaskError.reason` `changed_elsewhere`), checking again inside the write so a change
+that lands mid-save still refuses it. A save that read a since-deleted task is not found, never
+recreated. Saves without a revision, from older clients and agents, are not checked. Web and
+mobile then show the task as it is now with the user's changes kept and ask for another save;
+Nitro already merges live updates into an open form.
+
+T3 #21791 and #21792 address the same race with field patches and are not merged. When T3
+lands its version, compare it with these seams instead of keeping both: the marked
+`decodeTask`, `withStoredRevision`, `upsertNow` and `setEnabled` regions of
+`ScheduledTaskService.ts`; `revision`, `expectedRevision` and `reason` in `scheduledTask.ts`;
+and the marked save paths of `ScheduledTasksSettings.tsx`,
+`SettingsScheduledTasksRouteScreen.tsx` and Nitro's `ScheduledTasksScreen.tsx`.
+
+Tests: `ScheduledTaskService.revision.scient.test.ts`,
+`packages/contracts/src/scient/scheduledTaskRevision.test.ts`,
+`packages/client-runtime/src/scientScheduledTaskEdits.test.ts`,
+`ScheduledTasksSettings.revision.scient.browser.test.tsx`,
+`SettingsScheduledTasksRouteScreen.revision.scient.test.tsx` and Nitro's
+`scheduledTaskDraft.revision.scient.test.ts`.
 
 ## Stop holds a steer that missed its turn
 

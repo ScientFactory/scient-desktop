@@ -1,5 +1,17 @@
 import type { BrowserImportResult, BrowserImportSourceId } from "../browserImport.ts";
-import type { AccountPageOffer, SessionCookie } from "./accounts.ts";
+import type { AccountPageOffer, HujiTrialStop, SessionCookie } from "./accounts.ts";
+
+/** The last broad step when a HUJI window closed without handing off a setup. */
+export type HujiClosedAt =
+  | "starting"
+  | "details"
+  | "verification"
+  | "reveal"
+  | "capture"
+  | "loading"
+  | "internal"
+  | "page_issue"
+  | "manual_pin";
 
 /** A profile found in another browser on this machine; metadata only, never its sign-ins. */
 export interface DesktopSourceProfileDetails {
@@ -440,6 +452,30 @@ export interface DesktopAccountsBridge {
    * runs (a key only the two derive), once, with the page's origin, profile and document bound to
    * it: the app only carries it, and no other server opens it. Null otherwise.
    */
+  /** Only a sealed enrollment may leave the dedicated HUJI window. */
+  readonly enrollHuji?: (input: {
+    reportClose?: true;
+    hebrew?: true;
+    accountId: string;
+    updatedAt: string;
+    email: string;
+    id: string;
+  }) => Promise<
+    | {
+        sealed: string;
+        hasPin: boolean;
+        reveal?: "requested" | "prompted" | "visible";
+        needsSample?: boolean;
+        trialId?: string;
+      }
+    | { closedAt: HujiClosedAt }
+    | null
+  >;
+  readonly finishHujiTrial?: (input: {
+    trialId: string;
+    success: boolean;
+    stop?: HujiTrialStop;
+  }) => Promise<void>;
   readonly pageSecrets?: (
     tabId: string,
     offer: AccountPageOffer,

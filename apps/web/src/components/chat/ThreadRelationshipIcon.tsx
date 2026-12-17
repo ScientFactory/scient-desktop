@@ -74,7 +74,7 @@ export function ThreadRelationshipIcon({
     : undefined;
   const showInstanceBadge = entry !== undefined && shouldShowInstanceBadge(entry, providerEntries);
   return (
-    <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
+    <span className="relative inline-flex h-4 min-w-4 shrink-0 items-center justify-center">
       {driver ? (
         <ProviderInstanceIcon
           driverKind={driver}
@@ -92,7 +92,7 @@ export function ThreadRelationshipIcon({
       )}
       <span
         className={cn(
-          "absolute -end-1 size-2 rounded-full border-2 border-card",
+          "absolute start-3 size-2 rounded-full border-2 border-card", // SCIENT-FORK: logical side for right-to-left layouts.
           anyInstanceBadge ? "-top-1" : "-bottom-1",
           status === "running" ||
             status === "in_progress" ||

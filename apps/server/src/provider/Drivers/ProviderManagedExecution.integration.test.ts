@@ -29,7 +29,7 @@ import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as CodexInstallation from "../CodexInstallation.ts";
 import * as ProviderInstallationGate from "../ProviderInstallationGate.ts";
-import * as CodexAdapter from "../../orchestration-v2/Adapters/CodexAdapter.ts";
+import * as CodexAdapterSupport from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as ClaudeAdapter from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -98,7 +98,7 @@ it.layer(testLayer)("Resolved driver native execution", (it) => {
                 const fs = yield* FileSystem.FileSystem;
                 const root = yield* fs.makeTempDirectoryScoped();
                 const launches: Array<
-                  Parameters<CodexAdapter.CodexAppServerClientFactory["Service"]["open"]>[0]
+                  Parameters<CodexAdapterSupport.CodexAppServerClientFactory["Service"]["open"]>[0]
                 > = [];
                 const instance = yield* CodexDriver.create({
                   instanceId: ProviderInstanceId.make(`codex-native-${mode}`),
@@ -118,7 +118,7 @@ it.layer(testLayer)("Resolved driver native execution", (it) => {
                     ChildProcessSpawner.ChildProcessSpawner,
                     ChildProcessSpawner.make(() => Effect.die("Synthetic missing CLI")),
                   ),
-                  Effect.provideService(CodexAdapter.CodexAppServerClientFactory, {
+                  Effect.provideService(CodexAdapterSupport.CodexAppServerClientFactory, {
                     open: (input) =>
                       Effect.sync(() => launches.push(input)).pipe(
                         Effect.andThen(Effect.die("Native launch captured")),

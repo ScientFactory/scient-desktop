@@ -38,14 +38,18 @@ import {
 import {
   SignInDetection,
   SignInStop,
-  signInDetectionScript,
+  hujiDetectionScript,
+  hujiSignInStopScript,
+  selectHujiOtpScript,
+  signInDetectionScript as passwordDetectionScript,
   signInStopScript,
   tickRememberScript,
 } from "./detection.ts";
 import { keepPrivateUntil } from "./keepPrivate.ts";
 import { decodeTabHistory, holdTypedCodes } from "./privateHistory.ts";
 import type { CodeCandidate } from "./messageCodes.ts";
-import { accountOtp, parseTotp } from "./totp.ts";
+import { hujiAccount } from "@t3tools/shared/scientLoginIdentity";
+import { accountOtp, parseTotp, hujiAuthenticator } from "./totp.ts";
 import {
   signInReturn,
   universityDetails,
@@ -60,6 +64,9 @@ const EMPTY_PAGE_SETTLE_CHECKS = 3;
 export interface SignInOptions {
   /** The user's own check: their profile's agent access doesn't apply. */
   readonly userRun?: boolean;
+  /** A setup check always starts in a separate tab, never a conversation's current page. */
+  readonly newTab?: true;
+  readonly beforeHujiSubmit?: Effect.Effect<void, AccountsError>;
   /** An agent's sign-in: asked right before each fill and submit, so Off or an edit stops it. */
   readonly beforeType?: (origin: string) => Effect.Effect<void, AccountsError>;
   /** The person chose this tab on the account's site: sign in there, though no agent owns it. */
@@ -139,7 +146,10 @@ export interface SignInOptions {
   /** Why an agent asked the user to sign in, for the card. */
   readonly reason?: string;
   /** Told the attempt's tab as soon as it has one. */
-  readonly onTab?: (tabId: PreviewTabId, profileId: string | undefined) => Effect.Effect<void>;
+  readonly onTab?: (
+    tabId: PreviewTabId,
+    profileId: string | undefined,
+  ) => Effect.Effect<void, AccountsError>;
   /** Told each page it looks at: its origin, whether it asked for anything, and for a password. */
   readonly onPage?: (page: {
     readonly origin: string;
@@ -273,6 +283,29 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     });
   const details = account.details;
   const university = universityDetails(details);
+  const period = details.hujiOtp;
+  const signInDetectionScript = period ? hujiDetectionScript : passwordDetectionScript;
+  let hujiSecrets = secrets;
+  // Don't use an email on the ID form, or substitute a username for an unavailable saved ID.
+  const hujiId = () =>
+    hujiSecrets.hujiId
+      ? Redacted.value(hujiSecrets.hujiId)
+      : account.secrets.hujiId
+        ? undefined
+        : details.username;
+  const canCombine = (page: SignInDetection) =>
+    period !== undefined &&
+    hujiAccount(details) &&
+    /^\d+$/.test(hujiId() ?? "") &&
+    page.hujiForm === true &&
+    page.origin === "https://idp.cc.huji.ac.il" &&
+    page.url?.startsWith("https://idp.cc.huji.ac.il/simplesaml/module.php/hujicc/") === true &&
+    !!page.password &&
+    !!page.username &&
+    !!page.submit &&
+    !page.otp &&
+    !!hujiSecrets.hujiPin &&
+    !!hujiSecrets.hujiKey;
   const scope = yield* AgentInvocationContext;
   if (!scope.capabilities.has("preview"))
     return yield* new AccountsError({
@@ -300,11 +333,12 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   // works anywhere) or in the account's profile, where it is sent to the site. A new tab opens the
   // sign-in page, this page, or the account's first site.
   const reuse =
-    options.resume !== undefined ||
-    (options.personTab === true && tabId !== undefined && onSite) ||
-    (!options.person?.onInteraction &&
-      current?.ownedByCaller === true &&
-      (sameProfile || (tabId !== undefined && onSite)));
+    !options.newTab &&
+    (options.resume !== undefined ||
+      (options.personTab === true && tabId !== undefined && onSite) ||
+      (!options.person?.onInteraction &&
+        current?.ownedByCaller === true &&
+        (sameProfile || (tabId !== undefined && onSite))));
   const firstSite = details.sites[0];
   const siteUrl =
     firstSite && (firstSite.startsWith("https://") ? firstSite : `https://${firstSite}`);
@@ -364,10 +398,15 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   const target = opened.tabId;
   if (options.onTab)
     yield* options.onTab(target, opened.tabs?.find((tab) => tab.tabId === target)?.profileId);
-  let password = secrets.password === undefined ? undefined : Redacted.value(secrets.password);
-  let totp = secrets.totp === undefined ? undefined : Redacted.value(secrets.totp);
+  let password =
+    period || secrets.password === undefined ? undefined : Redacted.value(secrets.password);
+  let totp = period || secrets.totp === undefined ? undefined : Redacted.value(secrets.totp);
   const offersSaved =
-    options.saved !== undefined && password === undefined && account.secrets.password !== undefined;
+    options.saved !== undefined &&
+    password === undefined &&
+    (period
+      ? !secrets.hujiPin && !!account.secrets.hujiPin
+      : account.secrets.password !== undefined);
   let codeStep: "none" | "sent" | "ambiguous" | "told" = "none";
   /** Tells `onCodeStep` once, after the decision that first saw the step. */
   const tellCodeStep = Effect.suspend(() => {
@@ -462,17 +501,20 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     else if (codeStep === "none" && page.otp !== null && !keyFits) codeStep = "ambiguous";
     observe(page);
     if (university && signInReturn(page.url ?? page.origin)) return { type: "signed-in" } as const;
+    const username = period ? hujiId() : details.username;
     const decision = decideSignIn(page, details.sites, {
-      username: details.username !== undefined,
-      password: password !== undefined,
+      username: username !== undefined,
+      password: period ? canCombine(page) : password !== undefined,
       otp: keyFits,
-      ...(details.username === undefined ? {} : { accountName: details.username }),
+      ...(username === undefined ? {} : { accountName: username }),
       passwordSent: submissions.some(({ fields }) => fields.includes("password")),
     });
     // Hands off: nothing goes in or out, the username included, until the person acts here.
     if (
       decision.type === "fill" &&
-      ((options.handsOff === true && !savedByPerson) || (correcting && !asksOnlyCode(decision)))
+      ((period && decision.fields.length > 0 && !canCombine(page)) ||
+        (options.handsOff === true && !savedByPerson) ||
+        (correcting && !asksOnlyCode(decision)))
     )
       return {
         type: "needs-user" as const,
@@ -685,7 +727,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     /** Looked at right before a submit: a limit or a check means nothing more is sent. */
     const lookBeforeSubmit = invoke<unknown>(
       "evaluate",
-      { expression: signInStopScript },
+      { expression: period ? hujiSignInStopScript : signInStopScript },
       target,
     ).pipe(
       Effect.flatMap(decodeStop),
@@ -709,8 +751,27 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         Effect.orElseSucceed(() => true),
       );
     });
+    let selectedHujiTab = false;
     for (let step = 0; step <= MAX_SIGN_IN_STEPS; step++) {
       let { page, timestamp, otpPeriod, continuation } = yield* inspect(step);
+      if (
+        period &&
+        hujiAccount(details) &&
+        !selectedHujiTab &&
+        !submissions.length &&
+        !options.handsOff &&
+        !options.codeOnly &&
+        !page.signedIn &&
+        !page.challenge &&
+        !page.limited &&
+        page.hujiTab &&
+        page.origin === "https://idp.cc.huji.ac.il"
+      ) {
+        selectedHujiTab = true;
+        yield* invoke("evaluate", { expression: selectHujiOtpScript, world: "accounts" }, target);
+        yield* invoke("accountWaitForLoad", { settleMs: 350 }, target);
+        ({ page, timestamp, otpPeriod, continuation } = yield* inspect(step));
+      }
       // Script-submitted logins answer after "load"; a field still on screen is only a
       // rejection once the page has had a few seconds to respond.
       for (
@@ -845,6 +906,41 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         };
       }
       if (action.type === "needs-user") {
+        // A private setup trial has no visible tab in which to finish a handoff.
+        if (options.beforeHujiSubmit) {
+          // Report only the type of stop. Never trace a URL, selector or page text.
+          const stop =
+            page.broken || page.blank
+              ? "loading"
+              : !anySiteMatches(details.sites, page.origin)
+                ? "redirect"
+                : page.challenge || page.managedDevice || page.accountChoices?.length
+                  ? "interaction"
+                  : "form";
+          yield* Effect.annotateCurrentSpan({
+            "huji.page": stop,
+            "huji.interaction":
+              page.challenge ??
+              (page.managedDevice
+                ? "managed-device"
+                : page.accountChoices?.length
+                  ? "choose-account"
+                  : "none"),
+            "huji.form": page.hujiForm
+              ? "recognized"
+              : page.hujiTab
+                ? "tab"
+                : page.password || page.username || page.otp
+                  ? "other"
+                  : "none",
+          });
+          return {
+            outcome: "needs-user",
+            message: action.message,
+            tabId: target,
+            hujiStop: stop,
+          } as const;
+        }
         // During a limit only the person's own sign-in goes on, by hand: Scient submits nothing.
         if (page.limited && !options.person)
           return { outcome: "limited" as const, message: action.message, tabId: target };
@@ -1153,6 +1249,10 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               const saved = yield* options.saved;
               savedByPerson = true;
               if (bound.box !== "") chosenBox = bound.box;
+              if (period) {
+                hujiSecrets = saved;
+                if (saved.hujiPin && saved.hujiKey) return "continue" as const;
+              }
               password = saved.password === undefined ? undefined : Redacted.value(saved.password);
               totp = saved.totp === undefined ? undefined : Redacted.value(saved.totp);
               if (password !== undefined) return "continue" as const;
@@ -1378,12 +1478,26 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         const halted = field.field === "username" ? undefined : yield* stopNow;
         if (halted !== undefined)
           return { outcome: "needs-user" as const, message: halted, tabId: target };
+        const fillTime = period ? yield* Clock.currentTimeMillis : timestamp;
+        if (period && !canCombine(page))
+          return {
+            outcome: "needs-user" as const,
+            message: "Finish signing in on the HUJI page.",
+            tabId: target,
+          };
         const text = yield* Effect.try({
           try: () =>
             field.field === "username"
-              ? details.username!
+              ? period
+                ? hujiId()!
+                : details.username!
               : field.field === "password"
-                ? password!
+                ? period
+                  ? Redacted.value(hujiSecrets.hujiPin!) +
+                    hujiAuthenticator(Redacted.value(hujiSecrets.hujiKey!), period).generate({
+                      timestamp: fillTime,
+                    })
+                  : password!
                 : accountOtp(totp!, timestamp),
           catch: () =>
             new AccountsError({
@@ -1405,7 +1519,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             selector: field.selector,
             text,
             clear: true,
-            ...(field.field === "username" ? {} : { secret: true }),
+            ...(field.field === "username" && !period ? {} : { secret: true }),
             ...(field.field === "otp"
               ? {
                   ...inspected(page),
@@ -1447,8 +1561,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         otpPeriod,
         ...(action.fields.some(({ field }) => field === "otp") ? { saved: true as const } : {}),
       });
-      if (password && action.fields.some(({ field }) => field === "password"))
-        options.onTyped?.(page.origin, password);
+      if (filledPassword && action.fields.some(({ field }) => field === "password"))
+        options.onTyped?.(page.origin, filledPassword.expected);
       submittedAt = yield* Clock.currentTimeMillis;
       if (action.fields.length > 0) requestedAt = submittedAt;
       const late = options.beforeType
@@ -1484,6 +1598,22 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           };
         }
       }
+      if (period && action.fields.some(({ field }) => field === "password")) {
+        const current = (yield* inspect(step)).page;
+        if (
+          !canCombine(current) ||
+          current.document !== page.document ||
+          current.password !== page.password ||
+          current.username !== page.username ||
+          current.submit !== page.submit ||
+          current.challenge ||
+          current.limited
+        ) {
+          if ((yield* clearTyped(filled)).length > 0) cleanupFailed = true;
+          filled = [];
+          return { outcome: "needs-user" as const, message: PROMPT_MOVED, tabId: target };
+        }
+      }
       // The page as submitted: a look that still finds it has seen nothing new yet.
       const submittedDocument = page.document;
       // A key is sent from the accounts world, which checks the field, its container, the button
@@ -1502,6 +1632,12 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             }
           : {};
       const send = keyField ? invokeSend : invoke;
+      if (
+        period &&
+        options.beforeHujiSubmit &&
+        action.fields.some(({ field }) => field === "password")
+      )
+        yield* options.beforeHujiSubmit;
       const sent = yield* (
         action.submit
           ? send<KeyDispatch | undefined>("click", { selector: action.submit, ...keySend }, target)
@@ -1635,21 +1771,26 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             }
           : result,
     ),
-    // A sign-in that worked after Scient typed the saved password shows that password works.
-    Effect.map((result) => ({
-      ...result,
-      ...(result.outcome === "signed-in" &&
-      !correcting &&
-      !options.personSubmitted?.() &&
-      submissions.some(({ fields }) => fields.includes("password"))
-        ? {
-            savedPasswordUsed: true as const,
-            ...(submissions.some(({ fields }) => fields.includes("username"))
-              ? { savedUsernameUsed: true as const }
-              : {}),
-          }
-        : {}),
-      ...(options.person?.learnOrigins ? { learned: [...learned] } : {}),
-    })),
+    // An existing session or a correction by the person proves neither saved method.
+    Effect.map((result) => {
+      const submitted = passwordSent() && !correcting && !options.personSubmitted?.();
+      return {
+        ...result,
+        ...(submitted &&
+        period &&
+        (result.outcome === "signed-in" || result.outcome === "password-rejected")
+          ? { savedHujiUsed: true as const }
+          : {}),
+        ...(submitted && !period && result.outcome === "signed-in"
+          ? {
+              savedPasswordUsed: true as const,
+              ...(submissions.some(({ fields }) => fields.includes("username"))
+                ? { savedUsernameUsed: true as const }
+                : {}),
+            }
+          : {}),
+        ...(options.person?.learnOrigins ? { learned: [...learned] } : {}),
+      };
+    }),
   );
 });

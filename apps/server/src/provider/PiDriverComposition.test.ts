@@ -379,6 +379,10 @@ it.layer(testLayer)("PiDriver production composition", (it) => {
           }),
         );
 
+        // The adapter and text generation load on first use, so these come from the lazy wrappers.
+        assert.isTrue(instance.orchestrationAdapter.mcpSessionInjection);
+        assert.isFunction(instance.textGeneration.generatePodcastText);
+
         yield* instance.snapshot.refresh;
         const snapshot = yield* instance.snapshot.getSnapshot;
         const rpcLaunches = launches.filter((launch) => launch.args.includes("--mode"));

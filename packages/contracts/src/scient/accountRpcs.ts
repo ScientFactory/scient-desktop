@@ -567,7 +567,7 @@ export const WsAccountsRevealRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsRe
 
 export const WsAccountsUsePasswordRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsUsePassword, {
   payload: AccountUsePasswordInput,
-  success: Empty,
+  success: Schema.Struct({ warnings: Schema.optional(Schema.Array(Schema.String)) }),
   error: AccountsRpcError,
 });
 

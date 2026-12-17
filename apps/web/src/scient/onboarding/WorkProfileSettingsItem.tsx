@@ -2,7 +2,6 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
-import { SettingsRow } from "../../components/settings/settingsLayout";
 import { Button } from "../../components/ui/button";
 import {
   Dialog,
@@ -16,6 +15,7 @@ import {
   DialogTrigger,
 } from "../../components/ui/dialog";
 import { useRecordScientAnalytics } from "../analytics/client";
+import { SCIENT_START_ITEM_CLASS, ScientStartItem } from "./ScientStartItem";
 import { useScientWorkProfile } from "./storage";
 import { Checkbox } from "../../components/ui/checkbox";
 import {
@@ -31,29 +31,22 @@ import {
   SCIENT_OTHER_WORK_MAX_LENGTH,
   SCIENT_ROLE_LABELS,
   SCIENT_ROLE_VALUES,
-  hasSavedScientPreferences,
   profileChoices,
   type ScientWorkKind,
 } from "./model";
 
-export function WorkProfileSettingsRow() {
+export function WorkProfileSettingsItem() {
   const gt = useGT();
   const { profile, saveProfile } = useScientWorkProfile();
   return (
-    <SettingsRow
-      title={gt`Your work`}
-      description={gt`Optional details about your field and role.`}
-      control={
-        <Dialog>
-          <DialogTrigger render={<Button size="sm" variant="outline" />}>
-            {hasSavedScientPreferences(profile) ? gt`Edit` : gt`Add`}
-          </DialogTrigger>
-          <DialogPopup>
-            <WorkProfileForm profile={profile} saveProfile={saveProfile} />
-          </DialogPopup>
-        </Dialog>
-      }
-    />
+    <Dialog>
+      <DialogTrigger className={SCIENT_START_ITEM_CLASS}>
+        <ScientStartItem title={gt`Your work`} description={gt`Your field and role.`} />
+      </DialogTrigger>
+      <DialogPopup>
+        <WorkProfileForm profile={profile} saveProfile={saveProfile} />
+      </DialogPopup>
+    </Dialog>
   );
 }
 
