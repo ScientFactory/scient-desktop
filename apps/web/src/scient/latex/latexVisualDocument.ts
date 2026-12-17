@@ -3140,6 +3140,8 @@ function nextBlockEnd(
     return close + 1 + (label?.[0].length ?? 0);
   }
   let depth = 0;
+  // Where the last inline formula ended: a `$` right there opens the next one (`$a$$=b$`).
+  let formulaEnd = -1;
   for (let index = from; index < body.length; index++) {
     const literal = inlineLatexLiteral(body, index);
     if (literal) {
@@ -3156,10 +3158,13 @@ function nextBlockEnd(
     // and spacing commands must not become document-level block boundaries.
     if (
       body.startsWith("\\(", index) ||
-      (body[index] === "$" && body[index - 1] !== "$" && body[index + 1] !== "$")
+      (body[index] === "$" &&
+        (body[index - 1] !== "$" || index === formulaEnd) &&
+        body[index + 1] !== "$")
     ) {
       const math = inlinePiece(body, index, []);
       if (math?.node?.type === "latexInlineMath") {
+        formulaEnd = math.end;
         index = math.end - 1;
         continue;
       }

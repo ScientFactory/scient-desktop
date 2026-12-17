@@ -123,6 +123,24 @@ and \[ \smashoperator{\sum_{i}} a_i = 0. \]
 });
 
 describe("$$ inside a paragraph", () => {
+  it("keeps adjacent inline formulas together and splits only at a display", () => {
+    const source = document("With $a$$=b$ and $c$$=d$ and $e$$=f$ then $$x=y$$ and more.");
+    const blocks = openWhole(source).blocks;
+    expect(blocks.map((block) => block.node.type)).toEqual([
+      "paragraph",
+      "latexDisplayMath",
+      "paragraph",
+    ]);
+    expect(blocks[0]!.node.content!.filter((node) => node.type === "latexInlineMath")).toHaveLength(
+      6,
+    );
+    expect(
+      edited(source, (content) => {
+        content.content![0]!.content![0]!.text = "Given ";
+      }),
+    ).toBe(source.replace("With", "Given"));
+  });
+
   it("keeps the rest of the paper editable after an unmatched $$", () => {
     const source = document("A $$x\n\nNext paragraph.\n\n\\section{New}\nText.");
     const projection = projectLatexVisualDocument(source);

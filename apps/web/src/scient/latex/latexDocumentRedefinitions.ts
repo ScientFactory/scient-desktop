@@ -823,8 +823,10 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
   );
   for (let name = queue.shift(); name !== undefined; name = queue.shift()) {
     const defining = sites.filter((site) => definedNames(site).includes(name!));
-    // The kernel or a package may call a name that may already exist.
-    if (defining.some((site) => !CREATING.test(site.form))) anytime.add(name);
+    // The kernel or a package may call an existing name. A \providecommand leaves that
+    // meaning alone. Like a new command, its stored input matters only if the name is used.
+    if (defining.some((site) => site.form !== "providecommand" && !CREATING.test(site.form)))
+      anytime.add(name);
     for (const site of sites) if (site.copies === name) carry(site);
     const environment = name.startsWith("end") ? name.slice(3) : name;
     const mention = new RegExp(

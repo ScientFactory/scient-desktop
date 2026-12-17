@@ -179,6 +179,24 @@ Middle words.
     ]);
   });
 
+  it("does not stop at an unused \\providecommand that holds an input", () => {
+    const preamble = "\\providecommand{\\note}[1]{\\input{#1}}\n";
+    expect(kinds(document("Words.", preamble))).toEqual(["paragraph"]);
+    expect(kinds(document("Before.\n\n\\note{x}\n\nAfter.", preamble))).toEqual([
+      "paragraph",
+      "latexRawBlock",
+      "latexRawBlock",
+    ]);
+    for (const change of [
+      "\\note{x}\n",
+      "\\renewcommand{\\note}[1]{\\input{#1}}\n",
+      "\\AtBeginDocument{\\note{x}}\n",
+      "\\let\\section\\note\n",
+      "\\newcommand{\\go}[1]{\\csname #1\\endcsname}\n",
+    ])
+      expect(kinds(document("Words.", preamble + change)), change).toEqual(["latexRawBlock"]);
+  });
+
   it("stops drawing at a redefinition whose name has no literal part (Rule U)", () => {
     // Standing in the preamble, it may define any name: the body is source.
     expect(
