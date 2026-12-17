@@ -1,4 +1,4 @@
-import { GOOGLE_SITE, type EnvironmentId } from "@t3tools/contracts";
+import { GOOGLE_SITE, type EnvironmentId, type HujiClosedAt } from "@t3tools/contracts";
 import { accountSite } from "@t3tools/shared/scientBrowserSite";
 
 import { recordScientAnalyticsInContext, scientAnalyticsProductContext } from "./client";
@@ -73,6 +73,23 @@ export interface CredentialRepairPrompt {
  * `feature.used`.
  */
 export type AccountBrowserEvents = {
+  readonly "accounts.huji_setup": {
+    readonly variant: "guided" | "import";
+    readonly stage:
+      | "started"
+      | "opening"
+      | "unavailable"
+      | "no_result"
+      | "closed"
+      | "captured"
+      | "manual_pin"
+      | "sample_required"
+      | "invalid_image"
+      | "multiple_entries"
+      | "ready";
+    readonly closedAt?: HujiClosedAt;
+    readonly reveal?: "requested" | "prompted" | "visible";
+  };
   /**
    * Scient's browser stopped a Google sign-in page before it ran. `site`: the tab's page, so
    * Google's own for a tab, the site offering Google sign-in for a popup or frame.

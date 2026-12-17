@@ -341,6 +341,7 @@ function makeDevelopmentCommandScript({ desktopRoot, environment }) {
     `export PATH=${shellSingleQuote(nodeBinDir)}:"$PATH"`,
     `cd ${shellSingleQuote(launcherRepoRoot)}`,
     roleExport,
+    "export SCIENT_DEV_FOREGROUND=once",
     homeExport,
     'if [ "$#" -gt 0 ]; then',
     "  umask 077",

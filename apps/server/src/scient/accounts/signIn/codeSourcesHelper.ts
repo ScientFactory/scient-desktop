@@ -129,7 +129,14 @@ const isCandidate = (value: unknown): value is CodeCandidate => {
 };
 
 /** The last answer and when it came, which snapshots reuse for a moment. */
-let lastCheck: { readonly readable: boolean; readonly at: number } | undefined;
+let lastCheck:
+  | {
+      readonly readable: boolean;
+      readonly messages: boolean;
+      readonly mail: boolean;
+      readonly at: number;
+    }
+  | undefined;
 export const lastCodeSourcesCheck = () => lastCheck;
 
 /** Whether a fresh process can read Messages or Mail on this Mac; snapshots reuse the answer. */
@@ -139,7 +146,12 @@ export const codeSourcesReadable = Effect.fn("Accounts.codeSourcesReadable")(fun
   const answer = yield* Effect.promise(() => run(["readable"]));
   const read = answer as { readonly messages?: unknown; readonly mail?: unknown } | undefined;
   const readable = read?.messages === true || read?.mail === true;
-  lastCheck = { readable, at: yield* Clock.currentTimeMillis };
+  lastCheck = {
+    readable,
+    messages: read?.messages === true,
+    mail: read?.mail === true,
+    at: yield* Clock.currentTimeMillis,
+  };
   return readable;
 });
 

@@ -1,3 +1,4 @@
+import { useBrowserQuotes, useBrowserQuoteFind } from "~/scient/chat/browserQuote";
 import { isElectron } from "~/env";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -239,7 +240,11 @@ export function PreviewView({
   const gt = useGT();
   const messages = useMessages();
   const urlInputRef = useRef<HTMLInputElement | null>(null);
-  const [find, setFind] = useState<{ tabId: string; requestId: number } | null>(null);
+  const [find, setFind] = useState<{
+    tabId: string;
+    requestId: number;
+    quote?: { tabId: string; query: string };
+  } | null>(null);
   const [pickActive, setPickActive] = useState(false);
   // SCIENT-FORK:START — a guessed address that can't be reached offers a search for what was typed.
   const [typedGuess, setTypedGuess] = useState<{
@@ -336,6 +341,14 @@ export function PreviewView({
     visible && showEmptyState && !isServerTab ? (runtimeTabId ?? null) : null,
   );
   // SCIENT-FORK:END
+  useBrowserQuotes(
+    threadRef,
+    tabId ?? null,
+    showPage && desktopOverlay?.hasWebContents && !showEmptyState && !isUnreachable && !pickActive
+      ? runtimeTabId
+      : null,
+    url,
+  );
   const serverStreamPending =
     isServerTab && !showEmptyState && !isUnreachable && serverStreamSettledTabId !== runtimeTabId;
   const controller = desktopOverlay?.controller ?? "none";
@@ -515,6 +528,19 @@ export function PreviewView({
     !isServerTab &&
     !showEmptyState &&
     !isUnreachable;
+  // SCIENT-FORK:START — use Chromium Find to revisit an open browser quote.
+  const quoteFind = useBrowserQuoteFind(({ request }) =>
+    visible && canFindInPage && request?.tabId === runtimeTabId ? request : null,
+  );
+  if (quoteFind && quoteFind !== find?.quote) {
+    setFind({ tabId: quoteFind.tabId, requestId: (find?.requestId ?? 0) + 1, quote: quoteFind });
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- acknowledge only the activation this view consumed.
+  useEffect(() => {
+    if (quoteFind && useBrowserQuoteFind.getState().request === quoteFind)
+      useBrowserQuoteFind.setState({ request: null });
+  }, [quoteFind]);
+  // SCIENT-FORK:END
   const handleFind = () => {
     if (!canFindInPage) {
       toastManager.add({ type: "info", title: gt`Find on page isn't available for this page` });
@@ -1099,7 +1125,8 @@ export function PreviewView({
       ) : null}
       {find && canFindInPage && find.tabId === runtimeTabId ? (
         <PreviewFindBar
-          key={find.tabId}
+          key={find.quote ? find.tabId + find.requestId : find.tabId}
+          initialQuery={find.quote?.query}
           tabId={find.tabId}
           focusRequestId={find.requestId}
           onClose={closeFind}

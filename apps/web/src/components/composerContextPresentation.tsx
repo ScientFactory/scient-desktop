@@ -33,6 +33,8 @@ import {
   type AttachmentUploadState,
 } from "~/lib/attachmentUploadState";
 import { useAttachmentUploadProgress } from "~/hooks/useAttachmentUploadProgress";
+import { PreviewAnnotationComment } from "~/scient/annotations/PreviewAnnotationComment";
+import { textDirection } from "~/textDirection";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import {
   fileContextReference,
@@ -405,12 +407,10 @@ function ReviewCommentContextChip(props: {
   );
 }
 
-function previewAnnotationTooltip(
+function previewAnnotationTargets(
   annotation: PreviewAnnotationPayload,
   resolve: MessageResolver,
 ): string {
-  const lines = [annotation.pageTitle?.trim() || annotation.pageUrl];
-  if (annotation.comment.trim()) lines.push("", annotation.comment.trim());
   const targets: string[] = [];
   const { elements, regions, strokes, styleChanges } = annotation;
   if (elements.length > 0) {
@@ -465,8 +465,7 @@ function previewAnnotationTooltip(
       ),
     );
   }
-  if (targets.length > 0) lines.push("", targets.join(", "));
-  return lines.join("\n");
+  return targets.join(", ");
 }
 
 const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
@@ -537,7 +536,9 @@ function ComposerPreviewAnnotationDetails({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const summary = previewAnnotationTooltip(annotation, m);
+  const pageLabel = annotation.pageTitle?.trim() || annotation.pageUrl;
+  const comment = annotation.comment.trim();
+  const targets = previewAnnotationTargets(annotation, m);
   const screenshotUrl = annotation.screenshot?.dataUrl || screenshot?.previewUrl;
   return (
     <div className="overflow-hidden rounded-lg border border-border/70 bg-background/70">
@@ -552,8 +553,14 @@ function ComposerPreviewAnnotationDetails({
           <T>Screenshot unavailable</T>
         </div>
       )}
-      <div className="whitespace-pre-wrap wrap-break-word px-3 py-2.5 text-sm text-foreground">
-        {summary}
+      <div className="space-y-5 whitespace-pre-wrap wrap-break-word px-3 py-2.5 text-sm text-foreground">
+        <div dir={textDirection(pageLabel)}>{pageLabel}</div>
+        {comment ? (
+          <div>
+            <PreviewAnnotationComment text={comment} />
+          </div>
+        ) : null}
+        {targets ? <div>{targets}</div> : null}
       </div>
     </div>
   );

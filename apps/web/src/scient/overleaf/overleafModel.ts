@@ -789,13 +789,11 @@ function warningLines(
       );
     }
   }
-  if (
-    review.warnings.some(
-      (warning) =>
-        warning.kind === "over-recommended-size" || warning.kind === "editable-total-exceeded",
-    )
-  ) {
+  if (review.warnings.some((warning) => warning.kind === "over-recommended-size")) {
     lines.push(resolve(msg("The project is bigger than Overleaf recommends.")));
+  }
+  if (review.warnings.some((warning) => warning.kind === "editable-total-exceeded")) {
+    lines.push(resolve(msg("The text files together exceed Overleaf's editing limit.")));
   }
   for (const warning of review.warnings) {
     if (warning.kind === "too-large-to-edit" && warning.path) {

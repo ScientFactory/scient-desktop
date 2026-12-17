@@ -128,6 +128,25 @@ describe("the Library's word on a university", () => {
     const status = (huji: AccountSummary, snapshot: object) =>
       universityStatus(group(huji), { signInEnds: [], ...snapshot }, undefined, false, now);
     expect(status(saved(ended), able)).toBe("ready");
+    const base = row("acc_huji", ended);
+    if (base.details.kind !== "website") throw new Error("fixture");
+    const field = { source: { type: "scient" as const } };
+    const codes = {
+      ...base,
+      details: {
+        ...base.details,
+        sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+        hujiOtp: 60 as const,
+      },
+      secrets: { hujiId: field, hujiPin: field, hujiKey: { ...field, verifiedAt: ended.at } },
+    };
+    expect(status(codes, able)).toBe("ready");
+    expect(
+      status({ ...codes, secrets: { ...codes.secrets, password: field, hujiKey: field } }, able),
+    ).toBe("sign-in-needed");
+    expect(status(codes, { ...able, renewAutomatically: false })).toBe("sign-in-needed");
+    expect(status(codes, { ...able, signInFactors: { acc_huji: "code" } })).toBe("sign-in-needed");
+    expect(signInRow(group(row("acc_other", ended), codes))).toBe(codes);
     expect(readySession(group(saved(ended)), { signInEnds: [] })).toBe("signed-out");
     expect(universityWaiting("ready")).toBe(false);
     // The saved 2FA key answers the second step by itself; with the key cleared, the person does.

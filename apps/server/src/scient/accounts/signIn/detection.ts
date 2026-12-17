@@ -10,6 +10,8 @@ import * as Schema from "effect/Schema";
 
 export const SignInDetection = Schema.Struct({
   origin: Schema.String,
+  hujiTab: Schema.optional(Schema.Literal(true)),
+  hujiForm: Schema.optional(Schema.Literal(true)),
   /** The whole address, where the path tells a finished sign-in from its start. */
   url: Schema.optional(Schema.String),
   username: Schema.NullOr(Schema.String),
@@ -153,7 +155,28 @@ const NOTICE_SELECTOR = [
   "#error",
 ].join(", ");
 
-export const signInDetectionScript = String.raw`(() => {
+// Recheck the tab in the same browser task as the click. Never follow a link,
+// submit a form, or use a lookalike on a different identity provider.
+const hujiOtpTab = String.raw`(() => {
+  if(location.origin!=="https://idp.cc.huji.ac.il" || !location.pathname.startsWith("/simplesaml/module.php/hujicc/"))return;
+  const user=document.getElementById("hujicc-otp-username"), pass=document.getElementById("hujicc-otp-password");
+  if(!user?.form || user.form!==pass?.form || pass.type!=="password" || user.getClientRects().length || pass.getClientRects().length)return;
+  const candidates=Array.from(document.querySelectorAll('button, [role=tab], a, input[type=button], [data-toggle=tab], [data-bs-toggle=tab]')).filter(el=>{
+    if(!el.getClientRects().length || el.matches(':disabled,[aria-selected=true],[aria-disabled=true]') || el.closest('[inert], [hidden]'))return false;
+    if(el.closest('a[href]:not([href^="#"]), [formaction], button[type=submit], input[type=submit]') || (el.form && el.type!=="button"))return false;
+    return /^(?:with |עם |באמצעות )?OTP$/i.test((el.innerText || el.value || el.getAttribute("aria-label") || "").trim().replace(/\s+/g," "));
+  });
+  return candidates.length===1 ? candidates[0] : undefined;
+})()`;
+
+export const selectHujiOtpScript = `(() => {
+  const tab=${hujiOtpTab};
+  if(!tab)return false;
+  tab.click();
+  return true;
+})()`;
+
+export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
   const login = ${loginFieldsKitSource};
   const visible = login.visible;
   // Text as it is matched: compatibility forms folded (NFKC), every kind of space a plain one.
@@ -162,9 +185,19 @@ export const signInDetectionScript = String.raw`(() => {
   const path = ${elementPathSource};
   // Sign-up and change-password pages ask for a password too; a saved one must not go there.
   const fields = login.collect(Array.from(document.querySelectorAll("input")), { refuseNewPasswordPage: true });
-  const password = fields.inputs[fields.password];
-  const otp = fields.inputs[fields.otp];
-  const username = fields.inputs[fields.username];
+  const hujiMode = ${JSON.stringify(huji ?? null)};
+  const hujiPage = hujiMode && location.origin==="https://idp.cc.huji.ac.il" && location.pathname.startsWith("/simplesaml/module.php/hujicc/");
+  const hujiUser=hujiPage && document.getElementById("hujicc-otp-username");
+  const hujiPass=hujiPage && document.getElementById("hujicc-otp-password");
+  const hujiPair = hujiUser instanceof HTMLInputElement && hujiPass instanceof HTMLInputElement &&
+    hujiPass.type==="password" && hujiPass.autocomplete!=="new-password" &&
+    [hujiUser,hujiPass].every(el=>visible(el)&&!el.disabled&&!el.readOnly) &&
+    hujiUser.form && hujiUser.form===hujiPass.form && hujiUser.form.method==="post" &&
+    new URL(hujiUser.form.action).origin===location.origin;
+  const otpTab = hujiPage && !hujiPair && ${hujiOtpTab};
+  const password = hujiPair ? hujiPass : fields.inputs[fields.password];
+  const otp = hujiPair ? undefined : fields.inputs[fields.otp];
+  const username = hujiPair ? hujiUser : fields.inputs[fields.username];
   const form = (password ?? otp ?? username)?.form;
   // Every control that can submit the code's own form: the plain box needs a real form and exactly
   // one, which is then the one Scient presses, so it can't press, or excuse, the wrong one.
@@ -460,20 +493,35 @@ export const signInDetectionScript = String.raw`(() => {
     const badge = element.closest(".grecaptcha-badge");
     return badge !== null && !(badge.innerText ?? "").trim() && !showsMore(badge);
   };
+  // HUJI opens on a code request. Its ID and email are deliberately excluded from
+  // login.collect. Recognize that form only to classify its plain send button while
+  // the OTP tab is available. Neither the fields nor the button are sign-in targets.
+  const hujiRequestButton = (box) => otpTab && box.matches("button#hujicc-captcha-btn-sms-request") &&
+    box.form.id === "hujicc-form-sms-request" && !showsMore(box, element => element === box) &&
+    ["hujicc-tz9", "hujicc-sms-email"].every(id => {
+      const field = document.getElementById(id);
+      return field instanceof HTMLInputElement && field.form === box.form && visible(field);
+    });
   // The bound submit: the sign-in form's one submit with an invisible anchor's key, not named as a check.
   const boundSubmit = (box) => {
     const key = box.getAttribute("data-sitekey");
     const named = [box.innerText, box.value, box.getAttribute("aria-label"), box.title,
       ...(box.getAttribute("aria-labelledby") ?? "").split(/\s+/).map(id => document.getElementById(id)?.textContent ?? "")].join(" ");
     return Boolean(box.form) && box.type === "submit" && invisibleKeys.has(key) &&
-      [username, password, otp].some(field => field?.form === box.form) &&
+      ([username, password, otp].some(field => field?.form === box.form) || hujiRequestButton(box)) &&
       Array.from(document.querySelectorAll("button, input")).filter(other => other.form === box.form &&
         (other.type === "submit" || other.type === "image") && other.getAttribute("data-sitekey") === key).length === 1 &&
       !/robot|human|verif|captcha|challenge|puzzle/i.test(named);
   };
-  const captchaBoxes = Array.from(document.querySelectorAll('[class*=captcha i], [id*=captcha i]')).filter(box => !badgeDecoration(box) && !boundSubmit(box) &&
-    !(/^(this (site|page|form) is )?protected by (re|h)?captcha( and (the google|its) privacy policy and terms of service apply)?\.?$/i.test((box.innerText ?? "").trim().replace(/\s+/g, " ")) &&
-      !showsMore(box, inner => inner.tagName === "A" && /^https:\/\/(policies\.google\.com|(www\.)?hcaptcha\.com)\//i.test(inner.href))));
+  const captchaDisclosure = (box) => {
+    const text = (box.innerText ?? "").trim().replace(/\s+/g, " ");
+    const notice = /^(this (site|page|form) is )?protected by (re|h)?captcha( and (the google|its) privacy policy and terms of service apply)?\.?$/i.test(text) ||
+      (hujiPage && box.matches("p.hujicc-recaptcha-disclosure") &&
+        text === "אתר זה מוגן על ידי reCAPTCHA וחלות עליו מדיניות הפרטיות ו- תנאי השימוש של גוגל.");
+    return notice && !showsMore(box, inner => inner.tagName === "A" && /^https:\/\/(policies\.google\.com|(www\.)?hcaptcha\.com)\//i.test(inner.href));
+  };
+  const captchaBoxes = Array.from(document.querySelectorAll('[class*=captcha i], [id*=captcha i]')).filter(box =>
+    !badgeDecoration(box) && !boundSubmit(box) && !captchaDisclosure(box));
   const frames = Array.from(document.querySelectorAll("iframe")).filter(sized);
   const captchaFrame = frames.some(frame => !invisibleAnchors.includes(frame) && (
     /captcha|turnstile|challenge/i.test([frame.getAttribute("src"), frame.title, frame.name].join(" ")) ||
@@ -568,6 +616,9 @@ export const signInDetectionScript = String.raw`(() => {
     ...(otpTouched ? { otpTouched: true } : {}),
     ...(otpBox ? { otpBox, otpField, otpContainer } : {}),
     ...(submitInstance ? { submitInstance } : {}),
+    ...(otpTab ? {hujiTab:true} : {}),
+    ...(hujiPair && submit && submit.form===form && !submit.hasAttribute("formaction") &&
+      !submit.hasAttribute("formmethod") ? {hujiForm:true} : {}),
     origin: location.origin,
     url: location.href,
     username: path(username), password: path(password), otp: path(otp), submit: path(submit),
@@ -577,15 +628,21 @@ export const signInDetectionScript = String.raw`(() => {
   };
 })()`;
 
+export const signInDetectionScript = detectionScriptFor();
+export const hujiDetectionScript = detectionScriptFor("id");
+
 /** Ticks a detected checkbox with the page's own click, so its form sees the change. */
 export const tickRememberScript = (selector: string) =>
   `document.querySelector(${JSON.stringify(selector)})?.click()`;
 
 /** Right before a submit: whether the page now limits sign-ins or asks for a CAPTCHA. */
-export const signInStopScript = `(() => {
-  const seen = ${signInDetectionScript};
+const stopScript = (detector: string) => `(() => {
+  const seen = ${detector};
   return { limited: seen.limited === true, captcha: seen.challenge === "captcha" };
 })()`;
+
+export const signInStopScript = stopScript(signInDetectionScript);
+export const hujiSignInStopScript = stopScript(hujiDetectionScript);
 
 export const SignInStop = Schema.Struct({
   limited: Schema.optional(Schema.Boolean),

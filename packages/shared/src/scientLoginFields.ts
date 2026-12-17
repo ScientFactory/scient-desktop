@@ -221,6 +221,12 @@ export function collectLoginFields<Input extends PageInput>(
   inputs: ReadonlyArray<Input>,
   rules: LoginFieldRules = {},
 ) {
+  // HUJI masks the national ID on its temporary-code tab. Only the email pair
+  // belongs to generic password fill and capture. The OTP pair has its own detector.
+  const here = (globalThis as { location?: { origin: string; pathname: string } }).location;
+  const huji =
+    here?.origin === "https://idp.cc.huji.ac.il" &&
+    here.pathname.startsWith("/simplesaml/module.php/hujicc/");
   const fields = inputs.map((input) => {
     // What a person reads beside the box: placeholder, aria label, title, labels, labelledby.
     const text = [
@@ -242,6 +248,7 @@ export function collectLoginFields<Input extends PageInput>(
       type: input.type,
       autocomplete: input.autocomplete.toLowerCase(),
       usable:
+        (!huji || input.id === "hujicc-username" || input.id === "hujicc-password-input") &&
         !input.disabled &&
         !input.readOnly &&
         input.type !== "hidden" &&

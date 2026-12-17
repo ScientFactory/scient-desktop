@@ -124,6 +124,14 @@ import {
   type ScheduleMode,
   type WorkspaceMode,
 } from "./scheduledTasksSettings.logic";
+// SCIENT-FORK:START — an edit of a task changed elsewhere is reviewed, not saved over it.
+import {
+  isScheduledTaskChangedElsewhere,
+  rebaseScheduledTaskEdit,
+  scheduledTaskChangedSince,
+  scheduledTaskEditRevision,
+} from "~/scient/settings/scheduledTaskEdits";
+// SCIENT-FORK:END
 import { Label } from "../ui/label";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuSeparator } from "../ui/menu";
 import { ToggleGroup, Toggle } from "../ui/toggle-group";
@@ -1662,6 +1670,23 @@ function ScheduledTaskEditorForm({
           projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
         },
   );
+  // SCIENT-FORK:START — the task this edit started from. Changed elsewhere since, the form
+  // shows it as it is now with the user's changes kept, and the user saves again.
+  const [opened, setOpened] = useState(() => (task ? { task, draft } : null));
+  const reviewChangedTask = (latest: ScheduledTask) => {
+    if (opened === null) return;
+    const rebased = rebaseScheduledTaskEdit(opened, draft, latest);
+    setOpened(rebased.opened);
+    setDraft(rebased.draft);
+    toastManager.add(
+      stackedThreadToast({
+        type: "warning",
+        title: gt`This task changed elsewhere`,
+        description: gt`The form now shows its latest settings, with your changes kept. Review them and save again.`,
+      }),
+    );
+  };
+  // SCIENT-FORK:END
   // Pinned first. The chosen project stays listed after it is archived.
   const projects = scopedProjects
     .filter(
@@ -1754,6 +1779,13 @@ function ScheduledTaskEditorForm({
       automaticBaseRefLoading
     )
       return;
+    // SCIENT-FORK:START — a task changed since the form opened is reviewed before it saves.
+    const changedTask = scheduledTaskChangedSince(opened?.task ?? null, liveTask);
+    if (changedTask !== null) {
+      reviewChangedTask(changedTask);
+      return;
+    }
+    // SCIENT-FORK:END
     const selection = activeSelection;
     if (
       !draft.title.trim() ||
@@ -1817,6 +1849,9 @@ function ScheduledTaskEditorForm({
     // SCIENT-FORK:END
     const input: ScheduledTaskUpsertInput = {
       ...(draft.editingId ? { id: draft.editingId as ScheduledTaskId, requireExisting: true } : {}),
+      // SCIENT-FORK:START — the server refuses the save if the task changed after this read.
+      ...scheduledTaskEditRevision(opened?.task ?? null),
+      // SCIENT-FORK:END
       title: draft.title.trim(),
       prompt: draft.prompt.trim(),
       enabled: draft.enabled,
@@ -1826,7 +1861,9 @@ function ScheduledTaskEditorForm({
       ...(draft.threadId === "" && draft.savedThreadId !== "" ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
       // Only an edited mode is sent, so a stale form keeps a mode changed elsewhere.
-      ...(draft.sendMode === (task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
+      ...(draft.sendMode === (opened?.task.sendMode ?? "queue")
+        ? {}
+        : { sendMode: draft.sendMode }),
       workspaceStrategy,
       modelSelection: selection,
       // Tasks have no mode picker; a mode above the administrator's ceiling would fail every run.
@@ -1845,6 +1882,18 @@ function ScheduledTaskEditorForm({
     if (result._tag === "Failure") {
       submissionPending.current = false;
       if (!isAtomCommandInterrupted(result)) {
+        // SCIENT-FORK:START — changed after the check above; the next save shows the change.
+        if (isScheduledTaskChangedElsewhere(squashAtomCommandFailure(result))) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "warning",
+              title: gt`This task just changed elsewhere`,
+              description: gt`Save again to review its latest settings.`,
+            }),
+          );
+          return;
+        }
+        // SCIENT-FORK:END
         reportFailure(gt`Could not save scheduled task`, squashAtomCommandFailure(result));
       }
       return;

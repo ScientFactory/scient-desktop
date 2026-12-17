@@ -53,27 +53,25 @@ const BACKGROUND_ACTIVITY_PROFILE_OPTION_LABELS: Record<
   advanced: msg({ context: "background activity power profile" })`Advanced`,
 };
 
-const BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS: Record<BackgroundActivityProfile, string> = {
-  balanced: msg("Pauses probes for idle clients, locked hosts, or low power mode."),
+// SCIENT-FORK:START — background-activity power signals: no client reports low power mode or
+// battery, and the desktop app reports the host's lock and battery state but not its low power
+// mode. Name only what the policy can see; stored low-power choices keep working on the server.
+export const BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS: Record<BackgroundActivityProfile, string> = {
+  balanced: msg("Pauses probes for idle clients or locked hosts."),
   performance: msg(
     "Allows scoped background probes while any subscribed client remains connected.",
   ),
-  "battery-saver": msg("Also pauses background probes when the host or client is on battery."),
+  "battery-saver": msg("Also pauses background probes when the host is on battery."),
 };
 
-const BACKGROUND_ACTIVITY_BOOLEAN_OVERRIDES: ReadonlyArray<{
-  readonly key:
-    | "pauseWhenHostLocked"
-    | "pauseWhenHostLowPower"
-    | "pauseWhenClientLowPower"
-    | "pauseWhenOnBattery";
+export const BACKGROUND_ACTIVITY_BOOLEAN_OVERRIDES: ReadonlyArray<{
+  readonly key: "pauseWhenHostLocked" | "pauseWhenOnBattery";
   readonly label: string;
 }> = [
   { key: "pauseWhenHostLocked", label: msg("Pause when host is locked") },
-  { key: "pauseWhenHostLowPower", label: msg("Pause on host low power") },
-  { key: "pauseWhenClientLowPower", label: msg("Pause on client low power") },
-  { key: "pauseWhenOnBattery", label: msg("Pause on battery") },
+  { key: "pauseWhenOnBattery", label: msg("Pause when host is on battery") },
 ];
+// SCIENT-FORK:END
 
 function resetBackgroundActivitySettings() {
   return {

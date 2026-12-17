@@ -3,6 +3,7 @@ import { useGT } from "gt-react";
 import { CircleDashedIcon, FilmIcon, ImageIcon, PaperclipIcon, RefreshCwIcon } from "lucide-react";
 import { type ComponentProps, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 
+import { textDirection } from "~/textDirection";
 import { PULL_REQUEST_STATE_PRESENTATION } from "~/components/pullRequest/pullRequestIcons";
 import type { PullRequestContextDisplayState } from "~/lib/composerContextRecords";
 import { middleTruncateAttachmentName } from "./composerInlineChip";
@@ -78,7 +79,11 @@ export function ContextChipPopover(props: {
         }
       >
         {props.icon}
-        <ContextChipLabel>{props.label}</ContextChipLabel>
+        <ContextChipLabel
+          dir={props.kind === "preview-annotation" ? textDirection(props.label) : undefined}
+        >
+          {props.label}
+        </ContextChipLabel>
       </PopoverTrigger>
       <PopoverPopup side="top" width="lg" padding="compact">
         <PopoverTitle className="sr-only">{props.accessibleLabel}</PopoverTitle>

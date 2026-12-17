@@ -17,7 +17,6 @@ import {
   type PaperQueueContinueInput,
   type PaperQueueRequestInput,
   type Institution,
-  type AccountSignInAsPersonInput,
   type AccountTabCodeInput,
   type UniversityBrowseInput,
   type UniversitySignOutInput,
@@ -54,6 +53,8 @@ import * as Queue from "effect/Queue";
 import { makeSignInAttempts } from "./agent/signInAttempts.ts";
 import { AccountsService, type AccountsServiceShape } from "./AccountsService.ts";
 import { checkKey } from "./keyCheck.ts";
+import { observeHujiTrial } from "./hujiDiagnostics.ts";
+import { prepareHuji, reportHujiFailure, type PreparedSignIn } from "./hujiSetup.ts";
 import { keepFromPage } from "./twoFactorSetup.ts";
 import { RemoteSessions, type AccountsCallerSession } from "./remoteSessions.ts";
 import type { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
@@ -195,7 +196,7 @@ export const makeAccountsRpcHandlers = ({
       input: PaperQueueInput,
     ) => Effect.Effect<ReadonlyArray<PaperItem>, AccountsError>;
     readonly signInAsPerson: (
-      input: AccountSignInAsPersonInput,
+      input: PreparedSignIn,
     ) => Effect.Effect<
       { readonly tabId: PreviewTabId; readonly threadId: ThreadId; readonly finished?: true },
       AccountsError
@@ -233,6 +234,18 @@ export const makeAccountsRpcHandlers = ({
     return speechConsumers
       ? Effect.map(speechConsumers, (consumers) => ({ ...snapshot, speechConsumers: consumers }))
       : Effect.succeed(snapshot);
+  };
+  const signInAsPerson = (input: PreparedSignIn) => {
+    const attempt = prepareHuji(input, pageSealKey).pipe(
+      Effect.flatMap((ready) =>
+        papers
+          .signInAsPerson(ready)
+          .pipe(Effect.mapError((error) => reportHujiFailure(ready, error))),
+      ),
+    );
+    return input.hujiSetup
+      ? observeHujiTrial(analytics, input.hujiSetup.sealed ? "guided" : "import", attempt)
+      : attempt;
   };
   const observedSessions = new Set<string>();
   const attributes = { "rpc.aggregate": "accounts" };
@@ -491,7 +504,7 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsSignInAsPerson]: (input) =>
       observe(
         WS_METHODS.accountsSignInAsPerson,
-        feature("university.sign_in", "as_person")(papers.signInAsPerson(input)),
+        feature("university.sign_in", "as_person")(signInAsPerson(input)),
       ),
     [WS_METHODS.accountsTabCode]: (input) =>
       observe(WS_METHODS.accountsTabCode, papers.tabCode(input)),
@@ -505,7 +518,7 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsUniversitySignIn]: (input) =>
       observe(
         WS_METHODS.accountsUniversitySignIn,
-        feature("university.sign_in", "legacy_rpc")(papers.signInAsPerson(input)),
+        feature("university.sign_in", "legacy_rpc")(signInAsPerson(input)),
       ),
     [WS_METHODS.accountsUniversitySignOut]: (input) =>
       observe(WS_METHODS.accountsUniversitySignOut, papers.universitySignOut(input)),
@@ -722,9 +735,9 @@ export const makeAccountsRpcHandlers = ({
         accounts.reveal(input.accountId, input.field, input.version),
       ),
     [WS_METHODS.accountsUsePassword]: (input) =>
-      observeEmpty(
+      observe(
         WS_METHODS.accountsUsePassword,
-        accounts.usePassword(input.accountId, input.version),
+        accounts.usePassword(input.accountId, input.version, input.sharedWith),
       ),
     [WS_METHODS.accountsRemovePasswordVersion]: (input) =>
       observe(
@@ -848,7 +861,7 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
         ),
       ),
     papers: {
-      signInAsPerson: (input: AccountSignInAsPersonInput) =>
+      signInAsPerson: (input: PreparedSignIn) =>
         Option.isNone(agent)
           ? Effect.fail(
               new AccountsError({ reason: "unavailable", message: "The browser is unavailable." }),

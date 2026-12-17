@@ -2817,7 +2817,8 @@ When aligning, check:
   concerns the most recently used window.
 - **Window construction.** T3 changes to `createWindow` (options, load, DevTools,
   bounds persistence) apply to every app window. Keep the route and cascade
-  options, and keep DevTools opening only for the first window.
+  options. Only the first foreground development window opens DevTools. Preserve
+  quiet candidate startup and explicit activation.
 - **Persisted stores.** A T3 change to a merged store's persisted shape or
   version must keep its sync module's fields in step: `uiStateSync.ts` lists UI
   state fields, `rightPanelSync.ts` reads `byThreadKey` and
@@ -2917,6 +2918,16 @@ resets the parent's opens, list position and snooze wake, as T3's own fork does.
 `delegatedFrom` itself. The field table in `scient-fork/DelegatedTaskFromFork.test.ts`
 decides every thread field for subagents, so an alignment that adds one fails typecheck until it
 is classified.
+
+## Linked threads of a pull request held twice
+
+Links stored before a forge's key canonicalization widened can name one pull request twice in a
+thread, as T3's `applyThreadPullRequestLinkUpdate` notes. `listLinkedPullRequestThreads` returned a
+row per matching link, so such a thread was listed twice. The `linked-thread dedup` seam in
+`apps/server/src/pullRequest/linkedThreads.ts` keeps each thread once, where it first matched, as
+T3's `listLinkedIssueThreads` has since pingdotgg/t3code#57449. Tested in
+`pullRequest/linkedThreads.scient.test.ts`. Offered upstream; when T3 takes it, use its version and
+delete the seam and test.
 
 ## Copied guest links
 
@@ -3068,6 +3079,12 @@ refusals T3 also has, the non-Git destination message, and the clean check on tr
 before a conversation-only move. Do not bring back `requireSingleCheckout` or the nested-checkout
 refusals.
 
+An explicit **Move conversation only** (`conversationOnly` on `threadHandoff.options` and
+`threadHandoff.start`, kept on the move's state for retries and Try again) packs no checkout and
+sends no Git bundle or subagent branch, so it skips that clean check and the missing-checkout
+refusal. A move without it keeps both. Clients send the flag only to a server whose options reply
+echoes it, because an older server would drop it and move the code.
+
 On the same day the owner had Accounts, connectors and WhatsApp turned on for full-access links. A
 link paired with full access gets the `whatsapp` grant (`McpOAuth.ts`), and WhatsApp tools forward
 over links with `environmentId`, as long as the caller also holds `whatsapp` on its own machine.
@@ -3188,9 +3205,53 @@ decided on 2026-12-13 that Scient opens Labs without that warning. `labsWarningA
 to `true` in `packages/contracts/src/settings.ts`, and the mobile Labs screen shows the warning
 only for a stored `false`, which Scient never writes. T3's warning code stays in place.
 
+## Stale scheduled-task edits
+
+A scheduled-task form opened before the task was paused or edited elsewhere used to save its
+old values back, turning a paused task on again. Scient's server names each task's settings
+with a `revision` (`apps/server/src/scient/scheduledTasks/ScheduledTaskRevision.ts`); runs,
+their history and a first run's thread binding leave it unchanged. Web, mobile and Nitro edits
+send it back as `expectedRevision`, and the server refuses a save whose task changed since
+(`ScheduledTaskError.reason` `changed_elsewhere`), checking again inside the write so a change
+that lands mid-save still refuses it. A save that read a since-deleted task is not found, never
+recreated. Saves without a revision, from older clients and agents, are not checked. Web and
+mobile then show the task as it is now with the user's changes kept and ask for another save;
+Nitro already merges live updates into an open form.
+
+T3 #21791 and #21792 address the same race with field patches and are not merged. When T3
+lands its version, compare it with these seams instead of keeping both: the marked
+`decodeTask`, `withStoredRevision`, `upsertNow` and `setEnabled` regions of
+`ScheduledTaskService.ts`; `revision`, `expectedRevision` and `reason` in `scheduledTask.ts`;
+and the marked save paths of `ScheduledTasksSettings.tsx`,
+`SettingsScheduledTasksRouteScreen.tsx` and Nitro's `ScheduledTasksScreen.tsx`.
+
+Tests: `ScheduledTaskService.revision.scient.test.ts`,
+`packages/contracts/src/scient/scheduledTaskRevision.test.ts`,
+`packages/client-runtime/src/scientScheduledTaskEdits.test.ts`,
+`ScheduledTasksSettings.revision.scient.browser.test.tsx`,
+`SettingsScheduledTasksRouteScreen.revision.scient.test.tsx` and Nitro's
+`scheduledTaskDraft.revision.scient.test.ts`.
+
 ## Stop holds a steer that missed its turn
 
 Since T3 #54053 every late steer follow-up names its source run, and T3 drops it once Stop reached
 that run. Scient keeps it: a steer sent before Stop, declined or arriving after the turn ended,
 waits held in its place ahead of later queued messages until Send or Resume. It never starts a run
 on a stopped thread. The seam is the `steerFollowUpOfRunId` branch of `Orchestrator.ts`.
+
+## Background activity power switches
+
+T3's Background Activity dialog offers "Pause on host low power" and "Pause on client low power",
+and its profile copy promises pauses for low power mode and for a client on battery. Nothing
+reports those signals: no web, desktop or mobile client sends `lowPowerMode` in its activity
+report, which has no battery field, and the desktop app reports the host's `lowPowerMode` as
+`unknown` (Electron exposes none). Only the desktop app reports the host's lock and battery state;
+a server started without it reports neither. The `background-activity power signals` seam in
+`apps/web/src/components/settings/BackgroundActivitySettings.tsx` shows only the host lock and
+host battery switches and describes only those pauses. The low-power settings, their presets and
+`BackgroundPolicy`'s handling stay, so stored choices round-trip and a client or host that starts
+reporting low power is honored at once; give the switch back then. Tests:
+`BackgroundActivitySettings.scient.test.ts`, the low-power cases in
+`SettingsPanels.logic.scient.test.ts` and
+`apps/server/src/background/BackgroundPolicy.scient.test.ts`. When T3 changes these switches or
+this copy, compare, then take its version and drop the seam.

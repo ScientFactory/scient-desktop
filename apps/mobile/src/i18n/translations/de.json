@@ -2930,6 +2930,8 @@
   "6b02d0bb48326582": "Füge einen Namen, einen Prompt, ein Projekt, ein Modell, einen gültigen Zeitplan und bei Bedarf einen Checkout-Pfad hinzu.",
   "8291edd601f8134e": "Projekt nicht verfügbar",
   "064fe3bf831fc9ef": "Wähle ein Projekt in dieser Umgebung.",
+  "c9611b1c5741ee59": "Diese Aufgabe wurde gerade anderswo geändert",
+  "c4295f920e793f1f": "Prüfe die aktuellen Einstellungen und speichere erneut.",
   "aed7d9326b2354d5": "Aufgabe konnte nicht gespeichert werden",
   "39ca41c35271387c": "Zu einer Uhrzeit",
   "c762ca23f1fbabe1": "Einmal",
@@ -13335,11 +13337,14 @@
   "a96c8598ac960564": "Änderungen verwerfen",
   "ca125bcb6f054c11": "Verbinde eine Umgebung, um eine geplante Aufgabe zu erstellen.",
   "6736b8861264ef69": "Keine Umgebungen entsprechen den aktuellen Filtern. Ändere die Filter, um eine Aufgabe zu erstellen.",
+  "70812fb653314036": "Diese Aufgabe wurde anderswo geändert",
+  "b6ae918ef6934c5d": "Das Formular zeigt die aktuellen Einstellungen mit deinen Änderungen. Prüfe sie und speichere erneut.",
   "e8b34875e694bedd": [
     "Diese Umgebung führt eine ältere Version von ",
     ["product"],
     " aus. Aktualisiere sie, um eine einmalige Aufgabe zu planen, oder wähle einen anderen Zeitplan."
   ],
+  "a44e48c35c90d99c": "Speichere erneut, um die aktuellen Einstellungen zu prüfen.",
   "88371b74f569f3ce": ["Uhrzeit, ", ["time"], " ", ["zone"]],
   "a274f39c481a4760": ["Uhrzeit, ", ["time"]],
   "350a8c37a8518226": "Wiederholung",

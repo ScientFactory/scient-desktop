@@ -1,0 +1,218 @@
+import * as Effect from "effect/Effect";
+import { RegistryContext } from "@effect/atom-react";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import {
+  DEFAULT_UNIFIED_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  SCHEDULED_TASK_CHANGED_ELSEWHERE,
+  type ScheduledTask,
+  ScheduledTaskError,
+  ScheduledTaskId,
+  type ServerProvider,
+  type UnifiedSettings,
+} from "@t3tools/contracts";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { act, render } from "../../../test/render";
+import { toastManager } from "../ui/toast";
+import { ScheduledTasksSettings } from "./ScheduledTasksSettings";
+
+const environmentId = EnvironmentId.make("laptop");
+const projectId = ProjectId.make("project");
+const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+const opened: ScheduledTask = {
+  id: ScheduledTaskId.make("nightly"),
+  title: "Review issues",
+  prompt: "Review open issues",
+  enabled: true,
+  schedule: { type: "interval", everyMs: 60 * 60_000 },
+  projectId,
+  threadId: null,
+  sendMode: "queue",
+  workspaceStrategy: { type: "root" },
+  modelSelection: selection,
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  createdBy: "user",
+  creationSource: "web",
+  createdAt: "2026-12-01T00:00:00.000Z",
+  updatedAt: "2026-12-01T00:00:00.000Z",
+  nextRunAt: "2026-12-01T01:00:00.000Z",
+  lastRunAt: null,
+  lastRunStatus: "never",
+  lastRunError: null,
+  runCount: 0,
+  revision: "settings-1",
+};
+// Paused in another window after this one opened the task.
+const paused: ScheduledTask = {
+  ...opened,
+  enabled: false,
+  nextRunAt: null,
+  updatedAt: "2026-12-01T00:10:00.000Z",
+  revision: "settings-2",
+};
+
+const state = vi.hoisted(() => ({
+  providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
+  settings: null as unknown as UnifiedSettings,
+  upsert: vi.fn(),
+}));
+const permitted = Atom.make(true);
+const taskList = Atom.make<AsyncResult.AsyncResult<{ readonly tasks: ScheduledTask[] }>>(
+  AsyncResult.success({ tasks: [opened] }),
+);
+
+function setup() {
+  state.settings = { ...DEFAULT_UNIFIED_SETTINGS, defaultModelSelection: selection };
+  state.providers = Atom.make<ReadonlyArray<ServerProvider>>([
+    {
+      instanceId: selection.instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-12-01T00:00:00.000Z",
+      models: [{ slug: selection.model, name: "GPT-5.4", isCustom: false, capabilities: null }],
+      skills: [],
+      slashCommands: [],
+    },
+  ]);
+  state.upsert.mockReset().mockReturnValue(Effect.succeed({ task: opened }));
+}
+
+function environment() {
+  return {
+    environmentId,
+    label: "Laptop",
+    entry: { target: { _tag: "PrimaryConnectionTarget" } },
+    connection: { phase: "connected" },
+    serverConfig: { environment: { platform: "linux", capabilities: { oneTimeSchedules: true } } },
+  };
+}
+
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  readEnvironmentScope: () => true,
+}));
+vi.mock(import("./SettingsScopeContext"), async (original) => ({
+  ...(await original()),
+  useSettingsScope: (() => ({
+    scope: { kind: "all", label: "All", members: [], environmentIds: [environmentId] },
+    environments: [environment()],
+    connectedEnvironments: [environment()],
+    environment: environment(),
+    target: null,
+    targets: [],
+  })) as never,
+}));
+vi.mock(import("../../state/server"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      providersValueAtom: (() => state.providers) as never,
+      scheduledTasksLive: (() => taskList) as never,
+      upsertScheduledTask: {
+        ...actual.serverEnvironment.upsertScheduledTask,
+        run: state.upsert,
+        permissionAtom: () => permitted,
+      },
+    },
+  };
+});
+vi.mock(import("../../state/environments"), async (original) => ({
+  ...(await original()),
+  useEnvironment: (() => environment()) as never,
+}));
+vi.mock(import("../../state/entities"), async (original) => ({
+  ...(await original()),
+  useProjects: (() => [{ id: projectId, environmentId, title: "Project" }]) as never,
+}));
+vi.mock(import("../../hooks/useSettings"), async (original) => ({
+  ...(await original()),
+  useEnvironmentSettings: (() => state.settings) as never,
+}));
+
+const lastInput = () => state.upsert.mock.lastCall?.[1]?.input;
+
+describe("ScheduledTasksSettings: edits of a task changed elsewhere", () => {
+  it("shows a pause made elsewhere, keeps the new name, and saves only after review", async () => {
+    setup();
+    const toasts = vi.spyOn(toastManager, "add");
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    await using _screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <ScheduledTasksSettings taskId={opened.id} />
+      </RegistryContext.Provider>,
+    );
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Review issues daily");
+    await expect.element(page.getByRole("switch", { name: "Enabled" })).toBeChecked();
+
+    await act(() => registry.set(taskList, AsyncResult.success({ tasks: [paused] })));
+    await page.getByRole("button", { name: "Save task" }).click();
+
+    // Nothing is saved over the pause: the form shows it, with the new name kept.
+    await expect.element(page.getByRole("switch", { name: "Enabled" })).not.toBeChecked();
+    await expect
+      .element(page.getByRole("textbox", { name: "Name" }))
+      .toHaveValue("Review issues daily");
+    expect(state.upsert).not.toHaveBeenCalled();
+    expect(toasts).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "warning", title: "This task changed elsewhere" }),
+    );
+
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
+    expect(lastInput()).toEqual(
+      expect.objectContaining({
+        id: opened.id,
+        title: "Review issues daily",
+        enabled: false,
+        expectedRevision: paused.revision,
+      }),
+    );
+    toasts.mockRestore();
+  });
+
+  it("sends the revision it opened on and keeps the form open when the server refuses", async () => {
+    setup();
+    state.upsert.mockReturnValue(
+      Effect.fail(
+        new ScheduledTaskError({
+          message: "This task changed after you opened it.",
+          taskId: opened.id,
+          reason: SCHEDULED_TASK_CHANGED_ELSEWHERE,
+        }),
+      ),
+    );
+    const toasts = vi.spyOn(toastManager, "add");
+    await using _screen = await render(<ScheduledTasksSettings taskId={opened.id} />);
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Review issues daily");
+    await page.getByRole("button", { name: "Save task" }).click();
+
+    await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
+    expect(lastInput()).toEqual(
+      expect.objectContaining({ expectedRevision: opened.revision, enabled: true }),
+    );
+    await vi.waitFor(() =>
+      expect(toasts).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "warning", title: "This task just changed elsewhere" }),
+      ),
+    );
+    // The edit stays open with what the user typed.
+    await expect
+      .element(page.getByRole("textbox", { name: "Name" }))
+      .toHaveValue("Review issues daily");
+    toasts.mockRestore();
+  });
+});

@@ -2930,6 +2930,8 @@
   "6b02d0bb48326582": "Lägg till ett namn, en prompt, ett projekt, en modell, ett giltigt schema och vid behov en sökväg till utcheckningen.",
   "8291edd601f8134e": "Projektet är inte tillgängligt",
   "064fe3bf831fc9ef": "Välj ett projekt i den här miljön.",
+  "c9611b1c5741ee59": "Uppgiften ändrades nyss på annat håll",
+  "c4295f920e793f1f": "Granska de senaste inställningarna och spara igen.",
   "aed7d9326b2354d5": "Kunde inte spara uppgiften",
   "39ca41c35271387c": "Vid en tid",
   "c762ca23f1fbabe1": "En gång",
@@ -13186,11 +13188,14 @@
   "a96c8598ac960564": "Kasta ändringar",
   "ca125bcb6f054c11": "Anslut en miljö för att skapa en schemalagd uppgift.",
   "6736b8861264ef69": "Inga miljöer matchar de aktuella filtren. Ändra filtren för att skapa en uppgift.",
+  "70812fb653314036": "Uppgiften ändrades på annat håll",
+  "b6ae918ef6934c5d": "Formuläret visar de senaste inställningarna med dina ändringar kvar. Granska dem och spara igen.",
   "e8b34875e694bedd": [
     "Den här miljön kör en äldre version av ",
     ["product"],
     ". Uppdatera den för att schemalägga en engångsuppgift, eller välj ett annat schema."
   ],
+  "a44e48c35c90d99c": "Spara igen för att granska de senaste inställningarna.",
   "88371b74f569f3ce": ["Tid, ", ["time"], " ", ["zone"]],
   "a274f39c481a4760": ["Tid, ", ["time"]],
   "350a8c37a8518226": "Upprepa",

@@ -4941,11 +4941,13 @@ export const layerWsRpc = (
               cwd,
             });
           }),
-          [WS_METHODS.threadHandoffOptions]: ({ threadId }) =>
+          // SCIENT-FORK:START — echo `conversationOnly`, so the client knows this server read it.
+          [WS_METHODS.threadHandoffOptions]: ({ threadId, conversationOnly }) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
-              Effect.andThen(threadHandoff.options(threadId)),
-              Effect.map((options) => ({ options })),
+              Effect.andThen(threadHandoff.options(threadId, { conversationOnly })),
+              Effect.map((options) => ({ options, conversationOnly: conversationOnly === true })),
             ),
+          // SCIENT-FORK:END
           [WS_METHODS.threadHandoffStart]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(threadHandoff.start(input)),

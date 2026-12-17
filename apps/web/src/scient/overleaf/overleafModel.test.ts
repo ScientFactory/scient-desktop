@@ -294,6 +294,29 @@ describe("overleafResultView", () => {
       "Nothing was sent: part of the folder needs attention first. Settle it, then sync again.",
     ]);
   });
+
+  it("distinguishes the combined text limit from the recommended project size", () => {
+    const linesFor = (warnings: ScientOverleafReview["warnings"]) =>
+      overleafResultView(synced({ review: review({ warnings }) })).lines;
+    // 8 MB of text across five files: far under the 100 MB recommendation, over the editable total.
+    expect(linesFor([{ kind: "editable-total-exceeded", bytes: 8_000_000 }])).toEqual([
+      "The text files together exceed Overleaf's editing limit.",
+    ]);
+    expect(linesFor([{ kind: "over-recommended-size", bytes: 120_000_000 }])).toEqual([
+      "The project is bigger than Overleaf recommends.",
+    ]);
+    expect(
+      linesFor([
+        { kind: "over-recommended-size", bytes: 120_000_000 },
+        { kind: "too-large-to-edit", path: "data.tex", bytes: 3_000_000 },
+        { kind: "editable-total-exceeded", bytes: 8_000_000 },
+      ]),
+    ).toEqual([
+      "The project is bigger than Overleaf recommends.",
+      "The text files together exceed Overleaf's editing limit.",
+      "data.tex is too big to edit on Overleaf.",
+    ]);
+  });
 });
 
 describe("refusalText", () => {

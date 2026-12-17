@@ -17,6 +17,7 @@ const SERVER_OBSERVED_OPERATIONS: ReadonlySet<string> = new Set([
 const FENCED_FEATURES: ReadonlySet<string> = new Set([
   "accounts.google_signin.blocked",
   "accounts.browser_window",
+  "accounts.huji_setup",
   "accounts.browser_import",
   "accounts.google_copy.checked",
   "accounts.google_copy.ended",
@@ -48,6 +49,9 @@ export function makeAnalyticsUiAdapter(
   );
 
   const record = Effect.fn("AnalyticsUiAdapter.record")(function* (event: ScientAnalyticsUiEvent) {
+    // Only the server can confirm a setup trial or save.
+    if (event.name === "feature.used" && event.properties.feature === "accounts.huji_trial")
+      return { accepted: false } as const;
     if (
       event.name.startsWith("voice.") ||
       event.name === "panel.viewed" ||

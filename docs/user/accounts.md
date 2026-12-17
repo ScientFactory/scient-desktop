@@ -28,7 +28,10 @@ opens the [Secrets](secrets.md) page, where settings read references from a secr
 Removing an account leaves its keychain and 1Password copies in place. Passwords also come in from
 a password export or a browser import. An import adds to a saved login and never takes anything
 away: its two-factor code, other sites and university stay, and a different password replaces
-yours only when both carry a date and the imported one is newer.
+an earlier import only when both password change dates are known and the new one is later.
+A refresh leaves corrections made in Scient, working passwords and university shares alone.
+Under **Browser profiles**, turn off **Include passwords on refresh** to skip password updates.
+Refreshing does not send changes back to your browser.
 
 **Saved passwords** lists one row per login: one username on one site, with the profiles it is
 saved in and when it last worked. Click a login to open it in place: its username, password with
@@ -106,6 +109,9 @@ Open a saved login to see agent access for its browser profiles. Turning off a s
 leaves existing browser sessions available under each profile's own rules. **Turn off login and
 profile access** affects every site in the listed profiles. It leaves your own sessions open.
 Other profiles and separate API keys have their own controls.
+
+**Allowed** lets agents ask Scient to sign in for them. **Allow agents to read password** is a
+separate choice. Leave it off to let Scient fill the password without giving agents its value.
 
 Everything you add starts **Allowed**. **Ask me** asks you each time, **Off** keeps agents out, and
 scope limits it to some projects; the global switch turns all agent access off. These govern agents
@@ -328,13 +334,19 @@ the rest: a push, a CAPTCHA or a passkey. The password you type is kept once the
 A CAPTCHA or passkey needs the desktop. A page that stays blank says **Page didn't load**;
 **Open in browser** shows it in the browser.
 
-### Sign-in codes
+### Verification codes
+
+Open **Verification codes** to see logins with an authenticator saved in Scient. Choose **Show**
+to see the current code and how long it lasts, or **Copy** to paste it yourself. The code hides
+when it expires or you leave the window. For HUJI, this shows the rotating digits only.
+
+### Codes from messages and mail
 
 Codes come from, in order: the saved 2FA key; **Codes from this Mac**, Messages and Mail on the
-computer Scient's server runs on; a code an agent reads from your own mail; and you. **Sign-in
-codes** says **Enabled**, **Off** or **Needs Full Disk Access** on that computer. On that Mac,
-select **Open Full Disk Access** and turn on Scient. If it’s missing, select **Can’t find Scient?**
-and drag Scient into the list. When you return, Scient checks access again. Restart only if
+computer Scient's server runs on; a code an agent reads from your own mail; and you. **Codes from
+messages and mail** shows the status on that computer. On that Mac, select **Open Full Disk Access**.
+Drag Scient from the helper into the list. If Scient is already listed, turn on its switch.
+When you return, Scient checks access again. Restart only if
 prompted. On another computer, the dialog names the Mac where you need to allow access. It's on unless you turn it off. Texts reach
 the Mac through Text Message Forwarding on your iPhone.
 
@@ -343,7 +355,7 @@ or found no matching code. If several codes arrive, choose the one for this sign
 always enter the code yourself.
 
 Scient can also take codes from a mailbox you connected in **Settings → Extensions** and from
-WhatsApp linked in Scient, on any computer. Each has its own switch in **Sign-in codes**, off until
+WhatsApp linked in Scient, on any computer. Each has its own switch in **Codes from messages and mail**, off until
 you turn it on: **Use this mailbox for sign-in codes**, **Use WhatsApp for sign-in codes**. This is
 separate from what agents may use: Scient reads only the code, agents never see the mail or the
 code, and the message's text stays on the computer that read it. For a mailbox Scient asks only for
@@ -526,9 +538,10 @@ memberships of it. Each line says where the university stands, from the computer
 every window: **Signing in…** while a sign-in runs, then how it ended (signed in, needs you,
 cancelled, failed or timed out), and **Couldn't check** when a quick look couldn't tell. A
 university whose session has ended says **Ready** while Scient can sign you in again by itself the
-moment a paper needs it (its password is saved, **Renew sign-ins automatically** is on, nothing holds
-it and its last sign-in needed no texted code, or only a code from its saved 2FA key), with the
-session's state beside it, and **Sign in needed** only when it can't.
+moment a paper needs it. This requires **Renew sign-ins automatically**, a saved password or a
+tested HUJI PIN and code, and no pause on sign-in. Any extra step must be one Scient can complete
+with a saved 2FA key. The session state appears beside **Ready**. If you need to help, the menu
+says **Sign in needed**.
 
 When you connect from the Library, Scient shows **Signing in…** while it checks the session. The browser
 opens if you need to enter something or approve a step. The university may use a journal
@@ -543,6 +556,56 @@ If the sign-in page is new or the username is missing, Scient may ask whether to
 If you tried several passwords, use **Edit saved login** to update it yourself. A password linked
 to an external store stays there. Open the saved login to review password health. Hover over
 **Signed in** in Accounts to see how recently Scient confirmed the session.
+
+**Signed in** means the library session works. A separate **Password updated** notice confirms
+that Scient saved your correction. If Scient couldn’t tell which password worked, edit the
+university entry in **Settings → Accounts & secrets**.
+
+To use one password for a university and a matching website login, edit the university entry.
+Select **Share password** for the website login, check the listed profiles, enter the current
+password and save. This replaces the password in every listed profile. Later password edits
+work both ways. Each profile keeps its own session. Only matching logins saved in Scient on
+the university’s sign-in site are eligible. If the login changes or gains a profile, sharing
+with it pauses. Stop sharing with the changed login and select it again to approve the new list.
+Uncheck a login and save to stop sharing.
+
+If a university or one of its linked logins rejects the password, Scient pauses automatic
+use there and keeps your chosen password. To restore an earlier version, open **Edit**,
+check the list of affected logins and choose **Use this one**. If sharing needs review,
+resolve it in the university entry first. A shared restore updates all listed passwords together.
+Choose **Undo** to put each one back.
+
+In **Settings → Accounts & secrets**, choose **Connect university** if needed. Use **+ → Add university**
+to add another. Choose **Sign in automatically** beside Hebrew University of Jerusalem.
+If you’ve already set it up, choose **Manage sign-in**. If a code was refused, choose **Fix sign-in**.
+
+- Choose **Continue with HUJI**, confirm your university email and enter your nine-digit
+  **ID number (ת״ז)**. After a successful setup, Scient fills in the saved ID for this
+  login. You can edit it before continuing. Select **Continue**.
+  On HUJI’s page, select **Send verification code**. Enter the code sent to your phone or email.
+  If your device suggests a code, you can select it. On a Mac, **Open Messages** switches to Messages.
+  Return to HUJI to enter the code yourself. Scient doesn’t search your inbox during setup.
+  Scient reads the setup and tests one sign-in automatically.
+  If the QR stays hidden, scroll down and choose **Show QR**. You don’t need to scan it. If Scient can’t read the PIN, note it on the page and choose **Continue** to enter it.
+  On success, setup closes and **Automatic sign-in is ready** appears briefly on the university row. To leave the
+  HUJI window, choose **×** or press **Escape**. Closing it won’t undo a test already underway.
+- **Use existing setup** accepts the original QR image, a Google Authenticator export of just
+  the HUJI entry, or the original key under **Advanced → Enter setup key**. If the timing is
+  missing, Scient asks for a current code from that entry. A changing code on its own cannot set up
+  another authenticator. If that is all you have, keep your entry and sign in manually. Enrolling again may replace it at HUJI.
+
+Your university session can expire. With automatic renewal enabled, Scient can use a verified setup
+to sign in again when needed. If you sign out yourself, choose **Sign in** to reconnect.
+
+Scient tests one private sign-in before saving the setup. A failed test leaves your previous
+setup in Scient intact. Changes at HUJI are separate. To remove the ID, PIN and key from
+Scient, choose **Edit → Turn off automatic sign-in** and save. Your email password stays separate.
+
+You can use HUJI codes without saving a regular password. Scient marks this method ready only
+after it has signed in with the saved ID, PIN and code. An open session alone cannot confirm
+the setup. If HUJI rejects the code, automatic attempts pause. Check the setup and choose
+**Sign in** to try again. Editing your email or regular password leaves the pause in place.
+For new or rejected HUJI codes, **Check** and **Check my accounts** only check the session.
 
 If the connection is unclear, **Check again** checks library access without submitting a password.
 A confirmed sign-in lets waiting papers continue. Your university may provide access to only some

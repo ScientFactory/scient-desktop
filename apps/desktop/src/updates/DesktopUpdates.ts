@@ -552,26 +552,31 @@ export const make = Effect.gen(function* () {
   // Serialize writes and publishes against subscription so snapshots cannot overlap the first change.
   const stateMutex = yield* Semaphore.make(1);
 
-  const emitState = Ref.get(updateStateRef).pipe(
-    Effect.flatMap((state) => electronWindow.sendAll(IpcChannels.UPDATE_STATE_CHANNEL, state)),
+  // SCIENT-FORK:START — commit and notify in the same order, including progress callbacks.
+  const broadcast = (state: DesktopUpdateState) =>
+    electronWindow.sendAll(IpcChannels.UPDATE_STATE_CHANNEL, state);
+  const emitState = stateMutex.withPermits(1)(
+    Ref.get(updateStateRef).pipe(Effect.flatMap(broadcast)),
   );
-
-  const setState = (state: DesktopUpdateState): Effect.Effect<void> =>
-    stateMutex
-      .withPermits(1)(
-        Ref.set(updateStateRef, state).pipe(Effect.andThen(PubSub.publish(stateChanges, state))),
-      )
-      .pipe(Effect.andThen(emitState));
 
   const updateState = (
     f: (state: DesktopUpdateState) => DesktopUpdateState,
   ): Effect.Effect<DesktopUpdateState> =>
-    Ref.get(updateStateRef).pipe(
-      Effect.flatMap((state) => {
-        const nextState = f(state);
-        return setState(nextState).pipe(Effect.as(nextState));
+    stateMutex.withPermits(1)(
+      Effect.gen(function* () {
+        const current = yield* Ref.get(updateStateRef);
+        const next = f(current);
+        if (next === current) return current;
+        yield* Ref.set(updateStateRef, next);
+        yield* PubSub.publish(stateChanges, next);
+        yield* broadcast(next);
+        return next;
       }),
     );
+
+  const setState = (state: DesktopUpdateState): Effect.Effect<void> =>
+    updateState(() => state).pipe(Effect.asVoid);
+  // SCIENT-FORK:END
 
   const appUpdateYmlConfig = yield* fileSystem
     .readFileString(environment.appUpdateYmlPath, "utf-8")
@@ -1886,6 +1891,17 @@ export const make = Effect.gen(function* () {
     });
     yield* forkPoller("resume", (poll) =>
       Queue.take(resumes).pipe(
+        // SCIENT-FORK:START — wake may not focus a window. Replay only the local snapshot;
+        // even a failure to enumerate windows must leave the scheduled network check intact.
+        Effect.andThen(
+          emitState.pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              () => logUpdaterWarning("Unable to refresh update status on resume"),
+            ),
+          ),
+        ),
+        // SCIENT-FORK:END
         Effect.andThen(Effect.sleep(AUTO_UPDATE_STARTUP_DELAY)),
         Effect.andThen(poll),
         Effect.forever,
@@ -2061,10 +2077,15 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fn("desktop.updates.applyDownloadProgress")(function* (progress) {
           if (yield* installerReserved) return;
-          const state = yield* Ref.get(updateStateRef);
+          // SCIENT-FORK:START — a late progress event cannot revive a finished download.
+          const state = yield* updateState((current) =>
+            current.status === "downloading"
+              ? reduceDesktopUpdateStateOnDownloadProgress(current, progress.percent)
+              : current,
+          );
+          if (state.status !== "downloading") return;
+          // SCIENT-FORK:END
           const percent = Math.floor(progress.percent);
-          // SCIENT-FORK: publish every real progress event; only logs use 10% milestones.
-          yield* setState(reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent));
           const milestone = percent - (percent % 10);
           const lastLoggedMilestone = yield* Ref.get(lastLoggedDownloadMilestoneRef);
           if (milestone > lastLoggedMilestone) {

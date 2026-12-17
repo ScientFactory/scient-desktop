@@ -854,6 +854,9 @@ import {
   WsProjectsOpenWithRpc,
 } from "./scient/workspaceEntryChanges.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — a thread move can carry only the conversation.
+import { ThreadHandoffConversationOnly } from "./scient/threadHandoff.ts";
+// SCIENT-FORK:END
 
 export const WS_METHODS = {
   projectsListDirectory: "projects.listDirectory",
@@ -1469,8 +1472,14 @@ const ThreadHandoffOption = Schema.Struct({
 export type ThreadHandoffOption = typeof ThreadHandoffOption.Type;
 
 const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
-  payload: Schema.Struct({ threadId: ThreadId }),
-  success: Schema.Struct({ options: Schema.Array(ThreadHandoffOption) }),
+  // SCIENT-FORK:START — `conversationOnly` asks where the conversation alone could go. The reply
+  // echoes it, so a client knows this server read it: an older one ignores the field.
+  payload: Schema.Struct({ threadId: ThreadId, conversationOnly: ThreadHandoffConversationOnly }),
+  success: Schema.Struct({
+    options: Schema.Array(ThreadHandoffOption),
+    conversationOnly: ThreadHandoffConversationOnly,
+  }),
+  // SCIENT-FORK:END
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
@@ -1481,6 +1490,10 @@ const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
     projectId: Schema.optional(ProjectId),
     /** The agent's request this accepts, when the move answers one. */
     turnItemId: Schema.optional(TurnItemId),
+    // SCIENT-FORK:START — leave the thread's files, edits and branches here. Send it only to a
+    // server whose options reply echoes it.
+    conversationOnly: ThreadHandoffConversationOnly,
+    // SCIENT-FORK:END
   }),
   success: OrchestrationV2ThreadHandoff,
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),

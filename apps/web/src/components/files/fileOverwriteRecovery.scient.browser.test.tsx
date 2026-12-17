@@ -397,6 +397,8 @@ async function setup() {
       if (withRead) await read();
     },
     flush: () => act(() => workspaceFileSessionFlush.flushWhere(() => true)),
+    keptDraft: async () =>
+      (await indexedDbMarkdownDrafts.read(projectFileOperationKey(target)))?.draftSource,
     /** The app quits and starts again: only the kept draft and the disk remain. */
     restart: async () => {
       await screen[Symbol.asyncDispose]();
@@ -687,12 +689,15 @@ describe("an overwrite the server refuses (D3)", () => {
 
   it("keeps the choice available when typing invalidates a pending discard", async () => {
     await using fixture = await refusedOnDeletedFile();
+    // Only a file recorded as missing needs a fresh read before discard can apply.
+    await vi.waitFor(() => expect(fixture.enabled("Recreate file")).toBe(true));
     await fixture.outside(text("outside"));
     await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
     await fixture.click("Review changes");
     const reads = fixture.holdReads();
     await fixture.click("Use disk version");
     await vi.waitFor(() => expect(reads.length).toBeGreaterThan(0));
+    expect(fixture.editorText).toBe("base mine");
     await fixture.type(" more");
     await fixture.releaseReads();
     expect(fixture.pending).toBe(true);
@@ -728,6 +733,8 @@ describe("an overwrite the server refuses (D3)", () => {
         await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
       }
       await fixture.type(" more");
+      // Restart drops the in-memory session, including any queued draft writes.
+      await vi.waitFor(async () => expect(await fixture.keptDraft()).toBe("base mine more"));
       await fixture.restart();
       await vi.waitFor(() =>
         expect(fixture.editorText ?? fixture.visible("no longer on disk")).toBeTruthy(),

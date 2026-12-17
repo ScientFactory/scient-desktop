@@ -75,6 +75,9 @@ export {
 // SCIENT-FORK:START — a notice can offer an Antigravity plugin sign-in.
 import { OrchestrationV2PluginSignIn } from "./scient/pluginSignIn.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — a thread move can carry only the conversation.
+import { ThreadHandoffConversationOnlyState } from "./scient/threadHandoff.ts";
+// SCIENT-FORK:END
 import {
   makeMessageForkItems,
   makeTurnItemBaseFields,
@@ -249,6 +252,9 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     continuationPrompt: Schema.optional(Schema.String),
     /** When the user accepted, as ISO text; a message after it keeps the thread here. */
     acceptedAt: Schema.optional(Schema.String),
+    // SCIENT-FORK:START
+    conversationOnly: ThreadHandoffConversationOnlyState,
+    // SCIENT-FORK:END
   }),
   Schema.Struct({
     state: Schema.Literal("departing"),
@@ -259,6 +265,9 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     continuationPrompt: Schema.optional(Schema.String),
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
     sentBundle: Schema.optionalKey(OrchestrationV2ThreadHandoffBundle),
+    // SCIENT-FORK:START
+    conversationOnly: ThreadHandoffConversationOnlyState,
+    // SCIENT-FORK:END
   }),
   Schema.Struct({
     state: Schema.Literal("departed"),
@@ -273,6 +282,9 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     environmentId: EnvironmentId,
     label: Schema.String,
     lastError: Schema.String,
+    // SCIENT-FORK:START — Try again offers the same kind of move.
+    conversationOnly: ThreadHandoffConversationOnlyState,
+    // SCIENT-FORK:END
   }),
 ]);
 export type OrchestrationV2ThreadHandoff = typeof OrchestrationV2ThreadHandoff.Type;

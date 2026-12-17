@@ -493,6 +493,24 @@ describe("local dev app identity", () => {
     assert.equal(lines.length, 2);
   });
 
+  it("reports drift for protected launches and respects the identity opt-out", async () => {
+    const lines = [];
+    for (const status of ["protected", "disabled"]) {
+      await shareDevelopmentIdentity(
+        { stateRoot: "/repo/.scient-next" },
+        {
+          loadIdentity: async () => ({
+            importDevIdentity: async () => ({ status }),
+            describeImport: () => undefined,
+            identityUpdateNotice: async () => "Update available",
+          }),
+          writeLine: (line) => lines.push(line),
+        },
+      );
+    }
+    assert.deepEqual(lines, ["Update available"]);
+  });
+
   it("does not start the identity home while a seed fills it", async () => {
     let error;
     try {

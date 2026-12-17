@@ -1,9 +1,16 @@
-import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_UNIFIED_SETTINGS, type BackgroundActivitySettings } from "@t3tools/contracts";
+import {
+  normalizeBackgroundActivitySettings,
+  resolveServerBackgroundActivitySettings,
+} from "@t3tools/shared/backgroundActivitySettings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  backgroundActivityOverrideSettings,
+  backgroundActivitySharedPolicySettings,
   getChangedBrowserSettingLabels,
   getChangedTypographySettingLabels,
+  resolveBackgroundActivityProfileOption,
   shouldShowDesktopUpdateChannelSelector,
 } from "./SettingsPanels.logic";
 
@@ -79,5 +86,51 @@ describe("getChangedBrowserSettingLabels", () => {
       "Floating preview",
       "Open pull requests in Scient",
     ]);
+  });
+});
+
+describe("background activity low-power choices", () => {
+  // The dialog no longer shows the low-power switches; a choice stored before stays in force.
+  const backgroundActivity: BackgroundActivitySettings = {
+    schemaVersion: 1,
+    profile: "custom",
+    baseProfile: "balanced",
+    overrides: { pauseWhenHostLowPower: false, pauseWhenClientLowPower: false },
+  };
+  const settings = { ...DEFAULT_UNIFIED_SETTINGS, backgroundActivity };
+
+  it("keeps them when a shown switch changes", () => {
+    const update = backgroundActivityOverrideSettings(
+      backgroundActivity,
+      resolveServerBackgroundActivitySettings(settings),
+      { pauseWhenOnBattery: true },
+    );
+    expect(normalizeBackgroundActivitySettings(update.backgroundActivity)).toEqual({
+      schemaVersion: 1,
+      profile: "custom",
+      baseProfile: "balanced",
+      overrides: {
+        pauseWhenHostLowPower: false,
+        pauseWhenClientLowPower: false,
+        pauseWhenOnBattery: true,
+      },
+    });
+  });
+
+  it("keeps them across a shared policy change", () => {
+    expect(resolveBackgroundActivityProfileOption(settings)).toBe("advanced");
+    const next = backgroundActivitySharedPolicySettings(settings, "battery-saver");
+    expect(next.overrides).toEqual({
+      pauseWhenHostLowPower: false,
+      pauseWhenClientLowPower: false,
+    });
+    expect(
+      resolveServerBackgroundActivitySettings({ ...settings, backgroundActivity: next }),
+    ).toMatchObject({
+      profile: "battery-saver",
+      pauseWhenOnBattery: true,
+      pauseWhenHostLowPower: false,
+      pauseWhenClientLowPower: false,
+    });
   });
 });

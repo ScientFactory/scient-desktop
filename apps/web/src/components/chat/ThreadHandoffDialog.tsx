@@ -30,6 +30,9 @@ import { Radio, RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
 import { useHandoffProject } from "./useHandoffProject";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+// SCIENT-FORK:START — the user may move the conversation alone.
+import { useConversationOnlyMove } from "~/scient/threadHandoff/useConversationOnlyMove";
+// SCIENT-FORK:END
 
 export function ThreadHandoffDialogHost() {
   const request = useAtomValue(threadHandoffDialog.atom);
@@ -52,12 +55,17 @@ function ThreadHandoffDialog({
   const gt = useGT();
   const view = useOwnerWindow();
   const machines = useEnvironmentMachines();
-  const targets = useEnvironmentQuery(
+  // SCIENT-FORK: the destinations of the move with the thread's Git work.
+  const withCode = useEnvironmentQuery(
     threadHandoffEnvironment.options({
       environmentId: threadRef.environmentId,
       input: { threadId: threadRef.threadId },
     }),
   );
+  // SCIENT-FORK:START — the user may move the conversation alone.
+  const conversationOnly = useConversationOnlyMove(threadRef, withCode);
+  const targets = conversationOnly.targets;
+  // SCIENT-FORK:END
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const options = targets.data?.options ?? [];
@@ -71,6 +79,10 @@ function ThreadHandoffDialog({
     chosen?.projectChoices,
   );
 
+  // SCIENT-FORK:START - a conversation-only move must not offer to clone code.
+  const clone = conversationOnly.active ? undefined : project.clone;
+  // SCIENT-FORK:END
+
   // The move outlasts the dialog: the thread's own notice shows how it goes.
   const move = (projectId?: ProjectId) => {
     if (chosen === undefined) return;
@@ -81,6 +93,8 @@ function ThreadHandoffDialog({
         threadId: threadRef.threadId,
         environmentId: chosen.environmentId,
         ...(projectId === undefined ? {} : { projectId }),
+        // SCIENT-FORK: only when this server offered it and the user chose it.
+        ...conversationOnly.startInput,
       },
     }).then((result) => {
       if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -108,10 +122,16 @@ function ThreadHandoffDialog({
             <T>Continue on another machine</T>
           </DialogTitle>
           <DialogDescription>
-            <T>
-              The conversation moves, along with changes and unpushed commits from its Git checkout.
-              Files outside Git stay here. This copy becomes read-only.
-            </T>
+            {/* SCIENT-FORK:START — say what moves when only the conversation does. */}
+            {conversationOnly.active ? (
+              <T>Only the conversation moves. This copy becomes read-only.</T>
+            ) : (
+              <T>
+                The conversation moves, along with changes and unpushed commits from its Git
+                checkout. Files outside Git stay here. This copy becomes read-only.
+              </T>
+            )}
+            {/* SCIENT-FORK:END */}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -173,6 +193,9 @@ function ThreadHandoffDialog({
             </RadioGroup>
           )}
           {project.picker}
+          {/* SCIENT-FORK:START — move the conversation alone. */}
+          {conversationOnly.choice}
+          {/* SCIENT-FORK:END */}
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={onClose}>
@@ -181,14 +204,12 @@ function ThreadHandoffDialog({
           <Button
             size="sm"
             onClick={() => {
-              if (project.clone) project.clone(move);
+              if (clone) clone(move);
               else move(project.projectId);
             }}
-            disabled={
-              chosen === undefined || (needsProject && !project.projectId && !project.clone)
-            }
+            disabled={chosen === undefined || (needsProject && !project.projectId && !clone)}
           >
-            {project.clone
+            {clone
               ? gt`Add project and move`
               : chosen === undefined
                 ? gt`Move thread`

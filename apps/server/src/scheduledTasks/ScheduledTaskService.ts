@@ -74,6 +74,12 @@ import {
 import { ACCOUNTS_AWAIT_PERSON } from "../scient/accounts/awaitPerson.ts";
 import { AWAITS_PERSON, PINNED_WEBHOOK, ScheduledRunGate } from "../scient/accounts/taskPins.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — a save made over settings changed since its read is refused.
+import {
+  scheduledTaskRevisionRefusal,
+  withScheduledTaskRevision,
+} from "../scient/scheduledTasks/ScheduledTaskRevision.ts";
+// SCIENT-FORK:END
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -223,7 +229,11 @@ export type WebhookTriggerResult =
 const webhookFilters = (filters: ReadonlyArray<ScheduledTaskWebhookFilter> | undefined) =>
   filters?.length ? { filters } : {};
 
-const decodeTask = Schema.decodeUnknownEffect(ScheduledTask);
+// SCIENT-FORK:START — every task read names the revision of its settings.
+const decodeTaskFields = Schema.decodeUnknownEffect(ScheduledTask);
+const decodeTask = (input: unknown) =>
+  decodeTaskFields(input).pipe(Effect.map(withScheduledTaskRevision));
+// SCIENT-FORK:END
 const decodeTaskId = Schema.decodeUnknownOption(ScheduledTaskId);
 const decodeScheduleJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.schedule),
@@ -934,6 +944,32 @@ export const layer = Layer.effect(
             : taskError("Schedule task not found.", { taskId: task.id }),
         ),
       );
+
+    // SCIENT-FORK:START — a save that names the revision it read writes only while the task
+    // still has it: the check and the write share a transaction, so nothing lands between.
+    const withStoredRevision =
+      (expected: string | undefined, id: ScheduledTaskId) =>
+      (save: Effect.Effect<void, ScheduledTaskError>): Effect.Effect<void, ScheduledTaskError> =>
+        expected === undefined
+          ? save
+          : sql
+              .withTransaction(
+                Effect.gen(function* () {
+                  const [row] = yield* getRows(id);
+                  const stored = row === undefined ? null : yield* decodeRow(row);
+                  const refusal = scheduledTaskRevisionRefusal(expected, stored, id);
+                  if (refusal !== undefined) return yield* refusal;
+                  yield* save;
+                }),
+              )
+              .pipe(
+                Effect.mapError((cause) =>
+                  isScheduledTaskError(cause)
+                    ? cause
+                    : taskError("Could not save schedule task.", { taskId: id, cause }),
+                ),
+              );
+    // SCIENT-FORK:END
 
     const deleteRow = (id: ScheduledTaskId) =>
       sql
@@ -1765,7 +1801,8 @@ export const layer = Layer.effect(
           const scheduleSource = current ?? task;
           // A save that pointed the task at another thread mid-run is not refused by this move.
           const movedOff = moved && scheduleSource.threadId === active.threadId;
-          const completed: ScheduledTask = {
+          // SCIENT-FORK:START - moving off a thread can disable a task in this result.
+          const completed = withScheduledTaskRevision({
             ...scheduleSource,
             enabled: scheduleSource.enabled && !movedOff,
             updatedAt: iso(completedAt),
@@ -1782,7 +1819,8 @@ export const layer = Layer.effect(
             lastRunQueued,
             lastRunInProgress: threadId !== null,
             runCount: scheduleSource.runCount + 1,
-          };
+          });
+          // SCIENT-FORK:END
           if (current === null) return { recorded: completed, written: false };
           // startedAtIso in the guard ensures this writes only to the row this
           // run marked as running — a task deleted mid-run and recreated with
@@ -2209,6 +2247,11 @@ export const layer = Layer.effect(
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.
       const existingTask = yield* findTask(id);
+      // SCIENT-FORK:START — a save over settings changed since its read is refused before it
+      // spends anything, such as a webhook secret.
+      const staleEdit = scheduledTaskRevisionRefusal(input.expectedRevision, existingTask, id);
+      if (staleEdit !== undefined) return yield* staleEdit;
+      // SCIENT-FORK:END
       // SCIENT-FORK:START — Scient Accounts: a pinned task never becomes webhook-run, nor does a
       // new task under the id of a deleted one, whose pin Accounts keeps. A fresh id has no pin.
       const pinned =
@@ -2362,9 +2405,13 @@ export const layer = Layer.effect(
         threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
         webhook,
         origin,
+      ).pipe(
+        // SCIENT-FORK:START — checked again as it writes, so a pause mid-save still refuses it.
+        withStoredRevision(input.expectedRevision, id),
+        // SCIENT-FORK:END
       );
       yield* notifyChanged;
-      return { task: (yield* findTask(id)) ?? task };
+      return { task: (yield* findTask(id)) ?? withScheduledTaskRevision(task) };
     });
     // SCIENT-FORK:START — Scient Accounts: a trigger edit and a pin of the same task never cross.
     const upsert: ScheduledTaskService["Service"]["upsert"] = (input, origin) => {
@@ -2421,7 +2468,14 @@ export const layer = Layer.effect(
       }
       yield* notifyChanged;
       return {
-        task: { ...existing, enabled: input.enabled, nextRunAt: next, updatedAt: iso(now) },
+        // SCIENT-FORK:START — the result names the paused or resumed task's own revision.
+        task: withScheduledTaskRevision({
+          ...existing,
+          enabled: input.enabled,
+          nextRunAt: next,
+          updatedAt: iso(now),
+        }),
+        // SCIENT-FORK:END
       };
     });
 

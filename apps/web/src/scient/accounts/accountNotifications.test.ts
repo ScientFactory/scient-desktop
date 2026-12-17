@@ -1,3 +1,4 @@
+import { getMessages } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import {
@@ -7,6 +8,8 @@ import {
   ThreadId,
   type AccountsSnapshot,
 } from "@t3tools/contracts";
+import { watchPasswordUpdates } from "./passwordUpdates";
+import { toastManager } from "~/components/ui/toast";
 import { watchAccountNotifications } from "./accountNotifications";
 
 vi.mock("./accountsState", () => ({
@@ -203,4 +206,44 @@ it("carries the answer: Save to the suggested login, and It took it or It didn't
     { type: "save", pendingId: "password-2", replace: true, updatedAt: lab.updatedAt },
     { type: "discard", pendingId: "password-2" },
   ]);
+});
+
+it("skips existing university outcomes and announces a new one just once", async () => {
+  const registry = AtomRegistry.make();
+  const update = (at: string) =>
+    registry.set(
+      snapshot,
+      AsyncResult.success({
+        ...initial,
+        signInEnds: [
+          {
+            accountId: AccountId.make("acc_university1"),
+            outcome: "signed-in",
+            passwordUpdate: "failed",
+            at,
+          },
+        ],
+      }),
+    );
+  using add = vi.spyOn(toastManager, "add").mockReturnValue("test");
+  update("2026-12-12T12:00:00.000Z");
+  const stop = watchPasswordUpdates(registry, EnvironmentId.make("test"));
+  try {
+    await getMessages();
+    expect(add).not.toHaveBeenCalled();
+    update("2026-12-12T12:00:01.000Z");
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(1));
+    update("2026-12-12T12:00:01.000Z");
+    await getMessages();
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "warning",
+        title: expect.stringContaining("couldn't be saved"),
+      }),
+    );
+  } finally {
+    stop();
+    registry.dispose();
+  }
 });

@@ -1,5 +1,6 @@
 // SCIENT-OWNED: one desktop owner for automatic updates, including tray-only sessions.
 import type { DesktopUpdateState } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
@@ -57,7 +58,15 @@ const grace = Effect.fn("desktop.automaticUpdates.grace")(function* (
       if (!(yield* idle)) return false;
     }
     return true;
-  }).pipe(Effect.ensuring(notice(false)));
+  }).pipe(
+    Effect.ensuring(notice(false)),
+    // A failed broadcast cancels this attempt. Keep the idle worker alive for a fresh countdown.
+    Effect.catchCauseIf(
+      (cause) => !Cause.hasInterrupts(cause),
+      (cause) =>
+        Effect.logWarning("Could not deliver the restart notice", cause).pipe(Effect.as(false)),
+    ),
+  );
 });
 
 export const startAutomaticUpdates = Effect.fn("desktop.automaticUpdates.start")(function* (

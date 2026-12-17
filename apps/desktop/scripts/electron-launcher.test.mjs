@@ -22,6 +22,7 @@ async function runDevElectronStartup({
   desktopDir = "/repo/apps/desktop",
   processes = [],
   signals = [],
+  environment = {},
   spawn,
   ...context
 }) {
@@ -78,6 +79,7 @@ async function runDevElectronStartup({
         env: {
           VITE_DEV_SERVER_URL: "http://localhost:1234",
           SCIENT_LOCAL_DEV_APP_MANAGED: "1",
+          ...environment,
         },
         execPath: "node",
         pid: 1,
@@ -89,6 +91,61 @@ async function runDevElectronStartup({
     },
   );
 }
+
+it.each([
+  ["darwin", {}, true],
+  ["darwin", { SCIENT_DEV_APP_ROLE: "stable" }, false],
+  ["darwin", { SCIENT_DEV_FOREGROUND: "1" }, false],
+  ["win32", {}, true],
+  ["linux", {}, true],
+  ["win32", { SCIENT_DEV_FOREGROUND: "1" }, false],
+])(
+  "passes the candidate focus policy through %s launch with %o",
+  async (platform, environment, quiet) => {
+    const launches = [];
+    let bundleEnv;
+    const lifecycle = await runDevElectronStartup({
+      environment: { ...environment, T3CODE_DESKTOP_REMOTE_DEBUGGING_PORT: "9088" },
+      NodeOS: { platform: () => platform },
+      resolveDevProtocolClient: () =>
+        platform === "darwin" ? { appBundlePath: "/tmp/Scient.app" } : null,
+      writeMacLaunchEnvironment: (_, env) => {
+        bundleEnv = env;
+      },
+      spawn: (command, args, options) => {
+        launches.push({ command, args, env: options.env });
+        return new NodeEvents.EventEmitter();
+      },
+    });
+    await lifecycle.startApp();
+    const [launch] = launches;
+    assert.include(launch.args, "--remote-debugging-port=9088");
+    assert.equal((bundleEnv ?? launch.env).SCIENT_DEV_QUIET_LAUNCH, quiet ? "1" : "0");
+    if (platform === "darwin") {
+      assert.equal(launch.command, "/usr/bin/open");
+      assert.equal(launch.args.includes("-g"), quiet);
+      assert.include(launch.args, "-W");
+    }
+  },
+);
+
+it.each([
+  ["once", [false, true]],
+  ["1", [false, false]],
+])("applies SCIENT_DEV_FOREGROUND=%s across a rebuild", async (value, expected) => {
+  const quiet = [];
+  const lifecycle = await runDevElectronStartup({
+    environment: { SCIENT_DEV_FOREGROUND: value },
+    spawn: (_, args) => {
+      quiet.push(args.includes("-g"));
+      return new NodeEvents.EventEmitter();
+    },
+  });
+  await lifecycle.startApp();
+  await lifecycle.stopApp();
+  await lifecycle.startApp();
+  assert.deepEqual(quiet, expected);
+});
 
 async function developmentCleanupSignals(desktopDir, argvCases) {
   const appBundlePath = "/tmp/Scient (Dev).app";
