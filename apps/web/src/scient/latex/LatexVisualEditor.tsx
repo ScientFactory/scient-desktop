@@ -427,12 +427,12 @@ import {
   type LatexTypingShortcutHost,
 } from "./latexTypingShortcuts";
 import {
-  latexBlockStart,
   latexBlockTarget,
   latexBlockUnwrapEdit,
   latexBlockUnwrapPlan,
   latexParagraphFormatChoices,
   latexParagraphFormatEdit,
+  latexFormattedSelection,
   latexParagraphSelection,
   type LatexBlockSource,
   type LatexBlockTarget,
@@ -9949,11 +9949,13 @@ function LatexVisualEditorReady(
     if (captureInsertion()) setBibliographyDialog({ open: true });
   };
 
+  // `caret`: a position in the new document, or its selection. Set in the edit's own transaction,
+  // since an object selected even for a moment opens its field and takes the next keys.
   // `quiet`: a refusal is not reported, because the writer asked for no source change.
   const commitDocumentSource = (
     edit: LatexSourceEdit,
     owner?: string,
-    caret?: number,
+    caret?: number | ((doc: ProseMirrorNode) => Selection),
     quiet = false,
   ) => {
     if (!editor || readOnly || !commitTyping() || currentSource.current !== edit.source)
@@ -9988,7 +9990,9 @@ function LatexVisualEditorReady(
     const selection =
       caret === undefined
         ? latexProjectionSelection(before, tr.doc, editor.state.selection)
-        : Selection.near(tr.doc.resolve(Math.min(caret, tr.doc.content.size)));
+        : typeof caret === "function"
+          ? caret(tr.doc)
+          : Selection.near(tr.doc.resolve(Math.min(caret, tr.doc.content.size)));
     tr.setSelection(selection);
     const refused = refusedChanges.current;
     quietAdmission.current = quiet;
@@ -10015,18 +10019,38 @@ function LatexVisualEditorReady(
         : {}),
     };
   };
-  /** Commits a block format for top-level children `first` to `last`, if it can be written exactly. */
+  /**
+   * Commits a block format for top-level children `first` to `last`, if it can be written exactly,
+   * keeping the selection in their text. `prefix`: typed characters the format removes, quietly.
+   */
   const formatBlocks = (
     first: number,
     last: number,
     plan: (context: LatexBlockSource, target: LatexBlockTarget) => LatexSourceEdit | null,
-    quiet = false,
+    prefix?: string,
   ) => {
     if (!editor || textReadOnly || !commitTyping()) return false;
     const context = formattingSource();
-    const target = context && latexBlockTarget(editor.state.doc, context.projection, first, last);
+    const { doc, selection } = editor.state;
+    const target = context && latexBlockTarget(doc, context.projection, first, last);
     const edit = target && plan(context, target);
-    return Boolean(edit && commitDocumentSource(edit, undefined, undefined, quiet));
+    if (!edit) return false;
+    // Counted in source blocks: an empty paragraph Enter made is not in the new document.
+    const from = target.index;
+    const below = context.projection.blocks.length - from - target.count;
+    return commitDocumentSource(
+      edit,
+      undefined,
+      (after) =>
+        latexFormattedSelection(
+          doc,
+          after,
+          selection,
+          { first, last, from, to: after.childCount - below },
+          prefix?.length,
+        ),
+      prefix !== undefined,
+    );
   };
   /** Top-level paragraphs as a heading, list or quote, written around their exact source. */
   const formatParagraphs = (format: LatexParagraphFormat) => {
@@ -10103,17 +10127,13 @@ function LatexVisualEditorReady(
             index,
             index,
             (context, target) => latexParagraphFormatEdit(context, target, format, prefix),
-            true,
+            prefix,
           )
         )
           return false;
-        // The caret stays at the start of the text, and Backspace can give the prefix back.
-        const { doc } = current.state;
+        // Backspace can give the prefix back.
         current.view.dispatch(
-          current.state.tr
-            .setSelection(Selection.near(doc.resolve(latexBlockStart(doc, index) + 1)))
-            .setMeta(latexTypingShortcutKey, true)
-            .setMeta("addToHistory", false),
+          current.state.tr.setMeta(latexTypingShortcutKey, true).setMeta("addToHistory", false),
         );
         return true;
       },
@@ -10230,25 +10250,6 @@ function LatexVisualEditorReady(
       )
     )
       return;
-    // Keep the caret in the formatted block, so the menus show its state and a second choice
-    // undoes it. A wrapped literal body is selected whole.
-    const result = editor.state.doc;
-    const mapped = latexTextBlockSelection(editor.state);
-    if (
-      target.first < result.childCount &&
-      (mapped?.first !== target.first || mapped.environment !== environment)
-    ) {
-      const position = latexBlockStart(result, target.first);
-      editor.view.dispatch(
-        editor.state.tr
-          .setSelection(
-            result.child(target.first).isAtom
-              ? NodeSelection.create(result, position)
-              : Selection.near(result.resolve(position + 1)),
-          )
-          .setMeta("addToHistory", false),
-      );
-    }
     // A block that became an object (a quotation) is typed in through its field.
     if (editor.state.selection instanceof NodeSelection) openInsertedObject(editor, offset);
     else editor.view.focus();

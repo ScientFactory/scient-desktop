@@ -1,7 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { NodeSelection, Selection, type EditorState } from "@tiptap/pm/state";
+import { NodeSelection, Selection, TextSelection, type EditorState } from "@tiptap/pm/state";
 import { latexExamItemCommand } from "./latexExamLists";
 import { latexHeadingSource } from "./latexHeadingSource";
 import { latexHasCounterCommand } from "./latexListCounters";
@@ -577,8 +577,49 @@ export function latexParagraphFormatChoices(
 }
 
 /** The position before top-level child `index`. */
-export function latexBlockStart(doc: ProseMirrorNode, index: number) {
+function latexBlockStart(doc: ProseMirrorNode, index: number) {
   let position = 0;
   for (let child = 0; child < index; child++) position += doc.child(child).nodeSize;
   return position;
+}
+
+/**
+ * `selection` after formatting rewrote blocks `first` to `last` of `before` as blocks `from` up to
+ * `to` of `after`. Formatting keeps the paragraphs and their text, so each end stays at its place
+ * in its paragraph, less the `removed` characters of a typed prefix, and never reaches the block
+ * below. Blocks that became one object are selected whole.
+ */
+export function latexFormattedSelection(
+  before: ProseMirrorNode,
+  after: ProseMirrorNode,
+  selection: Selection,
+  blocks: { first: number; last: number; from: number; to: number },
+  removed = 0,
+): Selection {
+  const textblocks = (doc: ProseMirrorNode, first: number, end: number) => {
+    const found: { at: number; size: number }[] = [];
+    doc.forEach((block, start, index) => {
+      if (index < first || index >= end) return;
+      if (block.isTextblock) found.push({ at: start + 1, size: block.content.size });
+      else
+        block.descendants((node, offset) => {
+          if (node.isTextblock) found.push({ at: start + offset + 2, size: node.content.size });
+          return !node.isTextblock;
+        });
+    });
+    return found;
+  };
+  const old = textblocks(before, blocks.first, blocks.last + 1);
+  const next = textblocks(after, blocks.from, blocks.to);
+  if (!next.length) return Selection.near(after.resolve(latexBlockStart(after, blocks.from)));
+  const place = (position: number) => {
+    const index = Math.max(
+      0,
+      old.findLastIndex(({ at }) => at <= position),
+    );
+    const { at, size } = next[Math.min(index, next.length - 1)]!;
+    const offset = Math.min(position - (old[index]?.at ?? position), old[index]?.size ?? 0);
+    return after.resolve(at + Math.max(0, Math.min(offset - removed, size)));
+  };
+  return TextSelection.between(place(selection.anchor), place(selection.head));
 }
