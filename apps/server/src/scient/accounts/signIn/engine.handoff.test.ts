@@ -332,6 +332,48 @@ it.effect.each(["the browser says so", "only its looks fail"] as const)(
     ),
 );
 
+// regression: Facebook's remembered-login page ended the person's sign-in, and dropped its new row,
+// with the page still open in front of them.
+it.effect("a link that leads back to itself is left to the person, who goes on from there", () =>
+  Effect.gen(function* () {
+    const fake = fakeAccounts();
+    const { broker } = personBrowser({});
+    const seen = { presses: 0, waited: 0 };
+    const chooser = PreviewAutomationBroker.of({
+      ...broker,
+      invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) => {
+        if (request.operation === "click") seen.presses++;
+        if (request.operation === "accountWaitForLoad" && fake.handoffs.size > 0) seen.waited++;
+        return request.operation !== "evaluate"
+          ? broker.invoke<A>(request)
+          : Effect.sync(
+              () =>
+                ({
+                  origin: "https://login.example.com",
+                  url: "https://login.example.com/login",
+                  username: null,
+                  password: null,
+                  otp: null,
+                  submit: null,
+                  challenge: null,
+                  // The person answers the page's own question after a few looks.
+                  signedIn: seen.waited > 3,
+                  signInLink: "#link",
+                  signInLinkName: "log in",
+                }) as A,
+            );
+      },
+    });
+    const result = yield* personRun(chooser, fake, {
+      userRun: true,
+      person: { waitMs: 15 * 60_000, lookGapMs: 400, learnOrigins: false },
+    });
+    expect(result).toMatchObject({ outcome: "signed-in" });
+    expect(seen.presses).toBe(2);
+    expect(fake.handoffs.size).toBe(0);
+  }),
+);
+
 it.effect("a university sign-in waits when Google drops the connection, and ends on return", () =>
   Effect.gen(function* () {
     const fake = fakeAccounts();

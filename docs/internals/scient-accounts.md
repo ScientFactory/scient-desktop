@@ -916,7 +916,7 @@ no control is `blank` and never a CAPTCHA: its hand-off is `notLoaded` ("Page di
 Open in browser) until the page paints. Scient fills only when the
 page's origin matches one of the account's sites (a bare domain matches its subdomains), so a
 look-alike page never receives the password. It types with `clear`, submits, waits for the
-navigation, and repeats for multi-step SSO up to ten steps. One sign-in link that leads back to itself twice, with nothing typed between, ends it (`signInLinkLoops`). A password field returning on
+navigation, and repeats for multi-step SSO up to ten steps. One sign-in link that leads back to itself twice, with nothing typed between, ends it (`signInLinkLoops`), or in the person's own sign-in leaves the page to them. Closing the tab while a sign-in waits on the person cancels it (`tabWaits`). A password field returning on
 the same origin after password submission stops further submission. An explicit refusal gives
 `password-rejected`. A silent return gives `failed` after settling, including on the person's
 own tab from Accounts protocol 6. A person's university sign-in holds the saved value after

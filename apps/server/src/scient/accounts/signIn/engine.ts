@@ -518,10 +518,13 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       ...(username === undefined ? {} : { accountName: username }),
       passwordSent: submissions.some(({ fields }) => fields.includes("password")),
     });
-    // Hands off: nothing goes in or out, the username included, until the person acts here.
+    const link = decision.type === "fill" ? signInLinkAt(page, decision) : undefined;
+    // Hands off: nothing goes in or out, the username included, until the person acts here. A link
+    // that only leads back to itself is on a page that asks them something, as a chooser does.
     if (
       decision.type === "fill" &&
-      ((period && decision.fields.length > 0 && !canCombine(page)) ||
+      ((options.person && link !== undefined && signInLinkLoops(link, submissions)) ||
+        (period && decision.fields.length > 0 && !canCombine(page)) ||
         (options.handsOff === true && !savedByPerson) ||
         (correcting && !asksOnlyCode(decision)))
     )
