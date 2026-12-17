@@ -314,8 +314,9 @@ it.effect("a code waits while a person uses the page, whoever gave it, and then 
 
 it.effect("a code typed as the person reaches the page is left for them to send", () =>
   Effect.gen(function* () {
+    const found = finding(sure("111222"));
     const { result, typed, pressed } = yield* run(
-      { codes: finding(sure("111222")).codes },
+      { codes: found.codes },
       "never",
       undefined,
       scope,
@@ -326,6 +327,67 @@ it.effect("a code typed as the person reaches the page is left for them to send"
     expect(typed.filter(Boolean)).toEqual(["111222"]);
     expect(pressed).toEqual([]);
     expect(result.outcome).toBe("needs-user");
+    // The person sends it, so no other sign-in may take the same message again.
+    expect(found.used).toEqual(["messages:111222"]);
+  }),
+);
+
+it.effect("a person's touch does not use up the one fallback of a code that never went in", () =>
+  Effect.gen(function* () {
+    let fills = 0;
+    let budget = 1;
+    const { result, typed } = yield* run(
+      {
+        codes: finding(sure("999999"), sure("111222")).codes,
+        fallback: () => Effect.sync(() => budget-- > 0),
+      },
+      "111222",
+      undefined,
+      scope,
+      undefined,
+      (sent) => (sent.includes("999999") ? { otp: "#otp-again" } : {}),
+      { inUse: (operation) => operation === "accountType" && ++fills === 2 },
+    );
+    expect(typed).toEqual(["999999", "111222"]);
+    expect(result.outcome).toBe("signed-in");
+  }),
+);
+
+it.effect("a card shared while it waits keeps the visitor's half-typed code", () =>
+  Effect.gen(function* () {
+    let kit: ReturnType<typeof fakeAccounts> | undefined;
+    let looks = 0;
+    let touched = false;
+    const { typed } = yield* run(
+      {
+        codes: {
+          ...nothingFound,
+          look: () =>
+            Effect.gen(function* () {
+              looks += 1;
+              if (looks === 2) {
+                const { privateSignIns } = yield* kit!.service.signInAttempts;
+                const card = [...kit!.handoffs.values()][0]!;
+                yield* privateSignIns.shareCard(card, card.tabId!, "Work", Effect.succeed(true));
+                touched = true;
+              }
+              // Ended again before the code arrives: what they typed is still theirs.
+              if (looks === 4)
+                (yield* kit!.service.signInAttempts).privateSignIns.endCard(
+                  [...kit!.handoffs.keys()][0]!,
+                );
+              return looks < 5 ? unsure() : sure("111222");
+            }),
+        },
+      },
+      "111222",
+      undefined,
+      scope,
+      (made) => (kit = made),
+      () => (touched ? { otpTouched: true } : {}),
+    );
+    expect(looks).toBeGreaterThan(5);
+    expect(typed).toEqual([]);
   }),
 );
 

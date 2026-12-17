@@ -578,6 +578,8 @@ interface ViewerState {
   readonly returnControl: () => Promise<void>;
   readonly signal?: AbortSignal;
   readonly privateSignIn?: () => boolean;
+  /** Input accepted from this viewer that has not reached the page yet. */
+  landing: number;
   // SCIENT-FORK:END
   readonly canOperate: boolean;
   readonly pressedKeys: Map<string, { key: string; code: string }>;
@@ -667,6 +669,8 @@ interface ServerTab {
   readonly human: HumanControl;
   readonly activityLifetime: AbortController;
   privateSignIn?: () => boolean;
+  /** Someone on another device typed into this document; its traffic stays private with it. */
+  guestDocument: boolean;
   temporaryViewer: ViewerState | null;
   guardInput: () => void;
   // SCIENT-FORK:END
@@ -1823,6 +1827,7 @@ const make = Effect.gen(function* () {
       human: new HumanControl(control),
       privateSignIn: () =>
         isolatedSignIns.has(snapshot.threadId) || privateSignIns.protected(snapshot.tabId),
+      guestDocument: false,
       activityLifetime: new AbortController(),
       temporaryViewer: null,
       guardInput: constVoid,
@@ -1961,14 +1966,16 @@ const make = Effect.gen(function* () {
       frame(): unknown;
     }) => appLinkUrl(request.url()) === null && isMainFrameNavigation(request);
     const navigationGenerations = new WeakMap<object, number>();
-    // SCIENT-FORK: Requests a private sign-in made, kept out of what agents read later.
+    // SCIENT-FORK:START — Requests a private sign-in made, kept out of what agents read later. A
+    // code typed over a link can still be sent after the link ends, from the same document.
     const privateRequests = new WeakSet<object>();
+    const keptPrivate = () => tab.guestDocument || tab.privateSignIn?.() === true;
+    // SCIENT-FORK:END
     page.on("request", (request) => {
       // SCIENT-FORK:START — Scient Browser: request details for agents studying a site. One made
       // during a private sign-in can hold the code its visitor typed, so it is never recorded.
       const earlier = request.redirectedFrom?.();
-      if (tab.privateSignIn?.() || (earlier && privateRequests.has(earlier)))
-        privateRequests.add(request);
+      if (keptPrivate() || (earlier && privateRequests.has(earlier))) privateRequests.add(request);
       else networkStudyOf(page).onRequest(request);
       // SCIENT-FORK:END
       if (appLinkUrl(request.url()) !== null && isMainFrameNavigation(request)) {
@@ -2014,6 +2021,8 @@ const make = Effect.gen(function* () {
     });
     // frameNavigated is cross-document only; a select's handle dies with its document.
     cdp.on("Page.frameNavigated", ({ frame }) => {
+      // SCIENT-FORK
+      if (!frame.parentId) tab.guestDocument = false;
       if (!frame.parentId) for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
     });
     page.on("framenavigated", (frame) => {
@@ -2099,7 +2108,7 @@ const make = Effect.gen(function* () {
     });
     page.on("console", (message) => {
       // SCIENT-FORK: A page can log what a private visitor typed.
-      if (tab.privateSignIn?.()) return;
+      if (keptPrivate()) return;
       pushBounded(tab.consoleEntries, {
         level: message.type(),
         text: ServerBrowserPage.consoleText(message).slice(0, 2_000),
@@ -2966,6 +2975,7 @@ const make = Effect.gen(function* () {
       return undefined;
     return tab.human.ready &&
       !viewer?.selectMenu &&
+      !viewer?.landing &&
       !viewer?.pressedButtons.size &&
       !viewer?.pressedKeys.size
       ? ("ready" as const)
@@ -3903,6 +3913,7 @@ const make = Effect.gen(function* () {
           !tab.dialog &&
           !tab.fileChooser &&
           !temporary.selectMenu &&
+          temporary.landing === 0 &&
           temporary.pressedButtons.size === 0 &&
           temporary.pressedKeys.size === 0
         )
@@ -4410,8 +4421,17 @@ const make = Effect.gen(function* () {
   ) => {
     const message = asRecord(raw);
     if (!message) return;
-    // SCIENT-FORK: A queued press cannot outlive its authenticated viewer.
+    // SCIENT-FORK:START — A queued press cannot outlive its authenticated viewer. What it enters
+    // belongs to the document it reaches; a release can follow one the press itself opened.
     viewer.signal?.throwIfAborted();
+    if (
+      viewer.privateSignIn &&
+      (message.type === "text" ||
+        (message.type === "key" && message.action !== "up") ||
+        (message.type === "mouse" && message.action === "down"))
+    )
+      tab.guestDocument = true;
+    // SCIENT-FORK:END
     const modifiers = modifiersOf(message);
     switch (message.type) {
       case "mouse": {
@@ -4786,6 +4806,7 @@ const make = Effect.gen(function* () {
       // SCIENT-FORK
       ...(input.signal ? { signal: input.signal } : {}),
       ...(input.privateSignIn ? { privateSignIn: input.privateSignIn } : {}),
+      landing: 0,
       // SCIENT-FORK:START — Explicit release and an expired gesture share the same drain.
       returnControl: async () => {
         if (tab.temporaryViewer === viewer) tab.temporaryViewer = null;
@@ -5128,6 +5149,16 @@ const make = Effect.gen(function* () {
               const dispatch = async (input: Record<string, unknown>) => {
                 await dispatchViewerInput(tab, session, viewer, input);
               };
+              // SCIENT-FORK:START — The agent gets the tab back only once this has landed.
+              const landing = async <A>(work: Promise<A>) => {
+                viewer.landing += 1;
+                try {
+                  return await work;
+                } finally {
+                  viewer.landing -= 1;
+                }
+              };
+              // SCIENT-FORK:END
               if (
                 message.type === "mouse" &&
                 message.action === "move" &&
@@ -5142,20 +5173,26 @@ const make = Effect.gen(function* () {
                 );
               } else if (message.type === "wheel") {
                 // A reversal stays separate so scrolling clamped at an edge behaves as if unmerged.
-                await tab.control.humanLatest(
-                  viewer.id,
-                  `wheel:${num(message.x)}:${num(message.y)}:${modifiersOf(message)}:${Math.sign(num(message.deltaX))}:${Math.sign(num(message.deltaY))}`,
-                  message,
-                  dispatch,
-                  (waiting, next) => ({
-                    ...next,
-                    deltaX: num(waiting.deltaX) + num(next.deltaX),
-                    deltaY: num(waiting.deltaY) + num(next.deltaY),
-                  }),
+                // SCIENT-FORK
+                await landing(
+                  tab.control.humanLatest(
+                    viewer.id,
+                    `wheel:${num(message.x)}:${num(message.y)}:${modifiersOf(message)}:${Math.sign(num(message.deltaX))}:${Math.sign(num(message.deltaY))}`,
+                    message,
+                    dispatch,
+                    (waiting, next) => ({
+                      ...next,
+                      deltaX: num(waiting.deltaX) + num(next.deltaX),
+                      deltaY: num(waiting.deltaY) + num(next.deltaY),
+                    }),
+                  ),
                 );
               } else {
-                const copyRead = await tab.control.human(viewer.id, () =>
-                  dispatchViewerInput(tab, session, viewer, message),
+                // SCIENT-FORK
+                const copyRead = await landing(
+                  tab.control.human(viewer.id, () =>
+                    dispatchViewerInput(tab, session, viewer, message),
+                  ),
                 );
                 await copyRead?.();
               }

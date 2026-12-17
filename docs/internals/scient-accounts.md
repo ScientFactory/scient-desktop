@@ -1003,8 +1003,10 @@ in-memory viewer key sent in its first message. Page input is allowed.
 Clipboard, popups, uploads and downloads are unavailable. A new claim,
 revocation or expiry ends the old stream. A restart invalidates the link.
 Requests and console messages from a protected tab are never recorded, so a
-code typed there cannot reach an agent later through `preview_network`. A link
-lasts three minutes (`LINK_MS`) even when its card waits longer.
+code typed there cannot reach an agent later through `preview_network`. This
+holds for the page the person typed into until it loads another one, because
+they can finish on this computer after the link ends. A link lasts three
+minutes (`LINK_MS`) even when its card waits longer.
 
 While a person uses the page, no code goes in: Scient keeps waiting and tries
 again once they pause. A code box the person started on another device is

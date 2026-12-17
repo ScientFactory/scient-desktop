@@ -1440,7 +1440,7 @@ it.live("protects the page as soon as the job begins sign-in, even before a phon
 it.live("what another device types and opens on a shared sign-in never reaches the agent", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { broker, tabId } = yield* ready;
+      const { browser, broker, tabId } = yield* ready;
       const context = contexts[0]!;
       const { page } = context;
       const { privateSignIns } = yield* SignInAttempts.SignInAttempts;
@@ -1511,14 +1511,36 @@ it.live("what another device types and opens on a shared sign-in never reaches t
       page.emit("download", { cancel, suggestedFilename: () => "paper.pdf" });
       expect(cancel).toHaveBeenCalled();
 
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const viewer = yield* browser.attachViewer({
+            ...viewerInput(tabId, true),
+            privateSignIn: () => privateSignIns.protected(tabId),
+          });
+          yield* viewer.input({ type: "takeControl" });
+          yield* viewer.input({ type: "text", text: "777888" });
+          yield* viewer.input({ type: "key", action: "up", key: "8", code: "Digit8" });
+        }),
+      );
       privateSignIns.endCard(card.handoffId);
       // Answered, and followed by its redirect, only after the sign-in is over.
       respond(typed);
       page.emit("request", request("555666", typed));
+      // The visitor left the code in its box, and it is sent on the original computer.
+      const sentLater = request("777888");
+      page.emit("request", sentLater);
+      respond(sentLater);
+      log("code 777888");
+      const navigated = (frame: object) =>
+        context.sessions[0]!.emit("Page.frameNavigated", { frame });
+      navigated({ id: "ad", parentId: "main" });
+      page.emit("request", request("777888"));
+      navigated({ id: "main" });
       const later = request("later");
       page.emit("request", later);
       respond(later);
       log("ready");
+      const seen = yield* snapshot;
       const listed = yield* broker.invoke<ReadonlyArray<{ url: string }>>({
         scope,
         tabId,
@@ -1526,15 +1548,82 @@ it.live("what another device types and opens on a shared sign-in never reaches t
         input: {},
       });
       expect(listed.map(({ url }) => url)).toEqual(["https://example.test/later"]);
-      const seen = yield* snapshot;
       expect(seen.consoleEntries.map(({ text }) => text)).toEqual(["ready"]);
-      expect(JSON.stringify(seen.networkEntries)).not.toMatch(/111222|333444|555666/);
+      expect(JSON.stringify(seen.networkEntries)).not.toMatch(/111222|333444|555666|777888/);
       // A popup the page opens afterwards is an ordinary tab again.
       const ordinary = makeContext();
       page.emit("popup", ordinary.page);
       expect(ordinary.page.close).not.toHaveBeenCalled();
     }),
   ).pipe(Effect.provide(layer.pipe(Layer.provideMerge(SignInAttempts.layer)))),
+);
+
+it.live("a click still waiting to land keeps the tab from the agent, hidden or not", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const snapshot = broker.invoke<PreviewAutomationSnapshot>({
+        scope,
+        tabId,
+        operation: "snapshot",
+        input: {},
+      });
+      const owner = broker
+        .invoke<PreviewAutomationStatus>({ scope, tabId, operation: "status", input: {} })
+        .pipe(Effect.map(({ control }) => control?.owner));
+      for (const hidden of [true, false]) {
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            using clock = vi.spyOn(performance, "now").mockReturnValue(0);
+            const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+            const { send } = contexts[0]!.sessions.at(-1)!;
+            const original = send.getMockImplementation()!;
+            const stalled = Promise.withResolvers<void>();
+            const resumed = Promise.withResolvers<void>();
+            yield* Effect.addFinalizer(() => Effect.sync(() => resumed.resolve()));
+            yield* viewer.input({ type: "takeControl" });
+            send.mockImplementation(async (method, input) => {
+              if ((input as { type?: string } | undefined)?.type === "mouseMoved") {
+                stalled.resolve();
+                await resumed.promise;
+              }
+              return original(method, input);
+            });
+            const fork = (message: object) =>
+              viewer.input(message).pipe(Effect.forkScoped({ startImmediately: true }));
+            const point = { x: 40, y: 50 };
+            const sent = [
+              yield* fork({ type: "mouse", action: "move", button: "none", buttons: 0, ...point }),
+            ];
+            yield* Effect.promise(() => stalled.promise);
+            for (const [action, buttons] of [
+              ["down", 1],
+              ["up", 0],
+            ] as const)
+              sent.push(yield* fork({ type: "mouse", action, button: "left", buttons, ...point }));
+            if (hidden)
+              sent.push(
+                yield* viewer.setPaused(true).pipe(Effect.forkScoped({ startImmediately: true })),
+              );
+            // Long past the quiet period, the owner looks at the page before the click lands.
+            clock.mockReturnValue(60_000);
+            yield* snapshot;
+            expect(yield* owner).toBe("human");
+            resumed.resolve();
+            yield* Effect.forEach(sent, Fiber.join);
+            // regression: the snapshot took the tab back and the waiting click was dropped.
+            expect(
+              send.mock.calls
+                .map(([, input]) => (input as { type?: string } | undefined)?.type)
+                .filter((type) => type === "mousePressed" || type === "mouseReleased"),
+            ).toEqual(["mousePressed", "mouseReleased"]);
+            yield* snapshot;
+            expect(yield* owner).toBe("agent");
+          }),
+        );
+      }
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect("a tab a person used and left is kept for a while, then closes like any idle tab", () =>
