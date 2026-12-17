@@ -916,6 +916,8 @@ export const buildAppUnderTest = (options?: {
               setProviderAuthenticationFailure: () => Effect.succeed([]),
               // SCIENT-FORK: a model account's sign-in proven again by a turn.
               clearProviderAccountAuthenticationFailure: () => Effect.succeed([]),
+              // Opening a thread loads its provider's adapter ahead of the first turn.
+              preloadAdapter: () => Effect.void,
               streamChanges: Stream.empty,
               ...options?.layers?.providerRegistry,
             }),

@@ -23,9 +23,7 @@ const hostFlag = Flag.String("host").pipe(
   Flag.optional,
 );
 export const baseDirFlag = Flag.String("base-dir").pipe(
-  Flag.withDescription(
-    "Explicit Scient data directory; runtime state is stored under userdata.",
-  ),
+  Flag.withDescription("Explicit Scient data directory; runtime state is stored under userdata."),
   Flag.optional,
 );
 export const devUrlFlag = Flag.String("dev-url").pipe(

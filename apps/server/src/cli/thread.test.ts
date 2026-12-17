@@ -195,14 +195,14 @@ it.effect("list --json lists every pull request linked to a thread, not the 5-en
       baseDir,
     ]).pipe(
       provideToolSession((tool) => {
-        if (tool === "t3_project_list")
+        if (tool === "scient_project_list")
           return Effect.succeed({
             structuredContent: {
               projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
               nextCursor: null,
             },
           });
-        if (tool === "t3_thread_list")
+        if (tool === "scient_thread_list")
           return Effect.succeed({
             structuredContent: {
               projectId,

@@ -294,20 +294,22 @@ it.effect(
     withScratch(({ baseDir }) =>
       Effect.gen(function* () {
         const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
-        const gitWorkflow = yield* GitWorkflow.GitWorkflowService;
         const { projectId } = yield* scratch.ensureScratchProject;
         // Someone runs `git init` in a folder above the data folder, such as the home folder.
         yield* git(baseDir, ["init", "--quiet"]);
 
-        const folder = yield* scratch.folderForThread({
-          projectId,
-          threadId: ThreadId.make("thread-after-home-git-init"),
-          text: "Summarize this",
-        });
-
-        if (Option.isSome(folder)) {
-          assert.notEqual(yield* gitWorkflow.repositoryRoot(folder.value), baseDir);
-        }
+        // SCIENT-FORK:START — Scient refuses the folder: agents' own Git would still find the
+        // repository, since the Git ceiling only covers the server's Git processes.
+        const refused = yield* scratch
+          .folderForThread({
+            projectId,
+            threadId: ThreadId.make("thread-after-home-git-init"),
+            text: "Summarize this",
+          })
+          .pipe(Effect.flip);
+        assert.equal(refused._tag, "ScratchFolderError");
+        assert.deepEqual(yield* (yield* FileSystem.FileSystem).readDirectory(refused.folder), []);
+        // SCIENT-FORK:END
       }),
     ),
 );

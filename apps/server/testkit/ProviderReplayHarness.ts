@@ -44,7 +44,7 @@ import * as CheckpointRollbackService from "../src/orchestration-v2/CheckpointRo
 import * as CommandPolicy from "../src/orchestration-v2/CommandPolicy.ts";
 import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
 import * as ContextHandoffService from "../src/orchestration-v2/ContextHandoffService.ts";
-import * as DelegateLaunchesTestkit from "../src/orchestration-v2/DelegateLaunches.scient.testkit.ts";
+import * as DelegateLaunches from "../src/orchestration-v2/DelegateLaunches.ts";
 import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
@@ -400,8 +400,24 @@ export function layerWithRegistry<Error>(
   const layerProvidedRegistry = registryLayer.pipe(
     Layer.provide(Layer.merge(layerContinuationRequests, layerMcpProviderSessions)),
   );
-  // Replays admit every delegate launch; the launch gate has its own tests.
-  const layerDelegateLaunches = DelegateLaunchesTestkit.layerPassThrough;
+  // SCIENT-FORK:START — the real launch gate, shared by turn start, run execution and recovery as in
+  // the runtime graph, over the instances the test supplies.
+  const layerDelegateLaunches = DelegateLaunches.layer.pipe(
+    Layer.provide(
+      options.providerInstances === undefined
+        ? ProviderInstanceRegistry.layerEmpty
+        : Layer.effect(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) =>
+              ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+                ...empty,
+                ...options.providerInstances,
+              }),
+            ),
+          ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+    ),
+  );
+  // SCIENT-FORK:END
   const layerServerSettings = Layer.unwrap(
     Effect.gen(function* () {
       const policy = yield* ManagedPolicy.fromDocument("/test/policy.json", options.managedPolicy);

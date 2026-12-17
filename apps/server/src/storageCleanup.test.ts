@@ -2818,7 +2818,8 @@ describe("storage cleanup reports and local file policies", () => {
             expect.objectContaining({
               path: folder,
               outcome: "kept",
-              reason: "Contains a project checkout",
+              // SCIENT-FORK: Scient keeps any scratch folder with files before the leased check.
+              reason: "Has local files (project)",
             }),
           ]);
           expect(yield* fixture.fs.exists(nestedProject)).toBe(true);
