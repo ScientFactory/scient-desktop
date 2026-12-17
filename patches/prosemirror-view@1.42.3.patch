@@ -1,7 +1,16 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index 6ee53e1db4c61e2eeca5617e84cb16ce8b4730a0..7d7151d1572f5d40d7ea279a0dced59eb252da3e 100644
+index 6ee53e1db4c61e2eeca5617e84cb16ce8b4730a0..d3f18ff141a833523509cd4bc17a091077ab02e6 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
+@@ -2212,7 +2212,7 @@ function editorOwnsSelection(view) {
+ }
+ function selectionToDOM(view) {
+   var force = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : false;
+-  var sel = view.state.selection;
++  var sel = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : view.state.selection;
+   syncNodeSelection(view, sel);
+   if (!editorOwnsSelection(view)) return;
+   var mouseDown = view.input.mouseDown;
 @@ -3773,6 +3773,10 @@ var InlineType = function () {
    }]);
    return InlineType;
@@ -57,39 +66,62 @@ index 6ee53e1db4c61e2eeca5617e84cb16ce8b4730a0..7d7151d1572f5d40d7ea279a0dced59e
        var result = [];
        for (var i = 0; i < this.local.length; i++) {
          if (!(this.local[i].type instanceof InlineType)) result.push(this.local[i]);
-@@ -5160,6 +5178,17 @@ var EditorView = function () {
+@@ -5160,6 +5178,19 @@ var EditorView = function () {
        var scroll = prev.plugins != state.plugins && !prev.doc.eq(state.doc) ? "reset" : state.scrollToSelection > prev.scrollToSelection ? "to selection" : "preserve";
        var updateDoc = redraw || !this.docView.matchesNode(state.doc, outerDeco, innerDeco);
        if (updateDoc || !state.selection.eq(prev.selection)) updateSel = true;
 +      // Scient: the DOM selection moved and its "selectionchange" is unread, as when an
 +      // arrow key moves the caret just before this update. An update that keeps the
-+      // document and the selection, such as a decoration pass, leaves the moved
-+      // selection for that event instead of putting back the one it replaced.
-+      var unreadSelection = false;
++      // document and the selection, such as a decoration pass, keeps that selection
++      // instead of putting back the one it replaced. It is read in document positions
++      // first: redrawing decorations can move the DOM nodes it points into.
++      var unreadSelection = null;
 +      if (updateSel && !redraw && prev.doc == state.doc && state.selection.eq(prev.selection) &&
-+          !this.composing && !this.input.mouseDown && !this.domObserver.suppressingSelectionUpdates &&
-+          hasFocusAndSelection(this)) {
++          !this.composing && !this.input.mouseDown && !this.cursorWrapper &&
++          !this.domObserver.suppressingSelectionUpdates && hasFocusAndSelection(this)) {
 +        var domSel = this.domSelectionRange();
-+        unreadSelection = !this.domObserver.currentSelection.eq(domSel) && !this.domObserver.ignoreSelectionChange(domSel);
++        if (!this.domObserver.currentSelection.eq(domSel) && !this.domObserver.ignoreSelectionChange(domSel))
++          unreadSelection = selectionFromDOM(this);
 +      }
        var oldScrollPos = scroll == "preserve" && updateSel && this.dom.style.overflowAnchor == null && storeScrollPos(this);
        if (updateSel) {
          this.domObserver.stop();
-@@ -5175,7 +5204,8 @@ var EditorView = function () {
+@@ -5175,13 +5206,19 @@ var EditorView = function () {
            if (chromeKludge && (!this.trackWrites || !this.dom.contains(this.trackWrites))) forceSelUpdate = true;
          }
          var mouseDown = this.input.mouseDown;
 -        if (forceSelUpdate || !(mouseDown && this.domObserver.currentSelection.eq(this.domSelectionRange()) && anchorInRightPlace(this) && mouseDown.delaySelUpdate())) {
-+        if (unreadSelection && !forceSelUpdate) ; // Read by the pending selectionchange.
-+        else if (forceSelUpdate || !(mouseDown && this.domObserver.currentSelection.eq(this.domSelectionRange()) && anchorInRightPlace(this) && mouseDown.delaySelUpdate())) {
++        if (unreadSelection) {
++          // Still unread: the observer reads it as it would have without this update.
++          selectionToDOM(this, forceSelUpdate, unreadSelection);
++          this.domObserver.currentSelection.clear();
++        } else if (forceSelUpdate || !(mouseDown && this.domObserver.currentSelection.eq(this.domSelectionRange()) && anchorInRightPlace(this) && mouseDown.delaySelUpdate())) {
            selectionToDOM(this, forceSelUpdate);
          } else {
            syncNodeSelection(this, state.selection);
+           this.domObserver.setCurSelection();
+         }
+         this.domObserver.start();
++        // Its selectionchange may have fired while the observer was stopped.
++        if (unreadSelection) this.domObserver.flushSoon();
+       }
+       this.updatePluginViews(prev);
+       if (((_a = this.dragging) === null || _a === void 0 ? void 0 : _a.node) && !prev.doc.eq(state.doc)) this.updateDraggedNode(this.dragging, prev);
 diff --git a/dist/index.js b/dist/index.js
-index 012237dd813a21d86d6d527263b49c5af0a0e2f0..d5a960f7fa9dd4d7d6e584dd5b35151f33263105 100644
+index 012237dd813a21d86d6d527263b49c5af0a0e2f0..adca709f38c0b0f8b56e954211097a67bc4c7671 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -4005,6 +4005,10 @@ class InlineType {
+@@ -2262,8 +2262,7 @@ function editorOwnsSelection(view) {
+     return view.editable ? view.hasFocus() :
+         hasSelection(view) && document.activeElement && document.activeElement.contains(view.dom);
+ }
+-function selectionToDOM(view, force = false) {
+-    let sel = view.state.selection;
++function selectionToDOM(view, force = false, sel = view.state.selection) {
+     syncNodeSelection(view, sel);
+     if (!editorOwnsSelection(view))
+         return;
+@@ -4005,6 +4004,10 @@ class InlineType {
      static is(span) { return span.type instanceof InlineType; }
      destroy() { }
  }
@@ -100,7 +132,7 @@ index 012237dd813a21d86d6d527263b49c5af0a0e2f0..d5a960f7fa9dd4d7d6e584dd5b35151f
  class NodeType {
      constructor(attrs, spec) {
          this.attrs = attrs;
-@@ -4020,6 +4024,18 @@ class NodeType {
+@@ -4020,6 +4023,18 @@ class NodeType {
          return new Decoration(from.pos - offset, to.pos - offset, this);
      }
      valid(node, span) {
@@ -119,7 +151,7 @@ index 012237dd813a21d86d6d527263b49c5af0a0e2f0..d5a960f7fa9dd4d7d6e584dd5b35151f
          let { index, offset } = node.content.findIndex(span.from), child;
          return offset == span.from && !(child = node.child(index)).isText && offset + child.nodeSize == span.to;
      }
-@@ -4128,6 +4144,7 @@ class DecorationSet {
+@@ -4128,6 +4143,7 @@ class DecorationSet {
      */
      constructor(local, children) {
          this.local = local.length ? local : none;
@@ -127,7 +159,7 @@ index 012237dd813a21d86d6d527263b49c5af0a0e2f0..d5a960f7fa9dd4d7d6e584dd5b35151f
          this.children = children.length ? children : none;
      }
      /**
-@@ -4285,6 +4302,7 @@ class DecorationSet {
+@@ -4285,6 +4301,7 @@ class DecorationSet {
                      child = this.children[i + 2];
                  break;
              }
@@ -135,7 +167,7 @@ index 012237dd813a21d86d6d527263b49c5af0a0e2f0..d5a960f7fa9dd4d7d6e584dd5b35151f
          let start = offset + 1, end = start + node.content.size;
          for (let i = 0; i < this.local.length; i++) {
              let dec = this.local[i];
-@@ -4332,7 +4350,7 @@ class DecorationSet {
+@@ -4332,7 +4349,7 @@ class DecorationSet {
      localsInner(node) {
          if (this == empty)
              return none;
@@ -144,36 +176,49 @@ index 012237dd813a21d86d6d527263b49c5af0a0e2f0..d5a960f7fa9dd4d7d6e584dd5b35151f
              return this.local;
          let result = [];
          for (let i = 0; i < this.local.length; i++) {
-@@ -5568,6 +5586,17 @@ class EditorView {
+@@ -5568,6 +5585,19 @@ class EditorView {
          let updateDoc = redraw || !this.docView.matchesNode(state.doc, outerDeco, innerDeco);
          if (updateDoc || !state.selection.eq(prev.selection))
              updateSel = true;
 +        // Scient: the DOM selection moved and its "selectionchange" is unread, as when an
 +        // arrow key moves the caret just before this update. An update that keeps the
-+        // document and the selection, such as a decoration pass, leaves the moved
-+        // selection for that event instead of putting back the one it replaced.
-+        let unreadSelection = false;
++        // document and the selection, such as a decoration pass, keeps that selection
++        // instead of putting back the one it replaced. It is read in document positions
++        // first: redrawing decorations can move the DOM nodes it points into.
++        let unreadSelection = null;
 +        if (updateSel && !redraw && prev.doc == state.doc && state.selection.eq(prev.selection) &&
-+            !this.composing && !this.input.mouseDown && !this.domObserver.suppressingSelectionUpdates &&
-+            hasFocusAndSelection(this)) {
++            !this.composing && !this.input.mouseDown && !this.cursorWrapper &&
++            !this.domObserver.suppressingSelectionUpdates && hasFocusAndSelection(this)) {
 +          let domSel = this.domSelectionRange();
-+          unreadSelection = !this.domObserver.currentSelection.eq(domSel) && !this.domObserver.ignoreSelectionChange(domSel);
++          if (!this.domObserver.currentSelection.eq(domSel) && !this.domObserver.ignoreSelectionChange(domSel))
++            unreadSelection = selectionFromDOM(this);
 +        }
          let oldScrollPos = scroll == "preserve" && updateSel && this.dom.style.overflowAnchor == null && storeScrollPos(this);
          if (updateSel) {
              this.domObserver.stop();
-@@ -5599,7 +5628,10 @@ class EditorView {
+@@ -5599,7 +5629,12 @@ class EditorView {
              // can cause a spurious DOM selection update, disrupting mouse
              // drag selection.
              let mouseDown = this.input.mouseDown;
 -            if (forceSelUpdate ||
-+            if (unreadSelection && !forceSelUpdate) {
-+                // Read by the pending selectionchange.
++            if (unreadSelection) {
++                // Still unread: the observer reads it as it would have without this update.
++                selectionToDOM(this, forceSelUpdate, unreadSelection);
++                this.domObserver.currentSelection.clear();
 +            }
 +            else if (forceSelUpdate ||
                  !(mouseDown && this.domObserver.currentSelection.eq(this.domSelectionRange()) &&
                      anchorInRightPlace(this) && mouseDown.delaySelUpdate())) {
                  selectionToDOM(this, forceSelUpdate);
+@@ -5609,6 +5644,8 @@ class EditorView {
+                 this.domObserver.setCurSelection();
+             }
+             this.domObserver.start();
++            // Its selectionchange may have fired while the observer was stopped.
++            if (unreadSelection) this.domObserver.flushSoon();
+         }
+         this.updatePluginViews(prev);
+         if (((_a = this.dragging) === null || _a === void 0 ? void 0 : _a.node) && !prev.doc.eq(state.doc))
 diff --git a/src/decoration.ts b/src/decoration.ts
 index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..fea5c08a2b8b9169a3342e195acd6b869a8f3193 100644
 --- a/src/decoration.ts
@@ -241,7 +286,7 @@ index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..fea5c08a2b8b9169a3342e195acd6b86
      for (let i = 0; i < this.local.length; i++) {
        if (!(this.local[i].type instanceof InlineType))
 diff --git a/src/index.ts b/src/index.ts
-index 54f4d0eccf9ba6845984e32a148c537d1c203ca5..602ba163629bf78316b1fca002ba0e2a40f3baa1 100644
+index 54f4d0eccf9ba6845984e32a148c537d1c203ca5..a3b245f05a85e2aa5367d6adcc3b6cf819cad9a3 100644
 --- a/src/index.ts
 +++ b/src/index.ts
 @@ -6,7 +6,7 @@ import {scrollRectIntoView, posAtCoords, coordsAtPos, endOfTextblock, storeScrol
@@ -249,37 +294,63 @@ index 54f4d0eccf9ba6845984e32a148c537d1c203ca5..602ba163629bf78316b1fca002ba0e2a
  import {initInput, destroyInput, dispatchEvent, ensureListeners, clearComposition,
          InputState, doPaste, Dragging, findCompositionNode} from "./input"
 -import {selectionToDOM, anchorInRightPlace, syncNodeSelection} from "./selection"
-+import {selectionToDOM, anchorInRightPlace, syncNodeSelection, hasFocusAndSelection} from "./selection"
++import {selectionToDOM, selectionFromDOM, anchorInRightPlace, syncNodeSelection, hasFocusAndSelection} from "./selection"
  import {Decoration, viewDecorations, DecorationSource} from "./decoration"
  import {DOMObserver, safariShadowSelectionRange} from "./domobserver"
  import {readDOMChange} from "./domchange"
-@@ -179,6 +179,17 @@ export class EditorView {
+@@ -179,6 +179,19 @@ export class EditorView {
          : (state as any).scrollToSelection > (prev as any).scrollToSelection ? "to selection" : "preserve"
      let updateDoc = redraw || !this.docView.matchesNode(state.doc, outerDeco, innerDeco)
      if (updateDoc || !state.selection.eq(prev.selection)) updateSel = true
 +    // Scient: the DOM selection moved and its "selectionchange" is unread, as when an
 +    // arrow key moves the caret just before this update. An update that keeps the
-+    // document and the selection, such as a decoration pass, leaves the moved
-+    // selection for that event instead of putting back the one it replaced.
-+    let unreadSelection = false
++    // document and the selection, such as a decoration pass, keeps that selection
++    // instead of putting back the one it replaced. It is read in document positions
++    // first: redrawing decorations can move the DOM nodes it points into.
++    let unreadSelection: Selection | null = null
 +    if (updateSel && !redraw && prev.doc == state.doc && state.selection.eq(prev.selection) &&
-+        !this.composing && !this.input.mouseDown && !this.domObserver.suppressingSelectionUpdates &&
-+        hasFocusAndSelection(this)) {
++        !this.composing && !this.input.mouseDown && !this.cursorWrapper &&
++        !this.domObserver.suppressingSelectionUpdates && hasFocusAndSelection(this)) {
 +      let domSel = this.domSelectionRange()
-+      unreadSelection = !this.domObserver.currentSelection.eq(domSel) && !this.domObserver.ignoreSelectionChange(domSel)
++      if (!this.domObserver.currentSelection.eq(domSel) && !this.domObserver.ignoreSelectionChange(domSel))
++        unreadSelection = selectionFromDOM(this)
 +    }
      let oldScrollPos = scroll == "preserve" && updateSel && this.dom.style.overflowAnchor == null && storeScrollPos(this)
  
      if (updateSel) {
-@@ -209,7 +220,10 @@ export class EditorView {
+@@ -209,7 +222,11 @@ export class EditorView {
        // can cause a spurious DOM selection update, disrupting mouse
        // drag selection.
        let mouseDown = this.input.mouseDown
 -      if (forceSelUpdate ||
-+      if (unreadSelection && !forceSelUpdate) {
-+        // Read by the pending selectionchange.
-+      }
-+      else if (forceSelUpdate ||
++      if (unreadSelection) {
++        // Still unread: the observer reads it as it would have without this update.
++        selectionToDOM(this, forceSelUpdate, unreadSelection)
++        this.domObserver.currentSelection.clear()
++      } else if (forceSelUpdate ||
            !(mouseDown && this.domObserver.currentSelection.eq(this.domSelectionRange()) &&
              anchorInRightPlace(this) && mouseDown.delaySelUpdate())) {
          selectionToDOM(this, forceSelUpdate)
+@@ -218,6 +235,8 @@ export class EditorView {
+         this.domObserver.setCurSelection()
+       }
+       this.domObserver.start()
++      // Its selectionchange may have fired while the observer was stopped.
++      if (unreadSelection) this.domObserver.flushSoon()
+     }
+ 
+     this.updatePluginViews(prev)
+diff --git a/src/selection.ts b/src/selection.ts
+index 83b4120d2d27af01722b1b8839766aa0e67a9a90..6c3f9951bf4976d3b37ff2b6cda083095acc6285 100644
+--- a/src/selection.ts
++++ b/src/selection.ts
+@@ -52,8 +52,7 @@ function editorOwnsSelection(view: EditorView) {
+     hasSelection(view) && document.activeElement && document.activeElement.contains(view.dom)
+ }
+ 
+-export function selectionToDOM(view: EditorView, force = false) {
+-  let sel = view.state.selection
++export function selectionToDOM(view: EditorView, force = false, sel: Selection = view.state.selection) {
+   syncNodeSelection(view, sel)
+ 
+   if (!editorOwnsSelection(view)) return

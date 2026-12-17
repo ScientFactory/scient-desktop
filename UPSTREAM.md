@@ -2410,9 +2410,13 @@ The same patch keeps a caret that a key moved when an update lands before the
 browser's `selectionchange` for it. Upstream only covers a mouse drag in this
 case, so a paging or preview pass that kept the document and the selection put
 back the caret the key replaced. The next character then went to the old
-place. An update that changes the document or the selection still writes its
-selection. `latexUnreadCaret.browser.test.ts` covers both. Drop this part when
-upstream keeps unread keyboard selection changes.
+place. The patched update reads that unread selection in document positions
+before redrawing, writes it back after, and flushes the observer soon in case
+the event fired while the observer was stopped. An update that changes the
+document or the selection still writes its own. `latexUnreadCaret.browser.test.ts`
+covers a caret, an extended selection, text redrawn around them and an update
+inside the event. Drop this part when upstream keeps unread keyboard selection
+changes.
 
 Browser HTML-to-PDF export prints the selected live tab through its physical owner:
 `apps/desktop/src/scient/documentExport` for native desktop tabs, or the environment's
