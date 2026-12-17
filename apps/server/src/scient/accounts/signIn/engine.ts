@@ -34,7 +34,10 @@ import {
   decideSignInContinuation,
   MAX_SIGN_IN_STEPS,
   pageOffersNoSignIn,
+  SIGN_IN_LOOPED,
   SIGN_IN_TOO_LONG,
+  signInLinkAt,
+  signInLinkLoops,
   type SignInSubmission,
 } from "./decision.ts";
 import {
@@ -1463,6 +1466,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           continue;
         }
       }
+      const link = signInLinkAt(page, action);
+      if (link !== undefined && signInLinkLoops(link, submissions))
+        return { outcome: "failed" as const, message: SIGN_IN_LOOPED, tabId: target };
       const typesSecret = action.fields.some(({ field }) => field !== "username");
       /** Why Scient may no longer send by itself, asked at the last moment before each send. */
       const stopNow =
@@ -1618,6 +1624,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         fields: action.fields.map(({ field }) => field),
         otpPeriod,
         ...(action.fields.some(({ field }) => field === "otp") ? { saved: true as const } : {}),
+        ...(link === undefined ? {} : { link }),
       });
       if (filledPassword && action.fields.some(({ field }) => field === "password"))
         options.onTyped?.(page.origin, filledPassword.expected);

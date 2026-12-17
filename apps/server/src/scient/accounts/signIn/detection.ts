@@ -72,6 +72,8 @@ export const SignInDetection = Schema.Struct({
   remember: Schema.optional(Schema.String),
   stay: Schema.optional(Schema.String),
   signInLink: Schema.optional(Schema.String),
+  /** What that link says, one of the few names it is found by. */
+  signInLinkName: Schema.optional(Schema.String),
   anotherWay: Schema.optional(Schema.String),
   limited: Schema.optional(Schema.Boolean),
   broken: Schema.optional(Schema.Boolean),
@@ -271,6 +273,8 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
   const visibleLines = (root, skip) => {
     const lines = [];
     let block;
+    // A page between two loads has no body yet.
+    if (!root) return lines;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const parent = node.parentElement;
@@ -611,7 +615,7 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
     ...(notice ? { notice } : {}),
     ...(managedDevice ? { managedDevice: true } : {}),
     ...(accountChoices.length > 0 ? { accountChoices } : {}),
-    ...(signInLink ? { signInLink: path(signInLink) } : {}),
+    ...(signInLink ? { signInLink: path(signInLink), signInLinkName: signInLink.textContent.trim().toLowerCase() } : {}),
     ...(anotherWay ? { anotherWay: path(anotherWay) } : {}),
     ...(push && numbers.size === 1 ? { number: [...numbers][0] } : {}),
     ...(remember ? { remember: path(remember) } : {}),

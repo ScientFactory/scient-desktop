@@ -42,6 +42,47 @@ const detect = async (body: string) => {
   }
 };
 
+it("reads a page between two loads, which has no body yet", async () => {
+  const tab = await browser.newPage();
+  try {
+    await tab.evaluate("document.body.remove()");
+    // regression: the reader threw here, mid-redirect, during a real sign-in.
+    const seen = await tab.evaluate<SignInDetection>(signInDetectionScript);
+    expect(seen).toMatchObject({ username: null, password: null, signedIn: false });
+  } finally {
+    await tab.close();
+  }
+});
+
+it("follows a home page's Sign in past its sign-up and newsletter boxes", async () => {
+  const home = (form: string) => detect(`<a href="/login">Sign in</a>${form}`);
+  for (const form of [
+    '<form action="/signup" aria-label="Sign up for Example"><input type="email" name="user_email"></form>',
+    '<form action="/newsletter/subscribe"><input type="email"></form>',
+    '<form action="/auth/signup"><input type="email"></form>',
+    '<form action="/go"><input type="email"><button>Subscribe</button></form>',
+  ]) {
+    const { interactive } = await home(form);
+    // regression: github.com's sign-up box passed for a login, so Scient stopped there and filled it.
+    expect(interactive.username).toBeNull();
+    expect(interactive.signInLink).toBeTruthy();
+  }
+  for (const form of [
+    '<form action="/session"><input type="email"></form>',
+    '<form action="/login-or-register"><input type="email"></form>',
+    '<form action="/signup"><input type="email"><input type="password"></form>',
+    '<form aria-label="Registered users"><input type="email"><button>Next</button></form>',
+    '<form action="/register"><input autocomplete="username"><button>Next</button></form>',
+    '<form action="/go"><input type="email"><button>Next</button><button>Create account</button></form>',
+  ])
+    expect((await home(form)).interactive.username).not.toBeNull();
+  // A code box is one wherever the form goes.
+  const device = await home(
+    '<form action="/register-device"><input autocomplete="one-time-code"><button>Verify</button></form>',
+  );
+  expect(device.interactive.otp).not.toBeNull();
+});
+
 it.each([
   moodle("4.5"),
   moodle("5.0"),

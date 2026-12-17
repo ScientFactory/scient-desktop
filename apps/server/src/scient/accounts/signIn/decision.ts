@@ -140,7 +140,30 @@ export interface SignInSubmission {
   sourced?: true;
   /** Still with the site, unanswered, when Scient stopped: no code is sent after it. */
   unanswered?: true;
+  /** The sign-in link this step pressed (`signInLinkAt`), on a page with nothing to fill. */
+  link?: string;
 }
+
+/**
+ * The sign-in link a step presses, by what it says and the page it is on, without what a redirect
+ * adds to the address; nothing for any other step. One page can show one step's link after another.
+ */
+export const signInLinkAt = (
+  page: SignInDetection,
+  action: { readonly fields: ReadonlyArray<unknown>; readonly submit: string | null },
+) =>
+  page.signInLink === undefined || action.fields.length > 0 || action.submit !== page.signInLink
+    ? undefined
+    : `${page.url?.split(/[?#]/)[0] ?? page.origin} ${page.signInLinkName ?? page.signInLink}`;
+
+/**
+ * One sign-in link that keeps leading back to itself, with nothing typed in between. A second press
+ * covers a page that was still starting up.
+ */
+export const signInLinkLoops = (link: string, submissions: ReadonlyArray<SignInSubmission>) =>
+  submissions
+    .slice(submissions.findLastIndex((entry) => entry.fields.length > 0) + 1)
+    .filter((entry) => entry.link === link).length >= 2;
 
 export function decideSignInContinuation(
   page: SignInDetection,
