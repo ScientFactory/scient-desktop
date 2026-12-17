@@ -1028,7 +1028,11 @@ describe("suggestedHujiEmail", () => {
     const two = [profile("work", "a@mail.huji.ac.il"), profile("lab", "b@mail.huji.ac.il")];
     expect(suggest(row("default"), two)).toBe("");
     expect(suggest(row("work"), [two[0]!], [row("work", "A@mail.huji.ac.il")])).not.toBe("");
-    expect(suggest(row("work"), [two[0]!], [row("work", "c@mail.huji.ac.il")])).toBe("");
+    const logins = [row("lab", "b@mail.huji.ac.il"), row("lab", "c@mail.huji.ac.il")];
+    expect(suggest(row("lab"), [two[0]!], logins)).toBe("");
+    // regression: one connected profile was ignored when saved logins knew another address.
+    expect(suggest(row("default"), [two[0]!], logins)).toBe("a@mail.huji.ac.il");
+    expect(suggest(row("work"), two, [row("work", "c@mail.huji.ac.il")])).toBe("a@mail.huji.ac.il");
     expect(suggest(row("default"), [profile("home", "me@nothuji.ac.il")])).toBe("");
   });
 });

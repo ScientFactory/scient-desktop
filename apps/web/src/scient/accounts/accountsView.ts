@@ -780,8 +780,9 @@ export function profileAddressDomain(
 }
 
 /**
- * The HUJI address to offer for an account: its own, else the only one known in its browser
- * profile, else the only one in any profile. Two different addresses are the person's to choose.
+ * The HUJI address to offer for an account: its own, else the one its browser profile is connected
+ * with or has saved, else the one of any profile. A connected profile says who the person is, so it
+ * comes before saved logins. Two different addresses are the person's to choose.
  */
 export function suggestedHujiEmail(
   snapshot: Pick<AccountsSnapshot, "accounts" | "profiles">,
@@ -790,21 +791,28 @@ export function suggestedHujiEmail(
   const { details } = account;
   if (details.kind !== "website") return "";
   if (hujiEmail(details.username)) return details.username;
-  const only = (profileId?: string) => {
-    const found = new Map<string, string>();
-    const add = (profile: string, email: string | undefined) => {
-      if (hujiEmail(email) && (profileId === undefined || profile === profileId))
-        found.set(email.toLowerCase(), email);
-    };
-    for (const record of snapshot.profiles) add(record.profileId, record.source?.email);
-    for (const row of snapshot.accounts)
-      if (row.details.kind === "website")
-        add(row.details.profileId ?? DEFAULT_BROWSER_PROFILE_ID, row.details.username);
-    return found;
-  };
-  const here = only(details.profileId ?? DEFAULT_BROWSER_PROFILE_ID);
-  const known = here.size > 0 ? here : only();
-  return known.size === 1 ? [...known.values()][0]! : "";
+  const own = details.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
+  const connected = snapshot.profiles.map((record) => ({
+    profileId: record.profileId,
+    email: record.source?.email,
+  }));
+  const saved = snapshot.accounts.flatMap((row) =>
+    row.details.kind === "website"
+      ? [
+          {
+            profileId: row.details.profileId ?? DEFAULT_BROWSER_PROFILE_ID,
+            email: row.details.username,
+          },
+        ]
+      : [],
+  );
+  const here = (entry: { profileId: string }) => entry.profileId === own;
+  for (const entries of [connected.filter(here), saved.filter(here), connected, saved]) {
+    const found = entries.map(({ email }) => email).filter(hujiEmail);
+    if (found.length > 0)
+      return new Set(found.map((email) => email.toLowerCase())).size === 1 ? found[0]! : "";
+  }
+  return "";
 }
 
 /** The sites a browser profile's saved sign-ins are for. */
