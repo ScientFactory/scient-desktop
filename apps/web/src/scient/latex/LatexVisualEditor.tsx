@@ -11535,12 +11535,18 @@ function LatexVisualEditorReady(
   // One choice per retained journal: a second Discard or a Retry while one is
   // in flight would act on a record that may already be gone or replaced.
   const journalSettling = useRef(false);
-  // Read the journal again through the opening import. Nothing is removed
-  // unless its exact copy is installed or parked, so a full store keeps it.
+  // Run the opening import again. Nothing is removed unless its exact copy is
+  // installed or parked. While the same record stays pending (storage still
+  // full), this paused editor stays mounted with its scroll, focus and offer;
+  // any other outcome opens the editor again to read what now waits.
   const retryJournalImport = () => {
     if (journalSettling.current) return;
     journalSettling.current = true;
-    props.onJournalResolved();
+    const offered = props.journalOffer?.recovery.identity;
+    void prepareVisualTypingRecovery(props.draftKey).then((next) => {
+      if (next?.recovery.identity === offered) journalSettling.current = false;
+      else props.onJournalResolved();
+    }, props.onJournalResolved);
   };
   const discardRecovery = () => {
     if (!recovery) return;

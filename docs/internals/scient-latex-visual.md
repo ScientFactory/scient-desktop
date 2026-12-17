@@ -2208,8 +2208,10 @@ before its token is retired. When that store is full, the journal stays in
 IndexedDB and its text is offered on the recovery line, with editing paused. That
 offer stays ahead of anything recovered later, including after an outside file
 change, until Discard (token-checked) or Retry. Retry runs the same import, so it
-moves the whole formatted snapshot or keeps the journal. One action runs per
-offer. The editor then opens again and offers the next waiting record.
+moves the whole formatted snapshot or keeps the journal. One action runs at a
+time. While the same token is still pending, the paused editor stays mounted, so
+scroll, focus and the open copy survive and both actions remain. Any other
+outcome opens the editor again, which offers the next waiting record.
 
 Visual keeps a project checkpoint independently of the timers for each
 physical file. It records the revision vector and the complete source of

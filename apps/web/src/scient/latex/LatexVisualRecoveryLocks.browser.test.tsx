@@ -97,77 +97,64 @@ it("never lets recovered work write over a locked piece or a definition", async 
   await expect.element(page.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
 });
 
-it("offers retained text even when startup storage stays full", async () => {
-  const schema = new Schema({ nodes: { doc: { content: "text*" }, text: {} } });
-  const journal = createVisualTypingJournal(KEY);
-  await using stack = new AsyncDisposableStack();
-  stack.defer(async () => {
-    await journal.discard();
-  });
-  expect(
-    await journal.checkpoint("Previous", schema.node("doc", null, schema.text("Keep me"))),
-  ).toBe(true);
-  using _full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-    throw new DOMException("Full", "QuotaExceededError");
-  });
-  await page.viewport(1200, 900);
-  const { container } = stack.use(await _fixtureRender(<Harness />, { router: false }));
-  await page.getByRole("button", { name: "View", exact: true }).click();
-  await expect.element(page.getByText("Keep me")).toBeVisible();
-  expect(container.querySelector(".tiptap")?.getAttribute("contenteditable")).toBe("false");
-  await page.getByRole("button", { name: "Discard", exact: true }).click();
-  await expect
-    .poll(() => container.querySelector(".tiptap")?.getAttribute("contenteditable"))
-    .toBe("true");
-  expect(latest).toBe(SOURCE);
+const schema = new Schema({
+  nodes: { doc: { content: "paragraph+" }, paragraph: { content: "text*" }, text: {} },
+  marks: { bold: {}, italic: {} },
 });
-
-const textSchema = new Schema({ nodes: { doc: { content: "text*" }, text: {} } });
+const RETAINED = schema.node("doc", null, [
+  schema.node("paragraph", null, schema.text("Keep me")),
+  schema.node("paragraph", null, [
+    schema.text("bold", [schema.mark("bold")]),
+    schema.text(" and "),
+    schema.text("italic", [schema.mark("italic")]),
+  ]),
+]);
 const JOURNAL = `latex-visual:${KEY}`;
+const PARKED = `scient:latex-visual-draft:recovered:${KEY}`;
 const tiptap = (container: HTMLElement) =>
   container.querySelector(".tiptap")?.getAttribute("contenteditable");
+const message = (container: HTMLElement) =>
+  container.querySelector(".scient-latex-visual-recovery-message")?.textContent;
 const fullStorage = () =>
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
     throw new DOMException("Full", "QuotaExceededError");
   });
 
-/** A journal holding "Keep me" that the full synchronous store cannot take. */
-async function retainedJournal(stack: AsyncDisposableStack) {
+/** Opens the editor over a two-paragraph, formatted journal the full synchronous store cannot take. */
+async function openRetained(stack: AsyncDisposableStack, earlierSave = false) {
   localStorage.clear();
   clearVisualDraft(KEY);
-  const journal = createVisualTypingJournal(KEY);
   stack.defer(async () => {
     const left = await indexedDbDocumentInputs.read(JOURNAL);
     if (left) await indexedDbDocumentInputs.replace(JOURNAL, left.checkpoint.token);
     clearVisualDraft(KEY);
     localStorage.clear();
   });
-  const doc = textSchema.node("doc", null, textSchema.text("Keep me"));
-  expect(await journal.checkpoint("Previous", doc)).toBe(true);
-  return doc;
+  expect(await createVisualTypingJournal(KEY).checkpoint("Previous", RETAINED)).toBe(true);
+  // An earlier save's live copy, which an outside change turns into recovered work.
+  if (earlierSave) {
+    checkpointVisualDraft(KEY, SOURCE, "r0");
+    expect(flushVisualDraft(KEY)).toBe(true);
+  }
+  const full = stack.adopt(fullStorage(), (spy) => spy.mockRestore());
+  await page.viewport(1200, 900);
+  const { container } = stack.use(await _fixtureRender(<Harness />, { router: false }));
+  await expectJournalOffered(container);
+  return { container, full };
 }
-
-const message = (container: HTMLElement) =>
-  container.querySelector(".scient-latex-visual-recovery-message")?.textContent;
 
 async function expectJournalOffered(container: HTMLElement) {
   await expect.poll(() => message(container)).toBe("Unsaved text · editing paused");
   await page.getByRole("button", { name: "View", exact: true }).click();
-  await expect.element(page.getByText("Keep me")).toBeVisible();
+  const copy = container.querySelector('pre[aria-label="Recovered writing"]')?.textContent;
+  expect(copy).toBe("Keep me\n\nbold and italic");
   await page.getByRole("button", { name: "Hide", exact: true }).click();
   expect(tiptap(container)).toBe("false");
 }
 
 it("keeps a retained journal offered when the file changes while storage stays full", async () => {
   await using stack = new AsyncDisposableStack();
-  await retainedJournal(stack);
-  // An earlier save's live copy, which an outside change turns into recovered work.
-  checkpointVisualDraft(KEY, SOURCE, "r0");
-  expect(flushVisualDraft(KEY)).toBe(true);
-  using _full = fullStorage();
-  await page.viewport(1200, 900);
-  const { container } = stack.use(await _fixtureRender(<Harness />, { router: false }));
-  await expectJournalOffered(container);
+  const { container } = await openRetained(stack, true);
   changeOutside(document_("Changed outside."));
   await expect.element(page.getByText("Changed outside.")).toBeVisible();
   await expectJournalOffered(container);
@@ -176,18 +163,12 @@ it("keeps a retained journal offered when the file changes while storage stays f
 
 it("keeps a retained journal ahead of other parked work, which is offered after it", async () => {
   await using stack = new AsyncDisposableStack();
-  await retainedJournal(stack);
-  checkpointVisualDraft(KEY, SOURCE, "r0");
-  expect(flushVisualDraft(KEY)).toBe(true);
-  const full = fullStorage();
-  await page.viewport(1200, 900);
-  const { container } = stack.use(await _fixtureRender(<Harness />, { router: false }));
-  await expectJournalOffered(container);
+  const { container, full } = await openRetained(stack, true);
   // Space returns. The outside change parks the earlier save; the journal waits for Retry.
   full.mockRestore();
   changeOutside(document_("Changed outside."));
   await expect.element(page.getByText("Changed outside.")).toBeVisible();
-  expect(localStorage.getItem(`scient:latex-visual-draft:recovered:${KEY}`)).toContain("todo");
+  expect(localStorage.getItem(PARKED)).toContain("todo");
   await expectJournalOffered(container);
   await page.getByRole("button", { name: "Discard", exact: true }).click();
   // The earlier save is offered next, parked, so editing resumes.
@@ -196,40 +177,69 @@ it("keeps a retained journal ahead of other parked work, which is offered after 
   expect(await indexedDbDocumentInputs.read(JOURNAL)).toBeUndefined();
 });
 
-it("retries the import once space is freed, keeping the whole formatted copy", async () => {
+it("keeps the paused editor in place through a failed Retry, then imports the exact copy", async () => {
   await using stack = new AsyncDisposableStack();
-  const doc = await retainedJournal(stack);
-  const full = fullStorage();
-  await page.viewport(1200, 900);
-  const { container } = stack.use(await _fixtureRender(<Harness />, { router: false }));
-  await expectJournalOffered(container);
-  // Still full: nothing is lost and editing stays paused.
-  await page.getByRole("button", { name: "Retry", exact: true }).click();
-  await expectJournalOffered(container);
+  const { container, full } = await openRetained(stack);
+  // Long enough to scroll, so a remount would lose the reading position.
+  changeOutside(document_(Array.from({ length: 80 }, (_, i) => `Line ${i}.`).join("\n\n")));
+  await expect.element(page.getByText("Line 79.")).toBeInTheDocument();
+  const editor = container.querySelector(".tiptap")!;
+  await page.getByRole("button", { name: "View", exact: true }).click();
+  const scroller = document.scrollingElement!;
+  scroller.scrollTop -= 300;
+  const scrolled = scroller.scrollTop;
+  expect(scrolled).toBeGreaterThan(0);
+  const added: string[] = [];
+  const observer = new MutationObserver((records) => {
+    for (const record of records)
+      for (const node of record.addedNodes)
+        if (node instanceof Element && node.closest(".scient-latex-document-preparation, .tiptap"))
+          added.push(node.className);
+  });
+  observer.observe(container, { childList: true, subtree: true });
+  stack.defer(() => observer.disconnect());
+  const typingWrites = (spy: typeof full, from = 0) =>
+    spy.mock.calls.slice(from).filter(([key]) => key.endsWith(`typing:${KEY}`));
+  const before = full.mock.calls.length;
+  const retry = page.getByRole("button", { name: "Retry", exact: true }).element() as HTMLElement;
+  retry.focus({ preventScroll: true });
+  retry.click();
+  // One choice at a time: Discard while Retry runs does nothing.
+  (page.getByRole("button", { name: "Discard", exact: true }).element() as HTMLElement).click();
+  // The import's refused write settles Retry within the same task.
+  await expect.poll(() => typingWrites(full, before).length).toBe(1);
+  expect(added).toEqual([]);
+  expect(container.querySelector(".tiptap")).toBe(editor);
+  expect(scroller.scrollTop).toBe(scrolled);
+  expect(document.activeElement).toBe(retry);
+  expect(container.querySelector('pre[aria-label="Recovered writing"]')?.textContent).toBe(
+    "Keep me\n\nbold and italic",
+  );
+  expect(tiptap(container)).toBe("false");
   expect((await indexedDbDocumentInputs.read(JOURNAL))?.checkpoint.pending).toBe(true);
+  // Retry stays available; once space returns it imports the exact formatted snapshot.
   full.mockRestore();
-  await page.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect.poll(() => message(container)).toBe("Unsaved text");
+  using written = vi.spyOn(Storage.prototype, "setItem");
+  retry.click();
+  await expect.poll(() => message(container)).toBe("Unsaved changes");
   await expect.poll(() => tiptap(container)).toBe("true");
   expect(await indexedDbDocumentInputs.read(JOURNAL)).toBeUndefined();
-  const parked: { snapshot: string | null }[] = JSON.parse(
-    localStorage.getItem(`scient:latex-visual-draft:recovered:${KEY}`) ?? "[]",
-  );
-  expect(parked).toHaveLength(1);
-  expect(parseTypingDraft(parked[0]!.snapshot!)).toEqual({
+  expect(parseTypingDraft(typingWrites(written)[0]![1])).toEqual({
     baseSource: "Previous",
-    content: doc.toJSON(),
+    content: RETAINED.toJSON(),
   });
+  // Its base is not the file, so it waits as recovered work, formatting intact.
+  const converted = "Keep me\n\n\\textbf{bold} and \\emph{italic}";
+  expect(JSON.parse(localStorage.getItem(PARKED)!)).toEqual([
+    { origin: "typing", source: converted, text: converted, baseRevision: null, snapshot: null },
+  ]);
   expect(page.getByRole("button", { name: "Retry", exact: true }).query()).toBeNull();
+  expect(latest).toBe(SOURCE);
 });
 
 it("acts on a retained journal once, however often its actions are pressed", async () => {
   await using stack = new AsyncDisposableStack();
-  await retainedJournal(stack);
-  using _full = fullStorage();
-  await page.viewport(1200, 900);
-  const { container } = stack.use(await _fixtureRender(<Harness />, { router: false }));
-  await expectJournalOffered(container);
+  const { container } = await openRetained(stack);
   const replace = vi.spyOn(indexedDbDocumentInputs, "replace");
   const read = vi.spyOn(indexedDbDocumentInputs, "read");
   const row = container.querySelector(".scient-latex-visual-recovery")!;
@@ -245,4 +255,5 @@ it("acts on a retained journal once, however often its actions are pressed", asy
   // Read again once, after the discard, to offer whatever newer copy remains.
   expect(read).toHaveBeenCalledTimes(1);
   expect(await indexedDbDocumentInputs.read(JOURNAL)).toBeUndefined();
+  expect(latest).toBe(SOURCE);
 });
