@@ -415,7 +415,7 @@ async function dispatchHuji(
   // Every read must still find the original document, form and enabled button.
   for (let attempt = 0; attempt < 6; attempt++) {
     if (attempt) await page.waitForTimeout(100);
-    const point = await locate(attempt === 0);
+    const point = await locate(true);
     if (point === "covered" && attempt < 5) continue;
     if (typeof point === "string") return { hujiStop: point };
     if (performance.now() >= deadlineMs) return { hujiStop: "deadline" };

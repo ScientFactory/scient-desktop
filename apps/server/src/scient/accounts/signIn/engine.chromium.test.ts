@@ -995,9 +995,20 @@ it.live("HUJI combines the private PIN with a fresh code only on the chosen sign
             // exist before the tab transition and late layout are finished.
             document.querySelectorAll('form').forEach(f => f.hidden = f.id !== 'codes');
             const button = document.getElementById('hujicc-captcha-btn-otp');
-            button.style.pointerEvents='none';
-            setTimeout(() => { button.style.pointerEvents='auto'; }, 650);
-            button.addEventListener('mouseenter', () => { button.style.marginLeft='16px'; }, {once:true});
+            setTimeout(() => {
+              const restored = button.cloneNode(true);
+              button.replaceWith(restored);
+              restored.addEventListener('mouseenter', () => { restored.style.marginLeft='16px'; }, {once:true});
+            }, 300);
+            // The final animation starts on fill and leaves the button below the fold.
+            document.getElementById('hujicc-otp-password').addEventListener('input', () => {
+              const restored = document.getElementById('hujicc-captcha-btn-otp');
+              restored.style.pointerEvents='none';
+              setTimeout(() => {
+                restored.style.marginTop='1300px';
+                restored.style.pointerEvents='auto';
+              }, 180);
+            }, {once:true});
             document.getElementById('hujicc-otp-username').name='user';
             document.getElementById('hujicc-otp-password').name='code';
             document.getElementById('codes').onsubmit=e=>e.stopPropagation();

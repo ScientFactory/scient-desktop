@@ -789,11 +789,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           yield* invoke("evaluate", { expression: selectHujiOtpScript, world: "accounts" }, target);
         yield* invoke("accountWaitForLoad", { settleMs: 1000 }, target);
         ({ page, timestamp, otpPeriod, continuation } = yield* inspect(step));
-        if (
-          page.origin !== admitted.origin ||
-          page.document !== admitted.document ||
-          (admitted.hujiForm && page.submitInstance !== admitted.submitInstance)
-        ) {
+        // Nothing has been typed yet. A redraw in this document can supply
+        // the button we bind to the fill and recheck at submission.
+        if (page.origin !== admitted.origin || page.document !== admitted.document) {
           yield* Effect.annotateCurrentSpan("huji.submit", "changed-before-fill");
           return { outcome: "needs-user" as const, message: HUJI_FORM_CHANGED, tabId: target };
         }
