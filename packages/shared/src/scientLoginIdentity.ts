@@ -184,11 +184,16 @@ export function hujiSetupDetails(details: AccountDetails) {
 export const hujiEmail = (value: string | undefined): value is string =>
   /^[^\s@]+@(?:[a-z0-9-]+\.)*huji\.ac\.il$/i.test(value ?? "");
 
-/** The login with the address its setup used, for the next time. A username that isn't a HUJI
- * address is the person's own, and one that shares its password stays what they agreed to. */
-export function withHujiEmail(details: Website, email: string | undefined): Website {
+/** The login with the address its setup used, for the next time. A username it has beside a saved
+ * password says whose password that is, so it stays, as does one that isn't a HUJI address. A login
+ * that shares its password stays what the person agreed to. */
+export function withHujiEmail(
+  details: Website,
+  email: string | undefined,
+  hasPassword = false,
+): Website {
   if (!hujiEmail(email) || details.passwordPeers?.length) return details;
-  if (details.username && !hujiEmail(details.username)) return details;
+  if (details.username && (hasPassword || !hujiEmail(details.username))) return details;
   return { ...details, username: email };
 }
 

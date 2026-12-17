@@ -580,6 +580,33 @@ describe("AccountsService Undo of Remove", () => {
       const open = yield* service.save({ ...login, secrets: {} });
       yield* service.recordCheck(open.accountId, { state: "signed-in" });
       yield* stays(open.accountId, (yield* seen(open.accountId))!);
+      // regression: the attempt's own end wrote over that check first, and the row went after all.
+      const end = (accountId: AccountId, version: string, since: number) =>
+        service.recordUse(
+          {
+            target: { type: "account", accountId },
+            action: "sign-in",
+            outcome: "error",
+            signInOutcome: "needs-user",
+            byPerson: true,
+            version,
+            since,
+          },
+          undefined,
+          true,
+        );
+      const version = (yield* seen(open.accountId))!;
+      const state = service.snapshot.pipe(
+        Effect.map(
+          (now) => now.accounts.find((row) => row.accountId === open.accountId)?.signIn?.state,
+        ),
+      );
+      yield* end(open.accountId, version, 0);
+      expect(yield* state).toBe("signed-in");
+      yield* stays(open.accountId, version);
+      // A sign-in from before the attempt is no news: its end is told, as before.
+      yield* end(open.accountId, version, Number.MAX_SAFE_INTEGER);
+      expect(yield* state).toBe("needs-you");
     }),
   );
 

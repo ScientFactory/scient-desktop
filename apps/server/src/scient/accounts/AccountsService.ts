@@ -1078,6 +1078,8 @@ export interface AccountsServiceShape {
       readonly profileId?: BrowserProfileId;
       /** The row's `updatedAt` the sign-in started from: an outcome about a value since changed is dropped. */
       readonly version?: string;
+      /** When the attempt began (ms): a check that saw the row signed in since then stands. */
+      readonly since?: number;
       /**
        * The saved password the attempt typed (`passwordVersion`); a refusal is bound to it, and
        * a refusal or sign-in with it orders the login's password history.

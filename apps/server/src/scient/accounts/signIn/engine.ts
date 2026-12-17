@@ -668,6 +668,11 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         left.push(field);
     return left;
   });
+  /** The browser says the tab is gone; a status it can't give counts as still there. */
+  const tabGone = invoke<PreviewAutomationStatus>("status", {}, target).pipe(
+    Effect.map((status) => !showsTab(status, target)),
+    Effect.orElseSucceed(() => false),
+  );
   const run = Effect.gen(function* () {
     const inspect = Effect.fn("accounts.signIn.inspect")(function* (step: number) {
       const detected = yield* invoke<unknown>(
@@ -1298,11 +1303,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               if (manual) delete manual.returnPage;
               // A tab that is gone is the person's no, said or not; any other failure is waited out.
               yield* Effect.sleep(waitFor.lookGapMs);
-              const status = yield* invoke<PreviewAutomationStatus>("status", {}, target).pipe(
-                Effect.option,
-              );
-              if (Option.isSome(status) && !showsTab(status.value, target))
-                return "cancelled" as const;
+              if (yield* tabGone) return "cancelled" as const;
               continue;
             }
             ({ page, timestamp, otpPeriod, continuation } = looked.value);
@@ -1426,7 +1427,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         const tabWait = { tabId: target, closed: yield* Deferred.make<void>() };
         tabWaits.add(tabWait);
         const closed = Deferred.await(tabWait.closed).pipe(Effect.as("cancelled" as const));
-        const result = yield* Effect.raceFirst(Effect.raceFirst(wait, answered), closed).pipe(
+        // One race: a close that comes while the losers clean up doesn't undo what already won.
+        const result = yield* Effect.raceAllFirst([wait, answered, closed]).pipe(
           Effect.ensuring(Effect.sync(() => tabWaits.delete(tabWait))),
           Effect.ensuring(accounts.removeHandoff(handoffId)),
         );
@@ -1809,7 +1811,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     ),
     Effect.ensuring(
       Effect.gen(function* () {
-        if ((yield* clearTyped(clearFilled ? filled : [])).length > 0) cleanupFailed = true;
+        if ((yield* clearTyped(clearFilled ? filled : [])).length > 0)
+          cleanupFailed = !(yield* tabGone);
         if (options.codeOnly) {
           if (typedCodes.length === 0) return;
           // The person's tab goes back only once nothing in it shows a code Scient typed (a new
@@ -1849,6 +1852,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               return left.length === 0;
             }),
           ),
+          gone: tabGone,
           close: invoke("close", {}, target).pipe(
             Effect.as(true),
             Effect.orElseSucceed(() => false),

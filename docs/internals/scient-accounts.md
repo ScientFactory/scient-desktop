@@ -1160,7 +1160,7 @@ The person's own tab is never closed by Scient: its hold ends when a proof shows
 (a new page is read the same way, so leaving the page usually ends it) or the browser shows the tab
 gone; tries back off from 2 s to 30 s, and a dismissed hand-off isn't shown again while the tab
 stays private. Agent sign-ins clear without `absent`, and their holds close the tab when the wait
-ends, as before. Every code Scient types in the person's tab, the saved key's code on Insert
+ends, as before. A tab the browser says is gone holds nothing. Every code Scient types in the person's tab, the saved key's code on Insert
 included, goes in `typedCodes` and is noted before it is typed: a typing that fails or times out
 may still have landed, so it is held to the same proof.
 Back and forward are covered too. The page a code went in on stays in the tab's history, and
@@ -2301,7 +2301,7 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   `hujiKey` stay in Scient. Only the HUJI ID and OTP form receives the numeric ID and combined code.
   The login username continues to identify the password and its shared copies. A successful
   guided setup saves the confirmed HUJI email there, unless the login has another kind of
-  username or shares its password.
+  username, shares its password, or already pairs a username with a saved password.
   Clearing the method requires `removeHujiOtp`. Clearing sharing requires an explicit empty list.
   This path skips password capture and proof, even after a handoff. The engine marks an
   actual saved HUJI submission separately. For the matching account version, the service

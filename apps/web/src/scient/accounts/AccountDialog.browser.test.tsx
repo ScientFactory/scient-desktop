@@ -87,7 +87,14 @@ vi.mock("./useAccounts", async (original) => ({
       return { ok: true, value: { value: "012345678" } };
     if (input && typeof input === "object" && "hujiSetup" in input)
       return { ok: true, value: { finished: true, hujiSetupVersion: "2026-10-26T00:01:00.000Z" } };
-    return { ok: true, value: { accountId: "acc_synthetic_added", finished: true } };
+    return {
+      ok: true,
+      value: {
+        accountId: "acc_synthetic_added",
+        account: { updatedAt: "2026-12-17T00:00:00.000Z" },
+        finished: true,
+      },
+    };
   },
 }));
 
@@ -221,6 +228,8 @@ it("signs in to a signed-in suggestion through Scient, in its profile, only wher
   await vi.waitFor(() =>
     expect(browser.signIn).toHaveBeenCalledWith("acc_synthetic_added", {
       discardIfUnfinished: true,
+      // The row as this save made it, not as the sign-in finds it.
+      madeAt: "2026-12-17T00:00:00.000Z",
     }),
   );
   expect(browser.saved).toContainEqual(

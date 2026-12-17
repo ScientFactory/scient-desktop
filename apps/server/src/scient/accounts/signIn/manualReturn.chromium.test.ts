@@ -61,6 +61,13 @@ it("follows a home page's Sign in past its sign-up and newsletter boxes", async 
     '<form action="/newsletter/subscribe"><input type="email"></form>',
     '<form action="/auth/signup"><input type="email"></form>',
     '<form action="/go"><input type="email"><button>Subscribe</button></form>',
+    // regression: "session", the host's "login" or a hidden box made these a login's.
+    '<form action="/sessions/signup"><input type="email"><button>Sign up</button></form>',
+    '<form action="/sessions/signup"><input type="email"><button>Next</button></form>',
+    '<form action="https://login.example.com/signup"><input type="email"></form>',
+    '<form action="//login.example.com/signup?from=/login"><input type="email"></form>',
+    '<form action="/signup"><input type="email"><input type="password" style="display:none"></form>',
+    '<form action="/signup"><input type="email"><button>Next</button><button hidden>Log in</button></form>',
   ]) {
     const { interactive } = await home(form);
     // regression: github.com's sign-up box passed for a login, so Scient stopped there and filled it.
@@ -74,6 +81,9 @@ it("follows a home page's Sign in past its sign-up and newsletter boxes", async 
     '<form aria-label="Registered users"><input type="email"><button>Next</button></form>',
     '<form action="/register"><input autocomplete="username"><button>Next</button></form>',
     '<form action="/go"><input type="email"><button>Next</button><button>Create account</button></form>',
+    '<form action="https://signup.example.com/login"><input type="email"></form>',
+    '<form action="/signup/session"><input type="email"><button>Next</button></form>',
+    '<form action="/signup"><input type="email"><button>Sign up</button><button>Log in</button></form>',
   ])
     expect((await home(form)).interactive.username).not.toBeNull();
   // A code box is one wherever the form goes.

@@ -41,6 +41,7 @@ export function useSignIn(environmentId: EnvironmentId) {
       readonly hujiSetupVersion?: string;
       readonly threadId?: ThreadId;
       readonly discardIfUnfinished?: true;
+      readonly madeAt?: string;
     } = {},
   ) => {
     const row = snapshot?.accounts.find((item) => item.accountId === accountId);
@@ -104,6 +105,7 @@ export function useSignIn(environmentId: EnvironmentId) {
       ...(options.hujiSetupVersion ? { hujiSetupVersion: options.hujiSetupVersion } : {}),
       threadId: thread.threadId,
       ...(options.discardIfUnfinished ? { discardIfUnfinished: true } : {}),
+      ...(options.madeAt ? { madeAt: options.madeAt } : {}),
     });
     if (!started.ok) {
       if (placeholder) panels.closeSurface(thread, "browser:new");

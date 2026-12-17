@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as PubSub from "effect/PubSub";
@@ -330,6 +331,46 @@ it.effect.each(["the browser says so", "only its looks fail"] as const)(
         expect((yield* fake.service.signInAttempts).tabWaits.size).toBe(0);
       }),
     ),
+);
+
+it.effect("a sign-in that worked stands when its tab closes while the wait is cleaned up", () =>
+  Effect.gen(function* () {
+    const fake = fakeAccounts();
+    const page: Record<string, unknown> = { otp: "#code" };
+    const { broker } = personBrowser({});
+    const answering = PreviewAutomationBroker.of({
+      ...broker,
+      invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
+        broker
+          .invoke<A>(request)
+          .pipe(
+            Effect.map((result) =>
+              request.operation === "evaluate" ? ({ ...result, ...page } as A) : result,
+            ),
+          ),
+    });
+    const cleaning = yield* Deferred.make<void>();
+    const running = yield* personRun(answering, fake, {
+      userRun: true,
+      person: { waitMs: 15 * 60_000, lookGapMs: 400, learnOrigins: false },
+      askCode: () =>
+        Effect.never.pipe(
+          Effect.onInterrupt(() =>
+            Deferred.succeed(cleaning, undefined).pipe(Effect.andThen(Effect.sleep("1 second"))),
+          ),
+        ),
+    }).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("1 second");
+    expect(fake.handoffs.size).toBe(1);
+    Object.assign(page, { otp: null, signedIn: true });
+    yield* TestClock.adjust("500 millis");
+    yield* Deferred.await(cleaning);
+    for (const wait of (yield* fake.service.signInAttempts).tabWaits)
+      yield* Deferred.succeed(wait.closed, undefined);
+    yield* TestClock.adjust("5 seconds");
+    // regression: the late close won, and the sign-in was told as cancelled.
+    expect(yield* Fiber.join(running)).toMatchObject({ outcome: "signed-in" });
+  }),
 );
 
 // regression: Facebook's remembered-login page ended the person's sign-in, and dropped its new row,

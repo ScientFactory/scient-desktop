@@ -689,6 +689,44 @@ it.effect("a code the site refuses is reported, not retried", () =>
   }),
 );
 
+it.effect("a closed tab has no code left to clear, so nothing waits for the person", () =>
+  Effect.gen(function* () {
+    const trouble = {
+      landsThenFails: true,
+      clearFails: Number.POSITIVE_INFINITY,
+      closeFails: true,
+      tabGone: true,
+    };
+    const ended = (kits: ReturnType<typeof fakeAccounts>[]) =>
+      run(
+        { askCode: () => Effect.succeed("654321"), codes: nothingFound },
+        "never",
+        undefined,
+        scope,
+        (kit) => void kits.push(kit),
+        undefined,
+        trouble,
+      );
+    const kits: ReturnType<typeof fakeAccounts>[] = [];
+    const gone = yield* ended(kits);
+    expect(gone.typed).toEqual(["654321"]);
+    // regression: a hand-off for the closed tab stayed for good, and Sign in went back to it.
+    expect(gone.handoffs.size).toBe(0);
+    expect(gone.result).not.toHaveProperty("message", expect.stringContaining("still in its tab"));
+    expect(yield* kits[0]!.service.attempts).toEqual([]);
+    // Closed only later, it is let go at the next try; until then it is kept.
+    trouble.tabGone = false;
+    const later = yield* ended(kits);
+    expect(later.handoffs.size).toBe(1);
+    yield* TestClock.adjust("10 seconds");
+    expect(later.handoffs.size).toBe(1);
+    trouble.tabGone = true;
+    yield* TestClock.adjust("3 seconds");
+    expect(later.handoffs.size).toBe(0);
+    expect(yield* kits[1]!.service.attempts).toEqual([]);
+  }),
+);
+
 it.effect("a code asked for on one site never goes to another the tab moved to", () =>
   Effect.gen(function* () {
     let moved = false;

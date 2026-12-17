@@ -1915,6 +1915,7 @@ const typedVisit = (
   });
   const kept: string[] = [];
   const removed: string[] = [];
+  const recorded: Array<number | undefined> = [];
   let attemptId = "";
   let look = 0;
   const service = AccountsService.of({
@@ -1927,7 +1928,7 @@ const typedVisit = (
         kept.push(Redacted.value(candidate.password));
         return "kept" as const;
       }),
-    recordUse: () => Effect.void,
+    recordUse: (entry) => Effect.sync(() => void recorded.push(entry.since)),
     discard: (accountId, seenAt) => Effect.sync(() => void removed.push(`${accountId} ${seenAt}`)),
     setAttempt: (attempt) =>
       Effect.sync(() => {
@@ -1969,7 +1970,7 @@ const typedVisit = (
   const run = guardedSignIn({ signIn: rows[0]!, caller }).pipe((effect) =>
     withFixture(effect, service, broker),
   );
-  return { run, kept, removed, send, attempts: fake.attempts };
+  return { run, kept, removed, recorded, send, attempts: fake.attempts };
 };
 
 it.effect("keeps the one password typed on a sign-in page that then hands back", () =>
@@ -2125,6 +2126,8 @@ it.effect("a row made for a sign-in that never finished goes again", () =>
     expect((yield* visit.run).outcome).toBe("needs-user");
     // regression: the row as it was after the sign-in went, an edit made meanwhile included.
     expect(visit.removed).toEqual(["acc_fixture_typed as-it-was-made"]);
+    // Its end says when it began, so a check that saw it signed in since then stands.
+    expect(visit.recorded).toEqual([expect.any(Number)]);
     const kept = typedVisit([signInPage(), publicPage], {}, { kind: "person" });
     yield* kept.run;
     expect(kept.removed).toEqual([]);
@@ -2403,9 +2406,16 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
     const known = university("trial", origin + "/entity");
     if (known.details.kind !== "website") throw Error("fixture");
     const fresh = { ...known, details: { ...known.details, sites: ["huji.ac.il"] } };
+    // The same login with an ordinary password beside the codes.
+    const withPassword = {
+      ...fresh,
+      details: { ...fresh.details, username: "old@mail.huji.ac.il" },
+      secrets: { password: { source: { type: "scient" as const } } },
+    };
     for (const scenario of [
       "accepted",
       "already-signed-in",
+      "with-password",
       "declined",
       "returned",
       "existing",
@@ -2415,8 +2425,8 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
       "limited",
     ]) {
       const saved: string[] = [];
-      const accepted = scenario === "accepted" || scenario === "already-signed-in";
-      const base = accepted ? fresh : known;
+      const accepted = ["accepted", "already-signed-in", "with-password"].includes(scenario);
+      const base = scenario === "with-password" ? withPassword : accepted ? fresh : known;
       const attempt = world([base], undefined, new Set(), undefined, "incognito", () => {
         const sent = attempt.operations.includes("click");
         return scenario === "existing" || (sent && accepted)
@@ -2477,7 +2487,11 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
                     hujiOtp: 60,
                     sites: ["huji.ac.il", origin],
                     // regression: setup asked for the address again every time.
-                    username: "reader@mail.huji.ac.il",
+                    // regression: it then named an old password, which another address opens.
+                    username:
+                      scenario === "with-password"
+                        ? "old@mail.huji.ac.il"
+                        : "reader@mail.huji.ac.il",
                   });
                   saved.push(input.name);
                   return {
@@ -2495,7 +2509,7 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
       );
       expect(result.outcome, scenario).toBe(accepted ? "signed-in" : "failed");
       expect("hujiSetupVersion" in result ? result.hujiSetupVersion : undefined, scenario).toBe(
-        scenario === "accepted" ? iso(1234) : undefined,
+        accepted && scenario !== "already-signed-in" ? iso(1234) : undefined,
       );
       const stop = new Map([
         ["manual", "form"],

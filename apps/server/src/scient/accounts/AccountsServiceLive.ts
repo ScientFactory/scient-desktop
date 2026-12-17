@@ -10042,6 +10042,7 @@ export const layer = Layer.effect(
             byPerson,
             profileId,
             version,
+            since,
             passwordVersion,
             passwordReturned,
             pinnedSession,
@@ -10144,8 +10145,16 @@ export const layer = Layer.effect(
                 const account = findAccount(accountId);
                 // Settled by version: an outcome about a password, code or access since changed
                 // says nothing about the row as it is now, nor about a password it no longer holds.
+                // An attempt that ended unfinished doesn't undo a sign-in seen while it ran.
+                const seen = account?.summary.signIn;
+                const signedInSince =
+                  since !== undefined &&
+                  (logged.signInOutcome === "needs-user" || logged.signInOutcome === "failed") &&
+                  seen?.state === "signed-in" &&
+                  Date.parse(seen.at) >= since;
                 const entry =
                   versionMoved ||
+                  signedInSince ||
                   stale ||
                   ((passwordVersion !== undefined || attempt !== undefined) &&
                     account?.values["password"] !== used)

@@ -323,6 +323,21 @@ it.effect("drops the row it made for a sign-in the agent gave up on, as it made 
     const fake = fakeAccounts();
     const service = AccountsService.of({
       ...fake.service,
+      save: (input) =>
+        fake.service.save(input).pipe(
+          Effect.andThen(fake.service.snapshot),
+          Effect.map(({ accounts }) => ({
+            accountId: accounts.at(-1)!.accountId,
+            account: accounts.at(-1)!,
+          })),
+        ),
+      // Renamed as soon as it was there.
+      snapshot: fake.service.snapshot.pipe(
+        Effect.map((now) => ({
+          ...now,
+          accounts: now.accounts.map((row) => ({ ...row, updatedAt: "2026-01-02T00:00:00.000Z" })),
+        })),
+      ),
       discard: (accountId, seenAt) =>
         Effect.sync(() => void dropped.push(`${accountId} ${seenAt}`)),
     });

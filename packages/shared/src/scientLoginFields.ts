@@ -235,39 +235,42 @@ export function collectLoginFields<Input extends PageInput>(
     here?.origin === "https://idp.cc.huji.ac.il" &&
     here.pathname.startsWith("/simplesaml/module.php/hujicc/");
   // A home page's "Enter your email" to sign up or subscribe asks for no saved login. A box marked
-  // as a username does, and with a password box the form is read as before: some sites sign in and
-  // up through one form.
+  // as a username does, and with a password box on show the form is read as before: some sites sign
+  // in and up through one form.
   const joins = (input: Input) => {
     const form = input.closest("form") as {
       getAttribute(name: string): string | null;
-      querySelector(selectors: string): unknown;
-      querySelectorAll(selectors: string): ArrayLike<{
-        readonly textContent: string | null;
-        readonly value: string;
-        getAttribute(name: string): string | null;
-      }>;
+      querySelectorAll(selectors: string): ArrayLike<
+        PageElement & {
+          readonly textContent: string | null;
+          readonly value: string;
+          getAttribute(name: string): string | null;
+        }
+      >;
     } | null;
-    if (
-      !form ||
-      input.autocomplete.toLowerCase().split(/\s+/).includes("username") ||
-      form.querySelector('input[type="password"]')
-    )
-      return false;
+    if (!form || input.autocomplete.toLowerCase().split(/\s+/).includes("username")) return false;
+    const shown = (selectors: string) =>
+      Array.from(form.querySelectorAll(selectors)).filter(loginElementVisible);
+    if (shown('input[type="password"]').length > 0) return false;
     const signsUp = (said: string) =>
       /sign[\s_-]?up|regist(er|ration)(?![a-z])|subscri(be|ption)(?![a-z])|newsletter|create[\s_-]?(an[\s_-]?)?account/i.test(
         said,
       );
-    const about = [
-      form.getAttribute("action")?.split(/[?#]/)[0],
-      form.getAttribute("aria-label"),
-    ].join(" ");
-    const submits = Array.from(
-      form.querySelectorAll('button:not([type]), button[type="submit"], input[type="submit"]'),
+    const signsIn = (said: string) => /sign[\s_-]?in|log[\s_-]?in/i.test(said);
+    // Where the form goes, without its host: "login.example.com/signup" signs up. Its last part
+    // says what for, as in "/sessions/signup".
+    const path = (form.getAttribute("action") ?? "")
+      .replace(/^([a-z][a-z0-9+.-]*:)?\/\/[^/?#]*/i, "")
+      .split(/[?#]/)[0]!;
+    const end = path.split("/").findLast(Boolean) ?? "";
+    const name = form.getAttribute("aria-label") ?? "";
+    const submits = shown('button:not([type]), button[type="submit"], input[type="submit"]').map(
       (button) => [button.textContent, button.value, button.getAttribute("aria-label")].join(" "),
     );
+    if ([end, name, ...submits].some(signsIn)) return false;
     return (
-      (signsUp(about) || (submits.length > 0 && submits.every(signsUp))) &&
-      !/sign[\s_-]?in|log[\s_-]?in|session/i.test([about, ...submits].join(" "))
+      (submits.length > 0 && submits.every(signsUp)) ||
+      ((signsUp(path) || signsUp(name)) && !/session/i.test(end))
     );
   };
   const fields = inputs.map((input) => {

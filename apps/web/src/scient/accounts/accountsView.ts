@@ -781,8 +781,9 @@ export function profileAddressDomain(
 
 /**
  * The HUJI address to offer for an account: its own, else the one its browser profile is connected
- * with or has saved, else the one of any profile. A connected profile says who the person is, so it
- * comes before saved logins. Two different addresses are the person's to choose.
+ * with, else the only one saved there, else the same of every profile. A connected profile says who
+ * the person is, so it comes before its saved logins. Where two differ, the next one is asked; with
+ * none left, it is the person's to say.
  */
 export function suggestedHujiEmail(
   snapshot: Pick<AccountsSnapshot, "accounts" | "profiles">,
@@ -809,8 +810,7 @@ export function suggestedHujiEmail(
   const here = (entry: { profileId: string }) => entry.profileId === own;
   for (const entries of [connected.filter(here), saved.filter(here), connected, saved]) {
     const found = entries.map(({ email }) => email).filter(hujiEmail);
-    if (found.length > 0)
-      return new Set(found.map((email) => email.toLowerCase())).size === 1 ? found[0]! : "";
+    if (new Set(found.map((email) => email.toLowerCase())).size === 1) return found[0]!;
   }
   return "";
 }

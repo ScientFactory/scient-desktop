@@ -414,8 +414,11 @@ export const addSignIn = Effect.fn("AccountsAgent.addSignIn")(function* (
   const saved = Effect.fn("AccountsAgent.addSignIn.save")(function* (
     row: Parameters<typeof accounts.save>[0],
   ) {
-    const { accountId } = yield* accounts.save(row);
-    return (yield* accounts.snapshot).accounts.find((item) => item.accountId === accountId);
+    const { accountId, account } = yield* accounts.save(row);
+    // As it was made: an edit from here on is the person's.
+    return (
+      account ?? (yield* accounts.snapshot).accounts.find((item) => item.accountId === accountId)
+    );
   });
   const known = (account: AccountSummary | undefined) =>
     account?.controls.access === "off"

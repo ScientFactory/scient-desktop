@@ -705,7 +705,9 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
       afterSignIn: continueWaitingPapers(environmentId, account.accountId).pipe(
         Effect.provideContext(services),
       ),
-      ...(input.discardIfUnfinished ? { discardIfUnfinished: account.updatedAt } : {}),
+      ...(input.discardIfUnfinished
+        ? { discardIfUnfinished: input.madeAt ?? account.updatedAt }
+        : {}),
     },
     ...(quiet ? {} : { onTab: reveal }),
   }).pipe(
