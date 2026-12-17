@@ -656,11 +656,7 @@ function readsAsBefore(
   // its children are compared below.
   const attrs = (block: JSONContent) => {
     const omitted =
-      block.type === "latexScientific"
-        ? "raw"
-        : ["bulletList", "orderedList"].includes(block.type ?? "")
-          ? "sourceMeta"
-          : null;
+      block.type === "latexScientific" ? "raw" : isListNode(block) ? "sourceMeta" : null;
     return JSON.stringify(
       Object.fromEntries(Object.entries(block.attrs ?? {}).filter(([key]) => key !== omitted)),
     );
@@ -711,26 +707,48 @@ export interface LatexVisualLayoutUpdate {
   readonly paragraphStyle: "indented" | "spaced";
 }
 
+type RecordPatches = (patches: readonly DocumentSourcePatch[]) => void;
+
+/** `source` with the patches that change it applied, after they are reported to `onPatches`. */
+function withRecordedPatches(
+  source: string,
+  patches: readonly (DocumentSourcePatch | null)[],
+  onPatches?: RecordPatches,
+): string {
+  const owned = patches.filter((patch): patch is DocumentSourcePatch => patch !== null);
+  if (!owned.length) return source;
+  onPatches?.(owned);
+  return applyDocumentSourcePatches(source, owned);
+}
+
+/** `text` inserted at `at`, after a line end when the line before is still open. */
+function withInsertedLines(
+  source: string,
+  at: number,
+  text: string,
+  eol: string,
+  onPatches?: RecordPatches,
+): string {
+  const boundary = at > 0 && !/[\r\n]/u.test(source[at - 1]!) ? eol : "";
+  return withRecordedPatches(
+    source,
+    [{ start: at, end: at, expected: "", replacement: boundary + text }],
+    onPatches,
+  );
+}
+
 function replaceOrInsertPreambleLine(
   source: string,
   pattern: RegExp,
   value: string,
   insertionAt: number,
   eol: string,
-  onPatches?: (patches: readonly DocumentSourcePatch[]) => void,
+  onPatches?: RecordPatches,
 ): string {
   const match = pattern.exec(maskLatexSource(source.slice(0, insertionAt), { literals: true }));
-  const patch = match
-    ? latexOwnedSourcePatch(source, match.index, match.index + match[0].length, value)
-    : {
-        start: insertionAt,
-        end: insertionAt,
-        expected: "",
-        replacement:
-          (insertionAt > 0 && !/[\r\n]/u.test(source[insertionAt - 1]!) ? eol : "") + value + eol,
-      };
-  if (patch) onPatches?.([patch]);
-  return patch ? applyDocumentSourcePatches(source, [patch]) : source;
+  if (!match) return withInsertedLines(source, insertionAt, value + eol, eol, onPatches);
+  const patch = latexOwnedSourcePatch(source, match.index, match.index + match[0].length, value);
+  return withRecordedPatches(source, [patch], onPatches);
 }
 
 export function updateLatexVisualLayoutSource(
@@ -787,16 +805,13 @@ export function updateLatexVisualLayoutSource(
     if (update.paper !== undefined) options.push(`${update.paper}paper`);
     if (update.orientation === "landscape") options.push("landscape");
     const value = options.filter(Boolean).join(",");
-    const patch = latexOwnedSourcePatch(
+    const opening = `\\documentclass${value ? `[${value}]` : ""}{${targetClass}}`;
+    const end = classAt + documentClass[0].length;
+    changed = withRecordedPatches(
       source,
-      classAt,
-      classAt + documentClass[0].length,
-      `\\documentclass${value ? `[${value}]` : ""}{${targetClass}}`,
+      [latexOwnedSourcePatch(source, classAt, end, opening)],
+      record,
     );
-    if (patch) {
-      record([patch]);
-      changed = applyDocumentSourcePatches(source, [patch]);
-    }
   }
   const margins =
     update.margins ??
@@ -877,27 +892,15 @@ export function updateLatexVisualLayoutSource(
       geometry.test(clean) ||
       /\\usepackage(?:\[[^\]]*\])?\{[^{}]*\bgeometry\b[^{}]*\}/u.test(clean)
     ) {
-      const patches: DocumentSourcePatch[] = [];
+      const patches: (DocumentSourcePatch | null)[] = [];
       const loaded = geometry.exec(clean);
-      if (loaded) {
-        const patch = latexOwnedSourcePatch(
-          changed,
-          loaded.index,
-          loaded.index + loaded[0].length,
-          `\\usepackage[${options(loaded[1] ?? "")}]{geometry}`,
-        );
-        if (patch) patches.push(patch);
-      }
+      const replace = (match: RegExpMatchArray, value: string) =>
+        latexOwnedSourcePatch(changed, match.index!, match.index! + match[0].length, value);
+      if (loaded)
+        patches.push(replace(loaded, `\\usepackage[${options(loaded[1] ?? "")}]{geometry}`));
       const configurations = [...clean.matchAll(configure)];
-      for (const configuration of configurations) {
-        const patch = latexOwnedSourcePatch(
-          changed,
-          configuration.index,
-          configuration.index + configuration[0].length,
-          `\\geometry{${options(configuration[1]!)}}`,
-        );
-        if (patch) patches.push(patch);
-      }
+      for (const configuration of configurations)
+        patches.push(replace(configuration, `\\geometry{${options(configuration[1]!)}}`));
       if (!loaded && !configurations.length)
         patches.push({
           start: at,
@@ -905,10 +908,7 @@ export function updateLatexVisualLayoutSource(
           expected: "",
           replacement: `\\geometry{${options("")}}${eol}`,
         });
-      if (patches.length) {
-        record(patches);
-        changed = applyDocumentSourcePatches(changed, patches);
-      }
+      changed = withRecordedPatches(changed, patches, record);
     } else if (margins !== undefined) {
       // Introducing geometry must retain the other standard-class margins.
       const profile = latexVisualLayoutProfile(source);
@@ -927,16 +927,14 @@ export function updateLatexVisualLayoutSource(
             })
             .join(",")
         : "";
-      const patch = {
-        start: at,
-        end: at,
-        expected: "",
-        replacement:
-          (preamble.endsWith("\n") ? "" : eol) +
-          `\\usepackage[${[retained, options("")].filter(Boolean).join(",")}]{geometry}${eol}`,
-      };
-      record([patch]);
-      changed = applyDocumentSourcePatches(changed, [patch]);
+      const replacement =
+        (preamble.endsWith("\n") ? "" : eol) +
+        `\\usepackage[${[retained, options("")].filter(Boolean).join(",")}]{geometry}${eol}`;
+      changed = withRecordedPatches(
+        changed,
+        [{ start: at, end: at, expected: "", replacement }],
+        record,
+      );
     }
   }
   if (update.paragraphStyle !== undefined) {
@@ -3642,7 +3640,7 @@ function latexLetterLineSource(raw: string, text: string): string | null {
 function ensureLatexTitleBlock(
   source: string,
   defaultTitle: string,
-  onPatches?: (patches: readonly DocumentSourcePatch[]) => void,
+  onPatches?: RecordPatches,
 ): string | null {
   const boundary = latexDocumentBoundary(source);
   if (!boundary) return null;
@@ -3675,8 +3673,12 @@ function ensureLatexTitleBlock(
   const changedBoundary = latexDocumentBoundary(changed);
   if (!changedBoundary) return null;
   const at = changedBoundary.bodyFrom;
-  onPatches?.([{ start: at, end: at, expected: "", replacement: eol + "\\maketitle" + eol }]);
-  return changed.slice(0, at) + eol + "\\maketitle" + eol + changed.slice(at);
+  const replacement = eol + "\\maketitle" + eol;
+  return withRecordedPatches(
+    changed,
+    [{ start: at, end: at, expected: "", replacement }],
+    onPatches,
+  );
 }
 
 /** Explicit title creation/conversion. Imported custom title pages stay source-owned. */
@@ -3732,10 +3734,8 @@ export function prepareLatexDocumentTitle(
       .join("")
       .trim();
     if (!title) return null;
-    changed = source.slice(0, paragraph.from) + source.slice(paragraph.to);
-    record([
-      { start: paragraph.from, end: paragraph.to, replacement: "", expected: paragraph.source },
-    ]);
+    const { from: start, to: end, source: expected } = paragraph;
+    changed = withRecordedPatches(source, [{ start, end, replacement: "", expected }], record);
     changed =
       setPreambleCommandArgument(
         changed,
@@ -8685,82 +8685,79 @@ export function latexFootnoteSource(
   return patched === null ? null : raw.slice(0, previous.from) + patched + raw.slice(previous.to);
 }
 
+type InlineMark = NonNullable<JSONContent["marks"]>[number];
+
+/**
+ * Each run of nodes whose `type` mark has the same `key` is written as one group, inside the
+ * mark's own source. With `unwrap: "outer"` the group writes only each node's first `type` mark,
+ * so a nested mark of the same type, such as a color box inside another, stays inside it.
+ */
+function serializeMarkRuns(
+  nodes: readonly JSONContent[],
+  type: string,
+  key: (mark: InlineMark | undefined) => unknown,
+  wrap: (mark: InlineMark, inner: string) => string,
+  unwrap: "outer" | "all" = "all",
+): string {
+  const markOf = (node: JSONContent) => node.marks?.find((mark) => mark.type === type);
+  let result = "";
+  for (let at = 0; at < nodes.length;) {
+    const mark = markOf(nodes[at]!);
+    const runKey = key(mark);
+    let end = at + 1;
+    while (end < nodes.length && key(markOf(nodes[end]!)) === runKey) end++;
+    const run = nodes.slice(at, end);
+    if (!mark) result += serializeInline(run);
+    else {
+      const unmarked = run.map((node) => {
+        const outer = node.marks!.findIndex((item) => item.type === type);
+        return {
+          ...node,
+          marks: node.marks!.filter((item, position) =>
+            unwrap === "outer" ? position !== outer : item.type !== type,
+          ),
+        };
+      });
+      result += wrap(mark, serializeInline(unmarked));
+    }
+    at = end;
+  }
+  return result;
+}
+
 function serializeInline(nodes: readonly JSONContent[] | undefined): string {
+  const marked = (type: string) =>
+    nodes?.some((node) => node.marks?.some((mark) => mark.type === type)) ?? false;
   // A bilingual phrase must remain one bidi isolate even when it contains bold text or math.
   const direction = nodes
     ?.flatMap((node) => node.marks ?? [])
     .find((mark) => latexDirectionMark(mark.type));
-  if (nodes && direction) {
-    let result = "";
-    for (let at = 0; at < nodes.length;) {
-      const marked = nodes[at]!.marks?.some((mark) => mark.type === direction.type) ?? false;
-      let end = at + 1;
-      while (
-        end < nodes.length &&
-        (nodes[end]!.marks?.some((mark) => mark.type === direction.type) ?? false) === marked
-      )
-        end++;
-      const content = nodes.slice(at, end).map((node) => ({
-        ...node,
-        marks: (node.marks ?? []).filter((mark) => mark.type !== direction.type),
-      }));
-      const inner = serializeInline(content);
-      result += marked ? latexTextMarkSource(direction.type, inner) : inner;
-      at = end;
-    }
-    return result;
-  }
+  if (nodes && direction)
+    return serializeMarkRuns(
+      nodes,
+      direction.type,
+      (mark) => !mark,
+      (mark, inner) => latexTextMarkSource(mark.type, inner),
+    );
   // One color box must stay one TeX box when its text contains multiple marks.
-  const colorType = [LATEX_BEAMER_MARK, "latexColor", "latexBackground"].find((type) =>
-    nodes?.some((node) => node.marks?.some((mark) => mark.type === type)),
-  );
-  if (colorType && nodes) {
-    let result = "";
-    for (let at = 0; at < nodes.length;) {
-      const color = nodes[at]!.marks?.find((mark) => mark.type === colorType);
-      const signature = JSON.stringify(color);
-      let end = at + 1;
-      while (
-        end < nodes.length &&
-        JSON.stringify(nodes[end]!.marks?.find((mark) => mark.type === colorType)) === signature
-      )
-        end++;
-      const content = nodes.slice(at, end).map((node) => {
-        if (!color) return node;
-        const index = node.marks!.findIndex((mark) => mark.type === colorType);
-        return { ...node, marks: node.marks!.filter((_, at) => at !== index) };
-      });
-      const inner = serializeInline(content);
-      result += color ? (latexInlineWrapperSource(color, inner) ?? "") : inner;
-      at = end;
-    }
-    return result;
-  }
+  const colorType = [LATEX_BEAMER_MARK, "latexColor", "latexBackground"].find(marked);
+  if (colorType && nodes)
+    return serializeMarkRuns(
+      nodes,
+      colorType,
+      (mark) => JSON.stringify(mark),
+      (mark, inner) => latexInlineWrapperSource(mark, inner) ?? "",
+      "outer",
+    );
   // One group covers a whole run of equal size (or font), with its math and other marks inside.
-  const groupType = ["latexFontSize", "latexFontFamily"].find((type) =>
-    nodes?.some((node) => node.marks?.some((mark) => mark.type === type)),
-  );
-  if (groupType && nodes) {
-    let result = "";
-    for (let at = 0; at < nodes.length;) {
-      const group = nodes[at]!.marks?.find((mark) => mark.type === groupType);
-      const signature = JSON.stringify(group);
-      let end = at + 1;
-      while (
-        end < nodes.length &&
-        JSON.stringify(nodes[end]!.marks?.find((mark) => mark.type === groupType)) === signature
-      )
-        end++;
-      const content = nodes.slice(at, end).map((node) => ({
-        ...node,
-        marks: (node.marks ?? []).filter((mark) => mark.type !== groupType),
-      }));
-      const inner = serializeInline(content);
-      result += group ? latexFontGroupSource(group, inner) : inner;
-      at = end;
-    }
-    return result;
-  }
+  const groupType = ["latexFontSize", "latexFontFamily"].find(marked);
+  if (groupType && nodes)
+    return serializeMarkRuns(
+      nodes,
+      groupType,
+      (mark) => JSON.stringify(mark),
+      latexFontGroupSource,
+    );
   const merged: JSONContent[] = [];
   for (const node of nodes ?? []) {
     const previous = merged.at(-1);
@@ -11044,7 +11041,7 @@ function ensureScientificEnvironmentDeclarations(
   source: string,
   environments: ReadonlySet<string>,
   eol: string,
-  onPatches?: (patches: readonly DocumentSourcePatch[]) => void,
+  onPatches?: RecordPatches,
   setupSource = source,
 ): string {
   if (environments.size === 0) return source;
@@ -11081,10 +11078,8 @@ function ensureScientificEnvironmentDeclarations(
     declarations.push(`\\newtheorem{${environment}}{${label}}`);
   }
   if (declarations.length === 0) return source;
-  const boundary = begin > 0 && !/[\r\n]/u.test(source[begin - 1]!) ? eol : "";
   const insertion = [`% Scient visual statement environments`, ...declarations, ""].join(eol);
-  onPatches?.([{ start: begin, end: begin, expected: "", replacement: boundary + insertion }]);
-  return source.slice(0, begin) + boundary + insertion + source.slice(begin);
+  return withInsertedLines(source, begin, insertion, eol, onPatches);
 }
 
 function requiredObjectPackages(nodes: readonly JSONContent[]): Set<string> {
@@ -11145,7 +11140,7 @@ function ensureMathSymbolDefinitions(
   source: string,
   nextMath: string,
   eol: string,
-  onPatches?: (patches: readonly DocumentSourcePatch[]) => void,
+  onPatches?: RecordPatches,
   setupSource = source,
 ): string {
   const destination = latexPackageInventory(source);
@@ -11160,10 +11155,7 @@ function ensureMathSymbolDefinitions(
     )
     .map((name) => `\\providecommand{\\${name}}{\\csname wasy@${name.slice(3)}\\endcsname}${eol}`)
     .join("");
-  if (!definitions) return source;
-  const boundary = end > 0 && !/[\r\n]/u.test(source[end - 1]!) ? eol : "";
-  onPatches?.([{ start: end, end, expected: "", replacement: boundary + definitions }]);
-  return source.slice(0, end) + boundary + definitions + source.slice(end);
+  return definitions ? withInsertedLines(source, end, definitions, eol, onPatches) : source;
 }
 
 function setPreambleCommandArgument(
@@ -11171,16 +11163,17 @@ function setPreambleCommandArgument(
   command: string,
   value: string,
   eol: string,
-  onPatches?: (patches: readonly DocumentSourcePatch[]) => void,
+  onPatches?: RecordPatches,
   own?: ReadonlySet<string>,
 ): string | null {
   // An existing declaration changes where it stands, also in an environment's body.
   const range = latexTitleDeclarations(source, own).get(command);
-  if (range) {
-    const patch = latexOwnedSourcePatch(source, range.from, range.to, value);
-    if (patch) onPatches?.([patch]);
-    return patch ? applyDocumentSourcePatches(source, [patch]) : source;
-  }
+  if (range)
+    return withRecordedPatches(
+      source,
+      [latexOwnedSourcePatch(source, range.from, range.to, value)],
+      onPatches,
+    );
   const begin = findDelimiter(source, "\\begin{document}", 0);
   if (begin < 0) return null;
   return replaceOrInsertPreambleLine(
@@ -11193,19 +11186,20 @@ function setPreambleCommandArgument(
   );
 }
 
+/** A title block's front matter entries; none for any other node. */
+function frontMatterEntries(node: JSONContent | undefined): LatexFrontMatterEntry[] {
+  return Array.isArray(node?.attrs?.frontMatter) ? node.attrs.frontMatter : [];
+}
+
 function updateTitleMetadata(
   source: string,
   previous: JSONContent,
   node: JSONContent,
-  onPatches?: (patches: readonly DocumentSourcePatch[]) => void,
+  onPatches?: RecordPatches,
   setupSource = "",
 ): string | null {
-  const entries = (value: JSONContent) =>
-    (Array.isArray(value.attrs?.frontMatter)
-      ? value.attrs.frontMatter
-      : []) as LatexFrontMatterEntry[];
-  const before = entries(previous);
-  const after = entries(node);
+  const before = frontMatterEntries(previous);
+  const after = frontMatterEntries(node);
   // A field's text is what changes; the input that made it travels with the changed one only.
   const typed = (entry: LatexFrontMatterEntry | undefined) =>
     entry &&
@@ -11220,11 +11214,8 @@ function updateTitleMetadata(
   if (after.length !== before.length || changedEntries.length + adds.length !== 1) return null;
   const own = frontMatterOwnNames(source, setupSource === source ? "" : setupSource);
   const declarations = latexTitleDeclarationList(source, own);
-  const patched = (patch: DocumentSourcePatch | null) => {
-    if (!patch) return null;
-    onPatches?.([patch]);
-    return applyDocumentSourcePatches(source, [patch]);
-  };
+  const patched = (patch: DocumentSourcePatch | null) =>
+    patch && withRecordedPatches(source, [patch], onPatches);
   if (changedEntries.length) {
     // One text field of a declaration: its own run of the argument, and nothing else.
     const entry = before[changedEntries[0]!]!;
@@ -11276,14 +11267,14 @@ function updateTitleMetadata(
   const hidden =
     name === "author" && begin >= 0 ? HIDDEN_AUTHOR_COMMENT.exec(changed.slice(0, begin)) : null;
   if (hidden) {
+    const [expected] = hidden;
     const patch = {
       start: hidden.index,
-      end: hidden.index + hidden[0].length,
+      end: hidden.index + expected.length,
       replacement: "",
-      expected: hidden[0],
+      expected,
     };
-    onPatches?.([patch]);
-    changed = applyDocumentSourcePatches(changed, [patch]);
+    changed = withRecordedPatches(changed, [patch], onPatches);
   }
   const value = text
     .split(/\r?\n/u)
@@ -11304,12 +11295,8 @@ function brokenTitleBlock(
   typed: JSONContent,
   projected: JSONContent | undefined,
 ): JSONContent | null {
-  const entries = (node: JSONContent | undefined) =>
-    (Array.isArray(node?.attrs?.frontMatter)
-      ? node.attrs.frontMatter
-      : []) as LatexFrontMatterEntry[];
-  const before = entries(typed);
-  const after = entries(projected);
+  const before = frontMatterEntries(typed);
+  const after = frontMatterEntries(projected);
   return projected?.attrs?.kind === "title" &&
     after.length === before.length &&
     after.some((entry, index) => entry.pieces.length > before[index]!.pieces.length) &&
@@ -11340,11 +11327,7 @@ function addedTitleBlock(
   )
     return null;
   const entries = (node: JSONContent) =>
-    (
-      (Array.isArray(node.attrs?.frontMatter)
-        ? node.attrs.frontMatter
-        : []) as LatexFrontMatterEntry[]
-    ).map(({ index: _index, ...entry }) => entry);
+    frontMatterEntries(node).map(({ index: _index, ...entry }) => entry);
   const before = entries(previous).map((entry) => JSON.stringify(entry));
   const after = entries(projected);
   const at = after.findIndex((entry, index) => JSON.stringify(entry) !== before[index]);
@@ -11740,7 +11723,7 @@ export function latexVisualNodeSourceRange(
     }
     return null;
   };
-  if (["bulletList", "orderedList"].includes(block.node.type ?? "")) {
+  if (isListNode(block.node)) {
     const ranges: { from: number; to: number }[] = [];
     const parsed = parseList(block.source, depth, setup, ranges);
     if (!parsed || latexVisualNodeSignature(parsed) !== latexVisualNodeSignature(block.node))
@@ -11989,11 +11972,15 @@ function examItemMovedWhole(
   const command = /^\\[A-Za-z]+/u.exec(authored)?.[0];
   const written = command ? latexExamOpeningIn(command, environment) : null;
   if (written === null) return null;
-  const moved = written + authored.slice(command!.length);
-  const raw = `\\begin{${environment}}${eol}${moved}\\end{${environment}}`;
+  return itemReadsAs(written + authored.slice(command!.length), environment, item, eol);
+}
+
+/** `source`, when it is one item of `environment` that reads as `item`. */
+function itemReadsAs(source: string, environment: string, item: JSONContent, eol: string) {
+  const raw = `\\begin{${environment}}${eol}${source}\\end{${environment}}`;
   const read = parseList(raw, 0, visualSetup(raw))?.content;
   return read?.length === 1 && latexVisualNodeSignature(read[0]!) === latexVisualNodeSignature(item)
-    ? moved
+    ? source
     : null;
 }
 
@@ -12044,7 +12031,7 @@ function authoredItemPrefix(item: JSONContent, environment: string): string | nu
 function serializeLosslessList(
   node: JSONContent,
   original?: JSONContent,
-  onPatches?: (patches: readonly DocumentSourcePatch[]) => void,
+  onPatches?: RecordPatches,
   setup?: LatexVisualSetup,
   proof?: LatexItemProof,
 ): string | null {
@@ -12237,13 +12224,9 @@ function serializeLosslessList(
       return null;
     // An unchanged item moved in whole keeps its authored bytes.
     if (!exam && !range && !copied && typeof authored === "string") {
-      const raw = `\\begin{itemize}${eol}${authored}\\end{itemize}`;
-      const read = parseList(raw, 0, visualSetup(raw))?.content;
-      if (
-        read?.length === 1 &&
-        latexVisualNodeSignature(read[0]!) === latexVisualNodeSignature(item)
-      ) {
-        values.push(authored);
+      const kept = itemReadsAs(authored, "itemize", item, eol);
+      if (kept !== null) {
+        values.push(kept);
         continue;
       }
     }
@@ -12342,7 +12325,7 @@ function serializeLosslessList(
             ? block.source
             : display !== undefined
               ? display
-              : block && ["bulletList", "orderedList"].includes(child.type ?? "")
+              : block && isListNode(child)
                 ? serializeLosslessList(
                     child,
                     oldChildren[before]?.attrs?.sourceMeta?.raw === block.source
@@ -12502,6 +12485,10 @@ function serializeLosslessList(
 
 /** Blocks whose label, marker or wrapper exists only in their own source. */
 const SOURCE_WRAPPERS = new Set(["heading", "blockquote", "bulletList", "orderedList"]);
+
+function isListNode(node: JSONContent | undefined): boolean {
+  return node?.type === "bulletList" || node?.type === "orderedList";
+}
 
 /**
  * Prose whose source the serializer would not write back byte for byte: written anew, its
@@ -14352,9 +14339,7 @@ function planLatexVisualDocumentChange(
   const eol = sourceLineEnding(source);
   const split = oldChanged.length === 1 ? splitParagraphSource(oldChanged[0]!, newChanged) : null;
   let listPatches: readonly DocumentSourcePatch[] | undefined;
-  const authoredParagraphs = oldChanged.some((block) =>
-    ["bulletList", "orderedList"].includes(block.node.type ?? ""),
-  )
+  const authoredParagraphs = oldChanged.some((block) => isListNode(block.node))
     ? authoredListParagraphs(oldChanged)
     : [];
   const joinedParagraph = listParagraphWriter(authoredParagraphs);
@@ -14379,7 +14364,7 @@ function planLatexVisualDocumentChange(
     newChanged.some((node) => node.type === "paragraph") &&
     oldChanged.some(
       ({ node }) =>
-        ["orderedList", "bulletList"].includes(node.type ?? "") &&
+        isListNode(node) &&
         node.content?.some((item) => latexItemOpener(item) !== null) &&
         !newChanged.some(
           (next) => next.attrs?.sourceId === node.attrs?.sourceId && next.type === node.type,
@@ -14476,11 +14461,7 @@ function planLatexVisualDocumentChange(
           }
         }
       }
-      if (
-        previousBlock &&
-        ["bulletList", "orderedList"].includes(previousBlock.node.type ?? "") &&
-        ["bulletList", "orderedList"].includes(node.type ?? "")
-      )
+      if (previousBlock && isListNode(previousBlock.node) && isListNode(node))
         return serializeLosslessList(
           node,
           previousBlock.node,
@@ -14530,6 +14511,9 @@ function planLatexVisualDocumentChange(
           );
         }
       }
+      // Read only for a structure: finding the document's body scans all of its source.
+      const nestedRoot = () =>
+        context?.setupSource ?? (source.includes("\\begin{document}") ? source : null);
       if (node.type === "latexScientific" && node.attrs?.layout)
         return patchPageLayoutStructure(
           previousBlock?.node.type === "latexScientific" &&
@@ -14539,16 +14523,11 @@ function planLatexVisualDocumentChange(
             : String(node.attrs.raw ?? ""),
           node,
           setup,
-          context?.setupSource ?? (source.includes("\\begin{document}") ? source : null),
+          nestedRoot(),
           previousBlock?.node,
         );
       if (previousBlock?.node.type === "latexScientific" && node.type === "latexScientific")
-        return patchScientificStructure(
-          previousBlock,
-          node,
-          context?.setupSource ?? (source.includes("\\begin{document}") ? source : null),
-          setup,
-        );
+        return patchScientificStructure(previousBlock, node, nestedRoot(), setup);
       const display = previousBlock ? patchedDisplayMathBody(previousBlock, node) : undefined;
       if (display !== undefined) return display;
       if (previousBlock?.node.type === "blockquote" && node.type === "blockquote") {
@@ -14589,12 +14568,7 @@ function planLatexVisualDocumentChange(
       if (latexBeamerLocks([node]).length) return null;
       if (node.type === "heading") {
         // A short title has no place in the heading model: patch its source or refuse.
-        const authoredHeading = oldChanged.find(
-          (block) =>
-            block.node.type === "heading" &&
-            node.attrs?.sourceId != null &&
-            block.node.attrs?.sourceId === node.attrs.sourceId,
-        );
+        const authoredHeading = owners[0];
         if (authoredHeading && latexHeadingSource(authoredHeading.source)?.shortTitle)
           return authoredHeading === previousBlock
             ? null
@@ -14845,11 +14819,7 @@ function planLatexVisualDocumentChange(
     if (!setupSource || latexDocumentBoundary(setupSource) === null) return missingRoot();
     // Preparing the assembled setup reads each stage's output. Writing the physical
     // root checks the assembled declarations, including those supplied by other files.
-    const prepare = (
-      destination: string,
-      declarations?: string,
-      record?: (patches: readonly DocumentSourcePatch[]) => void,
-    ) => {
+    const prepare = (destination: string, declarations?: string, record?: RecordPatches) => {
       let result = ensureLatexPackages(destination, requiredPackages, eol, record, declarations);
       result = ensureLatexMenuColors(result, replacement, eol, record, declarations);
       result = ensureMathSymbolDefinitions(result, replacement, eol, record, declarations);
@@ -14963,7 +14933,7 @@ function planLatexVisualDocumentChange(
     // A block of another kind can join its neighbours: the window check below reads them.
     oldChanged[0]!.node.type === newChanged[0]!.type &&
     changedSource === source.slice(0, from) + replacement + source.slice(to) &&
-    !["bulletList", "orderedList"].includes(newChanged[0]!.type ?? "") &&
+    !isListNode(newChanged[0]) &&
     !["title", "toc"].includes(String(newChanged[0]!.attrs?.kind))
   ) {
     const parsed = projectLatexVisualDocument(replacement, 0, localSetup);

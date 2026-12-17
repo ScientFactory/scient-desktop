@@ -77,6 +77,16 @@ describe("source-derived writing projection", () => {
     expect(latexInlineFieldContent("{x}".repeat(100))).toEqual([text("x".repeat(100))]);
   });
 
+  it("writes a color box nested in another color box back inside it", () => {
+    const written = "A \\textcolor{red}{\\textcolor{blue}{inner}} b.";
+    const [block] = projectLatexVisualDocument(document(written)).blocks;
+    expect(block!.node.content![1]!.marks!.map((mark) => mark.attrs!.color)).toEqual([
+      "red",
+      "blue",
+    ]);
+    expect(serializeLatexVisualBlock(block!.node)).toBe(written);
+  });
+
   it("refuses a paste when a color wrapper would discard its text", () => {
     const source = document("Before old after.").replace(
       "% keep the preamble",
@@ -777,18 +787,19 @@ Text
         paragraphStyle: "indented",
       }),
     ).toBeNull();
+    const tight = "\\documentclass{article}\\begin{document}Text\\end{document}";
     expect(
-      updateLatexVisualLayoutSource(
-        "\\documentclass{article}\\begin{document}Text\\end{document}",
-        {
-          paper: "letter",
-          baseFontPt: 10,
-          margin: "1in",
-          paragraphStyle: "indented",
-        },
-      )?.source,
+      updateLatexVisualLayoutSource(tight, {
+        paper: "letter",
+        baseFontPt: 10,
+        margin: "1in",
+        paragraphStyle: "indented",
+      })?.source,
     ).toContain(
       "\\documentclass[10pt,letterpaper]{article}\n\\usepackage[margin=1in,letterpaper]{geometry}",
+    );
+    expect(updateLatexVisualLayoutSource(tight, { paragraphStyle: "spaced" })?.source).toBe(
+      "\\documentclass{article}\n\\setlength{\\parindent}{0pt}\n\\setlength{\\parskip}{0.75em}\n\\begin{document}Text\\end{document}",
     );
   });
 
@@ -1124,6 +1135,15 @@ describe("owned layout declaration boundaries", () => {
         .replace("\\setlength{\\parskip}{0pt plus 1pt}", "\\setlength{\\parskip}{0.75em}"),
     );
     expectReversible(source, changed);
+    const twice = document("Body.").replace(
+      "% keep the preamble",
+      "\\usepackage[margin=1in]{geometry}\n\\geometry{top=2cm}",
+    );
+    const margined = updateLatexVisualLayoutSource(twice, { margin: "3cm" })!;
+    expect(margined.source).toBe(
+      twice.replace("margin=1in", "margin=3cm").replace("top=2cm", "margin=3cm"),
+    );
+    expectReversible(twice, margined);
   });
 
   it("retains literal fake document boundaries and bytes after endinput", () => {
