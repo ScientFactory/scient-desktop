@@ -1,6 +1,5 @@
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { describe, expect, it } from "vite-plus/test";
-import type { JSONContent } from "@tiptap/core";
 import {
   applyLatexVisualDocumentChange,
   latexVisualBlockSourceEdit,
@@ -13,6 +12,7 @@ import {
   planVisualProjectEdit,
   selectedVisualFileEdit,
   type VisualProjectFile,
+  type VisualProjectEditPlan,
 } from "./latexProjectVisual";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
@@ -23,6 +23,12 @@ import {
   type LatexOwnedSourcePatch,
 } from "./latexSourceEditPlan";
 import { assembleLatexProject, latexProjectOwners } from "./latexProjectContext";
+import {
+  tex as document,
+  addPackage,
+  chapterEdges,
+  literalDependencies,
+} from "./latexOwnership.testkit";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 
 const nativeFile = (contents: string, documentId: string, editVersion = 0): VisualProjectFile => ({
@@ -31,8 +37,6 @@ const nativeFile = (contents: string, documentId: string, editVersion = 0): Visu
   truncated: false,
   owner: { documentId, editVersion },
 });
-const document = (body: string) =>
-  `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}`;
 
 function project(root: string, includes: readonly [string, string][]) {
   const files = new Map<string, VisualProjectFile>();
@@ -62,7 +66,7 @@ function project(root: string, includes: readonly [string, string][]) {
     return planVisualProjectEdit(assembled, change.edit, files, "main.tex");
   }
 
-  return { files, assembled, planPatches, planProse };
+  return { root, files, assembled, planPatches, planProse };
 }
 
 function replacement(source: string, needle: string, value: string, from = 0) {
@@ -71,9 +75,25 @@ function replacement(source: string, needle: string, value: string, from = 0) {
   return { start, end: start + needle.length, expected: needle, replacement: value };
 }
 
-function expectRefused(plan: ReturnType<typeof planVisualProjectEdit>) {
+function expectRefused(plan: VisualProjectEditPlan) {
   expect(plan.error).not.toBeNull();
   expect([...plan.edits]).toEqual([]);
+}
+
+function expectOnlyEdit(plan: VisualProjectEditPlan, path: string) {
+  expect(plan.error).toBeNull();
+  expect([...plan.edits.keys()]).toEqual([path]);
+  return plan.edits.get(path)!;
+}
+
+function expectRoundTrip(
+  source: string,
+  patches: readonly LatexOwnedSourcePatch[],
+  expected: string,
+) {
+  const next = applyDocumentSourcePatches(source, patches);
+  expect(next).toBe(expected);
+  expect(applyDocumentSourcePatches(next, invertLatexSourcePatches(source, patches))).toBe(source);
 }
 
 describe("owned physical LaTeX edits", () => {
@@ -84,9 +104,7 @@ describe("owned physical LaTeX edits", () => {
     const { files, assembled, planPatches } = project(root, [["chapter.tex", chapter]]);
     const patch = replacement(assembled.source, "original", "edited");
     const plan = planPatches(patch);
-    expect(plan.error).toBeNull();
-    expect([...plan.edits.keys()]).toEqual(["chapter.tex"]);
-    const edit = plan.edits.get("chapter.tex")!;
+    const edit = expectOnlyEdit(plan, "chapter.tex");
     expect(edit).toMatchObject({ documentId: "owner-chapter.tex", basedOnVersion: 0 });
     expect(applyDocumentSourcePatches(chapter, edit.patches)).toBe(
       chapter.replace("original", "edited"),
@@ -141,15 +159,13 @@ describe("owned physical LaTeX edits", () => {
     expect([...unowned.edits]).toEqual([]);
     expect(unowned.error).not.toBeNull();
     const chapter = planPatches({ ...patch, insertionAffinity: "after" });
-    expect(chapter.error).toBeNull();
-    expect([...chapter.edits.keys()]).toEqual(["chapter.tex"]);
-    expect(
-      applyDocumentSourcePatches("Chapter.\n", chapter.edits.get("chapter.tex")!.patches),
-    ).toBe("Inserted.\nChapter.\n");
+    const included = expectOnlyEdit(chapter, "chapter.tex");
+    expect(applyDocumentSourcePatches("Chapter.\n", included.patches)).toBe(
+      "Inserted.\nChapter.\n",
+    );
     const beforeInclude = planPatches({ ...patch, insertionAffinity: "before" });
-    expect(beforeInclude.error).toBeNull();
-    expect([...beforeInclude.edits.keys()]).toEqual(["main.tex"]);
-    expect(applyDocumentSourcePatches(root, beforeInclude.edits.get("main.tex")!.patches)).toBe(
+    const edit = expectOnlyEdit(beforeInclude, "main.tex");
+    expect(applyDocumentSourcePatches(root, edit.patches)).toBe(
       root.replace("\\input{chapter}", "Inserted.\n\\input{chapter}"),
     );
   });
@@ -207,30 +223,22 @@ describe("owned physical LaTeX edits", () => {
 \renewcommand{\zoo}[1]{#1}
 
 \input{ch}`);
-    const { files, assembled } = project(root, [
+    const fixture = project(root, [
       ["d.tex", String.raw`\newcommand{\zoo}{Z}`],
       ["ch.tex", String.raw`A \zoo{Keep} B.`],
     ]);
-    const projection = projectLatexVisualDocument(assembled.source);
-    const next = JSON.parse(
-      JSON.stringify(projection.content).replace('"text":"Keep B."', '"text":"Lose B."'),
-    ) as JSONContent;
-    const change = applyLatexVisualDocumentChange(assembled.source, projection, next);
-    expect(change?.edit.patches).toHaveLength(1);
-    const plan = planVisualProjectEdit(assembled, change!.edit, files, "main.tex");
-    expectRefused(plan);
+    const first = editFirstAppearance(fixture);
+    const locked = first("Keep B.", "Lose B.");
+    expect(locked.change.edit.patches).toHaveLength(1);
+    expectRefused(locked.plan);
     // Text outside the piece in both appearances is still one edit of the file.
-    const text = applyLatexVisualDocumentChange(
-      assembled.source,
-      projection,
-      JSON.parse(
-        JSON.stringify(projection.content).replace('"text":"A "', '"text":"An "'),
-      ) as JSONContent,
-    );
-    const plain = planVisualProjectEdit(assembled, text!.edit, files, "main.tex");
+    const plain = first("A ", "An ").plan;
     expect(plain.error).toBeNull();
     expect(
-      applyDocumentSourcePatches(files.get("ch.tex")!.contents, plain.edits.get("ch.tex")!.patches),
+      applyDocumentSourcePatches(
+        fixture.files.get("ch.tex")!.contents,
+        plain.edits.get("ch.tex")!.patches,
+      ),
     ).toBe(String.raw`An \zoo{Keep} B.`);
   });
 
@@ -238,32 +246,31 @@ describe("owned physical LaTeX edits", () => {
   function editFirstAppearance({ assembled, files }: ReturnType<typeof project>) {
     const projection = projectLatexVisualDocument(assembled.source);
     return (from: string, to: string) => {
-      const next = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
+      const next = structuredClone(projection.content);
       const node = walk(next).find((item) => item.type === "text" && item.text === from);
       if (!node) throw new Error("Missing fixture prose: " + from);
       node.text = to;
       const change = applyLatexVisualDocumentChange(assembled.source, projection, next);
       if (!change) throw new Error("Edit refused before ownership planning");
-      return planVisualProjectEdit(assembled, change.edit, files, "main.tex");
+      return { change, plan: planVisualProjectEdit(assembled, change.edit, files, "main.tex") };
     };
   }
 
   it("refuses an edit whose run of equal letters spans the parent and a shared child", () => {
     // The review's probe: `aa` of the root and `aa.` of a.tex read `aaaa.`; deleting the first
     // letter must not take a letter from a.tex, which the second paragraph also shows.
-    const root =
-      "\\documentclass{article}\n\\begin{document}\naa\\input{a}\n\n\\input{a}\n\\end{document}";
+    const root = document("aa\\input{a}\n\n\\input{a}");
     const edit = editFirstAppearance(project(root, [["a.tex", "aa."]]));
-    const shared = edit("aaaa.", "aaa.");
-    expectRefused(shared);
-    // Inside one file the run is that file's own: the edit goes through.
-    const own = edit("aa.", "a.");
-    expect(own.error).toBeNull();
-    expect(applyDocumentSourcePatches("aa.", own.edits.get("a.tex")!.patches)).toBe("a.");
-    // A letter that is not part of a run stays editable next to the boundary.
-    const plain = edit("aaaa.", "aaaa!");
-    expect(plain.error).toBeNull();
-    expect(applyDocumentSourcePatches("aa.", plain.edits.get("a.tex")!.patches)).toBe("aa!");
+    expectRefused(edit("aaaa.", "aaa.").plan);
+    // A run inside the child and a non-repeating letter at its boundary are both editable.
+    for (const [from, to, expected] of [
+      ["aa.", "a.", "a."],
+      ["aaaa.", "aaaa!", "aa!"],
+    ] as const) {
+      const { plan } = edit(from, to);
+      expect(plan.error, from).toBeNull();
+      expect(applyDocumentSourcePatches("aa.", plan.edits.get("a.tex")!.patches)).toBe(expected);
+    }
   });
 
   it("refuses a run of equal letters too long to see where it ends", () => {
@@ -272,10 +279,10 @@ describe("owned physical LaTeX edits", () => {
     const editLong = editFirstAppearance(
       project(document("a\\input{a}\n\n\\input{a}"), [["a.tex", `${run}.`]]),
     );
-    expectRefused(editLong(`a${run}.`, `${run}.`));
+    expectRefused(editLong(`a${run}.`, `${run}.`).plan);
     // A short run inside one file stays editable.
     const editShort = editFirstAppearance(project(document("\\input{b}"), [["b.tex", "bbb."]]));
-    expect(editShort("bbb.", "bb.").error).toBeNull();
+    expect(editShort("bbb.", "bb.").plan.error).toBeNull();
   });
 
   it("still adds a paragraph at a chapter's end where only line breaks repeat", () => {
@@ -308,55 +315,34 @@ describe("owned physical LaTeX edits", () => {
   });
 
   it("allows multiple body and root patches in one physical file but refuses two-file requirements", () => {
+    function editBodyAndPreamble({ root, assembled, files }: ReturnType<typeof project>) {
+      const source = assembled.source;
+      return planVisualProjectEdit(
+        assembled,
+        {
+          source,
+          patches: [replacement(source, "Original.", "Changed.")],
+          root: addPackage(root, "xcolor"),
+        },
+        files,
+        "main.tex",
+      );
+    }
     const root = document("Original.");
-    const { files, assembled } = project(root, []);
-    const packageAt = root.indexOf("\\begin{document}");
-    const rootPatch = {
-      start: packageAt,
-      end: packageAt,
-      expected: "",
-      replacement: "\\usepackage{xcolor}\n",
-    };
-    const bodyPatch = replacement(assembled.source, "Original.", "Changed.");
-    const plan = planVisualProjectEdit(
-      assembled,
-      {
-        source: assembled.source,
-        patches: [bodyPatch],
-        root: { source: root, patches: [rootPatch] },
-      },
-      files,
-      "main.tex",
-    );
+    const plan = editBodyAndPreamble(project(root, []));
     expect(plan.error).toBeNull();
     const edit = plan.edits.get("main.tex")!;
-    const next = applyDocumentSourcePatches(root, edit.patches);
-    expect(next).toBe(
+    expectRoundTrip(
+      root,
+      edit.patches,
       root
         .replace("\\begin{document}", "\\usepackage{xcolor}\n\\begin{document}")
         .replace("Original.", "Changed."),
     );
-    expect(applyDocumentSourcePatches(next, invertLatexSourcePatches(root, edit.patches))).toBe(
-      root,
-    );
 
     const includedRoot = document("\\input{chapter}");
     const included = project(includedRoot, [["chapter.tex", "Original.\n"]]);
-    const includedAt = includedRoot.indexOf("\\begin{document}");
-    const refused = planVisualProjectEdit(
-      included.assembled,
-      {
-        source: included.assembled.source,
-        patches: [replacement(included.assembled.source, "Original.", "Changed.")],
-        root: {
-          source: includedRoot,
-          patches: [{ ...rootPatch, start: includedAt, end: includedAt }],
-        },
-      },
-      included.files,
-      "main.tex",
-    );
-    expectRefused(refused);
+    expectRefused(editBodyAndPreamble(included));
     expect(included.files.get("main.tex")!.contents).toBe(includedRoot);
     expect(included.files.get("chapter.tex")!.contents).toBe("Original.\n");
   });
@@ -366,46 +352,24 @@ describe("owned physical LaTeX edits", () => {
     const files = new Map<string, VisualProjectFile>();
     files.set("renamed.tex", nativeFile(root, "stable-document", 8));
     const assembled = assembleVisualProject("renamed.tex", files);
-    const plan = planVisualProjectEdit(
-      assembled,
-      {
-        source: assembled.source,
-        patches: [],
-        physical: [
-          {
-            path: "old.tex",
-            documentId: "stable-document",
-            source: root,
-            patches: [replacement(root, "Changed.", "Original.")],
-          },
-        ],
-      },
-      files,
-      "renamed.tex",
-    );
-    expect(plan.error).toBeNull();
-    expect([...plan.edits.keys()]).toEqual(["renamed.tex"]);
-    const edit = plan.edits.get("renamed.tex")!;
+    const replay = (
+      path: string,
+      documentId: string,
+      patches: readonly LatexOwnedSourcePatch[],
+    ) => {
+      const physical = [{ path, documentId, source: root, patches }];
+      return planVisualProjectEdit(
+        assembled,
+        { source: assembled.source, patches: [], physical },
+        files,
+        "renamed.tex",
+      );
+    };
+    const plan = replay("old.tex", "stable-document", [replacement(root, "Changed.", "Original.")]);
+    const edit = expectOnlyEdit(plan, "renamed.tex");
     expect(edit.basedOnVersion).toBe(8);
     expect(applyDocumentSourcePatches(root, edit.patches)).toBe(document("Original."));
-    const stale = planVisualProjectEdit(
-      assembled,
-      {
-        source: assembled.source,
-        patches: [],
-        physical: [
-          {
-            path: "renamed.tex",
-            documentId: "previous-owner",
-            source: root,
-            patches: edit.patches,
-          },
-        ],
-      },
-      files,
-      "renamed.tex",
-    );
-    expectRefused(stale);
+    expectRefused(replay("renamed.tex", "previous-owner", edit.patches));
     expect(files.get("renamed.tex")!.contents).toBe(root);
   });
 
@@ -438,10 +402,7 @@ describe("owned source inverse boundaries", () => {
   it("minimizes Unicode and line-ending replacements without splitting source units", () => {
     const source = "Before 😀\r\nAfter.";
     const patch = latexOwnedSourcePatch(source, 0, source.length, "Before 😁\nAfter.")!;
-    expect(applyDocumentSourcePatches(source, [patch])).toBe("Before 😁\nAfter.");
-    expect(
-      applyDocumentSourcePatches("Before 😁\nAfter.", invertLatexSourcePatches(source, [patch])),
-    ).toBe(source);
+    expectRoundTrip(source, [patch], "Before 😁\nAfter.");
   });
 
   it("inverts same-offset insertions and a replacement in their native application order", () => {
@@ -451,11 +412,7 @@ describe("owned source inverse boundaries", () => {
       { start: 0, end: 0, expected: "", replacement: "Second " },
       { start: 0, end: 5, expected: "Alpha", replacement: "Beta" },
     ];
-    const next = applyDocumentSourcePatches(source, patches);
-    expect(next).toBe("First Second Beta.");
-    expect(applyDocumentSourcePatches(next, invertLatexSourcePatches(source, patches))).toBe(
-      source,
-    );
+    expectRoundTrip(source, patches, "First Second Beta.");
   });
 });
 
@@ -464,14 +421,8 @@ describe("adapter insertion provenance through physical includes", () => {
     const root = document("Root.\n\n\\input{chapter}");
     const { files, planProse } = project(root, [["chapter.tex", "Ending."]]);
     const plan = planProse(["Ending.", "Ending. More."]);
-    expect(plan.error).toBeNull();
-    expect([...plan.edits.keys()]).toEqual(["chapter.tex"]);
-    const edit = plan.edits.get("chapter.tex")!;
-    const next = applyDocumentSourcePatches("Ending.", edit.patches);
-    expect(next).toBe("Ending. More.");
-    expect(
-      applyDocumentSourcePatches(next, invertLatexSourcePatches("Ending.", edit.patches)),
-    ).toBe("Ending.");
+    const edit = expectOnlyEdit(plan, "chapter.tex");
+    expectRoundTrip("Ending.", edit.patches, "Ending. More.");
     expect(files.get("main.tex")!.contents).toBe(root);
   });
 
@@ -480,9 +431,8 @@ describe("adapter insertion provenance through physical includes", () => {
     const chapter = "% untouched included comment\n\nBeta.";
     const { files, planProse } = project(root, [["chapter.tex", chapter]]);
     const plan = planProse(["Alpha.", "Alpha. More."]);
-    expect(plan.error).toBeNull();
-    expect([...plan.edits.keys()]).toEqual(["main.tex"]);
-    expect(applyDocumentSourcePatches(root, plan.edits.get("main.tex")!.patches)).toBe(
+    const edit = expectOnlyEdit(plan, "main.tex");
+    expect(applyDocumentSourcePatches(root, edit.patches)).toBe(
       root.replace("Alpha.", "Alpha. More."),
     );
     expect(files.get("chapter.tex")!.contents).toBe(chapter);
@@ -507,28 +457,18 @@ describe("adapter insertion provenance through physical includes", () => {
     const { files, assembled } = project(root, [["chapter.tex", original]]);
     const projection = projectLatexVisualDocument(assembled.source);
     const block = projection.blocks.find((item) => item.node.type === "latexRawBlock")!;
-    const edit = latexVisualBlockSourceEdit(assembled.source, block, original + "% suffix");
-    if (!edit) throw new Error("Owned raw append was refused");
-    const plan = planVisualProjectEdit(assembled, edit, files, "main.tex");
-    expect(plan.error).toBeNull();
-    expect([...plan.edits.keys()]).toEqual(["chapter.tex"]);
-    expect(applyDocumentSourcePatches(original, plan.edits.get("chapter.tex")!.patches)).toBe(
-      original + "% suffix",
-    );
+    const rawEdit = latexVisualBlockSourceEdit(assembled.source, block, original + "% suffix");
+    if (!rawEdit) throw new Error("Owned raw append was refused");
+    const plan = planVisualProjectEdit(assembled, rawEdit, files, "main.tex");
+    const edit = expectOnlyEdit(plan, "chapter.tex");
+    expect(applyDocumentSourcePatches(original, edit.patches)).toBe(original + "% suffix");
     expect(files.get("main.tex")!.contents).toBe(root);
   });
 });
 
 describe("empty and leading physical source boundaries", () => {
   // The open chapter's own session plans the project's physical patches a second time.
-  it.for([
-    ["Ending.", "append", "Ending. More."],
-    ["Ending.\n", "append", "Ending. More.\n"],
-    ["Ending.\r\n", "append", "Ending. More.\r\n"],
-    ["Ending.", "prepend", "New Ending."],
-    ["Ending.\n", "prepend", "New Ending.\n"],
-    ["Ending.\r\n", "prepend", "New Ending.\r\n"],
-  ] as const)(
+  it.for(chapterEdges)(
     "lets the open chapter's session take an edit at its very edge: %j %s",
     ([chapter, side, expected]) => {
       const root = document("Root.\n\n\\input{chapter}");
@@ -542,55 +482,37 @@ describe("empty and leading physical source boundaries", () => {
       expect(patch!.start).toBe(side === "prepend" ? 0 : "Ending.".length);
 
       const file = files.get("chapter.tex")!;
-      const selected = planVisualFileEdit(
-        "chapter.tex",
-        file,
-        selectedVisualFileEdit("chapter.tex", chapter, physical),
-      );
+      const replan = (owner: VisualProjectFile) =>
+        planVisualFileEdit(
+          "chapter.tex",
+          owner,
+          selectedVisualFileEdit("chapter.tex", chapter, physical),
+        );
+      const selected = replan(file);
       expect(selected.error).toBeNull();
       const edit = selected.edits.get("chapter.tex")!;
       expect(edit.basedOnVersion).toBe(file.owner!.editVersion);
-      const next = applyDocumentSourcePatches(chapter, edit.patches);
-      expect(next).toBe(expected);
-      expect(
-        applyDocumentSourcePatches(next, invertLatexSourcePatches(chapter, edit.patches)),
-      ).toBe(chapter);
+      expectRoundTrip(chapter, edit.patches, expected);
 
       // The owner and its bytes are still checked: another owner or changed text is refused.
       const elsewhere = { ...file, owner: { documentId: "another-owner", editVersion: 0 } };
-      expect(
-        planVisualFileEdit(
-          "chapter.tex",
-          elsewhere,
-          selectedVisualFileEdit("chapter.tex", chapter, physical),
-        ).error,
-      ).not.toBeNull();
-      expect(
-        planVisualFileEdit(
-          "chapter.tex",
-          { ...file, contents: chapter + "%" },
-          selectedVisualFileEdit("chapter.tex", chapter, physical),
-        ).error,
-      ).not.toBeNull();
+      expect(replan(elsewhere).error).not.toBeNull();
+      expect(replan({ ...file, contents: chapter + "%" }).error).not.toBeNull();
     },
   );
 
   it("prepends into an input-only root without inventing an empty parent owner", () => {
     const root = "\\input{chapter}";
     const { files, assembled } = project(root, [["chapter.tex", "Ending."]]);
-    const projection = projectLatexVisualDocument(assembled.source);
-    const content = structuredClone(projection.content);
+    const { projection, content } = projectDocument(assembled.source);
     const paragraph = content.content?.find((node) => node.type === "paragraph");
     if (!paragraph) throw new Error("The native prose has no authoring paragraph");
     paragraph.content![0]!.text = "New Ending.";
     const change = applyLatexVisualDocumentChange(assembled.source, projection, content);
     if (!change) throw new Error("Owned prefix edit was refused");
     const plan = planVisualProjectEdit(assembled, change.edit, files, "main.tex");
-    expect(plan.error).toBeNull();
-    expect([...plan.edits.keys()]).toEqual(["chapter.tex"]);
-    expect(applyDocumentSourcePatches("Ending.", plan.edits.get("chapter.tex")!.patches)).toBe(
-      "New Ending.",
-    );
+    const edit = expectOnlyEdit(plan, "chapter.tex");
+    expect(applyDocumentSourcePatches("Ending.", edit.patches)).toBe("New Ending.");
     expect(files.get("main.tex")!.contents).toBe(root);
   });
 
@@ -598,38 +520,25 @@ describe("empty and leading physical source boundaries", () => {
     "starts an empty visible native source and preserves ignored suffix bytes: %j",
     (source) => {
       const { files, assembled } = project(source, []);
-      const projection = projectLatexVisualDocument(assembled.source);
-      const content = structuredClone(projection.content);
+      const { projection, content } = projectDocument(assembled.source);
       const paragraph = content.content?.find((node) => node.type === "paragraph");
       if (!paragraph) throw new Error("The empty native source has no authoring paragraph");
       paragraph.content = [{ type: "text", text: "New native prose." }];
       const change = applyLatexVisualDocumentChange(assembled.source, projection, content);
       if (!change) throw new Error("Initial native typing was refused");
       const plan = planVisualProjectEdit(assembled, change.edit, files, "main.tex");
-      expect(plan.error).toBeNull();
-      expect([...plan.edits.keys()]).toEqual(["main.tex"]);
-      const patches = plan.edits.get("main.tex")!.patches;
-      const native = applyDocumentSourcePatches(source, patches);
-      expect(native).toBe("New native prose." + source);
-      expect(applyDocumentSourcePatches(native, invertLatexSourcePatches(source, patches))).toBe(
-        source,
-      );
+      const patches = expectOnlyEdit(plan, "main.tex").patches;
+      expectRoundTrip(source, patches, "New native prose." + source);
     },
   );
 
   it("restores a deleted whole native file through its known empty boundary", () => {
     const original = "Native 😀.\r\n";
     const erase = { start: 0, end: original.length, expected: original, replacement: "" };
-    const { files, assembled } = project("", []);
-    const plan = planVisualProjectEdit(
-      assembled,
-      { source: "", patches: invertLatexSourcePatches(original, [erase]) },
-      files,
-      "main.tex",
-    );
-    expect(plan.error).toBeNull();
-    expect([...plan.edits.keys()]).toEqual(["main.tex"]);
-    expect(applyDocumentSourcePatches("", plan.edits.get("main.tex")!.patches)).toBe(original);
+    const { planPatches } = project("", []);
+    const plan = planPatches(...invertLatexSourcePatches(original, [erase]));
+    const edit = expectOnlyEdit(plan, "main.tex");
+    expect(applyDocumentSourcePatches("", edit.patches)).toBe(original);
   });
 });
 
@@ -643,13 +552,11 @@ describe("generator composition preserves surrounding physical ownership", () =>
     const original = loop + "\n\nAfter.";
     const { files, planProse } = project(parent, [["chapter.tex", original]]);
     const plan = planProse(["Paragraph 1.", "Paragraph 1. Edited."], ["After.", "After. More."]);
-    expect(plan.error).toBeNull();
-    expect([...plan.edits.keys()]).toEqual(["chapter.tex"]);
-    const patches = plan.edits.get("chapter.tex")!.patches;
-    const native = applyDocumentSourcePatches(original, patches);
-    expect(native).toBe("Paragraph 1. Edited.\\par\nParagraph 2.\\par\n\nAfter. More.");
-    expect(applyDocumentSourcePatches(native, invertLatexSourcePatches(original, patches))).toBe(
+    const patches = expectOnlyEdit(plan, "chapter.tex").patches;
+    expectRoundTrip(
       original,
+      patches,
+      "Paragraph 1. Edited.\\par\nParagraph 2.\\par\n\nAfter. More.",
     );
     expect(files.get("main.tex")!.contents).toBe(parent);
   });
@@ -657,16 +564,14 @@ describe("generator composition preserves surrounding physical ownership", () =>
   it("does not materialize an untouched loop when typing at its preceding owner boundary", () => {
     const parent = root("Before.\\input{chapter}");
     const { files, assembled } = project(parent, [["chapter.tex", loop]]);
-    const projection = projectLatexVisualDocument(assembled.source);
-    const content = structuredClone(projection.content);
+    const { projection, content } = projectDocument(assembled.source);
     for (const node of content.content![0]!.content ?? [])
       if (node.type === "text") node.text = node.text!.replace("Before.", "Before. More.");
     const change = applyLatexVisualDocumentChange(assembled.source, projection, content);
     if (!change) throw new Error("Boundary edit was refused");
     const plan = planVisualProjectEdit(assembled, change.edit, files, "main.tex");
-    expect(plan.error).toBeNull();
-    expect([...plan.edits.keys()]).toEqual(["main.tex"]);
-    expect(applyDocumentSourcePatches(parent, plan.edits.get("main.tex")!.patches)).toBe(
+    const edit = expectOnlyEdit(plan, "main.tex");
+    expect(applyDocumentSourcePatches(parent, edit.patches)).toBe(
       parent.replace("Before.", "Before. More."),
     );
     expect(files.get("chapter.tex")!.contents).toBe(loop);
@@ -702,12 +607,14 @@ describe("PDF page anchors in a multi-file document", () => {
     sourceRevisions: compiled,
   });
   const words = (source: string, offset: number) => source.slice(offset, offset + 8);
+  const book = (last = appendix) =>
+    project(root, [
+      ["chapter.tex", chapter],
+      ["appendix.tex", last],
+    ]);
 
   it("places a page that begins in an included file at its place in the document", () => {
-    const { files, assembled } = project(root, [
-      ["chapter.tex", chapter],
-      ["appendix.tex", appendix],
-    ]);
+    const { files, assembled } = book();
     const pages = build("build-1", [
       { page: 1, relativePath: "main.tex", line: 3 },
       { page: 2, relativePath: "chapter.tex", line: 3 },
@@ -726,27 +633,35 @@ describe("PDF page anchors in a multi-file document", () => {
 
   it("places nothing while any file of the document differs from what the build compiled", () => {
     // The appendix begins no page, but its unsaved text moves everything after it.
-    const unsaved = project(root, [
-      ["chapter.tex", chapter],
-      ["appendix.tex", `${appendix}Unsaved.\n`],
-    ]);
+    const unsaved = book(appendix + "Unsaved.\n");
     const pages = build("build-2", [{ page: 1, relativePath: "chapter.tex", line: 1 }]);
     expect(placeBuildPageAnchors(pages, unsaved.assembled, unsaved.files)).toBeNull();
     // Saved back to the compiled text, the same build places its pages.
-    const saved = project(root, [
-      ["chapter.tex", chapter],
-      ["appendix.tex", appendix],
-    ]);
+    const saved = book();
     expect(placeBuildPageAnchors(pages, saved.assembled, saved.files)?.anchors).toHaveLength(1);
   });
 });
 
-describe("include resolution as TeX reads it", () => {
-  const files = (entries: Record<string, string>) =>
-    new Map(Object.entries(entries).map(([path, contents]) => [path, nativeFile(contents, path)]));
-  const absentUnless = (map: ReadonlyMap<string, VisualProjectFile>) => ({
-    has: (path: string) => !map.has(path),
+const files = (entries: Record<string, string>) =>
+  new Map(Object.entries(entries).map(([path, contents]) => [path, nativeFile(contents, path)]));
+const absentUnless = (map: ReadonlyMap<string, VisualProjectFile>) => ({
+  has: (path: string) => !map.has(path),
+});
+function upfront(
+  entries: Record<string, string>,
+  root = "main.tex",
+  unreadable?: readonly string[],
+) {
+  const map = files(entries);
+  return assembleLatexProject(root, map, {
+    absent: absentUnless(map),
+    ...(unreadable ? { unreadable: new Set(unreadable) } : {}),
   });
+}
+
+describe("include resolution as TeX reads it", () => {
+  const article = (preamble: string, body: string) =>
+    `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}`;
   const assemble = (root: string, entries: Record<string, string>) => {
     const map = files(entries);
     return { map, assembled: assembleVisualProject(root, map, { absent: absentUnless(map) }) };
@@ -946,13 +861,8 @@ describe("include resolution as TeX reads it", () => {
   });
 
   it("keeps an include in place where its lookup is not the one Visual knows", () => {
-    const opened = (entries: Record<string, string>, unreadable: readonly string[] = []) => {
-      const map = files({ "a.tex": "Start.\n", ...entries });
-      return assembleLatexProject("main.tex", map, {
-        absent: absentUnless(map),
-        unreadable: new Set(unreadable),
-      }).document;
-    };
+    const opened = (entries: Record<string, string>, unreadable: readonly string[] = []) =>
+      upfront({ "a.tex": "Start.\n", ...entries }, "main.tex", unreadable).document;
     const locked = (assembled: ReturnType<typeof opened>, command: string) => {
       expect(assembled.source).toContain(command);
       expect(assembled.source).not.toContain("Start.");
@@ -1047,15 +957,9 @@ describe("include resolution as TeX reads it", () => {
   });
 
   it("locks the includes of a project that may read them otherwise: the re-check's probes", () => {
-    const opened = (root: string, entries: Record<string, string>, unreadable: string[] = []) => {
-      const map = files({ "a.tex": "Wrong.\n", "shared/a.tex": "Right.\n", ...entries });
-      return assembleLatexProject(root, map, {
-        absent: absentUnless(map),
-        unreadable: new Set(unreadable),
-      }).document;
-    };
-    const article = (preamble: string, body: string) =>
-      `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}`;
+    const opened = (root: string, entries: Record<string, string>, unreadable: string[] = []) =>
+      upfront({ "a.tex": "Wrong.\n", "shared/a.tex": "Right.\n", ...entries }, root, unreadable)
+        .document;
     const locked = (assembled: ReturnType<typeof opened>) => {
       expect(assembled.source).not.toMatch(/Wrong\.|Right\.|Shown\./u);
       expect(assembled.spans.map((span) => span.path)).not.toContain("a.tex");
@@ -1152,12 +1056,6 @@ describe("include resolution as TeX reads it", () => {
   });
 
   it("still opens the includes of an ordinary project", () => {
-    const opened = (root: string, entries: Record<string, string>) => {
-      const map = files(entries);
-      return assembleLatexProject(root, map, { absent: absentUnless(map) });
-    };
-    const article = (preamble: string, body: string) =>
-      `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}`;
     for (const [main, extra, followed] of [
       [
         article("", "\\input{chapters/intro}"),
@@ -1195,7 +1093,7 @@ describe("include resolution as TeX reads it", () => {
         null,
       ],
     ] as const) {
-      const { document: assembled, context } = opened("main.tex", { "main.tex": main, ...extra });
+      const { document: assembled, context } = upfront({ "main.tex": main, ...extra });
       expect(assembled.source).toContain("Intro.");
       expect(assembled.changesIncludes).toBe(false);
       expect(context.changesIncludes).toBe(false);
@@ -1205,7 +1103,7 @@ describe("include resolution as TeX reads it", () => {
       }
     }
     // A chapter a package reads too opens like any other: TeX reads the same file.
-    const shared = opened("main.tex", {
+    const shared = upfront({
       "main.tex": article("\\usepackage{notes}", "\\input{a}\n\\input{b}"),
       "notes.sty": "\\InputIfFileExists{\\jobname-a}{}{}\n\\input{a}\n",
       "a.tex": "Shared.\n",
@@ -1215,7 +1113,7 @@ describe("include resolution as TeX reads it", () => {
     expect(shared.source).toContain("Intro.");
     // A search path with no file beside the root: the include stays in place, and the build
     // may read a file Visual does not know.
-    const searched = opened("main.tex", {
+    const searched = upfront({
       "main.tex": article(
         "\\makeatletter\\def\\input@path{{dir/}}\\makeatother",
         "Intro.\n\\input{a}",
@@ -1387,21 +1285,16 @@ describe("include resolution as TeX reads it", () => {
       expect(shown).toBeGreaterThanOrEqual(0);
       const owner = inPlace === command ? "main.tex" : "x/b.tex";
       for (const replacement of ["", "\\input{other}"]) {
+        const patch = { start: shown, end: shown + inPlace.length, expected: inPlace, replacement };
         const plan = planVisualProjectEdit(
           assembled,
-          {
-            source: assembled.source,
-            patches: [
-              { start: shown, end: shown + inPlace.length, expected: inPlace, replacement },
-            ],
-          },
+          { source: assembled.source, patches: [patch] },
           map,
           "main.tex",
         );
-        expect(plan.error).toBeNull();
-        expect([...plan.edits.keys()]).toEqual([owner]);
+        const edit = expectOnlyEdit(plan, owner);
         const before = map.get(owner)!.contents;
-        expect(applyDocumentSourcePatches(before, plan.edits.get(owner)!.patches)).toBe(
+        expect(applyDocumentSourcePatches(before, edit.patches)).toBe(
           before.replace(inPlace, replacement),
         );
       }
@@ -1632,13 +1525,6 @@ describe("a project's includes, found as Visual asks for them", () => {
     }
     throw new Error("Discovery did not settle");
   };
-  /** The same project with every file given at once. */
-  const upfront = (all: Record<string, string>, root = "main.tex") => {
-    const map = new Map(Object.entries(all).map(([path, text]) => [path, nativeFile(text, path)]));
-    return assembleLatexProject(root, map, {
-      absent: { has: (path: string) => !map.has(path) },
-    });
-  };
   const followed = (project: ReturnType<typeof discover>, root = "main.tex") => [
     ...new Set(project.document.spans.flatMap((span) => (span.path === root ? [] : [span.path]))),
   ];
@@ -1849,13 +1735,10 @@ describe("a project's includes, found as Visual asks for them", () => {
   });
 
   it.each([
-    ['\\input{"defs.dtx"}', "defs.dtx"],
-    ["\\newcommand{\\runsetup}{\\input defs.dtx }\\runsetup", "defs.dtx"],
-    ["\\RequirePackageWithOptions{defs}", "defs.sty"],
-    ["\\LoadClassWithOptions{base}", "base.cls"],
+    ...literalDependencies,
     ["\\input{de% ignored\n  fs.dtx}", "defs.dtx"],
     ["\\RequirePackage{de% ignored\n  fs}", "defs.sty"],
-  ])("checks the dependency of %s before granting chapter edits (N2)", (load, path) => {
+  ] as const)("checks the dependency of %s before granting chapter edits (N2)", (load, path) => {
     const local = path.endsWith(".cls");
     const all = {
       "main.tex": article(local ? "" : "\\usepackage{notes}", "\\input{c}").replace(
@@ -1880,11 +1763,10 @@ describe("a project's includes, found as Visual asks for them", () => {
     const plan = planVisualProjectEdit(
       opened.document,
       { source, patches: [replacement(source, "Chapter", "Edited")] },
-      new Map(Object.entries(harmless).map(([name, text]) => [name, nativeFile(text, name)])),
+      files(harmless),
       "main.tex",
     );
-    expect(plan.error).toBeNull();
-    expect([...plan.edits.keys()]).toEqual(["c.tex"]);
+    expectOnlyEdit(plan, "c.tex");
   });
 
   it.each([
@@ -2140,13 +2022,8 @@ describe("what follows a command, read however far it reaches", () => {
     const root =
       "\\documentclass{article}\n\\usepackage{notes}\n\\newcommand{\\claimname}{TrueName}\n\\newtheorem{fact}{\\claimname}\n\\ifblank{}\\renewcommand{\\claimname}{Bogus}\\fi\n\\begin{document}\n\\begin{fact}Start.\\end{fact}\n\\end{document}\n";
     const setup = (notes: string) =>
-      assembleLatexProject(
-        "main.tex",
-        new Map([
-          ["main.tex", nativeFile(root, "main.tex")],
-          ["notes.sty", nativeFile(notes, "notes.sty")],
-        ]),
-      ).context.setupSource;
+      assembleLatexProject("main.tex", files({ "main.tex": root, "notes.sty": notes })).context
+        .setupSource;
     const flagged = setup(`\\newif%${"x".repeat(343)}\n\\ifblank\n`);
     expect(latexEnvironmentDeclarations(flagged).environments.get("fact")?.title).not.toBe("Bogus");
     // A package's change to a statement it declared counts past the same comment.
@@ -2156,18 +2033,14 @@ describe("what follows a command, read however far it reaches", () => {
   });
 
   it("reads an include's name and the document's end past a long comment", () => {
-    const files = new Map([
-      [
-        "main.tex",
-        nativeFile(
-          `\\documentclass{article}\n\\begin{document}\n\\input${comment}{a}\n\\end${comment}{document}\n\\input{b}\n`,
-          "main.tex",
-        ),
-      ],
-      ["a.tex", nativeFile("Chapter.\n", "a.tex")],
-      ["b.tex", nativeFile("After the end.\n", "b.tex")],
-    ]);
-    const assembled = assembleVisualProject("main.tex", files);
+    const assembled = assembleVisualProject(
+      "main.tex",
+      files({
+        "main.tex": `\\documentclass{article}\n\\begin{document}\n\\input${comment}{a}\n\\end${comment}{document}\n\\input{b}\n`,
+        "a.tex": "Chapter.\n",
+        "b.tex": "After the end.\n",
+      }),
+    );
     expect(assembled.source).toContain("Chapter.");
     expect(assembled.source).not.toContain("After the end.");
   });
