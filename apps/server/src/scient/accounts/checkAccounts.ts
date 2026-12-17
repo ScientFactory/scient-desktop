@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -218,6 +219,11 @@ interface Visit {
   loaded?: boolean;
   renewed?: boolean;
   unverified?: boolean;
+  /**
+   * A full check's tabs still closing, which the next look doesn't wait for: a page can take
+   * seconds to say it unloaded. The check ends once they have.
+   */
+  closing?: Fiber.Fiber<void>[];
 }
 type AfterLook = "look" | "check" | "renewal" | "task";
 
@@ -445,8 +451,17 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
     return result.outcome === "signed-in" ? ("signed-in" as const) : state;
   }).pipe(
     Effect.ensuring(
-      Effect.forEach(tabs, (tab) => invoke("close", {}, tab).pipe(Effect.ignore), {
-        discard: true,
+      Effect.suspend(() => {
+        const close = Effect.forEach(tabs, (tab) => invoke("close", {}, tab).pipe(Effect.ignore), {
+          discard: true,
+        });
+        const { closing } = visit;
+        return closing
+          ? close.pipe(
+              Effect.forkDetach,
+              Effect.map((fiber) => void closing.push(fiber)),
+            )
+          : close;
       }),
     ),
   );
@@ -538,6 +553,7 @@ const runCheck = Effect.fn("AccountsCheck.run")(function* (input: AccountsCheckI
     .toSorted((a, b) => (a.signIn?.at ?? "").localeCompare(b.signIn?.at ?? ""))
     .slice(0, MAX_CHECKED);
   const restored: AccountId[] = [];
+  const closing: Fiber.Fiber<void>[] = [];
   yield* Effect.forEach(
     chosen,
     (account, index) =>
@@ -545,7 +561,7 @@ const runCheck = Effect.fn("AccountsCheck.run")(function* (input: AccountsCheckI
         const url = checkAddress(account);
         if (url === undefined) return;
         if (index > 0) yield* Effect.sleep(PAUSE_MS);
-        yield* checkOne(account, url).pipe(
+        yield* checkOne(account, url, "check", false, false, { unreachable: false, closing }).pipe(
           Effect.tap((state) =>
             Effect.sync(() => {
               if (state === "signed-in") restored.push(account.accountId);
@@ -562,7 +578,7 @@ const runCheck = Effect.fn("AccountsCheck.run")(function* (input: AccountsCheckI
         );
       }),
     { discard: true },
-  );
+  ).pipe(Effect.ensuring(Effect.suspend(() => Fiber.awaitAll(closing))));
   return {
     checked: chosen.length,
     ...(restored.length ? { restored } : {}),

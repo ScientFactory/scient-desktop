@@ -731,6 +731,48 @@ const savedLogin = (accountId: string, username: string, extra: Partial<AccountS
     ...extra,
   }) as AccountSummary;
 
+it("draws only the saved passwords in view, however many there are", async () => {
+  // regression: 226 logins drew 226 rows, each redrawn on every account update.
+  using _fixture = fixture();
+  state.protocol = 7;
+  const many = Array.from({ length: 226 }, (_, i) => {
+    const site = `site${String(i).padStart(3, "0")}.example`;
+    return savedLogin(`acc_many${String(i).padStart(5, "0")}`, `user${i}`, {
+      name: site,
+      details: { kind: "website", sites: [site], username: `user${i}` },
+    });
+  });
+  await using _screen = await render(
+    <SavedPasswordsDialog
+      accounts={many}
+      environmentId={EnvironmentId.make("synthetic")}
+      canWrite
+      agentAccess
+      grouped
+      onEdit={() => undefined}
+      onActivity={() => undefined}
+      onClose={() => undefined}
+    />,
+  );
+  const rows = page.getByRole("button", { name: /Details for/ });
+  await expect
+    .element(page.getByRole("button", { name: "Details for site000.example" }))
+    .toBeVisible();
+  expect(rows.elements().length).toBeLessThan(60);
+  // A screen reader still hears where a row is among all of them.
+  const first = page.getByRole("list").getByRole("listitem").first();
+  await expect.element(first).toHaveAttribute("aria-posinset", "1");
+  await expect.element(first).toHaveAttribute("aria-setsize", "226");
+  await page.getByRole("searchbox").fill("site225");
+  const last = page.getByRole("button", { name: "Details for site225.example" });
+  await expect.element(last).toBeVisible();
+  await vi.waitFor(() => expect(rows.elements()).toHaveLength(1));
+  await last.click();
+  await expect.element(page.getByRole("button", { name: "Show password" })).toBeVisible();
+  await page.getByRole("searchbox").fill("nothing-here");
+  await expect.element(page.getByText("No saved passwords match")).toBeVisible();
+});
+
 it("carries account search into the password list and keeps all copies and other logins available", async () => {
   using _fixture = fixture();
   state.protocol = 7;
@@ -984,6 +1026,31 @@ it("keeps the button and search field still while checking accounts", async () =
     check.resolve({ checked: 1 });
     await expect.element(idle).toBeEnabled();
     expect(bounds(idle.element())).toEqual(buttonBox);
+  } finally {
+    check.resolve({ checked: 1 });
+    delete state.results["accounts:plainKeys"];
+    delete state.results["accounts:check"];
+  }
+});
+
+it("still says it is checking after the person leaves the page and returns", async () => {
+  // regression: the button offered a new check while the first one ran on.
+  using _fixture = fixture();
+  const check = Promise.withResolvers<{ checked: number }>();
+  state.results["accounts:plainKeys"] = [];
+  state.results["accounts:check"] = check.promise;
+  const idle = page.getByRole("button", { name: "Check my accounts", exact: true });
+  const busy = page.getByRole("button", { name: "Checking…", exact: true });
+  try {
+    {
+      await using _screen = await render(<AccountsPage />);
+      await idle.click();
+      await expect.element(busy).toBeDisabled();
+    }
+    await using _screen = await render(<AccountsPage />);
+    await expect.element(busy).toBeDisabled();
+    check.resolve({ checked: 1 });
+    await expect.element(idle).toBeEnabled();
   } finally {
     check.resolve({ checked: 1 });
     delete state.results["accounts:plainKeys"];

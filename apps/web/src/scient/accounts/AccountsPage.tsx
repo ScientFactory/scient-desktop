@@ -1,5 +1,6 @@
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { useAtomValue } from "@effect/atom-react";
+import { LegendList } from "@legendapp/list/react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import {
   ACCOUNTS_PROTOCOL_9,
@@ -35,7 +36,7 @@ import {
   PlusIcon,
   SearchIcon,
 } from "lucide-react";
-import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import {
   SettingsPageContainer,
@@ -894,119 +895,128 @@ export function SavedPasswordsDialog({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
-            <div className="max-h-[60vh] overflow-y-auto rounded-lg border">
-              {shown.map((login) => {
-                const { account, copies } = login;
-                const username =
-                  account.details.kind === "website" ? account.details.username : undefined;
-                const expanded = isOpen(account.accountId);
-                const openLogin = () =>
-                  toggle(
-                    account.accountId,
-                    shown.map((item) => item.account.accountId),
-                  );
-                return (
-                  <Fragment key={account.accountId}>
-                    <AccountRow
-                      account={account}
-                      login={login}
-                      environmentId={environmentId}
-                      canWrite={canWrite}
-                      onEdit={() => onEdit(account)}
-                      onOpen={openLogin}
-                      expanded={expanded}
-                      onActivity={onActivity}
-                      detail={[
-                        username,
-                        login.profileIds.map(profileName).filter(Boolean).join(", "),
-                        // The password's own state, apart from each copy's session.
-                        copies.some(
-                          (copy) =>
-                            copy.secrets.password?.refusedAt !== undefined ||
-                            copy.signIn?.state === "password-rejected",
-                        )
-                          ? gt`Password refused`
-                          : login.workedAt
-                            ? gt`Worked ${{ time: formatRelativeTimeLabel(login.workedAt, undefined, messages) }}`
-                            : undefined,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                      aside={
-                        duplicates.has(account.accountId) ? (
-                          <span className="flex items-center gap-1">
-                            <span className="text-xs text-muted-foreground">
-                              <T>Possible duplicate</T>
-                            </span>
-                            {undo ? (
-                              <Button
-                                size="xs"
-                                variant="ghost"
-                                disabled={!canWrite}
-                                aria-label={gt`Remove ${{ name: username ?? account.name }}`}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  void removeAccounts(copies, username ?? account.name);
-                                }}
-                              >
-                                <T>Remove</T>
-                              </Button>
-                            ) : null}
-                          </span>
-                        ) : copies.length > 1 ? (
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            aria-expanded={expanded}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              openLogin();
-                            }}
-                          >
-                            {gt`${{ count: copies.length }} copies`}
-                          </Button>
-                        ) : undefined
-                      }
-                    />
-                    {expanded ? (
-                      <SavedLoginDetails
-                        environmentId={environmentId}
+            {/* Only the rows in view: hundreds of them froze the window on each account update. */}
+            <div role={shown.length > 0 ? "list" : undefined}>
+              <LegendList
+                className="max-h-[60vh] rounded-lg border"
+                data={shown}
+                extraData={{ open, shown, canWrite, profiles }}
+                keyExtractor={(login) => login.account.accountId}
+                estimatedItemSize={60}
+                recycleItems={false}
+                ListEmptyComponent={
+                  <div className="px-3 py-6 text-center text-sm text-muted-foreground">
+                    <T>No saved passwords match</T>
+                  </div>
+                }
+                renderItem={({ item: login, index }) => {
+                  const { account, copies } = login;
+                  const username =
+                    account.details.kind === "website" ? account.details.username : undefined;
+                  const expanded = isOpen(account.accountId);
+                  const openLogin = () =>
+                    toggle(
+                      account.accountId,
+                      shown.map((item) => item.account.accountId),
+                    );
+                  return (
+                    <div role="listitem" aria-posinset={index + 1} aria-setsize={shown.length}>
+                      <AccountRow
+                        account={account}
                         login={login}
-                        profileName={profileName}
+                        environmentId={environmentId}
                         canWrite={canWrite}
                         onEdit={() => onEdit(account)}
+                        onOpen={openLogin}
+                        expanded={expanded}
+                        onActivity={onActivity}
+                        detail={[
+                          username,
+                          login.profileIds.map(profileName).filter(Boolean).join(", "),
+                          // The password's own state, apart from each copy's session.
+                          copies.some(
+                            (copy) =>
+                              copy.secrets.password?.refusedAt !== undefined ||
+                              copy.signIn?.state === "password-rejected",
+                          )
+                            ? gt`Password refused`
+                            : login.workedAt
+                              ? gt`Worked ${{ time: formatRelativeTimeLabel(login.workedAt, undefined, messages) }}`
+                              : undefined,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                        aside={
+                          duplicates.has(account.accountId) ? (
+                            <span className="flex items-center gap-1">
+                              <span className="text-xs text-muted-foreground">
+                                <T>Possible duplicate</T>
+                              </span>
+                              {undo ? (
+                                <Button
+                                  size="xs"
+                                  variant="ghost"
+                                  disabled={!canWrite}
+                                  aria-label={gt`Remove ${{ name: username ?? account.name }}`}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    void removeAccounts(copies, username ?? account.name);
+                                  }}
+                                >
+                                  <T>Remove</T>
+                                </Button>
+                              ) : null}
+                            </span>
+                          ) : copies.length > 1 ? (
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              aria-expanded={expanded}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                openLogin();
+                              }}
+                            >
+                              {gt`${{ count: copies.length }} copies`}
+                            </Button>
+                          ) : undefined
+                        }
                       />
-                    ) : null}
-                    {expanded && copies.length > 1
-                      ? copies.map((copy) => (
-                          <AccountRow
-                            key={copy.accountId}
-                            account={copy}
-                            environmentId={environmentId}
-                            canWrite={canWrite}
-                            onEdit={() => onEdit(copy)}
-                            onActivity={onActivity}
-                            detail={[
-                              copy.details.kind === "website" ? copy.details.username : undefined,
-                              profileName(
-                                copy.details.kind === "website"
-                                  ? (copy.details.profileId ?? "")
-                                  : "",
-                              ),
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          />
-                        ))
-                      : null}
-                  </Fragment>
-                );
-              })}
-              {shown.length === 0 ? (
-                <div className="px-3 py-6 text-center text-sm text-muted-foreground">
-                  <T>No saved passwords match</T>
-                </div>
-              ) : null}
+                      {expanded ? (
+                        <SavedLoginDetails
+                          environmentId={environmentId}
+                          login={login}
+                          profileName={profileName}
+                          canWrite={canWrite}
+                          onEdit={() => onEdit(account)}
+                        />
+                      ) : null}
+                      {expanded && copies.length > 1
+                        ? copies.map((copy) => (
+                            <AccountRow
+                              key={copy.accountId}
+                              account={copy}
+                              environmentId={environmentId}
+                              canWrite={canWrite}
+                              onEdit={() => onEdit(copy)}
+                              onActivity={onActivity}
+                              detail={[
+                                copy.details.kind === "website" ? copy.details.username : undefined,
+                                profileName(
+                                  copy.details.kind === "website"
+                                    ? (copy.details.profileId ?? "")
+                                    : "",
+                                ),
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            />
+                          ))
+                        : null}
+                    </div>
+                  );
+                }}
+              />
             </div>
           </div>
         </DialogPanel>
@@ -1831,7 +1841,9 @@ function AccountsContent({
     setDialog(linkedDialog);
     setEditing(linked);
   }
-  const [checking, setChecking] = useState(false);
+  // Outlives the page: a full check takes minutes, and the person may look elsewhere meanwhile.
+  const checking = useAtomValue(accountsState.checkingAll(environmentId));
+  const setChecking = useAtomSet(accountsState.checkingAll(environmentId));
   const [plainKeys, setPlainKeys] = useState<ReadonlyArray<AccountPlainKey>>([]);
   const projectRoots = useProjects()
     .filter((project) => project.environmentId === environmentId)
@@ -2048,8 +2060,7 @@ function AccountsContent({
               onClick={async () => {
                 setChecking(true);
                 window.dispatchEvent(new Event("scient-accounts-session-changed"));
-                const result = await checkAll({});
-                setChecking(false);
+                const result = await checkAll({}).finally(() => setChecking(false));
                 if (result.ok)
                   toastManager.add({
                     type: "success",
