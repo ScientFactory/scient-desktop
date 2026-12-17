@@ -34,6 +34,7 @@ import {
   type LatexLetterValues,
 } from "./latexLetterValues";
 import {
+  type LatexSourceRange,
   latexSourceArgument,
   latexSourceCommands,
   latexCommands,
@@ -1118,7 +1119,34 @@ function sourceLineEnding(source: string) {
   return source.includes("\r\n") ? "\r\n" : "\n";
 }
 
-type FieldPatch = { from: number; to: number; value: string };
+type FieldPatch = LatexSourceRange & { value: string };
+
+function replaceField({ from, to }: LatexSourceRange, value: string): FieldPatch {
+  return { from, to, value };
+}
+
+function insertField(at: number, value: string): FieldPatch {
+  return { from: at, to: at, value };
+}
+
+/** Keep field coordinates in the original source. A refused spelling aborts the entire edit. */
+function writeField(
+  patches: FieldPatch[],
+  source: string,
+  range: LatexSourceRange,
+  text: string,
+  write: (raw: string, text: string) => string | null = patchedPlainFieldSource,
+) {
+  const value = write(source.slice(range.from, range.to), text);
+  if (value === null) return false;
+  patches.push(replaceField(range, value));
+  return true;
+}
+
+function renameEnvironment(before: string, value: string, end: number, start = 0): FieldPatch[] {
+  const name = (from: number) => ({ from, to: from + before.length, value });
+  return [name(start + "\\begin{".length), name(end + "\\end{".length)];
+}
 
 /** Applies non-overlapping patches from the end, so earlier offsets stay valid. */
 function applyPatches(
@@ -2840,18 +2868,16 @@ function patchedDisplayMathBody(
     previous.source.slice(range.from, range.to) !== String(previous.node.attrs?.tex ?? "")
   )
     return undefined;
-  let head = previous.source.slice(0, range.from);
-  let tail = previous.source.slice(range.to);
-  if (star) {
-    const opening = `\\begin{${before}}`;
-    const closing = `\\end{${before}}`;
-    const open = head.indexOf(opening);
-    const close = tail.lastIndexOf(closing);
-    if (open < 0 || close < 0) return null;
-    head = `${head.slice(0, open)}\\begin{${after}}${head.slice(open + opening.length)}`;
-    tail = `${tail.slice(0, close)}\\end{${after}}${tail.slice(close + closing.length)}`;
-  }
-  return head + node.attrs.tex + tail;
+  const body = replaceField(range, node.attrs.tex);
+  if (!star) return applyPatches(previous.source, [body]);
+  const open = previous.source.slice(0, range.from).indexOf(`\\begin{${before}}`);
+  const close = previous.source.slice(range.to).lastIndexOf(`\\end{${before}}`);
+  return open < 0 || close < 0
+    ? null
+    : applyPatches(previous.source, [
+        body,
+        ...renameEnvironment(before, after, range.to + close, open),
+      ]);
 }
 
 /**
@@ -2932,7 +2958,7 @@ function patchedBlockquote(
   for (const [index, child] of projected.blocks.entries()) {
     const value = patchedChildBlock(child, after[index]!, setup);
     if (value === null) return null;
-    if (value !== child.source) patches.push({ from: child.from, to: child.to, value });
+    if (value !== child.source) patches.push(replaceField(child, value));
   }
   return opening + applyPatches(body, patches) + ending;
 }
@@ -4454,6 +4480,7 @@ function editableTableCell(
   source: string,
   offset: number,
   allowMath = false,
+  previous?: { source: string; display: string } | null,
 ): EditableTableCell | null {
   let [from, to] = trimFieldComments(source, 0, source.length);
   // Retain whitespace after a rule when the first cell is empty. Trimming the
@@ -4481,9 +4508,11 @@ function editableTableCell(
   // Literal code keeps its exact bytes: it is shown, never edited as text.
   if (latexTableHasLiteral(core)) return null;
   const display = allowMath
-    ? latexTableInlineContent(core)
-      ? foldedInlineSource(core)
-      : null
+    ? previous?.source === core
+      ? previous.display
+      : latexTableInlineContent(core)
+        ? foldedInlineSource(core)
+        : null
     : metadataText(core);
   if (display === null || (!allowMath && display.includes("\n"))) return null;
   return {
@@ -4991,24 +5020,35 @@ function parseTablePreview(
     ? null
     : splitTable(body.source, "row")
         .map((row) => {
-          const cells = splitTable(row.source, "cell");
-          const editableCells = cells.map((cell) =>
-            editableTableCell(cell.source, body.from + row.from + cell.from, true),
-          );
+          const cells = splitTable(row.source, "cell").map((cell) => {
+            const offset = body.from + row.from + cell.from;
+            const field = editableTableCell(cell.source, offset, true);
+            const clean = cell.source
+              .trim()
+              .replace(TABLE_RULE_PREFIX, "")
+              .replace(TABLE_RULE_SUFFIX, "")
+              .trim();
+            // Structural rewrites need offsets in the clean cell. Resolve them separately,
+            // sharing the inline reading only when both ranges hold identical bytes.
+            const core = editableTableCell(
+              clean,
+              0,
+              true,
+              field && {
+                source: cell.source.slice(field.from - offset, field.to - offset),
+                display: field.display,
+              },
+            );
+            return {
+              text: field?.display ?? exactMetadataSource(cell.source),
+              range: field ? fieldRange(field) : null,
+              source: core ? { raw: clean, ...core } : null,
+            };
+          });
           return {
-            rows: cells.map(
-              (cell, index) => editableCells[index]?.display ?? exactMetadataSource(cell.source),
-            ),
-            sources: cells.map((cell) => {
-              const clean = cell.source
-                .trim()
-                .replace(TABLE_RULE_PREFIX, "")
-                .replace(TABLE_RULE_SUFFIX, "")
-                .trim();
-              const core = editableTableCell(clean, 0, true);
-              return core ? { raw: clean, ...core } : null;
-            }),
-            ranges: editableCells.map((cell) => (cell ? fieldRange(cell) : null)),
+            rows: cells.map((cell) => cell.text),
+            sources: cells.map((cell) => cell.source),
+            ranges: cells.map((cell) => cell.range),
             end: body.from + row.next,
             terminated: row.to < body.source.length,
           };
@@ -5035,11 +5075,12 @@ function parseTablePreview(
   const editable =
     rows.every((row) => row.length === width) &&
     (spanned !== null || parsedRows.every((row) => row.ranges.every((cell) => cell !== null)));
-  const captionArgument = commandFullRange(source, "caption")?.argument;
+  const commands = latexSourceCommands(source);
+  const captionArgument = commandFullRange(source, "caption", commands)?.argument;
   const captionCell = captionArgument
     ? editableTableCell(captionArgument.source, captionArgument.from)
     : null;
-  const labelArgument = commandFullRange(source, "label")?.argument;
+  const labelArgument = commandFullRange(source, "label", commands)?.argument;
   const labelCell =
     labelArgument && safeLatexLabel(labelArgument.source) !== null
       ? { display: labelArgument.source, from: labelArgument.from, to: labelArgument.to }
@@ -5160,8 +5201,9 @@ function optionalArgumentRange(source: string, cursor: number): OptionalArgument
 function commandFullRange(
   source: string,
   command: string,
+  commands = latexSourceCommands(source),
 ): { source: string; from: number; to: number; argument: OptionalArgumentRange } | null {
-  const found = latexSourceCommands(source).find((item) => item.name === command);
+  const found = commands.find((item) => item.name === command);
   if (!found || source[found.to] === "*") return null;
   const short = /^[\t ]*\[/u.test(source.slice(found.to))
     ? latexSourceArgument(source, found.to, "[", "]")
@@ -5540,8 +5582,9 @@ function parseFigureLayout(source: string, setup: LatexVisualSetup): JSONContent
       }
     }
     const tail = source.slice(cursor, end);
-    const caption = commandFullRange(tail, "caption");
-    const label = commandFullRange(tail, "label");
+    const commands = latexSourceCommands(tail);
+    const caption = commandFullRange(tail, "caption", commands);
+    const label = commandFullRange(tail, "label", commands);
     let residual = tail;
     for (const range of [caption, label]
       .filter((range) => range !== null)
@@ -5610,12 +5653,9 @@ function serializeFigureLayout(node: JSONContent): string | null {
       return false;
     if (!range) return value === "";
     if (range.from < 0 || range.to < range.from || range.to > raw.length) return false;
-    if (value !== range.original) {
-      const text =
-        kind !== "text" ? value : patchedPlainFieldSource(raw.slice(range.from, range.to), value);
-      if (text === null) return false;
-      patches.push({ from: range.from, to: range.to, value: text });
-    }
+    if (value === range.original) return true;
+    if (kind === "text") return writeField(patches, raw, range, value);
+    patches.push(replaceField(range, value));
     return true;
   };
   for (const [index, panel] of meta.panels.entries()) {
@@ -5653,8 +5693,9 @@ function parseFigurePreview(source: string): JSONContent | null {
   const pathClose = closingBrace(source, pathOpening);
   if (pathClose === null || pathClose > endingFrom) return null;
   const path = graphicsPathCell(source.slice(pathOpening + 1, pathClose), pathOpening + 1);
-  const captionCommand = commandFullRange(source, "caption");
-  const labelCommand = commandFullRange(source, "label");
+  const commands = latexSourceCommands(source);
+  const captionCommand = commandFullRange(source, "caption", commands);
+  const labelCommand = commandFullRange(source, "label", commands);
   const captionRange = captionCommand?.argument ?? null;
   const labelRange = labelCommand?.argument ?? null;
   const caption = captionRange ? editableTableCell(captionRange.source, captionRange.from) : null;
@@ -6289,13 +6330,9 @@ function patchPageLayoutStructure(
       const label = safeLatexLabel(next.attrs?.label ?? "");
       if (label === null || (!range.caption && caption) || (!range.label && label)) return null;
       if (range.caption && caption !== metadataText(range.caption.value))
-        patches.push({
-          from: range.caption.from,
-          to: range.caption.to,
-          value: escapeText(caption),
-        });
+        patches.push(replaceField(range.caption, escapeText(caption)));
       if (range.label && label !== range.label.value)
-        patches.push({ from: range.label.from, to: range.label.to, value: label });
+        patches.push(replaceField(range.label, label));
     }
     return applyPatches(raw, patches);
   };
@@ -6384,30 +6421,23 @@ function patchPageLayoutStructure(
         ),
       });
     } else if (layout.captioned && !algorithm.caption) {
-      patches.push({
-        from: algorithm.openingTo,
-        to: algorithm.openingTo,
-        value: `${eol}\\caption{${escapeText(title)}}${label ? `\\label{${label}}` : ""}${eol}`,
-      });
+      patches.push(
+        insertField(
+          algorithm.openingTo,
+          `${eol}\\caption{${escapeText(title)}}${label ? `\\label{${label}}` : ""}${eol}`,
+        ),
+      );
     } else if (algorithm.caption && title !== metadataText(algorithm.caption.value)) {
-      patches.push({
-        from: algorithm.caption.from,
-        to: algorithm.caption.to,
-        value: escapeText(title),
-      });
+      patches.push(replaceField(algorithm.caption, escapeText(title)));
     }
     if (algorithm.label && label !== algorithm.layout.label) {
       patches.push(
         label
-          ? { from: algorithm.label.from, to: algorithm.label.to, value: label }
+          ? replaceField(algorithm.label, label)
           : { from: algorithm.label.commandFrom, to: algorithm.label.end, value: "" },
       );
     } else if (label && !algorithm.label && algorithm.caption) {
-      patches.push({
-        from: algorithm.caption.end,
-        to: algorithm.caption.end,
-        value: `\\label{${label}}`,
-      });
+      patches.push(insertField(algorithm.caption.end, `\\label{${label}}`));
     }
     const rows = algorithmRowsPatches(raw, algorithm, original, content, eol);
     if (!rows) return null;
@@ -8317,7 +8347,7 @@ function patchedCitationKeys(argument: string, keys: readonly string[]): string 
   if (keys.length === old.length && [...keys].toSorted().join(",") === old.toSorted().join(","))
     return applyPatches(
       argument,
-      spans.map((span, index) => ({ from: span.from, to: span.to, value: keys[index]! })),
+      spans.map((span, index) => replaceField(span, keys[index]!)),
     );
   const kept = spans.filter((span) => keys.includes(span.key));
   const added = keys.slice(kept.length);
@@ -8392,7 +8422,7 @@ export function latexCitationSource(
       const written =
         text !== null && !/[[\]]/u.test(text) ? patchedPlainFieldSource(range.source, text) : value;
       if (written === null) return null;
-      patches.push({ from: range.from, to: range.to, value: written });
+      patches.push(replaceField(range, written));
     }
     if (ranges.length > notes.length) {
       // Removed notes are the leading ones; take each with the gap after it.
@@ -8507,12 +8537,8 @@ export function latexInlineCommandSource(
       : null;
     if (!["hyperref", "hyperlink"].includes(name) || link) {
       const patches = [
-        ...(raw.slice(range.from, range.to) === argument
-          ? []
-          : [{ from: range.from, to: range.to, value: argument }]),
-        ...(link && link.source !== linkText
-          ? [{ from: link.from, to: link.to, value: linkText }]
-          : []),
+        ...(raw.slice(range.from, range.to) === argument ? [] : [replaceField(range, argument)]),
+        ...(link && link.source !== linkText ? [replaceField(link, linkText)] : []),
       ];
       const end = link?.next ?? range.to + 1;
       return applyPatches(raw.slice(0, end), patches) + raw.slice(end);
@@ -8616,7 +8642,7 @@ function editedField(
     // transaction (e.g. a restored draft). Folding them would erase one of the two.
     const literal =
       next && value === value.trim() && value.includes("  ")
-        ? inlineSourceUnits(value, 0, [], [], false, true)?.map((unit) => unit.node)
+        ? inlineSourceUnits(value, { literalSpaces: true })?.map((unit) => unit.node)
         : null;
     return fieldPatch(source, literal ?? next, write);
   }
@@ -9204,29 +9230,17 @@ function algorithmMappedPatches(
     if (before !== undefined) {
       const row = rows[before]!;
       const at = ownLine(row)?.to ?? row.to;
-      patches.push({ from: at, to: at, value: lines.map((line) => eol + indent + line).join("") });
+      patches.push(insertField(at, lines.map((line) => eol + indent + line).join("")));
     } else if (after !== undefined) {
       const row = rows[after]!;
       const line = ownLine(row);
       patches.push(
         line
-          ? {
-              from: line.from,
-              to: line.from,
-              value: lines.map((text) => indent + text + eol).join(""),
-            }
-          : {
-              from: row.from,
-              to: row.from,
-              value: lines.map((text) => text + eol + indent).join(""),
-            },
+          ? insertField(line.from, lines.map((text) => indent + text + eol).join(""))
+          : insertField(row.from, lines.map((text) => text + eol + indent).join("")),
       );
     } else
-      patches.push({
-        from: algorithm.from,
-        to: algorithm.from,
-        value: lines.map((line) => eol + indent + line).join(""),
-      });
+      patches.push(insertField(algorithm.from, lines.map((line) => eol + indent + line).join("")));
     position = last;
   }
   return patches;
@@ -9318,7 +9332,7 @@ function algorithmRowPatches(
         ? minimallyPatchedBlock({ source: original, node: paragraph(parsed) }, paragraph(group))
         : serializeInline(group);
       if (value === null) return false;
-      patches.push({ from: slot.from, to: slot.to, value });
+      patches.push(replaceField(slot, value));
     }
     return index === nodes.length;
   };
@@ -9329,11 +9343,7 @@ function algorithmRowPatches(
     // A new comment goes after the row's own text; nothing else in the row moves.
     if (dialect === "algorithm2e") return null;
     const name = dialect === "algorithmic" ? "COMMENT" : "Comment";
-    patches.push({
-      from: row.to,
-      to: row.to,
-      value: ` \\${name}{${serializeInline(comment.content ?? [])}}`,
-    });
+    patches.push(insertField(row.to, ` \\${name}{${serializeInline(comment.content ?? [])}}`));
   } else if (row.commentRange) {
     if (row.commentFrom === null) return null;
     patches.push({ from: row.commentFrom, to: row.to, value: "" });
@@ -9545,12 +9555,8 @@ function tableMetadataPatches(node: JSONContent, source: string) {
       if (name === "caption") removedCaption = command;
       else removedLabel = command;
     } else if (value !== range.original) {
-      const text =
-        name === "caption"
-          ? patchedPlainFieldSource(source.slice(range.from, range.to), value)
-          : value;
-      if (text === null) return null;
-      patches.push({ from: range.from, to: range.to, value: text });
+      if (name === "label") patches.push(replaceField(range, value));
+      else if (!writeField(patches, source, range, value)) return null;
     }
   }
   if (removedCaption && meta.longtable) {
@@ -9764,14 +9770,19 @@ function patchFigurePreviewFields(
       removed.push("label");
       continue;
     }
-    const field = raw.slice(range.from, range.to);
-    const written = !text
-      ? value
-      : meta.captionRich
-        ? editedField(field, value, latexFieldChange(node, ["caption"]), () => value)
-        : patchedPlainFieldSource(field, value);
-    if (written === null) return null;
-    patches.push({ from: range.from, to: range.to, value: written });
+    if (!text) patches.push(replaceField(range, value));
+    else if (
+      !writeField(
+        patches,
+        raw,
+        range,
+        value,
+        meta.captionRich
+          ? (source) => editedField(source, value, latexFieldChange(node, ["caption"]), () => value)
+          : patchedPlainFieldSource,
+      )
+    )
+      return null;
   }
   const removals = removed.length ? removedCommandRanges(raw, removed) : [];
   if (removals === null) return null;
@@ -9800,11 +9811,7 @@ function addedFigureCaption(raw: string, caption: string): FieldPatch | null {
   const indent = raw.slice(lineStart, graphic.from);
   const ownLine = /^[\t ]*$/u.test(indent) && /^[\t ]*\r?\n/u.test(raw.slice(graphic.to));
   const eol = sourceLineEnding(raw);
-  return {
-    from: graphic.to,
-    to: graphic.to,
-    value: ownLine ? `${eol}${indent}${value}` : value,
-  };
+  return insertField(graphic.to, ownLine ? `${eol}${indent}${value}` : value);
 }
 
 /**
@@ -9816,7 +9823,8 @@ function removedCommandRanges(
   source: string,
   names: readonly string[],
 ): { from: number; to: number }[] | null {
-  const commands = names.map((name) => commandFullRange(source, name));
+  const live = latexSourceCommands(source);
+  const commands = names.map((name) => commandFullRange(source, name, live));
   // A comment inside a removed command would go with it.
   if (commands.some((command) => command === null || hasLatexComment(command.source))) return null;
   const merged: { from: number; to: number }[] = [];
@@ -9860,16 +9868,7 @@ function spliceFigureAppearance(
   const endingFrom = raw.lastIndexOf(`\\end{${opening[1]}}`);
   if (node.attrs?.figureStarred !== original.figureStarred) {
     const name = node.attrs?.figureStarred === true ? "figure*" : "figure";
-    patches.push({
-      from: "\\begin{".length,
-      to: "\\begin{".length + opening[1]!.length,
-      value: name,
-    });
-    patches.push({
-      from: endingFrom + "\\end{".length,
-      to: endingFrom + "\\end{".length + opening[1]!.length,
-      value: name,
-    });
+    patches.push(...renameEnvironment(opening[1]!, name, endingFrom));
   }
   if (node.attrs?.figurePlacement !== original.figurePlacement) {
     const placement = safeLatexArgument(node.attrs?.figurePlacement ?? "");
@@ -9926,11 +9925,7 @@ function spliceFigureAppearance(
         if (raw.slice(start + key.index, to).includes("%")) return null;
         patches.push({ from: start + key.index, to, value: "" });
       } else if (width)
-        patches.push({
-          from: start,
-          to: start,
-          value: `width=${width}${include[1].trim() ? "," : ""}`,
-        });
+        patches.push(insertField(start, `width=${width}${include[1].trim() ? "," : ""}`));
     }
   }
   if (labelChanged) {
@@ -9947,7 +9942,7 @@ function spliceFigureAppearance(
               to: command.to + rest[0].length,
               value: "",
             }
-          : { from: command.from, to: command.to, value: "" },
+          : replaceField(command, ""),
       );
     } else {
       const caption = commandFullRange(raw, "caption");
@@ -10161,11 +10156,7 @@ function serializeSimplePreview(node: JSONContent, raw: string): string | null {
     const originalTitle = range.boxTitle ? metadataText(range.boxTitle.value) : "";
     if ((attrs.title ?? "") !== originalTitle) {
       if (!range.boxTitle || typeof attrs.title !== "string") return null;
-      patches.push({
-        from: range.boxTitle.from,
-        to: range.boxTitle.to,
-        value: escapeText(attrs.title),
-      });
+      patches.push(replaceField(range.boxTitle, escapeText(attrs.title)));
     }
   }
   const { field: originalCaption, locked: captionLocked } = listingCaption(raw, captionOption);
@@ -10178,10 +10169,7 @@ function serializeSimplePreview(node: JSONContent, raw: string): string | null {
     )
       return null;
   } else if (changedCaption && originalCaption && typeof attrs.caption === "string") {
-    const { from, to } = originalCaption;
-    const value = patchArgumentText(raw.slice(from, to), attrs.caption);
-    if (value === null) return null;
-    patches.push({ from, to, value });
+    if (!writeField(patches, raw, originalCaption, attrs.caption, patchArgumentText)) return null;
   }
   if (environment !== "lstlisting") {
     const label = attrs.label ?? null;
@@ -10190,7 +10178,7 @@ function serializeSimplePreview(node: JSONContent, raw: string): string | null {
     if (label !== (range.label?.value ?? null)) {
       const safe = safeLatexLabel(label ?? "");
       if (!range.label || !safe) return null;
-      patches.push({ from: range.label.from, to: range.label.to, value: safe });
+      patches.push(replaceField(range.label, safe));
     }
   }
   let result = applyPatches(raw, patches);
@@ -10323,15 +10311,13 @@ function serializeDescription(
       })
     )
       return null;
-    const replacements = [];
+    const replacements: FieldPatch[] = [];
     for (const [field, from, to] of [
       ["label", original.labelFrom, original.labelTo],
       ["body", original.bodyFrom, original.bodyTo],
     ] as const) {
       if (item[field] === original[field]) continue;
-      const value = patchedPlainFieldSource(original.raw.slice(from, to), item[field]);
-      if (value === null) return null;
-      replacements.push({ from, to, value });
+      if (!writeField(replacements, original.raw, { from, to }, item[field])) return null;
     }
     let chunk = original.raw;
     for (const { from, to, value } of replacements.sort((a, b) => b.from - a.from)) {
@@ -10473,7 +10459,7 @@ function serializeTablePreview(node: JSONContent, raw: string): string | null {
       if (escaped === null) return null;
       if (longtable) {
         if (numericCellRefuses(columnKinds, cellIndex, cellSource, range, escaped)) return null;
-        replacements.push({ from: range.from, to: range.to, value: escaped });
+        replacements.push(replaceField(range, escaped));
         continue;
       }
       const layout = sourceMeta.tableLayout?.[rowIndex]?.[cellIndex];
@@ -10515,11 +10501,7 @@ function serializeTablePreview(node: JSONContent, raw: string): string | null {
     for (const row of addedRows) {
       lines.push(`${row.map((cell) => serializeTableCellValue(cell)).join(" & ")} \\\\`);
     }
-    replacements.push({
-      from: sourceMeta.insertAt,
-      to: sourceMeta.insertAt,
-      value: `${eol}${lines.join(eol)}`,
-    });
+    replacements.push(insertField(sourceMeta.insertAt, `${eol}${lines.join(eol)}`));
   }
   return applyPatches(raw, replacements);
 }
@@ -10883,7 +10865,10 @@ function roundTripSignature(node: JSONContent): string {
                   ? comparableNode(
                       normalize({
                         type: "paragraph",
-                        content: latexTableInlineContent(serializeTableCellValue(cell)) ?? [],
+                        content:
+                          latexTableInlineContent(cell) ??
+                          latexTableInlineContent(escapeText(cell)) ??
+                          [],
                       }),
                     )
                   : cell,
@@ -11398,206 +11383,171 @@ export interface LatexInlineEditingScope {
 export function latexInlineEditingScopes(
   source: string,
 ): readonly LatexInlineEditingScope[] | null {
-  const runs: LatexWrapperRuns = new Map();
   const scopes: LatexInlineEditingScope[] = [];
-  // Keep one editor position across nested calls. Open a scope before reading its children
-  // so the outer scope precedes them even when all of them are empty.
+  return inlineSourceUnits(source, { scopes }) ? scopes : null;
+}
+
+/** Walk nested groups once. Scopes count editor positions. Source units count physical
+ * bytes and retain each enclosing wrapper, including empty wrappers at zero width. */
+function inlineSourceUnits(
+  source: string,
+  {
+    offset = 0,
+    literalSpaces = false,
+    retainedAtoms = new Map(),
+    scopes,
+  }: {
+    offset?: number;
+    literalSpaces?: boolean;
+    retainedAtoms?: ReadonlyMap<string, readonly JSONContent[]>;
+    scopes?: LatexInlineEditingScope[];
+  } = {},
+): InlineSourceUnit[] | null {
+  const runs: LatexWrapperRuns = new Map();
+  const units: InlineSourceUnit[] = [];
+  const outer: NonNullable<JSONContent["marks"]> = [];
   let position = 0;
+
   const read = (
     text: string,
+    base: number,
     marks: readonly string[],
+    wrappers: readonly string[],
     scoped: boolean,
-    depth: number,
-    mark?: string,
-    attrs?: Record<string, unknown>,
   ): boolean => {
+    const depth = wrappers.length;
     if (depth > MAX_INLINE_DEPTH) return false;
-    const scope = mark
-      ? { from: position, to: position, mark, ...(attrs ? { attrs } : {}), depth: depth - 1 }
-      : null;
-    if (scope) scopes.push(scope);
-    let currentMarks = marks;
+    const append = (
+      node: JSONContent,
+      from: number,
+      to: number,
+      command?: InlineSourceUnit["command"],
+    ) => {
+      if (outer.length) node = { ...node, marks: [...outer, ...(node.marks ?? [])] };
+      units.push({
+        key: latexVisualNodeSignature(node),
+        node,
+        from: base + from,
+        to: base + to,
+        marks: outer.length ? [...outer.map((mark) => mark.type), ...marks] : marks,
+        wrappers,
+        ...(command ? { command } : {}),
+      });
+    };
+    const nested = (group: InlineGroup, mark?: string, attrs?: Record<string, unknown>) => {
+      // Open scopes before their children, even when all are empty.
+      const scope =
+        scopes && mark
+          ? { from: position, to: position, mark, ...(attrs ? { attrs } : {}), depth }
+          : null;
+      if (scope) scopes!.push(scope);
+      if (attrs) outer.push({ type: mark!, attrs });
+      const ok = read(
+        text.slice(group.from, group.to),
+        base + group.from,
+        group.marks,
+        [...wrappers, group.prefix],
+        attrs ? scoped : true,
+      );
+      if (attrs) outer.pop();
+      if (scope) scope.to = position;
+      return ok;
+    };
     for (let at = 0; at < text.length;) {
       const wrapper = latexInlineWrapper(text, at, runs);
       if (wrapper) {
         const { body, attrs } = wrapper;
-        if (
-          !read(body.value, currentMarks, scoped, depth + 1, latexInlineWrapperMark(attrs), attrs)
-        )
-          return false;
+        const type = latexInlineWrapperMark(attrs);
+        const prefix = text.slice(at, body.from);
+        if (!body.value && !scopes) {
+          const node = wrappedInlineNode(wrapper, marks);
+          const place = base + body.from;
+          const wrapped = outer.length ? { ...node, marks: [...outer, ...node.marks!] } : node;
+          units.push({
+            key: latexVisualNodeSignature(wrapped),
+            node: wrapped,
+            from: place,
+            to: place,
+            marks: [...outer.map((mark) => mark.type), type, ...marks],
+            wrappers: [...wrappers, prefix],
+          });
+        } else if (!nested({ ...body, marks, prefix }, type, attrs)) return false;
         at = body.end;
         continue;
       }
-      const piece = inlinePiece(text, at, currentMarks, scoped, depth);
+      const piece =
+        retainedPiece(text, at, marks, retainedAtoms) ??
+        inlinePiece(text, at, marks, scoped, depth);
       if (!piece) return false;
-      if (piece.declaration) currentMarks = withLatexTextMark(currentMarks, piece.declaration);
-      else if (piece.group) {
+      if (piece.declaration) {
+        marks = withLatexTextMark(marks, piece.declaration);
+        wrappers = [...wrappers.slice(0, -1), wrappers.at(-1)! + text.slice(at, piece.end)];
+      } else if (piece.group) {
         const group = piece.group;
-        const command = /^\\([A-Za-z]+)/u.exec(group.prefix)?.[1];
-        const groupMark = command
-          ? LATEX_INLINE_MARKS[command]
-          : group.marks.find((name) => !currentMarks.includes(name));
-        if (!read(text.slice(group.from, group.to), group.marks, true, depth + 1, groupMark))
-          return false;
-      } else if (piece.node)
-        position += piece.node.type === "text" ? (piece.node.text?.length ?? 0) : 1;
-      at = piece.end;
-    }
-    if (scope) scope.to = position;
-    return true;
-  };
-  return read(source, [], false, 0) ? scopes : null;
-}
-
-/** A source map for supported inline content, including TeX whitespace and aliases. */
-function inlineSourceUnits(
-  source: string,
-  offset = 0,
-  marks: readonly string[] = [],
-  wrappers: readonly string[] = [],
-  scoped = false,
-  literalSpaces = false,
-  retainedAtoms: ReadonlyMap<string, readonly JSONContent[]> = new Map(),
-  runs: LatexWrapperRuns = new Map(),
-): InlineSourceUnit[] | null {
-  if (wrappers.length > MAX_INLINE_DEPTH) return null;
-  const units: InlineSourceUnit[] = [];
-  let currentMarks = marks;
-  let currentWrappers = wrappers;
-  const append = (
-    node: JSONContent,
-    from: number,
-    to: number,
-    command?: InlineSourceUnit["command"],
-  ) => {
-    units.push({
-      key: latexVisualNodeSignature(node),
-      node,
-      from: offset + from,
-      to: offset + to,
-      marks: currentMarks,
-      wrappers: currentWrappers,
-      ...(command ? { command } : {}),
-    });
-  };
-  for (let at = 0; at < source.length;) {
-    const wrapper = latexInlineWrapper(source, at, runs);
-    if (wrapper) {
-      const { body, attrs } = wrapper;
-      const type = latexInlineWrapperMark(attrs);
-      const nested = [...currentWrappers, source.slice(at, body.from)];
-      const place = offset + body.from;
-      if (!body.value) {
-        const node = wrappedInlineNode(wrapper, currentMarks);
-        units.push({
-          key: latexVisualNodeSignature(node),
-          node,
-          from: place,
-          to: place,
-          marks: [type, ...currentMarks],
-          wrappers: nested,
-        });
-      } else {
-        const children = inlineSourceUnits(
-          body.value,
-          place,
-          currentMarks,
-          nested,
-          scoped,
-          literalSpaces,
-          retainedAtoms,
-          runs,
-        );
-        if (!children) return null;
-        for (const child of children) {
-          const node = wrappedInlineNode(wrapper, currentMarks, child.node);
-          units.push({
-            ...child,
-            node,
-            key: latexVisualNodeSignature(node),
-            marks: [type, ...child.marks],
-          });
+        const command = scopes && /^\\([A-Za-z]+)/u.exec(group.prefix)?.[1];
+        const mark =
+          scopes &&
+          (command
+            ? LATEX_INLINE_MARKS[command]
+            : group.marks.find((name) => !marks.includes(name)));
+        if (!nested(group, mark)) return false;
+      } else if (piece.node) {
+        const node = piece.node;
+        if (scopes) position += node.type === "text" ? (node.text?.length ?? 0) : 1;
+        else {
+          const raw = text.slice(at, piece.end);
+          // ASCII runs map directly. One command printing several graphemes shares a
+          // single span: only the first grapheme owns the bytes.
+          if (
+            node.type === "text" &&
+            raw.length > 1 &&
+            (raw === node.text || (literalSpaces && node.text === " " && /^ +$/u.test(raw))) &&
+            /^\p{ASCII}+$/u.test(raw)
+          ) {
+            for (let i = 0; i < raw.length; i++)
+              append({ ...node, text: raw[i]! }, at + i, at + i + 1);
+          } else {
+            const graphemes =
+              node.type === "text"
+                ? Array.from(textGraphemes.segment(node.text ?? ""), (item) => item.segment)
+                : [];
+            if (graphemes.length > 1) {
+              const command = { from: base + at, to: base + piece.end };
+              graphemes.forEach((text, i) =>
+                append({ ...node, text }, i ? piece.end : at, piece.end, command),
+              );
+            } else append(node, at, piece.end);
+          }
         }
       }
-      at = body.end;
-      continue;
-    }
-    const token = LATEX_CONTROL_WORD.exec(source.slice(at))?.[0];
-    let retained = token ? retainedAtom(retainedAtoms.get(token), currentMarks) : undefined;
-    let retainedEnd = at + (token?.length ?? 0);
-    // A source piece is retained by its exact bytes, arguments included.
-    for (const [raw, nodes] of retainedAtoms)
-      if (
-        raw.length > retainedEnd - at &&
-        /^(?:\\[A-Za-z@/-]|\$|\\\()/u.test(raw) &&
-        source.startsWith(raw, at)
-      ) {
-        retained = retainedAtom(nodes, currentMarks);
-        retainedEnd = at + raw.length;
-      }
-    const native = inlinePiece(source, at, currentMarks, scoped, wrappers.length);
-    // Projection made these bytes a locked atom (a document's own definition, for one), so a
-    // native reading of the same call is not what the paragraph holds.
-    const piece = retained ? { end: retainedEnd, node: retained } : native;
-    if (!piece) return null;
-    if (piece.ignored) {
       at = piece.end;
-      continue;
     }
-    if (piece.declaration) {
-      currentMarks = withLatexTextMark(currentMarks, piece.declaration);
-      currentWrappers = [
-        ...currentWrappers.slice(0, -1),
-        currentWrappers.at(-1)! + source.slice(at, piece.end),
-      ];
-      at = piece.end;
-      continue;
+    return true;
+  };
+  return read(source, offset, [], [], false) ? units : null;
+}
+
+/** The longest retained call, including its arguments, takes precedence over native syntax. */
+function retainedPiece(
+  source: string,
+  at: number,
+  marks: readonly string[],
+  atoms: ReadonlyMap<string, readonly JSONContent[]>,
+): InlinePiece | null {
+  if (!atoms.size) return null;
+  const token = LATEX_CONTROL_WORD.exec(source.slice(at))?.[0];
+  let node = token ? retainedAtom(atoms.get(token), marks) : undefined;
+  let length = token?.length ?? 0;
+  for (const [raw, nodes] of atoms)
+    if (
+      raw.length > length &&
+      /^(?:\\[A-Za-z@/-]|\$|\\\()/u.test(raw) &&
+      source.startsWith(raw, at)
+    ) {
+      node = retainedAtom(nodes, marks);
+      length = raw.length;
     }
-    if (piece.group) {
-      const group = piece.group;
-      const children = inlineSourceUnits(
-        source.slice(group.from, group.to),
-        offset + group.from,
-        group.marks,
-        [...currentWrappers, group.prefix],
-        true,
-        literalSpaces,
-        retainedAtoms,
-        runs,
-      );
-      if (!children) return null;
-      units.push(...children);
-    } else {
-      const node = piece.node!;
-      // Projection consumes ordinary ASCII in runs, but a narrow source map
-      // compares individual graphemes and must retain their physical offsets.
-      const raw = source.slice(at, piece.end);
-      const plainRun =
-        node.type === "text" &&
-        (raw === node.text || (literalSpaces && node.text === " " && /^ +$/u.test(raw))) &&
-        raw.length > 1 &&
-        /^\p{ASCII}+$/u.test(raw);
-      if (plainRun) {
-        for (let index = 0; index < raw.length; index++)
-          append({ ...node, text: raw[index]! }, at + index, at + index + 1);
-      } else {
-        // One command can print several graphemes (\qquad is two em spaces). The editor
-        // compares graphemes, so the first owns the command and the rest sit at its end.
-        const graphemes =
-          node.type === "text"
-            ? Array.from(textGraphemes.segment(node.text ?? ""), ({ segment }) => segment)
-            : [];
-        if (graphemes.length > 1) {
-          const command = { from: offset + at, to: offset + piece.end };
-          graphemes.forEach((text, index) =>
-            append({ ...node, text }, index ? piece.end : at, piece.end, command),
-          );
-        } else append(node, at, piece.end);
-      }
-    }
-    at = piece.end;
-  }
-  return units;
+  return node ? { end: at + length, node } : null;
 }
 
 /** The same source can be retained with different marks, as `\/` inside and after `{\it …}`. */
@@ -11616,20 +11566,19 @@ function matchesUnits(units: readonly InlineSourceUnit[] | null, keys: readonly 
 
 type InlineSourceBlock = Pick<LatexVisualSourceBlock, "node" | "source">;
 
-function blockInlineSourceUnits(
-  block: InlineSourceBlock,
-  source = block.source,
-  offset = 0,
-  literalSpaces = false,
-) {
-  const retained = new Map<string, JSONContent[]>();
-  const collect = (node: JSONContent) => {
-    if (isLatexLockedAtom(node) && typeof node.attrs?.raw === "string")
-      retained.set(node.attrs.raw, [...(retained.get(node.attrs.raw) ?? []), node]);
-    for (const child of node.content ?? []) collect(child);
+/** Each trial reads new bytes, with the same inventory of source-owned atoms. */
+function inlineMapper(block: InlineSourceBlock) {
+  let atoms: Map<string, JSONContent[]> | undefined;
+  return (source = block.source, offset = 0, literalSpaces = false) => {
+    if (!atoms) {
+      atoms = new Map();
+      for (const node of matchingNodes(block.node, isLatexLockedAtom, true)) {
+        const raw = node.attrs?.raw;
+        if (typeof raw === "string") atoms.set(raw, [...(atoms.get(raw) ?? []), node]);
+      }
+    }
+    return inlineSourceUnits(source, { offset, literalSpaces, retainedAtoms: atoms });
   };
-  collect(block.node);
-  return inlineSourceUnits(source, offset, [], [], false, literalSpaces, retained);
 }
 
 /**
@@ -11708,29 +11657,19 @@ export function latexVisualInlineSourceRange(
   const keys = inlineEditorUnits(block.node.content ?? []).map(latexVisualNodeSignature);
   // Live typing can retain trailing or repeated spaces that TeX would collapse.
   // Prefer the full spelling when it matches, then the parser's trimmed body.
-  const candidates: readonly (readonly [number, number])[] =
-    heading || prefix
-      ? [[start, end]]
-      : [
-          [0, block.source.length],
-          [start, end],
-        ];
-  let units: InlineSourceUnit[] | null = null;
-  for (const [bodyFrom, bodyTo] of candidates) {
-    for (const literalSpaces of [false, true]) {
-      const candidate = blockInlineSourceUnits(
-        block,
-        block.source.slice(bodyFrom, bodyTo),
-        bodyFrom,
-        literalSpaces,
-      );
-      if (matchesUnits(candidate, keys)) {
-        units = candidate;
-        break;
-      }
-    }
-    if (units) break;
-  }
+  const map = inlineMapper(block);
+  const match = (from: number, to: number) => {
+    const source = block.source.slice(from, to);
+    const normal = map(source, from);
+    if (matchesUnits(normal, keys)) return normal;
+    if (!source.includes("  ")) return null;
+    const literal = map(source, from, true);
+    return matchesUnits(literal, keys) ? literal : null;
+  };
+  const units =
+    (!heading && !prefix && (start !== 0 || end !== block.source.length)
+      ? match(0, block.source.length)
+      : null) ?? match(start, end);
   if (!units) return null;
   let position = 0;
   const selected = units.filter((unit) => {
@@ -11846,6 +11785,56 @@ export function latexVisualNodeSourceRange(
   return range ? mapBody(range.from, range.to, children, 1) : null;
 }
 
+/** Match a run of authored units, closing and reopening only wrappers that change.
+ * A split keeps comments inside the same part. A join checks each token's owner. */
+function authoredRun<Unit extends InlineSourceUnit>(
+  units: readonly Unit[],
+  keys: readonly string[],
+  at: number,
+  sourceOf: (unit: Unit, index: number) => string | null,
+  keepComments = false,
+) {
+  let value = "";
+  let wrappers: readonly string[] = [];
+  let previousTo: number | null = null;
+  for (const key of keys) {
+    // Enter consumes boundary whitespace, which must not migrate into a wrapper.
+    while (
+      units[at]?.key !== key &&
+      units[at]?.node.type === "text" &&
+      /^\s+$/u.test(units[at]!.node.text ?? "")
+    )
+      at++;
+    const unit = units[at];
+    if (!unit || unit.key !== key) return null;
+    const source = sourceOf(unit, at++);
+    if (source === null) return null;
+    let shared = 0;
+    while (
+      shared < wrappers.length &&
+      shared < unit.wrappers.length &&
+      wrappers[shared] === unit.wrappers[shared]
+    )
+      shared++;
+    if (
+      keepComments &&
+      previousTo !== null &&
+      shared === wrappers.length &&
+      shared === unit.wrappers.length
+    ) {
+      const between = source.slice(previousTo, unit.from);
+      if (/^(?:\s|%[^\r\n]*)*%[^\r\n]*(?:\s|%[^\r\n]*)*$/u.test(between)) value += between;
+    }
+    value +=
+      "}".repeat(wrappers.length - shared) +
+      unit.wrappers.slice(shared).join("") +
+      source.slice(unit.from, unit.to);
+    wrappers = unit.wrappers;
+    previousTo = unit.to;
+  }
+  return { at, value: value + "}".repeat(wrappers.length) };
+}
+
 /** A paragraph split keeps each surviving token's original TeX spelling. */
 function splitParagraphSource(
   block: LatexVisualSourceBlock,
@@ -11858,14 +11847,15 @@ function splitParagraphSource(
     next.some((node) => node.type !== "paragraph")
   )
     return null;
-  let units = blockInlineSourceUnits(block);
+  const map = inlineMapper(block);
+  let units = map();
   if (!units) return null;
   // A typed second space can be a separate caret stop. Use literal offsets only when
   // they match the live paragraph. Authored runs otherwise stay one indivisible space.
   if (block.source.includes("  ")) {
     const previous = inlineEditorUnits(live.content ?? []);
     if (previous.length > units.length) {
-      const literal = blockInlineSourceUnits(block, block.source, 0, true);
+      const literal = map(block.source, 0, true);
       if (
         literal?.length === previous.length &&
         literal.every((unit, i) => unit.key === latexVisualNodeSignature(previous[i]!))
@@ -11873,53 +11863,18 @@ function splitParagraphSource(
         units = literal;
     }
   }
-  const spliced = latexParagraphSplice(
-    block.source,
-    units,
-    next.map((node) => inlineEditorUnits(node.content ?? []).map(latexVisualNodeSignature)),
+  const parts = next.map((node) =>
+    inlineEditorUnits(node.content ?? []).map(latexVisualNodeSignature),
   );
+  const spliced = latexParagraphSplice(block.source, units, parts);
   if (spliced) return spliced;
   let at = 0;
   const results: string[] = [];
-  for (const node of next) {
-    const desired = inlineEditorUnits(node.content ?? []);
-    let value = "";
-    let wrappers: readonly string[] = [];
-    let previousTo: number | null = null;
-    for (const child of desired) {
-      const key = latexVisualNodeSignature(child);
-      // Enter consumes boundary whitespace, which must not migrate into a wrapper.
-      while (
-        units[at]?.key !== key &&
-        units[at]?.node.type === "text" &&
-        /^\s+$/u.test(units[at]!.node.text ?? "")
-      )
-        at++;
-      const unit = units[at++];
-      if (!unit || unit.key !== key) return null;
-      let shared = 0;
-      while (
-        shared < wrappers.length &&
-        shared < unit.wrappers.length &&
-        wrappers[shared] === unit.wrappers[shared]
-      )
-        shared++;
-      // A comment between two units of one part stays where it was.
-      const between = previousTo === null ? "" : block.source.slice(previousTo, unit.from);
-      if (
-        shared === wrappers.length &&
-        shared === unit.wrappers.length &&
-        /^(?:\s|%[^\r\n]*)*%[^\r\n]*(?:\s|%[^\r\n]*)*$/u.test(between)
-      )
-        value += between;
-      value += "}".repeat(wrappers.length - shared);
-      value += unit.wrappers.slice(shared).join("");
-      value += block.source.slice(unit.from, unit.to);
-      wrappers = unit.wrappers;
-      previousTo = unit.to;
-    }
-    value += "}".repeat(wrappers.length);
-    results.push(value || "\\par");
+  for (const keys of parts) {
+    const part = authoredRun(units, keys, at, () => block.source, true);
+    if (!part) return null;
+    results.push(part.value || "\\par");
+    at = part.at;
   }
   if (
     units
@@ -11973,76 +11928,39 @@ function authoredListParagraphs(
   });
 }
 
-/**
- * A list join or lift reuses authored inline tokens, including their wrappers. Each token is
- * used once: `claimed` records those earlier paragraphs of the same edit took.
- */
-function joinedListParagraphSource(
-  blocks: readonly LatexVisualSourceBlock[],
-  next: JSONContent,
-  claimed: Set<number>,
-  join?: {
-    /** The paragraph's own item: its tokens may be used. */
-    readonly own: readonly LatexVisualSourceBlock[];
-    /** Items no longer in the list: a join takes at least one token from one of them. */
-    readonly gone: ReadonlySet<LatexVisualSourceBlock>;
-  },
-): string | null {
-  if (next.type !== "paragraph") return null;
-  const desired = inlineEditorUnits(next.content ?? []);
-  if (!desired.length) return join ? null : "\\par";
-  const units = blocks.flatMap((block) =>
-    block.node.type === "paragraph"
-      ? (blockInlineSourceUnits(block) ?? []).map((unit) => ({
-          ...unit,
-          source: block.source,
-          block,
-        }))
-      : [],
-  );
-  const usable = (unit: (typeof units)[number]) =>
-    !join || join.own.includes(unit.block) || join.gone.has(unit.block);
-  const firstKey = latexVisualNodeSignature(desired[0]!);
-  for (let start = 0; start < units.length; start++) {
-    if (units[start]!.key !== firstKey || claimed.has(start)) continue;
-    let at = start,
-      value = "",
-      wrappers: readonly string[] = [],
-      valid = true;
-    for (const child of desired) {
-      const key = latexVisualNodeSignature(child);
-      while (
-        units[at]?.key !== key &&
-        units[at]?.node.type === "text" &&
-        /^\s+$/u.test(units[at]!.node.text ?? "")
-      )
-        at++;
-      const unit = units[at++];
-      if (!unit || unit.key !== key || claimed.has(at - 1) || !usable(unit)) {
-        valid = false;
-        break;
-      }
-      let shared = 0;
-      while (
-        shared < wrappers.length &&
-        shared < unit.wrappers.length &&
-        wrappers[shared] === unit.wrappers[shared]
-      )
-        shared++;
-      value +=
-        "}".repeat(wrappers.length - shared) +
-        unit.wrappers.slice(shared).join("") +
-        unit.source.slice(unit.from, unit.to);
-      wrappers = unit.wrappers;
+/** A join or lift can draw from several paragraphs. Map them once, on demand,
+ * and claim each source unit at most once during this container's edit. */
+function listParagraphWriter(blocks: readonly LatexVisualSourceBlock[]) {
+  const claimed = new Set<number>();
+  const read = () =>
+    blocks.flatMap((block) => (inlineMapper(block)() ?? []).map((unit) => ({ ...unit, block })));
+  let units: ReturnType<typeof read> | undefined;
+  return (
+    next: JSONContent,
+    join?: {
+      own: readonly LatexVisualSourceBlock[];
+      gone: ReadonlySet<LatexVisualSourceBlock>;
+    },
+  ): string | null => {
+    if (next.type !== "paragraph") return null;
+    const keys = inlineEditorUnits(next.content ?? []).map(latexVisualNodeSignature);
+    if (!keys.length) return join ? null : "\\par";
+    units ??= read();
+    for (let start = 0; start < units.length; start++) {
+      if (units[start]!.key !== keys[0] || claimed.has(start)) continue;
+      const run = authoredRun(units, keys, start, ({ block }, index) => {
+        if (claimed.has(index) || (join && !join.own.includes(block) && !join.gone.has(block)))
+          return null;
+        return block.source;
+      });
+      // A join takes at least one token from an item no longer in the list.
+      if (!run || (join && !units.slice(start, run.at).some((unit) => join.gone.has(unit.block))))
+        continue;
+      for (let index = start; index < run.at; index++) claimed.add(index);
+      return run.value;
     }
-    if (valid && join && !units.slice(start, at).some((unit) => join.gone.has(unit.block)))
-      valid = false;
-    if (valid) {
-      for (let index = start; index < at; index++) claimed.add(index);
-      return value + "}".repeat(wrappers.length);
-    }
-  }
-  return null;
+    return null;
+  };
 }
 
 /**
@@ -12156,16 +12074,22 @@ function serializeLosslessList(
   const oldItems =
     original?.content ?? parseList(meta.raw, 0, visualSetup(meta.raw))?.content ?? [];
   const authoredParagraphs = authoredListParagraphs(meta.items.flatMap((owner) => owner.blocks));
-  const claimedUnits = new Set<number>();
+  const joinedParagraph = listParagraphWriter(authoredParagraphs);
   const used = new Set<number>();
   const eol = sourceLineEnding(meta.raw);
   const values: string[] = [];
   const itemOwners: number[] = [];
-  const splitValues = new Map<number, string>();
+  const splitValues = new Map<
+    number,
+    { text: string; last: boolean; owner: LatexListItemSource }
+  >();
   // Items kept whole by Enter at their end.
   const keptWhole = new Set<number>();
-  // The parts of a split item before its last, which end with a line break, not the item's end.
-  const splitEarlier = new Set<number>();
+  // Earlier parts end at the indentation before the next item.
+  const splitEnd = (end: string) => {
+    const indent = end.slice(end.lastIndexOf("\n") + 1);
+    return end.includes("\n") && !indent.trim() ? eol + indent : eol;
+  };
   // An item belongs to a range by its offset and authored bytes: offsets count
   // from each list's start, so an item moved in from another list can share one.
   const owns = (item: JSONContent, range: LatexListItemSource) =>
@@ -12174,11 +12098,25 @@ function serializeLosslessList(
   const sameOrigin = (item: JSONContent, other: JSONContent) =>
     other.attrs?.sourceMeta?.from === item.attrs?.sourceMeta?.from &&
     other.attrs?.sourceMeta?.source === item.attrs?.sourceMeta?.source;
-  // Paragraphs of items no longer in the list: what a join of two items takes its text from.
+  const byOffset = new Map<number, number[]>();
+  const descendantsByOwner = meta.items.map((range, index) => {
+    const bucket = byOffset.get(range.from) ?? [];
+    bucket.push(index);
+    byOffset.set(range.from, bucket);
+    return [] as { item: JSONContent; index: number }[];
+  });
+  const owners = (node.content ?? []).map((item, index) => {
+    const matches = (byOffset.get(item.attrs?.sourceMeta?.from) ?? []).filter((at) =>
+      owns(item, meta.items[at]!),
+    );
+    for (const at of matches) descendantsByOwner[at]!.push({ item, index });
+    return matches;
+  });
+  // Only items with no surviving descendant can supply a join.
   const gone = new Set(
-    meta.items
-      .filter((range) => !(node.content ?? []).some((item) => owns(item, range)))
-      .flatMap((range) => authoredListParagraphs(range.blocks)),
+    meta.items.flatMap((range, index) =>
+      descendantsByOwner[index]!.length ? [] : authoredListParagraphs(range.blocks),
+    ),
   );
   // The parts of a split item of several blocks: each keeps its blocks with their gaps.
   const parts = new Map<
@@ -12186,9 +12124,7 @@ function serializeLosslessList(
     { body: string; first: number; range: LatexListItemSource; last: boolean }
   >();
   for (const [ownerIndex, range] of meta.items.entries()) {
-    const descendants = (node.content ?? []).flatMap((item, index) =>
-      owns(item, range) ? [{ item, index }] : [],
-    );
+    const descendants = descendantsByOwner[ownerIndex]!;
     if (!exam && descendants.length > 1 && range.blocks.length > 1) {
       const bodies = latexSplitBodies(
         meta.raw.slice(range.bodyFrom, range.bodyTo),
@@ -12232,12 +12168,12 @@ function serializeLosslessList(
     if (split)
       descendants.forEach(({ index }, at) => {
         const last = at === descendants.length - 1;
-        splitValues.set(index, split[at]! + (last ? (trail ?? "") : ""));
-        if (!last) splitEarlier.add(index);
+        const owner = meta.items[byOffset.get(range.from)![0]!]!;
+        splitValues.set(index, { text: split[at]! + (last ? (trail ?? "") : ""), last, owner });
       });
   }
   for (const [index, item] of (node.content ?? []).entries()) {
-    let oldIndex = meta.items.findIndex((range, at) => !used.has(at) && owns(item, range));
+    let oldIndex = owners[index]!.find((at) => !used.has(at)) ?? -1;
     // An item without source metadata can still have an origin in the transaction.
     const authored: unknown = item.attrs?.sourceMeta?.source;
     const mapped = listOrigins?.place[index];
@@ -12272,12 +12208,8 @@ function serializeLosslessList(
     // An item moved in from another list keeps its own opening. A copy (a split) is a new item
     // beside the part that keeps the source's place; with no such part, which one keeps a marker
     // or an overlay is not known.
-    const kept =
-      copied &&
-      (node.content ?? []).some(
-        (other) =>
-          other !== item && sameOrigin(item, other) && meta.items.some((at) => owns(other, at)),
-      );
+    // An equal origin has exactly the same candidate owners.
+    const kept = copied && owners[index]!.length > 0;
     if (
       copied &&
       (typeof item.attrs?.sourceMeta?.itemSource === "string" ||
@@ -12317,9 +12249,7 @@ function serializeLosslessList(
     }
     const split = splitValues.get(index);
     if (split !== undefined) {
-      const owner = meta.items.find(
-        (candidate) => candidate.from === item.attrs?.sourceMeta?.from,
-      )!;
+      const { owner, text, last } = split;
       const opening = range
         ? meta.raw.slice(range.from, range.bodyFrom)
         : authoredItemPrefix({}, meta.environment);
@@ -12327,16 +12257,8 @@ function serializeLosslessList(
       // The item's end (its own-line comments and line break) follows its last part only;
       // an earlier part ends with the line break and the indentation before the next item.
       const end = meta.raw.slice(owner.bodyTo, owner.to);
-      const indent = end.slice(end.lastIndexOf("\n") + 1);
-      values.push(
-        opening +
-          split +
-          (!splitEarlier.has(index)
-            ? ownTrailingSpaces(split, end)
-            : end.includes("\n") && !indent.trim()
-              ? eol + indent
-              : eol),
-      );
+      const suffix = last ? ownTrailingSpaces(text, end) : splitEnd(end);
+      values.push(opening + text + suffix);
       continue;
     }
     const oldChildren = oldItems[oldIndex]?.content ?? [];
@@ -12359,9 +12281,7 @@ function serializeLosslessList(
           : authoredItemPrefix(item, meta.environment);
       // An earlier part ends with the line break and the indentation before the next item.
       const end = meta.raw.slice(owner.bodyTo, owner.to);
-      const indent = end.slice(end.lastIndexOf("\n") + 1);
-      const closing =
-        !part || part.last ? end : end.includes("\n") && !indent.trim() ? eol + indent : eol;
+      const closing = part && !part.last ? splitEnd(end) : end;
       const slot = projected.blocks[0] === LATEX_ITEM_SLOT && part?.first ? 1 : 0;
       const origins =
         own && part
@@ -12434,10 +12354,8 @@ function serializeLosslessList(
                   )
                 : // Typed text changes its own paragraph: another item's equal text is
                   // never its source, unless that item was joined into this one.
-                  (joinedListParagraphSource(
-                    authoredParagraphs,
+                  (joinedParagraph(
                     child,
-                    claimedUnits,
                     block ? { own: authoredListParagraphs(range!.blocks), gone } : undefined,
                   ) ??
                   (block
@@ -12735,6 +12653,36 @@ function legacyFontGroup(
   return null;
 }
 
+/** A mark already supplied at the insertion point must cover the entire insertion.
+ * Try each distinct spelling once, in the order the surrounding ranges offer it. */
+function inlineSpellings(
+  changed: readonly JSONContent[],
+  contexts: readonly (readonly string[])[],
+) {
+  const spellings: { text: string; rewrap: boolean }[] = [];
+  const seen = new Set<string>();
+  for (const context of contexts) {
+    const key = JSON.stringify(context);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (
+      changed.some((node) =>
+        context.some((mark) => !node.marks?.some((item) => latexMarkKey(item) === mark)),
+      )
+    )
+      continue;
+    const nodes = changed.map((node) => ({
+      ...node,
+      marks: (node.marks ?? []).filter((mark) => !context.includes(latexMarkKey(mark))),
+    }));
+    const text = serializeInline(nodes);
+    const rewrap = nodes.some((node) => node.marks.length > 0);
+    if (!spellings.some((other) => other.text === text && other.rewrap === rewrap))
+      spellings.push({ text, rewrap });
+  }
+  return spellings;
+}
+
 /**
  * Text units `prefix`..`-suffix` replaced across wrappers' edges: their slices deleted in place,
  * a wrapper they emptied removed or kept as the editor shows, the new text at the boundary
@@ -12742,6 +12690,7 @@ function legacyFontGroup(
  */
 function latexSlicedPatch(
   block: InlineSourceBlock,
+  map: ReturnType<typeof inlineMapper>,
   from: number,
   to: number,
   oldUnits: readonly InlineSourceUnit[],
@@ -12767,10 +12716,11 @@ function latexSlicedPatch(
     return keys.filter((key, index) => !(nodes[index]!.text === " " && key === keys[index - 1]));
   };
   const shown = read(nextUnits);
+  const spellings = changed.length ? inlineSpellings(changed, contexts) : [];
   const proves = (candidate: string) => {
     const inline = candidate.slice(from, to + candidate.length - block.source.length);
-    return [false, true].some((literal) => {
-      const units = blockInlineSourceUnits(block, inline, from, literal);
+    return (inline.includes("  ") ? [false, true] : [false]).some((literal) => {
+      const units = map(inline, from, literal);
       const written = units && read(units.map((unit) => unit.node));
       return (
         written?.length === shown.length && written.every((key, index) => key === shown[index])
@@ -12796,19 +12746,7 @@ function latexSlicedPatch(
       continue;
     }
     for (const at of latexSliceInsertions(sliced))
-      for (const context of contexts) {
-        if (
-          changed.some((node) =>
-            context.some((mark) => !node.marks?.some((item) => latexMarkKey(item) === mark)),
-          )
-        )
-          continue;
-        const inserted = serializeInline(
-          changed.map((node) => ({
-            ...node,
-            marks: (node.marks ?? []).filter((mark) => !context.includes(latexMarkKey(mark))),
-          })),
-        );
+      for (const { text: inserted } of spellings) {
         const candidate = sliced.source.slice(0, at) + inserted + sliced.source.slice(at);
         if (proves(candidate)) return candidate;
       }
@@ -12841,10 +12779,10 @@ function minimallyPatchedBlock(
   }
   if (block.node.type !== next.type || !["paragraph", "heading"].includes(next.type ?? ""))
     return null;
+  const heading = next.type === "heading" ? latexHeadingSource(block.source) : null;
   if (next.type === "heading") {
     // A level, star or label change patches only those bytes; the title,
     // short title and the separator before a label keep their spelling.
-    const heading = latexHeadingSource(block.source);
     const command = LATEX_HEADING_STYLES.find(
       (style) => style.level === next.attrs?.level,
     )?.command;
@@ -12877,8 +12815,7 @@ function minimallyPatchedBlock(
     latexVisualNodeSignature({ ...next, content: [] })
   )
     return null;
-  const heading = next.type === "heading" ? latexHeadingSource(block.source) : null;
-  if (next.type === "heading" && !heading) return null;
+
   const plainText = (nodes: readonly JSONContent[] | undefined) =>
     (nodes ?? []).every((node) => node.type === "text" && !node.marks?.length)
       ? (nodes ?? []).map((node) => node.text ?? "").join("")
@@ -12887,12 +12824,14 @@ function minimallyPatchedBlock(
   // A published typing snapshot can retain meaningful trailing spaces after
   // marked text. Trimming those spaces from the source mapper leaves them
   // behind on undo and can force whole-paragraph canonical serialization.
-  let completeUnits = before === null && !heading ? blockInlineSourceUnits(block) : null;
+  const map = inlineMapper(block);
+  const normal = before === null && !heading ? map() : null;
+  let completeUnits = normal;
   const previousKeys = completeUnits
     ? inlineEditorUnits(block.node.content ?? []).map(latexVisualNodeSignature)
     : null;
-  if (previousKeys && !matchesUnits(completeUnits, previousKeys))
-    completeUnits = blockInlineSourceUnits(block, block.source, 0, true);
+  if (previousKeys && block.source.includes("  ") && !matchesUnits(completeUnits, previousKeys))
+    completeUnits = map(block.source, 0, true);
   const completeMatches = previousKeys && matchesUnits(completeUnits, previousKeys);
   const trimmed: readonly [number, number] =
     (before !== null && block.source === escapeText(before)) || completeMatches
@@ -12922,7 +12861,9 @@ function minimallyPatchedBlock(
   }
   const oldUnits = completeMatches
     ? completeUnits
-    : blockInlineSourceUnits(block, block.source.slice(from, to), from);
+    : normal && !from && to === block.source.length
+      ? normal
+      : map(block.source.slice(from, to), from);
   if (!oldUnits) return null;
   const nextUnits = inlineEditorUnits(next.content ?? []);
   const keys = nextUnits.map(latexVisualNodeSignature);
@@ -12937,12 +12878,9 @@ function minimallyPatchedBlock(
   const edit = latexProseEdit(next);
   const kept = edit?.base === base ? latexKeptPairs(edit.same, was, now) : null;
   const stretch = kept && latexKeptStretch(kept, oldUnits.length, keys.length);
-  let stretches: { unit: InlineSourceUnit; index: number; position: number }[] | null = null;
-  // One changed stretch: the units before it and after it, as in the editor.
+  const stretches = stretch ? null : kept;
   if (stretch) ({ prefix, suffix } = stretch);
-  else if (kept) {
-    stretches = kept.map(([index, position]) => ({ unit: oldUnits[index]!, index, position }));
-  } else {
+  else if (!kept) {
     // Without them, where a change among repeated units happened is unknown: placed after
     // the longest common start or before the longest common end, it must give the same bytes.
     const { prefix: endPrefix, suffix: endSuffix } = matchingEnds(
@@ -12987,6 +12925,8 @@ function minimallyPatchedBlock(
   if (commandPart) onCommandPart?.();
   // An edit across the braces of other commands, such as emphasis inside bold, that no patch
   // below writes deletes each command's selected slice where it stands too.
+  const slicedPatch = () =>
+    latexSlicedPatch(block, map, from, to, oldUnits, nextUnits, prefix, suffix);
   let acrossStyles: (() => string | null) | null = null;
   if (prefix < oldUnits.length - suffix) {
     const [first, last] = [prefix, oldUnits.length - suffix - 1].map((index) =>
@@ -13000,12 +12940,10 @@ function minimallyPatchedBlock(
       [...first!, ...last!].some((key) => !first!.includes(key) || !last!.includes(key)) ||
       removed.some((unit) => isLatexEmptyWrapper(unit.node))
     )
-      return latexSlicedPatch(block, from, to, oldUnits, nextUnits, prefix, suffix);
+      return slicedPatch();
     // So do a wrapper's letters deleted, and the wrapper with them when they were all of it.
     const sliced =
-      first!.length && !stretches && prefix + suffix === keys.length
-        ? latexSlicedPatch(block, from, to, oldUnits, nextUnits, prefix, suffix)
-        : null;
+      first!.length && !stretches && prefix + suffix === keys.length ? slicedPatch() : null;
     if (sliced !== null) return sliced;
     if (
       removed.some(
@@ -13014,37 +12952,34 @@ function minimallyPatchedBlock(
           unit.marks.some((mark) => !removed[0]!.marks.includes(mark)),
       )
     )
-      acrossStyles = () => latexSlicedPatch(block, from, to, oldUnits, nextUnits, prefix, suffix);
+      acrossStyles = slicedPatch;
   }
   const oldEnd = oldUnits.length - suffix;
   const matchesCandidate = (candidate: string, literalSpaces = false) => {
     const inline = candidate.slice(from, to + candidate.length - block.source.length);
-    return matchesUnits(blockInlineSourceUnits(block, inline, from, literalSpaces), keys);
+    return (
+      (!literalSpaces || inline.includes("  ")) &&
+      matchesUnits(map(inline, from, literalSpaces), keys)
+    );
   };
   /** The block patched around unchanged anchor units, each keeping its source; null if unproved. */
-  const patchedAround = (
-    anchors: readonly {
-      unit: { from: number; to: number; node?: JSONContent };
-      index: number;
-      position: number;
-    }[],
-  ): string | null => {
+  type Anchor = readonly [oldIndex: number, newIndex: number];
+  const patchedAround = (anchors: readonly Anchor[]): string | null => {
     let originalAt = 0,
       desiredAt = 0,
       sourceAt = from;
     let candidate = block.source.slice(0, from);
-    for (const anchor of [
-      ...anchors,
-      { unit: { from: to, to }, index: oldUnits.length, position: keys.length },
-    ]) {
-      const original = oldUnits.slice(originalAt, anchor.index);
-      const desired = nextUnits.slice(desiredAt, anchor.position);
-      const segment = block.source.slice(sourceAt, anchor.unit.from);
+    for (const [index, position] of [...anchors, [oldUnits.length, keys.length] as const]) {
+      const anchor = oldUnits[index];
+      const start = anchor?.from ?? to;
+      const original = oldUnits.slice(originalAt, index);
+      const desired = nextUnits.slice(desiredAt, position);
+      const segment = block.source.slice(sourceAt, start);
       const outside = latexGapOutsideMarks(
         original.map((unit) => unit.node),
         desired,
         originalAt ? oldUnits[originalAt - 1]!.node : null,
-        anchor.index < oldUnits.length ? (anchor.unit.node ?? null) : null,
+        anchor?.node ?? null,
       );
       const value =
         original.length === desired.length &&
@@ -13060,44 +12995,39 @@ function minimallyPatchedBlock(
               false,
             );
       if (value === null) return null;
-      candidate += value + block.source.slice(anchor.unit.from, anchor.unit.to);
-      originalAt = anchor.index + 1;
-      desiredAt = anchor.position + 1;
-      sourceAt = anchor.unit.to;
+      sourceAt = anchor?.to ?? to;
+      candidate += value + block.source.slice(start, sourceAt);
+      originalAt = index + 1;
+      desiredAt = position + 1;
     }
     candidate += block.source.slice(to);
     return matchesCandidate(candidate) ? candidate : null;
   };
   // Several edits published together: the units between them that did not change keep
   // their source. Matching from the start and from the end must agree.
-  const common = (fromEnd: boolean) => {
+  if (stretches) return patchedAround(stretches) ?? acrossStyles?.() ?? null;
+  const area = (oldEnd - prefix) * (keys.length - suffix - prefix);
+  if (preserveIslands && area > 0 && area <= 250_000) {
     const old = was.slice(prefix, oldEnd);
     const desired = now.slice(prefix, keys.length - suffix);
-    if (!old.length || !desired.length || old.length * desired.length > 250_000) return [];
-    return matchingPairs(old, desired, fromEnd).map(([i, j]) => ({
-      unit: oldUnits[prefix + i]!,
-      index: prefix + i,
-      position: prefix + j,
-    }));
-  };
-  if (stretches) return patchedAround(stretches) ?? acrossStyles?.() ?? null;
-  if (preserveIslands) {
-    const [start = null, end = null] = [false, true].map((fromEnd) => {
-      const anchors = common(fromEnd);
-      return anchors.length ? patchedAround(anchors) : null;
-    });
+    const common = (fromEnd: boolean) =>
+      matchingPairs(old, desired, fromEnd).map(([i, j]): Anchor => [prefix + i, prefix + j]);
+    const first = common(false);
+    const last = common(true);
+    const start = first.length ? patchedAround(first) : null;
+    const sameRanges =
+      first.length === last.length &&
+      first.every(([i, j], at) => i === last[at]![0] && j === last[at]![1]);
+    const end = sameRanges ? start : last.length ? patchedAround(last) : null;
     if (start !== null && end !== null) return start === end ? start : null;
   }
   // A compound change can surround an unchanged formula or reference. Patch
   // each side independently so its authored wrappers need not be serialized.
   // Only unique, unwrapped atoms are safe source boundaries; repeated/moved or
   // nested atoms continue through the existing validated replacement path.
-  if (
-    preserveIslands &&
-    oldUnits
-      .slice(prefix, oldEnd)
-      .some((unit) => unit.node.type !== "text" && !unit.marks.length && !unit.wrappers.length)
-  ) {
+  const unwrappedAtom = (unit: InlineSourceUnit) =>
+    unit.node.type !== "text" && !unit.marks.length && !unit.wrappers.length;
+  if (preserveIslands && oldUnits.slice(prefix, oldEnd).some(unwrappedAtom)) {
     const positions = new Map<string, number>();
     now.forEach((key, index) => positions.set(key, positions.has(key) ? -1 : index));
     const counts = new Map<string, number>();
@@ -13109,16 +13039,14 @@ function minimallyPatchedBlock(
         position >= prefix &&
         position < keys.length - suffix &&
         counts.get(was[index]!) === 1 &&
-        unit.node.type !== "text" &&
-        !unit.marks.length &&
-        !unit.wrappers.length
-        ? [{ unit, index, position }]
+        unwrappedAtom(unit)
+        ? [[index, position] as const]
         : [];
     });
     if (
       anchors.length &&
       anchors.length <= 16 &&
-      anchors.every((anchor, index) => !index || anchor.position > anchors[index - 1]!.position)
+      anchors.every(([, at], index) => !index || at > anchors[index - 1]![1])
     ) {
       const candidate = patchedAround(anchors);
       if (candidate !== null) return candidate;
@@ -13192,91 +13120,93 @@ function minimallyPatchedBlock(
   // Prefer a boundary that needs no new delimiter: typing after \\foo{} goes
   // after the existing braces rather than adding another pair. Then prefer one inside the
   // text's own formatting: a letter typed into \\lr{hello} goes in it, not a new \\lr{Z}.
-  for (const [delimit, rewrap] of [
-    [false, false],
-    [false, true],
-    [true, false],
-    [true, true],
-  ] as const)
-    for (const start of starts)
-      for (const end of ends)
-        for (const context of contexts) {
-          if (
-            start > end ||
-            changed.some((node) =>
-              context.some((mark) => !node.marks?.some((item) => latexMarkKey(item) === mark)),
-            ) ||
-            rewrap !==
-              changed.some((node) =>
-                (node.marks ?? []).some((mark) => !context.includes(latexMarkKey(mark))),
-              )
-          )
-            continue;
-          const serialized = serializeInline(
-            changed.map((node) => ({
-              ...node,
-              marks: (node.marks ?? []).filter((mark) => !context.includes(latexMarkKey(mark))),
-            })),
-          );
-          // A new hard break uses the source's line ending.
-          let inserted = block.source.includes("\r\n")
-            ? serialized.replace(/\\\\\n/gu, "\\\\\r\n")
-            : serialized;
-          // A command that still prints part of its text keeps its own delimiter: \qquad B
-          // becomes \quad B.
-          const replaced = /^\\[A-Za-z]+(\s+|\{\})$/u.exec(block.source.slice(start, end));
-          const renamed = /^(\\[A-Za-z]+)\{\}$/u.exec(inserted);
-          if (commandPart && replaced && renamed) inserted = renamed[1]! + replaced[1]!;
-          const before = block.source.slice(0, start);
-          // A space typed after the spaces TeX skips would be skipped too: {} makes it print
-          // (\LaTeX test with " and" typed before "test" becomes \LaTeX {} andtest).
-          const skippedSpace =
-            ENDS_WITH_SKIPPED_SPACE.test(before) &&
-            /^[\t ]/u.test(inserted + block.source.slice(end));
-          // Inserted or remaining text must not extend a control word: \foo test
-          // without its space would run \footest.
-          // Deleting punctuation between a control word and a letter leaves the
-          // space TeX expects ({\bf!Bold} becomes {\bf Bold}); elsewhere braces end the name.
-          const delimiter = skippedSpace
-            ? "{}"
-            : !(
-                  ENDS_WITH_CONTROL_WORD.test(before) &&
-                  CONTROL_WORD_CONTINUATION.test(inserted + block.source.slice(end))
-                )
-              ? ""
-              : !inserted &&
-                  /\S/u.test(block.source.slice(start, end)) &&
-                  !/^\s/u.test(block.source.slice(end))
-                ? " "
-                : "{}";
-          if (delimiter && !delimit) continue;
-          const preserved = preserveSourceComments(
-            block.source.slice(start, end),
-            inserted,
-            sourceLineEnding(block.source),
-            block.source.slice(end),
-            movablePieces(oldUnits.slice(prefix, oldEnd).map((unit) => unit.node)),
-          );
-          const candidate =
-            before +
-            delimiter +
-            latexApostropheSeparated(before + delimiter, preserved, block.source.slice(end)) +
-            block.source.slice(end);
-          // The block classifier trims boundary whitespace when reopening source.
-          // Validate the edited inline argument itself so a still-typing trailing
-          // space can stay in the guarded snapshot without rewriting its wrappers.
-          if (matchesCandidate(candidate) || matchesCandidate(candidate, true)) return candidate;
-          // The looser comparison trims edge spaces, so it cannot prove a change to printed
-          // spaces, and an unchanged source never carries a changed paragraph.
-          if (commandPart || candidate === block.source) continue;
-          const reparsed = classifyBlock(candidate, 0);
-          if (reparsed && roundTripSignature(reparsed) === roundTripSignature(next))
-            return candidate;
-        }
+  const spellings = inlineSpellings(changed, contexts);
+  const eol = sourceLineEnding(block.source);
+  const movable = movablePieces(oldUnits.slice(prefix, oldEnd).map((unit) => unit.node));
+  const leftEdges = new Set(starts);
+  const rightEdges = new Set(ends);
+  for (const delimit of [false, true])
+    for (const rewrap of [false, true])
+      for (const start of leftEdges)
+        for (const end of rightEdges)
+          for (const { text: serialized, rewrap: needsWrapper } of spellings) {
+            if (start > end || rewrap !== needsWrapper) continue;
+            // A new hard break uses the source's line ending.
+            let inserted = eol === "\r\n" ? serialized.replace(/\\\\\n/gu, "\\\\\r\n") : serialized;
+            // A command that still prints part of its text keeps its own delimiter: \qquad B
+            // becomes \quad B.
+            const replaced = /^\\[A-Za-z]+(\s+|\{\})$/u.exec(block.source.slice(start, end));
+            const renamed = /^(\\[A-Za-z]+)\{\}$/u.exec(inserted);
+            if (commandPart && replaced && renamed) inserted = renamed[1]! + replaced[1]!;
+            const before = block.source.slice(0, start);
+            const after = block.source.slice(end);
+            // A space typed after the spaces TeX skips would be skipped too: {} makes it print
+            // (\LaTeX test with " and" typed before "test" becomes \LaTeX {} andtest).
+            const skippedSpace =
+              ENDS_WITH_SKIPPED_SPACE.test(before) && /^[\t ]/u.test(inserted + after);
+            // Inserted or remaining text must not extend a control word: \foo test
+            // without its space would run \footest.
+            // Deleting punctuation between a control word and a letter leaves the
+            // space TeX expects ({\bf!Bold} becomes {\bf Bold}); elsewhere braces end the name.
+            const delimiter = skippedSpace
+              ? "{}"
+              : !(
+                    ENDS_WITH_CONTROL_WORD.test(before) &&
+                    CONTROL_WORD_CONTINUATION.test(inserted + after)
+                  )
+                ? ""
+                : !inserted && /\S/u.test(block.source.slice(start, end)) && !/^\s/u.test(after)
+                  ? " "
+                  : "{}";
+            if (Boolean(delimiter) !== delimit) continue;
+            const preserved = preserveSourceComments(
+              block.source.slice(start, end),
+              inserted,
+              eol,
+              after,
+              movable,
+            );
+            const candidate =
+              before +
+              delimiter +
+              latexApostropheSeparated(before + delimiter, preserved, after) +
+              after;
+            // The block classifier trims boundary whitespace when reopening source.
+            // Validate the edited inline argument itself so a still-typing trailing
+            // space can stay in the guarded snapshot without rewriting its wrappers.
+            if (matchesCandidate(candidate) || matchesCandidate(candidate, true)) return candidate;
+            // The looser comparison trims edge spaces, so it cannot prove a change to printed
+            // spaces, and an unchanged source never carries a changed paragraph.
+            if (commandPart || candidate === block.source) continue;
+            const reparsed = classifyBlock(candidate, 0);
+            if (reparsed && roundTripSignature(reparsed) === roundTripSignature(next))
+              return candidate;
+          }
   return acrossStyles?.() ?? null;
 }
 
-/** A quote edit changes only its body; the wrapper and unchanged lines keep their bytes. */
+/** An optional title owns the brackets only when added or removed. */
+function writeStatementTitle(
+  patches: FieldPatch[],
+  source: string,
+  openingTo: number,
+  field: LatexSourceRange | null,
+  title: string,
+  argument: OptionalArgumentRange | null,
+  eol = sourceLineEnding(source),
+) {
+  if (!field) {
+    if (title) patches.push(insertField(openingTo, `[${escapeText(title)}]`));
+    return true;
+  }
+  if (title) return writeField(patches, source, field, title, patchArgumentText);
+  if (!argument) return false;
+  const value = preserveSourceComments(argument.source, "", eol, source.slice(argument.end));
+  patches.push({ from: argument.from - 1, to: argument.end, value });
+  return true;
+}
+
+/** A statement edit keeps the wrapper and edits the body as a nested document. */
 function patchScientificStructure(
   block: LatexVisualSourceBlock,
   next: JSONContent,
@@ -13325,108 +13255,63 @@ function patchScientificStructure(
     return environment === "abstract" && !title && next.attrs?.titleRemoved !== true
       ? block.source.slice(0, ranges.from) + changedBody + block.source.slice(ranges.to)
       : null;
-  let head = block.source.slice(0, ranges.from);
-  if (title !== (ranges.title?.display ?? "") || next.attrs?.titleRemoved === true) {
-    if (ranges.titleRange && !title) {
-      head =
-        head.slice(0, ranges.titleRange.from - 1) +
-        preserveSourceComments(
-          head.slice(ranges.titleRange.from, ranges.titleRange.to),
-          "",
-          eol,
-          head.slice(ranges.titleRange.end),
-        ) +
-        head.slice(ranges.titleRange.end);
-    } else if (ranges.title) {
-      const raw = head.slice(ranges.title.from, ranges.title.to);
-      const patched = patchArgumentText(raw, title);
-      if (patched === null) return null;
-      head = head.slice(0, ranges.title.from) + patched + head.slice(ranges.title.to);
-    } else if (title) head += "[" + escapeText(title) + "]";
-  }
-  head = head.slice(0, 7) + environment + head.slice(7 + ranges.environment.length);
-  return head + changedBody + "\\end{" + environment + "}";
+  const head = block.source.slice(0, ranges.from);
+  const patches = [{ from: 7, to: 7 + ranges.environment.length, value: environment }];
+  if (
+    (title !== (ranges.title?.display ?? "") || next.attrs?.titleRemoved === true) &&
+    !writeStatementTitle(patches, head, ranges.from, ranges.title, title, ranges.titleRange, eol)
+  )
+    return null;
+  return applyPatches(head, patches) + changedBody + "\\end{" + environment + "}";
 }
 
 function patchRichTextBlock(block: LatexVisualSourceBlock, next: JSONContent): string | null {
   if (block.node.type !== "latexRichPreview" || next.type !== block.node.type) return null;
   const original = parseRichPreview(block.source, block.source);
   if (!original?.attrs?.editable || original.attrs.kind !== next.attrs?.kind) return null;
-  const kind = String(original.attrs.kind);
-  if (kind !== "scientific" && kind !== "abstract") return null;
-  const meta = original.attrs.sourceMeta;
-  if (!meta || typeof meta !== "object") return null;
+  const { kind, sourceMeta: meta, environment: old } = original.attrs;
+  if ((kind !== "scientific" && kind !== "abstract") || !meta || typeof meta !== "object")
+    return null;
   const patches: FieldPatch[] = [];
-  for (const field of kind === "scientific" ? ["body", "title"] : ["body"]) {
-    const value = next.attrs?.[field];
-    if (typeof value !== "string") return null;
-    if (
-      value === original.attrs[field] &&
-      !(field === "title" && next.attrs?.titleRemoved === true)
+  const body = next.attrs?.body;
+  if (
+    typeof body !== "string" ||
+    (body !== original.attrs.body &&
+      (!meta.bodyRange ||
+        !writeField(patches, block.source, meta.bodyRange, body, patchArgumentText)))
+  )
+    return null;
+  if (kind === "abstract") return patchDisjointFields(block.source, patches);
+  const title = next.attrs?.title;
+  if (typeof title !== "string") return null;
+  if (
+    (title !== original.attrs.title || next.attrs?.titleRemoved === true) &&
+    !writeStatementTitle(
+      patches,
+      block.source,
+      meta.openingTo,
+      meta.titleRange,
+      title,
+      !title && meta.titleRange ? optionalArgumentRange(block.source, old.length + 8) : null,
     )
-      continue;
-    const range = meta[field + "Range"];
-    if (!range) {
-      if (field !== "title") return null;
-      if (!value) continue;
-      patches.push({
-        from: meta.openingTo,
-        to: meta.openingTo,
-        value: "[" + escapeText(value) + "]",
-      });
-      continue;
-    }
-    const raw = block.source.slice(range.from, range.to);
-    if (field === "title" && !value) {
-      const argument = optionalArgumentRange(
-        block.source,
-        String(original.attrs.environment).length + 8,
-      );
-      if (!argument) return null;
-      patches.push({
-        from: argument.from - 1,
-        to: argument.end,
-        value: preserveSourceComments(
-          argument.source,
-          "",
-          sourceLineEnding(block.source),
-          block.source.slice(argument.end),
-        ),
-      });
-      continue;
-    }
-    const changed = patchArgumentText(raw, value);
-    if (changed === null) return null;
-    patches.push({ from: range.from, to: range.to, value: changed });
-  }
-  if (kind === "scientific") {
-    const environment = safeLatexArgument(next.attrs?.environment);
-    const label = safeLatexLabel(next.attrs?.label ?? "");
-    if (!environment || !SCIENTIFIC_ENVIRONMENTS.has(environment) || label === null) return null;
-    if (environment !== original.attrs.environment) {
-      const old = String(original.attrs.environment);
+  )
+    return null;
+  const environment = safeLatexArgument(next.attrs?.environment);
+  const label = safeLatexLabel(next.attrs?.label ?? "");
+  if (!environment || !SCIENTIFIC_ENVIRONMENTS.has(environment) || label === null) return null;
+  if (environment !== old) patches.push(...renameEnvironment(old, environment, meta.endingFrom));
+  if (label !== original.attrs.label) {
+    const range = meta.labelCommandRange;
+    if (range)
       patches.push(
-        { from: 7, to: 7 + old.length, value: environment },
-        { from: meta.endingFrom + 5, to: meta.endingFrom + 5 + old.length, value: environment },
+        label
+          ? { from: range.argumentFrom, to: range.argumentTo, value: label }
+          : replaceField(range, ""),
       );
-    }
-    if (label !== original.attrs.label) {
-      const range = meta.labelCommandRange;
-      if (range)
-        patches.push(
-          label
-            ? { from: range.argumentFrom, to: range.argumentTo, value: label }
-            : { from: range.from, to: range.to, value: "" },
-        );
-      else if (label) {
-        const eol = sourceLineEnding(block.source);
-        patches.push({
-          from: meta.openingTo,
-          to: meta.openingTo,
-          value: eol + "\\label{" + label + "}",
-        });
-      }
-    }
+    else if (label)
+      patches.push(
+        insertField(meta.openingTo, sourceLineEnding(block.source) + `\\label{${label}}`),
+      );
   }
   // Apply a label before a title at the same offset so the title prints first.
   return patchDisjointFields(block.source, patches.reverse());
@@ -13797,6 +13682,14 @@ function lockedAtomOffsets(
   for (const raw of new Set(raws)) places.set(raw, atomPlaces(masked, raw));
   const counts = new Map<string, number>();
   for (const raw of raws) counts.set(raw, (counts.get(raw) ?? 0) + 1);
+  const offsets = () => {
+    const used = new Map<string, number>();
+    return raws.map((raw) => {
+      const index = used.get(raw) ?? 0;
+      used.set(raw, index + 1);
+      return places.get(raw)![index]!;
+    });
+  };
   const ambiguous = [...counts].filter(([raw, count]) => places.get(raw)!.length !== count);
   if (ambiguous.length) {
     const cached = atomOffsetCache.get(key);
@@ -13825,30 +13718,14 @@ function lockedAtomOffsets(
         if (atoms.length !== count) complete = false;
         places.set(raw, atoms);
       }
-      if (complete) proved = [];
-    }
-    if (proved) {
-      const offsets: number[] = [];
-      const used = new Map<string, number>();
-      for (const raw of raws) {
-        const index = used.get(raw) ?? 0;
-        used.set(raw, index + 1);
-        offsets.push(places.get(raw)![index]!);
-      }
-      proved = offsets;
+      if (complete) proved = offsets();
     }
     atomOffsetCache.set(key, proved);
     if (atomOffsetCache.size > 256) atomOffsetCache.delete(atomOffsetCache.keys().next().value!);
     if (!proved) return null;
     return ordered(proved, raws);
   }
-  const used = new Map<string, number>();
-  const offsets = raws.map((raw) => {
-    const index = used.get(raw) ?? 0;
-    used.set(raw, index + 1);
-    return places.get(raw)![index]!;
-  });
-  return ordered(offsets, raws);
+  return ordered(offsets(), raws);
 }
 
 /** Offsets that follow document order and never overlap, or null. */
@@ -14480,7 +14357,7 @@ function planLatexVisualDocumentChange(
   )
     ? authoredListParagraphs(oldChanged)
     : [];
-  const claimedUnits = new Set<number>();
+  const joinedParagraph = listParagraphWriter(authoredParagraphs);
   // A heading's label belongs to one heading: a split or paste that would
   // repeat it is refused rather than saving a duplicate label.
   const headingLabels = (nodes: readonly JSONContent[]) =>
@@ -14706,7 +14583,7 @@ function planLatexVisualDocumentChange(
         return patchRichTextBlock(previousBlock, node);
       if (node.type === "latexRichPreview" && node.attrs?.sourceMeta?.literal === true)
         return serializeLatexVisualBlock(node);
-      const authored = minimal ?? joinedListParagraphSource(authoredParagraphs, node, claimedUnits);
+      const authored = minimal ?? joinedParagraph(node);
       if (authored !== null) return authored;
       // Overlay commands keep their bytes only through the narrow patch, never a rewrite.
       if (latexBeamerLocks([node]).length) return null;
@@ -15065,6 +14942,17 @@ function planLatexVisualDocumentChange(
     : readingSetups && oldChanged.length === 1 && !isLatexBodyDefinition(oldChanged[0]!.node)
       ? readingSetups[prefix]!()
       : null;
+  const liveRange = { from, to: from + replacement.length, source: replacement };
+  const replaceBlock = (changed: LatexVisualSourceBlock) => {
+    const delta = liveRange.to - to;
+    return previous.map((block, index) =>
+      index === prefix
+        ? changed
+        : index > prefix
+          ? { ...block, from: block.from + delta, to: block.to + delta }
+          : block,
+    );
+  };
   // Local edits cannot change neighboring syntax. Validate only the replacement
   // block; keep the original source and mappings for all unaffected blocks.
   if (
@@ -15084,29 +14972,19 @@ function planLatexVisualDocumentChange(
       !isLatexBodyDefinition(parsed.blocks[0]!.node) &&
       roundTripSignature(parsed.blocks[0]!.node) === roundTripSignature(newChanged[0]!)
     ) {
-      const delta = replacement.length - (to - from);
-      const live = adoptLatexNode(newChanged[0]!, parsed.blocks[0]!.node, false);
-      const blocks = previous.map((block, index) =>
-        index === prefix
-          ? {
-              ...parsed.blocks[0]!,
-              id: block.id,
-              // The live paragraph owns the complete patch, including its
-              // newly typed boundary spaces. Reopening trims those spaces, but
-              // trimming this session range would strand them after undo.
-              from: newChanged[0]!.type === "paragraph" ? from : from + parsed.blocks[0]!.from,
-              to:
-                newChanged[0]!.type === "paragraph"
-                  ? from + replacement.length
-                  : from + parsed.blocks[0]!.to,
-              ...(newChanged[0]!.type === "paragraph" ? { source: replacement } : {}),
-              node: live,
-              sourceNode: parsed.blocks[0]!.node,
-            }
-          : index > prefix
-            ? { ...block, from: block.from + delta, to: block.to + delta }
-            : block,
-      );
+      const parsedBlock = parsed.blocks[0]!;
+      const live = adoptLatexNode(newChanged[0]!, parsedBlock.node, false);
+      const blocks = replaceBlock({
+        ...parsedBlock,
+        id: previous[prefix]!.id,
+        // The live paragraph owns the whole patch, including boundary spaces that
+        // reopening trims. Otherwise undo would strand them outside the block.
+        ...(live.type === "paragraph"
+          ? liveRange
+          : { from: from + parsedBlock.from, to: from + parsedBlock.to }),
+        node: live,
+        sourceNode: parsedBlock.node,
+      });
       return {
         source: changedSource,
         edit,
@@ -15190,14 +15068,7 @@ function planLatexVisualDocumentChange(
     )
       return null;
     // Preserve the live spelling and source ranges for the next edit.
-    const delta = replacement.length - (to - from);
-    const blocks = previous.map((block, index) =>
-      index === prefix
-        ? { ...block, from, to: from + replacement.length, source: replacement, node: newBlock }
-        : index > prefix
-          ? { ...block, from: block.from + delta, to: block.to + delta }
-          : block,
-    );
+    const blocks = replaceBlock({ ...oldBlock, ...liveRange, node: newBlock });
     return {
       source: changedSource,
       edit,
