@@ -29732,7 +29732,7 @@
   "e3f36000f93041f0": "Installationsfortschritt von TinyTeX",
   "3af5dc3f5f150101": "Dieser Block erfordert die Bearbeitung des LaTeX-Quelltexts.",
   "dfa7028403e7065f": "Der Quelltext wurde an anderer Stelle geändert. Dein ungespeicherter Text bleibt hier erhalten; kläre die Quelltextänderung vor dem Speichern.",
-  "51b95ca939dfef77": "Dein Text bleibt im Editor, aber seine Wiederherstellungskopie konnte nicht aktualisiert werden. Ein anderes Fenster hat möglicherweise neuere Wiederherstellungsdaten, oder der Speicher ist nicht verfügbar. Lass dieses Dokument geöffnet, bis das Speichern im Arbeitsbereich gelingt.",
+  "6cf34417593cc817": "Keine Wiederherstellungskopie verfügbar. Lass das Dokument geöffnet, bis es gespeichert ist.",
   "242ebbb62f2b99e7": "Noch nicht gespeichert. Deine Eingabe bleibt hier erhalten.",
   "1aae4c691d7faece": "Nicht gespeichert: Nummerierung, Labels und Befehlsdefinitionen gehören in den Quelltext des Dokuments.",
   "d4f652bdc9e50bb6": "Behalte die vorhandenen Gleichungszeilen und Label-Positionen bei, um zu speichern. Deine Eingabe bleibt hier erhalten.",

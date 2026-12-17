@@ -31587,7 +31587,7 @@
   "e3f36000f93041f0": "Postęp instalacji TinyTeX",
   "3af5dc3f5f150101": "Ten blok wymaga edycji źródła LaTeX.",
   "dfa7028403e7065f": "Kod źródłowy zmienił się w innym miejscu. Twój niezapisany tekst jest nadal dostępny w edytorze. Przed zapisem rozwiąż konflikt w kodzie.",
-  "51b95ca939dfef77": "Twój tekst pozostaje w edytorze, ale nie udało się zaktualizować kopii do odzyskania. Inne okno może mieć nowsze dane odzyskiwania lub pamięć masowa może być niedostępna. Zostaw dokument otwarty do czasu zapisania go w obszarze roboczym.",
+  "6cf34417593cc817": "Kopia odzyskiwania jest niedostępna. Nie zamykaj dokumentu, dopóki nie zostanie zapisany.",
   "242ebbb62f2b99e7": "Jeszcze nie zapisano. Twoje dane wejściowe są tutaj zachowane.",
   "1aae4c691d7faece": "Nie zapisano: numeracja, etykiety i definicje poleceń należą do źródła dokumentu.",
   "d4f652bdc9e50bb6": "Aby zapisać, zachowaj istniejące wiersze równań i pozycje etykiet. Twoje dane wejściowe są tutaj zachowane.",

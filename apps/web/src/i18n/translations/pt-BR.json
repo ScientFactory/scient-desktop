@@ -29672,7 +29672,7 @@
   "e3f36000f93041f0": "Progresso da instalação do TinyTeX",
   "3af5dc3f5f150101": "Este bloco requer edição do código-fonte LaTeX.",
   "dfa7028403e7065f": "O código-fonte mudou em outro lugar. O texto não salvo foi mantido aqui; resolva a alteração no código-fonte antes de salvar.",
-  "51b95ca939dfef77": "Seu texto continua no editor, mas a cópia de recuperação dele não pôde ser atualizada. Outra janela pode ter dados de recuperação mais recentes, ou o armazenamento pode estar indisponível. Mantenha este documento aberto até que o salvamento no workspace seja concluído.",
+  "6cf34417593cc817": "Cópia de recuperação indisponível. Mantenha o documento aberto até que ele seja salvo.",
   "242ebbb62f2b99e7": "Ainda não salvo. Sua entrada foi mantida aqui.",
   "1aae4c691d7faece": "Não salvo: numeração, rótulos e definições de comandos pertencem ao código-fonte do documento.",
   "d4f652bdc9e50bb6": "Mantenha as linhas da equação e as posições dos rótulos existentes para salvar. Sua entrada foi mantida aqui.",

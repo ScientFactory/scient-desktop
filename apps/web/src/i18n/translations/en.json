@@ -29307,7 +29307,7 @@
   "e3f36000f93041f0": "TinyTeX installation progress",
   "3af5dc3f5f150101": "This block needs LaTeX source editing.",
   "dfa7028403e7065f": "The source changed elsewhere. Your unsaved writing is retained here; resolve the source change before saving.",
-  "51b95ca939dfef77": "Your writing remains in the editor, but its recovery copy could not be updated. Another window may have newer recovery data, or storage may be unavailable. Keep this document open until its workspace save succeeds.",
+  "6cf34417593cc817": "Recovery copy unavailable. Keep this document open until it saves.",
   "242ebbb62f2b99e7": "Not saved yet. Your input is kept here.",
   "1aae4c691d7faece": "Not saved: numbering, labels and command definitions belong in the document source.",
   "d4f652bdc9e50bb6": "Keep the existing equation rows and label positions to save. Your input is kept here.",

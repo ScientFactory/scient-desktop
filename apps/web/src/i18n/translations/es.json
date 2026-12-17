@@ -29653,7 +29653,7 @@
   "e3f36000f93041f0": "Progreso de la instalación de TinyTeX",
   "3af5dc3f5f150101": "Este bloque requiere editar el código fuente LaTeX.",
   "dfa7028403e7065f": "El código fuente cambió en otro lugar. Tu texto sin guardar se conserva aquí; resuelve el cambio del código fuente antes de guardar.",
-  "51b95ca939dfef77": "Tu texto sigue en el editor, pero no se pudo actualizar su copia de recuperación. Puede que otra ventana tenga datos de recuperación más recientes o que el almacenamiento no esté disponible. Mantén este documento abierto hasta que se guarde correctamente en el espacio de trabajo.",
+  "6cf34417593cc817": "No hay copia de recuperación. Mantén el documento abierto hasta que se guarde.",
   "242ebbb62f2b99e7": "Aún sin guardar. Tu entrada se conserva aquí.",
   "1aae4c691d7faece": "Sin guardar: la numeración, las etiquetas y las definiciones de comandos van en el código fuente del documento.",
   "d4f652bdc9e50bb6": "Mantén las filas de ecuaciones y las posiciones de las etiquetas existentes para guardar. Tu entrada se conserva aquí.",

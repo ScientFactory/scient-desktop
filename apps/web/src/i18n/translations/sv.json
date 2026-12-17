@@ -29489,7 +29489,7 @@
   "e3f36000f93041f0": "Förlopp för installation av TinyTeX",
   "3af5dc3f5f150101": "Det här blocket kräver redigering av LaTeX-källkoden.",
   "dfa7028403e7065f": "Källkoden ändrades någon annanstans. Din osparade text finns kvar här; lös ändringen i källkoden innan du sparar.",
-  "51b95ca939dfef77": "Din text finns kvar i redigeraren, men dess återställningskopia kunde inte uppdateras. Ett annat fönster kan ha nyare återställningsdata, eller så är lagringen inte tillgänglig. Håll dokumentet öppet tills sparningen i arbetsytan lyckas.",
+  "6cf34417593cc817": "Återställningskopian är inte tillgänglig. Håll dokumentet öppet tills det har sparats.",
   "242ebbb62f2b99e7": "Inte sparat än. Din inmatning finns kvar här.",
   "1aae4c691d7faece": "Inte sparat: numrering, etiketter och kommandodefinitioner hör hemma i dokumentets källkod.",
   "d4f652bdc9e50bb6": "Behåll de befintliga ekvationsraderna och etikettpositionerna för att spara. Din inmatning finns kvar här.",

@@ -166,14 +166,15 @@
   flex-wrap: wrap;
   gap: 8px;
   padding: 4px 10px;
-  border-bottom: 1px solid var(--border);
+  border-top: 1px solid var(--border);
   background: var(--muted);
   color: var(--muted-foreground);
   font-size: 12px;
 }
 .scient-latex-visual-notice > span {
-  flex: 1;
+  flex: 1 1 210px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .scient-latex-visual-body {

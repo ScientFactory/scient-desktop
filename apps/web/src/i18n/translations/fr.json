@@ -29782,7 +29782,7 @@
   "e3f36000f93041f0": "Progression de l’installation de TinyTeX",
   "3af5dc3f5f150101": "Ce bloc nécessite une modification de la source LaTeX.",
   "dfa7028403e7065f": "La source a été modifiée ailleurs. Votre texte non enregistré est conservé ici ; résolvez la modification de la source avant d’enregistrer.",
-  "51b95ca939dfef77": "Votre texte reste dans l’éditeur, mais sa copie de récupération n’a pas pu être mise à jour. Une autre fenêtre a peut-être des données de récupération plus récentes, ou le stockage n’est peut-être pas disponible. Gardez ce document ouvert jusqu’à ce que l’enregistrement de son espace de travail réussisse.",
+  "6cf34417593cc817": "Copie de récupération indisponible. Gardez le document ouvert jusqu’à son enregistrement.",
   "242ebbb62f2b99e7": "Pas encore enregistré. Votre saisie est conservée ici.",
   "1aae4c691d7faece": "Non enregistré : la numérotation, les étiquettes et les définitions de commandes appartiennent à la source du document.",
   "d4f652bdc9e50bb6": "Conservez les lignes d’équation et les positions d’étiquette existantes pour enregistrer. Votre saisie est conservée ici.",

@@ -7365,13 +7365,7 @@ function LatexVisualEditorReady(
         typeof key === "string" &&
         (key === props.draftKey || key.startsWith(`${props.draftKey}:`))
       )
-        setNotice(
-          m(
-            msg(
-              "Your writing remains in the editor, but its recovery copy could not be updated. Another window may have newer recovery data, or storage may be unavailable. Keep this document open until its workspace save succeeds.",
-            ),
-          ),
-        );
+        setNotice(m(msg("Recovery copy unavailable. Keep this document open until it saves.")));
     };
     window.addEventListener("scient-latex-recovery-error", failed);
     return () => window.removeEventListener("scient-latex-recovery-error", failed);
@@ -12428,6 +12422,71 @@ function LatexVisualEditorReady(
       {editor && !readOnly ? <LatexListControls editor={editor} /> : null}
     </LatexContextTools>
   );
+  const readerControls = (
+    <>
+      {recovery === null ? null : (
+        <LatexVisualRecoveryBar
+          key={recovery.identity}
+          recovery={recovery}
+          currentSource={props.source}
+          applicable={singleFile && !recovery.project}
+          disabled={props.disabled}
+          onApply={applyRecovery}
+          onDiscard={discardRecovery}
+        />
+      )}
+      {mathPicker === "symbols" && !readOnly && (
+        <LatexMathPalette
+          picker
+          sourceOpen={false}
+          onOpen={() => {}}
+          onDismiss={() => {
+            setMathPicker(null);
+            mathPickerTarget.current = null;
+            pendingMathInsert.current = null;
+          }}
+          onReturnToMath={() => {
+            setMathPicker(null);
+            mathPickerClosed(false);
+          }}
+          onInsert={(symbol) => {
+            finishMathPicker(symbol.latex, false, symbol.action);
+            mathPickerClosed(false);
+          }}
+        />
+      )}
+      {hasLocalDraft ? (
+        <ScientTooltip content={gt`Editing draft: complete the field to update the LaTeX source.`}>
+          <span className="scient-latex-footer-draft" aria-label={gt`Editing draft`}>
+            •
+          </span>
+        </ScientTooltip>
+      ) : null}
+      <DocumentReaderControls
+        // Hosted in the surface header, the bar leaves the footer to the object options.
+        {...(readerHost ? {} : { contextControls: contextTools })}
+        label={gt`Document`}
+        ready={Boolean(editor)}
+        page={Math.min(currentPage, pageCount)}
+        pageCount={pageCount}
+        pages={pageCount > 0}
+        sidebarContents="outline"
+        scale={zoom}
+        sidebarOpen={navigationOpen}
+        searchOpen={find.open}
+        onPage={goToPage}
+        focusDocument={() => visualScroll.current?.focus({ preventScroll: true })}
+        onZoom={changeZoom}
+        onActualSize={() => changeZoom(1)}
+        onFitWidth={fitWidth}
+        onToggleSidebar={() => setNavigationOpen(!navigationOpen)}
+        onToggleSearch={() => (find.open ? find.close() : find.show())}
+        onShowSearch={() => setSearchFocus((request) => request + 1)}
+        search={headerSearch}
+        shortcutLabel={shortcutLabel}
+      />
+    </>
+  );
   return (
     <LatexCommandContext value={commandContext}>
       <LatexSourcePieceContext value={sourcePieceContext}>
@@ -12796,109 +12855,6 @@ function LatexVisualEditorReady(
                               />
                             ) : null}
 
-                            {(props.sourceError ?? notice) === null ? null : (
-                              <div
-                                className="scient-latex-visual-notice"
-                                role="status"
-                                aria-live="polite"
-                              >
-                                <span>{props.sourceError ?? notice}</span>
-                                <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
-                                  <T>Open Source</T>
-                                </Button>
-                                {!unsynced && !props.sourceError && (
-                                  <Button size="xs" variant="ghost" onClick={() => setNotice(null)}>
-                                    <T>Dismiss</T>
-                                  </Button>
-                                )}
-                                {unsynced ? (
-                                  <>
-                                    <Button
-                                      size="xs"
-                                      variant="ghost"
-                                      onClick={() =>
-                                        setNotice(
-                                          gt`Your draft is kept locally and has not replaced the file.`,
-                                        )
-                                      }
-                                    >
-                                      <T>Keep draft</T>
-                                    </Button>
-                                    <Button
-                                      size="xs"
-                                      variant="ghost"
-                                      onClick={() => {
-                                        cancelTyping.current?.();
-                                        cancelSourcePublish.current?.();
-                                        cancelConversion.current?.();
-                                        cancelConversion.current = null;
-                                        pendingTyping.current = null;
-                                        pendingTypingEvents.current = [];
-                                        pendingSourceEdit.current = null;
-                                        reportDraft("ordinary-text", false);
-                                        reportDraft("source-publication", false);
-                                        discardOwnTyping();
-                                        const snapshot = ownedSnapshots.current.has(
-                                          props.sourceSnapshot.id,
-                                        )
-                                          ? currentSnapshot.current
-                                          : props.sourceSnapshot;
-                                        currentSnapshot.current = snapshot;
-                                        currentSource.current = snapshot.source;
-                                        currentSetupSource.current = snapshot.setupSource;
-                                        processingContext.current = {
-                                          rootSource: snapshot.rootSource ?? null,
-                                          setupSource: snapshot.setupSource,
-                                          allowRootUpdates: props.canEditRoot === true,
-                                        };
-                                        deferredSource.current = false;
-                                        accepted.current = null;
-                                        acceptedProjectionRepair.current = null;
-                                        ownedSnapshots.current.clear();
-                                        ownedSnapshots.current.add(snapshot.id);
-                                        sourceHistory.current = new WeakMap();
-                                        queuedSourceHistory.current = [];
-                                        installProjection(
-                                          projectLatexVisualDocument(
-                                            snapshot.source,
-                                            0,
-                                            snapshot.setupSource,
-                                          ),
-                                          true,
-                                        );
-                                        if (editor)
-                                          editor.view.updateState(
-                                            EditorState.create({
-                                              schema: editor.schema,
-                                              doc: editor.state.doc,
-                                              selection: editor.state.selection,
-                                              plugins: editor.state.plugins,
-                                            }),
-                                          );
-                                        setUnsynced(false);
-                                        setNotice(null);
-                                      }}
-                                    >
-                                      <T>Discard draft</T>
-                                    </Button>
-                                  </>
-                                ) : null}
-                              </div>
-                            )}
-                            {documentLanguage.issues.length > 0 && (
-                              <div className="scient-latex-visual-notice" role="status">
-                                <span>
-                                  {gt`${{
-                                    issues: documentLanguage.issues
-                                      .map((issue) => messages(issue))
-                                      .join(" "),
-                                  }} Compare with PDF for the resolved language and direction.`}
-                                </span>
-                                <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
-                                  <T>Open Source</T>
-                                </Button>
-                              </div>
-                            )}
                             <div
                               className="scient-latex-visual-body"
                               data-navigation={navigationOpen || undefined}
@@ -13077,6 +13033,108 @@ function LatexVisualEditorReady(
                                 }}
                               />
                             </div>
+                            {(props.sourceError ?? notice) !== null ? (
+                              <div
+                                className="scient-latex-visual-notice"
+                                role="status"
+                                aria-live="polite"
+                              >
+                                <span>{props.sourceError ?? notice}</span>
+                                <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
+                                  <T>Open Source</T>
+                                </Button>
+                                {!unsynced && !props.sourceError && (
+                                  <Button size="xs" variant="ghost" onClick={() => setNotice(null)}>
+                                    <T>Dismiss</T>
+                                  </Button>
+                                )}
+                                {unsynced ? (
+                                  <>
+                                    <Button
+                                      size="xs"
+                                      variant="ghost"
+                                      onClick={() =>
+                                        setNotice(
+                                          gt`Your draft is kept locally and has not replaced the file.`,
+                                        )
+                                      }
+                                    >
+                                      <T>Keep draft</T>
+                                    </Button>
+                                    <Button
+                                      size="xs"
+                                      variant="ghost"
+                                      onClick={() => {
+                                        cancelTyping.current?.();
+                                        cancelSourcePublish.current?.();
+                                        cancelConversion.current?.();
+                                        cancelConversion.current = null;
+                                        pendingTyping.current = null;
+                                        pendingTypingEvents.current = [];
+                                        pendingSourceEdit.current = null;
+                                        reportDraft("ordinary-text", false);
+                                        reportDraft("source-publication", false);
+                                        discardOwnTyping();
+                                        const snapshot = ownedSnapshots.current.has(
+                                          props.sourceSnapshot.id,
+                                        )
+                                          ? currentSnapshot.current
+                                          : props.sourceSnapshot;
+                                        currentSnapshot.current = snapshot;
+                                        currentSource.current = snapshot.source;
+                                        currentSetupSource.current = snapshot.setupSource;
+                                        processingContext.current = {
+                                          rootSource: snapshot.rootSource ?? null,
+                                          setupSource: snapshot.setupSource,
+                                          allowRootUpdates: props.canEditRoot === true,
+                                        };
+                                        deferredSource.current = false;
+                                        accepted.current = null;
+                                        acceptedProjectionRepair.current = null;
+                                        ownedSnapshots.current.clear();
+                                        ownedSnapshots.current.add(snapshot.id);
+                                        sourceHistory.current = new WeakMap();
+                                        queuedSourceHistory.current = [];
+                                        installProjection(
+                                          projectLatexVisualDocument(
+                                            snapshot.source,
+                                            0,
+                                            snapshot.setupSource,
+                                          ),
+                                          true,
+                                        );
+                                        if (editor)
+                                          editor.view.updateState(
+                                            EditorState.create({
+                                              schema: editor.schema,
+                                              doc: editor.state.doc,
+                                              selection: editor.state.selection,
+                                              plugins: editor.state.plugins,
+                                            }),
+                                          );
+                                        setUnsynced(false);
+                                        setNotice(null);
+                                      }}
+                                    >
+                                      <T>Discard draft</T>
+                                    </Button>
+                                  </>
+                                ) : null}
+                              </div>
+                            ) : documentLanguage.issues.length > 0 ? (
+                              <div className="scient-latex-visual-notice" role="status">
+                                <span>
+                                  {gt`${{
+                                    issues: documentLanguage.issues
+                                      .map((issue) => messages(issue))
+                                      .join(" "),
+                                  }} Compare with PDF for the resolved language and direction.`}
+                                </span>
+                                <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
+                                  <T>Open Source</T>
+                                </Button>
+                              </div>
+                            ) : null}
                             {readerHost ? null : searchBar}
                             {readerHost ? (
                               <DocumentFooter
@@ -13085,81 +13143,7 @@ function LatexVisualEditorReady(
                                 dataRecovery={recovery !== null}
                                 position={footerPosition}
                                 words={footerWords}
-                                leading={
-                                  <>
-                                    {recovery === null ? null : (
-                                      <LatexVisualRecoveryBar
-                                        key={recovery.identity}
-                                        recovery={recovery}
-                                        currentSource={props.source}
-                                        applicable={singleFile && !recovery.project}
-                                        disabled={props.disabled}
-                                        onApply={applyRecovery}
-                                        onDiscard={discardRecovery}
-                                      />
-                                    )}
-                                    {mathPicker === "symbols" && !readOnly && (
-                                      <LatexMathPalette
-                                        picker
-                                        sourceOpen={false}
-                                        onOpen={() => {}}
-                                        onDismiss={() => {
-                                          setMathPicker(null);
-                                          mathPickerTarget.current = null;
-                                          pendingMathInsert.current = null;
-                                        }}
-                                        onReturnToMath={() => {
-                                          setMathPicker(null);
-                                          mathPickerClosed(false);
-                                        }}
-                                        onInsert={(symbol) => {
-                                          finishMathPicker(symbol.latex, false, symbol.action);
-                                          mathPickerClosed(false);
-                                        }}
-                                      />
-                                    )}
-                                    {hasLocalDraft ? (
-                                      <ScientTooltip
-                                        content={gt`Editing draft: complete the field to update the LaTeX source.`}
-                                      >
-                                        <span
-                                          className="scient-latex-footer-draft"
-                                          aria-label={gt`Editing draft`}
-                                        >
-                                          •
-                                        </span>
-                                      </ScientTooltip>
-                                    ) : null}
-                                    {/* Drawn in the surface header; nothing appears here. */}
-                                    <DocumentReaderControls
-                                      // Hosted in the surface header, the bar leaves the footer to the object options.
-                                      {...(readerHost ? {} : { contextControls: contextTools })}
-                                      label={gt`Document`}
-                                      ready={Boolean(editor)}
-                                      page={Math.min(currentPage, pageCount)}
-                                      pageCount={pageCount}
-                                      pages={pageCount > 0}
-                                      sidebarContents="outline"
-                                      scale={zoom}
-                                      sidebarOpen={navigationOpen}
-                                      searchOpen={find.open}
-                                      onPage={goToPage}
-                                      focusDocument={() =>
-                                        visualScroll.current?.focus({ preventScroll: true })
-                                      }
-                                      onZoom={changeZoom}
-                                      onActualSize={() => changeZoom(1)}
-                                      onFitWidth={fitWidth}
-                                      onToggleSidebar={() => setNavigationOpen(!navigationOpen)}
-                                      onToggleSearch={() =>
-                                        find.open ? find.close() : find.show()
-                                      }
-                                      onShowSearch={() => setSearchFocus((request) => request + 1)}
-                                      search={headerSearch}
-                                      shortcutLabel={shortcutLabel}
-                                    />
-                                  </>
-                                }
+                                leading={readerControls}
                               >
                                 {contextTools}
                               </DocumentFooter>
@@ -13168,74 +13152,7 @@ function LatexVisualEditorReady(
                                 className="scient-latex-reader-footer"
                                 data-recovery={recovery === null ? undefined : ""}
                               >
-                                {recovery === null ? null : (
-                                  <LatexVisualRecoveryBar
-                                    key={recovery.identity}
-                                    recovery={recovery}
-                                    currentSource={props.source}
-                                    applicable={singleFile && !recovery.project}
-                                    disabled={props.disabled}
-                                    onApply={applyRecovery}
-                                    onDiscard={discardRecovery}
-                                  />
-                                )}
-                                {mathPicker === "symbols" && !readOnly && (
-                                  <LatexMathPalette
-                                    picker
-                                    sourceOpen={false}
-                                    onOpen={() => {}}
-                                    onDismiss={() => {
-                                      setMathPicker(null);
-                                      mathPickerTarget.current = null;
-                                      pendingMathInsert.current = null;
-                                    }}
-                                    onReturnToMath={() => {
-                                      setMathPicker(null);
-                                      mathPickerClosed(false);
-                                    }}
-                                    onInsert={(symbol) => {
-                                      finishMathPicker(symbol.latex, false, symbol.action);
-                                      mathPickerClosed(false);
-                                    }}
-                                  />
-                                )}
-                                {hasLocalDraft ? (
-                                  <ScientTooltip
-                                    content={gt`Editing draft: complete the field to update the LaTeX source.`}
-                                  >
-                                    <span
-                                      className="scient-latex-footer-draft"
-                                      aria-label={gt`Editing draft`}
-                                    >
-                                      •
-                                    </span>
-                                  </ScientTooltip>
-                                ) : null}
-                                <DocumentReaderControls
-                                  // Hosted in the surface header, the bar leaves the footer to the object options.
-                                  {...(readerHost ? {} : { contextControls: contextTools })}
-                                  label={gt`Document`}
-                                  ready={Boolean(editor)}
-                                  page={Math.min(currentPage, pageCount)}
-                                  pageCount={pageCount}
-                                  pages={pageCount > 0}
-                                  sidebarContents="outline"
-                                  scale={zoom}
-                                  sidebarOpen={navigationOpen}
-                                  searchOpen={find.open}
-                                  onPage={goToPage}
-                                  focusDocument={() =>
-                                    visualScroll.current?.focus({ preventScroll: true })
-                                  }
-                                  onZoom={changeZoom}
-                                  onActualSize={() => changeZoom(1)}
-                                  onFitWidth={fitWidth}
-                                  onToggleSidebar={() => setNavigationOpen(!navigationOpen)}
-                                  onToggleSearch={() => (find.open ? find.close() : find.show())}
-                                  onShowSearch={() => setSearchFocus((request) => request + 1)}
-                                  search={headerSearch}
-                                  shortcutLabel={shortcutLabel}
-                                />
+                                {readerControls}
                               </footer>
                             )}
                             <span className="sr-only" role="status">

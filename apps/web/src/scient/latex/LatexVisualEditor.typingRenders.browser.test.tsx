@@ -145,6 +145,30 @@ async function mountAt(source: string, anchor: string) {
 // A key changes one paragraph and ProseMirror draws it. React work per key (a
 // toolbar or a whole-editor render) is what made Visual lag behind Markdown.
 describe("typing in LaTeX Visual", () => {
+  it("keeps the paper and caret still when recovery fails and the warning is dismissed", async () => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await mountAt(document_("A paragraph."), "paragraph");
+    const { view } = mounted.editor;
+    const host = view.dom.closest(".scient-latex-visual-workspace")!;
+    const position = () => [
+      view.dom.getBoundingClientRect().top,
+      view.coordsAtPos(view.state.selection.head).top,
+    ];
+    const origin = position();
+    await act(() => {
+      window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: KEY }));
+    });
+    const warning = host.querySelector(".scient-latex-visual-notice")!;
+    expect(warning.getBoundingClientRect().height).toBeGreaterThan(0);
+    expect(position()).toEqual(origin);
+    const dismiss = Array.from(warning.querySelectorAll("button")).find(
+      (button) => button.textContent === "Dismiss",
+    )!;
+    await act(() => dismiss.click());
+    expect(host.querySelector(".scient-latex-visual-notice")).toBeNull();
+    expect(position()).toEqual(origin);
+  });
+
   it("renders nothing for a key or its page plan", async () => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     const anchor = "sits in the text.";
