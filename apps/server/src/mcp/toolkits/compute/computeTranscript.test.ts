@@ -75,4 +75,21 @@ describe("computeTranscript", () => {
     ];
     expect(computeTranscript(outputs).text).toBe("line 3\nOperationalError: no such table: t");
   });
+
+  it("reads text kept as JSON as its text, and JSON numbers exactly", () => {
+    const json = (mediaType: string, value: string) => ({
+      mediaType,
+      data: { _tag: "json", json: value },
+    });
+    expect(
+      computeTranscript([
+        display([json("text/plain", '["a ", "b"]')]),
+        display([json("text/plain", "[1.0,2.0]")]),
+        display([
+          text("text/plain", "<IPython.core.display.JSON object>"),
+          json("application/json", '{"id":9007199254740993,"s":"\\u0000number:4"}'),
+        ]),
+      ]).text,
+    ).toBe('a b\n[1.0,2.0]\n{"id":9007199254740993,"s":"\\u0000number:4"}');
+  });
 });

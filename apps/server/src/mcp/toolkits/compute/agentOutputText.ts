@@ -93,6 +93,9 @@ function informative(plain: string | null): plain is string {
   return plain !== null && plain.trim() !== "" && opaqueType(plain) === null;
 }
 
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+
 function nonBlank(text: string | null): text is string {
   return text !== null && text.trim() !== "";
 }
@@ -101,25 +104,31 @@ function nonBlank(text: string | null): text is string {
 export const isJsonMediaType = (mediaType: string) =>
   mediaType === "application/json" || mediaType.endsWith("+json");
 
-const RAW_NUMBER = "\u0000number:";
 type JsonReviver = (key: string, value: unknown) => unknown;
+/** Node 24's raw JSON: a value JSON.stringify writes exactly as given. */
+const RawJson = JSON as JSON & {
+  readonly rawJSON?: (text: string) => object;
+  readonly isRawJSON?: (value: unknown) => boolean;
+};
 
 /**
  * JSON.parse that keeps a number's own digits when a JavaScript number would change them, such
- * as an integer beyond 2^53 or a long decimal.
+ * as an integer beyond 2^53, 1.0 or a long decimal. Such a number becomes raw JSON, which
+ * `stringifyJsonLossless` writes back unchanged.
  */
 export function parseJsonLossless(text: string): unknown {
+  const rawJSON = RawJson.rawJSON;
   const reviver = (_key: string, value: unknown, context?: { readonly source?: string }) =>
-    typeof value === "number" && context?.source !== undefined && String(value) !== context.source
-      ? `${RAW_NUMBER}${context.source}`
+    rawJSON !== undefined &&
+    typeof value === "number" &&
+    context?.source !== undefined &&
+    String(value) !== context.source
+      ? rawJSON(context.source)
       : value;
   return JSON.parse(text, reviver as JsonReviver);
 }
 
-/** JSON text for a value from `parseJsonLossless`, with kept digits written back as numbers. */
-export function stringifyJsonLossless(value: unknown): string {
-  return (JSON.stringify(value) ?? "").replaceAll(/"\\u0000number:([^"]*)"/gu, "$1");
-}
+export const stringifyJsonLossless = (value: unknown): string => JSON.stringify(value) ?? "";
 
 type HtmlNode = DefaultTreeAdapterMap["childNode"];
 type HtmlParent = DefaultTreeAdapterMap["parentNode"];
@@ -189,22 +198,25 @@ interface HtmlDepth {
   deep: boolean;
 }
 
-/** Every element below `node`, in document order, hidden cells included, not nested tables. */
+/**
+ * Every element below `node`, in document order, not entering nested tables. Hidden ones are
+ * included, marked: a hidden row can still hold a cell that spans into a shown one.
+ */
 function* tableElements(
   node: HtmlParent,
   depth: number,
   limit: HtmlDepth,
-): Generator<HtmlElement, void> {
+  hidden = false,
+): Generator<{ readonly element: HtmlElement; readonly hidden: boolean }, void> {
   if (depth > MAXIMUM_HTML_DEPTH) {
     limit.deep = true;
     return;
   }
   for (const child of node.childNodes as ReadonlyArray<HtmlNode>) {
     if (!("tagName" in child) || SKIPPED_HTML.has(child.tagName)) continue;
-    // A hidden cell still holds its column; a hidden row or section holds none.
-    if (hiddenElement(child) && !isCell(child)) continue;
-    yield child;
-    if (child.tagName !== "table") yield* tableElements(child, depth + 1, limit);
+    const childHidden = hidden || hiddenElement(child);
+    yield { element: child, hidden: childHidden };
+    if (child.tagName !== "table") yield* tableElements(child, depth + 1, limit, childHidden);
   }
 }
 
@@ -229,12 +241,13 @@ function inlineText(node: HtmlParent, depth: number, limit: HtmlDepth): string {
  */
 function tableHtmlText(table: HtmlElement, depth: number, limit: HtmlDepth): string {
   const elements = [...tableElements(table, depth, limit)];
-  if (elements.some((element) => isCell(element) && spans(element)))
+  if (elements.some(({ element }) => isCell(element) && spans(element)))
     return "[table with merged cells left out]";
   const lines: string[] = [];
-  for (const element of elements) {
-    if (element.tagName === "caption" && !hiddenElement(element))
-      lines.push(inlineText(element, depth, limit));
+  for (const { element, hidden } of elements) {
+    // A hidden row holds no column of a shown one, so leaving it out shifts nothing.
+    if (hidden) continue;
+    if (element.tagName === "caption") lines.push(inlineText(element, depth, limit));
     if (element.tagName !== "tr") continue;
     const cells = (element.childNodes as ReadonlyArray<HtmlNode>).filter(
       (cell): cell is HtmlElement => "tagName" in cell && isCell(cell),
@@ -253,7 +266,10 @@ function tableHtmlText(table: HtmlElement, depth: number, limit: HtmlDepth): str
 /** The readable text of an HTML fragment, without running or fetching anything. */
 export function htmlText(html: string): string {
   const partial = html.length > MAXIMUM_HTML_CHARACTERS;
-  const fragment = parseFragment(partial ? html.slice(0, MAXIMUM_HTML_CHARACTERS) : html);
+  const cut = isHighSurrogate(html.charCodeAt(MAXIMUM_HTML_CHARACTERS - 1))
+    ? MAXIMUM_HTML_CHARACTERS - 1
+    : MAXIMUM_HTML_CHARACTERS;
+  const fragment = parseFragment(partial ? html.slice(0, cut) : html);
   let out = "";
   const newline = () => {
     out = out.replace(/ +$/u, "");
@@ -311,7 +327,6 @@ export function htmlText(html: string): string {
 function tableCell(value: unknown): string {
   if (value === null || value === undefined) return "null";
   if (typeof value === "string") {
-    if (value.startsWith(RAW_NUMBER)) return value.slice(RAW_NUMBER.length);
     return value === "" || value === "null" || /[\t\n\r"]/u.test(value)
       ? JSON.stringify(value)
       : value;
@@ -537,11 +552,9 @@ function blocksOf<Figure>(
   return blocks;
 }
 
-const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
-const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
-
 /** The first `length` characters, ending on a line break when one is near, never mid-pair. */
 function headOf(text: string, length: number): string {
+  if (length >= text.length) return text;
   let end = Math.max(0, Math.min(length, text.length));
   const lineEnd = text.lastIndexOf("\n", end);
   if (lineEnd >= end * 0.8 && lineEnd > 0) end = lineEnd;
@@ -551,6 +564,7 @@ function headOf(text: string, length: number): string {
 
 /** The last `length` characters, starting on a line when one is near, never mid-pair. */
 function tailOf(text: string, length: number): string {
+  if (length >= text.length) return text;
   let start = Math.max(0, text.length - Math.max(0, length));
   const lineStart = text.indexOf("\n", start);
   if (lineStart !== -1 && lineStart + 1 - start <= length * 0.2) start = lineStart + 1;
@@ -661,17 +675,25 @@ export function agentOutputText<Figure>(
   const full = blocks.map((block) => block.text).join("\n");
   const lastError = blocks.findLast((block) => block.error !== undefined);
   // The last failure comes first, then integrity notices from the latest back.
+  // Each kind of notice once before any repeat, so many of one kind crowd out no other.
   const keep: KeptRange[] = [];
-  const notices: KeptRange[] = [];
+  const firsts: KeptRange[] = [];
+  const repeats: KeptRange[] = [];
+  const kinds = new Set<string>();
   let offset = 0;
-  for (const block of blocks) {
+  for (const block of blocks.toReversed()) offset += block.text.length + 1;
+  for (const block of blocks.toReversed()) {
+    offset -= block.text.length + 1;
     if (block === lastError) keep.push(...errorRanges(block, offset));
-    else if (block.integrity)
-      notices.unshift({
+    else if (block.integrity) {
+      const range = {
         start: offset,
         end: offset + Math.min(block.text.length, PROTECTED_NOTICE_CHARACTERS),
-      });
-    offset += block.text.length + 1;
+      };
+      const kind = block.text.replace(/[:;].*$/su, "");
+      (kinds.has(kind) ? repeats : firsts).push(range);
+      kinds.add(kind);
+    }
   }
   const summary =
     lastError?.error?.summary ??
@@ -681,7 +703,7 @@ export function agentOutputText<Figure>(
       .split("\n")[0] ??
     "";
   return {
-    text: fitText(full, options.budget, options.headShare, [...keep, ...notices]),
+    text: fitText(full, options.budget, options.headShare, [...keep, ...firsts, ...repeats]),
     summary,
     failed: lastError !== undefined,
   };

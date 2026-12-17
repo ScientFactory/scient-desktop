@@ -6,6 +6,8 @@ import {
   errorText,
   fitText,
   htmlText,
+  parseJsonLossless,
+  stringifyJsonLossless,
   tableText,
   type AgentOutputRecord,
 } from "./agentOutputText.ts";
@@ -497,5 +499,69 @@ describe("numbers and JSON stay exact", () => {
       ) ?? "";
     expect(table(3, true)).toContain("[table preview truncated or simplified]");
     expect(table(150, false)).toContain("[table preview: first 100 of 150 rows]");
+  });
+});
+
+describe("re-review cases", () => {
+  it("leaves out a table whose hidden row spans into a shown one", () => {
+    expect(
+      htmlText(
+        '<table><tr><th>dose</th><th>response</th></tr><tr style="visibility:hidden"><td rowspan="2">5</td><td>0.8</td></tr><tr><td>0.9</td></tr></table>',
+      ),
+    ).toBe("[table with merged cells left out]");
+  });
+
+  it("round-trips JSON exactly, strings that look like markers included", () => {
+    const json = '{"a":"\\u0000number:42","b":[1.0,2.50],"c":9007199254740993,"d":7}';
+    expect(stringifyJsonLossless(parseJsonLossless(json))).toBe(
+      '{"a":"\\u0000number:42","b":[1.0,2.50],"c":9007199254740993,"d":7}',
+    );
+  });
+
+  it.each([
+    { budget: 4000, headShare: 0.25 },
+    { budget: 30_000, headShare: 8 / 30 },
+  ])("keeps the only location of a long failure ($budget)", (split) => {
+    const message = `no such table: ${"x".repeat(1200)}`;
+    const { text } = agentOutputText<number>(
+      [
+        { _tag: "stream", channel: "stdout", text: "a".repeat(40_000) },
+        { _tag: "error", name: "OperationalError", message, traceback: ["line 3"] },
+        { _tag: "stream", channel: "stdout", text: "b".repeat(40_000) },
+      ],
+      split,
+    );
+    expect(text.length).toBeLessThanOrEqual(split.budget);
+    expect(text).toContain("line 3\nOperationalError: no such table: xxx");
+  });
+
+  it("keeps a stale warning among many repeats of another notice", () => {
+    const filler = { _tag: "stream", channel: "stdout", text: "f".repeat(5000) } as const;
+    const { text } = agentOutputText<number>(
+      [
+        filler,
+        {
+          _tag: "notice",
+          text: "[this output changed while it was read; read the cell again]",
+          integrity: true,
+        },
+        ...Array.from({ length: 36 }, () => ({
+          _tag: "notice" as const,
+          text: "[output not loaded: 70000 bytes, text/plain]",
+          integrity: true,
+        })),
+        filler,
+      ],
+      { budget: 4000, headShare: 0.25 },
+    );
+    expect(text.length).toBeLessThanOrEqual(4000);
+    expect(text).toContain("[this output changed while it was read");
+    expect(text).toContain("[output not loaded");
+  });
+
+  it("does not split a pair where long HTML is cut", () => {
+    const text = htmlText(`<p>${"a".repeat(199_996)}🧪 tail</p>`);
+    expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u);
+    expect(text).toContain("[HTML cut");
   });
 });
