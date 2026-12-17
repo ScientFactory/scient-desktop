@@ -39,6 +39,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
+import type * as Deferred from "effect/Deferred"; // SCIENT-FORK
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Option from "effect/Option";
@@ -889,6 +890,13 @@ export interface ProviderAdapterSessionRuntime extends ScientTextSnapshotRuntime
   /** Reserve the exact eligible manager owner under the fence; physical close follows outside it. */
   readonly invalidateInitiatedWork?: (reserve?: Effect.Effect<boolean>) => Effect.Effect<boolean>;
 
+  // SCIENT-FORK:START
+  /**
+   * Completed when this session's process holds configuration that was since replaced. The session
+   * then closes as soon as no turn runs and no background work waits; the next turn opens a fresh one.
+   */
+  readonly replacementRequested?: Deferred.Deferred<void>;
+  // SCIENT-FORK:END
   /** Manager-projected, instance-specific host MCP injection support. Absence is unsupported. */
   readonly mcpSessionInjection?: boolean;
   readonly instanceId: ProviderInstanceId;

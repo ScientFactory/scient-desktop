@@ -136,6 +136,12 @@ export interface OmpRpcProcessOptions {
    * Diagnostics and logged frames redact them like credential variables.
    */
   readonly secrets?: ReadonlyArray<string | null | undefined> | undefined;
+  /**
+   * Custom-model bridge only: a key or endpoint this process loaded was replaced or removed. The
+   * caller then replaces the process once its work is done, and until then the process keeps the
+   * connections it has. Without this, the bridge stops the process at once.
+   */
+  readonly onConnectionsSuperseded?: Effect.Effect<void> | undefined;
 }
 
 export interface OmpProcessExit {

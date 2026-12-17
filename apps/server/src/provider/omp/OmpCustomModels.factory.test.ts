@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 
 import type { ResolvedModelConnection } from "../../customModels.ts";
 import * as OmpExecutableGate from "./OmpExecutableGate.ts";
@@ -204,6 +205,72 @@ it.effect("passes only an authenticated endpoint and extension path to the OMP c
       yield* notifySettingsChange;
       expect(yield* client.getModels().pipe(Effect.result)).toMatchObject({ _tag: "Failure" });
       expect(shutdowns.count).toBe(1);
+      extension.stop();
+      yield* client.close();
+    }),
+  ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, OmpExecutableGate.layer))),
+);
+
+it.effect("keeps a process its owner replaces on the connections it started with", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-omp-superseded-"));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
+      );
+      let current: ReadonlyArray<ResolvedModelConnection> = [connection];
+      const settingsChanges = yield* Queue.unbounded<ServerSettings>();
+      const superseded = yield* Queue.unbounded<void>();
+      const prompts: string[] = [];
+      const shutdowns = { count: 0 };
+      const extensions: Array<ReturnType<typeof makeFakeOmpModelsExtension>> = [];
+      const factory = yield* makeOmpCustomModelsClientFactory(
+        ompTarget,
+        {
+          resolveCustomModels: () => Effect.sync(() => current),
+          subscribeChanges: Effect.succeed(Stream.fromQueue(settingsChanges)),
+        },
+        instanceId,
+        NodePath.join(root, "state"),
+        (options) => Effect.sync(() => fakeProcess(options, prompts, shutdowns, extensions)),
+      );
+      const client = yield* factory({
+        target: ompTarget,
+        command: "fake-omp",
+        env: { PATH: "" },
+        onConnectionsSuperseded: Queue.offer(superseded, undefined).pipe(Effect.asVoid),
+      });
+      const extension = extensions[0]!;
+      yield* Effect.promise(() => extension.start());
+      const before = (yield* client.getModels()).models;
+
+      current = [
+        {
+          ...connection,
+          credentialId: "rotated",
+          apiKey: Redacted.make("new-secret"),
+          baseUrl: "https://moved.example.test/v1",
+        },
+      ];
+      yield* Queue.offer(settingsChanges, {} as ServerSettings);
+      yield* Queue.take(superseded).pipe(Effect.timeout("5 seconds"), TestClock.withLive);
+
+      // The running turn still lists, selects and refreshes what it already had.
+      expect((yield* client.getModels()).models).toEqual(before);
+      yield* client.refreshModels!();
+      const served = yield* Effect.promise(() =>
+        // @effect-diagnostics-next-line globalFetchInEffect:off
+        fetch(extension.url, { headers: extension.headers }).then((response) => response.text()),
+      );
+      expect(served).toContain(connection.baseUrl);
+      expect(served).not.toContain("moved.example.test");
+
+      current = [];
+      yield* Queue.offer(settingsChanges, {} as ServerSettings);
+      yield* client.refreshModels!();
+      expect((yield* client.getModels()).models).toEqual(before);
+      expect(yield* Queue.size(superseded)).toBe(0);
+      expect(shutdowns.count).toBe(0);
       extension.stop();
       yield* client.close();
     }),

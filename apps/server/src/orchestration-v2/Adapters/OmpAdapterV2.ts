@@ -483,6 +483,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 );
               }).pipe(Effect.ignoreCause)
             : Effect.void;
+        const replacementRequested = yield* Deferred.make<void>();
         const client = yield* options
           .makeProcess({
             target,
@@ -495,6 +496,9 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
             sessionDir: root,
             extraArgs: ["--extension", extension.extensionPath],
             secrets,
+            onConnectionsSuperseded: Deferred.succeed(replacementRequested, undefined).pipe(
+              Effect.asVoid,
+            ),
             ...(options.nativeEventLogger
               ? {
                   onFrame: ({ direction, frame }: OmpRpcFrameTrace) =>
@@ -2384,6 +2388,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
             (effect, _argument0, _argument1) =>
               effect.pipe(Effect.provideService(Scope.Scope, scope), Effect.mapError(safeFailure)),
           ),
+          replacementRequested,
           beforeOwnerClose: Effect.suspend(() => processLossPublished ?? Effect.void),
           // SCIENT-FORK: Scient Agent predicts the user's next message; an agent without the
           // command, or one that fails to answer, offers none.

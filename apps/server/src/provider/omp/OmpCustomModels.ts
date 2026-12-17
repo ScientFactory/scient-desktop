@@ -566,6 +566,7 @@ export const makeOmpCustomModelsClientFactory = Effect.fn("OmpCustomModels.makeC
         let resolvedRevision: number | undefined;
         let pendingCredentialIds: ReadonlySet<string> = new Set();
         let retired = false;
+        let superseded = false;
         let closed = false;
         let native: OmpRpcProcess | undefined;
         const authority = yield* Semaphore.make(1);
@@ -605,6 +606,13 @@ export const makeOmpCustomModelsClientFactory = Effect.fn("OmpCustomModels.makeC
             yield* native.close();
           }
         });
+        /** A loaded key or endpoint changed: the owner replaces the process, or it stops now. */
+        const supersede: Effect.Effect<void, OmpRpcProtocolError> = Effect.suspend(() => {
+          if (options.onConnectionsSuperseded === undefined)
+            return retire.pipe(Effect.andThen(fail(modelsChangedDetail)));
+          superseded = true;
+          return options.onConnectionsSuperseded;
+        });
         const activeConnections = (current: ReadonlyArray<ResolvedModelConnection>) => {
           pendingCredentialIds = pendingCredentialConnectionIds(loaded, current);
           return current.filter((connection) => !pendingCredentialIds.has(connection.id));
@@ -613,13 +621,11 @@ export const makeOmpCustomModelsClientFactory = Effect.fn("OmpCustomModels.makeC
         const adopt = Effect.fn("OmpCustomModels.adopt")(function* (
           current: ReadonlyArray<ResolvedModelConnection>,
         ) {
+          const change = customModelRuntimeChange(loaded, current, instanceId);
+          if (change === "revoke" || requiresCredentialRestart(loaded, current))
+            return yield* supersede;
           resolvedConnections = current;
           const active = activeConnections(current);
-          const change = customModelRuntimeChange(loaded, current, instanceId);
-          if (change === "revoke" || requiresCredentialRestart(loaded, current)) {
-            yield* retire;
-            return yield* fail(modelsChangedDetail);
-          }
           const signature = payloadSignature(active);
           if (signature !== publishedSignature) {
             publishedSignature = signature;
@@ -638,6 +644,7 @@ export const makeOmpCustomModelsClientFactory = Effect.fn("OmpCustomModels.makeC
           authority.withPermit(
             Effect.gen(function* () {
               if (retired || closed) return yield* fail(modelsRetiredDetail);
+              if (superseded) return;
               if (!force && revision !== undefined && revision === resolvedRevision) return;
               const current = yield* resolveCurrent;
               if (retired || closed) return yield* fail(modelsRetiredDetail);
@@ -708,16 +715,15 @@ export const makeOmpCustomModelsClientFactory = Effect.fn("OmpCustomModels.makeC
             authority.withPermit(
               Effect.gen(function* () {
                 if (retired || closed) return yield* fail(modelsRetiredDetail);
-                const active = activeConnections(resolvedConnections);
-                const change = customModelRuntimeChange(loaded, active, instanceId);
-                if (change === "revoke" || requiresCredentialRestart(loaded, active)) {
-                  yield* retire;
-                  return yield* fail(modelsChangedDetail);
+                if (!superseded) {
+                  const active = activeConnections(resolvedConnections);
+                  const change = customModelRuntimeChange(loaded, active, instanceId);
+                  if (change === "revoke" || requiresCredentialRestart(loaded, active))
+                    yield* supersede;
+                  else loaded = publishableConnections(active);
                 }
-                const next = buildOmpCustomModelPayload(active);
-                loaded = publishableConnections(active);
                 const { generation } = yield* SubscriptionRef.get(barrier);
-                return { generation, connections: next.payload };
+                return { generation, connections: buildOmpCustomModelPayload(loaded).payload };
               }),
             ),
           ).then(

@@ -337,6 +337,8 @@ export interface NativeSession {
   readonly liveVoice?: ProviderAdapter.ScientLiveVoiceRuntime;
   readonly interrupt: Effect.Effect<void, NativeSessionOperationError>;
   readonly interruptBreaksSession?: boolean;
+  /** SCIENT-FORK: see ProviderAdapterSessionRuntime. */
+  readonly replacementRequested?: Deferred.Deferred<void>;
   // SCIENT-FORK:START — bounded graceful Stop can still require destructive fallback.
   /** Finish Stop and its receipts even if the requesting caller is cancelled. */
   readonly completeInterruptOnCancellation?: boolean;
@@ -2135,6 +2137,10 @@ export function makeNativeSessionAdapterV2(
           ...(native.getModelContextWindow === undefined
             ? {}
             : { getModelContextWindow: native.getModelContextWindow }),
+          // SCIENT-FORK: the native agent needs a fresh process once this one is idle.
+          ...(native.replacementRequested === undefined
+            ? {}
+            : { replacementRequested: native.replacementRequested }),
           // SCIENT-FORK: live voice passes straight through to the session owner.
           ...(native.liveVoice === undefined ? {} : { liveVoice: native.liveVoice }),
           ...(options.eventQueueStorage ? { eventConsumer: events.consumer } : {}),
