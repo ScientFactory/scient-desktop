@@ -233,7 +233,9 @@ its reader controls in its own footer.
 
 The row does not horizontally scroll. Zoom steps, arrows and sidebar yield first;
 labels compress, the Split preview selector moves into More, and search/zoom/page
-fields yield later. Hidden commands remain available in More. Reader shortcuts
+fields yield later. Hidden commands remain available in More. The sidebar command
+is absent from both the row and More while the reader is 359px wide or less, because
+the sidebar cannot show there. Reader shortcuts
 also attach to the hosted header slot, so a focused header control still owns its
 zoom/find actions. Changing Split's preview returns focus to the new view switch.
 Diagnostics close on outside interaction or Escape.

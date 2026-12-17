@@ -293,7 +293,7 @@ function SourceUrlRow(props: { readonly url: string }) {
   return (
     <div className="group/source-link flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
       <div className="shrink-0 text-muted-foreground">
-        <T context="verb, links two copies">Link</T>
+        <T context="noun, labels a source's web address">Link</T>
       </div>
       <div
         className="min-w-0 cursor-pointer break-all"

@@ -3,13 +3,8 @@ import { InterfaceFontWeight } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 
-import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "../../components/ui/select";
+import { Select, SelectItem, SelectPopup, SelectTrigger } from "../../components/ui/select";
+import { WidestSelectValue } from "./WidestSelectValue";
 
 const isInterfaceFontWeight = Schema.is(InterfaceFontWeight);
 const INTERFACE_FONT_WEIGHT_LABELS: Record<InterfaceFontWeight, string | Msg> = {
@@ -38,10 +33,17 @@ export function InterfaceFontWeightSelect({
     >
       <SelectTrigger
         size="sm"
-        className="w-24 min-w-0 shrink-0"
+        // Shares its row with two lists: it takes the width of its longest option, not the
+        // minimum width a settings row gives its lists.
+        className="w-auto min-w-0! shrink-0"
         aria-label={gt`Interface text weight`}
       >
-        <SelectValue>{m(INTERFACE_FONT_WEIGHT_LABELS[weight.value])}</SelectValue>
+        <WidestSelectValue
+          value={m(INTERFACE_FONT_WEIGHT_LABELS[weight.value])}
+          options={InterfaceFontWeight.literals.map((value) =>
+            m(INTERFACE_FONT_WEIGHT_LABELS[value]),
+          )}
+        />
       </SelectTrigger>
       <SelectPopup align="end" alignItemWithTrigger={false}>
         {InterfaceFontWeight.literals.map((value) => (

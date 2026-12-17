@@ -312,3 +312,47 @@ it("preserves a refused whitespace-only personal edit instead of reporting it sa
   await userEvent.click(screen.getByRole("button", { name: "Edit my note" }));
   expect(page.getByRole("textbox", { name: "My note" }).element().textContent).toBe("My note ");
 });
+
+it.each([
+  { dir: "ltr", outward: 1, cursor: "nwse-resize", grow: "ArrowRight" },
+  { dir: "rtl", outward: -1, cursor: "nesw-resize", grow: "ArrowLeft" },
+] as const)("widens the quick note when its grip is pulled outward in $dir", async (layout) => {
+  document.documentElement.dir = layout.dir;
+  using _direction = { [Symbol.dispose]: () => document.documentElement.removeAttribute("dir") };
+  await using _screen = await render(
+    <SourceDetails
+      record={record}
+      diagnostics={[]}
+      onBack={() => undefined}
+      onEdit={() => undefined}
+      onSaveNote={async () => ({ outcome: "unchanged" as const, record })}
+      onRefreshMetadata={async () => undefined}
+      onRemove={async () => undefined}
+      onOpenPdf={() => undefined}
+    />,
+  );
+  await userEvent.click(page.getByRole("button", { name: "Note", exact: true }));
+  const grip = page.getByRole("button", { name: "Resize quick note" }).element() as HTMLElement;
+  const note = grip.closest<HTMLElement>('[data-slot="popover-popup"]')!;
+  const size = () => ({ width: note.offsetWidth, height: note.offsetHeight });
+  await Promise.all(note.getAnimations().map((animation) => animation.finished));
+  const gripBox = grip.getBoundingClientRect();
+  const noteBox = note.getBoundingClientRect();
+  expect(gripBox.left - noteBox.left > noteBox.width / 2).toBe(layout.dir === "ltr");
+  expect(getComputedStyle(grip).cursor).toBe(layout.cursor);
+
+  const start = size();
+  const [x, y] = [gripBox.left + 10, gripBox.top + 10];
+  const pointer = (type: string, clientX: number, clientY: number) =>
+    grip.dispatchEvent(new PointerEvent(type, { pointerId: 1, bubbles: true, clientX, clientY }));
+  // A synthetic pointer cannot be captured.
+  grip.setPointerCapture = () => {};
+  pointer("pointerdown", x, y);
+  pointer("pointermove", x + layout.outward * 60, y + 20);
+  pointer("pointerup", x + layout.outward * 60, y + 20);
+  await expect.poll(size).toEqual({ width: start.width + 60, height: start.height + 20 });
+
+  grip.focus();
+  await userEvent.keyboard(`{${layout.grow}}`);
+  await expect.poll(() => size().width).toBe(start.width + 68);
+});

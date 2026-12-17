@@ -300,6 +300,7 @@ export function ScientOfficeReader(props: {
         sidebarContents={presentation ? "slides" : "pages"}
         scale={scale}
         sidebarOpen={sidebarOpen}
+        sidebarPane={rootRef}
         searchOpen={query !== ""}
         onPage={(next) => goTo(next - 1)}
         focusDocument={() =>

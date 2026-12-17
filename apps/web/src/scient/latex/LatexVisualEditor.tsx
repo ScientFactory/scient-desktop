@@ -11277,6 +11277,7 @@ function LatexVisualEditorReady(
                                     sidebarContents="outline"
                                     scale={zoom}
                                     sidebarOpen={navigationOpen}
+                                    sidebarPane={workspaceRef}
                                     searchOpen={find.open}
                                     onPage={goToPage}
                                     focusDocument={() =>
@@ -11355,6 +11356,7 @@ function LatexVisualEditorReady(
                                 sidebarContents="outline"
                                 scale={zoom}
                                 sidebarOpen={navigationOpen}
+                                sidebarPane={workspaceRef}
                                 searchOpen={find.open}
                                 onPage={goToPage}
                                 focusDocument={() =>
