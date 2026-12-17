@@ -15,6 +15,7 @@ import {
   stubLatexReadingFonts,
   useLatexVisualTestOwner,
 } from "./latexVisualTestOwner";
+import { waitForLatexVisualTestReadiness } from "./latexVisualTestReadiness";
 import { clearVisualDraft } from "./visualDrafts";
 import { clearTypingDraft } from "./visualTyping";
 import {
@@ -170,6 +171,7 @@ async function mountAt(source: string, anchor: string) {
   });
   renders.count = 0;
   return {
+    container,
     editor: editor!,
     save: () => finish!("save"),
     renders,
@@ -245,9 +247,11 @@ describe("typing in LaTeX Visual", () => {
     expect(mounted.shown.source).toBe(colored(String.raw`A \textcolor{red}{c} z.`));
   });
 
-  it("keeps the paper and caret still when recovery fails and the warning is dismissed", async () => {
+  it("keeps the paper and caret still when recovery fails and the warning is dismissed", async (context) => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     await using mounted = await mountAt(document_("A paragraph."), "paragraph");
+    // The first page layout takes the border off the paper, which moves it by that border.
+    await waitForLatexVisualTestReadiness(mounted.container, context, "before the warning");
     const { view } = mounted.editor;
     const host = view.dom.closest(".scient-latex-visual-workspace")!;
     const position = () => [
@@ -269,25 +273,19 @@ describe("typing in LaTeX Visual", () => {
     expect(position()).toEqual(origin);
   });
 
-  it("keeps the paper still while a warning appears, changes and closes at the end", async () => {
+  it("keeps the paper still while a warning appears, changes and closes at the end", async (context) => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     const paragraphs = Array.from(
       { length: 40 },
       (_, index) => `Paragraph ${index} keeps going with ordinary words, end${index}.`,
     );
     await using mounted = await mountAt(document_(paragraphs.join("\n\n")), "end39");
+    await waitForLatexVisualTestReadiness(mounted.container, context, "before the warning");
     const { view } = mounted.editor;
     const host = view.dom.closest(".scient-latex-visual-workspace")!;
     const scroll = host.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
     const end = () => scroll.scrollHeight - scroll.clientHeight;
-    let last = -1;
-    await expect
-      .poll(() => {
-        const settled = end() === last;
-        last = end();
-        return settled;
-      })
-      .toBe(true);
+    const last = end();
     await act(() => {
       window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: KEY }));
     });

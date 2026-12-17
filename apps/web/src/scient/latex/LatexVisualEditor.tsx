@@ -3819,11 +3819,7 @@ function LatexRichPreviewView({
     );
     return applied;
   };
-  const focusTableCell = (
-    row: number,
-    column: number,
-    place: (field: HTMLElement) => void = (field) => focusInlineField(field, "end"),
-  ) => {
+  const focusTableCell = (row: number, column: number, place?: (field: HTMLElement) => void) => {
     const owner = tableLayout[row]?.[column];
     if (owner) {
       row = owner.row;
@@ -3846,7 +3842,15 @@ function LatexRichPreviewView({
     moveFocus(
       () => {
         const field = find();
-        return field && { dom: field, focus: () => place(field) };
+        return (
+          field && {
+            dom: field,
+            focus: () => {
+              if (place) place(field);
+              else focusInlineField(field, "end");
+            },
+          }
+        );
       },
       { afterRender: true },
     );
