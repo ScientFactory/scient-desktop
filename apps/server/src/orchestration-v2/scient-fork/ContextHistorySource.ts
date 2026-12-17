@@ -559,8 +559,9 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
       + octet_length(json_extract(${payload}, '$.status')) AS minimum_bytes,
       -- Upstream marks a run's own message when the run resumes after a usage limit. Those run
       -- fields never change, so delivery reads them instead of storing a copy. A run status
-      -- means the run was known at capture, which is when upstream marks the message.
-      CASE WHEN history.run_status IS NOT NULL
+      -- means the run was known at capture, which is when upstream marks the message. Fork
+      -- merge-backs were once captured without their runs, and a capture is never rewritten.
+      CASE WHEN (history.run_status IS NOT NULL OR ${handoff.strategy} = 'fork_delta_summary')
         AND json_extract(${payload}, '$.type') = 'user_message'
         AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs AS run
           WHERE run.run_id = json_extract(${payload}, '$.runId')

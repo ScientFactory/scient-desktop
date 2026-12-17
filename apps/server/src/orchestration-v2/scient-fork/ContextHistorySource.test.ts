@@ -1685,6 +1685,65 @@ it.effect("recovers the usage-limit resume mark of a handoff stored before the m
   }).pipe(Effect.provide(TestLayer)),
 );
 
+it.effect("recovers the usage-limit resume mark of a merge-back captured without its runs", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+    const limited = RunId.make("merge-limited");
+    const resumed = RunId.make("merge-resumed");
+    const items = [
+      { ...item(0, "Rename the parser module"), runId: limited },
+      { ...item(3, "Continue where you left off."), runId: resumed },
+    ];
+    const { store } = yield* fixture(items);
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json) VALUES
+      (${limited}, ${threadId}, 1, 'codex', 'completed', 'now', ${JSON.stringify({ userMessageId: "message:0" })}),
+      (${resumed}, ${threadId}, 2, 'codex', 'completed', 'now',
+        ${JSON.stringify({ userMessageId: "message:3", usageLimitContinuationOfRunId: limited })})`;
+    // Captured the old way: a merge-back once prepared its delta without the source runs.
+    const prepared = yield* service.prepareForkDelta({
+      sourceThreadId: threadId,
+      targetThreadId: threadId,
+      targetRunId: RunId.make("merge-target"),
+      transferId: null,
+      fromProviderThreadIds: [],
+      toProviderThreadId: target,
+      fromProviderInstanceId: instance,
+      toProviderInstanceId: instance,
+      coveredRunOrdinals: { from: 1, to: 2 },
+      deltaItems: items,
+      createdAt: now,
+    });
+    yield* store.apply({
+      id: EventId.make("old-merge-back"),
+      type: "context-handoff.updated",
+      threadId,
+      occurredAt: now,
+      payload: prepared,
+    });
+    const captured = yield* sql<{ readonly run_status: string | null }>`
+      SELECT run_status FROM scient_handoff_history WHERE source_id = ${prepared.id}`;
+    assert.deepEqual(captured, [{ run_status: null }, { run_status: null }]);
+    const handoff = (yield* store.getThreadRecords(threadId, [
+      "contextHandoffs",
+    ])).contextHandoffs.find((candidate) => candidate.id === prepared.id)!;
+    const coverage = "Merged history";
+    // Room for one short user message after the history's reservations: the instruction.
+    const budget = historyCost([historicalMessage(items[0]!)!], coverage) + 400;
+    const result = yield* store.resolveContextHistory({
+      handoffs: [handoff],
+      budget,
+      coverage,
+      alreadyDeliveredItemIds: new Set(),
+    });
+    assert.deepEqual(
+      result.messages.map((message) => message.itemId),
+      [items[0]!.id],
+    );
+  }).pipe(Effect.provide(TestLayer)),
+);
+
 it.effect("keeps admission order when an inline handoff falls between captured messages", () =>
   Effect.gen(function* () {
     const items = [item(0, "First"), item(1, "Answer".repeat(50)), item(3, "Latest".repeat(50))];
