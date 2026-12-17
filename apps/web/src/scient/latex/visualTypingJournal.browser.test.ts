@@ -114,6 +114,24 @@ describe("incremental unconverted writing recovery", () => {
     expect(steps).toEqual(["accepted", "read"]);
     expect(typingDraftIdentity(key)).toBeNull();
   });
+  it("keeps what a still open editor writes while another view opens the document", async () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
+    const key = `journal-test:${++sequence}`;
+    const open = createVisualTypingJournal(key);
+    await open.checkpoint("Base", schema.node("doc", null, [paragraph("First")]));
+    const { read } = indexedDbDocumentInputs;
+    const newer = schema.node("doc", null, [paragraph("First and second")]);
+    let stored: boolean | undefined;
+    vi.spyOn(indexedDbDocumentInputs, "read").mockImplementationOnce(async (input) => {
+      const found = await read(input);
+      stored = await open.checkpoint("Base", newer);
+      return found;
+    });
+    await prepareVisualTypingRecovery(key);
+    expect(stored).toBe(true);
+    const kept = await indexedDbDocumentInputs.read(`latex-visual:${key}`);
+    expect(parseTypingDraft(kept!.snapshot)?.content).toEqual(newer.toJSON());
+  });
   it("releases clean data on close while retaining unconverted writing", async () => {
     using _cleanup = { [Symbol.dispose]: clearTestState };
     const key = `journal-test:${++sequence}`;

@@ -17,10 +17,7 @@ import { parseTypingDraft, storedTypingSnapshot, typingDraftIdentity } from "./v
 const notify = (key: string) =>
   window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
 
-/**
- * This window's writes for a document, in order, and the next opening's read after them. A closing
- * editor's last write says its typing was accepted: a read before it finds saved work unsaved.
- */
+/** This window's journal writes for each document, in order. */
 const queues = new Map<string, Promise<unknown>>();
 function inOrder<T>(key: string, work: () => Promise<T>): Promise<T> {
   const result = (queues.get(key) ?? Promise.resolve()).then(work);
@@ -52,10 +49,9 @@ export interface JournalOffer {
  */
 export async function prepareVisualTypingRecovery(key: string): Promise<JournalOffer | undefined> {
   if (typeof indexedDB === "undefined") return;
-  return inOrder(key, () => importJournal(key));
-}
-
-async function importJournal(key: string): Promise<JournalOffer | undefined> {
+  // A closing editor's last write says its typing was accepted: a read before it finds saved work
+  // unsaved. Later writes do not wait for this one: a view still open keeps its newer record.
+  await queues.get(key);
   const retained = await indexedDbDocumentInputs.read(keyFor(key));
   if (!retained) return;
   const token = retained.checkpoint.token;
