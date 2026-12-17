@@ -45,7 +45,7 @@ import * as ScientSkillSession from "../scient/skills/ScientSkillSession.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
-import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -56,6 +56,7 @@ import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import * as DelegateLaunchesTestkit from "./DelegateLaunches.scient.testkit.ts";
 
 const release = BUILT_IN_SKILL_RELEASES[0]!;
 const cwd = "/tmp/scient-skill-start";
@@ -308,6 +309,7 @@ const makeStartFixture = Effect.fnUntraced(function* () {
     Effect.map((current) => ({ ...current, hasConversation: true, routableSubagents: [] })),
   );
   const layer = ProviderTurnStart.layer.pipe(
+    Layer.provide(DelegateLaunchesTestkit.layerPassThrough),
     Layer.provide(
       Layer.mergeAll(
         BackgroundCompactionService.layer,

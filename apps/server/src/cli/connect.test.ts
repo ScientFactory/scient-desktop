@@ -14,13 +14,12 @@ import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Option from "effect/Option";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
 // SCIENT-FORK:START — Scient Accounts: the unlink held behind the relay's turn.
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 // SCIENT-FORK:END
 
-import { makeCli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
@@ -32,6 +31,8 @@ import {
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { acquireRelayClientForLink } from "./connect.ts";
+// SCIENT-FORK: Scient names this installation through resolveHostCliHint.
+import { resolveHostCliHint } from "./invocation.ts";
 
 const managedExecutable = {
   status: "available",
@@ -170,12 +171,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
               );
         }
 
-        yield* Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
-          "connect",
-          options?.command ?? "unlink",
-          "--base-dir",
-          baseDir,
-        ]).pipe(
+        yield* runCliWith(["connect", options?.command ?? "unlink", "--base-dir", baseDir], {
+          version: "0.0.0",
+          cloudEnabled: true,
+        }).pipe(
           // TestConsole has no reader for Console.warn.
           Effect.updateService(Console.Console, (console) => ({
             ...console,
@@ -186,6 +185,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         );
 
         return {
+          baseDir,
           requests,
           warnings,
           printed: (yield* TestConsole.logLines).join("\n"),
@@ -286,11 +286,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 
     it.effect("asks a running server to stop its tunnel", () =>
       Effect.gen(function* () {
-        const { requests, printed, warnings } = yield* runConnect(process.pid);
+        const { baseDir, requests, printed, warnings } = yield* runConnect(process.pid);
 
         assert.deepEqual(requests, ["POST /api/connect/unlink"]);
         assert.include(printed, "Scient Connect is disabled locally.");
         assert.notInclude(warnings.join("\n"), "cloudflared process");
+        // SCIENT-FORK: Scient's hint helper, as the command prints it.
+        const command = yield* resolveHostCliHint("connect login", Option.some(baseDir));
+        assert.include(warnings.join("\n"), command);
       }),
     );
   },

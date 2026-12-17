@@ -101,6 +101,7 @@ const withScratch = <A, E>(
     E,
     | ManagedProjectFolders.ManagedProjectFolders
     | ProjectService.ProjectService
+    | GitWorkflow.GitWorkflowService
     | NodeServices.NodeServices
     | Scope.Scope
   >,
@@ -285,6 +286,32 @@ it.effect("gives each Scratch thread its own folder, named from its message", ()
       assert.match(path.basename(accented), /^\d{4}-\d{2}-\d{2}-tim-kiem-skill-/);
     }),
   ),
+);
+
+it.effect(
+  "does not give a Scratch thread a folder inside a repository that contains the data folder",
+  () =>
+    withScratch(({ baseDir }) =>
+      Effect.gen(function* () {
+        const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const { projectId } = yield* scratch.ensureScratchProject;
+        // Someone runs `git init` in a folder above the data folder, such as the home folder.
+        yield* git(baseDir, ["init", "--quiet"]);
+
+        // SCIENT-FORK:START — Scient refuses the folder: agents' own Git would still find the
+        // repository, since the Git ceiling only covers the server's Git processes.
+        const refused = yield* scratch
+          .folderForThread({
+            projectId,
+            threadId: ThreadId.make("thread-after-home-git-init"),
+            text: "Summarize this",
+          })
+          .pipe(Effect.flip);
+        assert.equal(refused._tag, "ScratchFolderError");
+        assert.deepEqual(yield* (yield* FileSystem.FileSystem).readDirectory(refused.folder), []);
+        // SCIENT-FORK:END
+      }),
+    ),
 );
 
 it.effect("leaves threads in other projects alone", () =>

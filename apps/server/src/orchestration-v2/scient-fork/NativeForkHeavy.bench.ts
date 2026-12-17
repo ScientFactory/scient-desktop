@@ -23,7 +23,7 @@ import {
   PROVIDER_ID,
   testLease,
 } from "../../scient/conversationImport/conversationImport.test-fixtures.ts";
-import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapterSupport.ts";
 import { layerFromAdapters as makeLayer } from "../ProviderAdapterRegistry.ts";
 import { ProjectionStoreV2 } from "../ProjectionStore.ts";
 import {

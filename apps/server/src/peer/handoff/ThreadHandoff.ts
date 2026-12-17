@@ -373,7 +373,10 @@ const make = Effect.gen(function* () {
     const key =
       here === undefined
         ? undefined
-        : (yield* repositoryIdentities.resolve(here.workspaceRoot))?.canonicalKey;
+        : (yield* repositoryIdentities
+            .resolve(here.workspaceRoot)
+            .pipe(Effect.orElseSucceed(() => null)))?.canonicalKey;
+    // SCIENT-FORK: a conversation-only handoff needs no repository match.
     if (key === undefined && !conversationOnly) {
       return {
         projectId: null,

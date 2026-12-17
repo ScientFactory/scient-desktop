@@ -154,6 +154,8 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
       const instance = yield* create({ launchArgs: '--approve --skill "extra skill"' }, true, {
         HOST_ONLY_VALUE: "preserved-from-host",
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      // SCIENT-FORK: the registry advertises podcast writing from this operation.
+      assert.isFunction(instance.textGeneration.generatePodcastText);
       yield* instance.snapshot.refresh;
       assert.isDefined(instance.snapshotForCwd);
       const [first, second] = yield* Effect.all(

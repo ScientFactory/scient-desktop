@@ -243,8 +243,9 @@ describe("Pi MCP tool exposure", () => {
     ui: { notify: () => undefined },
   };
 
-  // SCIENT-FORK:START — gateways get every optional Scient tool declared under its own name.
-  it.each(["session_start", "before_agent_start"])(
+  // SCIENT-FORK:START — gateways get every optional Scient tool declared under its own name once
+  // the thread's model is known: on model selection and before each prompt.
+  it.each(["model_select", "before_agent_start"])(
     "declares optional Scient tools for OpenAI-compatible gateways at %s",
     async (hookName) => {
       const bridge = await loadMcpBridge({ modern: true, toolSearchAvailable: true });
@@ -309,8 +310,13 @@ describe("Pi MCP tool exposure", () => {
       allowsTool: (name) => name !== "delegate_task",
     });
     const event = { systemPrompt: "" };
-    await bridge.handlers.get("session_start")!(event, discoveryContext);
     const gatewayContext = { model: { api: "openai-completions" }, ui: { notify: assert.fail } };
+    await bridge.handlers.get("session_start")!(event, gatewayContext);
+    await bridge.handlers.get("model_select")!(event, discoveryContext);
+    await bridge.handlers.get("before_agent_start")!(event, discoveryContext);
+    // SCIENT-FORK:START — Pi declares Scient tools under their canonical names.
+    assert.notInclude(bridge.declaredTools(), "preview_snapshot");
+    // SCIENT-FORK:END
     await bridge.handlers.get("model_select")!(event, gatewayContext);
     bridge.restoreActiveTools(["read", "task_status"]);
     await bridge.handlers.get("session_tree")!(event, gatewayContext);
@@ -389,10 +395,12 @@ describe("Pi MCP tool exposure", () => {
       toolSearchAvailable: true,
       toolNameMap: { preview_snapshot: "mcp__scient__preview_snapshot" },
     });
-    await bridge.handlers.get("session_start")!(
-      { systemPrompt: "" },
-      { model: { api: "openai-completions" }, ui: { notify: () => undefined } },
-    );
+    const gatewayContext = {
+      model: { api: "openai-completions" },
+      ui: { notify: () => undefined },
+    };
+    await bridge.handlers.get("session_start")!({ systemPrompt: "" }, gatewayContext);
+    await bridge.handlers.get("before_agent_start")!({ systemPrompt: "" }, gatewayContext);
     assert.include(bridge.getActiveTools(), "mcp__scient__preview_snapshot");
     assert.notInclude(bridge.getActiveTools(), "preview_snapshot");
     const tool = bridge.tools.find((tool) => tool.name === "mcp__scient__preview_snapshot");

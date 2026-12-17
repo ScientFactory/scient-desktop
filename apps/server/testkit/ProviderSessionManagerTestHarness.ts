@@ -43,7 +43,7 @@ import * as McpSessionRegistry from "../src/mcp/McpSessionRegistry.ts";
 import * as LegacyV1ThreadImporter from "../src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import { freshMigratedDatabaseLayer } from "../src/testUtils/migratedSqliteTemplate.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
-import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as EventStore from "../src/orchestration-v2/EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";

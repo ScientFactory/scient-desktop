@@ -3,6 +3,7 @@ import {
   getDescriptorStringValue,
   isReasoningControl,
   selectableProviderOptionChoices,
+  serviceTierSpeed,
 } from "@t3tools/client-runtime/model-traits";
 import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
@@ -151,7 +152,6 @@ export function describeComposerEffort(
               modelSelection,
               traits.reportedModelSelection,
             ) ?? (reasoning.id === "thinking" ? reasoning.label : null));
-  const fast = display.speedLabel === "Fast" || display.speedLabel === "Ultrafast";
   // Agent options such as modes live in the picker; the trigger adds only the context window.
   const contextWindow =
     visibility.contextWindowDescriptor &&
@@ -160,7 +160,7 @@ export function describeComposerEffort(
       modelSelection,
       traits.reportedModelSelection,
     );
-  if (!word && !glyph && !fast && !display.ultracode && !contextWindow)
+  if (!word && !glyph && !display.speedIcon && !display.ultracode && !contextWindow)
     return { suffix: null, detail: display.label };
   return {
     detail: display.label,
@@ -182,7 +182,7 @@ export function describeComposerEffort(
         ) : glyph ? (
           <EffortGlyph count={glyph.count} filled={glyph.filled} size={size} />
         ) : null}
-        {fast ? <FastBolt ultra={display.speedLabel === "Ultrafast"} /> : null}
+        {display.speedIcon ? <FastBolt ultra={display.speedIcon === "ultrafast"} /> : null}
         {display.ultracode ? (
           <WorkflowIcon aria-hidden="true" data-composer-control-icon className="size-3" />
         ) : null}
@@ -592,12 +592,14 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
                 : gt({ context: "heading for reasoning effort levels" })`Effort`}
           </span>
           {/* SCIENT-FORK:END */}
-          <span
-            className="ms-auto min-w-0 truncate text-muted-foreground text-xs"
-            {...ownDirectionProps(picker.modelLabel)}
-          >
-            {picker.modelLabel}
-          </span>
+          {visibility?.modelIsUnavailable ? null : (
+            <span
+              className="ms-auto min-w-0 truncate text-muted-foreground text-xs"
+              {...ownDirectionProps(picker.modelLabel)}
+            >
+              {picker.modelLabel}
+            </span>
+          )}
         </div>
       </div>
       {/* pt-2.5 puts the first level on the same line as the first model. */}
@@ -615,17 +617,11 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
 const FOOTER_SEGMENT =
   "flex h-6 cursor-pointer items-center justify-center gap-1 px-2 text-muted-foreground text-xs outline-none first:rounded-s-md last:rounded-e-md hover:text-foreground data-checked:bg-input/72 data-checked:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset forced-colors:data-checked:outline-2 forced-colors:data-checked:outline-solid forced-colors:data-checked:-outline-offset-2 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:data-checked:focus-visible:outline-4 forced-colors:data-checked:focus-visible:outline-double forced-colors:data-checked:focus-visible:-outline-offset-4";
 
-function SpeedLabel(props: {
-  label: string;
-  /** The untranslated speed name that picks the bolt, when `label` is translated. */
-  speed?: string | undefined;
-}) {
-  const speed = props.speed ?? props.label;
+function SpeedLabel(props: { label: string; speed: "fast" | "ultrafast" | null | undefined }) {
+  const { speed } = props;
   return (
     <>
-      {speed === "Fast" || speed === "Ultrafast" ? (
-        <FastBolt ultra={speed === "Ultrafast"} />
-      ) : null}
+      {speed ? <FastBolt ultra={speed === "ultrafast"} /> : null}
       {props.label}
     </>
   );
@@ -634,7 +630,7 @@ function SpeedLabel(props: {
 function SpeedSegment(props: {
   value: string;
   label: string;
-  speed?: string | undefined;
+  speed: "fast" | "ultrafast" | null | undefined;
   description?: string | undefined;
 }) {
   const content = <SpeedLabel label={props.label} speed={props.speed} />;
@@ -657,18 +653,21 @@ function FooterModelOptions(props: { traits: TraitsSelectionInput }) {
   const choices: ReadonlyArray<{
     readonly id: string;
     readonly label: string;
-    readonly speed?: string;
+    readonly speed: "fast" | "ultrafast" | null;
     readonly description?: string | undefined;
   }> = speedSelect
-    ? selectableProviderOptionChoices(speedSelect)
+    ? selectableProviderOptionChoices(speedSelect).map((option) => ({
+        ...option,
+        speed: serviceTierSpeed(option),
+      }))
     : fastToggle
       ? [
           {
             id: "false",
             label: gt({ context: "response speed" })`Standard`,
-            speed: "Standard",
+            speed: null,
           },
-          { id: "true", label: gt({ context: "response speed" })`Fast`, speed: "Fast" },
+          { id: "true", label: gt({ context: "response speed" })`Fast`, speed: "fast" },
         ]
       : [];
   const speedLabel =

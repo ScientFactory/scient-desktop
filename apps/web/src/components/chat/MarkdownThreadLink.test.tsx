@@ -2,6 +2,7 @@ import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { MarkdownThreadLink } from "./MarkdownThreadLink";
 
@@ -14,13 +15,26 @@ vi.mock("gt-react", async (importOriginal) =>
 
 const { reads, shells } = vi.hoisted(() => ({
   reads: vi.fn(),
-  shells: new Map<string, { environmentId: string; id: string; title: string }>(),
+  shells: new Map<
+    string,
+    { environmentId: string; id: string; title: string; projectId: string | null }
+  >(),
 }));
+// The link reads each candidate's shell through its quiet shell atom.
+vi.mock("../../state/threads", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../state/threads")>();
+  return {
+    ...original,
+    environmentThreadShells: {
+      ...original.environmentThreadShells,
+      quietThreadShellAtom: (ref: ScopedThreadRef) => {
+        reads(ref);
+        return Atom.make(shells.get(`${ref.environmentId}/${ref.threadId}`) ?? null);
+      },
+    },
+  };
+});
 vi.mock("../../state/entities", () => ({
-  useQuietThreadShell: (ref: ScopedThreadRef | null) => {
-    reads(ref);
-    return ref === null ? null : (shells.get(`${ref.environmentId}/${ref.threadId}`) ?? null);
-  },
   useThreadRefs: () => [],
   useProject: () => null,
 }));
@@ -42,7 +56,7 @@ const threadId = ThreadId.make("thread-1");
 function setup(shell: { environmentId: EnvironmentId; title: string }) {
   reads.mockClear();
   shells.clear();
-  shells.set(`${shell.environmentId}/${threadId}`, { ...shell, id: threadId });
+  shells.set(`${shell.environmentId}/${threadId}`, { ...shell, id: threadId, projectId: null });
 }
 
 describe("MarkdownThreadLink identity", () => {

@@ -20,16 +20,20 @@ import { ChildProcessSpawner } from "effect/process";
 import type * as Scope from "effect/Scope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { makeCursorTextGeneration } from "./textGeneration.ts";
 import {
-  makeCursorAdapter,
-  type CursorAdapterDriverEnv,
+  makeLazyProviderAdapter,
+  makeLazyProviderTextGeneration,
+} from "@t3tools/provider-core/server/lazyAdapter";
+import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import type {
+  CursorAdapterDriverEnv,
   // SCIENT-FORK:START — type the optional host copy passed through the runtime resolver.
-  type CursorAdapterOptions,
+  CursorAdapterOptions,
   // SCIENT-FORK:END
-  type CursorTurnStartErrorMapper,
+  CursorTurnStartErrorMapper,
 } from "./adapter.ts";
+import { CursorProviderCapabilities } from "./capabilities.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { buildInitialCursorProviderSnapshot, checkCursorProviderStatus } from "./status.ts";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
@@ -270,70 +274,81 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
       // The status check needs api.cursor.com, so a failure Cursor did not answer with a 4xx
       // (a network outage, timeout or 5xx) is retried soon, not after a full interval.
       let catalogRejected = false;
-      const orchestrationAdapter = yield* makeCursorAdapter({
+      const orchestrationAdapter = yield* makeLazyProviderAdapter({
         instanceId: input.instanceId,
-        environment: effectiveEnvironment,
-        ...(runtime.turnStartError ? { turnStartError: runtime.turnStartError } : {}),
-        ...(runtime.orchestrationPromptForFirstRun === undefined
-          ? {}
-          : { orchestrationPromptForFirstRun: runtime.orchestrationPromptForFirstRun }),
-        ...(runtime.runtimeInstructions === undefined
-          ? {}
-          : { runtimeInstructions: runtime.runtimeInstructions }),
-        getModels: () => catalogModels,
-        getSdkModels: () => catalogSdkModels,
-      }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-          ...sdkRunner,
-          open: (openInput) =>
-            auth.requireApiKey.pipe(
-              Effect.flatMap((apiKey) =>
-                Effect.acquireRelease(
-                  sdkRunner
-                    .open({
-                      ...openInput,
-                      options: { ...openInput.options, apiKey },
-                    })
-                    .pipe(
-                      Effect.flatMap((session) =>
-                        Effect.cached(session.close).pipe(
-                          Effect.map((close) => ({ ...session, close })),
+        driver: DRIVER_KIND,
+        // SCIENT-FORK:START — the adapter accepts the host MCP session before it loads.
+        mcpSessionInjection: true,
+        // SCIENT-FORK:END
+        getCapabilities: () => Effect.succeed(CursorProviderCapabilities),
+        planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+        loadModule: () => import("./adapter.ts"),
+        create: ({ makeCursorAdapter }) =>
+          makeCursorAdapter({
+            instanceId: input.instanceId,
+            environment: effectiveEnvironment,
+            ...(runtime.turnStartError ? { turnStartError: runtime.turnStartError } : {}),
+            ...(runtime.orchestrationPromptForFirstRun === undefined
+              ? {}
+              : { orchestrationPromptForFirstRun: runtime.orchestrationPromptForFirstRun }),
+            ...(runtime.runtimeInstructions === undefined
+              ? {}
+              : { runtimeInstructions: runtime.runtimeInstructions }),
+            getModels: () => catalogModels,
+            getSdkModels: () => catalogSdkModels,
+          }).pipe(
+            Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+              ...sdkRunner,
+              open: (openInput) =>
+                auth.requireApiKey.pipe(
+                  Effect.flatMap((apiKey) =>
+                    Effect.acquireRelease(
+                      sdkRunner
+                        .open({
+                          ...openInput,
+                          options: { ...openInput.options, apiKey },
+                        })
+                        .pipe(
+                          Effect.flatMap((session) =>
+                            Effect.cached(session.close).pipe(
+                              Effect.map((close) => ({ ...session, close })),
+                            ),
+                          ),
                         ),
-                      ),
+                      (session) => session.close.pipe(Effect.ignore),
                     ),
-                  (session) => session.close.pipe(Effect.ignore),
+                  ),
+                  auth.withAccess,
+                  Effect.mapError((cause) =>
+                    isSdkRunnerError(cause)
+                      ? cause
+                      : new CursorAgentSdk.CursorAgentSdkRunnerError({
+                          method: "open",
+                          cause,
+                        }),
+                  ),
                 ),
-              ),
-              auth.withAccess,
-              Effect.mapError((cause) =>
-                isSdkRunnerError(cause)
-                  ? cause
-                  : new CursorAgentSdk.CursorAgentSdkRunnerError({
-                      method: "open",
-                      cause,
-                    }),
-              ),
-            ),
-        }),
-        Effect.mapError(
-          (cause) =>
-            new ProviderDriverError({
-              driver: DRIVER_KIND,
-              instanceId: input.instanceId,
-              detail: "Failed to build Cursor orchestration adapter.",
-              cause,
             }),
+          ),
+      });
+      const textGeneration = yield* makeLazyProviderTextGeneration({
+        driver: DRIVER_KIND,
+        // SCIENT-FORK: the loaded Cursor text generation writes podcast scripts.
+        podcastText: true,
+        load: Effect.promise(() => import("./textGeneration.ts")).pipe(
+          Effect.flatMap(({ makeCursorTextGeneration }) =>
+            makeCursorTextGeneration(
+              effectiveConfig,
+              effectiveEnvironment,
+              auth.requireApiKey,
+              auth.withAccess,
+              () => catalogModels,
+              () => catalogSdkModels,
+              sdkRunner,
+            ),
+          ),
         ),
-      );
-      const textGeneration = yield* makeCursorTextGeneration(
-        effectiveConfig,
-        effectiveEnvironment,
-        auth.requireApiKey,
-        auth.withAccess,
-        () => catalogModels,
-        () => catalogSdkModels,
-        sdkRunner,
-      );
+      });
       const readMachineSkills = (yield* makeCursorMachineSkillCatalog(effectiveEnvironment).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),

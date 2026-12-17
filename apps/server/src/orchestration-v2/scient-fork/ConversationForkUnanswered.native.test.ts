@@ -22,7 +22,7 @@ import {
   importFixture,
   PROVIDER_ID,
 } from "../../scient/conversationImport/conversationImport.test-fixtures.ts";
-import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapterSupport.ts";
 import { layerFromAdapters as makeLayer } from "../ProviderAdapterRegistry.ts";
 import { ProjectionStoreV2 } from "../ProjectionStore.ts";
 import { forkConversation } from "../../../testkit/ConversationForkCommand.ts";

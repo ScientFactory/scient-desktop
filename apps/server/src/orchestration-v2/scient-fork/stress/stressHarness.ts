@@ -25,7 +25,7 @@ import {
   testLease,
   type ImportFixtureOptions,
 } from "../../../scient/conversationImport/conversationImport.test-fixtures.ts";
-import { CodexProviderCapabilities } from "../../Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../../Adapters/CodexAdapterSupport.ts";
 import { EffectOutboxV2 } from "../../EffectOutbox.ts";
 import { OrchestratorV2 } from "../../Orchestrator.ts";
 import { layerFromAdapters } from "../../ProviderAdapterRegistry.ts";

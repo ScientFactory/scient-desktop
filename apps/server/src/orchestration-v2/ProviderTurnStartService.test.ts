@@ -79,7 +79,7 @@ import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { NativeSessionOperationError } from "./Adapters/NativeSessionAdapterV2.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
@@ -92,6 +92,7 @@ import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts"
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as ResourceCleanup from "./ResourceCleanupService.ts";
 import { ConversationForkService } from "./scient-fork/ConversationForkService.ts";
+import * as DelegateLaunchesTestkit from "./DelegateLaunches.scient.testkit.ts";
 
 const isDomainEvent = Schema.is(OrchestrationV2DomainEvent);
 
@@ -184,6 +185,7 @@ function startWithMissingWorktree(
   );
   const listLocalBranchNames = vi.fn(() => Effect.succeed(["feature/restore"]));
   const layer = ProviderTurnStart.layer.pipe(
+    Layer.provide(DelegateLaunchesTestkit.layerPassThrough),
     Layer.provide(
       Layer.mergeAll(
         BackgroundCompactionService.layer,
@@ -233,6 +235,7 @@ function startWithMissingWorktree(
             Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getNodeErrorItems: () => Effect.succeed([]),
           getConversationFork: () => Effect.succeed(null),
           getForkSourceRunIds: () => Effect.succeed(projection.runs.map((run) => run.id)),
           getThreadRecords: () => {
@@ -1683,6 +1686,7 @@ function makeLocalCommandHarness(input: {
   const setupDone = vi.fn<ThreadWorktreeRestore["Service"]["setupDone"]>(() => Effect.void);
   let allocatedPositionCount = 0;
   const layer = ProviderTurnStart.layer.pipe(
+    Layer.provide(DelegateLaunchesTestkit.layerPassThrough),
     Layer.provide(
       Layer.mergeAll(
         BackgroundCompactionService.layer,
@@ -1753,6 +1757,7 @@ function makeLocalCommandHarness(input: {
             } as never),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getNodeErrorItems: () => Effect.succeed([]),
           getConversationFork: () => Effect.succeed(null),
           getForkSourceRunIds: () => Effect.succeed(parentRecords.runs.map((run) => run.id)),
           getThreadRecords,
@@ -1849,6 +1854,7 @@ function makeLocalCommandHarness(input: {
     subscribeEvents,
     closeSubscription,
     executionLayer: RunExecutionService.layer.pipe(
+      Layer.provide(DelegateLaunchesTestkit.layerPassThrough),
       Layer.provide(
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
           allocate: () => Effect.succeed(1),

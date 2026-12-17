@@ -55,10 +55,8 @@ import {
   ClaudeBackgroundWorkBlocksQueryReplacementError,
   ClaudeProviderCapabilities,
 } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
-import {
-  CodexProviderCapabilities,
-  canReuseCodexContextUsage,
-} from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
+import { canReuseCodexContextUsage } from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";

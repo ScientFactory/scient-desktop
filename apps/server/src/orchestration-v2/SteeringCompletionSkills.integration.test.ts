@@ -192,7 +192,15 @@ it.live.each(
         );
         // Start the production worker only after the exact terminal receipt. Its
         // post-commit wake also processes finalization effects admitted afterward.
-        yield* runDaemonWithOptions({ concurrency: 1 }).pipe(Effect.forkScoped);
+        yield* runDaemonWithOptions({
+          // One worker per lane keeps the follow-up after the first turn's finalization.
+          lanes: {
+            control: { concurrency: 1 },
+            housekeeping: { concurrency: 1 },
+            titles: { concurrency: 1 },
+            turns: { concurrency: 1 },
+          },
+        }).pipe(Effect.forkScoped);
         assert.equal(yield* takeOffer("follow-up native offer"), "Follow-up with selected skill");
         const projection = yield* waitFor((current) => current.providerTurns.length === 2);
         assert.equal(nativeSteers, 0);

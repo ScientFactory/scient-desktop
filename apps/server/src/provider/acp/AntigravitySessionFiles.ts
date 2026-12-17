@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import { removeOrphanedAntigravityConversationSidecars } from "../../scient/providerLifecycle/antigravityConversationSidecars.ts";
 // SCIENT-FORK:END
 
-import { protoFields } from "./AntigravityChildWork.ts";
+import { protoFields } from "./AntigravityConfig.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
