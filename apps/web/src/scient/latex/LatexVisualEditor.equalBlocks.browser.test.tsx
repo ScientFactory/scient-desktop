@@ -45,6 +45,8 @@ const containers: readonly [string, (body: string) => string][] = [
 // Two paragraphs that read the same and differ only in their source's spacing.
 const COPIES = ["Old    text.", "Old text."] as const;
 const body = (copies: readonly string[]) => ["First.", ...copies, "Tail."].join("\n\n");
+// LaTeX from elsewhere: Visual's paste reads its command, where ProseMirror's would type it.
+const PASTED = String.raw`\emph{Pasted}.`;
 
 /** The text positions of the `which`th paragraph that reads `Old text.`. */
 function copyAt(editor: Editor, which: number): { from: number; to: number } {
@@ -66,11 +68,17 @@ const select = (editor: Editor, from: number, to = from) => {
   );
 };
 
-/** Each operation on the `which`th copy, and the copies as it leaves them. */
+/**
+ * Each operation on the `which`th copy, the copies as it leaves them, and the copies it runs on
+ * inside a container. Every container's writer tells the copies apart on its own, so each
+ * operation runs in each. Typing, paste and cut take the first copy, whose spacing a writer
+ * that matched by text would lose; a join takes the second, beside its equal.
+ */
 const operations: readonly [
-  string,
-  (editor: Editor, which: number) => Promise<void>,
-  (copy: string) => readonly string[],
+  name: string,
+  act: (editor: Editor, which: number) => Promise<string | void>,
+  leaves: (copy: string) => readonly string[],
+  inContainers: readonly number[],
 ][] = [
   [
     "clear",
@@ -80,6 +88,7 @@ const operations: readonly [
       await userEvent.keyboard("{Backspace}");
     },
     () => [],
+    [0, 1],
   ],
   [
     "type",
@@ -89,24 +98,42 @@ const operations: readonly [
       await userEvent.keyboard("X");
     },
     () => ["X"],
+    [0],
   ],
   [
     "paste",
     async (editor, which) => {
       const { from, to } = copyAt(editor, which);
       select(editor, from, to);
-      editor.view.pasteText("Pasted");
+      const data = new DataTransfer();
+      data.setData("text/plain", PASTED);
+      editor.view.dom.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
     },
-    () => ["Pasted"],
+    () => [PASTED],
+    [0],
   ],
   [
     "cut",
     async (editor, which) => {
       const { from, to } = copyAt(editor, which);
       select(editor, from, to);
-      await userEvent.keyboard("{ControlOrMeta>}x{/ControlOrMeta}");
+      // The clipboard is readable only while the event is dispatched.
+      let copied = "";
+      const read = (event: ClipboardEvent) => {
+        copied = event.clipboardData?.getData("text/plain") ?? "";
+      };
+      document.addEventListener("cut", read);
+      try {
+        await userEvent.keyboard("{ControlOrMeta>}x{/ControlOrMeta}");
+      } finally {
+        document.removeEventListener("cut", read);
+      }
+      return copied;
     },
     () => [],
+    [0],
   ],
   [
     "Enter",
@@ -115,6 +142,7 @@ const operations: readonly [
       await userEvent.keyboard("{Enter}New");
     },
     (copy) => [copy, "New"],
+    [0],
   ],
   [
     "join",
@@ -123,13 +151,14 @@ const operations: readonly [
       await userEvent.keyboard("{Backspace}");
     },
     (copy) => [`JOIN${copy}`],
+    [1],
   ],
 ];
 
 it.each(
-  containers.flatMap(([container, wrap]) =>
-    operations.flatMap(([operation, act, leaves]) =>
-      [0, 1].map((which) => ({
+  containers.flatMap(([container, wrap], index) =>
+    operations.flatMap(([operation, act, leaves, inContainers]) =>
+      (index === 0 ? [0, 1] : inContainers).map((which) => ({
         name: `${operation} the ${which ? "second" : "first"} copy in ${container}`,
         wrap,
         act,
@@ -141,7 +170,10 @@ it.each(
 )("$name keeps the other copy's bytes", async ({ wrap, act, leaves, which }) => {
   await using visual = await mount(wrap(body(COPIES)));
   const { editor } = visual;
-  await act(editor, which);
+  const copied = await act(editor, which);
+  // A whole top-level block copies its own source; inside a container the copy is its text.
+  if (copied !== undefined)
+    expect(copied).toBe(wrap === containers[0]![1] ? COPIES[which] : "Old text.");
   const copies = COPIES.flatMap((copy, index) => (index === which ? leaves(copy) : [copy]));
   // A join puts the copy's text after the block above it, with nothing between; Enter in a
   // list item starts the next item.
