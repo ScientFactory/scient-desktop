@@ -916,7 +916,7 @@ no control is `blank` and never a CAPTCHA: its hand-off is `notLoaded` ("Page di
 Open in browser) until the page paints. Scient fills only when the
 page's origin matches one of the account's sites (a bare domain matches its subdomains), so a
 look-alike page never receives the password. It types with `clear`, submits, waits for the
-navigation, and repeats for multi-step SSO up to ten steps. A password field returning on
+navigation, and repeats for multi-step SSO up to ten steps. One sign-in link that leads back to itself twice, with nothing typed between, ends it (`signInLinkLoops`). A password field returning on
 the same origin after password submission stops further submission. An explicit refusal gives
 `password-rejected`. A silent return gives `failed` after settling, including on the person's
 own tab from Accounts protocol 6. A person's university sign-in holds the saved value after
@@ -999,7 +999,9 @@ writes a Netscape cookie jar. It needs the profile's `scriptSignIn`, on by defau
   Each saved username goes only into a box it fits (`fillChoice`, `loginValueFits`): an email box,
   by its type, autocomplete, name or a label that names only an email, takes only an email, so an
   ID login never fills a university's email tab. When no saved username fits the username box,
-  nothing fills: a password never goes in without its own username. The address bar's key still
+  nothing fills: a password never goes in without its own username. An email box in a form that only
+  signs up or subscribes takes no saved username (`joins` in `scientLoginFields.ts`). A connection's
+  dialog tab is the person's (`agentControlsTab`), but a code there is left to its own sign-in. The address bar's key still
   offers every login, and the person's choice there goes in whole.
   Before any value is read the server checks, through the browser host, that the tab still shows
   the origin (`tabShows`); the client reads values for one document and types them only while the
@@ -1047,7 +1049,7 @@ key resets it. Rows show it through `accountStatusLabel`. Stored accounts from b
 `lastSignInOutcome` and `lastCheck`, folded into `signIn` when read (`foldStoredAccounts`).
 
 `accounts.check` (`checkAccounts.ts`) opens each account's site or university sign-in link in its own profile,
-one at a time and 1.5 seconds apart, under a reserved thread that is no agent's
+one at a time and 1.5 seconds apart (a slow page closes behind the next one), under a reserved thread that is no agent's
 (`userRunInvocation`), so agent access doesn't apply. A tab without a profile is a throwaway session,
 so the profile is always named. A session shows by a sign-out link, a login wall or sign-in link, then
 a protected cookie, which only counts for a sign-in known to have worked because anonymous visitors

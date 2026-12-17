@@ -331,7 +331,7 @@ service that lost its sign-in or key are listed here too, once each, with **Repl
 
 When you connect a website, Scient opens the site's sign-in in a dialog. For universities, the
 dialog opens only if Scient needs your help. It closes on success and keeps you signed in to the
-same browser profile.
+same browser profile. Close it before signing in, and a new account that holds nothing yet goes too.
 If you started signing in while browsing, continue in that tab. Scient fills what it can and you
 finish any remaining steps, such as a push notification or a passkey. The password you type is
 kept once the site lets you in.
