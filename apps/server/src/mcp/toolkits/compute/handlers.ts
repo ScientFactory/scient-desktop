@@ -47,7 +47,7 @@ import {
   profileScientData,
 } from "./dataHandlers.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
-import { computeTranscript } from "./computeTranscript.ts";
+import { computeTranscript, prepareTranscript } from "./computeTranscript.ts";
 import { fileSessionLanguage, matchSavedScript } from "./savedScriptMatch.ts";
 import { exportScientResults, verifyScientResults } from "./handoffHandlers.ts";
 import {
@@ -212,13 +212,17 @@ const describeRun = Effect.fn("ScientComputeToolkit.describeRun")(function* (
   includeImages: boolean,
 ) {
   const executionId = execution.request.executionId;
-  const { outputs } = yield* scope.gateway
+  const { outputs, corruptLineCount } = yield* scope.gateway
     .listOutputs({ cwd: scope.cwd, sessionId: session.sessionId, executionId })
     .pipe(Effect.mapError(computeFailed));
-  const transcript = computeTranscript(outputs);
+  // Read figures before writing the text, so its numbers match the images actually attached.
+  const prepared = prepareTranscript(outputs);
+  const { figures } = prepared;
+  const attached = figures.map(() => false);
   const images: ComputeToolImage[] = [];
   if (includeImages) {
-    for (const figure of transcript.figures.slice(0, MAXIMUM_IMAGES)) {
+    for (const [index, figure] of figures.entries()) {
+      if (images.length >= MAXIMUM_IMAGES) break;
       const output = yield* scope.gateway
         .readOutput(
           {
@@ -231,12 +235,14 @@ const describeRun = Effect.fn("ScientComputeToolkit.describeRun")(function* (
         )
         .pipe(Effect.orElseSucceed(() => null));
       if (output === null || output.bytes.byteLength > MAXIMUM_IMAGE_BYTES) continue;
+      attached[index] = true;
       images.push({
         mediaType: figure.mediaType as ComputeToolImage["mediaType"],
         data: Buffer.from(output.bytes).toString("base64"),
       });
     }
   }
+  const transcript = computeTranscript(prepared, { attached, corruptLineCount });
   const result = execution.result;
   const run: ComputeToolRun = {
     run: executionId,
