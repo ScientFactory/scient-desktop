@@ -1,6 +1,7 @@
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, type Transaction } from "@tiptap/pm/state";
+import { ReplaceStep } from "@tiptap/pm/transform";
 import { isLatexEmptyWrapper } from "./latexBeamer";
 
 /** Transaction meta: positions, in its document, of paragraphs a reprojection keeps pending. */
@@ -18,32 +19,44 @@ export function latexPendingPositions(doc: ProseMirrorNode): ReadonlySet<number>
   return positions;
 }
 
-const textblocks = (doc: ProseMirrorNode) => {
-  let count = 0;
-  doc.descendants((node) => {
-    if (node.isTextblock) count++;
-    return !node.isTextblock;
-  });
-  return count;
-};
-
 /**
  * The empty paragraphs `tr` made by Enter, at any depth: a split adds a textblock whose boundary
  * it inserted, and leaving a list lifts an empty item's paragraph out. An empty list item is a
  * real list change, so its paragraph is not one.
  */
-function madeByEnter(tr: Transaction): number[] {
+function splitOrLifted(tr: Transaction): number[] {
+  // Typing cannot split a paragraph or lift a list item. Avoid scanning both
+  // documents for these changes, including when a source history step follows.
+  if (
+    tr.steps.every((step, i) => {
+      if (!(step instanceof ReplaceStep) || step.slice.openStart || step.slice.openEnd)
+        return false;
+      if (step.from === step.to && !step.slice.size) return true;
+      const doc = tr.docs[i]!;
+      const start = doc.resolve(step.from);
+      return start.parent.isTextblock && start.sameParent(doc.resolve(step.to));
+    })
+  )
+    return [];
   const existing = new Set<number>();
   const lifted = new Set<number>();
+  let delta = 0;
   tr.before.descendants((node, pos, parent) => {
-    if (node.type.name !== "paragraph") return true;
-    if (!node.content.size) {
+    if (node.isTextblock) delta--;
+    if (emptyParagraph(node)) {
       existing.add(tr.mapping.map(pos));
       if (parent?.type.name === "listItem") lifted.add(tr.mapping.map(pos));
     }
-    return false;
+    return !node.isTextblock;
   });
-  const split = textblocks(tr.doc) > textblocks(tr.before);
+  const candidates: number[] = [];
+  tr.doc.descendants((node, pos, parent) => {
+    if (node.isTextblock) delta++;
+    if (emptyParagraph(node) && parent?.type.name !== "listItem") candidates.push(pos);
+    return !node.isTextblock;
+  });
+  const split = delta > 0;
+  if (!candidates.length || (!split && !lifted.size)) return [];
   const inserted: [number, number][] = [];
   if (split)
     tr.mapping.maps.forEach((map, index) =>
@@ -60,31 +73,27 @@ function madeByEnter(tr: Transaction): number[] {
     const $pos = tr.doc.resolve(pos);
     return $pos.depth > 0 && covered($pos.before(), $pos.after());
   };
-  const made: number[] = [];
-  tr.doc.descendants((node, pos, parent) => {
-    if (node.type.name !== "paragraph") return true;
-    if (
-      !node.content.size &&
-      parent?.type.name !== "listItem" &&
-      ((split &&
+  return candidates.filter(
+    (pos) =>
+      lifted.has(pos) ||
+      (split &&
         !existing.has(pos) &&
         (covered(pos, pos + 1) || covered(pos + 1, pos + 2)) &&
-        !insertedContainer(pos)) ||
-        lifted.has(pos))
-    )
-      made.push(pos);
-    return false;
-  });
+        !insertedContainer(pos)),
+  );
+}
+
+function madeByEnter(tr: Transaction): number[] {
+  const made = splitOrLifted(tr);
   // A paragraph `tr` empties, that had text, with the caret left in it waits for text too,
   // unless it is all its container holds or an item's first paragraph: emptying those is the
   // change. An empty paragraph a command inserts never had text.
   const $caret = tr.selection.$from;
+  if (!tr.selection.empty || !emptyParagraph($caret.parent)) return made;
   const holder = $caret.depth > 0 ? $caret.node(-1) : null;
   const had =
     $caret.depth > 0 ? tr.before.nodeAt(tr.mapping.invert().map($caret.before(), 1)) : null;
   if (
-    tr.selection.empty &&
-    emptyParagraph($caret.parent) &&
     had?.type.name === "paragraph" &&
     had.content.size > 0 &&
     // Deleting a lone empty wrapper removes its command in place. The writer
