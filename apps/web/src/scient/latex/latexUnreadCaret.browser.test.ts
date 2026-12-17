@@ -43,10 +43,16 @@ interface Observed {
 }
 
 /**
- * An editor with `selection` in `content`, focused and done with the timers focusing
- * starts: ProseMirror writes its selection again shortly after gaining focus.
+ * An editor with `selection` in `content`, focused and, unless `focusing` is "pending",
+ * done with the timers focusing starts: ProseMirror writes its selection again shortly
+ * after gaining focus.
  */
-async function open(content: string, selection: [number, number], inline: boolean) {
+async function open(
+  content: string,
+  selection: [number, number],
+  inline: boolean,
+  focusing: "done" | "pending" = "done",
+) {
   const timers: Promise<void>[] = [];
   const schedule = window.setTimeout.bind(window);
   const spy = vi.spyOn(window, "setTimeout").mockImplementation(((
@@ -69,7 +75,7 @@ async function open(content: string, selection: [number, number], inline: boolea
   );
   spy.mockRestore();
   expect(timers.length).toBeGreaterThan(0);
-  await Promise.all(timers);
+  if (focusing === "done") await Promise.all(timers);
   return Object.assign(editor, {
     [Symbol.dispose]: () => {
       editor.destroy();
@@ -79,10 +85,18 @@ async function open(content: string, selection: [number, number], inline: boolea
 }
 
 /**
- * Presses `key`, runs `update` inside the selection change it causes, before ProseMirror
- * reads that change, then types "Z".
+ * Presses `key` and runs `update` inside the selection change it causes, before
+ * ProseMirror reads that change. ProseMirror must then hold `expected`, as without the
+ * update. Then `typed` arrives, or with `at once`, arrives without waiting for that.
  */
-async function keyThenType(editor: Editor, key: CdpInput[], update: () => void) {
+async function keyThenType(
+  editor: Editor,
+  key: CdpInput[],
+  update: () => void,
+  expected: [number, number],
+  typed: CdpInput[] = typing("Z"),
+  timing: "settled" | "at once" = "settled",
+) {
   const view = editor.view;
   const observer = (view as unknown as Observed).domObserver;
   let updated = false;
@@ -100,34 +114,61 @@ async function keyThenType(editor: Editor, key: CdpInput[], update: () => void) 
   } finally {
     document.removeEventListener("selectionchange", changed);
   }
-  await batch(typing("Z"));
+  const held = () => [editor.state.selection.anchor, editor.state.selection.head];
+  if (timing === "settled") await expect.poll(held).toEqual(expected);
+  await batch(typed);
+  if (timing === "at once") expect(held()).toEqual(expected);
 }
+
+const redraw = (editor: Editor, count: number) => () =>
+  editor.view.dispatch(editor.state.tr.setMeta(pass, count));
 
 describe.each([false, true])("with text redrawn around it: %s", (inline) => {
   it("keeps a caret a key moved when a paging pass lands before its selection change", async () => {
     using editor = await open("<p>abcd</p>", [5, 5], inline);
-    await keyThenType(editor, ARROW_LEFT, () =>
-      editor.view.dispatch(editor.state.tr.setMeta(pass, 1)),
-    );
+    await keyThenType(editor, ARROW_LEFT, redraw(editor, 1), [4, 4]);
     expect(editor.view.dom.querySelector("p")?.dataset.pass).toBe("1");
     await expect.poll(() => editor.state.doc.textContent).toBe("abcZd");
     expect(editor.state.selection.head).toBe(5);
   });
 
+  it("keeps a caret a key moved just after the editor gained focus", async () => {
+    using editor = await open("<p>abcd</p>", [5, 5], inline, "pending");
+    await keyThenType(editor, ARROW_LEFT, redraw(editor, 1), [4, 4]);
+    await expect.poll(() => editor.state.doc.textContent).toBe("abcZd");
+  });
+
   it("keeps a selection a key extended, so typing replaces only it", async () => {
     using editor = await open("<p>abcdefgh</p>", [3, 5], inline);
-    await keyThenType(editor, SHIFT_ARROW_RIGHT, () =>
-      editor.view.dispatch(editor.state.tr.setMeta(pass, 1)),
-    );
+    await keyThenType(editor, SHIFT_ARROW_RIGHT, redraw(editor, 1), [3, 6]);
     await expect.poll(() => editor.state.doc.textContent).toBe("abZfgh");
+  });
+
+  it("keeps text typed there when the next pass follows at once", async () => {
+    using editor = await open("<p>abcd</p>", [5, 5], inline);
+    await keyThenType(
+      editor,
+      ARROW_LEFT,
+      redraw(editor, 1),
+      [7, 7],
+      [{ method: "Input.insertText", event: { text: "XYZ" } }],
+      "at once",
+    );
+    redraw(editor, 2)();
+    expect(editor.state.doc.textContent).toBe("abcXYZd");
+    await expect.poll(() => editor.view.dom.textContent).toBe("abcXYZd");
   });
 
   it("still moves the caret where an update in between puts it", async () => {
     using editor = await open("<p>abcd</p>", [5, 5], inline);
-    await keyThenType(editor, ARROW_LEFT, () =>
-      editor.view.dispatch(
-        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 2)).setMeta(pass, 1),
-      ),
+    await keyThenType(
+      editor,
+      ARROW_LEFT,
+      () =>
+        editor.view.dispatch(
+          editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 2)).setMeta(pass, 1),
+        ),
+      [2, 2],
     );
     await expect.poll(() => editor.state.doc.textContent).toBe("aZbcd");
   });

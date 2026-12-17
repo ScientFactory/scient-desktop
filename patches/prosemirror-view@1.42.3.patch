@@ -1,5 +1,5 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index 6ee53e1db4c61e2eeca5617e84cb16ce8b4730a0..d3f18ff141a833523509cd4bc17a091077ab02e6 100644
+index 6ee53e1db4c61e2eeca5617e84cb16ce8b4730a0..0dfbd97c19bc97871b93b0579f0fabe371b4801a 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -2212,7 +2212,7 @@ function editorOwnsSelection(view) {
@@ -66,7 +66,7 @@ index 6ee53e1db4c61e2eeca5617e84cb16ce8b4730a0..d3f18ff141a833523509cd4bc17a0910
        var result = [];
        for (var i = 0; i < this.local.length; i++) {
          if (!(this.local[i].type instanceof InlineType)) result.push(this.local[i]);
-@@ -5160,6 +5178,19 @@ var EditorView = function () {
+@@ -5160,6 +5178,21 @@ var EditorView = function () {
        var scroll = prev.plugins != state.plugins && !prev.doc.eq(state.doc) ? "reset" : state.scrollToSelection > prev.scrollToSelection ? "to selection" : "preserve";
        var updateDoc = redraw || !this.docView.matchesNode(state.doc, outerDeco, innerDeco);
        if (updateDoc || !state.selection.eq(prev.selection)) updateSel = true;
@@ -80,13 +80,15 @@ index 6ee53e1db4c61e2eeca5617e84cb16ce8b4730a0..d3f18ff141a833523509cd4bc17a0910
 +          !this.composing && !this.input.mouseDown && !this.cursorWrapper &&
 +          !this.domObserver.suppressingSelectionUpdates && hasFocusAndSelection(this)) {
 +        var domSel = this.domSelectionRange();
-+        if (!this.domObserver.currentSelection.eq(domSel) && !this.domObserver.ignoreSelectionChange(domSel))
-+          unreadSelection = selectionFromDOM(this);
++        if (!this.domObserver.currentSelection.eq(domSel) && !this.domObserver.ignoreSelectionChange(domSel)) {
++          var read = selectionFromDOM(this);
++          if (read instanceof prosemirrorState.TextSelection && read.visible) unreadSelection = read;
++        }
 +      }
        var oldScrollPos = scroll == "preserve" && updateSel && this.dom.style.overflowAnchor == null && storeScrollPos(this);
        if (updateSel) {
          this.domObserver.stop();
-@@ -5175,13 +5206,19 @@ var EditorView = function () {
+@@ -5175,13 +5208,25 @@ var EditorView = function () {
            if (chromeKludge && (!this.trackWrites || !this.dom.contains(this.trackWrites))) forceSelUpdate = true;
          }
          var mouseDown = this.input.mouseDown;
@@ -102,13 +104,19 @@ index 6ee53e1db4c61e2eeca5617e84cb16ce8b4730a0..d3f18ff141a833523509cd4bc17a0910
            this.domObserver.setCurSelection();
          }
          this.domObserver.start();
-+        // Its selectionchange may have fired while the observer was stopped.
-+        if (unreadSelection) this.domObserver.flushSoon();
++        // Read it once this update is done: its selectionchange may have fired while the
++        // observer was stopped, and a later redraw or the focus timer would put back the old one.
++        if (unreadSelection) {
++          var observedView = this;
++          queueMicrotask(function () {
++            if (observedView.docView) observedView.domObserver.flush();
++          });
++        }
        }
        this.updatePluginViews(prev);
        if (((_a = this.dragging) === null || _a === void 0 ? void 0 : _a.node) && !prev.doc.eq(state.doc)) this.updateDraggedNode(this.dragging, prev);
 diff --git a/dist/index.js b/dist/index.js
-index 012237dd813a21d86d6d527263b49c5af0a0e2f0..adca709f38c0b0f8b56e954211097a67bc4c7671 100644
+index 012237dd813a21d86d6d527263b49c5af0a0e2f0..86bc3dda1c1050b37a022e0bb7b12bdc0f7853fc 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -2262,8 +2262,7 @@ function editorOwnsSelection(view) {
@@ -176,7 +184,7 @@ index 012237dd813a21d86d6d527263b49c5af0a0e2f0..adca709f38c0b0f8b56e954211097a67
              return this.local;
          let result = [];
          for (let i = 0; i < this.local.length; i++) {
-@@ -5568,6 +5585,19 @@ class EditorView {
+@@ -5568,6 +5585,22 @@ class EditorView {
          let updateDoc = redraw || !this.docView.matchesNode(state.doc, outerDeco, innerDeco);
          if (updateDoc || !state.selection.eq(prev.selection))
              updateSel = true;
@@ -190,13 +198,16 @@ index 012237dd813a21d86d6d527263b49c5af0a0e2f0..adca709f38c0b0f8b56e954211097a67
 +            !this.composing && !this.input.mouseDown && !this.cursorWrapper &&
 +            !this.domObserver.suppressingSelectionUpdates && hasFocusAndSelection(this)) {
 +          let domSel = this.domSelectionRange();
-+          if (!this.domObserver.currentSelection.eq(domSel) && !this.domObserver.ignoreSelectionChange(domSel))
-+            unreadSelection = selectionFromDOM(this);
++          if (!this.domObserver.currentSelection.eq(domSel) && !this.domObserver.ignoreSelectionChange(domSel)) {
++            let read = selectionFromDOM(this);
++            if (read instanceof TextSelection && read.visible)
++                unreadSelection = read;
++        }
 +        }
          let oldScrollPos = scroll == "preserve" && updateSel && this.dom.style.overflowAnchor == null && storeScrollPos(this);
          if (updateSel) {
              this.domObserver.stop();
-@@ -5599,7 +5629,12 @@ class EditorView {
+@@ -5599,7 +5632,12 @@ class EditorView {
              // can cause a spurious DOM selection update, disrupting mouse
              // drag selection.
              let mouseDown = this.input.mouseDown;
@@ -210,12 +221,13 @@ index 012237dd813a21d86d6d527263b49c5af0a0e2f0..adca709f38c0b0f8b56e954211097a67
                  !(mouseDown && this.domObserver.currentSelection.eq(this.domSelectionRange()) &&
                      anchorInRightPlace(this) && mouseDown.delaySelUpdate())) {
                  selectionToDOM(this, forceSelUpdate);
-@@ -5609,6 +5644,8 @@ class EditorView {
+@@ -5609,6 +5647,9 @@ class EditorView {
                  this.domObserver.setCurSelection();
              }
              this.domObserver.start();
-+            // Its selectionchange may have fired while the observer was stopped.
-+            if (unreadSelection) this.domObserver.flushSoon();
++            // Read it once this update is done: its selectionchange may have fired while the
++            // observer was stopped, and a later redraw or the focus timer would put back the old one.
++            if (unreadSelection) queueMicrotask(() => { if (this.docView) this.domObserver.flush() });
          }
          this.updatePluginViews(prev);
          if (((_a = this.dragging) === null || _a === void 0 ? void 0 : _a.node) && !prev.doc.eq(state.doc))
@@ -286,9 +298,15 @@ index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..fea5c08a2b8b9169a3342e195acd6b86
      for (let i = 0; i < this.local.length; i++) {
        if (!(this.local[i].type instanceof InlineType))
 diff --git a/src/index.ts b/src/index.ts
-index 54f4d0eccf9ba6845984e32a148c537d1c203ca5..a3b245f05a85e2aa5367d6adcc3b6cf819cad9a3 100644
+index 54f4d0eccf9ba6845984e32a148c537d1c203ca5..bddfc15c22f9cd0b854e40a7490d259c9abc979f 100644
 --- a/src/index.ts
 +++ b/src/index.ts
+@@ -1,4 +1,4 @@
+-import {NodeSelection, EditorState, Plugin, PluginView, Transaction, Selection} from "prosemirror-state"
++import {NodeSelection, EditorState, Plugin, PluginView, Transaction, Selection, TextSelection} from "prosemirror-state"
+ import {Slice, ResolvedPos, DOMParser, DOMSerializer, Node, Mark} from "prosemirror-model"
+ 
+ import {scrollRectIntoView, posAtCoords, coordsAtPos, endOfTextblock, storeScrollPos,
 @@ -6,7 +6,7 @@ import {scrollRectIntoView, posAtCoords, coordsAtPos, endOfTextblock, storeScrol
  import {docViewDesc, ViewDesc, NodeView, NodeViewDesc, MarkView} from "./viewdesc"
  import {initInput, destroyInput, dispatchEvent, ensureListeners, clearComposition,
@@ -298,7 +316,7 @@ index 54f4d0eccf9ba6845984e32a148c537d1c203ca5..a3b245f05a85e2aa5367d6adcc3b6cf8
  import {Decoration, viewDecorations, DecorationSource} from "./decoration"
  import {DOMObserver, safariShadowSelectionRange} from "./domobserver"
  import {readDOMChange} from "./domchange"
-@@ -179,6 +179,19 @@ export class EditorView {
+@@ -179,6 +179,21 @@ export class EditorView {
          : (state as any).scrollToSelection > (prev as any).scrollToSelection ? "to selection" : "preserve"
      let updateDoc = redraw || !this.docView.matchesNode(state.doc, outerDeco, innerDeco)
      if (updateDoc || !state.selection.eq(prev.selection)) updateSel = true
@@ -312,13 +330,15 @@ index 54f4d0eccf9ba6845984e32a148c537d1c203ca5..a3b245f05a85e2aa5367d6adcc3b6cf8
 +        !this.composing && !this.input.mouseDown && !this.cursorWrapper &&
 +        !this.domObserver.suppressingSelectionUpdates && hasFocusAndSelection(this)) {
 +      let domSel = this.domSelectionRange()
-+      if (!this.domObserver.currentSelection.eq(domSel) && !this.domObserver.ignoreSelectionChange(domSel))
-+        unreadSelection = selectionFromDOM(this)
++      if (!this.domObserver.currentSelection.eq(domSel) && !this.domObserver.ignoreSelectionChange(domSel)) {
++        let read = selectionFromDOM(this)
++        if (read instanceof TextSelection && read.visible) unreadSelection = read
++      }
 +    }
      let oldScrollPos = scroll == "preserve" && updateSel && this.dom.style.overflowAnchor == null && storeScrollPos(this)
  
      if (updateSel) {
-@@ -209,7 +222,11 @@ export class EditorView {
+@@ -209,7 +224,11 @@ export class EditorView {
        // can cause a spurious DOM selection update, disrupting mouse
        // drag selection.
        let mouseDown = this.input.mouseDown
@@ -331,12 +351,13 @@ index 54f4d0eccf9ba6845984e32a148c537d1c203ca5..a3b245f05a85e2aa5367d6adcc3b6cf8
            !(mouseDown && this.domObserver.currentSelection.eq(this.domSelectionRange()) &&
              anchorInRightPlace(this) && mouseDown.delaySelUpdate())) {
          selectionToDOM(this, forceSelUpdate)
-@@ -218,6 +235,8 @@ export class EditorView {
+@@ -218,6 +237,9 @@ export class EditorView {
          this.domObserver.setCurSelection()
        }
        this.domObserver.start()
-+      // Its selectionchange may have fired while the observer was stopped.
-+      if (unreadSelection) this.domObserver.flushSoon()
++      // Read it once this update is done: its selectionchange may have fired while the
++      // observer was stopped, and a later redraw or the focus timer would put back the old one.
++      if (unreadSelection) queueMicrotask(() => { if (this.docView) this.domObserver.flush() })
      }
  
      this.updatePluginViews(prev)
