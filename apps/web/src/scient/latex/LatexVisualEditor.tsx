@@ -2068,6 +2068,12 @@ function inlineReferenceTarget(state: EditorState, name: string, argument: strin
   return name === "subref" && target?.panelIndex === undefined ? null : target;
 }
 
+// Reading editor.commands constructs the full command table. Keep it out of render dependencies.
+function focusBesideCommand(editor: Editor, position: number | undefined, offset: number) {
+  if (typeof position === "number") editor.commands.setTextSelection(position + offset);
+  editor.commands.focus(undefined, { scrollIntoView: false });
+}
+
 function LatexInlineCommandView({
   node,
   updateAttributes,
@@ -2246,15 +2252,9 @@ function LatexInlineCommandView({
     element.addEventListener(LATEX_EDIT_FOOTNOTE_TEXT, open);
     return () => element.removeEventListener(LATEX_EDIT_FOOTNOTE_TEXT, open);
   }, [name]);
-  const focusBesideCommand = (direction: -1 | 1) => {
-    const position = getPos();
-    if (typeof position === "number")
-      editor.commands.setTextSelection(position + (direction > 0 ? node.nodeSize : 0));
-    editor.commands.focus(undefined, { scrollIntoView: false });
-  };
   const leaveInlineText = (direction: -1 | 1) => {
     setTextEditing(false);
-    focusBesideCommand(direction);
+    focusBesideCommand(editor, getPos(), direction > 0 ? node.nodeSize : 0);
   };
   if (name === LATEX_SOURCE_PIECE)
     return <LatexSourcePieceView node={node} editor={editor} getPos={getPos} selected={selected} />;
@@ -2317,7 +2317,7 @@ function LatexInlineCommandView({
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === "Escape") {
               event.preventDefault();
-              focusBesideCommand(1);
+              focusBesideCommand(editor, getPos(), node.nodeSize);
             }
           }}
         />
@@ -3802,8 +3802,9 @@ function LatexRichPreviewView({
   const changeTableAxis = (
     axis: "row" | "column",
     operation: Extract<LatexTableAction, { kind: "row" | "column-structure" }>["operation"],
-    index = selectedCell[axis],
+    at?: number,
   ) => {
+    let index = at ?? selectedCell[axis];
     const isRow = axis === "row";
     const size = isRow ? rows.length : (rows[0]?.length ?? 0);
     const inserting = operation === "insert-before" || operation === "insert-after";
@@ -6952,13 +6953,16 @@ function LatexVisualEditorReady(
   const currentSetupSource = useRef(props.sourceSnapshot.setupSource);
   // Plugins and fields live as long as the editor and read the newest setup through this.
   const readSetupSource = useStableCallback(() => currentSetupSource.current);
+  // Project renders can supply a fresh object for the same thread. Only its IDs affect citations.
+  const citationEnvironment = props.citationSource?.environmentId;
+  const citationThread = props.citationSource?.threadId;
   const citationOpener = useLatexCitationOpener({
     environmentId: props.environmentId ?? null,
     root: props.citationSource?.cwd ?? null,
-    threadRef: props.citationSource && {
-      environmentId: props.citationSource.environmentId,
-      threadId: props.citationSource.threadId,
-    },
+    threadRef:
+      citationEnvironment !== undefined && citationThread !== undefined
+        ? { environmentId: citationEnvironment, threadId: citationThread }
+        : undefined,
     documentPath: props.relativePath ?? null,
   });
   const citationSuggestions = useLatexCitationSuggestions(
@@ -10776,13 +10780,8 @@ function LatexVisualEditorReady(
       apply: (expected, next) => applyBibliographyDocument("root", expected, next),
     });
   }
-  const openReferenceManagerRef = useRef(openReferenceManager);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the reference-manager opener for the references context to call
-  useLayoutEffect(() => {
-    openReferenceManagerRef.current = openReferenceManager;
-  }, [openReferenceManager]);
   const referencesContext = {
-    open: (key?: string) => openReferenceManagerRef.current(key),
+    open: openReferenceManager,
     entries: referenceCatalog,
     citationOpener,
   };
