@@ -2142,11 +2142,14 @@ it.effect("a row made for a sign-in that never finished goes again", () =>
     expect((yield* visit.run).outcome).toBe("needs-user");
     // regression: the row as it was after the sign-in went, an edit made meanwhile included.
     expect(visit.removed).toEqual(["acc_fixture_typed as-it-was-made"]);
-    // Its end says when it began, so a check that saw it signed in since then stands.
-    expect(visit.recorded).toEqual([expect.any(Number)]);
+    // regression: a check that saw it signed in before this attempt was written over, and it went.
+    expect(visit.recorded).toEqual([0]);
+    yield* TestClock.adjust("1 second");
     const kept = typedVisit([signInPage(), publicPage], {}, { kind: "person" });
     yield* kept.run;
     expect(kept.removed).toEqual([]);
+    // Any other row's earlier sign-in is no news: only one since the attempt began stands.
+    expect(kept.recorded[0]).toBeGreaterThan(0);
   }),
 );
 

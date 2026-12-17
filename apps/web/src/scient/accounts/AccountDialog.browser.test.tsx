@@ -227,9 +227,7 @@ it("signs in to a signed-in suggestion through Scient, in its profile, only wher
   await page.getByRole("button", { name: "Sign in with the browser", exact: true }).click();
   await vi.waitFor(() =>
     expect(browser.signIn).toHaveBeenCalledWith("acc_synthetic_added", {
-      discardIfUnfinished: true,
-      // The row as this save made it, not as the sign-in finds it.
-      madeAt: "2026-12-17T00:00:00.000Z",
+      made: expect.objectContaining({ account: { updatedAt: "2026-12-17T00:00:00.000Z" } }),
     }),
   );
   expect(browser.saved).toContainEqual(

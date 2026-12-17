@@ -257,20 +257,24 @@ export function collectLoginFields<Input extends PageInput>(
         said,
       );
     const signsIn = (said: string) => /sign[\s_-]?in|log[\s_-]?in/i.test(said);
-    // Where the form goes, without its host: "login.example.com/signup" signs up. Its last part
-    // says what for, as in "/sessions/signup".
-    const path = (form.getAttribute("action") ?? "")
-      .replace(/^([a-z][a-z0-9+.-]*:)?\/\/[^/?#]*/i, "")
-      .split(/[?#]/)[0]!;
-    const end = path.split("/").findLast(Boolean) ?? "";
+    // Where the form goes, without its host: "login.example.com/signup" signs up. The last part
+    // that says what for decides, as in "/sessions/signup" and "/login-or-register/identifier".
+    const step =
+      (form.getAttribute("action") ?? "")
+        .replace(/^([a-z][a-z0-9+.-]*:)?\/\/[^/?#]*/i, "")
+        .split(/[?#]/)[0]!
+        .split("/")
+        .findLast((part) => signsUp(part) || signsIn(part) || /session/i.test(part)) ?? "";
     const name = form.getAttribute("aria-label") ?? "";
     const submits = shown('button:not([type]), button[type="submit"], input[type="submit"]').map(
       (button) => [button.textContent, button.value, button.getAttribute("aria-label")].join(" "),
     );
-    if ([end, name, ...submits].some(signsIn)) return false;
+    if ([step, name, ...submits].some(signsIn)) return false;
+    // "Session" alone is a weak word: what the form calls itself comes first.
     return (
+      signsUp(name) ||
       (submits.length > 0 && submits.every(signsUp)) ||
-      ((signsUp(path) || signsUp(name)) && !/session/i.test(end))
+      (signsUp(step) && !/session/i.test(step))
     );
   };
   const fields = inputs.map((input) => {

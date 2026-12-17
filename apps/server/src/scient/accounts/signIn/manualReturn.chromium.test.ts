@@ -64,6 +64,8 @@ it("follows a home page's Sign in past its sign-up and newsletter boxes", async 
     // regression: "session", the host's "login" or a hidden box made these a login's.
     '<form action="/sessions/signup"><input type="email"><button>Sign up</button></form>',
     '<form action="/sessions/signup"><input type="email"><button>Next</button></form>',
+    '<form action="/sessions" aria-label="Sign up"><input type="email"><button>Next</button></form>',
+    '<form action="/signup-session" aria-label="Sign up"><input type="email"><button>Next</button></form>',
     '<form action="https://login.example.com/signup"><input type="email"></form>',
     '<form action="//login.example.com/signup?from=/login"><input type="email"></form>',
     '<form action="/signup"><input type="email"><input type="password" style="display:none"></form>',
@@ -82,6 +84,7 @@ it("follows a home page's Sign in past its sign-up and newsletter boxes", async 
     '<form action="/register"><input autocomplete="username"><button>Next</button></form>',
     '<form action="/go"><input type="email"><button>Next</button><button>Create account</button></form>',
     '<form action="https://signup.example.com/login"><input type="email"></form>',
+    '<form action="/login-or-register/identifier"><input type="email"><button>Continue</button></form>',
     '<form action="/signup/session"><input type="email"><button>Next</button></form>',
     '<form action="/signup"><input type="email"><button>Sign up</button><button>Log in</button></form>',
   ])

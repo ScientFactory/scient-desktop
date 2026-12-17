@@ -1609,7 +1609,10 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
               ...(tabProfile === undefined ? {} : { profileId: BrowserProfileId.make(tabProfile) }),
               // Settled against the row the sign-in started from, inside the outcome's own write.
               version: account.updatedAt,
-              ...(caller.kind === "person" ? { since: now } : {}),
+              // On a row made for this sign-in, anything that saw it signed in is news.
+              ...(caller.kind === "person"
+                ? { since: caller.discardIfUnfinished === undefined ? now : 0 }
+                : {}),
               // Bound to the saved password only as Scient typed it: a sign-in the person finished
               // with a password of their own says nothing of the saved one.
               ...(submitted.passwordVersion === undefined ||

@@ -5,6 +5,7 @@ import {
   ACCOUNT_CONNECTION_THREAD,
   ACCOUNTS_PROTOCOL_1,
   type AccountId,
+  type AccountSaveResult,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -40,8 +41,8 @@ export function useSignIn(environmentId: EnvironmentId) {
       readonly university?: true;
       readonly hujiSetupVersion?: string;
       readonly threadId?: ThreadId;
-      readonly discardIfUnfinished?: true;
-      readonly madeAt?: string;
+      /** The save that made the row just for this sign-in: it goes again if nothing comes of it. */
+      readonly made?: AccountSaveResult;
     } = {},
   ) => {
     const row = snapshot?.accounts.find((item) => item.accountId === accountId);
@@ -104,8 +105,8 @@ export function useSignIn(environmentId: EnvironmentId) {
       ...(quiet ? { quietUniversity: true as const } : {}),
       ...(options.hujiSetupVersion ? { hujiSetupVersion: options.hujiSetupVersion } : {}),
       threadId: thread.threadId,
-      ...(options.discardIfUnfinished ? { discardIfUnfinished: true } : {}),
-      ...(options.madeAt ? { madeAt: options.madeAt } : {}),
+      ...(options.made ? { discardIfUnfinished: true } : {}),
+      ...(options.made?.account ? { madeAt: options.made.account.updatedAt } : {}),
     });
     if (!started.ok) {
       if (placeholder) panels.closeSurface(thread, "browser:new");

@@ -1185,12 +1185,7 @@ export function AccountDialog({
                           });
                           const opened =
                             saved.ok &&
-                            (await signIn(saved.value.accountId, {
-                              discardIfUnfinished: true,
-                              ...(saved.value.account
-                                ? { madeAt: saved.value.account.updatedAt }
-                                : {}),
-                            }));
+                            (await signIn(saved.value.accountId, { made: saved.value }));
                           setBusy(false);
                           if (opened) onClose();
                         }}

@@ -462,7 +462,8 @@ it("signs in once on the computer that refused a copy, in that computer's own br
   state.calls = [];
   state.primary = "desktop";
   state.protocol = 1;
-  state.results = { "accounts:save": { accountId: "acc_lab" } };
+  const updatedAt = "2026-12-17T00:00:00.000Z";
+  state.results = { "accounts:save": { accountId: "acc_lab", account: { updatedAt } } };
   state.environments = [
     {
       environmentId: EnvironmentId.make("lab"),
@@ -514,7 +515,15 @@ it("signs in once on the computer that refused a copy, in that computer's own br
             secrets: {},
           },
         ],
-        ["record", expect.objectContaining({ accountId: "acc_lab", discardIfUnfinished: true })],
+        [
+          "record",
+          // regression: the row was dropped as the sign-in found it, an edit since its save included.
+          expect.objectContaining({
+            accountId: "acc_lab",
+            discardIfUnfinished: true,
+            madeAt: updatedAt,
+          }),
+        ],
       ]),
     );
   } finally {
