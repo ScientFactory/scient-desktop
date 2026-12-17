@@ -54,6 +54,8 @@ insert-character replay.
   including for listeners started by an agent's MCP server; T3's pinning fix
   applies unchanged. Usage access stays on unless turned off. The terminal hint
   API keeps Scient's `resolveHostCliHint` beside T3's `resolveHostCliCommand`.
+  Scient keeps the Grok driver T3 retired, so T3's new test for a live legacy
+  Grok expects a signed-out or unavailable Grok to follow its settings.
 - **Other carried behaviour.** Moved default shortcuts keep their new keys when
   T3 writes raw keybinding entries back. Legacy queue cutover keeps T3's
   versioned extracted-text sidecars. The new-thread model fallback re-evaluates
@@ -73,7 +75,10 @@ insert-character replay.
 The first hosted run failed 40 tests across server, client and web; each
 reproduced locally and is fixed above (none was a flake). An independent
 GPT-6.3 Astra review found the Antigravity MCP, podcast and stale-quota
-regressions and the client-runtime test failures; all are fixed.
+regressions and the client-runtime test failures; all are fixed. Its re-check
+found the new-thread quota clock skipping Scient Agent instances searched behind
+an ineligible fallback, and Muse's package driver not offering podcast text;
+both are fixed with tests that fail without them.
 Typecheck (server, web, desktop, mobile, packages), lint, format, Knip, branding,
 translations, seam checks and upstream provenance passed locally on Node
 26.14.0. Focused server runs covered migrations, CLI, usage cache, checkpoint
