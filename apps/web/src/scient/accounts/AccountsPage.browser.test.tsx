@@ -119,7 +119,7 @@ vi.mock("./useAccounts", () => ({
       input.accountId === "acc_partial02"
     )
       return { ok: false };
-    return { ok: true, value: state.results[command.label] ?? {} };
+    return { ok: true, value: (await state.results[command.label]) ?? {} };
   },
   usePasswordStorePermission: () => true,
   toastAccountFailure: () => undefined,
@@ -957,6 +957,37 @@ it("offers university setup directly before a university is connected", async ()
       .toBeVisible();
   } finally {
     delete state.results["accounts:plainKeys"];
+  }
+});
+
+it("keeps the button and search field still while checking accounts", async () => {
+  using _fixture = fixture();
+  const check = Promise.withResolvers<{ checked: number }>();
+  state.results["accounts:plainKeys"] = [];
+  state.results["accounts:check"] = check.promise;
+  try {
+    await using _screen = await render(<AccountsPage />);
+    const idle = page.getByRole("button", { name: "Check my accounts", exact: true });
+    const busy = page.getByRole("button", { name: "Checking…", exact: true });
+    const search = page.getByRole("searchbox", { name: "Search saved accounts, keys and secrets" });
+    await expect.element(idle).toBeVisible();
+    const bounds = (element: Element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return { x, y, width, height };
+    };
+    const buttonBox = bounds(idle.element());
+    const searchBox = bounds(search.element());
+    await idle.click();
+    await expect.element(busy).toBeDisabled();
+    expect(bounds(busy.element())).toEqual(buttonBox);
+    expect(bounds(search.element())).toEqual(searchBox);
+    check.resolve({ checked: 1 });
+    await expect.element(idle).toBeEnabled();
+    expect(bounds(idle.element())).toEqual(buttonBox);
+  } finally {
+    check.resolve({ checked: 1 });
+    delete state.results["accounts:plainKeys"];
+    delete state.results["accounts:check"];
   }
 });
 

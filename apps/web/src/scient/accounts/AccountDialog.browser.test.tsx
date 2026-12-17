@@ -704,6 +704,9 @@ it("only requests a verification code on demand and hides it on blur", async () 
   await page.getByRole("button", { name: "Show", exact: true }).click();
   expect(browser.saved.at(-1)).toEqual({ accountId: account.accountId, field: "verification" });
   await expect.element(page.getByText("123456")).toBeVisible();
+  expect(
+    parseFloat(getComputedStyle(page.getByText("123456").element()).fontSize),
+  ).toBeGreaterThanOrEqual(20);
   window.dispatchEvent(new Event("blur"));
   await expect.element(page.getByText("123456")).not.toBeInTheDocument();
 });

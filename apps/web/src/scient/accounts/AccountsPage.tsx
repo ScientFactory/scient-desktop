@@ -2067,7 +2067,20 @@ function AccountsContent({
                   });
               }}
             >
-              {checking ? gt`Checking…` : gt`Check my accounts`}
+              <span className="grid place-items-center">
+                <span
+                  className="col-start-1 row-start-1 aria-[hidden=true]:invisible"
+                  aria-hidden={checking}
+                >
+                  {gt`Check my accounts`}
+                </span>
+                <span
+                  className="col-start-1 row-start-1 aria-[hidden=true]:invisible"
+                  aria-hidden={!checking}
+                >
+                  {gt`Checking…`}
+                </span>
+              </span>
             </Button>
           </div>
         }
@@ -2407,7 +2420,7 @@ function AccountsContent({
             />
           ))}
           <div className="grid gap-2 p-3 text-sm">
-            <p className="text-muted-foreground">{gt`To add a code, open the site’s two-factor setup in Scient or add a setup key to a saved login.`}</p>
+            <p className="text-muted-foreground">{gt`Open the site’s two-factor setup in Scient or add a setup key to a saved login.`}</p>
             {canWrite && (
               <Button
                 variant="outline"
