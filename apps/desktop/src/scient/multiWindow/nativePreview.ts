@@ -88,16 +88,9 @@ function createSurface(
     },
   });
   view.setVisible(false);
-  // Electron can freeze the initial viewport until the first visible frame.
-  // Size the hidden host before attachment so even a never-shown guest can
-  // hit-test its page. Use the unscaled page, not its clipped on-screen slot.
   const zoom = owner.webContents.getZoomFactor();
-  view.setBounds({
-    x: 0,
-    y: 0,
-    width: Math.max(1, Math.round((layout?.pageWidth || 1280) * zoom)),
-    height: Math.max(1, Math.round((layout?.pageHeight || 800) * zoom)),
-  });
+  const width = Math.round((layout?.pageWidth || 1280) * zoom) + "px";
+  const height = Math.round((layout?.pageHeight || 800) * zoom) + "px";
   const frame = view.webContents;
   const closed = () => disposePreviewSurface(tabId);
   const { promise, resolve, reject } = Promise.withResolvers<Electron.WebContents>();
@@ -141,6 +134,9 @@ function createSurface(
     resolve(guest);
   });
   // The host is static. No app preload or user-provided HTML runs here.
+  // A hidden host is not laid out on its own, and a guest attached before layout stays
+  // 0 x 0 until it is shown. The view's bounds can reach the host too late to prevent that,
+  // so size the page here and read its box, which forces the layout, before it attaches.
   const html =
     '<body style="margin:0;overflow:hidden"><webview allowpopups style="position:absolute;inset:0;transform-origin:top left;width:100%;height:100%"></webview>' +
     '<div id="overlay" style="position:absolute;inset:0;pointer-events:none;transform-origin:top left">' +
@@ -153,6 +149,8 @@ function createSurface(
      const page=document.querySelector("webview");
      page.setAttribute("webpreferences",${JSON.stringify(PREVIEW_WEBVIEW_PREFERENCES)});
      page.partition=${JSON.stringify(partition)};
+     Object.assign(page.style,${JSON.stringify({ width, height })});
+     page.getBoundingClientRect();
      page.src=${JSON.stringify(src)};
      void 0;
    }`),
@@ -234,8 +232,10 @@ export async function updatePreviewSurface(
     const style = {
       left: px(layout.left) + "px",
       top: px(layout.top) + "px",
-      width: px(layout.pageWidth) + "px",
-      height: px(layout.pageHeight) + "px",
+      // A slot that is not displayed measures 0. Its page keeps the last real size.
+      ...(layout.pageWidth > 0 && layout.pageHeight > 0
+        ? { width: px(layout.pageWidth) + "px", height: px(layout.pageHeight) + "px" }
+        : {}),
       transform: "scale(" + layout.scale + ")",
     };
     // Paint the app's non-interactive overlays in the sandboxed host, never in
@@ -244,7 +244,9 @@ export async function updatePreviewSurface(
     void view.webContents
       .executeJavaScript(
         `{
-          Object.assign(document.querySelector("webview").style,${JSON.stringify(style)});
+          const page = document.querySelector("webview");
+          Object.assign(page.style,${JSON.stringify(style)});
+          page.getBoundingClientRect(); // A hidden host resizes its guest only when laid out.
           const overlay = document.getElementById("overlay");
           overlay.style.transform = "scale(" + ${zoom} + ")";
           const label = overlay.querySelector("span");

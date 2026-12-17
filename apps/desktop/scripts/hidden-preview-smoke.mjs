@@ -82,6 +82,16 @@ async function run() {
       });
     }
     NodeAssert.equal(await guest.executeJavaScript("document.title"), "sent");
+    await updatePreviewSurface(host, {
+      ...id,
+      action: "layout",
+      layout: { ...layout, pageWidth: 900, pageHeight: 600 },
+    });
+    // The new size crosses two renderers, so wait for it rather than reading it once.
+    await guest.executeJavaScript(`new Promise((resolve) => {
+      const check = () => innerWidth === 900 && innerHeight === 600 ? resolve() : setTimeout(check, 10);
+      check();
+    })`);
     NodeAssert.equal(host.contentView.children[0].getVisible(), false);
     console.log("[scient-hidden-preview-smoke] passed");
   } finally {

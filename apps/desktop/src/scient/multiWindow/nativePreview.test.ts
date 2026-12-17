@@ -8,7 +8,10 @@ const mocks = vi.hoisted(() => ({
   views: [] as {
     setBounds: ReturnType<typeof vi.fn>;
     setVisible: ReturnType<typeof vi.fn>;
-    webContents: NodeEvents.EventEmitter & { close: ReturnType<typeof vi.fn> };
+    webContents: NodeEvents.EventEmitter & {
+      close: ReturnType<typeof vi.fn>;
+      executeJavaScript: ReturnType<typeof vi.fn>;
+    };
   }[],
 }));
 vi.mock("electron", () => ({
@@ -21,7 +24,7 @@ vi.mock("electron", () => ({
       isFocused: () => false,
       setWindowOpenHandler: vi.fn(),
       loadURL: async () => {},
-      executeJavaScript: async () => {},
+      executeJavaScript: vi.fn(async () => {}),
     });
     constructor() {
       mocks.views.push(this);
@@ -141,27 +144,28 @@ it("moves a single guest and ignores the old window's delayed release and close"
   expect(view.webContents.close).toHaveBeenCalledOnce();
 });
 
-it("sizes the hidden page before attaching it at the owner's zoom", async () => {
+it("sizes the hidden page at the owner's zoom and keeps that size while undisplayed", async () => {
   const owner = appWindow();
+  const id = { tabId: "hidden", lease: "a" };
+  const layout = {
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    visible: false,
+    drawing: false,
+    pageWidth: 720,
+    pageHeight: 480,
+    width: 360,
+    height: 240,
+    scale: 0.5,
+  };
   const ready = updatePreviewSurface(owner, {
-    tabId: "hidden",
-    lease: "a",
+    ...id,
     action: "mount",
     partition: "test",
     src: "about:blank",
-    layout: {
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      visible: false,
-      drawing: false,
-      pageWidth: 720,
-      pageHeight: 480,
-      width: 360,
-      height: 240,
-      scale: 0.5,
-    },
+    layout,
   });
   const view = mocks.views.at(-1)!;
   try {
@@ -172,8 +176,19 @@ it("sizes the hidden page before attaching it at the owner's zoom", async () => 
     );
     await ready;
     expect(view.setVisible).toHaveBeenLastCalledWith(false);
-    expect(view.setBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 1080, height: 720 });
-    expect(view.setBounds).toHaveBeenCalledBefore(vi.mocked(owner.contentView.addChildView));
+    expect(view.webContents.executeJavaScript).toHaveBeenCalledWith(
+      expect.stringContaining('{"width":"1080px","height":"720px"}'),
+    );
+    const layoutScript = async (pageWidth: number, pageHeight: number) => {
+      await updatePreviewSurface(owner, {
+        ...id,
+        action: "layout",
+        layout: { ...layout, pageWidth, pageHeight },
+      });
+      return view.webContents.executeJavaScript.mock.lastCall?.[0];
+    };
+    expect(await layoutScript(400, 200)).toContain('"width":"600px","height":"300px"');
+    expect(await layoutScript(0, 0)).not.toContain('"width":');
   } finally {
     disposePreviewSurface("hidden");
   }
