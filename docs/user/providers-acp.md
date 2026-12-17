@@ -85,8 +85,7 @@ are kept. ACP does not describe account isolation, so adding another instance do
 a separate account; use the agent's own configuration to isolate accounts when supported.
 
 If an agent cannot complete its advertised flow remotely, its CLI remains available on the
-server. For example, Codex supports `codex login --device-auth`, and Grok Build supports
-`grok login --device-auth`.
+server. For example, Codex supports `codex login --device-auth`.
 
 ## Models and options
 

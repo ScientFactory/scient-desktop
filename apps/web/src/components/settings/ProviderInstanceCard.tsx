@@ -1448,7 +1448,8 @@ export function ProviderInstanceCard({
 
   const editorHeaderAction = (
     <div className="flex min-w-0 items-center gap-1.5">
-      {onManageConnection && liveProvider ? (
+      {/* A driver this build cannot run has nothing to install, connect or enable. */}
+      {onManageConnection && liveProvider && liveProvider.availability !== "unavailable" ? (
         <ProviderSettingsLifecycleAction
           displayName={displayName}
           environmentId={environmentId}
