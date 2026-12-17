@@ -223,6 +223,7 @@ import Migration0157 from "./Migrations/157_HomeWidgets.ts";
 import Migration0158 from "./Migrations/158_HomeWidgetInlineWorkOutput.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — immutable owned migration identities.
+import Migration0159 from "./Migrations/159_PackedImportEvents.ts";
 import { scientMigrationLedgerProblem } from "./scientMigrationLedger.ts";
 // SCIENT-FORK:END
 
@@ -428,6 +429,7 @@ export const migrationEntries = [
   [156, "PackedHistoryGuards", Migration0156],
   [157, "HomeWidgets", Migration0157],
   [158, "HomeWidgetInlineWorkOutput", Migration0158],
+  [159, "PackedImportEvents", Migration0159],
   // SCIENT-FORK:END
 ] as const;
 

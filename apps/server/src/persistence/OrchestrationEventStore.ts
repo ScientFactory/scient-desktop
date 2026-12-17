@@ -357,7 +357,7 @@ const makeEventStore = Effect.gen(function* () {
   const committedEvents = yield* PubSub.unbounded<ApplicationStoredEvent>();
   const shellChanges = makeShellChangeLog();
   const promptHints = new Map<string, number>();
-  const restoredPayloadJson = sql`CASE
+  const promptPayloadJson = sql`CASE
     WHEN orchestration_events.event_type IN ('subagent.updated', 'turn-item.updated')
       AND json_type(orchestration_events.payload_json, '$.promptSequence') = 'integer'
     THEN json_set(
@@ -369,6 +369,12 @@ const makeEventStore = Effect.gen(function* () {
     )
     ELSE orchestration_events.payload_json
   END`;
+
+  // SCIENT-FORK:START — packed imports never borrow prompts or carry handoff summaries.
+  // Decode once per row, including when replay is only measuring its byte budget.
+  const restoredPayloadJson = sql`CASE WHEN scient_packed IS NOT NULL
+    THEN CAST(scient_unpack_v1(scient_packed) AS TEXT) ELSE ${promptPayloadJson} END`;
+  // SCIENT-FORK:END
 
   const appendProjectEventRow = SqlSchema.findOne({
     Request: AppendProjectEventRequestSchema,
@@ -478,7 +484,9 @@ const makeEventStore = Effect.gen(function* () {
         occurred_at,
         CASE event_type
           WHEN 'context-handoff.updated' THEN ${handoffMetadataSql(sql, sql`payload_json`, sql`'legacy-event:' || event_id`)}
-          WHEN 'turn-item.updated' THEN ${turnItemMetadataSql(sql, restoredPayloadJson)}
+          WHEN 'turn-item.updated' THEN CASE WHEN scient_packed IS NOT NULL
+            THEN CAST(scient_unpack_v1(scient_packed) AS TEXT)
+            ELSE ${turnItemMetadataSql(sql, promptPayloadJson)} END
           ELSE ${restoredPayloadJson} END AS payload_json,
         metadata_json,
         application_event_version,

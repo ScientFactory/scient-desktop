@@ -9,6 +9,7 @@ import { readVolume } from "../../persistence/DatabaseMaintenance.ts";
 import { shareForkPage } from "./ForkBlocks.ts";
 import { packProjectionPage, recordProgress, type Attempt } from "./PackedHistory.ts";
 import { packSummaryPage } from "./SummaryFrames.ts";
+import { packActivityPage, hasActivityPage } from "./PackedActivities.ts";
 import { retireImportPage } from "./RetireImportDuplicates.ts";
 
 const MiB = 1024 * 1024;
@@ -77,7 +78,7 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
   yield* sql.withTransaction(
     Effect.gen(function* () {
       yield* sql`UPDATE scient_storage_progress SET cursor=0,owner='',next_sweep=0,skipped=0
-      WHERE job IN ('turn_items','context_handoffs','forks','summaries','imports') AND
+      WHERE job IN ('turn_items','context_handoffs','forks','summaries','imports','activities') AND
         ((next_sweep>0 AND (next_sweep<=${now} OR next_sweep>${now + WEEK}))
           OR EXISTS(SELECT 1 FROM scient_storage_progress WHERE job='rescan'))`;
       yield* sql`UPDATE scient_storage_progress AS p SET cursor=min(p.cursor,r.cursor)
@@ -135,8 +136,10 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
     ["forks", Effect.suspend(() => shareForkPage(sql, attempt, pacing.smallBatches))],
     ["imports", retireImportPage(sql, attempt)],
     ["summaries", packSummaryPage(sql, between, attempt)],
+    ["activities", Effect.suspend(() => packActivityPage(sql, attempt, pacing.smallBatches))],
   ] as const;
-  const pending = new Set(jobs);
+  const imports = yield* hasActivityPage(sql);
+  const pending = new Set(jobs.filter(([name]) => name !== "activities" || imports));
   // A bounded, in-memory head start for newly settled tools. The regular scan
   // remains authoritative across crashes, edits and reused rowids.
   let tail: { cursor: number; end: number } | undefined;
@@ -191,7 +194,7 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
     }
     for (const job of pending) {
       const [name, page] = job;
-      pacing.phase = pending.size === 1 ? name : "history";
+      pacing.phase = pending.size > 1 ? "history" : name === "activities" ? "imports" : name;
       const work: Effect.Effect<boolean, Effect.Error<typeof page>> = page;
       resetAttempt();
       const result = yield* work.pipe(
@@ -211,8 +214,8 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
               .withTransaction(
                 Effect.gen(function* () {
                   yield* recordProgress(sql, name, cursor, 0, 0, count);
-                  if (name === "forks")
-                    yield* sql`UPDATE scient_storage_progress SET owner=${owner} WHERE job='forks'`;
+                  if (name === "forks" || name === "activities")
+                    yield* sql`UPDATE scient_storage_progress SET owner=${owner} WHERE job=${name}`;
                 }),
               )
               .pipe(timed);

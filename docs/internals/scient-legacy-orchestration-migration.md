@@ -49,6 +49,15 @@ row. A pending revision on the thread or an import or refresh error blocks remov
 counts retired identities per thread and revision. It cannot reconstruct content. Keep the copied
 source, before-images, event identities and reconciliation baselines for future repairs.
 
+Starting with migration 159, maintenance can pack large imported activity events behind the
+pruning boundary while retaining their identities. It skips stream heads. The original event
+and any byte-identical eligible turn item each keep their own checked frame. A later edit to
+the turn item cannot change the baseline for import reconciliation. The event header and the
+turn item header keep folding metadata and set `input.payload` to JSON null so new handoffs
+can still identify imported activities in a thread and its forks. Read events through
+`OrchestrationEventStore` for replay and byte accounting. Use `scient_unpack_v1` on a non-null
+event frame for direct comparisons. Doctor can restore both copies with `--unpack-history`.
+
 Use `scient_read_turn_items` and `scient_read_context_handoffs` for full payloads. After packing,
 the projection tables alone may omit tool output or delivery details. Replacements must clear
 `scient_packed` in the same write. Shared summaries and archived messages can span frames.
