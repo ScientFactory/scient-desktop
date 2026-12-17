@@ -456,6 +456,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         kind: message.kind,
         role: message.role,
         minimumBytes: Buffer.byteLength(message.text),
+        ...(message.usageLimitResume ? { usageLimitResume: true } : {}),
         read: () => Effect.succeed(message as OrchestrationV2HistoricalMessage | null),
       }));
   }
@@ -476,16 +477,22 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
       readonly raw_bytes: number;
       readonly item_id: string;
       readonly kind: string | null;
+      readonly usage_limit_resume: number | null;
     }>`${
+      // Selection order needs upstream's usage-limit resume mark before any body is read.
+      // SummaryFrames never packs a marked body, so a packed body carries no mark.
       shared
         ? sql`SELECT message.position, message.text_bytes AS bytes, body.bytes AS raw_bytes,
             message.item_id, CASE WHEN typeof(body.body)='text' THEN json_extract(body.body, '$.kind')
-              ELSE (SELECT message_kind FROM scient_history_frames WHERE hash=body.hash AND offset=0) END AS kind
+              ELSE (SELECT message_kind FROM scient_history_frames WHERE hash=body.hash AND offset=0) END AS kind,
+            CASE WHEN typeof(body.body)='text' THEN json_extract(body.body, '$.usageLimitResume') END
+              AS usage_limit_resume
           FROM scient_handoff_shared_messages AS message
           JOIN scient_history_bodies AS body ON body.hash = message.body_hash
           WHERE message.source_id = ${source.id} ORDER BY message.position`
         : sql`SELECT position, text_bytes AS bytes, octet_length(payload_json) AS raw_bytes, item_id,
-            json_extract(payload_json, '$.kind') AS kind
+            json_extract(payload_json, '$.kind') AS kind,
+            json_extract(payload_json, '$.usageLimitResume') AS usage_limit_resume
           FROM scient_handoff_legacy_messages WHERE source_id = ${source.id} ORDER BY position`
     }`;
     if (index.length !== source.itemCount)
@@ -499,6 +506,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
       .map((row) => ({
         itemId: row.item_id,
         kind: row.kind ?? "",
+        ...(row.usage_limit_resume === 1 ? { usageLimitResume: true } : {}),
         minimumBytes: row.bytes,
         read: Effect.fn("ContextHistorySource.read")(function* () {
           if (row.raw_bytes > readLimit) return null;
@@ -531,6 +539,16 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
           + octet_length(COALESCE(json_extract(${payload}, '$.providerThreadId'), 'none'))
         END
       + octet_length(json_extract(${payload}, '$.status')) AS minimum_bytes,
+      -- Upstream marks a run's own message when the run resumes after a usage limit. Those run
+      -- fields never change, so delivery reads them instead of storing a copy. A run status
+      -- means the run was known at capture, which is when upstream marks the message.
+      CASE WHEN history.run_status IS NOT NULL
+        AND json_extract(${payload}, '$.type') = 'user_message'
+        AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs AS run
+          WHERE run.run_id = json_extract(${payload}, '$.runId')
+          AND json_extract(run.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL
+          AND json_extract(run.payload_json, '$.userMessageId') = json_extract(${payload}, '$.messageId'))
+        THEN 1 ELSE 0 END AS usage_limit_resume,
       CASE WHEN frozen.item_json IS NULL AND body.item_json IS NULL AND item.scient_packed IS NOT NULL
         THEN (
           -- The correlated subquery decodes just this row once. SQLite otherwise
@@ -577,6 +595,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         ? ("user" as const)
         : ("assistant" as const),
     runStatus: row.run_status,
+    ...(row.usage_limit_resume === 1 ? { usageLimitResume: true } : {}),
     minimumBytes: row.minimum_bytes ?? 0,
     row,
   }));
@@ -591,6 +610,7 @@ interface CapturedItem {
   readonly fork_position: number | null;
   readonly body_id: string | null;
   readonly run_status: string | null;
+  readonly usage_limit_resume: number;
   readonly bytes: number | null;
 }
 
@@ -631,7 +651,11 @@ const capturedMessage = Effect.fn("ContextHistorySource.read")(function* (
   const message = historicalMessage(limitCommandOutput(withReplySources(item)));
   return message === null
     ? null
-    : { ...message, ...(row.run_status === null ? {} : { runStatus: row.run_status }) };
+    : {
+        ...message,
+        ...(row.run_status === null ? {} : { runStatus: row.run_status }),
+        ...(row.usage_limit_resume === 1 ? { usageLimitResume: true } : {}),
+      };
 });
 
 const readContextSummaryPage = Effect.fn("ContextHistory.readSummaryPage")(function* <E = never>(
