@@ -93,7 +93,8 @@ function useSignInLink(environmentId: EnvironmentId) {
     await action();
     setBusy(false);
   };
-  return { request, act, copy, busy, error, setError, copied, reset };
+  const needsConnect = gt`Links need Scient Connect. Turn it on in Settings > Sharing & access.`;
+  return { request, act, copy, busy, error, setError, copied, reset, needsConnect };
 }
 
 // Chat and Accounts can open the same handoff. Closing either dialog clears its input.
@@ -136,7 +137,8 @@ function HandoffLinkDialog({
   onClose: () => void;
 }) {
   const gt = useGT();
-  const { request, act, copy, busy, error, setError, copied } = useSignInLink(environmentId);
+  const { request, act, copy, busy, error, setError, copied, needsConnect } =
+    useSignInLink(environmentId);
   const [code, setCode] = useState("");
   const { handoffId } = handoff;
   const [sharing, setSharing] = useAtom(sharingState(JSON.stringify([environmentId, handoffId])));
@@ -147,7 +149,8 @@ function HandoffLinkDialog({
     if (result?.state === "ready") {
       setSharing("shared");
       await copy(result.url);
-    } else setError(gt`Can't share this sign-in. You can still sign in here.`);
+    } else if (result?.state === "offline") setError(needsConnect);
+    else setError(gt`Can't share this sign-in. You can still sign in here.`);
   };
   const approve = async () => {
     setCode("");
@@ -259,7 +262,8 @@ export function NewProfileSignIn({
   const registry = useContext(RegistryContext);
   const atom = pendingInvitation(environmentId);
   const pending = useAtomValue(atom);
-  const { request, act, copy, busy, error, setError, copied, reset } = useSignInLink(environmentId);
+  const { request, act, copy, busy, error, setError, copied, reset, needsConnect } =
+    useSignInLink(environmentId);
   const [address, setAddress] = useState("");
   const site = publicSite(address);
   const saved = pending?.saved;
@@ -299,7 +303,11 @@ export function NewProfileSignIn({
     if (pending && registry.get(atom) !== pending) return;
     if (pending && result?.state === "saved") return finish(pending, result);
     if (result?.state !== "ready") {
-      setError(gt`Can't create a link for this site. Check the address and try again.`);
+      setError(
+        result?.state === "offline"
+          ? needsConnect
+          : gt`Can't create a link for this site. Check the address and try again.`,
+      );
       return;
     }
     if (!pending && site) {

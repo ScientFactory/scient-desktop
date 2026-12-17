@@ -209,8 +209,8 @@ Approve only a browser you opened. Revoke the link to disconnect it.
 
 To start with an empty profile, open **Browser profiles** and choose the
 sign-in link option under **Add profile**. Enter the public HTTPS sign-in
-address and copy the link. This requires a running computer with a managed
-HTTPS connection. The link expires after three minutes.
+address and copy the link. Links need Scient Connect, under **Settings → Sharing
+& access**, and this computer running. A link expires after three minutes.
 
 The person opening a new profile link should check the computer and site.
 Choosing **Finish** lets the computer keep the website's cookies in a separate

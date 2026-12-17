@@ -1449,7 +1449,8 @@ export const AccountSignInLinkInput = Schema.Union([
 ]);
 export type AccountSignInLinkInput = typeof AccountSignInLinkInput.Type;
 export const AccountSignInLinkResult = Schema.Union([
-  Schema.Struct({ state: Schema.Literals(["unavailable", "approved", "cancelled"]) }),
+  // "offline": this computer has no Scient Connect address a link could point to.
+  Schema.Struct({ state: Schema.Literals(["unavailable", "offline", "approved", "cancelled"]) }),
   Schema.Struct({
     state: Schema.Literal("ready"),
     handoffId: TrimmedNonEmptyString,

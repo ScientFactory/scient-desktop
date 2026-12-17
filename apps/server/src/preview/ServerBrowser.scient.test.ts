@@ -1780,9 +1780,10 @@ it.live(
         yield* browserHostReady;
         const { service } = yield* makeHarness();
         const { privateSignIns } = yield* service.signInAttempts;
-        privateSignIns.configure(Effect.succeed("lab.example.org"), "Lab");
         const start = (url: string) =>
           ownerSignInLink(service, browser, { action: "new", url }, Effect.succeed(true));
+        expect(yield* start(url)).toEqual({ state: "offline" });
+        privateSignIns.configure(Effect.succeed("lab.example.org"), "Lab");
         for (const bad of [
           "https://localhost",
           "http://example.org",

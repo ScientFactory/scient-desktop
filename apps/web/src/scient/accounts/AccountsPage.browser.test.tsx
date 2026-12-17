@@ -1015,6 +1015,7 @@ it.each([false, true])(
     state.clipboard.mockReset().mockResolvedValue(true);
     state.link
       .mockReset()
+      .mockResolvedValueOnce({ ok: true, value: { state: "offline" } })
       .mockResolvedValueOnce({
         ok: true,
         value: { state: "ready", handoffId, url, expiresAt: "2099-10-27T00:03:00Z" },
@@ -1046,8 +1047,13 @@ it.each([false, true])(
     await address.fill("https://example.org/login");
     expect(state.link).not.toHaveBeenCalled();
     await create.click();
-    expect(state.clipboard).toHaveBeenCalledWith(url);
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("Links need Scient Connect. Turn it on in Settings > Sharing & access.");
+    await create.click();
+    await expect.poll(() => state.clipboard.mock.calls).toEqual([[url]]);
     expect(state.link.mock.calls).toEqual([
+      [{ action: "new", url: "https://example.org/login" }],
       [{ action: "new", url: "https://example.org/login" }],
       [{ action: "status", handoffId }],
     ]);

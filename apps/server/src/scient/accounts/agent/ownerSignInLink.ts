@@ -16,6 +16,7 @@ export type LinkBrowser = Pick<
   "openIsolatedSignIn" | "canShareSignIn" | "clearProfile"
 >;
 const unavailable = { state: "unavailable" } as const;
+const offline = { state: "offline" } as const;
 
 export const ownerSignInLink = Effect.fn("Accounts.ownerSignInLink")(function* (
   accounts: AccountsServiceShape,
@@ -26,7 +27,8 @@ export const ownerSignInLink = Effect.fn("Accounts.ownerSignInLink")(function* (
   const { privateSignIns: registry } = yield* accounts.signInAttempts;
   if (input.action === "new") {
     const site = signInSite(input.url);
-    if (!site || !browser.openIsolatedSignIn || !(yield* registry.available())) return unavailable;
+    if (!site || !browser.openIsolatedSignIn) return unavailable;
+    if (!(yield* registry.available())) return offline;
     const tab = yield* browser.openIsolatedSignIn(input.url);
     if (!tab) return unavailable;
     const permitted = trusted.pipe(Effect.map((allowed) => allowed && tab.active()));
@@ -74,12 +76,8 @@ export const ownerSignInLink = Effect.fn("Accounts.ownerSignInLink")(function* (
     return (yield* registry.approveCard(id, input.code)) ? { state: "approved" } : unavailable;
   if (input.action === "cancel") return registry.cancel(id) ? { state: "cancelled" } : unavailable;
   const existing = yield* registry.status(id);
-  if (
-    input.action === "status" ||
-    existing.state !== "unavailable" ||
-    !(yield* registry.available())
-  )
-    return existing;
+  if (input.action === "status" || existing.state !== "unavailable") return existing;
+  if (!(yield* registry.available())) return offline;
   const read = accounts.snapshot.pipe(
     Effect.map((state) => state.handoffs?.find((item) => item.handoffId === id)),
     Effect.orElseSucceed(() => undefined),
