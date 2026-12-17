@@ -91,21 +91,6 @@
       ]
     },
     {
-      "driver": "grok",
-      "t3CodeRange": ">=0.0.42",
-      "recommendedRange": ">=1.0.13",
-      "ranges": [
-        {
-          "range": ">=1.0.13",
-          "status": "supported"
-        },
-        {
-          "range": "<1.0.13",
-          "status": "broken"
-        }
-      ]
-    },
-    {
       "driver": "opencode",
       "t3CodeRange": ">=0.0.42 <0.6.18",
       "versionPattern": "^(\\d+\\.\\d+\\.\\d+)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",

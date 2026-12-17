@@ -16,10 +16,8 @@ import {
 import {
   AcpRegistryDriver,
   FxDriver,
-  GrokDriver,
   KiroDriver,
   type AcpRegistryCompositionEnv,
-  type GrokCompositionRequirements,
 } from "./AppProviderDriverComposition.ts";
 import { OpenCodeDriver, type OpenCodeCompositionEnv } from "./OpenCodeDriverComposition.ts";
 import { PiDriver, type PiCompositionRequirements } from "./PiDriverComposition.ts";
@@ -37,7 +35,6 @@ export type BuiltInDriversEnv =
   | CursorDriverCompositionEnv
   | DroidDriverEnv
   | FxDriverEnv
-  | GrokCompositionRequirements
   | KiroDriverEnv
   | OpenCodeCompositionEnv
   | OmpDriverEnv
@@ -54,7 +51,6 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   ClaudeDriver,
   CursorDriver,
   DroidDriver,
-  GrokDriver,
   FxDriver,
   OpenCodeDriver,
   KiroDriver,
@@ -67,7 +63,6 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
 export type BuiltInUsageReadersEnv =
   | ProviderUsageReaderEnv<typeof ClaudeDriver>
   | ProviderUsageReaderEnv<typeof CodexDriver>
-  | ProviderUsageReaderEnv<typeof GrokDriver>
   | ProviderUsageReaderEnv<typeof OpenCodeDriver>
   | ProviderUsageReaderEnv<typeof AntigravityDriver>
   | ProviderUsageReaderEnv<typeof CursorDriver>
@@ -84,7 +79,6 @@ export const BUILT_IN_USAGE_DRIVERS: ReadonlyArray<
 > = [
   ClaudeDriver,
   CodexDriver,
-  GrokDriver,
   PiDriver,
   OpenCodeDriver,
   MuseDriver,

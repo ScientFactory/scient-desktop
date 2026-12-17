@@ -185,22 +185,30 @@ describe("ClientSettings quit confirmation", () => {
 });
 
 describe("provider enabled defaults", () => {
-  // SCIENT-FORK:START — Scient enables Cursor by default, so Grok is the off-by-default driver.
+  // SCIENT-FORK:START — Scient enables Cursor by default, so OpenCode is the off-by-default driver.
   it("resolves instance enabled state with explicit false winning", () => {
-    const grok = ProviderDriverKind.make("grok");
+    const opencode = ProviderDriverKind.make("opencode");
     const codex = ProviderDriverKind.make("codex");
-    expect(resolveProviderInstanceEnabled({ driver: grok, config: {} })).toBe(false);
+    expect(resolveProviderInstanceEnabled({ driver: opencode, config: {} })).toBe(false);
     expect(resolveProviderInstanceEnabled({ driver: codex, config: {} })).toBe(true);
     expect(
       resolveProviderInstanceEnabled({ driver: ProviderDriverKind.make("ollama"), config: {} }),
     ).toBe(true);
-    expect(resolveProviderInstanceEnabled({ driver: grok, enabled: true, config: {} })).toBe(true);
+    expect(resolveProviderInstanceEnabled({ driver: opencode, enabled: true, config: {} })).toBe(
+      true,
+    );
     expect(resolveProviderInstanceEnabled({ driver: codex, enabled: false, config: {} })).toBe(
       false,
     );
-    expect(resolveProviderInstanceEnabled({ driver: grok, config: { enabled: true } })).toBe(true);
+    expect(resolveProviderInstanceEnabled({ driver: opencode, config: { enabled: true } })).toBe(
+      true,
+    );
     expect(
-      resolveProviderInstanceEnabled({ driver: grok, enabled: true, config: { enabled: false } }),
+      resolveProviderInstanceEnabled({
+        driver: opencode,
+        enabled: true,
+        config: { enabled: false },
+      }),
     ).toBe(false);
     expect(
       resolveProviderInstanceEnabled({ driver: codex, enabled: false, config: { enabled: true } }),
@@ -293,22 +301,19 @@ describe("resolveReportedProviderEnabled", () => {
     expect(
       resolveReportedProviderEnabled(settings, null, { ...live, auth: { status: "unknown" } }),
     ).toBe(true);
-    // SCIENT-FORK:START — Scient keeps the Grok driver, so a signed-out or unavailable Grok follows
-    // its settings like any other provider.
     expect(
       resolveReportedProviderEnabled(settings, null, {
         ...live,
         auth: { status: "unauthenticated" },
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       resolveReportedProviderEnabled(settings, null, {
         ...live,
         installed: false,
         availability: "unavailable",
       }),
-    ).toBe(true);
-    // SCIENT-FORK:END
+    ).toBe(false);
   });
 
   it("still honors every off switch for a live legacy Grok", () => {

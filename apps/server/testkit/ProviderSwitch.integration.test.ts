@@ -67,11 +67,7 @@ import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "../src/orchestration-v2/ProviderSessionManager.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import {
-  CLAUDE_MODEL_SELECTION,
-  CODEX_MODEL_SELECTION,
-  GROK_MODEL_SELECTION,
-} from "./fixtures/shared.ts";
+import { CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION } from "./fixtures/shared.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -83,7 +79,11 @@ const threadId = ThreadId.make("thread:provider-switch");
 const projectId = ProjectId.make("project:provider-switch");
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
-const GROK_DRIVER = ProviderDriverKind.make("acp");
+const ACP_DRIVER = ProviderDriverKind.make("acp");
+const ACP_MODEL_SELECTION = {
+  instanceId: ProviderInstanceId.make("acp"),
+  model: "default",
+} satisfies ModelSelection;
 
 interface CapturedTurn {
   readonly driver: ProviderDriverKind;
@@ -709,14 +709,14 @@ describe("orchestration v2 provider switching", () => {
         const source = scenario.native
           ? CODEX_MODEL_SELECTION
           : {
-              ...GROK_MODEL_SELECTION,
+              ...ACP_MODEL_SELECTION,
               instanceId: ProviderInstanceId.make("acp-source"),
             };
-        const target = scenario.native ? CLAUDE_MODEL_SELECTION : GROK_MODEL_SELECTION;
+        const target = scenario.native ? CLAUDE_MODEL_SELECTION : ACP_MODEL_SELECTION;
         const registry = ProviderAdapterRegistry.layerFromAdapters([
           makeTestAdapter({
             instanceId: source.instanceId,
-            driver: scenario.native ? CODEX_DRIVER : GROK_DRIVER,
+            driver: scenario.native ? CODEX_DRIVER : ACP_DRIVER,
             capabilities: scenario.native ? CodexProviderCapabilities : AcpProviderCapabilities,
             modelSelection: source,
             responseByRunOrdinal: {},
@@ -726,7 +726,7 @@ describe("orchestration v2 provider switching", () => {
           }),
           makeTestAdapter({
             instanceId: target.instanceId,
-            driver: scenario.native ? CLAUDE_DRIVER : GROK_DRIVER,
+            driver: scenario.native ? CLAUDE_DRIVER : ACP_DRIVER,
             capabilities: scenario.native ? ClaudeProviderCapabilities : AcpProviderCapabilities,
             modelSelection: target,
             responseByRunOrdinal: { 4: editReply },
@@ -2554,10 +2554,10 @@ describe("orchestration v2 provider switching", () => {
           "lost-native-session-on-start",
           [
             makeTestAdapter({
-              instanceId: GROK_MODEL_SELECTION.instanceId,
-              driver: GROK_DRIVER,
+              instanceId: ACP_MODEL_SELECTION.instanceId,
+              driver: ACP_DRIVER,
               capabilities: AcpProviderCapabilities,
-              modelSelection: GROK_MODEL_SELECTION,
+              modelSelection: ACP_MODEL_SELECTION,
               responseByRunOrdinal: {},
               capturedTurns,
               loseNativeSessionOnce,
@@ -2566,10 +2566,10 @@ describe("orchestration v2 provider switching", () => {
           ],
           ({ orchestrator, dispatchRequest, awaitSettled }) =>
             Effect.gen(function* () {
-              yield* dispatchRequest(1, GROK_MODEL_SELECTION);
+              yield* dispatchRequest(1, ACP_MODEL_SELECTION);
               yield* awaitSettled(1);
               yield* Ref.set(loseNativeSessionOnce, true);
-              yield* dispatchRequest(2, GROK_MODEL_SELECTION);
+              yield* dispatchRequest(2, ACP_MODEL_SELECTION);
               yield* awaitSettled(2);
 
               const projection = yield* orchestrator.getThreadProjection(threadId);
@@ -2600,10 +2600,10 @@ describe("orchestration v2 provider switching", () => {
           "lost-native-session-transport",
           [
             makeTestAdapter({
-              instanceId: GROK_MODEL_SELECTION.instanceId,
-              driver: GROK_DRIVER,
+              instanceId: ACP_MODEL_SELECTION.instanceId,
+              driver: ACP_DRIVER,
               capabilities: AcpProviderCapabilities,
-              modelSelection: GROK_MODEL_SELECTION,
+              modelSelection: ACP_MODEL_SELECTION,
               responseByRunOrdinal: {},
               capturedTurns,
               loseNativeSessionOnce,
@@ -2616,10 +2616,10 @@ describe("orchestration v2 provider switching", () => {
           ],
           ({ orchestrator, dispatchRequest, awaitSettled }) =>
             Effect.gen(function* () {
-              yield* dispatchRequest(1, GROK_MODEL_SELECTION);
+              yield* dispatchRequest(1, ACP_MODEL_SELECTION);
               yield* awaitSettled(1);
               yield* Ref.set(loseNativeSessionOnce, true);
-              yield* dispatchRequest(2, GROK_MODEL_SELECTION);
+              yield* dispatchRequest(2, ACP_MODEL_SELECTION);
               yield* awaitSettled(2);
 
               const projection = yield* orchestrator.getThreadProjection(threadId);
@@ -2642,10 +2642,10 @@ describe("orchestration v2 provider switching", () => {
   it.live.each([
     {
       name: "an ACP rollback that starts a fresh agent session",
-      instanceId: GROK_MODEL_SELECTION.instanceId,
-      driver: GROK_DRIVER,
+      instanceId: ACP_MODEL_SELECTION.instanceId,
+      driver: ACP_DRIVER,
       capabilities: AcpProviderCapabilities,
-      modelSelection: GROK_MODEL_SELECTION,
+      modelSelection: ACP_MODEL_SELECTION,
       rollback: "replaces_native_thread",
       failResumeAfterRollback: false,
       history: "plain",
@@ -2679,10 +2679,10 @@ describe("orchestration v2 provider switching", () => {
     },
     {
       name: "an ACP rollback where no attempt recorded its native session",
-      instanceId: GROK_MODEL_SELECTION.instanceId,
-      driver: GROK_DRIVER,
+      instanceId: ACP_MODEL_SELECTION.instanceId,
+      driver: ACP_DRIVER,
       capabilities: AcpProviderCapabilities,
-      modelSelection: GROK_MODEL_SELECTION,
+      modelSelection: ACP_MODEL_SELECTION,
       rollback: "replaces_native_thread",
       failResumeAfterRollback: false,
       history: "legacy_all_turns",
@@ -2691,10 +2691,10 @@ describe("orchestration v2 provider switching", () => {
     },
     {
       name: "an ACP rollback of a forked thread to its baseline",
-      instanceId: GROK_MODEL_SELECTION.instanceId,
-      driver: GROK_DRIVER,
+      instanceId: ACP_MODEL_SELECTION.instanceId,
+      driver: ACP_DRIVER,
       capabilities: AcpProviderCapabilities,
-      modelSelection: GROK_MODEL_SELECTION,
+      modelSelection: ACP_MODEL_SELECTION,
       rollback: "replaces_native_thread",
       failResumeAfterRollback: false,
       history: "forked_to_baseline",
@@ -2728,10 +2728,10 @@ describe("orchestration v2 provider switching", () => {
     },
     {
       name: "an ACP rollback in a thread restarted with fresh context",
-      instanceId: GROK_MODEL_SELECTION.instanceId,
-      driver: GROK_DRIVER,
+      instanceId: ACP_MODEL_SELECTION.instanceId,
+      driver: ACP_DRIVER,
       capabilities: AcpProviderCapabilities,
-      modelSelection: GROK_MODEL_SELECTION,
+      modelSelection: ACP_MODEL_SELECTION,
       rollback: "replaces_native_thread",
       failResumeAfterRollback: false,
       history: "after_fresh_context",
@@ -2996,7 +2996,7 @@ describe("orchestration v2 provider switching", () => {
     [
       "an ACP start that rejected the model",
       new ProviderAdapter.ProviderAdapterTurnStartError({
-        driver: GROK_DRIVER,
+        driver: ACP_DRIVER,
         threadId,
         providerThreadId: ProviderThreadId.make("provider-thread:acp-refused-start"),
         runId: RunId.make("run:acp-refused-start"),
@@ -3578,10 +3578,10 @@ describe("orchestration v2 provider switching", () => {
               capturedTurns,
             }),
             makeTestAdapter({
-              instanceId: GROK_MODEL_SELECTION.instanceId,
-              driver: GROK_DRIVER,
+              instanceId: ACP_MODEL_SELECTION.instanceId,
+              driver: ACP_DRIVER,
               capabilities: AcpProviderCapabilities,
-              modelSelection: GROK_MODEL_SELECTION,
+              modelSelection: ACP_MODEL_SELECTION,
               responseByRunOrdinal: { 2: "Implemented.", 3: "Continued." },
               capturedTurns,
             }),
@@ -3630,10 +3630,10 @@ describe("orchestration v2 provider switching", () => {
             });
             yield* dispatch("source", originalPrompt, CODEX_MODEL_SELECTION);
             yield* waitForRun(1);
-            yield* dispatch("slash", firstMessage, GROK_MODEL_SELECTION);
+            yield* dispatch("slash", firstMessage, ACP_MODEL_SELECTION);
             yield* waitForRun(2);
             const slashTurn = (yield* Ref.get(capturedTurns)).at(-1)!;
-            assert.equal(slashTurn.driver, GROK_DRIVER);
+            assert.equal(slashTurn.driver, ACP_DRIVER);
             if (!verbatim) {
               assert.include(slashTurn.text, originalPrompt);
               assert.include(slashTurn.text, `User message:\n${firstMessage}`);
@@ -3645,7 +3645,7 @@ describe("orchestration v2 provider switching", () => {
               "ACP only expands a native slash command when the prompt starts with it",
             );
 
-            yield* dispatch("next", "Continue", GROK_MODEL_SELECTION);
+            yield* dispatch("next", "Continue", ACP_MODEL_SELECTION);
             yield* waitForRun(3);
             const next = (yield* Ref.get(capturedTurns)).at(-1)!;
             assert.include(next.text, originalPrompt);

@@ -4936,6 +4936,7 @@
   "d9d985895fec59a3": "Vos paramètres Claude désactivent le mode Auto.",
   "ee9ff58cbf4e181d": "Les paramètres Claude de ce projet désactivent le mode Auto.",
   "4066a6fa46581d96": "Les paramètres de Claude désactivent le mode Auto.",
+  "50d1e3c0765b2cc7": "Grok Build ne peut pas restreindre l'accès aux fichiers sous Windows.",
   "38a44e5419e8155a": [
     "La politique de ",
     ["organization"],
@@ -9176,7 +9177,7 @@
   "89e943b7b71b1bef": "Cette connexion n’a pas accès aux diagnostics et à l’utilisation.",
   "9f57a1daf0a75a15": "Historique de sessions et connexion",
   "a8c1a1e41c6653b5": "Base de données d’utilisation et clé Go",
-  "38d3b175ee996092": "Utilisation du compte depuis Cursor",
+  "ecd9aae1a8d3b727": "Utilisation du compte depuis Grok Build",
   "991b6ef93df44316": "Historique de sessions",
   "ffe2543835965fb9": ["Mise à jour de ", ["provider"], "…"],
   "5bf4e4a7d3901fc7": ["Mise à jour de ", ["count"], " fournisseurs…"],

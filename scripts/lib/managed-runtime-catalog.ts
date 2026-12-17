@@ -20,7 +20,6 @@ import {
   resolveReviewedCodexArtifact,
   resolveReviewedCursorArtifact,
   resolveReviewedDroidArtifact,
-  resolveReviewedGrokArtifact,
   isSupportedOmpMajor,
   OMP_SUPPORTED_MAJOR,
   resolveReviewedOmpArtifact,
@@ -115,7 +114,6 @@ const policyResolvers: Readonly<Record<ManagedRuntimeProvider, PolicyResolver>> 
   antigravity: resolveAntigravityCliPolicy,
   cursor: resolveReviewedCursorArtifact,
   droid: resolveReviewedDroidArtifact,
-  grok: resolveReviewedGrokArtifact,
   pi: resolveReviewedPiArtifact,
   omp: resolveReviewedOmpArtifact,
   scient: resolveScientAgentArtifactPolicy,
@@ -740,10 +738,6 @@ export function parseDroidStableVersion(source: string): string {
   return strictVersion(version, "Factory release feed");
 }
 
-export function parseGrokStableVersion(source: string): string {
-  return strictVersion(source, "Grok stable channel");
-}
-
 async function discoverCodex(fetch_: Fetch): Promise<ManagedRuntimeCatalogProviderData> {
   const channel = record(
     await metadataJson(fetch_, "https://releases.openai.com/codex/channels/latest"),
@@ -946,26 +940,6 @@ async function discoverDroid(fetch_: Fetch): Promise<ManagedRuntimeCatalogProvid
     ] as const;
   });
   return candidateProvider({ provider: "droid", version, artifacts: Object.fromEntries(entries) });
-}
-
-async function discoverGrok(fetch_: Fetch): Promise<ManagedRuntimeCatalogProviderData> {
-  const version = parseGrokStableVersion(await metadataText(fetch_, "https://x.ai/cli/stable"));
-  const entries = await mapConcurrent(policyEntries("grok"), 2, async ({ key, policy }) => {
-    const bundled = resolveReviewedGrokArtifact(policy.target);
-    if (!bundled) throw new Error(`Grok ${key} has no reviewed packaging baseline.`);
-    const url = bundled.url.replace(bundled.version, version);
-    const release = await artifactDigest(fetch_, url, "sha512");
-    return [
-      key,
-      {
-        artifactName: policy.artifactName.replace(bundled.version, version),
-        url,
-        checksum: { algorithm: "sha512" as const, digest: release.digest },
-        size: release.size,
-      },
-    ] as const;
-  });
-  return candidateProvider({ provider: "grok", version, artifacts: Object.fromEntries(entries) });
 }
 
 async function discoverPi(fetch_: Fetch): Promise<ManagedRuntimeCatalogProviderData> {
@@ -1263,7 +1237,6 @@ const discoverers: Readonly<
   antigravity: discoverAntigravity,
   cursor: discoverCursor,
   droid: discoverDroid,
-  grok: discoverGrok,
   pi: discoverPi,
   omp: discoverOmp,
   scient: discoverScientAgent,
@@ -1521,8 +1494,6 @@ async function discoverLatestVersion(
       return parseCursorInstallerVersion(await metadataText(fetch_, "https://cursor.com/install"));
     case "droid":
       return parseDroidStableVersion(await metadataText(fetch_, DROID_LATEST_VERSION_URL));
-    case "grok":
-      return parseGrokStableVersion(await metadataText(fetch_, "https://x.ai/cli/stable"));
     case "pi": {
       const release = record(
         await metadataJson(

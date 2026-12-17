@@ -993,7 +993,7 @@ function migrateLegacySourceControlSettings(
 }
 
 const HISTORY_RESTORED_DRIVERS: ReadonlySet<ProviderDriverKind> = new Set(
-  ["cursor", "droid", "grok", "opencode"].map((driver) => ProviderDriverKind.make(driver)),
+  ["cursor", "droid", "opencode"].map((driver) => ProviderDriverKind.make(driver)),
 );
 
 /** Explicit provider instances win over legacy blobs; drop blobs matching fresh defaults.
@@ -1550,13 +1550,13 @@ const make = Effect.gen(function* () {
         provider_name AS "providerName",
         provider_instance_id AS "providerInstanceId"
       FROM projection_thread_sessions
-      WHERE provider_name IN ('cursor', 'droid', 'grok', 'opencode')
+      WHERE provider_name IN ('cursor', 'droid', 'opencode')
       UNION
       SELECT DISTINCT
         provider_name AS "providerName",
         provider_instance_id AS "providerInstanceId"
       FROM provider_session_runtime
-      WHERE provider_name IN ('cursor', 'droid', 'grok', 'opencode')
+      WHERE provider_name IN ('cursor', 'droid', 'opencode')
     `.pipe(
       NodeSqliteClient.readOnly,
       Effect.mapError(

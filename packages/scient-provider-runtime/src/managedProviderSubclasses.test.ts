@@ -7,12 +7,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { resolveReviewedAntigravityArtifact } from "./antigravityManifest.ts";
 import { resolveReviewedDroidArtifact } from "./droidManifest.ts";
-import { resolveReviewedGrokArtifact } from "./grokManifest.ts";
-import {
-  ManagedAntigravityRuntime,
-  ManagedDroidRuntime,
-  ManagedGrokRuntime,
-} from "./managedRuntimes.ts";
+import { ManagedAntigravityRuntime, ManagedDroidRuntime } from "./managedRuntimes.ts";
 
 const temporaryRoots: string[] = [];
 
@@ -35,12 +30,6 @@ const providers = [
     name: "Antigravity",
     Runtime: ManagedAntigravityRuntime,
     resolve: resolveReviewedAntigravityArtifact,
-    algorithm: "sha512",
-  },
-  {
-    name: "Grok",
-    Runtime: ManagedGrokRuntime,
-    resolve: resolveReviewedGrokArtifact,
     algorithm: "sha512",
   },
 ] as const;

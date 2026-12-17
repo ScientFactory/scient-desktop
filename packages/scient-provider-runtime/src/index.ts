@@ -2,7 +2,6 @@ export * from "./codexManifest.ts";
 export * from "./claudeManifest.ts";
 export * from "./antigravityManifest.ts";
 export * from "./antigravityAcpCatalog.ts";
-export * from "./grokManifest.ts";
 export * from "./piManifest.ts";
 export * from "./ompManifest.ts";
 export * from "./scientAgentManifest.ts";

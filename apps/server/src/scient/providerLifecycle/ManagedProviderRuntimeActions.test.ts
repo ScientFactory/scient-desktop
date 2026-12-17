@@ -191,9 +191,6 @@ describe("managed provider runtime policy", () => {
 
   it("reads each provider's own version output", () => {
     expect(parseConfiguredRuntimeVersion("claudeAgent", "2.1.286 (Claude Code)\n")).toBe("2.1.286");
-    expect(parseConfiguredRuntimeVersion("grok", "grok 1.0.40 (eb1a2256660d) [stable]\n")).toBe(
-      "1.0.40",
-    );
     expect(parseConfiguredRuntimeVersion("omp", "omp/18.3.1\n")).toBe("18.3.1");
     expect(parseConfiguredRuntimeVersion("droid", "0.230.0\n")).toBe("0.230.0");
     expect(parseConfiguredRuntimeVersion("cursor", "2026.08.11-e8db854\n")).toBe(

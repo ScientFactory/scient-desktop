@@ -19,7 +19,6 @@ export const MANAGED_RUNTIME_POLICY: Readonly<
   antigravityAcp: { revision: 2, historicalRevisions: [1] },
   cursor: { revision: 1, historicalRevisions: [] },
   droid: { revision: 1, historicalRevisions: [] },
-  grok: { revision: 1, historicalRevisions: [] },
   pi: { revision: 1, historicalRevisions: [] },
   omp: { revision: 1, historicalRevisions: [] },
   scient: { revision: 1, historicalRevisions: [] },

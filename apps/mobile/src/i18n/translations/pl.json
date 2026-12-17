@@ -5083,6 +5083,7 @@
   "d9d985895fec59a3": "Twoje ustawienia Claude wyłączają tryb automatyczny.",
   "ee9ff58cbf4e181d": "Ustawienia Claude tego projektu wyłączają tryb automatyczny.",
   "4066a6fa46581d96": "Ustawienia Claude wyłączają tryb automatyczny.",
+  "50d1e3c0765b2cc7": "Grok Build nie może ograniczyć dostępu do plików w systemie Windows.",
   "38a44e5419e8155a": [
     "Polityka ",
     ["organization"],
@@ -9978,7 +9979,7 @@
   "89e943b7b71b1bef": "To połączenie nie ma dostępu do diagnostyki i użycia.",
   "9f57a1daf0a75a15": "Historia sesji i dane logowania",
   "a8c1a1e41c6653b5": "Baza danych użycia i klucz Go",
-  "38d3b175ee996092": "Użycie konta z Cursor",
+  "ecd9aae1a8d3b727": "Użycie konta z Grok Build",
   "991b6ef93df44316": "Historia sesji",
   "ffe2543835965fb9": ["Aktualizowanie ", ["provider"], "…"],
   "5bf4e4a7d3901fc7": ["Aktualizowanie ", ["count"], " dostawców…"],

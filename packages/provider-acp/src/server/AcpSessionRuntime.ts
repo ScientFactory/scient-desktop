@@ -1104,7 +1104,7 @@ export class AcpSessionRuntime extends Context.Service<
     /**
      * Authenticates an initialized ACP connection without creating a session.
      * Accepts a bare method id or the full request payload; the payload form is
-     * what carries provider `_meta` (Grok sign-in, Droid headless probes).
+     * what carries provider `_meta` (Droid headless probes).
      */
     readonly authenticate: (
       payload: EffectAcpSchema.AuthenticateRequest | string,

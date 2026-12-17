@@ -38,8 +38,6 @@ import {
 export { parseSessionModeState, type AcpSessionMode, type AcpSessionModeState };
 
 // Modes were removed from ACP v2, so the v1 wire schema is the source of truth.
-// SCIENT-FORK: Scient's Grok provider reads the model state from initialize.
-const isSessionModelState = Schema.is(EffectAcpSchema.SessionModelState);
 const isSessionModeState = Schema.is(EffectAcpSchemaV1.SessionModeState);
 
 export interface AcpToolCallState {
@@ -1744,15 +1742,6 @@ export const waitForSessionLoadReplayIdle = Effect.fn(
     yield* Effect.sleep(pollInterval);
   }
 });
-
-// SCIENT-FORK: Scient's Grok provider reads the model state from initialize.
-export function sessionModelStateFromInitialize(
-  initializeResult: EffectAcpSchema.InitializeResponse,
-): EffectAcpSchema.SessionModelState | undefined {
-  const meta = initializeResult._meta;
-  const modelState = isRecord(meta) ? meta.modelState : undefined;
-  return isSessionModelState(modelState) ? modelState : undefined;
-}
 
 export function syntheticLoadSessionResponseFromInitialize(
   initializeResult: EffectAcpSchema.InitializeResponse,
