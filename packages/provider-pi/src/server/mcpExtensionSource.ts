@@ -1395,7 +1395,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   registerConnectorTools();
   // SCIENT-FORK:END
 
-  const reconcileDiscovery = (ctx: Pick<ExtensionContext, "model">) => {
+  const reconcileDiscovery = (ctx?: Pick<ExtensionContext, "model">) => {
     if (!supportsExposure) return;
     // A disabled or replaced search builtin cannot discover deferred tools.
     const hasToolSearch = hasBuiltinToolSearch();
@@ -1409,7 +1409,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     // in history or guidance. Eagerly load bridge schemas, including after tree
     // restores, while retaining deferred exposure for Pi's allowlist rules.
     // Pi still applies --tools/--exclude-tools to this active loadout.
-    const eagerSchemas = ctx.model?.api === "openai-completions";
+    const eagerSchemas = ctx?.model?.api === "openai-completions";
     const required = [
       ...(hasToolSearch ? ["tool_search"] : []),
       ...(eagerSchemas ? catalog.map((tool) => modelToolName(tool.name)) : []),
@@ -1429,7 +1429,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
   pi.on("model_select", (_event, ctx) => reconcileDiscovery(ctx));
   pi.on("session_start", async (_event, ctx) => {
-    reconcileDiscovery(ctx);
+    // Scient selects the thread's model over RPC after session_start. Eager tools
+    // loaded for Pi's default model would stay active after that switch.
+    reconcileDiscovery();
     try {
       await ensureStarted();
       migrateLegacyToolLoadout();

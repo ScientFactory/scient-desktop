@@ -34,6 +34,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { applyAutomaticModelDefaults } from "@t3tools/shared/model";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
@@ -117,6 +118,7 @@ export class ProviderRegistryRefreshError extends Schema.TaggedError<ProviderReg
 
 export interface ProviderRegistryShape {
   readonly getProviders: Effect.Effect<ReadonlyArray<ServerProvider>>;
+  readonly preloadAdapter: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
 
   readonly refresh: (provider?: ProviderDriverKind) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
@@ -703,7 +705,11 @@ export const mergeProviderSnapshot = (
 const haveProvidersChanged = (
   previousProviders: ReadonlyArray<ServerProvider>,
   nextProviders: ReadonlyArray<ServerProvider>,
-): boolean => !Equal.equals(previousProviders, nextProviders);
+): boolean =>
+  !Equal.equals(previousProviders, nextProviders) ||
+  nextProviders.some(
+    (provider, index) => usageProbeTime(provider) !== usageProbeTime(previousProviders[index]!),
+  );
 
 const correlateSnapshotWithSource = (
   source: ProviderSnapshotSource,
@@ -2078,11 +2084,22 @@ export const layer = Layer.effect(
       ),
     ).pipe(Effect.forkScoped);
 
+    const preloadAdapter = Effect.fn("ProviderRegistry.preloadAdapter")(function* (
+      instanceId: ProviderInstanceId,
+    ) {
+      const instance = yield* instanceRegistry.getInstance(instanceId);
+      if (instance?.enabled && instance.orchestrationAdapter.preload) {
+        yield* instance.orchestrationAdapter.preload;
+      }
+      return instance;
+    });
+
     const runtimeModeLimits = Effect.fn("ProviderRegistry.runtimeModeLimits")(function* (input: {
       readonly instanceId: ProviderInstanceId;
       readonly scanCwd: string;
     }) {
-      const instance = yield* instanceRegistry.getInstance(input.instanceId);
+      // Draft threads have no subscription yet. The composer asks for limits on provider selection.
+      const instance = yield* preloadAdapter(input.instanceId);
       return instance?.runtimeModeLimitsForCwd === undefined
         ? []
         : yield* instance.runtimeModeLimitsForCwd(input.scanCwd);
@@ -2273,6 +2290,7 @@ export const layer = Layer.effect(
         refreshWorkspaceSnapshot(input).pipe(Effect.catchCause(recoverRefreshFailure)),
       prepareUpdate,
       refreshAfterUpdate,
+      preloadAdapter: (instanceId) => preloadAdapter(instanceId).pipe(Effect.asVoid),
       runtimeModeLimits,
       invalidateModelCaches,
       refreshModelCatalog: refreshModelCatalog().pipe(
@@ -2309,6 +2327,7 @@ export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
   ProviderRegistry,
   ProviderRegistry.of({
     getProviders: Effect.succeed([]),
+    preloadAdapter: Effect.fn("ProviderRegistry.preloadAdapter")(() => Effect.void),
     refresh: Effect.fn("ProviderRegistry.refresh")(() => Effect.succeed([])),
     refreshInstance: Effect.fn("ProviderRegistry.refreshInstance")(() => Effect.succeed([])),
     reloadSecretsAndRefresh: Effect.fn("ProviderRegistry.reloadSecretsAndRefresh")(() =>

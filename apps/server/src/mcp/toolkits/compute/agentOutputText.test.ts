@@ -224,9 +224,7 @@ describe("agentOutputText", () => {
     );
   });
 
-  // Insert-character (CSI @) replay comes with T3 cf467214c58 in the next alignment; this
-  // starts passing then, and `fails` must be removed.
-  it.fails("inserts characters the way a terminal does", () => {
+  it("inserts characters the way a terminal does", () => {
     expect(read([{ _tag: "stream", channel: "stdout", text: "ready\r\u001b[2@✓ " }])).toBe(
       "✓ ready",
     );

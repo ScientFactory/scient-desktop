@@ -30,12 +30,15 @@ import {
 } from "@t3tools/client-runtime/work-log/command-label";
 import {
   commandlessCommandLabel,
+  workEntryCommandDescription,
   genericCommandStatusLabel,
+  isCommandCompletion,
   liveActivityToolStatus,
   normalizeCompactToolLabel,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolGroupAction,
+  workEntryFileAction,
   toolGroupSummaryKind,
   contextCompactionTokenCounts,
   workEntriesViewedImages,
@@ -223,6 +226,10 @@ export function workEntryDisplayLabel(
   }
   const toolPresentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (toolPresentation) return toolPresentation.displayName;
+  if (entry.itemType === "command_execution") {
+    const label = workEntryCommandDescription(entry, resolve);
+    if (label) return label;
+  }
   if (entry.command?.trim()) return commandDisplayText(entry.command);
   const commandless = commandlessCommandLabel(
     entry,
@@ -308,6 +315,8 @@ export function liveWorkEntryLabel(
     resolve,
   );
   if (toolPresentation) return toolPresentation.displayName;
+  const description = workEntryCommandDescription(entry, resolve);
+  if (description) return description;
   const command = entry.command?.trim();
   if (command) {
     const program = commandProgramName(command, windowsHost);
@@ -534,6 +543,31 @@ export function resolveTimelineMinimapCurrentIndex(input: {
 
 export function resolveTimelineMinimapHasPersistentGutter(sideGutter: number): boolean {
   return sideGutter >= TIMELINE_MINIMAP_PERSISTENT_GUTTER;
+}
+
+const TIMELINE_MINIMAP_HIT_STRIP_LEFT = 32;
+const TIMELINE_MINIMAP_HIT_STRIP_MAX_WIDTH = 40;
+const TIMELINE_MINIMAP_NAVIGATION_REACH = 14;
+
+export function resolveTimelineMinimapHitStrip(measuredSideGutter: number) {
+  const sideGutter = Number.isFinite(measuredSideGutter)
+    ? Math.max(0, Math.floor(measuredSideGutter))
+    : 0;
+  if (sideGutter < TIMELINE_MINIMAP_HIT_STRIP_LEFT + TIMELINE_MINIMAP_NAVIGATION_REACH) {
+    // Keep a hover target in the gutter, to the left of the sidebar restore handle.
+    return { left: 0, width: Math.min(8, sideGutter) };
+  }
+  return {
+    left: TIMELINE_MINIMAP_HIT_STRIP_LEFT,
+    width: Math.min(
+      TIMELINE_MINIMAP_HIT_STRIP_MAX_WIDTH,
+      sideGutter - TIMELINE_MINIMAP_HIT_STRIP_LEFT,
+    ),
+  };
+}
+
+export function resolveTimelineMinimapNavigationInteractive(collapsedWidth: number): boolean {
+  return collapsedWidth >= TIMELINE_MINIMAP_NAVIGATION_REACH;
 }
 
 function computeElapsedMs(startIso: string, endIso: string): number | null {
@@ -1118,7 +1152,13 @@ function responseBoundaryRunId(entry: TimelineEntry): RunId | null {
 
 // Group promptless restarts under the initiating prompt until settled.
 function lastResponseBoundaryIndex(timelineEntries: ReadonlyArray<TimelineEntry>): number {
-  return timelineEntries.findLastIndex(timelineEntryStartsResponse);
+  return timelineEntries.findLastIndex((entry, index) => {
+    if (!timelineEntryStartsResponse(entry)) return false;
+    // A report delivered during a turn doesn't start a new response. A wake after the answer does.
+    if (entry.kind !== "work" || !isCommandCompletion(entry.entry.structuredPayload)) return true;
+    const previous = timelineEntries[index - 1];
+    return !previous || responseBoundaryRunId(previous) !== entry.entry.runId;
+  });
 }
 
 function deriveActiveVisualResponseRunIds(input: {
@@ -1864,6 +1904,7 @@ export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string
         : entry.kind === "work" && entry.entry.itemType === "reasoning"
           ? (entry.entry.detail ?? "")
           : "";
+    if (!text) continue;
     const line = liveThoughtLine(text);
     if (line !== "") return line;
   }
@@ -2231,6 +2272,14 @@ export function deriveMessagesTimelineRows(
     input.toolCallVisibility !== "zen" &&
     workEntryHiddenByToolCallVisibility(entry, input.toolCallVisibility);
 
+  const isStandaloneNotification = (entry: WorkLogEntry) =>
+    entry.itemType === "notification" &&
+    !(
+      input.isWorking &&
+      runIdIsActiveResponse(entry.runId) &&
+      isCommandCompletion(entry.structuredPayload)
+    );
+
   const activeToolEntries: Array<Extract<TimelineEntry, { kind: "work" }>> = [];
   if (
     input.isWorking &&
@@ -2246,7 +2295,7 @@ export function deriveMessagesTimelineRows(
         entry.entry.tone === "error" ||
         entry.entry.sourceActivityKind === "runtime.error" ||
         entry.entry.itemType === "system_notice" ||
-        entry.entry.itemType === "notification" ||
+        isStandaloneNotification(entry.entry) ||
         entry.entry.itemType === "todo_list" ||
         entry.entry.questionAnswer !== undefined ||
         isPendingApproval(entry.entry) ||
@@ -2272,7 +2321,9 @@ export function deriveMessagesTimelineRows(
     workEntryIsVisibleInGroup(entry.entry, true),
   );
   const activeWorkAnchor = activeToolEntries[0];
-  const latestVisibleToolEntry = visibleActiveToolEntries.at(-1);
+  const latestVisibleToolEntry = visibleActiveToolEntries.findLast(
+    (entry) => entry.entry.itemType !== "notification",
+  );
   const latestRunningToolEntry = visibleActiveToolEntries.findLast((entry) =>
     workEntryIsActiveTurnActivity(entry.entry),
   );
@@ -2608,7 +2659,7 @@ export function deriveMessagesTimelineRows(
         timelineEntry.entry.tone === "error" ||
         timelineEntry.entry.sourceActivityKind === "runtime.error" ||
         timelineEntry.entry.itemType === "system_notice" ||
-        timelineEntry.entry.itemType === "notification" ||
+        isStandaloneNotification(timelineEntry.entry) ||
         timelineEntry.entry.itemType === "todo_list" ||
         timelineEntry.entry.questionAnswer !== undefined
       ) {
@@ -2631,7 +2682,7 @@ export function deriveMessagesTimelineRows(
       const groupedEntries = [timelineEntry.entry];
       let cursor = index + 1;
       if (!standaloneTrailingWorkEntryIds.has(timelineEntry.id)) {
-        while (cursor < timelineEntries.length) {
+        while (cursor < timelineEntries.length && cursor !== activeTurnHeaderIndex) {
           const nextEntry = timelineEntries[cursor];
           if (
             !nextEntry ||
@@ -2647,7 +2698,7 @@ export function deriveMessagesTimelineRows(
             nextEntry.entry.tone === "error" ||
             nextEntry.entry.sourceActivityKind === "runtime.error" ||
             nextEntry.entry.itemType === "system_notice" ||
-            nextEntry.entry.itemType === "notification" ||
+            isStandaloneNotification(nextEntry.entry) ||
             nextEntry.entry.itemType === "todo_list" ||
             nextEntry.entry.questionAnswer !== undefined ||
             isPendingApproval(nextEntry.entry) ||
@@ -2700,12 +2751,14 @@ export function deriveMessagesTimelineRows(
         } else if (
           visibleGroupedEntries.length === 1 &&
           // SCIENT-FORK:START — A Compute receipt remains a tool row on every provider.
-          (computeGroup || workLogEntryIsToolLike(visibleGroupedEntries[0]!))
+          (computeGroup ||
+            workLogEntryIsToolLike(visibleGroupedEntries[0]!) ||
+            visibleGroupedEntries[0]!.itemType === "notification")
           // SCIENT-FORK:END
         ) {
           const singleEntry = visibleGroupedEntries[0]!;
           const displayLabel =
-            toolGroupAction(singleEntry) === "edit"
+            toolGroupAction(singleEntry) === "edit" && !workEntryFileAction(singleEntry)
               ? summarizeToolGroup(visibleGroupedEntries, resolve, input.locale).summary
               : singleToolCallLabel(singleEntry, resolve);
           nextRows.push({

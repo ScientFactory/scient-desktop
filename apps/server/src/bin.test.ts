@@ -14,7 +14,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
 import packageJson from "../package.json" with { type: "json" };
-import { cli, makeCli } from "./binCli.ts";
+import { makeCli } from "./binCli.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./cloud/serviceProtocol.ts";
 
 const CliRuntimeLayer = Layer.mergeAll(
@@ -24,8 +24,9 @@ const CliRuntimeLayer = Layer.mergeAll(
   ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
 );
 const noConnectCli = makeCli({ cloudEnabled: false });
-const runCli = (args: ReadonlyArray<string>, command = cli) =>
-  Command.runWith(command, { version: "0.0.0" })(args);
+// Building the command tree loads every subcommand, so a test builds it once per run.
+const runCli = (args: ReadonlyArray<string>, command = makeCli()) =>
+  Effect.flatMap(command, (cli) => Command.runWith(cli, { version: "0.0.0" })(args));
 
 const captureStdout = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
@@ -52,7 +53,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("bin cli parsing"
   it.effect("exposes the background service lifecycle but not T3's standalone install", () =>
     Effect.gen(function* () {
       const registered = new Set(
-        cli.subcommands.flatMap((group) => group.commands).map((command) => command.name),
+        (yield* makeCli()).subcommands
+          .flatMap((group) => group.commands)
+          .map((command) => command.name),
       );
       for (const command of [
         "service",

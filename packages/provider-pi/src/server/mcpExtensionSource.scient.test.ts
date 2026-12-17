@@ -166,6 +166,14 @@ function startSession(bridge: Awaited<ReturnType<typeof loadMcpBridge>>) {
   );
 }
 
+// Gateways get eager declarations once the thread's model is known; every prompt reconciles first.
+function startPrompt(bridge: Awaited<ReturnType<typeof loadMcpBridge>>) {
+  return bridge.handlers.get("before_agent_start")!(
+    { systemPrompt: "" },
+    { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
+  );
+}
+
 describe("Pi Scient connectors", () => {
   const linear = {
     serverName: "linear",
@@ -192,6 +200,7 @@ describe("Pi Scient connectors", () => {
       connectors: [linear, notion],
     });
     await startSession(bridge);
+    await startPrompt(bridge);
     assert.deepEqual(
       bridge.tools.map((tool) => [tool.name, tool.exposure]),
       [
@@ -363,6 +372,7 @@ describe("Pi Scient connectors", () => {
       ],
     });
     await startSession(bridge);
+    await startPrompt(bridge);
     const names = connectorNames(bridge);
     assert.lengthOf(names, 4);
     for (const name of names) assert.include(bridge.getActiveTools(), name);

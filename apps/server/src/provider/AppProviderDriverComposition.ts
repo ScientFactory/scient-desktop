@@ -4,7 +4,7 @@ import type { GrokSettings } from "@t3tools/provider-grok/settings";
 import {
   makeAcpRegistryDriver,
   type AcpRegistryDriverEnv,
-} from "@t3tools/provider-acp-registry/server";
+} from "@t3tools/provider-acp-registry/server/driver";
 import {
   makeGrokDriver,
   type GrokDriverEnv,

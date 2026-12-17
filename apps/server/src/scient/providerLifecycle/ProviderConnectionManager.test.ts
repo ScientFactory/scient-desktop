@@ -170,6 +170,7 @@ function makeHarness(options?: {
       getProviders: SubscriptionRef.get(providersRef),
       refresh: () => SubscriptionRef.get(providersRef),
       prepareUpdate: () => Effect.void,
+      preloadAdapter: () => Effect.void,
       refreshAfterUpdate: () => SubscriptionRef.get(providersRef),
       rebuildMissingAndRefresh: SubscriptionRef.get(providersRef),
       runtimeModeLimits: () => Effect.succeed([]),

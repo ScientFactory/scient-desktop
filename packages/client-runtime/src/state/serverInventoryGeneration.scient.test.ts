@@ -20,6 +20,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { vi } from "vite-plus/test";
 
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
@@ -45,6 +46,7 @@ import {
   inventoryProvider,
   inventorySnapshot,
 } from "./providerWorkspaceSnapshots.scient.fixture.ts";
+import * as EnvironmentServers from "./environmentServers.ts";
 import { createServerEnvironmentAtoms } from "./server.ts";
 
 type RefreshInput = EnvironmentRpcInput<typeof WS_METHODS.serverRefreshProviders>;
@@ -115,7 +117,12 @@ const makeInventoryHarness = Effect.fn("TestInventory.makeHarness")(function* (
     Effect.provideService(effect, EnvironmentSupervisor, supervisor);
   const followStream: EnvironmentRegistry["Service"]["followStream"] = (_id, stream) =>
     Stream.provideService(stream, EnvironmentSupervisor, supervisor);
+  // EnvironmentServers clears its fetched lists when an environment leaves `entries`.
+  const entries = yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
+    new Map([[TARGET.environmentId, { target: TARGET, enabled: true, profile: Option.none() }]]),
+  );
   const environments = EnvironmentRegistry.of({
+    entries,
     run,
     followStream,
   } as EnvironmentRegistry["Service"]);
@@ -133,10 +140,15 @@ const makeInventoryHarness = Effect.fn("TestInventory.makeHarness")(function* (
     clearVcsRefs: () => Effect.void,
     clear: () => Effect.void,
   });
+  // Refresh replies reach the per-environment server state, as in the app's client runtime.
   const runtime = Atom.runtime(
-    Layer.merge(
-      Layer.succeed(EnvironmentRegistry, environments),
-      Layer.succeed(EnvironmentCacheStore, cache),
+    EnvironmentServers.layer({}).pipe(
+      Layer.provideMerge(
+        Layer.merge(
+          Layer.succeed(EnvironmentRegistry, environments),
+          Layer.succeed(EnvironmentCacheStore, cache),
+        ),
+      ),
     ),
   );
   const initialConfig = Atom.make(initial);

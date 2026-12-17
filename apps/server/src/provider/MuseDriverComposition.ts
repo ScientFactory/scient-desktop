@@ -1,4 +1,4 @@
-import { makeMuseDriver, type MuseDriverEnv } from "@t3tools/provider-muse/server";
+import { makeMuseDriver, type MuseDriverEnv } from "@t3tools/provider-muse/server/driver";
 import { ProviderDriverKind, ProviderSetupError } from "@t3tools/contracts";
 import { ProviderHost } from "@t3tools/provider-core/server/ProviderHost";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";

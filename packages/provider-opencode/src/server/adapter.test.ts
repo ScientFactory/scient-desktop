@@ -425,7 +425,7 @@ const openHarness = Effect.fn("openHarness")(function* (
           exitCode: opts.exitCode ?? null,
         }),
       // SCIENT-FORK:START — Scient reads back the permission rules it writes.
-      createOpenCodeSdkClient: () => withPermissionReadback(client),
+      createOpenCodeSdkClient: () => Effect.succeed(withPermissionReadback(client)),
       // SCIENT-FORK:END
     } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
     Effect.provideService(ProviderHost.ProviderHost, {

@@ -246,7 +246,15 @@ it.live.each(
       );
       yield* Effect.gen(function* () {
         const orchestrator = yield* OrchestratorV2;
-        yield* runDaemonWithOptions({ concurrency: 1 }).pipe(Effect.forkScoped);
+        yield* runDaemonWithOptions({
+          // One worker per lane keeps the follow-up after the first turn's finalization.
+          lanes: {
+            control: { concurrency: 1 },
+            housekeeping: { concurrency: 1 },
+            titles: { concurrency: 1 },
+            turns: { concurrency: 1 },
+          },
+        }).pipe(Effect.forkScoped);
         const waitFor = Effect.fnUntraced(function* (
           predicate: (projection: OrchestrationV2ThreadProjection) => boolean,
         ) {

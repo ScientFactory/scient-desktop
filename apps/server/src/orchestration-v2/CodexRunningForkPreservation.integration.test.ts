@@ -35,6 +35,7 @@ import {
 import { buildScientRuntimeInstructions } from "../provider/ScientRuntimeInstructions.ts";
 import { buildScientAwareness } from "../provider/ScientAwareness.ts";
 import * as CodexAdapter from "./Adapters/CodexAdapter.ts";
+import * as CodexAdapterSupport from "./Adapters/CodexAdapterSupport.ts";
 import { CodexOrchestratorReplayHarness } from "./Adapters/CodexAdapter.testkit.ts";
 import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
 import { EffectOutboxV2 } from "./EffectOutbox.ts";
@@ -390,14 +391,14 @@ it.live(
           beforeEmitInbound: (entry) =>
             Effect.promise((signal) => gate.beforeEmit(entry.label, signal)),
         });
-        const factoryLayer = Layer.succeed(CodexAdapter.CodexAppServerClientFactory, {
+        const factoryLayer = Layer.succeed(CodexAdapterSupport.CodexAppServerClientFactory, {
           open: (input) =>
             Effect.gen(function* () {
               const context = yield* Layer.build(CodexReplay.layerReplayWithDriver(driver)).pipe(
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapterOpenSessionError({
-                      driver: CodexAdapter.CODEX_DRIVER_KIND,
+                      driver: CodexAdapterSupport.CODEX_DRIVER_KIND,
                       providerSessionId: input.providerSessionId,
                       cause,
                     }),

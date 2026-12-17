@@ -54,8 +54,8 @@ import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMoc
 import {
   codexViewedIdlePolicy,
   CodexProviderCapabilities,
-  normalizeCodexThreadLoadModelSelection,
-} from "./Adapters/CodexAdapter.ts";
+} from "./Adapters/CodexAdapterSupport.ts";
+import { normalizeCodexThreadLoadModelSelection } from "./Adapters/CodexAdapter.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -568,6 +568,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly runtimeIdleTimeoutMs?: number;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
+    readonly prepareCompaction?: ProviderAdapter.ProviderAdapterSessionRuntime["prepareCompaction"];
     readonly interruptTurn?: Effect.Effect<void>;
     readonly beforeUnload?: Effect.Effect<void>;
     readonly unloads?: Queue.Queue<string>;
@@ -731,6 +732,13 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           startTurn: () => options.startTurn ?? Effect.void,
           resumeTurn: () => options.startTurn ?? Effect.void,
           compactThread: () => options.startTurn ?? Effect.void,
+          ...(options.prepareCompaction === undefined
+            ? {}
+            : {
+                prepareCompaction: options.prepareCompaction,
+                applyPreparedCompaction: () => Effect.succeed(null),
+                discardPreparedCompaction: () => Effect.void,
+              }),
           steerTurn: () => Effect.void,
           interruptTurn: () =>
             Ref.update(state, (current) => ({
@@ -820,6 +828,7 @@ function layerTest(input: {
   readonly runtimeIdleTimeoutMs?: number;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
+  readonly prepareCompaction?: ProviderAdapter.ProviderAdapterSessionRuntime["prepareCompaction"];
   readonly interruptTurn?: Effect.Effect<void>;
   readonly beforeUnload?: Effect.Effect<void>;
   readonly unloads?: Queue.Queue<string>;
@@ -902,6 +911,9 @@ function layerTest(input: {
         ? {}
         : { hangSessionScopeClose: input.hangSessionScopeClose }),
       ...(input.startTurn === undefined ? {} : { startTurn: input.startTurn }),
+      ...(input.prepareCompaction === undefined
+        ? {}
+        : { prepareCompaction: input.prepareCompaction }),
       ...(input.interruptTurn === undefined ? {} : { interruptTurn: input.interruptTurn }),
       ...(input.beforeUnload === undefined ? {} : { beforeUnload: input.beforeUnload }),
       ...(input.unloads === undefined ? {} : { unloads: input.unloads }),
@@ -2378,6 +2390,77 @@ it.effect.each(["session metadata", "session status changes", "provider work"] a
         );
         assert.equal((yield* Ref.get(state)).closeCount, 1);
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
+    }),
+);
+
+it.effect.each(["completed", "stalled"] as const)(
+  "ProviderSessionManagerV2 defers idle release for a background compaction up to the pin limit (%s)",
+  (outcome) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const started = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-background-compaction");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        const preparing = yield* runtime.prepareCompaction!({
+          providerThread,
+          modelSelection,
+        }).pipe(Effect.scoped, Effect.forkChild);
+
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("2 minutes");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        if (outcome === "completed") {
+          yield* Deferred.succeed(finish, undefined);
+          const prepared = yield* Fiber.join(preparing);
+          // A ready copy is lost with its session, so the pin holds until the copy is discarded.
+          yield* TestClock.adjust("2 minutes");
+          assert.isTrue(yield* manager.isLive(providerSessionId));
+          yield* runtime.discardPreparedCompaction!(prepared!);
+        }
+        yield* TestClock.adjust(outcome === "stalled" ? "4 minutes" : "2 minutes");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: ExclusiveCapabilities,
+            maxIdlePinMs: 4 * 60_000,
+            prepareCompaction: () =>
+              Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Deferred.await(finish)),
+                Effect.as({
+                  nativeThreadId: "copy",
+                  sourceNativeThreadId: "native-thread",
+                  cutPoint: "cut",
+                }),
+              ),
+          }),
+        ),
+      );
     }),
 );
 

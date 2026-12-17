@@ -2,13 +2,6 @@ import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import ThreadPullRequests from "./Migrations/053_ProjectionThreadPullRequests.ts";
-import MessageContext from "./Migrations/054_ProjectionThreadMessageContext.ts";
-import TitleState from "./Migrations/055_ProjectionThreadTitleState.ts";
-import PullRequestFilesViewed from "./Migrations/056_PullRequestFilesViewed.ts";
-import AutoSettleDisabledAt from "./Migrations/057_ProjectionThreadsAutoSettleDisabledAt.ts";
-import ThreadSections from "./Migrations/058_ProjectionThreadSections.ts";
-
 // Published V2 previews used ids 53/54; Scient's immutable sequence places V2 at 59.
 // Run missing prerequisites and relabel preview entries to their Scient ids.
 // Only exact 53/54 OrchestrationV2 ledgers qualify; current Scient ledgers stay untouched.
@@ -104,11 +97,17 @@ export const reconcileV2PreviewMigration = Effect.fn("reconcileV2PreviewMigratio
       // The migrator only runs above the latest recorded id. Apply every
       // prerequisite inside this transaction before publishing the lifted 59,
       // so a rejected upgrade leaves a recognizable preview that can retry.
-      yield* ThreadPullRequests;
+      const threadPullRequests = yield* Effect.promise(
+        () => import("./Migrations/053_ProjectionThreadPullRequests.ts"),
+      );
+      yield* threadPullRequests.default;
       yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
         VALUES (53, 'ProjectionThreadPullRequests')`;
       executed.push([53, "ProjectionThreadPullRequests"]);
-      yield* MessageContext;
+      const messageContext = yield* Effect.promise(
+        () => import("./Migrations/054_ProjectionThreadMessageContext.ts"),
+      );
+      yield* messageContext.default;
       yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
         VALUES (54, 'ProjectionThreadMessageContext')`;
       executed.push([54, "ProjectionThreadMessageContext"]);
@@ -131,23 +130,37 @@ export const reconcileV2PreviewMigration = Effect.fn("reconcileV2PreviewMigratio
           message: "Cannot upgrade a V2 preview database: its title state column is incompatible.",
         });
       }
-      if (titleState === undefined) yield* TitleState;
+      if (titleState === undefined) {
+        const titleStateMigration = yield* Effect.promise(
+          () => import("./Migrations/055_ProjectionThreadTitleState.ts"),
+        );
+        yield* titleStateMigration.default;
+      }
       yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
         VALUES (55, 'ProjectionThreadTitleState')`;
       executed.push([55, "ProjectionThreadTitleState"]);
 
       if (previewId === 53) {
-        yield* PullRequestFilesViewed;
+        const pullRequestFilesViewed = yield* Effect.promise(
+          () => import("./Migrations/056_PullRequestFilesViewed.ts"),
+        );
+        yield* pullRequestFilesViewed.default;
         yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
           VALUES (${COMPOSED_PULL_REQUEST_FILES_VIEWED}, 'PullRequestFilesViewed')`;
         executed.push([COMPOSED_PULL_REQUEST_FILES_VIEWED, "PullRequestFilesViewed"]);
       }
-      yield* AutoSettleDisabledAt;
+      const autoSettleDisabledAt = yield* Effect.promise(
+        () => import("./Migrations/057_ProjectionThreadsAutoSettleDisabledAt.ts"),
+      );
+      yield* autoSettleDisabledAt.default;
       yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
         VALUES (${COMPOSED_AUTO_SETTLE_DISABLED_AT}, 'ProjectionThreadsAutoSettleDisabledAt')`;
       executed.push([COMPOSED_AUTO_SETTLE_DISABLED_AT, "ProjectionThreadsAutoSettleDisabledAt"]);
 
-      yield* ThreadSections;
+      const threadSections = yield* Effect.promise(
+        () => import("./Migrations/058_ProjectionThreadSections.ts"),
+      );
+      yield* threadSections.default;
       yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
         VALUES (58, 'ProjectionThreadSections')`;
       executed.push([58, "ProjectionThreadSections"]);

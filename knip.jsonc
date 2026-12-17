@@ -69,7 +69,6 @@
         // Documented manual refresh of the claude.ai connectors Scient links to.
         "generate-claude-connectors.mjs",
       ],
-      "ignoreDependencies": ["esbuild"],
     },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
@@ -326,9 +325,13 @@
     },
     "packages/shared": {
       "includeEntryExports": true,
+      // The HTML render generator bundles these entries by path.
+      "entry": ["src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!"],
+      // SCIENT-FORK:START
       // T3 exports these letter classes for its chat direction pass; Scient's rehypeScientBidi
       // replaces that pass, so they stay exported as T3 ships them for upstream changes to merge.
       "ignoreIssues": { "src/textDirection.ts": ["exports"] },
+      // SCIENT-FORK:END
     },
     "packages/effect-acp": {
       "includeEntryExports": true,

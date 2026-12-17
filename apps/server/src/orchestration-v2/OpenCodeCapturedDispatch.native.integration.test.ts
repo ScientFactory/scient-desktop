@@ -334,11 +334,13 @@ it.live(
                 }),
               createOpenCodeSdkClient: (input: { baseUrl: string; directory: string }) => {
                 sdkDirectory = input.directory;
-                return createOpencodeClient({
-                  baseUrl: input.baseUrl,
-                  directory: input.directory,
-                  throwOnError: true,
-                });
+                return Effect.succeed(
+                  createOpencodeClient({
+                    baseUrl: input.baseUrl,
+                    directory: input.directory,
+                    throwOnError: true,
+                  }),
+                );
               },
             }),
           ),

@@ -226,6 +226,13 @@ function moveDefaultKeybindings(
   if (changed.length === 0) return { config, declined: false };
   return taken ? { config, declined: true } : { config: moved, declined: false };
 }
+
+/** A moved rule over the raw entry it came from, so fields the schema does not know survive. */
+function movedRawKeybindingEntry(raw: unknown, moved: KeybindingRule): unknown {
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw)
+    ? { ...raw, ...moved }
+    : moved;
+}
 // SCIENT-FORK:END
 
 function keybindingRuleFromInput(input: ServerRemoveKeybindingInput): KeybindingRule {
@@ -419,7 +426,7 @@ const make = Effect.gen(function* () {
         decodedRule._tag === "Success" &&
         decodeResolvedKeybindingFromConfigExit(decodedRule.value)._tag === "Success"
       ) {
-        return { value: decodedRule.value, rule: decodedRule.value };
+        return { value: entry, rule: decodedRule.value };
       }
       return { value: entry, rule: null };
     });
@@ -429,11 +436,12 @@ const make = Effect.gen(function* () {
     {
       readonly keybindings: readonly KeybindingRule[];
       readonly issues: readonly ServerConfigIssue[];
+      readonly entries: ReadonlyArray<unknown>;
     },
     KeybindingsConfigError
   > {
     if (!(yield* readConfigExists)) {
-      return { keybindings: [], issues: [] };
+      return { keybindings: [], issues: [], entries: [] };
     }
 
     const rawConfig = yield* readRawConfig;
@@ -443,6 +451,7 @@ const make = Effect.gen(function* () {
       return {
         keybindings: [],
         issues: [malformedConfigIssue(detail)],
+        entries: [],
       };
     }
 
@@ -477,7 +486,7 @@ const make = Effect.gen(function* () {
       keybindings.push(decodedRule.value);
     }
 
-    return { keybindings, issues };
+    return { keybindings, issues, entries: decodedEntries.value };
   });
 
   const appliedMigrationsPath = path.join(
@@ -701,10 +710,19 @@ const make = Effect.gen(function* () {
         const appendedReplacements = pendingLateDefaults.filter(
           (late) => late.replaceAlongsideWith && defaultsToAppend.includes(late.rule),
         );
+        // With no issues every entry decoded, so the written-back raw entries line up by index.
+        // SCIENT-FORK:START — a moved default writes its new key over its raw entry's extra fields.
+        const rawEntries = customConfig.map((entry, index) =>
+          entry === runtimeConfig.keybindings[index]
+            ? runtimeConfig.entries[index]
+            : movedRawKeybindingEntry(runtimeConfig.entries[index], entry),
+        );
+        // SCIENT-FORK:END
         const updatedConfig = customConfig.map(
-          (entry) =>
+          (entry, index) =>
             appendedReplacements.find((late) => isSameKeybindingRule(entry, late.alongside))
-              ?.replaceAlongsideWith ?? entry,
+              // SCIENT-FORK: raw entries with moved defaults applied.
+              ?.replaceAlongsideWith ?? rawEntries[index],
         );
         yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
       }

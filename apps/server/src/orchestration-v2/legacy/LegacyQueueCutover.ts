@@ -15,6 +15,7 @@ import { CommandReceiptStoreV2 } from "../CommandReceiptStore.ts";
 import { claimPendingAttachments, releaseClaimedAttachments } from "../AttachmentClaims.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { reconcileReservationsBestEffort } from "../AttachmentReservationReconciliation.ts";
+import { attachmentStoragePaths } from "../../attachmentPaths.ts";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { LegacyV1ThreadImporter } from "./LegacyV1ThreadImporter.ts";
 
@@ -69,7 +70,7 @@ const reconcileClaims = Effect.fn("LegacyQueueCutover.reconcileClaims")(function
   const retained = new Set(
     messages[0]!.attachments.flatMap((attachment) => {
       const path = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
-      return path ? [path, `${path}.txt`] : [];
+      return path ? attachmentStoragePaths(path) : [];
     }),
   );
   yield* releaseClaimedAttachments(claimedPaths.filter((path) => !retained.has(path)));

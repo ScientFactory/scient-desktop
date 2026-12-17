@@ -309,7 +309,11 @@ export function selectHistory(input: HistorySelectionInput<OrchestrationV2Histor
 }
 
 export function createHistorySelection<ItemId extends string>(
-  input: HistorySelectionInput<{ readonly kind: string; readonly itemId: ItemId }>,
+  input: HistorySelectionInput<{
+    readonly kind: string;
+    readonly itemId: ItemId;
+    readonly usageLimitResume?: boolean | undefined;
+  }>,
 ) {
   const messages = input.messages;
   const selected = new Map<number, OrchestrationV2HistoricalMessage>();
@@ -394,10 +398,18 @@ export function createHistorySelection<ItemId extends string>(
 }
 // SCIENT-FORK:END
 
-function historySelectionOrder(messages: ReadonlyArray<{ readonly kind: string }>): Array<number> {
+function historySelectionOrder(
+  messages: ReadonlyArray<{
+    readonly kind: string;
+    readonly usageLimitResume?: boolean | undefined;
+  }>,
+): Array<number> {
   // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
   // tool activity, except the latest activity item (the newest outcome) and the latest file change.
   const isTurn = (message: { readonly kind: string }) => CONVERSATION_KINDS.has(message.kind);
+  // A usage-limit resume is still history, but it carries no new user instruction.
+  const isInstruction = (message: (typeof messages)[number]) =>
+    message.kind === "user_message" && !message.usageLimitResume;
   const newestFirst = Array.from(
     { length: messages.length },
     (_, index) => messages.length - index - 1,
@@ -405,9 +417,9 @@ function historySelectionOrder(messages: ReadonlyArray<{ readonly kind: string }
   return [
     ...new Set(
       [
-        messages.findLastIndex((message) => message.kind === "user_message"),
+        messages.findLastIndex(isInstruction),
         messages.findLastIndex((message) => message.kind === "assistant_message"),
-        messages.findIndex((message) => message.kind === "user_message"),
+        messages.findIndex(isInstruction),
         messages.findLastIndex((message) => !isTurn(message)),
         messages.findLastIndex((message) => message.kind === "file_change"),
         ...newestFirst.filter((index) => isTurn(messages[index]!)),

@@ -11,11 +11,6 @@ import { vi } from "vite-plus/test";
 
 vi.mock("electron", async (importOriginal) => ({
   ...(await importOriginal<typeof import("electron")>()),
-  // Windows start macOS music playback notifications for the minimap's system audio sync.
-  systemPreferences: {
-    subscribeNotification: vi.fn(),
-    unsubscribeNotification: vi.fn(),
-  },
   screen: {
     getAllDisplays: vi.fn(() => [
       {
