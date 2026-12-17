@@ -13,6 +13,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../../config.ts";
+import { processOutput as output, recordingRunner } from "./latexProcess.testkit.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import {
   LATEX_TEX_LOCATION_FILE,
@@ -26,21 +27,10 @@ import {
   windowsUserSid,
 } from "./latexTexDirectory.ts";
 
+const accessDenied = Effect.succeed(
+  output({ code: ChildProcessSpawner.ExitCode(5), stderr: "Access is denied." }),
+);
 const SID = "S-1-5-21-1111111111-2222222222-3333333333-1001";
-
-const output = (
-  overrides: Partial<ProcessRunner.ProcessRunOutput> = {},
-): ProcessRunner.ProcessRunOutput => ({
-  stdout: "",
-  stderr: "",
-  code: ChildProcessSpawner.ExitCode(0),
-  timedOut: false,
-  stdoutTruncated: false,
-  stderrTruncated: false,
-  stdoutInvalidUtf8: false,
-  stderrInvalidUtf8: false,
-  ...overrides,
-});
 
 /** `whoami` names this account; `icacls` succeeds. */
 const windowsTools = (input: ProcessRunner.ProcessRunInput) =>
@@ -76,18 +66,9 @@ const harness = (
     const programData = path.join(root, "ProgramData");
     yield* fileSystem.makeDirectory(latexDir, { recursive: true });
     if (options.programData !== "missing") yield* fileSystem.makeDirectory(programData);
-    const calls = yield* Ref.make<ReadonlyArray<ProcessRunner.ProcessRunInput>>([]);
-    const respond = options.respond ?? windowsTools;
+    const { calls, layer: runner } = yield* recordingRunner(options.respond ?? windowsTools);
     const services = Layer.mergeAll(
-      Layer.succeed(
-        ProcessRunner.ProcessRunner,
-        ProcessRunner.ProcessRunner.of({
-          run: (input) =>
-            Ref.update(calls, (previous) => [...previous, input]).pipe(
-              Effect.andThen(respond(input)),
-            ),
-        }),
-      ),
+      runner,
       Layer.succeed(
         FileSystem.FileSystem,
         options.wrapFileSystem === undefined ? fileSystem : options.wrapFileSystem(fileSystem),
@@ -110,6 +91,7 @@ const harness = (
       .pipe(Effect.map((entries) => entries.filter((entry) => entry.startsWith(".scient-latex-"))));
     return {
       latexDir,
+      recordPath: path.join(latexDir, LATEX_TEX_LOCATION_FILE),
       programData,
       calls,
       resolve,
@@ -165,22 +147,20 @@ describe("privateFolderLockArguments", () => {
 });
 
 describe("resolveLatexTexDirectory", () => {
-  it.effect("leaves every non-Windows computer exactly as it was", () =>
+  const expectUntouched = (options: Parameters<typeof harness>[0]) =>
     Effect.gen(function* () {
-      const fixture = yield* harness({ platform: "darwin" });
+      const fixture = yield* harness(options);
       expect(yield* fixture.resolve).toBe(fixture.latexDir);
       expect(yield* Ref.get(fixture.calls)).toEqual([]);
       expect(yield* fixture.privateFolders).toEqual([]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+  it.effect("leaves every non-Windows computer exactly as it was", () =>
+    expectUntouched({ platform: "darwin" }),
   );
 
   it.effect("leaves a Windows profile whose path is already ASCII exactly as it was", () =>
-    Effect.gen(function* () {
-      const fixture = yield* harness({ profileName: "Jane Doe" });
-      expect(yield* fixture.resolve).toBe(fixture.latexDir);
-      expect(yield* Ref.get(fixture.calls)).toEqual([]);
-      expect(yield* fixture.privateFolders).toEqual([]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    expectUntouched({ profileName: "Jane Doe" }),
   );
 
   it.effect("locks the folder inside the profile, then moves it into ProgramData", () =>
@@ -202,9 +182,7 @@ describe("resolveLatexTexDirectory", () => {
       ]);
       expect(yield* fixture.stagingLeftovers).toEqual([]);
       const info = yield* fileSystem.stat(directory);
-      const recorded = JSON.parse(
-        yield* fileSystem.readFileString(path.join(fixture.latexDir, LATEX_TEX_LOCATION_FILE)),
-      );
+      const recorded = JSON.parse(yield* fileSystem.readFileString(fixture.recordPath));
       expect(recorded).toEqual({
         schemaVersion: 1,
         directory,
@@ -270,7 +248,7 @@ describe("resolveLatexTexDirectory", () => {
       yield* fileSystem.makeDirectory(elsewhere);
       const info = yield* fileSystem.stat(elsewhere);
       yield* fileSystem.writeFileString(
-        path.join(fixture.latexDir, LATEX_TEX_LOCATION_FILE),
+        fixture.recordPath,
         JSON.stringify({
           schemaVersion: 1,
           directory: elsewhere,
@@ -286,21 +264,14 @@ describe("resolveLatexTexDirectory", () => {
   it.effect("stays in the profile, leaving nothing behind, when the folder cannot be locked", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
       const fixture = yield* harness({
         respond: (input) =>
-          input.command.endsWith("icacls.exe")
-            ? Effect.succeed(
-                output({ code: ChildProcessSpawner.ExitCode(5), stderr: "Access is denied." }),
-              )
-            : windowsTools(input),
+          input.command.endsWith("icacls.exe") ? accessDenied : windowsTools(input),
       });
       expect(yield* fixture.resolve).toBe(fixture.latexDir);
       expect(yield* fixture.privateFolders).toEqual([]);
       expect(yield* fixture.stagingLeftovers).toEqual([]);
-      expect(yield* fileSystem.exists(path.join(fixture.latexDir, LATEX_TEX_LOCATION_FILE))).toBe(
-        false,
-      );
+      expect(yield* fileSystem.exists(fixture.recordPath)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -321,6 +292,16 @@ describe("resolveLatexTexDirectory", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  const expectProfileFallback = Effect.fnUntraced(function* (
+    fixture: Effect.Success<ReturnType<typeof harness>>,
+    stalled: Deferred.Deferred<void>,
+  ) {
+    const running = yield* Effect.forkChild(fixture.resolve);
+    yield* Deferred.await(stalled);
+    yield* TestClock.adjust("31 seconds");
+    expect(yield* Fiber.join(running)).toBe(fixture.latexDir);
+  });
+
   it.effect("lets the server start when cleaning up a failed attempt hangs", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -328,11 +309,7 @@ describe("resolveLatexTexDirectory", () => {
       let diskStuck = true;
       const fixture = yield* harness({
         respond: (input) =>
-          diskStuck && input.command.endsWith("icacls.exe")
-            ? Effect.succeed(
-                output({ code: ChildProcessSpawner.ExitCode(5), stderr: "Access is denied." }),
-              )
-            : windowsTools(input),
+          diskStuck && input.command.endsWith("icacls.exe") ? accessDenied : windowsTools(input),
         wrapFileSystem: (real) => ({
           ...real,
           remove: (target, options) =>
@@ -341,10 +318,7 @@ describe("resolveLatexTexDirectory", () => {
               : real.remove(target, options),
         }),
       });
-      const running = yield* Effect.forkChild(fixture.resolve);
-      yield* Deferred.await(stalled);
-      yield* TestClock.adjust("31 seconds");
-      expect(yield* Fiber.join(running)).toBe(fixture.latexDir);
+      yield* expectProfileFallback(fixture, stalled);
       expect(yield* fixture.stagingLeftovers).toHaveLength(1);
 
       // The next start sweeps what that attempt left in the profile.
@@ -357,7 +331,6 @@ describe("resolveLatexTexDirectory", () => {
   it.effect("follows a record published after the wait ran out, from the next start", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
       const stalled = yield* Deferred.make<void>();
       let diskStuck = true;
       const fixture = yield* harness({
@@ -374,16 +347,10 @@ describe("resolveLatexTexDirectory", () => {
               : real.rename(from, to),
         }),
       });
-      const running = yield* Effect.forkChild(fixture.resolve);
-      yield* Deferred.await(stalled);
-      yield* TestClock.adjust("31 seconds");
-      // This start never heard back, so it keeps the profile folder.
-      expect(yield* Fiber.join(running)).toBe(fixture.latexDir);
+      yield* expectProfileFallback(fixture, stalled);
 
       diskStuck = false;
-      const recorded = JSON.parse(
-        yield* fileSystem.readFileString(path.join(fixture.latexDir, LATEX_TEX_LOCATION_FILE)),
-      );
+      const recorded = JSON.parse(yield* fileSystem.readFileString(fixture.recordPath));
       expect(yield* fixture.resolve).toBe(recorded.directory);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -400,10 +367,7 @@ describe("resolveLatexTexDirectory", () => {
               )
             : windowsTools(input),
       });
-      const running = yield* Effect.forkChild(fixture.resolve);
-      yield* Deferred.await(stalled);
-      yield* TestClock.adjust("31 seconds");
-      expect(yield* Fiber.join(running)).toBe(fixture.latexDir);
+      yield* expectProfileFallback(fixture, stalled);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -427,13 +391,8 @@ describe("resolveLatexTexDirectory", () => {
               : real.writeFileString(target, data, options),
         }),
       });
-      const running = yield* Effect.forkChild(fixture.resolve);
-      yield* Deferred.await(stalled);
-      yield* TestClock.adjust("31 seconds");
-      expect(yield* Fiber.join(running)).toBe(fixture.latexDir);
-      expect(yield* fileSystem.exists(path.join(fixture.latexDir, LATEX_TEX_LOCATION_FILE))).toBe(
-        false,
-      );
+      yield* expectProfileFallback(fixture, stalled);
+      expect(yield* fileSystem.exists(fixture.recordPath)).toBe(false);
       expect(yield* fixture.stagingLeftovers).toHaveLength(1);
 
       diskStuck = false;

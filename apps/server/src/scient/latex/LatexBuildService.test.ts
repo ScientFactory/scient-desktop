@@ -181,12 +181,7 @@ function producedPath(request: ExecutionProcessRequest, extension: string): stri
 const makeHarness = (input: {
   readonly compiles: ReadonlyArray<FakeCompile>;
   readonly toolchain?: ScientLatexToolchainStatus;
-  /**
-   * Reuse an earlier harness's workspace and state root. A second service over
-   * the same two directories is exactly what a server restart looks like from
-   * this lane: the same sources, the same persisted binding and evidence, and
-   * no in-memory build state at all.
-   */
+  /** Restart with the same sources and persisted bindings but a fresh service. */
   readonly reuse?: { readonly workspaceRoot: string; readonly baseDir: string };
   /** Extra sources, keyed by workspace-relative posix path. */
   readonly files?: Readonly<Record<string, string>>;
@@ -335,7 +330,17 @@ const makeHarness = (input: {
       Layer.provideMerge(completionLayer),
     );
 
+    const buildInput = {
+      workspaceRoot,
+      relativePath: input.relativePath ?? "main.tex",
+    } satisfies LatexBuildInput;
+    // Provide the layer around the whole scenario so consecutive requests see the same store and cache.
+    const build = LatexBuildService.use((service) =>
+      service.requestBuild(buildInput).pipe(Effect.andThen(awaitTerminal(service, buildInput))),
+    );
     return {
+      build,
+      buildInput,
       serviceLayer,
       started,
       startCount,
@@ -346,10 +351,6 @@ const makeHarness = (input: {
       baseDir,
       /** Where `ServerConfig.layerTest` derives this environment's LaTeX state. */
       latexDir: path.join(baseDir, "userdata", "latex"),
-      buildInput: {
-        workspaceRoot,
-        relativePath: input.relativePath ?? "main.tex",
-      } satisfies LatexBuildInput,
     };
   });
 
@@ -367,6 +368,18 @@ const persistedEvidencePath = (latexDir: string) =>
   });
 
 describe("LatexBuildService", () => {
+  const recordedCompile = (marker: string) => ({
+    transcript: "",
+    exitCode: 0,
+    pdf: minimalPdf(marker),
+    fls: RECORDER_MANIFEST,
+  });
+
+  const includedFiles = (introduction: string) => ({
+    "main.tex": SOURCE_WITH_INCLUDE,
+    "sections/intro.tex": introduction,
+  });
+
   it.live("installs a package the managed distribution was missing and compiles again", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -508,17 +521,14 @@ describe("LatexBuildService", () => {
         ],
       });
       yield* Effect.gen(function* () {
-        const service = yield* LatexBuildService;
         const store = yield* GeneratedDocumentStore;
-        yield* service.requestBuild(harness.buildInput);
-        const succeeded = yield* awaitTerminal(service, harness.buildInput);
+        const succeeded = yield* harness.build;
         expect(succeeded.state).toBe("succeeded");
         const publishedRevision =
           succeeded.descriptor?._tag === "generated-pdf" ? succeeded.descriptor.revisionId : null;
         expect(publishedRevision).not.toBeNull();
 
-        yield* service.requestBuild(harness.buildInput);
-        const failed = yield* awaitTerminal(service, harness.buildInput);
+        const failed = yield* harness.build;
 
         expect(failed.state).toBe("failed");
         expect(failed.failureSummary).toContain("main.tex:12:");
@@ -545,23 +555,14 @@ describe("LatexBuildService", () => {
 
   it.live("never rebuilds a document nobody touched, however often it is polled", () =>
     Effect.gen(function* () {
-      // The regression the freshness check could have introduced. A poll runs
-      // every 1.5 seconds per open document; if it compared timestamps, or
-      // re-hashed on every pass, or forgot what it had already verified, an
-      // untouched document would compile forever.
+      // Polling an open document must never schedule another compile by itself.
       const harness = yield* makeHarness({
-        files: {
-          "main.tex": SOURCE_WITH_INCLUDE,
-          "sections/intro.tex": "The introduction.\n",
-        },
-        compiles: [
-          { transcript: "", exitCode: 0, pdf: minimalPdf("once"), fls: RECORDER_MANIFEST },
-        ],
+        files: includedFiles("The introduction.\n"),
+        compiles: [recordedCompile("once")],
       });
       yield* Effect.gen(function* () {
         const service = yield* LatexBuildService;
-        yield* service.requestBuild(harness.buildInput);
-        expect((yield* awaitTerminal(service, harness.buildInput)).state).toBe("succeeded");
+        expect((yield* harness.build).state).toBe("succeeded");
 
         // regression: ef84076d62 fix(latex): tie a published PDF's freshness to the sources it was built from
         for (let poll = 0; poll < 3; poll += 1) {
@@ -588,22 +589,13 @@ describe("LatexBuildService", () => {
     "sections/intro.tex": "Introduction.\n",
     "two.tex": "Excluded.\n",
   };
-  const firstPass = {
-    transcript: "",
-    exitCode: 0,
-    pdf: minimalPdf("partial"),
-    fls: RECORDER_MANIFEST,
-  };
+  const firstPass = recordedCompile("partial");
   const buildPartialBook = (retry: FakeCompile) =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ files: partialBook, compiles: [firstPass, retry] });
-      return yield* Effect.gen(function* () {
-        const service = yield* LatexBuildService;
-        yield* service.requestBuild(harness.buildInput);
-        const finished = yield* awaitTerminal(service, harness.buildInput);
-        expect(yield* Ref.get(harness.startCount)).toBe(2);
-        return finished;
-      }).pipe(Effect.provide(harness.serviceLayer));
+      const finished = yield* harness.build.pipe(Effect.provide(harness.serviceLayer));
+      expect(yield* Ref.get(harness.startCount)).toBe(2);
+      return finished;
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped);
 
   it.live("qualifies only the chapters read by an unchanged includeonly build", () =>
@@ -655,14 +647,10 @@ describe("LatexBuildService", () => {
         },
         compiles: [compile, compile],
       });
-      yield* Effect.gen(function* () {
-        const service = yield* LatexBuildService;
-        yield* service.requestBuild(harness.buildInput);
-        const finished = yield* awaitTerminal(service, harness.buildInput);
-        expect(finished.state).toBe("succeeded");
-        expect(yield* Ref.get(harness.startCount)).toBe(2);
-        expect(finished.visualSourceRevisions?.["nested.tex"]).toMatch(/^sha256:[a-f0-9]{64}$/u);
-      }).pipe(Effect.provide(harness.serviceLayer));
+      const finished = yield* harness.build.pipe(Effect.provide(harness.serviceLayer));
+      expect(finished.state).toBe("succeeded");
+      expect(yield* Ref.get(harness.startCount)).toBe(2);
+      expect(finished.visualSourceRevisions?.["nested.tex"]).toMatch(/^sha256:[a-f0-9]{64}$/u);
 
       const path = yield* persistedEvidencePath(harness.latexDir);
       const receipt = decodePublishedLatexBuildEvidence(yield* fs.readFileString(path));
@@ -700,44 +688,32 @@ describe("LatexBuildService", () => {
       const originalIntroduction = "The original introduction.\n";
       const replacementIntroduction = "The replacement introduction.\n";
       const first = yield* makeHarness({
-        files: {
-          "main.tex": SOURCE_WITH_INCLUDE,
-          "sections/intro.tex": originalIntroduction,
-        },
-        compiles: [
-          { transcript: "", exitCode: 0, pdf: minimalPdf("revision-a"), fls: RECORDER_MANIFEST },
-          { transcript: "", exitCode: 0, pdf: minimalPdf("revision-b"), fls: RECORDER_MANIFEST },
-        ],
+        files: includedFiles(originalIntroduction),
+        compiles: [recordedCompile("revision-a"), recordedCompile("revision-b")],
       });
 
-      let firstRevision: string | null = null;
-      let secondRevision: string | null = null;
-      let oldEvidence = "";
-      let evidencePath = "";
-      yield* Effect.gen(function* () {
-        const service = yield* LatexBuildService;
-        yield* service.requestBuild(first.buildInput);
-        const firstFinished = yield* awaitTerminal(service, first.buildInput);
+      const { secondRevision, oldEvidence, evidencePath } = yield* Effect.gen(function* () {
+        const firstFinished = yield* first.build;
         expect(firstFinished.state).toBe("succeeded");
-        firstRevision =
+        const firstRevision =
           firstFinished.descriptor?._tag === "generated-pdf"
             ? firstFinished.descriptor.revisionId
             : null;
-        evidencePath = yield* persistedEvidencePath(first.latexDir);
-        oldEvidence = yield* fileSystem.readFileString(evidencePath);
+        const evidencePath = yield* persistedEvidencePath(first.latexDir);
+        const oldEvidence = yield* fileSystem.readFileString(evidencePath);
 
         yield* fileSystem.writeFileString(
           path.join(first.workspaceRoot, "sections/intro.tex"),
           replacementIntroduction,
         );
-        yield* service.requestBuild(first.buildInput);
-        const secondFinished = yield* awaitTerminal(service, first.buildInput);
+        const secondFinished = yield* first.build;
         expect(secondFinished.state).toBe("succeeded");
-        secondRevision =
+        const secondRevision =
           secondFinished.descriptor?._tag === "generated-pdf"
             ? secondFinished.descriptor.revisionId
             : null;
         expect(secondRevision).not.toBe(firstRevision);
+        return { secondRevision, oldEvidence, evidencePath };
       }).pipe(Effect.provide(first.serviceLayer));
 
       // Model a crash after revision B became the binding but before its
@@ -751,15 +727,8 @@ describe("LatexBuildService", () => {
       );
 
       const restarted = yield* makeHarness({
-        reuse: { workspaceRoot: first.workspaceRoot, baseDir: first.baseDir },
-        compiles: [
-          {
-            transcript: "",
-            exitCode: 0,
-            pdf: minimalPdf("revision-c"),
-            fls: RECORDER_MANIFEST,
-          },
-        ],
+        reuse: first,
+        compiles: [recordedCompile("revision-c")],
       });
       yield* Effect.gen(function* () {
         const service = yield* LatexBuildService;
@@ -783,18 +752,8 @@ describe("LatexBuildService", () => {
     Effect.gen(function* () {
       const harness = yield* makeHarness({
         relativePath: "sections/intro.tex",
-        files: {
-          "main.tex": SOURCE_WITH_INCLUDE,
-          "sections/intro.tex": "Editable introduction.\n",
-        },
-        compiles: [
-          {
-            transcript: "",
-            exitCode: 0,
-            pdf: minimalPdf("fragment-root"),
-            fls: RECORDER_MANIFEST,
-          },
-        ],
+        files: includedFiles("Editable introduction.\n"),
+        compiles: [recordedCompile("fragment-root")],
       });
       yield* Effect.gen(function* () {
         const service = yield* LatexBuildService;

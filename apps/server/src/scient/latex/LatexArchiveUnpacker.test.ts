@@ -14,9 +14,11 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import { ChildProcessSpawner } from "effect/process";
 
-import * as ProcessRunner from "../../processRunner.ts";
+import { processOutput as output, recordingRunner } from "./latexProcess.testkit.ts";
+import type * as ProcessRunner from "../../processRunner.ts";
 import {
   LatexArchiveUnpacker,
+  type LatexArchiveUnpackInput,
   layer as unpackerLayer,
   make,
   sevenZipSelfExtractArguments,
@@ -36,20 +38,6 @@ const SYSTEM_UNPACKER_PRESENT = HOST_IS_WINDOWS
 
 const REAL_UNPACK_TIMEOUT_MS = 30_000;
 
-const output = (
-  overrides: Partial<ProcessRunner.ProcessRunOutput> = {},
-): ProcessRunner.ProcessRunOutput => ({
-  stdout: "",
-  stderr: "",
-  code: ChildProcessSpawner.ExitCode(0),
-  timedOut: false,
-  stdoutTruncated: false,
-  stderrTruncated: false,
-  stdoutInvalidUtf8: false,
-  stderrInvalidUtf8: false,
-  ...overrides,
-});
-
 /**
  * The platform is pinned per test rather than inherited: which `tar` this port
  * spawns is a platform decision, and a suite that read the host's platform
@@ -60,19 +48,9 @@ const harness = (
   options: { readonly platform?: NodeJS.Platform; readonly systemRoot?: string } = {},
 ) =>
   Effect.gen(function* () {
-    const calls = yield* Ref.make<ReadonlyArray<ProcessRunner.ProcessRunInput>>([]);
+    const { calls, layer: runner } = yield* recordingRunner(respond);
     const layer = Layer.effect(LatexArchiveUnpacker, make).pipe(
-      Layer.provide(
-        Layer.succeed(
-          ProcessRunner.ProcessRunner,
-          ProcessRunner.ProcessRunner.of({
-            run: (input) =>
-              Ref.update(calls, (previous) => [...previous, input]).pipe(
-                Effect.andThen(respond(input)),
-              ),
-          }),
-        ),
-      ),
+      Layer.provide(runner),
       Layer.provide(Layer.succeed(HostProcess.Platform, options.platform ?? "linux")),
       Layer.provide(
         Layer.succeed(
@@ -82,7 +60,9 @@ const harness = (
       ),
       Layer.provide(NodeServices.layer),
     );
-    return { layer, calls };
+    const unpack = (input: LatexArchiveUnpackInput) =>
+      LatexArchiveUnpacker.use((unpacker) => unpacker.unpack(input)).pipe(Effect.provide(layer));
+    return { unpack, calls };
   });
 
 const unpackFixture = {
@@ -131,14 +111,11 @@ describe("LatexArchiveUnpacker", () => {
         yield* fileSystem.makeDirectory(path.dirname(systemTar), { recursive: true });
         yield* fileSystem.writeFileString(systemTar, "");
 
-        const { layer, calls } = yield* harness(() => Effect.succeed(output()), {
+        const { unpack, calls } = yield* harness(() => Effect.succeed(output()), {
           platform: "win32",
           systemRoot,
         });
-        yield* Effect.gen(function* () {
-          const unpacker = yield* LatexArchiveUnpacker;
-          yield* unpacker.unpack(unpackFixture);
-        }).pipe(Effect.provide(layer));
+        yield* unpack(unpackFixture);
 
         const [call] = yield* Ref.get(calls);
         expect(call?.command).toBe(systemTar);
@@ -148,14 +125,11 @@ describe("LatexArchiveUnpacker", () => {
   it.effect("lets the bundle unpack itself when this computer has no system tar", () =>
     Effect.gen(function* () {
       const fixture = yield* stagedFixture;
-      const { layer, calls } = yield* harness(() => Effect.succeed(output()), {
+      const { unpack, calls } = yield* harness(() => Effect.succeed(output()), {
         platform: "win32",
         systemRoot: "Z:\\scient-latex-no-such-windows",
       });
-      yield* Effect.gen(function* () {
-        const unpacker = yield* LatexArchiveUnpacker;
-        yield* unpacker.unpack(fixture);
-      }).pipe(Effect.provide(layer));
+      yield* unpack(fixture);
 
       // A bare `tar` from PATH is never tried: the only spawn is the bundle itself.
       expect((yield* Ref.get(calls)).map((call) => [call.command, call.args])).toEqual([
@@ -182,7 +156,7 @@ describe("LatexArchiveUnpacker", () => {
       const archivePath = path.join(staging, "TinyTeX-1-windows.exe");
 
       const leftoverWhenExtracting = yield* Ref.make<boolean | null>(null);
-      const { layer, calls } = yield* harness(
+      const { unpack, calls } = yield* harness(
         (input) =>
           input.command === systemTar
             ? // Windows 10's bsdtar: it reads the 7-Zip headers, then cannot decode LZMA.
@@ -199,10 +173,7 @@ describe("LatexArchiveUnpacker", () => {
               ),
         { platform: "win32", systemRoot },
       );
-      yield* Effect.gen(function* () {
-        const unpacker = yield* LatexArchiveUnpacker;
-        yield* unpacker.unpack({ archivePath, destination, archive: "seven-zip-sfx" });
-      }).pipe(Effect.provide(layer));
+      yield* unpack({ archivePath, destination, archive: "seven-zip-sfx" });
 
       expect((yield* Ref.get(calls)).map((call) => call.command)).toEqual([systemTar, archivePath]);
       expect(yield* Ref.get(leftoverWhenExtracting)).toBe(false);
@@ -212,16 +183,13 @@ describe("LatexArchiveUnpacker", () => {
 
   it.effect("refuses a container format the manifest never declared", () =>
     Effect.gen(function* () {
-      const { layer, calls } = yield* harness(() => Effect.succeed(output()));
-      const failure = yield* Effect.gen(function* () {
-        const unpacker = yield* LatexArchiveUnpacker;
-        return yield* unpacker.unpack({
-          archivePath: "/staging/a.dmg",
-          destination: "/staging/payload",
-          // A future manifest entry this build has no reader for.
-          archive: "apple-disk-image" as never,
-        });
-      }).pipe(Effect.provide(layer), Effect.flip);
+      const { unpack, calls } = yield* harness(() => Effect.succeed(output()));
+      const failure = yield* unpack({
+        archivePath: "/staging/a.dmg",
+        destination: "/staging/payload",
+        // A future manifest entry this build has no reader for.
+        archive: "apple-disk-image" as never,
+      }).pipe(Effect.flip);
 
       expect(failure.reason).toBe("unsupported-archive");
       // Nothing was spawned for a format Scient cannot read.
@@ -231,13 +199,10 @@ describe("LatexArchiveUnpacker", () => {
 
   it.effect("treats a wedged expansion as a failure rather than waiting forever", () =>
     Effect.gen(function* () {
-      const { layer } = yield* harness(() =>
+      const { unpack } = yield* harness(() =>
         Effect.succeed(output({ code: null, timedOut: true })),
       );
-      const failure = yield* Effect.gen(function* () {
-        const unpacker = yield* LatexArchiveUnpacker;
-        return yield* unpacker.unpack(unpackFixture);
-      }).pipe(Effect.provide(layer), Effect.flip);
+      const failure = yield* unpack(unpackFixture).pipe(Effect.flip);
 
       expect(failure.reason).toBe("unpack-failed");
       expect(failure.detail).toContain("too long");

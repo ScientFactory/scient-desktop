@@ -113,6 +113,22 @@ describe("parseLatexDependencyDirectives", () => {
 });
 
 describe("resolveLatexDocument", () => {
+  const resolveSource = (
+    workspaceRoot: string,
+    sourceRelativePath: string,
+    contextRootRelativePath?: string,
+  ) =>
+    resolveLatexDocument({
+      workspaceRoot,
+      sourceRelativePath,
+      ...(contextRootRelativePath === undefined ? {} : { contextRootRelativePath }),
+    });
+
+  function expectIncomplete(result: Awaited<ReturnType<typeof resolveSource>>, reason: string) {
+    expect(result).toMatchObject({ _tag: "unresolved", complete: false });
+    expect(result.incompleteReasons).toContain(reason);
+  }
+
   it("resolves an AAA-NATI-shaped included section to its unique main document", async () => {
     const root = await workspace({
       "main.tex": String.raw`\documentclass{article}
@@ -125,10 +141,7 @@ describe("resolveLatexDocument", () => {
       "sections/appendix.tex": "Appendix text.",
     });
 
-    const result = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "sections/introduction.tex",
-    });
+    const result = await resolveSource(root, "sections/introduction.tex");
 
     expect(result).toMatchObject({
       _tag: "resolved",
@@ -145,10 +158,7 @@ describe("resolveLatexDocument", () => {
       },
     ]);
 
-    const commented = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "sections/appendix.tex",
-    });
+    const commented = await resolveSource(root, "sections/appendix.tex");
     expect(commented._tag).toBe("unresolved");
   });
 
@@ -159,10 +169,7 @@ describe("resolveLatexDocument", () => {
       "section.tex": "Body text.",
     });
 
-    const result = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "section.tex",
-    });
+    const result = await resolveSource(root, "section.tex");
 
     expect(result).toMatchObject({
       _tag: "resolved",
@@ -178,10 +185,7 @@ describe("resolveLatexDocument", () => {
       "paper/chapters/results/final.tex": "Final results.",
     });
 
-    const result = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "paper/chapters/results/final.tex",
-    });
+    const result = await resolveSource(root, "paper/chapters/results/final.tex");
 
     expect(result).toMatchObject({
       _tag: "resolved",
@@ -206,13 +210,9 @@ describe("resolveLatexDocument", () => {
       ...helpers,
     });
 
-    const result = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "chapter.tex",
-    });
+    const result = await resolveSource(root, "chapter.tex");
 
-    expect(result).toMatchObject({ _tag: "unresolved", complete: false });
-    expect(result.incompleteReasons).toContain("scan-limit");
+    expectIncomplete(result, "scan-limit");
   });
 
   it("rejects absolute and workspace-escaping source paths", async () => {
@@ -220,15 +220,12 @@ describe("resolveLatexDocument", () => {
       "main.tex": String.raw`\documentclass{article}\begin{document}\end{document}`,
     });
 
-    await expect(
-      resolveLatexDocument({ workspaceRoot: root, sourceRelativePath: "../outside.tex" }),
-    ).rejects.toThrow("stay inside the workspace");
-    await expect(
-      resolveLatexDocument({
-        workspaceRoot: root,
-        sourceRelativePath: NodePath.join(root, "main.tex"),
-      }),
-    ).rejects.toThrow("must be relative");
+    await expect(resolveSource(root, "../outside.tex")).rejects.toThrow(
+      "stay inside the workspace",
+    );
+    await expect(resolveSource(root, NodePath.join(root, "main.tex"))).rejects.toThrow(
+      "must be relative",
+    );
   });
 
   it("does not read a requested source through a symlinked parent directory", async () => {
@@ -238,13 +235,9 @@ describe("resolveLatexDocument", () => {
     });
     await NodeFSP.symlink("real", NodePath.join(root, "alias"));
 
-    const result = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "alias/chapter.tex",
-    });
+    const result = await resolveSource(root, "alias/chapter.tex");
 
-    expect(result).toMatchObject({ _tag: "unresolved", complete: false });
-    expect(result.incompleteReasons).toContain("unreadable-file");
+    expectIncomplete(result, "unreadable-file");
   });
 
   it("honors and carries an explicit root outside the bounded source index", async () => {
@@ -253,10 +246,7 @@ describe("resolveLatexDocument", () => {
       "chapters/chapter.tex": "% !TEX root = ../main.tex\n\\section{Chapter}",
     });
 
-    const byMagicComment = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "chapters/chapter.tex",
-    });
+    const byMagicComment = await resolveSource(root, "chapters/chapter.tex");
     expect(byMagicComment).toMatchObject({
       _tag: "resolved",
       rootRelativePath: "main.tex",
@@ -265,11 +255,7 @@ describe("resolveLatexDocument", () => {
     });
     expect(byMagicComment.incompleteReasons).toContain("file-too-large");
 
-    const carried = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "chapters/chapter.tex",
-      contextRootRelativePath: "main.tex",
-    });
+    const carried = await resolveSource(root, "chapters/chapter.tex", "main.tex");
     expect(carried).toMatchObject({
       _tag: "resolved",
       rootRelativePath: "main.tex",
@@ -285,10 +271,7 @@ describe("resolveLatexDocument", () => {
       "shared.tex": "Shared text.",
     });
 
-    const result = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "shared.tex",
-    });
+    const result = await resolveSource(root, "shared.tex");
 
     expect(result._tag).toBe("ambiguous");
     expect(result.candidates.map((candidate) => candidate.rootRelativePath)).toEqual([
@@ -303,21 +286,14 @@ describe("resolveLatexDocument", () => {
       "chapter.tex": String.raw`\documentclass{article}\begin{document}Chapter\end{document}`,
     });
 
-    const direct = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "chapter.tex",
-    });
+    const direct = await resolveSource(root, "chapter.tex");
     expect(direct).toMatchObject({
       _tag: "resolved",
       rootRelativePath: "chapter.tex",
       reason: "self-document",
     });
 
-    const carried = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "chapter.tex",
-      contextRootRelativePath: "main.tex",
-    });
+    const carried = await resolveSource(root, "chapter.tex", "main.tex");
     expect(carried).toMatchObject({
       _tag: "resolved",
       rootRelativePath: "main.tex",
@@ -334,10 +310,7 @@ describe("resolveLatexDocument", () => {
       "unused_files/old.tex":
         "\\documentclass{article}\n\\begin{document}\nOld.\n\\end{document}\n",
     });
-    const result = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "2_dc/dc.tex",
-    });
+    const result = await resolveSource(root, "2_dc/dc.tex");
     expect(result).toMatchObject({
       _tag: "resolved",
       rootRelativePath: "manual.tex",
@@ -355,12 +328,15 @@ describe("resolveLatexDocument", () => {
       "cname.tex": "Right.\n",
       "c name.tex": "Wrong.\n",
     });
-    expect(
-      await resolveLatexDocument({ workspaceRoot: root, sourceRelativePath: "cname.tex" }),
-    ).toMatchObject({ _tag: "resolved", rootRelativePath: "main.tex", complete: true });
-    expect(
-      await resolveLatexDocument({ workspaceRoot: root, sourceRelativePath: "c name.tex" }),
-    ).not.toMatchObject({ _tag: "resolved", rootRelativePath: "main.tex" });
+    expect(await resolveSource(root, "cname.tex")).toMatchObject({
+      _tag: "resolved",
+      rootRelativePath: "main.tex",
+      complete: true,
+    });
+    expect(await resolveSource(root, "c name.tex")).not.toMatchObject({
+      _tag: "resolved",
+      rootRelativePath: "main.tex",
+    });
     expect(
       parseLatexDependencyDirectives("\\import{di% ignore\nr/}{c% ignore\nname}").directives,
     ).toEqual([{ command: "import", directory: "dir/", target: "cname" }]);
@@ -373,12 +349,14 @@ describe("resolveLatexDocument", () => {
       "a name.tex": "One space.\n",
     };
     const single = await workspace(files);
-    expect(
-      await resolveLatexDocument({ workspaceRoot: single, sourceRelativePath: "a name.tex" }),
-    ).toMatchObject({ _tag: "resolved", rootRelativePath: "main.tex", complete: true });
+    expect(await resolveSource(single, "a name.tex")).toMatchObject({
+      _tag: "resolved",
+      rootRelativePath: "main.tex",
+      complete: true,
+    });
     const both = await workspace({ ...files, "a  name.tex": "Two spaces.\n" });
     for (const sourceRelativePath of ["a name.tex", "a  name.tex"]) {
-      const result = await resolveLatexDocument({ workspaceRoot: both, sourceRelativePath });
+      const result = await resolveSource(both, sourceRelativePath);
       expect(result.complete).toBe(false);
       expect(result.incompleteReasons).toContain("dynamic-input");
       expect(result).not.toMatchObject({ _tag: "resolved", rootRelativePath: "main.tex" });
@@ -391,7 +369,7 @@ describe("resolveLatexDocument", () => {
         "\\documentclass{article}\n\\begin{document}\nOther book.\n\\iffalse\n\\input a\n\\fi\n\\end{document}\n",
       "a.tex": "My chapter.\n",
     });
-    const result = await resolveLatexDocument({ workspaceRoot: root, sourceRelativePath: "a.tex" });
+    const result = await resolveSource(root, "a.tex");
     expect(result).not.toMatchObject({ rootRelativePath: "main.tex", complete: true });
   });
 
@@ -401,10 +379,7 @@ describe("resolveLatexDocument", () => {
       "z.tex": "\\documentclass{article}\n\\begin{document}\nZ.\n\\end{document}\n",
       "ch.tex": "% !TEX root = z.tex\nText.\n",
     });
-    const result = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "ch.tex",
-    });
+    const result = await resolveSource(root, "ch.tex");
     expect(result.candidates.map((candidate) => candidate.rootRelativePath)).toEqual([
       "z.tex",
       "a.tex",
@@ -419,12 +394,9 @@ describe("resolveLatexDocument", () => {
       "x/a.tex": "Inner.",
       "a.tex": "Outer.",
     });
-    const outer = await resolveLatexDocument({ workspaceRoot: root, sourceRelativePath: "a.tex" });
+    const outer = await resolveSource(root, "a.tex");
     expect(outer).toMatchObject({ _tag: "resolved", rootRelativePath: "main.tex" });
-    const inner = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "x/a.tex",
-    });
+    const inner = await resolveSource(root, "x/a.tex");
     expect(inner.candidates.map((candidate) => candidate.rootRelativePath)).not.toContain(
       "main.tex",
     );
@@ -436,20 +408,12 @@ describe("resolveLatexDocument", () => {
       "known.tex": "Known text.",
     });
 
-    const result = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "known.tex",
-    });
+    const result = await resolveSource(root, "known.tex");
 
-    expect(result).toMatchObject({ _tag: "unresolved", complete: false });
-    expect(result.incompleteReasons).toContain("dynamic-input");
+    expectIncomplete(result, "dynamic-input");
     expect(result.candidates.map((candidate) => candidate.rootRelativePath)).toEqual(["main.tex"]);
 
-    const explicitlySelected = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "known.tex",
-      contextRootRelativePath: "main.tex",
-    });
+    const explicitlySelected = await resolveSource(root, "known.tex", "main.tex");
     expect(explicitlySelected).toMatchObject({
       _tag: "resolved",
       rootRelativePath: "main.tex",
@@ -464,13 +428,9 @@ describe("resolveLatexDocument", () => {
       "known.tex": "Known text.",
     });
 
-    const result = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "known.tex",
-    });
+    const result = await resolveSource(root, "known.tex");
 
-    expect(result).toMatchObject({ _tag: "unresolved", complete: false });
-    expect(result.incompleteReasons).toContain("dynamic-input");
+    expectIncomplete(result, "dynamic-input");
     expect(result.candidates.map((candidate) => candidate.rootRelativePath)).toEqual(["main.tex"]);
   });
 
@@ -480,13 +440,9 @@ describe("resolveLatexDocument", () => {
       "known.tex": "Known text.",
     });
 
-    const result = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "known.tex",
-    });
+    const result = await resolveSource(root, "known.tex");
 
-    expect(result).toMatchObject({ _tag: "unresolved", complete: false });
-    expect(result.incompleteReasons).toContain("unsupported-command");
+    expectIncomplete(result, "unsupported-command");
   });
 
   it("does not auto-select a root when a dependency crosses a skipped symlink", async () => {
@@ -497,13 +453,9 @@ describe("resolveLatexDocument", () => {
     });
     await NodeFSP.symlink("linked-source.tex", NodePath.join(root, "alias.tex"));
 
-    const result = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "chapter.tex",
-    });
+    const result = await resolveSource(root, "chapter.tex");
 
-    expect(result).toMatchObject({ _tag: "unresolved", complete: false });
-    expect(result.incompleteReasons).toContain("unreadable-file");
+    expectIncomplete(result, "unreadable-file");
   });
 
   it("does not let an unrelated dynamic fragment make a known document ambiguous", async () => {
@@ -513,10 +465,7 @@ describe("resolveLatexDocument", () => {
       "unrelated.tex": String.raw`\input{sections/\dynamicName}`,
     });
 
-    const result = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "known.tex",
-    });
+    const result = await resolveSource(root, "known.tex");
 
     expect(result).toMatchObject({
       _tag: "resolved",
@@ -539,13 +488,9 @@ describe("resolveLatexDocument", () => {
       );
     }
 
-    const result = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "chapter.tex",
-    });
+    const result = await resolveSource(root, "chapter.tex");
 
-    expect(result).toMatchObject({ _tag: "unresolved", complete: false });
-    expect(result.incompleteReasons).toContain("scan-limit");
+    expectIncomplete(result, "scan-limit");
     expect(result._tag).not.toBe("resolved");
   });
 });
