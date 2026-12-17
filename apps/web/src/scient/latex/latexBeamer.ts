@@ -55,13 +55,8 @@ export interface LatexFrameWrapper {
   readonly fallback?: string;
 }
 
-export interface LatexBeamerTitlePage {
-  readonly title: string;
-  readonly subtitle: string;
-  readonly author: string;
-  readonly institute: string;
-  readonly date: string;
-}
+export const TITLE_FIELDS = ["title", "subtitle", "author", "institute", "date"] as const;
+export type LatexBeamerTitlePage = Readonly<Record<(typeof TITLE_FIELDS)[number], string>>;
 
 export interface LatexBeamerSetup {
   /** The class is beamer (or the source uses frames): blocks, notes and set-up pieces open too. */
@@ -148,25 +143,19 @@ function posterAspect(options: string): string {
   return value("orientation") === "portrait" ? "1 / 1.414" : "1.414 / 1";
 }
 
-const TITLE_FIELDS = ["title", "subtitle", "author", "institute", "date"] as const;
+const BLOCK_ENVIRONMENTS = new Set(["block", "alertblock", "exampleblock"]);
 
-/** Beamer's own names Visual reads; a preamble that defines one again changes its meaning. */
-const BEAMER_NAMES = new Set([
-  "frame",
-  "frametitle",
-  "framesubtitle",
-  "note",
-  "block",
-  "alertblock",
-  "exampleblock",
-  "columns",
-  "column",
+/** `overprint`, `onlyenv`, `uncoverenv` …: every step's content is shown, the opening kept. */
+const OVERLAY_ENVIRONMENTS = new Set([
   "overprint",
   "onlyenv",
   "uncoverenv",
   "visibleenv",
   "invisibleenv",
   "actionenv",
+]);
+
+const WRAPPER_COMMANDS = new Set([
   "alert",
   "structure",
   "only",
@@ -175,6 +164,19 @@ const BEAMER_NAMES = new Set([
   "invisible",
   "onslide",
   "action",
+]);
+
+/** Beamer's own names Visual reads; a preamble that defines one again changes its meaning. */
+const BEAMER_NAMES = new Set([
+  "frame",
+  "frametitle",
+  "framesubtitle",
+  "note",
+  ...BLOCK_ENVIRONMENTS,
+  "columns",
+  "column",
+  ...OVERLAY_ENVIRONMENTS,
+  ...WRAPPER_COMMANDS,
   "pause",
   "alt",
   "temporal",
@@ -440,7 +442,7 @@ export function latexBeamerSetup(
 ): LatexBeamerSetup {
   const masked = maskLatexSource(preamble);
   const documentClass = /\\documentclass\s*(?:\[([^\]]*)\])?\s*\{([^}]*)\}/u.exec(masked);
-  const classOptions = (documentClass?.[1] ?? "").split(",").map((option) => option.trim());
+  const classOptions = optionNames(documentClass?.[1] ?? "");
   const beamerClass = documentClass?.[2]?.trim() === "beamer";
   const poster = /\\usepackage\s*(?:\[[^\]]*\])?\s*\{[^}]*\bbeamerposter\b[^}]*\}/u.exec(masked);
   const enabled =
@@ -553,14 +555,19 @@ export function latexItemSpecificationEnd(source: string, at: number): number | 
   return spec === null ? null : spec + /^\s*/u.exec(source.slice(spec))![0].length;
 }
 
-interface Slot {
-  readonly from: number;
-  readonly to: number;
-  readonly type: "title" | "body" | "child" | "fixed" | "inherited";
-  readonly role?: "title" | "subtitle" | "block";
-  /** An inherited title's text, which a wrapper's definition holds. */
-  readonly value?: string;
-}
+type SlotRange = { readonly from: number; readonly to: number };
+type TitleSlot = SlotRange & { readonly role: "title" | "subtitle" | "block" } & (
+    | { readonly type: "title" }
+    | { readonly type: "inherited"; readonly value: string }
+  );
+type Slot =
+  | TitleSlot
+  | (SlotRange &
+      (
+        | { readonly type: "body" }
+        | { readonly type: "fixed" }
+        | { readonly type: "child"; readonly child: Container }
+      ));
 
 interface Container {
   readonly environment: string;
@@ -571,7 +578,7 @@ interface Container {
 }
 
 /** The argument range trimmed of surrounding whitespace, which TeX ignores. */
-function trimmed(source: string, from: number, to: number): { from: number; to: number } {
+function trimmed(source: string, from: number, to: number): SlotRange {
   while (from < to && /\s/u.test(source[from]!)) from++;
   while (to > from && /\s/u.test(source[to - 1]!)) to--;
   return { from, to };
@@ -583,12 +590,42 @@ function closingAt(source: string, environment: string): number | null {
   return end.endsWith(closing) ? end.length - closing.length : null;
 }
 
-function frameOptions(source: string, from: number, to: number): string[] {
-  return source
-    .slice(from, to)
+function optionNames(value: string) {
+  return value
     .split(",")
     .map((option) => option.trim())
     .filter(Boolean);
+}
+
+/** One group after TeX spaces, never across a blank line. */
+function groupAfter(source: string, at: number, to = source.length) {
+  const next = skipSpaces(source, at, to);
+  const group = source[next] === "{" ? latexSourceArgument(source, next) : null;
+  return group && group.end <= to ? group : null;
+}
+
+/** Keep trailing spaces in the body. Columns scan masked tokens but skip comments on the source. */
+function scanArguments(
+  source: string,
+  at: number,
+  to = source.length,
+  { tokens = source, braces = false } = {},
+) {
+  let item = false;
+  for (;;) {
+    const next = skipSpaces(source, at, to);
+    const spec = overlaySpecification(tokens, next);
+    if (spec !== null) {
+      at = spec;
+      continue;
+    }
+    const open = tokens[next];
+    if (open !== "[" && !(braces && open === "{")) return { at, item };
+    const arg = latexSourceArgument(tokens, next, open, open === "[" ? "]" : "}");
+    if (!arg || arg.end > to) return null;
+    if (open === "[") item ||= /(?:^|,)\s*item\s*(?:,|$)/u.test(arg.value);
+    at = arg.end;
+  }
 }
 
 /**
@@ -596,7 +633,7 @@ function frameOptions(source: string, from: number, to: number): string[] {
  * Beamer reads them; anything else is left for the titles or the body.
  */
 function frameOpening(source: string, at: number, to: number) {
-  const options: string[] = [];
+  let options: string[] = [];
   let spec: string | null = null;
   let next = skipSpaces(source, at, to);
   const overlay = overlaySpecification(source, next);
@@ -613,30 +650,17 @@ function frameOpening(source: string, at: number, to: number) {
     at = argument.end;
     next = skipSpaces(source, at, to);
     if (!defaults) {
-      options.push(...frameOptions(source, argument.from, argument.to));
+      options = optionNames(argument.value);
       break;
     }
   }
   return { at, options, spec };
 }
 
-/** Up to two `{title}{subtitle}` groups as a frame reads them after its options. */
-function frameTitleArguments(
-  source: string,
-  at: number,
-  to: number,
-  roles: readonly ("title" | "subtitle")[] = ["title", "subtitle"],
-): { at: number; titles: Slot[] } | null {
-  const titles: Slot[] = [];
-  for (const role of roles) {
-    const next = skipSpaces(source, at, to);
-    if (source[next] !== "{") break;
-    const argument = latexSourceArgument(source, next);
-    if (!argument || argument.end > to) return null;
-    titles.push({ ...trimmed(source, argument.from, argument.to), type: "title", role });
-    at = argument.end;
-  }
-  return { at, titles };
+const FRAME_ROLES = ["title", "subtitle"] as const;
+
+function titleSlot(source: string, range: SlotRange, role: TitleSlot["role"]): TitleSlot {
+  return { ...trimmed(source, range.from, range.to), type: "title", role };
 }
 
 /**
@@ -644,8 +668,8 @@ function frameTitleArguments(
  * the header's; one shown only on some overlays, or one later in the body, leaves that title to
  * TeX, so the card shows none rather than a title the slide does not print.
  */
-function frameTitles(source: string, header: readonly Slot[], from: number, to: number) {
-  const titles = new Map<string, Slot | null>(header.map((title) => [title.role!, title]));
+function frameTitles(source: string, header: readonly TitleSlot[], from: number, to: number) {
+  const titles = new Map<string, TitleSlot | null>(header.map((title) => [title.role, title]));
   let bodyFrom = from;
   for (;;) {
     const cursor = skipTrivia(source, bodyFrom, to);
@@ -662,19 +686,14 @@ function frameTitles(source: string, header: readonly Slot[], from: number, to: 
     const argument = source[next] === "{" ? latexSourceArgument(source, next) : null;
     if (!argument || argument.end > to) break;
     const role = command[1] ? "subtitle" : "title";
-    titles.set(
-      role,
-      spec !== null && titles.has(role)
-        ? null
-        : { ...trimmed(source, argument.from, argument.to), type: "title", role },
-    );
+    titles.set(role, spec !== null && titles.has(role) ? null : titleSlot(source, argument, role));
     bodyFrom = argument.end;
   }
   const later = maskLatexSource(source.slice(bodyFrom, to), { literals: true });
   for (const match of later.matchAll(/\\frame(sub)?title(?![A-Za-z@])/gu))
     titles.set(match[1] ? "subtitle" : "title", null);
   return {
-    titles: (["title", "subtitle"] as const).flatMap((role) => titles.get(role) ?? []),
+    titles: FRAME_ROLES.flatMap((role) => titles.get(role) ?? []),
     bodyFrom,
   };
 }
@@ -691,35 +710,20 @@ function frameLayout(options: readonly string[], form: string, beamer: LatexBeam
   };
 }
 
-function frameContainer(source: string, beamer: LatexBeamerSetup): Container | null {
-  const command = /^\\frame(?![A-Za-z@])/u.exec(source);
-  if (command) {
-    if (!beamerCommand("frame", beamer)) return null;
-    const start = frameOpening(source, command[0].length, source.length);
-    const next = start ? skipSpaces(source, start.at) : -1;
-    const body = start && source[next] === "{" ? latexSourceArgument(source, next) : null;
-    if (!start || !body || source.slice(body.end).trim()) return null;
-    // `\frame{…}` is `\begin{frame}…\end{frame}`: its text can begin with the titles.
-    const header = frameTitleArguments(source, body.from, body.to);
-    if (!header) return null;
-    const { titles, bodyFrom } = frameTitles(source, header.titles, header.at, body.to);
-    return {
-      environment: "frame",
-      layout: frameLayout(start.options, "command", beamer),
-      slots: [...titles, { from: bodyFrom, to: body.to, type: "body" }],
-    };
-  }
-  const opening = /^\\begin\{([A-Za-z@]+\*?)\}/u.exec(source);
-  const environment = opening?.[1] ?? "";
-  if (!opening || !isLatexFrameEnvironment(environment, beamer)) return null;
-  const close = closingAt(source, environment);
-  if (close === null || close < opening[0].length) return null;
-  const wrapper = beamer.frames.get(environment) ?? null;
-  const options: string[] = [];
-  const header: Slot[] = [];
-  let at = opening[0].length;
+/** Both frame forms read the same titles once inside the body. */
+function frameContainer(
+  source: string,
+  beamer: LatexBeamerSetup,
+  environment: string,
+  at: number,
+  close: number,
+  command = false,
+): Container | null {
+  const wrapper = command ? null : beamer.frames.get(environment);
+  const header: TitleSlot[] = [];
+  let options = wrapper?.options ?? [];
+  let given = 0;
   if (wrapper) {
-    options.push(...(wrapper.options ?? []));
     for (let parameter = 1; parameter <= wrapper.parameters; parameter++) {
       const optional = wrapper.optional && parameter === 1;
       const role =
@@ -739,48 +743,48 @@ function frameContainer(source: string, beamer: LatexBeamerSetup): Container | n
       if (!argument || argument.end > close) return null;
       if (role) {
         if (optional) return null;
-        header.push({ ...trimmed(source, argument.from, argument.to), type: "title", role });
+        header.push(titleSlot(source, argument, role));
       }
       at = argument.end;
     }
     // Titles the definition leaves out are read from the use, as a frame reads its own.
-    const given = [wrapper.title, wrapper.subtitle].filter((title) => title !== null).length;
-    const rest = frameTitleArguments(
-      source,
-      at,
-      close,
-      (["title", "subtitle"] as const).slice(given),
-    );
-    if (!rest) return null;
-    header.push(...rest.titles);
-    at = rest.at;
+    given = [wrapper.title, wrapper.subtitle].filter((title) => title !== null).length;
   } else {
     const start = frameOpening(source, at, close);
-    const titles = start && frameTitleArguments(source, start.at, close);
-    if (!start || !titles) return null;
-    options.push(...start.options);
-    header.push(...titles.titles);
-    at = titles.at;
+    if (!start) return null;
+    options = start.options;
+    at = start.at;
+    if (command) {
+      const body = groupAfter(source, at);
+      if (!body || source.slice(body.end).trim()) return null;
+      at = body.from;
+      close = body.to;
+    }
+  }
+  for (const role of FRAME_ROLES.slice(given)) {
+    const next = skipSpaces(source, at, close);
+    if (source[next] !== "{") break;
+    const argument = latexSourceArgument(source, next);
+    if (!argument || argument.end > close) return null;
+    header.push(titleSlot(source, argument, role));
+    at = argument.end;
   }
   const { titles, bodyFrom } = frameTitles(source, header, at, close);
   return {
     environment,
-    layout: frameLayout(options, "environment", beamer),
+    layout: frameLayout(options, command ? "command" : "environment", beamer),
     slots: [...titles, { from: bodyFrom, to: close, type: "body" }],
     ...(wrapper?.spec ? { inherited: wrapper.spec } : {}),
   };
 }
 
-const BLOCK_ENVIRONMENTS = new Set(["block", "alertblock", "exampleblock"]);
-
-function blockContainer(source: string, beamer: LatexBeamerSetup): Container | null {
-  const opening = /^\\begin\{([a-z]+)\}/u.exec(source);
-  const environment = opening?.[1] ?? "";
-  if (!opening || !BLOCK_ENVIRONMENTS.has(environment) || !beamerCommand(environment, beamer))
-    return null;
-  const close = closingAt(source, environment);
-  if (close === null) return null;
-  let at = skipSpaces(source, opening[0].length, close);
+function blockContainer(
+  source: string,
+  environment: string,
+  start: number,
+  close: number,
+): Container | null {
+  let at = skipSpaces(source, start, close);
   at = overlaySpecification(source, at) ?? at;
   const title = latexSourceArgument(source, skipSpaces(source, at, close));
   if (!title || title.end > close) return null;
@@ -790,74 +794,7 @@ function blockContainer(source: string, beamer: LatexBeamerSetup): Container | n
   return {
     environment,
     layout: { kind: "slideBlock", variant: environment },
-    slots: [
-      { ...trimmed(source, title.from, title.to), type: "title", role: "block" },
-      { from: at, to: close, type: "body" },
-    ],
-  };
-}
-
-/** `overprint`, `onlyenv`, `uncoverenv` …: every step's content is shown, the opening kept. */
-const OVERLAY_ENVIRONMENTS = new Set([
-  "overprint",
-  "onlyenv",
-  "uncoverenv",
-  "visibleenv",
-  "invisibleenv",
-  "actionenv",
-]);
-
-function overlayContainer(source: string, beamer: LatexBeamerSetup): Container | null {
-  const opening = /^\\begin\{([a-z]+)\}/u.exec(source);
-  const environment = opening?.[1] ?? "";
-  if (!opening || !OVERLAY_ENVIRONMENTS.has(environment) || !beamerCommand(environment, beamer))
-    return null;
-  const close = closingAt(source, environment);
-  if (close === null) return null;
-  let at = opening[0].length;
-  for (;;) {
-    const next = skipSpaces(source, at, close);
-    const spec = overlaySpecification(source, next);
-    if (spec !== null) {
-      at = spec;
-      continue;
-    }
-    if (source[next] !== "[") break;
-    const options = latexSourceArgument(source, next, "[", "]");
-    if (!options || options.end > close) return null;
-    at = options.end;
-  }
-  return {
-    environment,
-    layout: { kind: "slideOverlay" },
-    slots: [{ from: at, to: close, type: "body" }],
-  };
-}
-
-function noteContainer(source: string, beamer: LatexBeamerSetup): Container | null {
-  const command = /^\\note(?![A-Za-z@])/u.exec(source);
-  if (!command || !beamerCommand("note", beamer)) return null;
-  let at = command[0].length;
-  let item = false;
-  for (;;) {
-    at = skipSpaces(source, at);
-    const spec = overlaySpecification(source, at);
-    if (spec !== null) {
-      at = spec;
-      continue;
-    }
-    if (source[at] !== "[") break;
-    const options = latexSourceArgument(source, at, "[", "]");
-    if (!options) return null;
-    item ||= /(?:^|,)\s*item\s*(?:,|$)/u.test(options.value);
-    at = options.end;
-  }
-  const body = source[at] === "{" ? latexSourceArgument(source, at) : null;
-  if (!body || source.slice(body.end).trim()) return null;
-  return {
-    environment: "note",
-    layout: { kind: "slideNote", ...(item ? { item: true } : {}) },
-    slots: [{ from: body.from, to: body.to, type: "body" }],
+    slots: [titleSlot(source, title, "block"), { from: at, to: close, type: "body" }],
   };
 }
 
@@ -918,53 +855,31 @@ function latexSlideColumnWidth(width: string): string | null {
 }
 
 function columnHead(source: string, at: number, to: number) {
-  for (;;) {
-    at = skipSpaces(source, at, to);
-    const spec = overlaySpecification(source, at);
-    if (spec !== null) {
-      at = spec;
-      continue;
-    }
-    if (source[at] !== "[") break;
-    const options = latexSourceArgument(source, at, "[", "]");
-    if (!options || options.end > to) return null;
-    at = options.end;
-  }
-  const width = source[at] === "{" ? latexSourceArgument(source, at) : null;
-  return width && width.end <= to ? width : null;
+  const head = scanArguments(source, at, to);
+  return head && groupAfter(source, head.at, to);
 }
 
-function columnsContainer(source: string, beamer: LatexBeamerSetup): Container | null {
-  const opening = /^\\begin\{columns\}/u.exec(source);
-  if (!opening || !beamerCommand("columns", beamer) || !beamerCommand("column", beamer))
-    return null;
-  const close = closingAt(source, "columns");
-  if (close === null) return null;
+function columnsContainer(
+  source: string,
+  beamer: LatexBeamerSetup,
+  start: number,
+  close: number,
+): Container | null {
   // Boundaries are read with verbatim text and comments blanked, so code cannot end a column.
   const masked = maskLatexSource(source, { literals: true });
-  let at = opening[0].length;
-  for (;;) {
-    // Comments are blank in `masked`: the gap is read on the source, where TeX skips them.
-    const next = skipSpaces(source, at, close);
-    const spec = overlaySpecification(masked, next);
-    if (spec !== null) {
-      at = spec;
-      continue;
-    }
-    if (masked[next] !== "[") break;
-    const options = latexSourceArgument(masked, next, "[", "]");
-    if (!options || options.end > close) return null;
-    at = options.end;
-  }
+  const opening = scanArguments(source, start, close, { tokens: masked });
+  if (!opening) return null;
+  let at = opening.at;
   const slots: Slot[] = [];
-  let columns = 0;
+  let hasColumn = false;
   // A column the deck's mode may not print stays locked source.
   const column = (from: number, to: number): Slot => {
-    columns++;
-    const shape = columnContainer(source.slice(from, to));
-    const shown =
-      shape && shownInMode(maskLatexSource(openingSource(source.slice(from, to), shape)), beamer);
-    return { from, to, type: shown ? "child" : "fixed" };
+    hasColumn = true;
+    const raw = source.slice(from, to);
+    const child = columnContainer(raw);
+    return child && shownInMode(maskLatexSource(openingSource(raw, child)), beamer)
+      ? { from, to, type: "child", child }
+      : { from, to, type: "fixed" };
   };
   for (let count = 0; count < 64; count++) {
     const cursor = skipTrivia(masked, at, close);
@@ -992,45 +907,72 @@ function columnsContainer(source: string, beamer: LatexBeamerSetup): Container |
   }
   // A row Visual did not read to its end stays source, rather than losing its last columns.
   if (skipTrivia(masked, at, close) < close) return null;
-  if (!columns) return null;
+  if (!hasColumn) return null;
   return { environment: "columns", layout: { kind: "slideColumns" }, slots };
 }
 
 function columnContainer(source: string): Container | null {
-  if (source.startsWith("\\begin{column}")) {
-    const close = closingAt(source, "column");
-    const head = close === null ? null : columnHead(source, "\\begin{column}".length, close);
-    if (close === null || !head) return null;
-    return {
-      environment: "column",
-      layout: { kind: "slideColumn", width: latexSlideColumnWidth(head.value) },
-      slots: [{ from: head.end, to: close, type: "body" }],
-    };
-  }
-  if (!/^\\column(?![A-Za-z@])/u.test(source)) return null;
-  const head = columnHead(source, "\\column".length, source.length);
+  const command = /^\\column(?![A-Za-z@])/u.test(source);
+  if (!command && !source.startsWith("\\begin{column}")) return null;
+  const to = command ? source.length : closingAt(source, "column");
+  if (to === null) return null;
+  const head = columnHead(source, command ? "\\column".length : "\\begin{column}".length, to);
   if (!head) return null;
   return {
     environment: "column",
-    layout: { kind: "slideColumn", form: "command", width: latexSlideColumnWidth(head.value) },
-    slots: [{ from: head.end, to: source.length, type: "body" }],
+    layout: {
+      kind: "slideColumn",
+      ...(command ? { form: "command" } : {}),
+      width: latexSlideColumnWidth(head.value),
+    },
+    slots: [{ from: head.end, to, type: "body" }],
   };
 }
 
-function titleEnvironment(role: Slot["role"]): string {
+function titleEnvironment(role: TitleSlot["role"]): string {
   return role === "subtitle" ? "framesubtitle" : role === "block" ? "blocktitle" : "frametitle";
 }
 
 function container(source: string, beamer: LatexBeamerSetup, kind?: string): Container | null {
   if (kind === "slideColumn") return columnContainer(source);
-  if (kind === "slideTitle") return null;
-  const frame = frameContainer(source, beamer);
-  if (frame || !beamer.enabled) return frame;
+  if (kind === "slideTitle" || !beamer.enabled) return null;
+  const command = /^\\(frame|note)(?![A-Za-z@])/u.exec(source);
+  if (command) {
+    const name = command[1]!;
+    if (!beamerCommand(name, beamer)) return null;
+    const at = command[0].length;
+    if (name === "frame") return frameContainer(source, beamer, name, at, source.length, true);
+    const head = scanArguments(source, at);
+    const body = head && groupAfter(source, head.at);
+    if (!head || !body || source.slice(body.end).trim()) return null;
+    return {
+      environment: name,
+      layout: { kind: "slideNote", ...(head.item ? { item: true } : {}) },
+      slots: [{ from: body.from, to: body.to, type: "body" }],
+    };
+  }
+  const opening = /^\\begin\{([A-Za-z@]+\*?)\}/u.exec(source);
+  if (!opening) return null;
+  const name = opening[1]!;
+  if (!beamerCommand(name, beamer)) return null;
+  const at = opening[0].length;
+  const close = closingAt(source, name);
+  if (close === null || close < at) return null;
+  if (beamer.frames.has(name)) {
+    const frame = frameContainer(source, beamer, name, at, close);
+    if (frame) return frame;
+  }
+  if (BLOCK_ENVIRONMENTS.has(name)) return blockContainer(source, name, at, close);
+  if (name === "columns" && beamerCommand("column", beamer))
+    return columnsContainer(source, beamer, at, close);
+  if (!OVERLAY_ENVIRONMENTS.has(name)) return null;
+  const head = scanArguments(source, at, close);
   return (
-    blockContainer(source, beamer) ??
-    columnsContainer(source, beamer) ??
-    overlayContainer(source, beamer) ??
-    noteContainer(source, beamer)
+    head && {
+      environment: name,
+      layout: { kind: "slideOverlay" },
+      slots: [{ from: head.at, to: close, type: "body" }],
+    }
   );
 }
 
@@ -1076,26 +1018,6 @@ const SETUP_COMMANDS = new Set([
   "vspace",
 ]);
 
-/** The end of `\command` followed by any overlay, optional and brace arguments, or null. */
-function commandWithArguments(source: string, at: number): number | null {
-  const command = /^\\([A-Za-z@]+)\*?/u.exec(source.slice(at));
-  if (!command) return null;
-  at += command[0].length;
-  for (;;) {
-    const next = skipSpaces(source, at);
-    const spec = overlaySpecification(source, next);
-    if (spec !== null) {
-      at = spec;
-      continue;
-    }
-    const open = source[next];
-    if (open !== "[" && open !== "{") return at;
-    const argument = latexSourceArgument(source, next, open, open === "[" ? "]" : "}");
-    if (!argument) return null;
-    at = argument.end;
-  }
-}
-
 function lockedPiece(raw: string, role: string, extra: Record<string, unknown> = {}): JSONContent {
   return {
     type: "latexRichPreview",
@@ -1110,17 +1032,20 @@ function pieceCommands(source: string, depth: number, beamer: LatexBeamerSetup):
   for (;;) {
     at = skipTrivia(source, at);
     if (at >= source.length) return names.length ? names : null;
-    const name = /^\\([A-Za-z@]+)/u.exec(source.slice(at))?.[1];
-    const allowed =
-      beamerCommand(name ?? "", beamer) &&
-      (name === "pause" ||
-        SETUP_COMMANDS.has(name ?? "") ||
-        name === "titlepage" ||
-        ((depth > 0 || insideSlide > 0) && (name === "maketitle" || name === "tableofcontents")));
-    if (!name || !allowed) return null;
-    const end = commandWithArguments(source, at);
-    if (end === null) return null;
-    at = end;
+    const command = /^\\([A-Za-z@]+)\*?/u.exec(source.slice(at));
+    const name = command?.[1];
+    if (!command || !name || !beamerCommand(name, beamer)) return null;
+    const inside = depth > 0 || insideSlide > 0;
+    if (
+      name !== "pause" &&
+      name !== "titlepage" &&
+      !SETUP_COMMANDS.has(name) &&
+      !(inside && (name === "maketitle" || name === "tableofcontents"))
+    )
+      return null;
+    const head = scanArguments(source, at + command[0].length, source.length, { braces: true });
+    if (!head) return null;
+    at = head.at;
     names.push(name);
   }
 }
@@ -1160,9 +1085,8 @@ export function latexBeamerContents(
   if (commands.length !== 1) return null;
   const end = commands[0]!.index + commands[0]![0].length;
   const next = skipSpaces(raw, end);
-  const options =
-    raw[next] === "[" ? (latexSourceArgument(raw, next, "[", "]")?.value.split(",") ?? [""]) : [];
-  const names = options.map((option) => option.trim()).filter(Boolean);
+  const names =
+    raw[next] === "[" ? optionNames(latexSourceArgument(raw, next, "[", "]")?.value ?? "") : [];
   if (names.some((name) => !CONTENTS_OPTIONS.has(name))) return null;
   const deepest = names.includes("hideallsubsections") ? 1 : 3;
   const entries: { at: number; level: number; text: string }[] = [];
@@ -1180,50 +1104,45 @@ export function latexBeamerContents(
 }
 
 /** Locked pieces must survive an edit around them, as raw source blocks do. */
+function protectedKind(node: JSONContent) {
+  if (node.type === "latexRichPreview" && node.attrs?.kind === "beamer") return "piece";
+  if (node.type === "latexInlineCommand" && node.attrs?.name === LATEX_BEAMER_ATOM) return "atom";
+  return null;
+}
+
 export function isProtectedLatexBeamerNode(node: JSONContent): boolean {
-  return (
-    (node.type === "latexRichPreview" && node.attrs?.kind === "beamer") ||
-    (node.type === "latexInlineCommand" && node.attrs?.name === LATEX_BEAMER_ATOM)
-  );
+  return protectedKind(node) !== null;
+}
+
+function scientific(
+  environment: string,
+  raw: string,
+  layout: Container["layout"],
+  content: JSONContent[],
+): JSONContent {
+  return {
+    type: "latexScientific",
+    attrs: { environment, title: "", raw, layout },
+    content: content.length ? content : [{ type: "paragraph" }],
+  };
 }
 
 function project(source: string, shape: Container, hooks: LatexBeamerHooks): JSONContent {
-  const content = shape.slots.flatMap((slot): JSONContent[] => {
-    const value = slot.type === "inherited" ? (slot.value ?? "") : source.slice(slot.from, slot.to);
+  const content = shape.slots.flatMap((slot): JSONContent | JSONContent[] => {
+    const value = slot.type === "inherited" ? slot.value : source.slice(slot.from, slot.to);
     if (slot.type === "body") return hooks.project(value);
-    if (slot.type === "fixed") return [lockedPiece(value, "setup")];
-    if (slot.type === "child") {
-      const child = columnContainer(value);
-      return [child ? project(value, child, hooks) : lockedPiece(value, "setup")];
-    }
+    if (slot.type === "fixed") return lockedPiece(value, "setup");
+    if (slot.type === "child") return project(value, slot.child, hooks);
     const inline = hooks.parseInline(value);
-    return [
-      {
-        type: "latexScientific",
-        attrs: {
-          environment: titleEnvironment(slot.role),
-          title: "",
-          raw: value,
-          layout: { kind: "slideTitle", role: slot.role },
-        },
-        content: [
-          inline && slot.type === "title"
-            ? { type: "paragraph", content: inline }
-            : lockedPiece(value, "text"),
-        ],
-      },
-    ];
+    const title =
+      inline && slot.type === "title"
+        ? { type: "paragraph", content: inline }
+        : lockedPiece(value, "text");
+    return scientific(titleEnvironment(slot.role), value, { kind: "slideTitle", role: slot.role }, [
+      title,
+    ]);
   });
-  return {
-    type: "latexScientific",
-    attrs: {
-      environment: shape.environment,
-      title: "",
-      raw: source,
-      layout: withLock(source, shape),
-    },
-    content: content.length ? content : [{ type: "paragraph" }],
-  };
+  return scientific(shape.environment, source, withLock(source, shape), content);
 }
 
 /**
@@ -1269,10 +1188,8 @@ function lockWalk(nodes: readonly JSONContent[], wrappers = true) {
   const locks: string[] = [];
   const text: string[] = [];
   const visit = (node: JSONContent) => {
-    if (node.type === "latexRichPreview" && node.attrs?.kind === "beamer")
-      locks.push(`piece:${node.attrs.raw}`);
-    else if (node.type === "latexInlineCommand" && node.attrs?.name === LATEX_BEAMER_ATOM)
-      locks.push(`atom:${node.attrs.raw}`);
+    const lock = protectedKind(node);
+    if (lock !== null) locks.push(`${lock}:${node.attrs?.raw}`);
     // Text counts by its letters, a container as a break, any other object (a formula, a
     // reference) as itself, so moving it past a lock is seen too.
     else if (node.type === "text") text[locks.length] = (text[locks.length] ?? "") + node.text;
@@ -1284,23 +1201,32 @@ function lockWalk(nodes: readonly JSONContent[], wrappers = true) {
       locks.push(`container:${node.attrs.environment}:${node.attrs.layout.lock}`);
     locks.push(...itemLocks(node));
     // Each run of text under one wrapper is one wrapper in the source; `run` parts equal neighbours.
-    let open = new Set<string>();
+    let open: Set<string> | undefined;
     for (const child of node.content ?? []) {
-      const keys = new Map(
-        (child.marks ?? [])
-          .filter((mark) => mark.type === LATEX_BEAMER_MARK)
-          .map((mark) => {
-            const lock = `wrapper:${mark.attrs?.prefix}…${mark.attrs?.suffix ?? "}"}`;
-            return [`${lock}|${mark.attrs?.run ?? ""}`, lock] as const;
-          }),
-      );
-      if (wrappers) for (const [key, lock] of keys) if (!open.has(key)) locks.push(lock);
-      open = new Set(keys.keys());
+      let keys: Set<string> | undefined;
+      if (wrappers)
+        for (const mark of child.marks ?? []) {
+          if (mark.type !== LATEX_BEAMER_MARK) continue;
+          const wrapper = `wrapper:${mark.attrs?.prefix}…${mark.attrs?.suffix ?? "}"}`;
+          const key = `${wrapper}|${mark.attrs?.run ?? ""}`;
+          keys ??= new Set();
+          if (!open?.has(key) && !keys.has(key)) locks.push(wrapper);
+          keys.add(key);
+        }
+      open = keys;
       visit(child);
     }
   };
-  nodes.forEach(visit);
-  return { locks, text: Array.from({ length: locks.length + 1 }, (_, index) => text[index] ?? "") };
+  const locked = nodes.map((node) => {
+    const count = locks.length;
+    visit(node);
+    return count !== locks.length;
+  });
+  return {
+    locks,
+    locked,
+    text: Array.from({ length: locks.length + 1 }, (_, index) => text[index] ?? ""),
+  };
 }
 
 /** Whether text left one stretch between locks and came back in another: a lock moved past it. */
@@ -1373,8 +1299,8 @@ export function latexBeamerLocksRetained(
 ): boolean {
   let walked = lockWalk(before);
   let walk = lockWalk(after);
-  const old = walked.locks;
-  const next = walk.locks;
+  const { locks: old, locked: beforeLocked } = walked;
+  const { locks: next, locked: afterLocked } = walk;
   const same = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((lock, index) => lock === b[index]);
   if (!same(old, next)) {
@@ -1390,19 +1316,22 @@ export function latexBeamerLocksRetained(
   }
   if (!walked.locks.length) return true;
   if (textCrossesLock(walked.text, walk.text)) return false;
-  const sides = (nodes: readonly JSONContent[]) => {
-    const found = new Map<string, number[]>();
-    let side = 0;
-    for (const node of nodes) {
-      if (latexBeamerLocks([node]).length) side++;
-      else found.set(signature(node), [...(found.get(signature(node)) ?? []), side]);
+  // Count sides with the original wrapper locks even when comparing text without them.
+  const positions = new Map<string, Set<number>>();
+  let side = 0;
+  for (const [index, node] of before.entries()) {
+    if (beforeLocked[index]) side++;
+    else {
+      const key = signature(node);
+      const seen = positions.get(key) ?? new Set<number>();
+      seen.add(side);
+      positions.set(key, seen);
     }
-    return found;
-  };
-  const was = sides(before);
-  for (const [key, positions] of sides(after)) {
-    const original = was.get(key);
-    if (original && positions.some((side) => !original.includes(side))) return false;
+  }
+  side = 0;
+  for (const [index, node] of after.entries()) {
+    if (afterLocked[index]) side++;
+    else if (positions.get(signature(node))?.has(side) === false) return false;
   }
   return true;
 }
@@ -1497,6 +1426,13 @@ function ownLayout(layout: unknown): string {
   return JSON.stringify(own);
 }
 
+function titleContent(node: JSONContent) {
+  const children = node.content;
+  return children?.length === 1 && children[0]?.type === "paragraph"
+    ? (children[0].content ?? [])
+    : null;
+}
+
 /**
  * The block's source with only the changed slots rewritten: titles through the narrow inline
  * mapper, bodies through the nested document change, columns recursively. Null refuses.
@@ -1513,9 +1449,9 @@ export function patchLatexBeamerBlock(
     const range = trimmed(raw, 0, raw.length);
     const value = raw.slice(range.from, range.to);
     const old = hooks.parseInline(value);
-    const content = next.content ?? [];
-    if (!old || content.length !== 1 || content[0]!.type !== "paragraph") return null;
-    const patched = hooks.patchInline(value, old, content[0]!.content ?? []);
+    const content = titleContent(next);
+    if (!old || !content) return null;
+    const patched = hooks.patchInline(value, old, content);
     return patched === null ? null : raw.slice(0, range.from) + patched + raw.slice(range.to);
   }
   const shape = container(raw, beamer, kind);
@@ -1525,33 +1461,20 @@ export function patchLatexBeamerBlock(
     ownLayout(next.attrs?.layout) !== ownLayout(withLock(raw, shape))
   )
     return null;
-  return patchSlots(raw, shape, project(raw, shape, hooks), next, beamer, hooks);
-}
-
-function patchSlots(
-  raw: string,
-  shape: Container,
-  original: JSONContent,
-  next: JSONContent,
-  beamer: LatexBeamerSetup,
-  hooks: LatexBeamerHooks,
-): string | null {
-  const before = original.content ?? [];
+  const before = project(raw, shape, hooks).content ?? [];
   const after = next.content ?? [];
-  // Every slot owns one node, except the body, which owns the rest.
-  const fixed = shape.slots.length - (shape.slots.some((slot) => slot.type === "body") ? 1 : 0);
-  const bodyNodes = (nodes: readonly JSONContent[]) => nodes.length - fixed;
-  if (bodyNodes(after) < (shape.slots.some((slot) => slot.type === "body") ? 1 : 0)) return null;
+  // Each slot owns one node. Only the final body can grow to own the rest.
+  const slots = shape.slots;
+  if (
+    after.length < slots.length ||
+    (slots.at(-1)?.type !== "body" && after.length !== slots.length)
+  )
+    return null;
   const patches: { from: number; to: number; value: string }[] = [];
-  let beforeAt = 0,
-    afterAt = 0;
-  for (const slot of shape.slots) {
-    const count = slot.type === "body" ? bodyNodes(before) : 1;
-    const nextCount = slot.type === "body" ? bodyNodes(after) : 1;
-    const previous = before.slice(beforeAt, beforeAt + count);
-    const changed = after.slice(afterAt, afterAt + nextCount);
-    beforeAt += count;
-    afterAt += nextCount;
+  for (const [index, slot] of slots.entries()) {
+    const end = slot.type === "body" ? undefined : index + 1;
+    const previous = before.slice(index, end);
+    const changed = after.slice(index, end);
     const same =
       previous.length === changed.length &&
       previous.every((node, index) => hooks.signature(node) === hooks.signature(changed[index]!));
@@ -1560,10 +1483,10 @@ function patchSlots(
     // The slot's blocks are told apart by the edit's positions, never by equal content.
     const origins = latexSlicedOrigins(
       latexInnerOrigins(next),
-      afterAt - nextCount,
-      nextCount,
-      beforeAt - count,
-      count,
+      index,
+      changed.length,
+      index,
+      previous.length,
     );
     let replacement: string | null = null;
     if (slot.type === "body") replacement = hooks.apply(value, changed, origins);
@@ -1581,37 +1504,20 @@ function patchSlots(
         title.attrs.layout.role !== slot.role
       )
         return null;
-      const old = owner.content ?? [];
-      const content = title.content ?? [];
-      if (
-        old.length !== 1 ||
-        old[0]!.type !== "paragraph" ||
-        content.length !== 1 ||
-        content[0]!.type !== "paragraph"
-      )
-        return null;
-      replacement = hooks.patchInline(value, old[0]!.content ?? [], content[0]!.content ?? []);
+      const old = titleContent(owner);
+      const content = titleContent(title);
+      if (!old || !content) return null;
+      replacement = hooks.patchInline(value, old, content);
     }
     if (replacement === null) return null;
     patches.push({ from: slot.from, to: slot.to, value: replacement });
   }
-  if (beforeAt !== before.length || afterAt !== after.length) return null;
   let result = raw;
   for (const patch of patches.toSorted((left, right) => right.from - left.from))
     result = result.slice(0, patch.from) + patch.value + result.slice(patch.to);
   return result;
 }
 
-const WRAPPER_COMMANDS = new Set([
-  "alert",
-  "structure",
-  "only",
-  "uncover",
-  "visible",
-  "invisible",
-  "onslide",
-  "action",
-]);
 const OVERLAY_STYLE_COMMANDS = new Set([
   "textbf",
   "textit",
@@ -1640,11 +1546,9 @@ function specificationAfter(source: string, at: number) {
   return to === null ? null : { from, to, value: source.slice(from, to) };
 }
 
-/** Whether the deck's mode prints what every specification shows. */
-function shownSpecifications(specifications: readonly string[]): boolean {
-  return specifications.every(
-    (spec) => latexOverlayModeVisibility(spec, reading?.mode ?? "beamer") === "shown",
-  );
+function onslideModifierEnd(source: string, at: number) {
+  const next = skipSpaces(source, at);
+  return /^[+*]/u.test(source[next] ?? "") ? next + 1 : at;
 }
 
 /** A wrapper command at `at` with its specification, modifier and argument, or null. */
@@ -1657,28 +1561,26 @@ function beamerWrapperAt(source: string, at: number) {
     !beamerCommand(name)
   )
     return null;
-  let cursor = at + command[0].length;
-  if (name === "onslide" && /^[+*]/u.test(source[skipSpaces(source, cursor)] ?? ""))
-    cursor = skipSpaces(source, cursor) + 1;
+  const start = at + command[0].length;
+  const cursor = name === "onslide" ? onslideModifierEnd(source, start) : start;
   const leading = specificationAfter(source, cursor);
-  if (leading) cursor = leading.to;
-  cursor = skipSpaces(source, cursor);
-  if (source[cursor] !== "{") return null;
-  const body = latexSourceArgument(source, cursor);
+  const body = groupAfter(source, leading?.to ?? cursor);
   if (!body) return null;
   const trailing = specificationAfter(source, body.end);
   const consumed = trailing && TRAILING_SPECIFICATION.has(name) ? trailing : null;
   // Two specifications are not one Visual can show.
   if (leading && consumed) return null;
   if (!leading && !consumed && !WRAPPER_COMMANDS.has(name)) return null;
+  const spec = leading ?? consumed;
   const end = consumed?.to ?? body.end;
   return {
-    name,
-    body,
-    end,
-    prefix: source.slice(at, body.from),
-    suffix: source.slice(body.to, end),
-    specifications: [leading, consumed].flatMap((spec) => (spec ? [spec.value] : [])),
+    shown: !spec || latexOverlayModeVisibility(spec.value, reading?.mode ?? "beamer") === "shown",
+    body: { from: body.from, to: body.to, end, value: body.value },
+    attrs: {
+      command: name,
+      prefix: source.slice(at, body.from),
+      suffix: source.slice(body.to, end),
+    },
   };
 }
 
@@ -1687,16 +1589,8 @@ function beamerWrapperAt(source: string, at: number) {
  */
 function latexBeamerInlineWrapper(source: string, at: number) {
   const wrapper = beamerWrapperAt(source, at);
-  if (!wrapper || !shownSpecifications(wrapper.specifications)) return null;
-  return {
-    body: {
-      from: wrapper.body.from,
-      to: wrapper.body.to,
-      end: wrapper.end,
-      value: wrapper.body.value,
-    },
-    attrs: { command: wrapper.name, prefix: wrapper.prefix, suffix: wrapper.suffix },
-  };
+  if (!wrapper?.shown) return null;
+  return { body: wrapper.body, attrs: wrapper.attrs };
 }
 
 /** How many wrappers of each kind one text block has read so far. */
@@ -1894,6 +1788,19 @@ function overlayAtom(source: string, at: number, end: number, name: string) {
   };
 }
 
+function alternatives(source: string, at: number, limit = Infinity) {
+  const spec = specificationAfter(source, at);
+  let end = spec?.to ?? at;
+  const parts: string[] = [];
+  while (parts.length < limit) {
+    const group = groupAfter(source, end);
+    if (!group) break;
+    parts.push(group.value);
+    end = group.end;
+  }
+  return { parts, end, spec };
+}
+
 /**
  * `\pause`, an `\onslide<…>` switch, `\alt` and `\temporal`: locked atoms with exact source. A
  * wrapper whose content the deck's mode may not print is one too.
@@ -1904,9 +1811,7 @@ export function latexBeamerInlineAtom(
 ): { end: number; node: JSONContent } | null {
   const wrapper = beamerWrapperAt(source, at);
   if (wrapper) {
-    return shownSpecifications(wrapper.specifications)
-      ? null
-      : overlayAtom(source, at, wrapper.end, wrapper.name);
+    return wrapper.shown ? null : overlayAtom(source, at, wrapper.body.end, wrapper.attrs.command);
   }
   const command = /^\\(pause|onslide|alt|temporal)(?![A-Za-z@])/u.exec(source.slice(at, at + 16));
   if (!command || !beamerCommand(command[1]!)) return null;
@@ -1918,20 +1823,15 @@ export function latexBeamerInlineAtom(
     const count = source[next] === "[" ? latexSourceArgument(source, next, "[", "]") : null;
     if (count) end = count.end;
   } else if (name === "onslide") {
-    if (/^[+*]/u.test(source[skipSpaces(source, end)] ?? "")) end = skipSpaces(source, end) + 1;
-    const spec = specificationAfter(source, end);
-    if (spec) end = spec.to;
+    end = onslideModifierEnd(source, end);
+    end = specificationAfter(source, end)?.to ?? end;
     // `\onslide<2>{…}` is a wrapper, read before atoms.
     if (source[skipSpaces(source, end)] === "{") return null;
   } else {
-    const spec = specificationAfter(source, end);
-    if (spec) end = spec.to;
-    for (let count = name === "alt" ? 2 : 3; count > 0; count--) {
-      const next = skipSpaces(source, end);
-      const argument = source[next] === "{" ? latexSourceArgument(source, next) : null;
-      if (!argument) return null;
-      end = argument.end;
-    }
+    const count = name === "alt" ? 2 : 3;
+    const { spec, parts, end: last } = alternatives(source, end, count);
+    if (parts.length !== count) return null;
+    end = last;
     // `\alt{a}{b}<2>` takes its specification last; `\temporal` does not.
     const trailing = spec || name !== "alt" ? null : specificationAfter(source, end);
     if (!spec && !trailing) return null;
@@ -1943,17 +1843,8 @@ export function latexBeamerInlineAtom(
 /** What a locked overlay atom shows: its kind and the content of its alternatives. */
 export function latexBeamerAtomParts(raw: string): { kind: string; parts: string[] } {
   const kind = /^\\([A-Za-z]+)/u.exec(raw)?.[1] ?? "";
-  const parts: string[] = [];
-  if (kind === "alt" || kind === "temporal") {
-    let at = specificationAfter(raw, kind.length + 1)?.to ?? kind.length + 1;
-    for (;;) {
-      const next = skipSpaces(raw, at);
-      const argument = raw[next] === "{" ? latexSourceArgument(raw, next) : null;
-      if (!argument) break;
-      parts.push(argument.value);
-      at = argument.end;
-    }
-  }
+  const parts =
+    kind === "alt" || kind === "temporal" ? alternatives(raw, kind.length + 1).parts : [];
   return { kind, parts };
 }
 
@@ -1978,21 +1869,6 @@ export function latexBeamerBlockEnd(
   }
   const command = /^\\(frame|note)(?![A-Za-z@])/u.exec(source.slice(at, at + 8));
   if (!command || !beamerCommand(command[1]!, beamer)) return null;
-  let cursor = at + command[0].length;
-  for (;;) {
-    const next = skipSpaces(source, cursor);
-    const spec = overlaySpecification(source, next);
-    if (spec !== null) {
-      cursor = spec;
-      continue;
-    }
-    if (source[next] === "[") {
-      const options = latexSourceArgument(source, next, "[", "]");
-      if (!options) return null;
-      cursor = options.end;
-      continue;
-    }
-    const body = source[next] === "{" ? latexSourceArgument(source, next) : null;
-    return body?.end ?? null;
-  }
+  const head = scanArguments(source, at + command[0].length);
+  return head ? (groupAfter(source, head.at)?.end ?? null) : null;
 }

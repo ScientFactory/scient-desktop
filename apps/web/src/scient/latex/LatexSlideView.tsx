@@ -12,6 +12,7 @@ import { useGT } from "gt-react";
 import { LatexProsePreview } from "./LatexProsePreview";
 import {
   LATEX_BEAMER_MARK,
+  TITLE_FIELDS,
   isLatexSlideLayout,
   latexBeamerAtomParts,
   latexBeamerContents,
@@ -57,32 +58,30 @@ export function LatexSlideView({ node }: Pick<NodeViewProps, "node">) {
       </NodeViewWrapper>
     );
   }
-  if (kind === "slideColumns")
-    return (
-      <NodeViewWrapper className="scient-latex-slide-columns">
-        <NodeViewContent className="scient-latex-slide-columns-body" aria-label={gt`Columns`} />
-      </NodeViewWrapper>
-    );
-  if (kind === "slideBlock")
-    return (
-      <NodeViewWrapper className="scient-latex-slide-block" data-variant={layout.variant}>
-        <NodeViewContent className="scient-latex-slide-block-body" aria-label={gt`Block`} />
-      </NodeViewWrapper>
-    );
-  if (kind === "slideNote")
-    return (
-      <NodeViewWrapper className="scient-latex-slide-note">
-        <NodeViewContent className="scient-latex-slide-region-body" aria-label={gt`Speaker note`} />
-      </NodeViewWrapper>
-    );
-  return (
-    <NodeViewWrapper className="scient-latex-slide-region" data-layout={kind}>
+  const region = (name: string, label: string, attrs = {}) => (
+    <NodeViewWrapper className={`scient-latex-slide-${name}`} {...attrs}>
       <NodeViewContent
-        className="scient-latex-slide-region-body"
-        aria-label={kind === "slideColumn" ? gt`Column` : gt`Overlay content`}
+        className={`scient-latex-slide-${name === "note" ? "region" : name}-body`}
+        aria-label={label}
       />
     </NodeViewWrapper>
   );
+  switch (kind) {
+    case "slideColumns":
+      return region("columns", gt`Columns`);
+    case "slideBlock":
+      return region("block", gt`Block`, { "data-variant": layout.variant });
+    case "slideNote":
+      return region("note", gt`Speaker note`);
+    default:
+      return region("region", kind === "slideColumn" ? gt`Column` : gt`Overlay content`, {
+        "data-layout": kind,
+      });
+  }
+}
+
+function PieceSource({ raw }: { raw: string }) {
+  return <code className="scient-latex-beamer-source">{raw.trim().split(/\r?\n/u)[0]}</code>;
 }
 
 /** Title page fields as TeX prints them; `\inst` marks and `\and` separators read as text. */
@@ -113,8 +112,7 @@ function SlideContents({ editor, raw }: Pick<NodeViewProps, "editor"> & { raw: s
           (entry, index) => entry.level === b[index]?.level && entry.text === b[index]?.text,
         )),
   });
-  if (!entries)
-    return <code className="scient-latex-beamer-source">{raw.trim().split(/\r?\n/u)[0]}</code>;
+  if (!entries) return <PieceSource raw={raw} />;
   return (
     <ol className="scient-latex-slide-contents">
       {entries.map((entry) => (
@@ -147,11 +145,10 @@ function SlideTitlePage({
       return found;
     },
   });
-  if (declared)
-    return <code className="scient-latex-beamer-source">{raw.trim().split(/\r?\n/u)[0]}</code>;
+  if (declared) return <PieceSource raw={raw} />;
   return (
     <div className="scient-latex-slide-titlepage" aria-label={gt`Title page`}>
-      {(["title", "subtitle", "author", "institute", "date"] as const).map((field) =>
+      {TITLE_FIELDS.map((field) =>
         meta[field] ? (
           <div key={field} data-field={field}>
             <LatexProsePreview source={titlePageSource(meta[field])} editor={editor} />
@@ -185,7 +182,7 @@ export function LatexBeamerPieceView({ node, editor, selected }: NodeViewProps) 
       ) : role === "text" ? (
         <LatexProsePreview source={raw} editor={editor} />
       ) : (
-        <code className="scient-latex-beamer-source">{raw.trim().split(/\r?\n/u)[0]}</code>
+        <PieceSource raw={raw} />
       )}
     </NodeViewWrapper>
   );

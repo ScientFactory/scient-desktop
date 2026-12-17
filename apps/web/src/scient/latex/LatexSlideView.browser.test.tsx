@@ -8,7 +8,11 @@ vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
-import { mountVisual, type MountedVisual } from "./latexVisualBrowser.testkit";
+import {
+  article as articleDocument,
+  mountVisual,
+  type MountedVisual,
+} from "./latexVisualBrowser.testkit";
 import { LATEX_WRAPPER_MARK_NAMES } from "./latexBeamer";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import "~/index.css";
@@ -188,7 +192,7 @@ it("replaces a selected wrapper and its leading text, but refuses to take a paus
   const { editor } = visual;
   await select(editor, textRange(editor, "Before AB"));
   await press(editor, "X");
-  await expect.poll(() => visual.source).toBe(overlayInput.replace("Before   \\only<2>{AB}", "X"));
+  await expectSource(visual, overlayInput.replace("Before   \\only<2>{AB}", "X"));
 });
 
 it("refuses Enter inside a wrapper, which would write it twice", () =>
@@ -206,11 +210,10 @@ it("bolds across a wrapper by replacing only the selected text and its command",
   const { editor } = visual;
   editor.chain().focus().setTextSelection(textRange(editor, "Before AB")).toggleMark("bold").run();
   // `}  after` keeps its two spaces.
-  await expect
-    .poll(() => visual.source)
-    .toBe(
-      overlayInput.replace("Before   \\only<2>{AB}", "\\textbf{Before }\\only<2>{\\textbf{AB}}"),
-    );
+  await expectSource(
+    visual,
+    overlayInput.replace("Before   \\only<2>{AB}", "\\textbf{Before }\\only<2>{\\textbf{AB}}"),
+  );
 });
 
 it("refuses a copy of a pause", () =>
@@ -280,11 +283,12 @@ it("shows a title page's source when the body sets its fields", async () => {
 it("saves typing after a contents or title command in a slide", async () => {
   for (const command of ["\\tableofcontents", "\\maketitle"]) {
     const input = overlayDeck(`${command}\n\nBody`);
-    await using visual = await mount(input);
-    const { editor } = visual;
-    await select(editor, textblockEnd(editor, "Body"));
-    await userEvent.keyboard("X");
-    await expect.poll(() => visual.source).toBe(input.replace("Body", "BodyX"));
+    await checkEdit(
+      input,
+      (editor) => textblockEnd(editor, "Body"),
+      ["X"],
+      input.replace("Body", "BodyX"),
+    );
   }
 });
 
@@ -298,12 +302,10 @@ it("keeps two equal colour wrappers side by side as two", async () => {
     const first = textRange(editor, "AXYB").from;
     await select(editor, { from: first, to: first + 1 });
     await userEvent.keyboard("W");
-    await expect.poll(() => visual.source).toBe(input.replace("{AX}", "{WX}"));
+    await expectSource(visual, input.replace("{AX}", "{WX}"));
     await select(editor, { from: first + 2, to: first + 3 });
     await userEvent.keyboard("Z");
-    await expect
-      .poll(() => visual.source)
-      .toBe(input.replace("{AX}", "{WX}").replace("{YB}", "{ZB}"));
+    await expectSource(visual, input.replace("{AX}", "{WX}").replace("{YB}", "{ZB}"));
   }
 });
 
@@ -321,24 +323,18 @@ it("keeps typing over a wrapper's last letters inside the wrapper", async () => 
     await select(editor, { from: word.from + 2 - selected.length, to: word.from + 2 });
     await userEvent.keyboard(typed);
     const replaced = input.replace(`{AX}`, `{${"AX".slice(0, 2 - selected.length)}${typed}}`);
-    await expect.poll(() => visual.source, { message: wrapper }).toBe(replaced);
+    await expectSource(visual, replaced, wrapper);
     // Typing after the wrapper stays outside it.
     await select(editor, textRange(editor, " tail").from);
     await userEvent.keyboard("Q");
-    await expect
-      .poll(() => visual.source, { message: wrapper })
-      .toBe(replaced.replace("} tail", "}Q tail"));
+    await expectSource(visual, replaced.replace("} tail", "}Q tail"), wrapper);
   }
 });
 
 // Typing between two equal colour boxes side by side saves.
 it("types between two equal colour boxes side by side", async () => {
   const input = overlayDeck(`A \\colorbox{red}{AX}\\colorbox{red}{YB} tail`);
-  await using visual = await mount(input);
-  const { editor } = visual;
-  await select(editor, textRange(editor, "AX").from + 2);
-  await userEvent.keyboard("Q");
-  await expect.poll(() => visual.source).toBe(input.replace("{AX}", "{AX}Q"));
+  await checkEdit(input, afterAX, ["Q"], input.replace("{AX}", "{AX}Q"));
 });
 
 // Re-check R10: the whole run of typing that replaced a wrapper's text stays in it.
@@ -357,13 +353,11 @@ it("keeps a typed word that replaced a wrapper's letter inside the wrapper", asy
     await select(editor, { from: word.from + 1, to: word.from + 2 });
     await userEvent.keyboard("Word");
     const typed = input.replace("{AX}", "{AWord}");
-    await expect.poll(() => visual.source, { message: wrapper + other }).toBe(typed);
+    await expectSource(visual, typed, wrapper + other);
     // Once the caret is placed again, typing at the wrapper's end goes after it.
     await select(editor, word.from + 5);
     await userEvent.keyboard("Q");
-    await expect
-      .poll(() => visual.source, { message: wrapper + other })
-      .toBe(typed.replace("{AWord}", "{AWord}Q"));
+    await expectSource(visual, typed.replace("{AWord}", "{AWord}Q"), wrapper + other);
   }
 });
 
@@ -377,18 +371,8 @@ it("pastes plain text over a wrapper's text inside the wrapper", async () => {
     ["\\colorbox{red}", "X"],
   ] as const) {
     const input = overlayDeck(`A ${wrapper}{AX} tail`);
-    await using visual = await mount(input);
-    const { editor } = visual;
-    const word = textRange(editor, "AX");
-    await select(editor, { from: word.from + 2 - selected.length, to: word.from + 2 });
-    const data = new DataTransfer();
-    data.setData("text/plain", "W");
-    editor.view.dom.dispatchEvent(
-      new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
-    );
-    await expect
-      .poll(() => visual.source, { message: wrapper + selected })
-      .toBe(input.replace("{AX}", `{${"AX".slice(0, 2 - selected.length)}W}`));
+    const saved = input.replace("{AX}", selected === "AX" ? "{W}" : "{AW}");
+    await checkEdit(input, endOfAX(selected), [PASTE("W")], saved, wrapper + selected);
   }
 });
 
@@ -404,14 +388,17 @@ it("keeps both wrappers when what stands between them is deleted", async () => {
     ["\\only<2>", "\\only<3>", " "],
   ] as const) {
     const input = overlayDeck(`${first}{AX}${between}${second}{YB} tail`);
-    await using visual = await mount(input);
-    const { editor } = visual;
-    const from = textRange(editor, "AX").from + 2;
-    await select(editor, { from, to: from + between.length });
-    await userEvent.keyboard("{Backspace}");
-    await expect
-      .poll(() => visual.source, { message: first + between + second })
-      .toBe(input.replace(`{AX}${between}`, "{AX}"));
+    const gap = (editor: Editor) => {
+      const from = afterAX(editor);
+      return { from, to: from + between.length };
+    };
+    await checkEdit(
+      input,
+      gap,
+      ["{Backspace}"],
+      input.replace(`{AX}${between}`, "{AX}"),
+      first + between + second,
+    );
   }
 });
 
@@ -446,6 +433,38 @@ async function pressKeys(visual: MountedVisual, steps: readonly string[], speed:
   if (burst) await userEvent.keyboard(burst);
 }
 
+type Target = string | ((editor: Editor) => Parameters<typeof select>[1]);
+
+const afterAX = (editor: Editor) => textRange(editor, "AX").from + 2;
+const endOfAX = (selected: string) => (editor: Editor) => {
+  const to = afterAX(editor);
+  return { from: to - selected.length, to };
+};
+function firstTwo(editor: Editor, text: string) {
+  const { from } = textRange(editor, text);
+  return { from, to: from + 2 };
+}
+
+async function expectSource(visual: MountedVisual, saved: string, message?: string) {
+  await expect.poll(() => visual.source, message === undefined ? {} : { message }).toBe(saved);
+}
+
+/** Each action starts with a fresh editor and checks the complete saved document. */
+async function checkEdit(
+  input: string,
+  target: Target,
+  steps: readonly string[],
+  saved: string,
+  message?: string,
+  speed?: Speed,
+) {
+  await using visual = await mount(input);
+  const { editor } = visual;
+  await select(editor, typeof target === "string" ? textRange(editor, target) : target(editor));
+  await pressKeys(visual, steps, speed);
+  await expectSource(visual, saved, message);
+}
+
 // Re-check R17 as written, and the rule: typing that replaced a wrapper's text stays in it,
 // emptied by the same typing too, until the caret moves, at any typing speed.
 // A save forced between these keys passed before the fix too: the table's saved Backspace is
@@ -455,14 +474,14 @@ it.each(["burst"] as const)(
   async (speed) => {
     for (const wrapper of ["\\colorbox{red}", "\\textcolor{red}", "\\only<2>", "\\alert"]) {
       const input = overlayDeck(`A ${wrapper}{AX} tail`);
-      await using visual = await mount(input);
-      const { editor } = visual;
-      const word = textRange(editor, "AX");
-      await select(editor, { from: word.from, to: word.from + 2 });
-      await pressKeys(visual, ["W", "{Backspace}", "Z"], speed);
-      await expect
-        .poll(() => visual.source, { message: wrapper })
-        .toBe(input.replace("{AX}", "{Z}"));
+      await checkEdit(
+        input,
+        (editor) => firstTwo(editor, "AX"),
+        ["W", "{Backspace}", "Z"],
+        input.replace("{AX}", "{Z}"),
+        wrapper,
+        speed,
+      );
     }
   },
 );
@@ -490,29 +509,25 @@ const TABLE_CASES = TABLE_WRAPPERS.flatMap((wrapper) =>
 );
 /** Each action: what it selects around `AX`, its steps, and the target's saved replacement. */
 const TABLE_ACTIONS = {
-  "type over all": { keys: ["Z"], saved: (w: string) => `${w}{Z}` },
-  "paste over all": { keys: [PASTE("Z")], saved: (w: string) => `${w}{Z}` },
-  "Backspace then type": { keys: ["{Backspace}", "Z"], saved: (w: string) => `${w}{Z}` },
-  "Backspace then paste": { keys: ["{Backspace}", PASTE("Z")], saved: (w: string) => `${w}{Z}` },
-  "Backspace saved, then type": {
-    keys: ["{Backspace}", SAVE, "Z"],
-    saved: (w: string) => `${w}{Z}`,
-  },
-  // Alone in its paragraph too, exactly its command goes; the paragraph gaps stay.
-  "Backspace then move away": { keys: ["{Backspace}", "{ArrowRight}"], saved: () => "" },
+  "type over all": ["Z"],
+  "paste over all": [PASTE("Z")],
+  "Backspace then type": ["{Backspace}", "Z"],
+  "Backspace then paste": ["{Backspace}", PASTE("Z")],
+  "Backspace saved, then type": ["{Backspace}", SAVE, "Z"],
 } as const;
 
 it.each(TABLE_CASES)("keeps %s %s a place while it is empty", async (wrapper, place) => {
-  for (const [name, action] of Object.entries(TABLE_ACTIONS)) {
-    const input = overlayDeck(TABLE_PLACES[place](wrapper));
-    await using visual = await mount(input);
-    const { editor } = visual;
-    await select(editor, textRange(editor, "AX"));
-    await pressKeys(visual, action.keys);
-    await expect
-      .poll(() => visual.source, { message: name })
-      .toBe(input.replace(`${wrapper}{AX}`, action.saved(wrapper)));
-  }
+  const input = overlayDeck(TABLE_PLACES[place](wrapper));
+  for (const [name, keys] of Object.entries(TABLE_ACTIONS))
+    await checkEdit(input, "AX", keys, input.replace("{AX}", "{Z}"), name);
+  // Alone in its paragraph too, exactly its command goes and the paragraph gaps stay.
+  await checkEdit(
+    input,
+    "AX",
+    ["{Backspace}", "{ArrowRight}"],
+    input.replace(wrapper + "{AX}", ""),
+    "Backspace then move away",
+  );
 });
 
 /** The whole saved body after `Z` replaced one letter outside the wrapper and one inside. */
@@ -529,21 +544,21 @@ it.each(TABLE_CASES)("types over a selection across an edge of %s %s", async (wr
   const input = overlayDeck(TABLE_PLACES[place](wrapper));
   for (const edge of ["left", "right"] as const)
     for (const keys of [["Z"], [PASTE("Z")], ["{Backspace}", "Z"], ["{Backspace}", SAVE, "Z"]]) {
-      await using visual = await mount(input);
-      const { editor } = visual;
-      const word = textRange(editor, "AX");
-      // One letter outside the wrapper and one inside: across a paragraph's end when alone.
-      const outside = place === "alone" ? 3 : 1;
-      await select(
-        editor,
-        edge === "left"
+      const selection = (editor: Editor) => {
+        const word = textRange(editor, "AX");
+        // One letter outside the wrapper and one inside: across a paragraph's end when alone.
+        const outside = place === "alone" ? 3 : 1;
+        return edge === "left"
           ? { from: word.from - outside, to: word.from + 1 }
-          : { from: word.from + 1, to: word.to + outside },
+          : { from: word.from + 1, to: word.to + outside };
+      };
+      await checkEdit(
+        input,
+        selection,
+        keys,
+        overlayDeck(EDGE_SAVED[place][edge](wrapper)),
+        edge + " " + keys.join(""),
       );
-      await pressKeys(visual, keys);
-      await expect
-        .poll(() => visual.source, { message: `${edge} ${keys.join("")}` })
-        .toBe(overlayDeck(EDGE_SAVED[place][edge](wrapper)));
     }
 });
 
@@ -552,11 +567,7 @@ it("keeps an item's overlay when a wrapper in it is retyped", async () => {
   const input = overlayDeck(
     "\\begin{itemize}\n\\item<2->[Name] A \\only<+->{AX} tail\n\\end{itemize}",
   );
-  await using visual = await mount(input);
-  const { editor } = visual;
-  await select(editor, textRange(editor, "AX"));
-  await pressKeys(visual, ["{Backspace}", "Z"]);
-  await expect.poll(() => visual.source).toBe(input.replace("{AX}", "{Z}"));
+  await checkEdit(input, "AX", ["{Backspace}", "Z"], input.replace("{AX}", "{Z}"));
 });
 
 // Re-check R25 and R27 as written.
@@ -570,12 +581,7 @@ it.each(["burst", "saves"] as const)("keeps an emptied wrapper's identity (%s)",
     ],
     ["A \\only<2>{High} B", "High", ["{Backspace}", SAVE, "N", "e", "w"], "A \\only<2>{New} B"],
   ] as const) {
-    const input = overlayDeck(body);
-    await using visual = await mount(input);
-    const { editor } = visual;
-    await select(editor, textRange(editor, word));
-    await pressKeys(visual, keys, speed);
-    await expect.poll(() => visual.source, { message: body }).toBe(overlayDeck(expected));
+    await checkEdit(overlayDeck(body), word, keys, overlayDeck(expected), body, speed);
   }
 });
 
@@ -588,13 +594,14 @@ it.each(["burst", "saves"] as const)(
         const input = overlayDeck(
           `\\begin{itemize}\n${opener} A ${wrapper}{AX} tail % KEEP\n\\item Next\n\\end{itemize}`,
         );
-        await using visual = await mount(input);
-        const { editor } = visual;
-        await select(editor, textRange(editor, "AX"));
-        await pressKeys(visual, ["{Backspace}", "Z"], speed);
-        await expect
-          .poll(() => visual.source, { message: opener + wrapper })
-          .toBe(input.replace("{AX}", "{Z}"));
+        await checkEdit(
+          input,
+          "AX",
+          ["{Backspace}", "Z"],
+          input.replace("{AX}", "{Z}"),
+          opener + wrapper,
+          speed,
+        );
       }
   },
 );
@@ -603,14 +610,13 @@ it.each(["burst", "saves"] as const)(
 it("types over a selection across a wrapper's right edge where Backspace leaves the key", async () => {
   for (const wrapper of ["\\colorbox{red}", "\\only<2>"]) {
     const input = overlayDeck(`Before ${wrapper}{High} after`);
-    await using visual = await mount(input);
-    const { editor } = visual;
-    const word = textRange(editor, "h a");
-    await select(editor, { from: word.from, to: word.from + 2 });
-    await userEvent.keyboard("W");
-    await expect
-      .poll(() => visual.source, { message: wrapper })
-      .toBe(overlayDeck(`Before ${wrapper}{Hig}Wafter`));
+    await checkEdit(
+      input,
+      (editor) => firstTwo(editor, "h a"),
+      ["W"],
+      overlayDeck(`Before ${wrapper}{Hig}Wafter`),
+      wrapper,
+    );
   }
 });
 
@@ -629,14 +635,18 @@ it.each(["burst", "saves"] as const)(
         ["cut", "{ControlOrMeta>}x{/ControlOrMeta}"],
       ] as const) {
         const input = overlayDeck(`A ${wrapper}{AX} tail`);
-        await using visual = await mount(input);
-        const { editor } = visual;
-        const word = textRange(editor, "AX");
-        await select(editor, name === "cut" ? word : name === "word" ? word.to : word.from);
-        await pressKeys(visual, [keys, "Z"], speed);
-        await expect
-          .poll(() => visual.source, { message: wrapper + name })
-          .toBe(input.replace("{AX}", "{Z}"));
+        const target = (editor: Editor) => {
+          const word = textRange(editor, "AX");
+          return name === "cut" ? word : name === "word" ? word.to : word.from;
+        };
+        await checkEdit(
+          input,
+          target,
+          [keys, "Z"],
+          input.replace("{AX}", "{Z}"),
+          wrapper + name,
+          speed,
+        );
       }
   },
 );
@@ -656,7 +666,7 @@ it("shows an empty wrapper as a piece and removes it like one", async () => {
     expect(editor.state.selection.toJSON().type, wrapper).toBe("node");
     expect(visual.source, wrapper).toBe(input);
     await userEvent.keyboard("{Backspace}");
-    await expect.poll(() => visual.source, { message: wrapper }).toBe(overlayDeck("AB"));
+    await expectSource(visual, overlayDeck("AB"), wrapper);
   }
 });
 
@@ -673,17 +683,9 @@ it("pastes text with a line ending inside the wrapper or refuses it", async () =
     const input = overlayDeck(`A ${wrapper}{AX} tail`);
     await using visual = await mount(input);
     const { editor } = visual;
-    const word = textRange(editor, "AX");
-    await select(editor, { from: word.from + 2 - selected.length, to: word.from + 2 });
+    await select(editor, endOfAX(selected)(editor));
     const before = editor.state.doc;
-    const data = new DataTransfer();
-    data.setData("text/plain", pasted);
-    const event = new ClipboardEvent("paste", {
-      clipboardData: data,
-      bubbles: true,
-      cancelable: true,
-    });
-    editor.view.dom.dispatchEvent(event);
+    const event = pastePlain(editor, pasted);
     if (saved === null) {
       expect(event.defaultPrevented).toBe(true);
       expect(editor.state.doc.eq(before)).toBe(true);
@@ -692,9 +694,7 @@ it("pastes text with a line ending inside the wrapper or refuses it", async () =
       expect(visual.finishEditing?.()).toBe(true);
       continue;
     }
-    await expect
-      .poll(() => visual.source, { message: wrapper + selected })
-      .toBe(input.replace("{AX}", saved));
+    await expectSource(visual, input.replace("{AX}", saved), wrapper + selected);
   }
 });
 
@@ -709,27 +709,28 @@ it("saves text typed between two wrappers outside both", async () => {
     ["\\alert", "\\colorbox{red}", "Q"],
   ] as const) {
     const input = overlayDeck(`A ${first}{AX}${second}{YB} tail`);
-    await using visual = await mount(input);
-    const { editor } = visual;
-    await select(editor, textRange(editor, "AX").from + 2);
-    await userEvent.keyboard(typed === " " ? "[Space]" : typed);
-    await expect
-      .poll(() => visual.source, { message: first + second + JSON.stringify(typed) })
-      .toBe(input.replace("{AX}", `{AX}${typed}`));
+    const keys = typed === " " ? "[Space]" : typed;
+    await checkEdit(
+      input,
+      afterAX,
+      [keys],
+      input.replace("{AX}", "{AX}" + typed),
+      first + second + JSON.stringify(typed),
+    );
   }
 });
 
-const article = (body: string) =>
-  `\\documentclass{article}\n\\usepackage{xcolor}\n\\begin{document}\n${body}\n\\end{document}\n`;
+const article = (body: string) => articleDocument(body, "\\usepackage{xcolor}\n");
 
-/** Pastes plain text from another app at the selection. */
-function pastePlain(editor: Editor, text: string) {
-  const data = new DataTransfer();
-  data.setData("text/plain", text);
-  editor.view.dom.dispatchEvent(
-    new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
-  );
+function paste(editor: Editor, values: Record<string, string>) {
+  const clipboardData = new DataTransfer();
+  for (const [type, value] of Object.entries(values)) clipboardData.setData(type, value);
+  const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+  editor.view.dom.dispatchEvent(event);
+  return event;
 }
+
+const pastePlain = (editor: Editor, text: string) => paste(editor, { "text/plain": text });
 
 /** Each way text enters over the selection: a key, an input method and a plain paste. */
 const ENTRIES = {
@@ -744,36 +745,26 @@ const EDGE_SOURCES = [
   article("Before \\colorbox{red}{High} after"),
 ];
 
+async function checkEntries(emptied: boolean) {
+  for (const input of EDGE_SOURCES)
+    for (const [name, entry] of Object.entries(ENTRIES)) {
+      await using visual = await mount(input);
+      const { editor } = visual;
+      await select(editor, emptied ? textRange(editor, "High") : firstTwo(editor, "h a"));
+      if (emptied) await userEvent.keyboard("{Backspace}");
+      await entry.enter(editor);
+      const saved = emptied
+        ? input.replace("{High}", "{" + entry.text + "}")
+        : input.replace("{High} after", "{Hig}" + entry.text + "after");
+      await expectSource(visual, saved, name + input);
+    }
+}
+
 // Re-check R32 and R36 as written: text entered over a selection across a wrapper's right edge
 // lands where Backspace then the same text puts it, in a frame as in an article.
-it("enters text over a selection across a wrapper's edge where Backspace leaves it", async () => {
-  for (const input of EDGE_SOURCES)
-    for (const [name, entry] of Object.entries(ENTRIES)) {
-      await using visual = await mount(input);
-      const { editor } = visual;
-      const word = textRange(editor, "h a");
-      await select(editor, { from: word.from, to: word.from + 2 });
-      await entry.enter(editor);
-      await expect
-        .poll(() => visual.source, { message: name + input })
-        .toBe(input.replace(/\{High\} after/u, `{Hig}${entry.text}after`));
-    }
-});
-
-// Re-check R36 as written: in a wrapper emptied by Backspace, text entered goes in it.
-it("enters text into a wrapper Backspace emptied", async () => {
-  for (const input of EDGE_SOURCES)
-    for (const [name, entry] of Object.entries(ENTRIES)) {
-      await using visual = await mount(input);
-      const { editor } = visual;
-      await select(editor, textRange(editor, "High"));
-      await userEvent.keyboard("{Backspace}");
-      await entry.enter(editor);
-      await expect
-        .poll(() => visual.source, { message: name + input })
-        .toBe(input.replace("{High}", `{${entry.text}}`));
-    }
-});
+it("enters text over a selection across a wrapper's edge where Backspace leaves it", () =>
+  checkEntries(false));
+it("enters text into a wrapper Backspace emptied", () => checkEntries(true));
 
 // Re-check R33 as written: an edit across wrappers deletes each wrapper's selected letters
 // where they stand. Spacing, line breaks and comments outside them keep their bytes.
@@ -806,7 +797,7 @@ it("deletes only the selected letters of each wrapper an edit crosses", async ()
     const { editor } = visual;
     await select(editor, textRange(editor, selected));
     await userEvent.keyboard(keys);
-    await expect.poll(() => visual.source, { message: body }).toBe(overlayDeck(saved));
+    await expectSource(visual, overlayDeck(saved), body);
     // What the editor shows is what was saved: a refused edit does not stay on screen.
     const shown = editor.state.doc.textContent;
     expect(shown, body).not.toContain(selected.trim());
@@ -836,9 +827,7 @@ it("keeps a wrapper emptied inside another, then removes only its command", asyn
       const { editor } = visual;
       await select(editor, textRange(editor, "AX"));
       for (const key of keys) await userEvent.keyboard(key);
-      await expect
-        .poll(() => visual.source, { message: keys.join("") })
-        .toBe(input.replace(/A \\[^\n]* end/u, saved));
+      await expectSource(visual, input.replace(/A \\[^\n]* end/u, saved), keys.join(""));
     }
 });
 
@@ -857,7 +846,7 @@ it("removes an empty wrapper alone in its paragraph, leaving the paragraph gaps"
       await select(editor, textRange(editor, "High"));
       await userEvent.keyboard("{Backspace}");
       await userEvent.keyboard("{ArrowUp}");
-      await expect.poll(() => visual.source, { message: wrapper }).toBe(make("First\n\n\n\nLast"));
+      await expectSource(visual, make("First\n\n\n\nLast"), wrapper);
     }
     const input = make(`First\n\n${wrapper}{}\n\nLast`);
     await using visual = await mount(input);
@@ -866,17 +855,22 @@ it("removes an empty wrapper alone in its paragraph, leaving the paragraph gaps"
     await userEvent.keyboard("{Backspace}");
     expect(editor.state.selection.toJSON().type, wrapper).toBe("node");
     await userEvent.keyboard("{Backspace}");
-    await expect.poll(() => visual.source, { message: wrapper }).toBe(make("First\n\n\n\nLast"));
+    await expectSource(visual, make("First\n\n\n\nLast"), wrapper);
   }
 });
+
+async function emptyHigh(visual: MountedVisual) {
+  const { editor } = visual;
+  await select(editor, textRange(editor, "High"));
+  await userEvent.keyboard("{Backspace}");
+  await expectSource(visual, overlayDeck("Before \\only<2>{} after"));
+}
 
 it("leaves a temporary wrapper even when the arrow produces no selection change", async () => {
   const input = overlayDeck("Before \\only<2>{High} after");
   await using visual = await mount(input);
   const { editor } = visual;
-  await select(editor, textRange(editor, "High"));
-  await userEvent.keyboard("{Backspace}");
-  await expect.poll(() => visual.source).toBe(overlayDeck("Before \\only<2>{} after"));
+  await emptyHigh(visual);
   // A synthetic key has no native caret motion, as can happen beside the inline
   // placeholder during repagination. The browser still owns normal navigation.
   const arrow = new KeyboardEvent("keydown", {
@@ -886,9 +880,9 @@ it("leaves a temporary wrapper even when the arrow produces no selection change"
   });
   editor.view.dom.dispatchEvent(arrow);
   expect(arrow.defaultPrevented).toBe(false);
-  await expect.poll(() => visual.source).toBe(overlayDeck("Before  after"));
+  await expectSource(visual, overlayDeck("Before  after"));
   await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-  await expect.poll(() => visual.source).toBe(input);
+  await expectSource(visual, input);
 });
 
 // Re-check R39 as written: the removal on blur is undone with the edit that emptied it.
@@ -896,17 +890,15 @@ it("undoes an emptied wrapper's removal on blur with the deletion", async () => 
   const input = overlayDeck("Before \\only<2>{High} after");
   await using visual = await mount(input);
   const { editor } = visual;
-  await select(editor, textRange(editor, "High"));
-  await userEvent.keyboard("{Backspace}");
-  await expect.poll(() => visual.source).toBe(overlayDeck("Before \\only<2>{} after"));
+  await emptyHigh(visual);
   // Undo groups by the time between edits: the blur comes 840 ms later, past its delay.
   vi.setSystemTime(Date.now() + 840);
   try {
     editor.view.dom.blur();
-    await expect.poll(() => visual.source).toBe(overlayDeck("Before  after"));
+    await expectSource(visual, overlayDeck("Before  after"));
     await select(editor, textRange(editor, "after").to);
     await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-    await expect.poll(() => visual.source).toBe(input);
+    await expectSource(visual, input);
   } finally {
     vi.useRealTimers();
   }
@@ -957,22 +949,34 @@ async function openField(editor: Editor, field: (typeof FIELDS)[number]) {
     .editor;
 }
 
+async function deleteInField(
+  field: (typeof FIELDS)[number],
+  body: string,
+  saved: string,
+  eol = "\n",
+  occurrence?: number,
+) {
+  const input = field.make(body).replace(/\n/gu, eol);
+  await using visual = await mount(input);
+  const inner = await openField(visual.editor, field);
+  const range =
+    occurrence === undefined ? textRange(inner, "AX") : textRange(inner, "AX ", occurrence);
+  inner.chain().focus().setTextSelection(range).run();
+  await userEvent.keyboard("{Backspace}");
+  await userEvent.keyboard(occurrence === undefined ? "{ArrowRight}" : "{Escape}");
+  await expectSource(
+    visual,
+    input.replace(body, saved),
+    field.name + " " + body + " " + (occurrence ?? ""),
+  );
+  expect(visual.finishEditing?.(), field.name).toBe(true);
+}
+
 // Re-check R35 as written: a field writes the bytes it proved once. Deleting a coloured word
 // between runs of spaces leaves both runs.
 it("keeps both runs of spaces around a word deleted in a field", async () => {
   const body = "Here   \\textcolor{red}{AX}   tail";
-  for (const field of FIELDS) {
-    const input = field.make(body);
-    await using visual = await mount(input);
-    const { editor } = visual;
-    const inner = await openField(editor, field);
-    inner.chain().focus().setTextSelection(textRange(inner, "AX")).run();
-    await userEvent.keyboard("{Backspace}");
-    await userEvent.keyboard("{ArrowRight}");
-    await expect
-      .poll(() => visual.source, { message: field.name })
-      .toBe(input.replace(body, "Here      tail"));
-  }
+  for (const field of FIELDS) await deleteInField(field, body, "Here      tail");
 });
 
 // Re-check R45 as written: a field edit is written where the field's transaction made it, as a
@@ -987,36 +991,12 @@ it("deletes the occurrence a field edit selected among repeated text and wrapper
   for (const eol of ["\n", "\r\n"]) {
     for (const field of FIELDS)
       for (const [index, saved] of deleted.entries()) {
-        const input = field.make(text).replace(/\n/gu, eol);
-        await using visual = await mount(input);
-        const { editor } = visual;
-        const inner = await openField(editor, field);
-        inner
-          .chain()
-          .focus()
-          .setTextSelection(textRange(inner, "AX ", index))
-          .run();
-        await userEvent.keyboard("{Backspace}");
-        await userEvent.keyboard("{Escape}");
-        await expect
-          .poll(() => visual.source, { message: `${field.name} ${index}` })
-          .toBe(input.replace(text, saved));
-        expect(visual.finishEditing?.(), field.name).toBe(true);
+        await deleteInField(field, text, saved, eol, index);
       }
     for (const wrapper of ["\\textcolor", "\\colorbox"])
       for (const field of FIELDS) {
         const body = `A ${wrapper}{red}{AX}  ${wrapper} {red}  {BX}   Z`;
-        const input = field.make(body).replace(/\n/gu, eol);
-        await using visual = await mount(input);
-        const { editor } = visual;
-        const inner = await openField(editor, field);
-        inner.chain().focus().setTextSelection(textRange(inner, "AX")).run();
-        await userEvent.keyboard("{Backspace}");
-        await userEvent.keyboard("{ArrowRight}");
-        await expect
-          .poll(() => visual.source, { message: `${field.name} ${wrapper}` })
-          .toBe(input.replace(body, `A   ${wrapper} {red}  {BX}   Z`));
-        expect(visual.finishEditing?.(), field.name).toBe(true);
+        await deleteInField(field, body, `A   ${wrapper} {red}  {BX}   Z`, eol);
       }
   }
 });
@@ -1028,20 +1008,16 @@ it("pastes over a selection across a wrapper's edge in a field as typing does", 
     for (const enter of ["W", "PASTE"] as const) {
       const input = field.make(body);
       await using visual = await mount(input);
-      const { editor } = visual;
-      const inner = await openField(editor, field);
-      const word = textRange(inner, "h a");
-      inner
-        .chain()
-        .focus()
-        .setTextSelection({ from: word.from, to: word.from + 2 })
-        .run();
+      const inner = await openField(visual.editor, field);
+      inner.chain().focus().setTextSelection(firstTwo(inner, "h a")).run();
       if (enter === "PASTE") pastePlain(inner, "W");
       else await userEvent.keyboard("W");
       await userEvent.keyboard("{Escape}");
-      await expect
-        .poll(() => visual.source, { message: `${field.name} ${enter}` })
-        .toBe(input.replace(body, "Before \\colorbox{red}{Hig}Wafter"));
+      await expectSource(
+        visual,
+        input.replace(body, "Before \\colorbox{red}{Hig}Wafter"),
+        `${field.name} ${enter}`,
+      );
     }
 });
 
@@ -1077,9 +1053,7 @@ it("replaces the selection with text dropped on it, and inserts it elsewhere", a
     const range = selected === "h a" ? { from: word.from, to: word.from + 2 } : word;
     await select(editor, range);
     dropPlain(editor, offset === null ? textRange(editor, "after").from : range.from + offset, "W");
-    await expect
-      .poll(() => visual.source, { message: selected })
-      .toBe(input.replace("{High} after", saved));
+    await expectSource(visual, input.replace("{High} after", saved), selected);
   }
 });
 
@@ -1097,11 +1071,7 @@ it("refuses a multi-line paste inside a wrapper and keeps a pasted link's addres
     await using visual = await mount(input);
     const { editor } = visual;
     await select(editor, textRange(editor, "OLD"));
-    const transfer = new DataTransfer();
-    for (const [type, value] of Object.entries(data)) transfer.setData(type, value);
-    editor.view.dom.dispatchEvent(
-      new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }),
-    );
+    paste(editor, data);
     await expect.poll(() => visual.container.textContent ?? "", { message: kind }).toMatch(REFUSED);
     expect(visual.source, kind).toBe(input);
     expect(showsSource(visual), kind).toBe(true);
@@ -1110,18 +1080,11 @@ it("refuses a multi-line paste inside a wrapper and keeps a pasted link's addres
   await using visual = await mount(input);
   const { editor } = visual;
   await select(editor, textRange(editor, "OLD"));
-  const transfer = new DataTransfer();
-  transfer.setData("text/plain", "Report");
-  transfer.setData(
-    "text/html",
-    '<a data-pm-slice="1 1 []" href="https://example.org/r">Report</a>',
-  );
-  editor.view.dom.dispatchEvent(
-    new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }),
-  );
-  await expect
-    .poll(() => visual.source)
-    .toBe(input.replace("OLD", "\\href{https://example.org/r}{Report}"));
+  paste(editor, {
+    "text/plain": "Report",
+    "text/html": '<a data-pm-slice="1 1 []" href="https://example.org/r">Report</a>',
+  });
+  await expectSource(visual, input.replace("OLD", "\\href{https://example.org/r}{Report}"));
   expect(visual.finishEditing?.()).toBe(true);
 });
 
@@ -1166,12 +1129,13 @@ it("composes over the second of two equal overlay commands as typing does", asyn
         );
         await using visual = await mount(input);
         const { editor } = visual;
-        const word = textRange(editor, "o now");
-        await select(editor, { from: word.from, to: word.from + 2 });
+        await select(editor, firstTwo(editor, "o now"));
         await entry.enter(editor);
-        await expect
-          .poll(() => visual.source, { message: command + name })
-          .toBe(input.replace("{two} now.", `{tw}${entry.text}now.`));
+        await expectSource(
+          visual,
+          input.replace("{two} now.", `{tw}${entry.text}now.`),
+          command + name,
+        );
         await expect.poll(() => showsSource(visual)).toBe(true);
         expect(visual.finishEditing?.()).toBe(true);
       }
@@ -1190,9 +1154,11 @@ it("replaces a selection across nested emphasis inside the commands it crosses",
         for (const step of steps)
           if (step === "PASTE") pastePlain(editor, "W");
           else await userEvent.keyboard(step);
-        await expect
-          .poll(() => visual.source, { message: steps.join("") + JSON.stringify(eol) })
-          .toBe(input.replace("{High} two}", "{HigW}wo}"));
+        await expectSource(
+          visual,
+          input.replace("{High} two}", "{HigW}wo}"),
+          steps.join("") + JSON.stringify(eol),
+        );
         await expect.poll(() => showsSource(visual)).toBe(true);
         expect(visual.finishEditing?.()).toBe(true);
       }
@@ -1208,13 +1174,13 @@ it("replaces a selection that consumes a whole reveal or alert", async () => {
       ["A \\pause \\alert{AX} and B", "AX and", "A \\pause W B"],
     ] as const) {
       const input = overlayDeck(body).replace(/\n/gu, eol);
-      await using visual = await mount(input);
-      const { editor } = visual;
-      await select(editor, textRange(editor, selected));
-      await userEvent.keyboard("W");
-      await expect
-        .poll(() => visual.source, { message: body + JSON.stringify(eol) })
-        .toBe(input.replace(body, saved));
+      await checkEdit(
+        input,
+        selected,
+        ["W"],
+        input.replace(body, saved),
+        body + JSON.stringify(eol),
+      );
     }
 });
 
@@ -1224,13 +1190,12 @@ it("retains an emptied final single cell with or without an authored row ending"
     const field = FIELDS[1];
     const input = field.make(body + end);
     await using visual = await mount(input);
-    const { editor } = visual;
-    const inner = await openField(editor, field);
+    const inner = await openField(visual.editor, field);
     await select(inner, textRange(inner, "AX"));
     await userEvent.keyboard("{Backspace}");
-    await expect.poll(() => visual.source).toBe(input.replace("{AX}", "{}"));
+    await expectSource(visual, input.replace("{AX}", "{}"));
     inner.view.dom.blur();
-    await expect.poll(() => visual.source).toBe(field.make("\\\\"));
+    await expectSource(visual, field.make("\\\\"));
     expect(visual.container.querySelectorAll("[data-table-cell]")).toHaveLength(1);
     expect(visual.finishEditing?.()).toBe(true);
   }
@@ -1244,20 +1209,17 @@ it("undoes a field wrapper cleared then left after the history delay, restoring 
       const body = standalone ? command + end : `A ${command} Z`;
       const input = field.make(body).replace("{l}", end ? "{ll}" : "{l}");
       await using visual = await mount(input);
-      const { editor } = visual;
-      const inner = await openField(editor, field);
+      const inner = await openField(visual.editor, field);
       const range = textRange(inner, "AX");
       await select(inner, range);
       await userEvent.keyboard("{Backspace}");
-      await expect.poll(() => visual.source).toBe(input.replace("{AX}", "{}"));
+      await expectSource(visual, input.replace("{AX}", "{}"));
       vi.setSystemTime(Date.now() + 840);
       try {
         inner.view.dom.blur();
-        await expect
-          .poll(() => visual.source, { message: field.name })
-          .toBe(input.replace(command, ""));
-        expect(editor.commands.undo()).toBe(true);
-        await expect.poll(() => visual.source, { message: field.name }).toBe(input);
+        await expectSource(visual, input.replace(command, ""), field.name);
+        expect(visual.editor.commands.undo()).toBe(true);
+        await expectSource(visual, input, field.name);
         expect(inner.isDestroyed, field.name).toBe(false);
         await expect
           .poll(() => inner.state.selection.toJSON(), { message: field.name })
@@ -1271,8 +1233,7 @@ it("undoes a field wrapper cleared then left after the history delay, restoring 
 it("takes back a field edit the table writer refuses", async () => {
   const input = FIELDS[1].make("3.0").replace("{l}", "{S}").replace("{xcolor}", "{xcolor,siunitx}");
   await using visual = await mount(input);
-  const { editor } = visual;
-  const inner = await openField(editor, FIELDS[1]);
+  const inner = await openField(visual.editor, FIELDS[1]);
   await select(inner, textRange(inner, "3.0").to);
   await userEvent.keyboard(".");
   await expect.poll(() => visual.container.textContent ?? "").toMatch(REFUSED);
@@ -1284,8 +1245,7 @@ it("takes back a field edit the table writer refuses", async () => {
 it("takes back refused deferred typing and the deletion that began a refused composition", async () => {
   for (const composing of [false, true]) {
     await refusesEdit(overlayDeck("See   \\alert{one} and \\alert{two} now."), async (editor) => {
-      const { from } = textRange(editor, "o now");
-      await select(editor, { from, to: from + 2 });
+      await select(editor, firstTwo(editor, "o now"));
       if (composing)
         editor.view.dom.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
       // A text step containing a paragraph break cannot be placed in a single source line.
@@ -1310,7 +1270,7 @@ it("shows the inner command of a wrapper emptied inside another", async () => {
     const { editor } = visual;
     await select(editor, textRange(editor, "AX"));
     await userEvent.keyboard("{Backspace}");
-    await expect.poll(() => visual.source).toBe(input.replace("{AX}", "{}"));
+    await expectSource(visual, input.replace("{AX}", "{}"));
     await expect
       .poll(() => visual.container.querySelector("[data-source-piece-chip]")?.textContent)
       .toContain(inner);
@@ -1321,11 +1281,10 @@ it("shows the innermost emptied command inside a field", async () => {
   const field = FIELDS[1];
   const input = field.make("A \\colorbox{red}{\\textcolor{blue}{AX}} end");
   await using visual = await mount(input);
-  const { editor } = visual;
-  const inner = await openField(editor, field);
+  const inner = await openField(visual.editor, field);
   await select(inner, textRange(inner, "AX"));
   await userEvent.keyboard("{Backspace}");
-  await expect.poll(() => visual.source).toBe(input.replace("{AX}", "{}"));
+  await expectSource(visual, input.replace("{AX}", "{}"));
   await expect
     .poll(() => inner.view.dom.querySelector("[data-source-piece-chip]")?.textContent)
     .toContain("\\textcolor{blue}{}");

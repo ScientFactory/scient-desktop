@@ -16,19 +16,52 @@ import { project, retype, save, walk } from "./latexVisualDocument.testkit";
 const deck = (body: string, preamble = "", options = "") =>
   `\\documentclass${options}{beamer}\n${preamble}\\title{Talk}\n\\author{Ada}\n\\begin{document}\n${body}\n\\end{document}\n`;
 const crlf = (source: string) => source.replace(/\n/gu, "\r\n");
+const inFrame = (body: string) => deck(`\\begin{frame}\n${body}\n\\end{frame}`);
 
-const raws = (source: string) =>
-  walk(project(source).content)
-    .filter((node) => node.type === "latexRawBlock")
+const nodesOf = (source: string) => walk(project(source).content);
+const layouts = (source: string, kind: string) =>
+  nodesOf(source).filter((node) => node.attrs?.layout?.kind === kind);
+const slides = (source: string) => layouts(source, "slide");
+const firstSlide = (content: JSONContent) =>
+  walk(content).find((node) => node.attrs?.layout?.kind === "slide")!;
+const rawValues = (source: string, matches: (node: JSONContent) => boolean) =>
+  nodesOf(source)
+    .filter(matches)
     .map((node) => String(node.attrs?.raw));
-const slides = (source: string) =>
-  walk(project(source).content).filter((node) => node.attrs?.layout?.kind === "slide");
+const raws = (source: string) => rawValues(source, (node) => node.type === "latexRawBlock");
+const atoms = (source: string) =>
+  rawValues(source, (node) => node.attrs?.name === "beamer-overlay");
+const pieces = (source: string) => rawValues(source, (node) => node.attrs?.kind === "beamer");
+const texts = (source: string, separator = "|") =>
+  nodesOf(source)
+    .filter((node) => node.type === "text")
+    .map((node) => node.text)
+    .join(separator);
+
+function unchanged(source: string, message?: string) {
+  expect(
+    save(source, () => {}),
+    message,
+  ).toBe(source);
+}
+
+function narrowEdit(source: string, from: string, to: string, message?: string) {
+  expect(save(source, retype(from, to)), message).toBe(source.replace(from, to));
+}
+
+function refuseSlideDeletion(source: string) {
+  expect(
+    save(source, (content) => {
+      content.content = content.content!.slice(1);
+    }),
+  ).toBeNull();
+}
+
 /** No raw fallback, an unchanged save, and narrow edits of the given texts. */
 function fidelity(source: string, ...edits: [string, string][]) {
   expect(raws(source)).toEqual([]);
-  expect(save(source, () => {})).toBe(source);
-  for (const [from, to] of edits)
-    expect(save(source, retype(from, to))).toBe(source.replace(from, to));
+  unchanged(source);
+  for (const [from, to] of edits) narrowEdit(source, from, to);
 }
 
 describe("frames", () => {
@@ -117,9 +150,7 @@ describe("frames", () => {
     );
     expect(raws(source)).toEqual(["\\unknowncommand{x}"]);
     expect(slides(source)).toHaveLength(2);
-    expect(save(source, retype("More text.", "Other text."))).toBe(
-      source.replace("More text.", "Other text."),
-    );
+    narrowEdit(source, "More text.", "Other text.");
   });
 
   it("leaves a frame it cannot read as today, without affecting the next", () => {
@@ -133,7 +164,7 @@ describe("frames", () => {
     const source = deck("\\begin{frame}{T}\nFirst.\n\n\\pause\n\nSecond.\n\\end{frame}");
     expect(raws(source)).toEqual([]);
     const removed = save(source, (content) => {
-      const slide = walk(content).find((node) => node.attrs?.layout?.kind === "slide")!;
+      const slide = firstSlide(content);
       slide.content = slide.content!.filter((node) => node.attrs?.kind !== "beamer");
     });
     expect(removed).toBeNull();
@@ -156,11 +187,7 @@ describe("overlays", () => {
     // Two equal wrappers with plain text between them, both read as the first run.
     const block = (mark: NonNullable<JSONContent["marks"]>): JSONContent => ({
       type: "paragraph",
-      content: [
-        { type: "text", text: "a", marks: mark },
-        { type: "text", text: " " },
-        { type: "text", text: "b", marks: mark },
-      ],
+      content: [text("a", mark), text(" "), text("b", mark)],
     });
     for (const mark of [only, box]) {
       const kept = block([mark]);
@@ -199,10 +226,7 @@ describe("overlays", () => {
       ["stays", "remains"],
       ["bold", "strong"],
     );
-    const text = walk(project(source).content)
-      .filter((node) => node.type === "text")
-      .map((node) => node.text)
-      .join("");
+    const text = texts(source, "");
     expect(text).toContain("Only two");
     expect(text).toContain("later");
   });
@@ -251,7 +275,7 @@ describe("blocks, columns and notes", () => {
 
   it("opens columns, blocks and notes with editable content", () => {
     expect(raws(source)).toEqual([]);
-    const kinds = walk(project(source).content)
+    const kinds = nodesOf(source)
       .map((node) => node.attrs?.layout?.kind)
       .filter(Boolean);
     expect(kinds).toEqual([
@@ -270,9 +294,7 @@ describe("blocks, columns and notes", () => {
       "slideNote",
       "slideNote",
     ]);
-    const widths = walk(project(source).content)
-      .filter((node) => node.attrs?.layout?.kind === "slideColumn")
-      .map((node) => node.attrs?.layout?.width);
+    const widths = layouts(source, "slideColumn").map((node) => node.attrs?.layout?.width);
     expect(widths).toEqual(["45%", "50%", "30%", null]);
   });
 
@@ -298,14 +320,14 @@ describe("title page and contents", () => {
       "\\usetheme{Madrid}\n\\institute{Uni}\n",
     );
     expect(raws(source)).toEqual([]);
-    const pieces = walk(project(source).content).filter((node) => node.attrs?.kind === "beamer");
+    const pieces = nodesOf(source).filter((node) => node.attrs?.kind === "beamer");
     expect(pieces.map((node) => node.attrs?.sourceMeta?.role)).toEqual(["titlepage", "contents"]);
     expect(pieces[0]!.attrs?.sourceMeta).toMatchObject({
       title: "Talk",
       author: "Ada",
       institute: "Uni",
     });
-    expect(save(source, () => {})).toBe(source);
+    unchanged(source);
   });
 });
 
@@ -347,7 +369,7 @@ describe("set-up commands, comments and code", () => {
       ].join("\n"),
       "\\usetheme{metropolis}\n",
     );
-    const pieces = walk(project(source).content)
+    const pieces = nodesOf(source)
       .filter((node) => ["beamer", "switch"].includes(node.attrs?.kind))
       .map((node) => [node.attrs?.sourceMeta?.role ?? node.attrs?.kind, node.attrs?.raw]);
     // Spacing inside a frame is a protected switch, as in any other document.
@@ -388,9 +410,7 @@ describe("set-up commands, comments and code", () => {
         "\\begin{frame}{Swap}\n\\begin{overprint}\n\\onslide<1>\nFirst view.\n\\onslide<2>\nSecond view.\n\\end{overprint}\n\\end{frame}",
       ),
     );
-    expect(
-      walk(project(source).content).some((node) => node.attrs?.layout?.kind === "slideOverlay"),
-    ).toBe(true);
+    expect(layouts(source, "slideOverlay").length > 0).toBe(true);
     fidelity(source, ["First view.", "One view."], ["Second view.", "Two view."]);
   });
 });
@@ -430,45 +450,43 @@ describe("posters", () => {
   });
 });
 
-describe("statements in a deck", () => {
-  const statement = (environment: string) => {
-    const article = `\\documentclass{article}\n\\newtheorem{${environment}}{X}\n\\begin{document}\n\\begin{${environment}}\nNew claim.\n\\end{${environment}}\n\\end{document}\n`;
-    const node = project(article).content.content!.find(
-      (item) => item.attrs?.environment === environment,
-    )!;
-    return { ...node, attrs: { ...node.attrs, sourceId: null } };
-  };
-  const insert = (source: string, environment: string) =>
-    save(source, (content) => {
-      const slide = walk(content).find((node) => node.attrs?.layout?.kind === "slide")!;
-      slide.content!.push(statement(environment));
-    });
+function appendStatement(
+  source: string,
+  environment: string,
+  target: "slide" | "document",
+  amsthm = false,
+) {
+  const preamble = amsthm ? "\\usepackage{amsthm}\n" : "";
+  const claim = amsthm ? "Claim." : "New claim.";
+  const article = `\\documentclass{article}\n${preamble}\\newtheorem{${environment}}{X}\n\\begin{document}\n\\begin{${environment}}\n${claim}\n\\end{${environment}}\n\\end{document}\n`;
+  const node = project(article).content.content!.find(
+    (item) => item.attrs?.environment === environment,
+  )!;
+  return save(source, (content) => {
+    const parent = target === "slide" ? firstSlide(content) : content;
+    parent.content!.push({ ...node, attrs: { ...node.attrs, sourceId: null } });
+  });
+}
 
+describe("statements in a deck", () => {
   it("uses Beamer's own theorem environments without declaring them again", () => {
     const source = deck("\\begin{frame}{Claims}\nIntro.\n\\end{frame}");
-    const changed = insert(source, "theorem");
+    const changed = appendStatement(source, "theorem", "slide");
     expect(changed).toContain("\\begin{theorem}\nNew claim.\n\\end{theorem}");
     expect(changed).not.toContain("\\newtheorem");
   });
 
   it("declares them when the class turns its theorems off", () => {
     const source = deck("Intro.", "", "[notheorems]");
-    const changed = save(source, (content) => {
-      content.content!.push(statement("theorem"));
-    });
+    const changed = appendStatement(source, "theorem", "document");
     expect(changed).toContain("\\newtheorem{theorem}{Theorem}");
   });
 });
 
 const marks = (source: string) =>
-  walk(project(source).content).flatMap((node) =>
+  nodesOf(source).flatMap((node) =>
     node.type === "text" ? (node.marks ?? []).map((mark) => mark.type) : [],
   );
-const atoms = (source: string) =>
-  walk(project(source).content)
-    .filter((node) => node.attrs?.name === "beamer-overlay")
-    .map((node) => String(node.attrs?.raw));
-
 describe("only in a deck", () => {
   it("leaves another class and its own macros to the article readers", () => {
     const source = [
@@ -493,9 +511,9 @@ describe("only in a deck", () => {
     expect(atoms(source)).toEqual([]);
     // The article's own \\alert and \\pause are exact source pieces in an editable paragraph.
     expect(raws(source)).toEqual(["\\begin{frame}{Foo}Bar\\end{frame}"]);
-    const item = walk(project(source).content).find((node) => node.text?.includes("text"));
+    const item = nodesOf(source).find((node) => node.text?.includes("text"));
     expect(item?.text).toBe("<5> text");
-    expect(save(source, () => {})).toBe(source);
+    unchanged(source);
   });
 
   it("does not read a Beamer command the deck defines again", () => {
@@ -511,9 +529,7 @@ describe("only in a deck", () => {
       "\\begin{block}{T}\nBody\n\\end{block}",
       "\\renewenvironment{block}[1]{\\textbf{#1}}{}\n",
     );
-    expect(
-      walk(project(environment).content).some((node) => node.attrs?.layout?.kind === "slideBlock"),
-    ).toBe(false);
+    expect(layouts(environment, "slideBlock").length > 0).toBe(false);
   });
 });
 
@@ -548,9 +564,7 @@ describe("frame headers", () => {
     const both = deck("\\begin{frame}{Title}\\framesubtitle{Subtitle}Body\\end{frame}");
     expect(titlesOf(both)).toEqual([["title:Title", "subtitle:Subtitle"]]);
     fidelity(both, ["Subtitle", "Lower"], ["Body", "Text"], ["Title", "Head"]);
-    const twice = deck(
-      "\\begin{frame}\n\\frametitle{First}\n\\frametitle{Second}\nBody\n\\end{frame}",
-    );
+    const twice = inFrame("\\frametitle{First}\n\\frametitle{Second}\nBody");
     expect(titlesOf(twice)).toEqual([["title:Second"]]);
   });
 
@@ -558,13 +572,13 @@ describe("frame headers", () => {
     const later = deck("\\begin{frame}{Old}Body\\frametitle{New}\\end{frame}");
     expect(titlesOf(later)).toEqual([[]]);
     expect(raws(later)).toEqual(["Body\\frametitle{New}"]);
-    expect(save(later, () => {})).toBe(later);
+    unchanged(later);
     const piece = deck("\\begin{frame}{Old}\nBody\n\n\\frametitle{New}\n\\end{frame}");
     expect(titlesOf(piece)).toEqual([[]]);
     fidelity(piece, ["Body", "Text"]);
     const overlay = deck("\\begin{frame}{Old}\\frametitle<2>{New}Body\\end{frame}");
     expect(titlesOf(overlay)).toEqual([[]]);
-    expect(save(overlay, retype("Body", "Text"))).toBe(overlay.replace("Body", "Text"));
+    narrowEdit(overlay, "Body", "Text");
   });
 
   it("reads options only before the titles", () => {
@@ -595,25 +609,19 @@ describe("frame wrappers", () => {
     );
     expect(slides(source)).toHaveLength(1);
     expect(latexFrameWrappers(source).has("foo")).toBe(false);
-    expect(save(source, () => {})).toBe(source);
+    unchanged(source);
   });
 
   it("accepts only a wrapper defined at the top level, the last definition winning", () => {
+    const definesFoo = (source: string) => latexFrameWrappers(source).has("foo");
+    const definition = "\\newenvironment{foo}{\\begin{frame}}{\\end{frame}}";
+    expect(definesFoo("\\newcommand{\\setup}{" + definition + "}")).toBe(false);
     expect(
-      latexFrameWrappers(
-        "\\newcommand{\\setup}{\\newenvironment{foo}{\\begin{frame}}{\\end{frame}}}",
-      ).has("foo"),
-    ).toBe(false);
-    expect(
-      latexFrameWrappers(
+      definesFoo(
         "\\newenvironment{foo}{\\textbf{x}}{}\n\\renewenvironment{foo}{\\begin{frame}}{\\end{frame}}",
-      ).has("foo"),
+      ),
     ).toBe(true);
-    expect(
-      latexFrameWrappers(
-        "\\newenvironment{foo}{\\begin{frame}}{\\end{frame}}\n\\let\\endfoo\\relax",
-      ).has("foo"),
-    ).toBe(false);
+    expect(definesFoo(definition + "\n\\let\\endfoo\\relax")).toBe(false);
   });
 
   it("keeps a wrapper's options and default title and reads the titles it leaves out", () => {
@@ -649,19 +657,10 @@ describe("frame wrappers", () => {
       "\\begin{myframe}\nLater\n\\end{myframe}\n\n\\begin{frame}Other\\end{frame}",
       "\\newenvironment{myframe}{\\begin{frame}<2->[environment=myframe]}{\\end{frame}}\n",
     );
-    expect(
-      save(later, (content) => {
-        content.content = content.content!.slice(1);
-      }),
-    ).toBeNull();
+    refuseSlideDeletion(later);
     fidelity(later, ["Later", "Soon"], ["Other", "Else"]);
   });
 });
-
-const pieces = (source: string) =>
-  walk(project(source).content)
-    .filter((node) => node.attrs?.kind === "beamer")
-    .map((node) => String(node.attrs?.raw));
 
 describe("modes", () => {
   it("locks a frame the presentation does not print", () => {
@@ -679,22 +678,16 @@ describe("modes", () => {
 
   it("locks what a switch to another mode skips, up to a \\mode* line", () => {
     // Beamer skips lines after \mode<article>; \mode<all> does not bring the frames back.
-    const skipped = deck(
-      "\\begin{frame}{Before}Kept\\end{frame}\n\\mode<article>\n\\begin{frame}{No}Body\\end{frame}\n\\mode<all>\n\\begin{frame}{Gone}C\\end{frame}",
-    );
+    const hidden =
+      "\\mode<article>\n\\begin{frame}{No}Body\\end{frame}\n\\mode<all>\n\\begin{frame}{Gone}C\\end{frame}";
+    const skipped = deck("\\begin{frame}{Before}Kept\\end{frame}\n" + hidden);
     expect(titlesOf(skipped)).toEqual([["title:Before"]]);
-    expect(pieces(skipped)).toEqual([
-      "\\mode<article>\n\\begin{frame}{No}Body\\end{frame}\n\\mode<all>\n\\begin{frame}{Gone}C\\end{frame}",
-    ]);
+    expect(pieces(skipped)).toEqual([hidden]);
     fidelity(skipped, ["Kept", "Held"]);
-    const resumed = deck(
-      "\\mode<article>\n\\begin{frame}{No}Body\\end{frame}\n\nText.\n\\mode*\n\\begin{frame}{Yes}Shown\\end{frame}",
-    );
+    const beforeResume = "\\mode<article>\n\\begin{frame}{No}Body\\end{frame}\n\nText.";
+    const resumed = deck(beforeResume + "\n\\mode*\n\\begin{frame}{Yes}Shown\\end{frame}");
     expect(titlesOf(resumed)).toEqual([["title:Yes"]]);
-    expect(pieces(resumed)).toEqual([
-      "\\mode<article>\n\\begin{frame}{No}Body\\end{frame}\n\nText.",
-      "\\mode*",
-    ]);
+    expect(pieces(resumed)).toEqual([beforeResume, "\\mode*"]);
     fidelity(resumed, ["Shown", "Seen"]);
   });
 
@@ -750,9 +743,7 @@ describe("column rows", () => {
         "\\end{frame}",
       ].join("\n"),
     );
-    const columns = walk(project(source).content).filter(
-      (node) => node.attrs?.layout?.kind === "slideColumn",
-    );
+    const columns = layouts(source, "slideColumn");
     expect(columns).toHaveLength(2);
     expect(walk(columns[0]!).some((node) => node.text === "After")).toBe(true);
     expect(pieces(source)).toEqual([]);
@@ -763,9 +754,7 @@ describe("column rows", () => {
     const source = deck(
       "\\begin{frame}[fragile]\n\\begin{columns}\n\\column{.5\\textwidth}\n\\begin{verbatim}\n\\column{x}\n\\end{verbatim}\nTail\n\\column{.5\\textwidth}\nRight\n\\end{columns}\n\\end{frame}",
     );
-    expect(
-      walk(project(source).content).filter((node) => node.attrs?.layout?.kind === "slideColumn"),
-    ).toHaveLength(2);
+    expect(layouts(source, "slideColumn")).toHaveLength(2);
     fidelity(source, ["Tail", "End"], ["Right", "Left"]);
   });
 
@@ -777,7 +766,7 @@ describe("column rows", () => {
       const alone = deck(`\\begin{frame}\n\\begin{columns}${hidden}\\end{columns}\n\\end{frame}`);
       expect(texts(alone), hidden).not.toContain("Hidden");
       expect(raws(alone), hidden).toEqual([]);
-      expect(save(alone, () => {})).toBe(alone);
+      unchanged(alone);
       const row = deck(
         `\\begin{frame}\n\\begin{columns}\n${hidden}\n\\column{.5\\textwidth}Shown\n\\end{columns}\n\\end{frame}`,
       );
@@ -805,23 +794,13 @@ describe("column rows", () => {
       Array.from({ length: 65 }, (_, index) => `\\column{.01\\linewidth}X${index}`).join("") +
       "\\end{columns}";
     const source = deck(`\\begin{frame}\n${row}\n\\end{frame}`);
-    expect(
-      walk(project(source).content).some((node) => node.attrs?.layout?.kind === "slideColumns"),
-    ).toBe(false);
+    expect(layouts(source, "slideColumns").length > 0).toBe(false);
     expect(raws(source).join("")).toContain("X64");
-    expect(save(source, () => {})).toBe(source);
+    unchanged(source);
   });
 });
 
-const texts = (source: string) =>
-  walk(project(source).content)
-    .filter((node) => node.type === "text")
-    .map((node) => node.text)
-    .join("|");
-
 describe("overlay syntax Beamer reads", () => {
-  const inFrame = (body: string) => deck(`\\begin{frame}\n${body}\n\\end{frame}`);
-
   it("keeps a specification after the argument, a modifier and a count on the next line", () => {
     for (const [body, text] of [
       ["A \\only{Later}<2> end", "Later"],
@@ -834,12 +813,8 @@ describe("overlay syntax Beamer reads", () => {
       expect(marks(source)).toContain("latexBeamer");
       fidelity(source, [text, `${text}x`], [body.slice(-3), "tail"]);
     }
-    for (const [body, atom] of [
-      ["A \\onslide+<2-> B", "\\onslide+<2->"],
-      ["A \\pause\n[2] B", "\\pause\n[2]"],
-      ["A \\alt{X}{Y}<2> B", "\\alt{X}{Y}<2>"],
-    ] as const) {
-      const source = inFrame(body);
+    for (const atom of ["\\onslide+<2->", "\\pause\n[2]", "\\alt{X}{Y}<2>"]) {
+      const source = inFrame("A " + atom + " B");
       expect(atoms(source)).toEqual([atom]);
       expect(texts(source)).not.toContain("2");
       fidelity(source, ["A ", "C "]);
@@ -869,12 +844,7 @@ describe("overlay syntax Beamer reads", () => {
     fidelity(block, ["X", "W"]);
     const list = inFrame("\\begin{itemize}\n\\item%\n<2-> First\n\\item<3> Last\n\\end{itemize}");
     expect(texts(list)).not.toContain("2");
-    expect(
-      editSlide(list, (nodes) => {
-        const items = nodes.flatMap(walk).find((node) => node.type === "bulletList")!;
-        items.content = items.content!.slice(1);
-      }),
-    ).toBeNull();
+    expect(editItems(list, (items) => items.slice(1))).toBeNull();
     fidelity(list, ["First", "Initial"]);
   });
 
@@ -898,7 +868,7 @@ describe("overlay syntax Beamer reads", () => {
 /** Saves a change to the first slide's content array. */
 const editSlide = (source: string, change: (nodes: JSONContent[]) => JSONContent[] | void) =>
   save(source, (content) => {
-    const slide = walk(content).find((node) => node.attrs?.layout?.kind === "slide")!;
+    const slide = firstSlide(content);
     slide.content = change(slide.content!) ?? slide.content!;
   });
 const firstParagraph = (nodes: JSONContent[]) =>
@@ -909,23 +879,27 @@ const text = (value: string, marks?: JSONContent["marks"]): JSONContent => ({
   ...(marks ? { marks } : {}),
 });
 
-describe("locked overlays survive every edit", () => {
-  const inFrame = (body: string) => deck(`\\begin{frame}\n${body}\n\\end{frame}`);
+function editParagraph(source: string, change: (content: JSONContent[]) => JSONContent[] | void) {
+  return editSlide(source, (nodes) => {
+    const paragraph = firstParagraph(nodes);
+    paragraph.content = change(paragraph.content!) ?? paragraph.content!;
+  });
+}
 
+function editItems(source: string, change: (items: JSONContent[]) => JSONContent[]) {
+  return editSlide(source, (nodes) => {
+    const list = nodes.flatMap(walk).find((node) => node.type === "bulletList")!;
+    list.content = change(list.content!);
+  });
+}
+
+describe("locked overlays survive every edit", () => {
   it("refuses typing, clearing or splitting that drops or copies a wrapper", () => {
     const typed = inFrame("Before   \\only<2>{AB}  after.");
-    expect(
-      editSlide(typed, (nodes) => {
-        firstParagraph(nodes).content = [text("X after.")];
-      }),
-    ).toBeNull();
+    expect(editParagraph(typed, () => [text("X after.")])).toBeNull();
     for (const wrapper of ["\\only<2>{", "\\uncover<3>{", "\\visible<4>{", "\\onslide<4>{"]) {
       const source = inFrame(`A ${wrapper}B} tail`);
-      expect(
-        editSlide(source, (nodes) => {
-          firstParagraph(nodes).content = [text("A B tail")];
-        }),
-      ).toBeNull();
+      expect(editParagraph(source, () => [text("A B tail")])).toBeNull();
     }
     const split = inFrame("A \\only<2>{XYZ} tail");
     expect(
@@ -939,54 +913,39 @@ describe("locked overlays survive every edit", () => {
       }),
     ).toBeNull();
     const pasted = inFrame("A \\only<2>{B} tail");
-    expect(
-      editSlide(pasted, (nodes) => {
-        const paragraph = firstParagraph(nodes);
-        paragraph.content = [...paragraph.content!, text(" "), { ...paragraph.content![1]! }];
-      }),
-    ).toBeNull();
+    expect(editParagraph(pasted, (c) => [...c, text(" "), { ...c[1]! }])).toBeNull();
     fidelity(split, ["XYZ", "XY"], [" tail", " end"]);
   });
 
   it("formats next to a wrapper without rewriting the paragraph", () => {
     const source = inFrame("Before   \\only<2>{AB}  after.");
-    const bold = editSlide(source, (nodes) => {
-      const paragraph = firstParagraph(nodes);
-      paragraph.content = paragraph.content!.map((node, index) =>
-        index < 2 ? { ...node, marks: [...(node.marks ?? []), { type: "bold" }] } : node,
+    const bold = (from: number) =>
+      editParagraph(source, (content) =>
+        content.map((node, index) =>
+          index >= from && index < 2
+            ? { ...node, marks: [...(node.marks ?? []), { type: "bold" }] }
+            : node,
+        ),
       );
-    });
     // Across the wrapper the selection's own commands are replaced; `}  after` stays.
-    expect(bold).toBe(
+    expect(bold(0)).toBe(
       source.replace("Before   \\only<2>{AB}", "\\textbf{Before }\\only<2>{\\textbf{AB}}"),
     );
-    const inside = editSlide(source, (nodes) => {
-      const paragraph = firstParagraph(nodes);
-      paragraph.content = paragraph.content!.map((node, index) =>
-        index === 1 ? { ...node, marks: [...(node.marks ?? []), { type: "bold" }] } : node,
-      );
-    });
-    expect(inside).toBe(source.replace("{AB}", "{\\textbf{AB}}"));
+    expect(bold(1)).toBe(source.replace("{AB}", "{\\textbf{AB}}"));
     const commented = inFrame("Before   \\only<2>{AB} % hello\n C  after.");
-    expect(
-      editSlide(commented, (nodes) => {
-        firstParagraph(nodes).content = [text("X C after.")];
-      }),
-    ).toBeNull();
+    expect(editParagraph(commented, () => [text("X C after.")])).toBeNull();
   });
 
   it("refuses moving or copying an overlay command, piece or locked container", () => {
     const atoms = inFrame("A \\pause B \\onslide<3> C \\alt<2>{H}{Y} D");
     expect(
-      editSlide(atoms, (nodes) => {
-        const content = firstParagraph(nodes).content!;
+      editParagraph(atoms, (content) => {
         [content[1], content[3]] = [content[3]!, content[1]!];
       }),
     ).toBeNull();
     const copied = inFrame("A \\pause B \\onslide<2> C");
     expect(
-      editSlide(copied, (nodes) => {
-        const content = firstParagraph(nodes).content!;
+      editParagraph(copied, (content) => {
         content.splice(1, 0, { ...content[1]! });
       }),
     ).toBeNull();
@@ -1007,7 +966,7 @@ describe("locked overlays survive every edit", () => {
       expect(
         editSlide(source, ([first, locked, last]) => [first!, locked!, locked!, last!]),
       ).toBeNull();
-      expect(save(source, retype("Last", "Final"))).toBe(source.replace("Last", "Final"));
+      narrowEdit(source, "Last", "Final");
       expect(editSlide(source, ([, locked, last]) => [locked!, last!])).toBe(
         source.replace("First\n\n", ""),
       );
@@ -1053,8 +1012,7 @@ describe("locked overlays survive every edit", () => {
     ]) {
       const source = inFrame(`A ${pair} tail`);
       expect(
-        editSlide(source, (nodes) => {
-          const paragraph = firstParagraph(nodes).content!;
+        editParagraph(source, (paragraph) => {
           paragraph.splice(paragraph.findIndex((node) => node.text === "AX") + 1, 0, text("Q"));
         }),
         pair,
@@ -1067,13 +1025,9 @@ describe("locked overlays survive every edit", () => {
     for (const wrapper of ["\\only<2>", "\\uncover<2>", "\\alert", "\\colorbox{red}"]) {
       const source = inFrame(`Before ${wrapper}{High} after`);
       const edit = (texts: readonly string[]) =>
-        editSlide(source, (nodes) => {
-          const paragraph = firstParagraph(nodes);
-          paragraph.content = paragraph.content!.map((node, index) => ({
-            ...node,
-            text: texts[index]!,
-          }));
-        });
+        editParagraph(source, (content) =>
+          content.map((node, index) => ({ ...node, text: texts[index]! })),
+        );
       expect(edit(["Before ", "Hig", "after"]), wrapper).toBe(
         inFrame(`Before ${wrapper}{Hig}after`),
       );
@@ -1086,8 +1040,7 @@ describe("locked overlays survive every edit", () => {
   it("writes an emptied wrapper as its empty command and removes it narrowly", () => {
     for (const wrapper of ["\\only<+->", "\\alert", "\\colorbox{red}", "\\textcolor{red}"]) {
       const source = inFrame(`A ${wrapper}{W}tail`);
-      const emptied = editSlide(source, (nodes) => {
-        const paragraph = firstParagraph(nodes).content!;
+      const emptied = editParagraph(source, (paragraph) => {
         const at = paragraph.findIndex((node) => node.text === "W");
         paragraph.splice(
           at,
@@ -1096,19 +1049,13 @@ describe("locked overlays survive every edit", () => {
         );
       });
       expect(emptied, wrapper).toBe(inFrame(`A ${wrapper}{}tail`));
-      expect(
-        save(emptied!, () => {}),
-        wrapper,
-      ).toBe(emptied);
+      unchanged(emptied!, wrapper);
       const pieces = walk(project(emptied!).content).filter(
         (node) => node.attrs?.argument === `${wrapper}{}`,
       );
       expect(pieces, wrapper).toHaveLength(1);
       expect(
-        editSlide(emptied!, (nodes) => {
-          const paragraph = firstParagraph(nodes);
-          paragraph.content = paragraph.content!.filter((node) => node.type === "text");
-        }),
+        editParagraph(emptied!, (content) => content.filter((node) => node.type === "text")),
         wrapper,
       ).toBe(inFrame(`A tail`));
     }
@@ -1125,7 +1072,7 @@ describe("locked overlays survive every edit", () => {
         }),
         atom,
       ).toBeNull();
-      expect(save(source, retype(" B", " C")), atom).toBe(source.replace(" B", " C"));
+      narrowEdit(source, " B", " C", atom);
     }
   });
 
@@ -1134,8 +1081,7 @@ describe("locked overlays survive every edit", () => {
     for (const object of ["$x$", "\\ref{a}", "\\cite{b}", "\\verb|v|"]) {
       const source = inFrame(`A\\pause${object} C`);
       expect(
-        editSlide(source, (nodes) => {
-          const content = firstParagraph(nodes).content!;
+        editParagraph(source, (content) => {
           const at = content.findIndex(
             (node) => node.type === "latexInlineCommand" && node.attrs?.raw === "\\pause",
           );
@@ -1145,7 +1091,7 @@ describe("locked overlays survive every edit", () => {
         }),
         object,
       ).toBeNull();
-      expect(save(source, retype(" C", " D")), object).toBe(source.replace(" C", " D"));
+      narrowEdit(source, " C", " D", object);
     }
   });
 
@@ -1153,11 +1099,7 @@ describe("locked overlays survive every edit", () => {
     const source = deck(
       "\\begin{frame}<2->[t]{X}Body\\end{frame}\n\n\\begin{frame}Other\\end{frame}",
     );
-    expect(
-      save(source, (content) => {
-        content.content = content.content!.slice(1);
-      }),
-    ).toBeNull();
+    refuseSlideDeletion(source);
     fidelity(source, ["Body", "Text"], ["Other", "Else"]);
   });
 });
@@ -1166,41 +1108,23 @@ describe("item specifications", () => {
   const source = deck(
     "\\begin{frame}\n\\begin{itemize}\n  \\item<1-> First\n  \\item<2-> Second\n  \\item<3-> Last\n\\end{itemize}\n\\end{frame}",
   );
-  const items = (change: (list: JSONContent) => void) =>
-    editSlide(source, (nodes) => {
-      change(nodes.flatMap(walk).find((node) => node.type === "bulletList")!);
-    });
-
   it("refuses joining two items or reordering them", () => {
-    expect(
-      items((list) => {
-        const [first, second, last] = list.content!;
-        const paragraph = first!.content![0]!;
-        paragraph.content = [text(`First${second!.content![0]!.content![0]!.text}`)];
-        list.content = [first!, last!];
-      }),
-    ).toBeNull();
-    expect(
-      items((list) => {
-        list.content = list.content!.toReversed();
-      }),
-    ).toBeNull();
-    expect(
-      items((list) => {
-        list.content = list.content!.slice(1);
-      }),
-    ).toBeNull();
+    const joined = editItems(source, ([first, second, last]) => {
+      const paragraph = first!.content![0]!;
+      paragraph.content = [text(`First${second!.content![0]!.content![0]!.text}`)];
+      return [first!, last!];
+    });
+    expect(joined).toBeNull();
+    expect(editItems(source, (items) => items.toReversed())).toBeNull();
+    expect(editItems(source, (items) => items.slice(1))).toBeNull();
   });
 
   it("keeps each specification with its item through edits and new items", () => {
     fidelity(source, ["Second", "Middle"], ["Last", "Final"]);
-    const added = items((list) => {
-      const last = list.content![2]!;
-      list.content!.push({
-        ...structuredClone(last),
-        content: [{ type: "paragraph", content: [text("More")] }],
-      });
-    });
+    const added = editItems(source, (items) => [
+      ...items,
+      { ...structuredClone(items[2]!), content: [{ type: "paragraph", content: [text("More")] }] },
+    ]);
     expect(added).toBe(source.replace("  \\item<3-> Last\n", "  \\item<3-> Last\n\\item More\n"));
   });
 
@@ -1215,41 +1139,21 @@ describe("item specifications", () => {
       false,
     );
     fidelity(marked, ["First", "Start"]);
-    expect(
-      editSlide(marked, (nodes) => {
-        const items = list({ type: "doc", content: nodes }).content!;
-        items.reverse();
-      }),
-    ).toBeNull();
+    expect(editItems(marked, (items) => items.reverse())).toBeNull();
   });
 });
 
 describe("statements the class options leave out", () => {
-  const statement = (environment: string) => {
-    const article = `\\documentclass{article}\n\\usepackage{amsthm}\n\\newtheorem{${environment}}{X}\n\\begin{document}\n\\begin{${environment}}\nClaim.\n\\end{${environment}}\n\\end{document}\n`;
-    const node = project(article).content.content!.find(
-      (item) => item.attrs?.environment === environment,
-    )!;
-    return { ...node, attrs: { ...node.attrs, sourceId: null } };
-  };
-  const append = (source: string, environment: string, inFrame = false) =>
-    save(source, (content) => {
-      const target = inFrame
-        ? walk(content).find((node) => node.attrs?.layout?.kind === "slide")!
-        : content;
-      target.content!.push(statement(environment));
-    });
-
   it("declares a theorem when noamsthm leaves out the class's own", () => {
     const source = deck("Hello", "", "[noamsthm]");
-    const changed = append(source, "theorem");
+    const changed = appendStatement(source, "theorem", "document", true);
     expect(changed).toContain("\\begin{theorem}\nClaim.\n\\end{theorem}");
     expect(changed).toContain("\\newtheorem{theorem}{Theorem}");
   });
 
   it("uses the class's proof when notheorems keeps it", () => {
     const source = deck("\\begin{frame}{P}\nIntro.\n\\end{frame}", "", "[notheorems]");
-    const changed = append(source, "proof", true);
+    const changed = appendStatement(source, "proof", "slide", true);
     expect(changed).toBe(
       source.replace("Intro.\n", "Intro.\n\n\\begin{proof}\nClaim.\n\\end{proof}\n"),
     );
@@ -1298,22 +1202,17 @@ describe("contents as Beamer prints them", () => {
     expect(contents(source).raw).toBe("\\tableofcontents[hideallsubsections]");
     expect(raws(source)).toEqual([]);
     expect(listed(source)).toEqual(["1 Intro"]);
-    expect(save(source, () => {})).toBe(source);
+    unchanged(source);
   });
 
   it("lists subsubsections and skips unnumbered headings", () => {
-    expect(listed(outline("\\tableofcontents"))).toEqual(["1 Intro", "2 Details", "3 Deep"]);
-    expect(listed(outline("\\tableofcontents[pausesections]"))).toEqual([
-      "1 Intro",
-      "2 Details",
-      "3 Deep",
-    ]);
+    const all = ["1 Intro", "2 Details", "3 Deep"];
+    for (const option of ["", "[pausesections]"])
+      expect(listed(outline("\\tableofcontents" + option))).toEqual(all);
     expect(listed(outline("\\tableofcontents\n[hideallsubsections]"))).toEqual(["1 Intro"]);
     // Beamer lists the long title; the short one is for the navigation bars.
     expect(listed(outline("\\tableofcontents", "\n\\section[Short]{Long}"))).toEqual([
-      "1 Intro",
-      "2 Details",
-      "3 Deep",
+      ...all,
       "1 Long",
     ]);
   });
@@ -1328,7 +1227,7 @@ describe("contents as Beamer prints them", () => {
   it("leaves an option after a blank line to the text", () => {
     const source = deck("\\begin{frame}\n\\tableofcontents\n\n[x]\n\\end{frame}");
     expect(contents(source).raw).toBe("\\tableofcontents");
-    expect(save(source, () => {})).toBe(source);
+    unchanged(source);
   });
 });
 
