@@ -7,33 +7,25 @@ import {
   mathEmptySlotOffset,
   mathGuideScopeId,
   mathEditingSlotRects,
-  mathSelectionAtOffset,
+  mathEmptySlots,
+  mathCellPathAt,
+  mathRenderedTable,
+  mathRenderedCell,
 } from "./mathLiveSelection";
 
 // MathLive 0.108 lays out array columns with a VBox. Decorate its rendered
 // cell boxes, never its atoms: empty guides must not enter source or undo.
 export const mathArrayCellSelector =
   ".ML__mtable > :is(.col-align-l,.col-align-c,.col-align-r) > .ML__vlist-t > .ML__vlist-r:first-child > .ML__vlist > span > span:not(.ML__pstrut,.ML__caret,.ML__text-caret,[data-scient-math-caret-anchor])";
-const cellSelector = mathArrayCellSelector;
 // Figure space reserves a click target with no ink, even before decoration.
 // MathLive can render placeholders as ordinary font boxes (for example in
 // accents), so its ML__placeholder class is not a reliable slot selector.
 const emptySlotCharacter = "\u2007";
 
 function emptyGuideSlots(math: MathfieldElement): HTMLElement[] {
-  const root = math.shadowRoot;
-  if (!root || math.readOnly) return [];
+  if (math.readOnly) return [];
   const offsets = new Set<number>();
-  return [
-    ...root.querySelectorAll<HTMLElement>(
-      "[data-scient-math-cell][data-empty][data-guide-active],.ML__placeholder[data-guide-active],[data-scient-math-slot][data-guide-active]",
-    ),
-  ].filter((slot) => {
-    if (
-      !slot.hasAttribute("data-scient-math-cell") &&
-      slot.closest("[data-scient-math-cell][data-empty]")
-    )
-      return false;
+  return [...mathEmptySlots(math)].filter((slot) => {
     // A placeholder may have both a native wrapper and a decorated glyph.
     // They represent one insertion stop and must contribute only one guide.
     const offset = mathEmptySlotOffset(math, slot);
@@ -60,7 +52,6 @@ export function mathVacantGuideRects(math: MathfieldElement): DOMRect[] {
 export function mathEditingGuideRects(math: MathfieldElement): DOMRect[] {
   const root = math.shadowRoot;
   if (!root || math.readOnly) return [];
-  const rects: DOMRect[] = [];
   // Keep the same measured marker when the caret enters a vacant slot.
   const current = emptyGuideSlots(math).find((slot) => slot.hasAttribute("data-guide-current"));
   if (current) return [mathEmptySlotRect(math, current)];
@@ -72,8 +63,7 @@ export function mathEditingGuideRects(math: MathfieldElement): DOMRect[] {
       const em = parseFloat(getComputedStyle(caret).fontSize) * scale;
       const x = bounds.left + bounds.width / 2;
       const y = bounds.top + bounds.height / 2;
-      rects.push(new DOMRect(x - 0.3 * em, y - 0.375 * em, 0.6 * em, 0.75 * em));
-      return rects;
+      return [new DOMRect(x - 0.3 * em, y - 0.375 * em, 0.6 * em, 0.75 * em)];
     }
   }
   return mathEditingSlotRects(math);
@@ -123,7 +113,7 @@ export function installMathEditingGuides(math: MathfieldElement): () => void {
     }
     /* Reserve targets from the first render, before the observer decorates
        cells. Focus, selection and guide updates must not resize the formula. */
-    ${cellSelector} {
+    ${mathArrayCellSelector} {
       min-width: .95em;
       box-sizing: border-box;
       position: relative;
@@ -174,38 +164,24 @@ export function installMathEditingGuides(math: MathfieldElement): () => void {
       }
     }
     // Limit guides to the innermost array being edited, including nested cases.
-    const activeCell = mathSelectionAtOffset(math, math.position).path.at(-1);
-    const activeId = activeCell?.array.id;
-    const activeWrapper = activeId
-      ? root.querySelector(`[data-atom-id="${CSS.escape(activeId)}"]`)
-      : null;
-    const activeTable = activeWrapper?.matches(".ML__mtable")
-      ? activeWrapper
-      : (activeWrapper?.querySelector(".ML__mtable") ??
-        root.querySelector(".ML__caret,.ML__placeholder-selected")?.closest(".ML__mtable") ??
-        null);
-    const activeColumn =
-      activeCell && activeTable
-        ? [...activeTable.children].filter((element) =>
-            element.matches(".col-align-l,.col-align-c,.col-align-r"),
-          )[activeCell.column]
-        : null;
+    const activeCell = mathCellPathAt(math, math.position).at(-1);
+    const activeTable =
+      mathRenderedTable(math, activeCell) ??
+      root.querySelector(".ML__caret,.ML__placeholder-selected")?.closest(".ML__mtable") ??
+      null;
     const currentCell = activeCell
-      ? [...(activeColumn?.querySelectorAll(cellSelector) ?? [])].filter(
-          (cell) => cell.closest(".ML__mtable") === activeTable,
-        )[activeCell.row]
+      ? mathRenderedCell(math, activeCell, activeTable, mathArrayCellSelector)
       : null;
     const guideScopeId = mathGuideScopeId(math);
     const guideScope = guideScopeId
       ? root.querySelector(`[data-atom-id="${CSS.escape(guideScopeId)}"]`)
       : formula;
+    const inScope = (element: Element) =>
+      Boolean(guideScope?.contains(element)) && element.closest(".ML__mtable") === activeTable;
     for (const slot of root.querySelectorAll<HTMLElement>(
       ".ML__placeholder,[data-scient-math-slot]",
     )) {
-      slot.toggleAttribute(
-        "data-guide-active",
-        Boolean(guideScope?.contains(slot)) && slot.closest(".ML__mtable") === activeTable,
-      );
+      slot.toggleAttribute("data-guide-active", inScope(slot));
       if (caret || !math.hasAttribute("data-scient-selection-held"))
         slot.toggleAttribute(
           "data-guide-current",
@@ -214,17 +190,14 @@ export function installMathEditingGuides(math: MathfieldElement): () => void {
             Boolean(slot.closest(".ML__placeholder-selected")),
         );
     }
-    for (const cell of root.querySelectorAll<HTMLElement>(cellSelector)) {
+    for (const cell of root.querySelectorAll<HTMLElement>(mathArrayCellSelector)) {
       cell.dataset.scientMathCell = "";
       const text = (cell.textContent ?? "").replace(/[\s\u200b\u2060]/gu, "");
       // A rule, root, or nested structure is meaningful even without text.
       const structure = cell.querySelector("svg,.ML__mtable,.ML__sqrt,.ML__frac");
       const empty = !text && !structure;
       cell.toggleAttribute("data-empty", empty);
-      cell.toggleAttribute(
-        "data-guide-active",
-        Boolean(guideScope?.contains(cell)) && cell.closest(".ML__mtable") === activeTable,
-      );
+      cell.toggleAttribute("data-guide-active", inScope(cell));
       cell.toggleAttribute(
         "data-guide-current",
         cell === currentCell || Boolean(caret && cell.contains(caret)),
