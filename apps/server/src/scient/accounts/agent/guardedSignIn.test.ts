@@ -1557,6 +1557,7 @@ const universityVisit = (
   checkSees: string,
   startAt: "idp" | "back" = "idp",
   scenario?: "correct" | "challenge" | "unanswered",
+  madeAt?: string,
 ) => {
   const details = rows[0]?.details;
   const huji = details?.kind === "website" && details.hujiOtp;
@@ -1572,6 +1573,7 @@ const universityVisit = (
     corrected: false,
     closed: [] as string[],
     saved: [] as unknown[],
+    discarded: [] as string[],
     /** Whether the person tab's attempt was still registered when the tab closed. */
     attemptWhenClosed: [] as boolean[],
     /** The profile each hidden check opened in. */
@@ -1603,6 +1605,7 @@ const universityVisit = (
         seen.saved.push(input.details);
         return { accountId: input.accountId! };
       }),
+    discard: (_accountId, seenAt) => Effect.sync(() => void seen.discarded.push(seenAt)),
     recordCheck: (accountId, check) =>
       Effect.sync(() => write(accountId, check.state as "signed-in" | "signed-out")),
     recordUse: (entry) =>
@@ -1717,7 +1720,12 @@ const universityVisit = (
   const start = Effect.gen(function* () {
     const agent = yield* AccountAgentService;
     return yield* agent.signInAsPerson(
-      { accountId: rows[0]!.accountId, threadId: scope.threadId, quietUniversity: true },
+      {
+        accountId: rows[0]!.accountId,
+        threadId: scope.threadId,
+        quietUniversity: true,
+        ...(madeAt ? { discardIfUnfinished: true, madeAt } : {}),
+      },
       EnvironmentId.make("env-fixture"),
     );
   }).pipe(
@@ -1750,10 +1758,18 @@ it.effect("the quiet RPC completes without opening a closed tab, or hands back t
     const returned = universityVisit(connected(), "https://www.nature.com/", "back");
     expect(yield* returned.start).toMatchObject({ finished: true, threadId: scope.threadId });
     expect(returned.seen.closed).toContain("tab-person");
-    const failed = universityVisit(connected(), "https://idp.example.edu/login", "back");
+    const failed = universityVisit(
+      connected(),
+      "https://idp.example.edu/login",
+      "back",
+      undefined,
+      iso(7),
+    );
     expect(yield* Effect.flip(failed.start)).toMatchObject({
       message: "Couldn't confirm the sign-in.",
     });
+    // regression: the row as the sign-in found it went, renamed since it was made or not.
+    expect(failed.seen.discarded).toEqual([iso(7)]);
     expect(failed.seen.closed).toContain("tab-person");
     const form = universityVisit(connected(), "https://www.nature.com/");
     expect(yield* form.start).toEqual({ threadId: scope.threadId, tabId: "tab-person" });
