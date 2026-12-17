@@ -422,6 +422,20 @@ const contextItemSql = (
     ELSE ${payload} END
 `;
 
+// Messages stored before upstream's usage-limit resume mark lack it. While the source
+// thread's records remain, its turn item and run still show an automatic resume: the run
+// continues a limited run and was started by this very message. Both are primary-key reads.
+const storedResumeSql = (
+  sql: SqlClient.SqlClient,
+  itemId: import("effect/sql/Statement").Fragment,
+) => sql`EXISTS (
+  SELECT 1 FROM orchestration_v2_projection_turn_items AS item
+  JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+  WHERE item.turn_item_id = ${itemId} AND item.type = 'user_message'
+    AND json_extract(run.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL
+    AND json_extract(run.payload_json, '$.userMessageId') = json_extract(item.payload_json, '$.messageId')
+)`;
+
 // Older snapshots carry item IDs without positions. For a fork with a reset,
 // suppress every ID that appears on the excluded side, including ambiguous
 // duplicates. Local items outside the inherited list remain eligible.
@@ -480,19 +494,23 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
       readonly usage_limit_resume: number | null;
     }>`${
       // Selection order needs upstream's usage-limit resume mark before any body is read.
-      // SummaryFrames never packs a marked body, so a packed body carries no mark.
+      // SummaryFrames never packs a marked body. An unmarked user message, including a
+      // packed one, was stored before the mark, so its source records decide.
       shared
         ? sql`SELECT message.position, message.text_bytes AS bytes, body.bytes AS raw_bytes,
             message.item_id, CASE WHEN typeof(body.body)='text' THEN json_extract(body.body, '$.kind')
               ELSE (SELECT message_kind FROM scient_history_frames WHERE hash=body.hash AND offset=0) END AS kind,
-            CASE WHEN typeof(body.body)='text' THEN json_extract(body.body, '$.usageLimitResume') END
-              AS usage_limit_resume
+            CASE WHEN typeof(body.body)='text' AND json_extract(body.body, '$.usageLimitResume') = 1
+              THEN 1 WHEN message.role = 'user' AND ${storedResumeSql(sql, sql`message.item_id`)}
+              THEN 1 ELSE 0 END AS usage_limit_resume
           FROM scient_handoff_shared_messages AS message
           JOIN scient_history_bodies AS body ON body.hash = message.body_hash
           WHERE message.source_id = ${source.id} ORDER BY message.position`
         : sql`SELECT position, text_bytes AS bytes, octet_length(payload_json) AS raw_bytes, item_id,
             json_extract(payload_json, '$.kind') AS kind,
-            json_extract(payload_json, '$.usageLimitResume') AS usage_limit_resume
+            CASE WHEN json_extract(payload_json, '$.usageLimitResume') = 1 THEN 1
+              WHEN role = 'user' AND ${storedResumeSql(sql, sql`item_id`)} THEN 1
+              ELSE 0 END AS usage_limit_resume
           FROM scient_handoff_legacy_messages WHERE source_id = ${source.id} ORDER BY position`
     }`;
     if (index.length !== source.itemCount)

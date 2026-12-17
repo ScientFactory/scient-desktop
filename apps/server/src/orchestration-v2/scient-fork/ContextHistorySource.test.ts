@@ -1610,6 +1610,81 @@ it.effect("never packs a usage-limit resume body, so its mark stays readable", (
   }).pipe(Effect.provide(TestLayer)),
 );
 
+it.effect("recovers the usage-limit resume mark of a handoff stored before the mark", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const first = RunId.make("stored-limited");
+    const resumed = RunId.make("stored-resumed");
+    // Long enough that packing compresses the resume body once it is shared.
+    const items = [
+      { ...item(0, "Rename the parser module"), runId: first },
+      { ...item(1, "Working on it. ".repeat(20)), runId: first },
+      { ...item(3, "Continue where you left off. ".repeat(300)), runId: resumed },
+      { ...item(4, "Renamed. ".repeat(20)), runId: resumed },
+    ];
+    const { store, handoff } = yield* fixture(items);
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json) VALUES
+      (${first}, ${threadId}, 1, 'codex', 'completed', 'now', ${JSON.stringify({ userMessageId: "message:0" })}),
+      (${resumed}, ${threadId}, 2, 'codex', 'completed', 'now',
+        ${JSON.stringify({ userMessageId: "message:3", usageLimitContinuationOfRunId: first })})`;
+    const { history: _history, historySource: _source, ...base } = handoff;
+    const coverage = "Earlier history";
+    // Stored the old way: no message carries the mark.
+    const stored = items.map((source) => historicalMessage(source)!);
+    const marked = stored.map((message) =>
+      message.itemId === items[2]!.id ? { ...message, usageLimitResume: true } : message,
+    );
+    // Room for the resume alone: unmarked, it would take the instruction's place.
+    const budget = historyCost(stored.slice(2, 3), coverage) + 400;
+    const expected = selectHistory({ messages: marked, budget, coverage });
+    const kept = expected.messages.map((message) => message.itemId);
+    assert.include(kept, items[0]!.id);
+    assert.notInclude(kept, items[2]!.id);
+    assert.deepEqual(
+      selectHistory({ messages: stored, budget, coverage }).messages.map(
+        (message) => message.itemId,
+      ),
+      [items[2]!.id],
+    );
+    const inlineId = ContextHandoffId.make("inline-stored-resume");
+    yield* store.apply({
+      id: EventId.make("inline-stored-resume"),
+      type: "context-handoff.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...base, id: inlineId, history: { coverage, messages: stored, omittedItems: 0 } },
+    });
+    const select = Effect.gen(function* () {
+      const reloaded = (yield* store.getThreadRecords(threadId, [
+        "contextHandoffs",
+      ])).contextHandoffs.find((candidate) => candidate.id === inlineId)!;
+      const result = yield* store.resolveContextHistory({
+        handoffs: [reloaded],
+        budget,
+        coverage,
+        alreadyDeliveredItemIds: new Set(),
+      });
+      assert.deepEqual(
+        result.messages.map((message) => message.itemId),
+        expected.messages.map((message) => message.itemId),
+      );
+      assert.deepEqual(result.omittedItemIds, expected.omittedItemIds);
+    });
+
+    yield* select;
+    assert.equal((yield* shareLegacyContextHistories(sql, Effect.void)).converted, 1);
+    yield* select;
+    while (yield* packSummaryPage(sql, Effect.void)) {}
+    const [packed] = yield* sql<{ readonly stored: string }>`
+      SELECT typeof(body.body) AS stored FROM scient_handoff_shared_messages AS message
+      JOIN scient_history_bodies AS body ON body.hash = message.body_hash
+      WHERE message.item_id = ${items[2]!.id}`;
+    assert.equal(packed?.stored, "blob");
+    yield* select;
+  }).pipe(Effect.provide(TestLayer)),
+);
+
 it.effect("keeps admission order when an inline handoff falls between captured messages", () =>
   Effect.gen(function* () {
     const items = [item(0, "First"), item(1, "Answer".repeat(50)), item(3, "Latest".repeat(50))];
