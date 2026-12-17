@@ -68,6 +68,7 @@ export interface SignInOptions {
   readonly userRun?: boolean;
   /** A setup check always starts in a separate tab, never a conversation's current page. */
   readonly newTab?: true;
+  readonly hujiCodeReadyAt?: number;
   readonly beforeHujiSubmit?: Effect.Effect<void, AccountsError>;
   /** An agent's sign-in: asked right before each fill and submit, so Off or an edit stops it. */
   readonly beforeType?: (origin: string) => Effect.Effect<void, AccountsError>;
@@ -1436,6 +1437,18 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         // Back to the top: it waits for a slow answer, and catches a limit or a refusal.
         yield* invoke("accountWaitForLoad", { settleMs: 1000 }, target);
         continue;
+      }
+      if (
+        period &&
+        options.hujiCodeReadyAt &&
+        action.fields.some(({ field }) => field === "password")
+      ) {
+        const remaining = options.hujiCodeReadyAt - (yield* Clock.currentTimeMillis);
+        if (remaining > 0) {
+          yield* Effect.sleep(remaining);
+          // Reinspect the page before authorizing and filling the new code.
+          continue;
+        }
       }
       const typesSecret = action.fields.some(({ field }) => field !== "username");
       /** Why Scient may no longer send by itself, asked at the last moment before each send. */

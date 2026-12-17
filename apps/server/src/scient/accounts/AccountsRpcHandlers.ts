@@ -195,10 +195,13 @@ export const makeAccountsRpcHandlers = ({
     readonly list: (
       input: PaperQueueInput,
     ) => Effect.Effect<ReadonlyArray<PaperItem>, AccountsError>;
-    readonly signInAsPerson: (
-      input: PreparedSignIn,
-    ) => Effect.Effect<
-      { readonly tabId: PreviewTabId; readonly threadId: ThreadId; readonly finished?: true },
+    readonly signInAsPerson: (input: PreparedSignIn) => Effect.Effect<
+      {
+        readonly tabId: PreviewTabId;
+        readonly threadId: ThreadId;
+        readonly finished?: true;
+        readonly hujiSetupVersion?: string;
+      },
       AccountsError
     >;
     /** A code box in the person's own tab: the code handler answers it there. */

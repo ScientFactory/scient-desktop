@@ -2289,6 +2289,12 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   Consume the capture immediately before sending and pause retries for a minute after a failed
   submission. A preflight conflict keeps the capture. Only the trial’s own successful private submission may save a verified
   setup under the same account revision. A session alone provides no proof.
+  With protocol 11, a trial that leaves the account signed out returns `hujiSetupVersion`.
+  Settings uses that revision to start a quiet sign-in in the account’s own profile.
+  The private tab contributes no cookies or session status. If the form needs a code,
+  Scient waits for the next interval, checks the page and account again, and respects
+  intervening sign-outs. The usual university check confirms the profile session.
+  A failed profile sign-in leaves the setup saved. Older servers only run the trial.
   On a HUJI membership `hujiOtp` chooses the enrolled interval. Dedicated `hujiId`, `hujiPin` and
   `hujiKey` stay in Scient. Only the HUJI ID and OTP form receives the numeric ID and combined code.
   The login username continues to identify the password and its shared copies.

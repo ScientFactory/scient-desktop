@@ -1634,6 +1634,8 @@ export const UniversitySearchInput = Schema.Struct({
 });
 /** The user's own sign-in to any website row, a university's included, in a tab owned by `threadId`. */
 export const AccountSignInAsPersonInput = Schema.Struct({
+  /** Continue a successful private HUJI test in this exact saved account revision. */
+  hujiSetupVersion: Schema.optional(IsoDateTime),
   hujiSetup: Schema.optional(
     Schema.Struct({
       updatedAt: IsoDateTime,
@@ -1939,7 +1941,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; later
  * changes are listed by version below.
  */
-export const ACCOUNTS_PROTOCOL = 10;
+export const ACCOUNTS_PROTOCOL = 11;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -1973,6 +1975,8 @@ export const ACCOUNTS_PROTOCOL_8 = 8;
 export const ACCOUNTS_PROTOCOL_9 = 9;
 /** HUJI setup from a new directory row and reuse of the same login's ID. */
 export const ACCOUNTS_PROTOCOL_10 = 10;
+/** Continue a successful HUJI trial in the selected profile with a fresh code. */
+export const ACCOUNTS_PROTOCOL_11 = 11;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,

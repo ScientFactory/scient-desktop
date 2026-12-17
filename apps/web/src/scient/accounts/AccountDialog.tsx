@@ -1286,7 +1286,7 @@ export function AccountDialog({
                                 key={account.accountId}
                                 environmentId={environmentId}
                                 account={currentAccount}
-                                reuseId={expandedHuji}
+                                accountsProtocol={snapshot.accountsProtocol ?? 0}
                                 canEnroll={
                                   local &&
                                   !!window.desktopBridge?.accounts?.enrollHuji &&

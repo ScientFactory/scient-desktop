@@ -85,6 +85,8 @@ vi.mock("./useAccounts", async (original) => ({
     if (error) return error;
     if (input && typeof input === "object" && "field" in input && input.field === "huji-enrollment")
       return { ok: true, value: { value: "012345678" } };
+    if (input && typeof input === "object" && "hujiSetup" in input)
+      return { ok: true, value: { finished: true, hujiSetupVersion: "2026-10-26T00:01:00.000Z" } };
     return { ok: true, value: { accountId: "acc_synthetic_added", finished: true } };
   },
 }));
@@ -303,6 +305,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
     accountId: AccountId.make("acc_synthetic03"),
     details: { ...other.details, profileId: "work" },
   };
+  browser.signIn.mockClear();
   const onHujiReady = vi.fn();
   const finishHujiTrial = vi.fn(async () => undefined);
   const enrollHuji = vi.fn(
@@ -342,6 +345,8 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   const guide = page.getByRole("button", { name: "Sign in automatically" });
   await expect.element(guide).not.toBeInTheDocument();
   await screen.rerender(dialog(9));
+  await expect.element(guide).toBeVisible();
+  await screen.rerender(dialog(11));
   await guide.click();
   await page.getByRole("button", { name: /Continue with HUJI/ }).click();
   await expect.element(page.getByLabelText("University email")).toHaveFocus();
@@ -389,6 +394,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await expect.element(page.getByLabelText("Fixed HUJI PIN")).not.toBeInTheDocument();
   await expect.element(page.getByRole("alert")).toHaveTextContent("No code was sent.");
   expect(finishHujiTrial).toHaveBeenCalledWith({ trialId: "trial", success: false });
+  expect(browser.signIn).not.toHaveBeenCalled();
   const submit = page.getByRole("button", { name: "Test and save" });
   browser.setupError.mockReturnValueOnce({
     ok: false,
@@ -418,6 +424,12 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
     hujiSetup: { sealed: "synthetic-capture", pin: "9876", id: "123456789" },
   });
   expect(onHujiReady).toHaveBeenCalledTimes(1);
+  expect(browser.signIn).toHaveBeenCalledTimes(1);
+  expect(browser.signIn).toHaveBeenCalledWith(account.accountId, {
+    university: true,
+    threadId: "scient-accounts-check",
+    hujiSetupVersion: "2026-10-26T00:01:00.000Z",
+  });
   expect(onHujiReady).toHaveBeenCalledWith(account.accountId);
   await guide.click();
   const beforeTrial = browser.saved.length;
@@ -527,6 +539,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
     },
   });
   expect(onHujiReady).toHaveBeenCalledTimes(5);
+  expect(browser.signIn).toHaveBeenCalledTimes(5);
   await expect.element(page.getByText("Automatic sign-in is ready")).not.toBeInTheDocument();
   await screen.rerender(dialog(8));
   await method.selectOptions("60");
@@ -634,7 +647,7 @@ it("prefills an editable ID for the same HUJI version and discards edits when th
       environmentId={EnvironmentId.make("synthetic")}
       account={row}
       canEnroll
-      reuseId
+      accountsProtocol={10}
       onSaved={() => undefined}
       onClose={() => undefined}
     />

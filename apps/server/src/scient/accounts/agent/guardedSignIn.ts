@@ -132,6 +132,7 @@ export type SignInCaller =
   | {
       readonly kind: "person";
       readonly hujiSetup?: PreparedSignIn["hujiSetup"];
+      readonly hujiSetupVersion?: string;
       /** The agent that asked the user to sign in (`scient_account_add`): its access applies. */
       readonly agent?: AccountSessionScope;
       /** Why the agent asked, for the card. */
@@ -156,6 +157,7 @@ const hujiStopMessage: Record<HujiTrialStop, string> = {
 /** How one attempt on one row ended. */
 export interface SignInAttempt {
   readonly hujiTrialStop?: HujiTrialStop;
+  readonly hujiSetupVersion?: string;
   readonly outcome: AccountSignInOutcome;
   readonly message?: string;
   readonly tabId?: PreviewTabId;
@@ -718,6 +720,27 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const account = rows.find((row) => row.accountId === accountId);
   if (!account)
     return { outcome: "failed", message: "The account no longer exists." } satisfies SignInAttempt;
+  const setupVersion =
+    caller.kind === "person" && !caller.agent ? caller.hujiSetupVersion : undefined;
+  const setupChanged = () =>
+    new AccountsError({
+      reason: "conflict",
+      message: "This account changed during setup. Check it before signing in.",
+    });
+  const setupPeriod = account.details.kind === "website" ? account.details.hujiOtp : undefined;
+  const verified = account.secrets.hujiKey?.verifiedAt;
+  // University Sign out records an action without changing the credential revision.
+  const signedOutAfter = (row: AccountSummary, since: number) =>
+    row.signIn && signedOutOnPurpose(row.signIn) && Date.parse(row.signIn.at) >= since;
+  const sameSetup = (row: AccountSummary | undefined) =>
+    row &&
+    row.updatedAt === setupVersion &&
+    setupPeriod &&
+    verified &&
+    row.secrets.hujiKey?.verifiedAt === verified &&
+    !row.secrets.hujiKey.refusedAt &&
+    !signedOutAfter(row, Date.parse(verified));
+  if (setupVersion && !sameSetup(account)) return yield* setupChanged();
   // The person presses again: the tab their last failure left open there has done its job,
   // unless they have taken it elsewhere since.
   const leftOpen = caller.kind === "person" ? keptFailures.get(accountId) : undefined;
@@ -1130,7 +1153,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     }
     hujiRetryAt.delete(key);
     if (diagnostic) diagnostic.stage = "saving";
-    yield* accounts.save(
+    const { account: saved } = yield* accounts.save(
       {
         accountId,
         name: account.name,
@@ -1144,7 +1167,17 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       draft.updatedAt,
     );
     if (diagnostic) diagnostic.stage = "saved";
-    return { outcome: "signed-in", tabId: result.tabId, accountId };
+    const needsSignIn =
+      saved &&
+      saved.signIn?.state !== "signed-in" &&
+      !signedOutAfter(saved, now) &&
+      !(yield* signedOutSince(saved, signOutMark).pipe(Effect.orElseSucceed(() => true)));
+    return {
+      outcome: "signed-in",
+      tabId: result.tabId,
+      accountId,
+      ...(needsSignIn ? { hujiSetupVersion: saved.updatedAt } : {}),
+    };
   }
 
   // A sign-in Scient starts by itself may send a code: it says so first, published before anything
@@ -1214,7 +1247,30 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const arrived = Clock.currentTimeMillis.pipe(
     Effect.map((at) => void (delivered = { source: "code", at })),
   );
+  // The private test may have used this interval's code. An existing session
+  // can finish immediately. Only a form that needs another code must wait.
+  const intervalMs = setupPeriod && setupPeriod * 1000;
   const options: SignInOptions = {
+    ...(verified && intervalMs && Date.parse(verified) <= now
+      ? { hujiCodeReadyAt: (Math.floor(Date.parse(verified) / intervalMs) + 1) * intervalMs }
+      : {}),
+    ...(setupVersion
+      ? {
+          beforeType: Effect.fn("AccountsAgent.checkHujiSetup")(
+            function* () {
+              const latest = (yield* accounts.snapshot).accounts.find(
+                (row) => row.accountId === accountId,
+              );
+              if (
+                !sameSetup(latest) ||
+                (yield* signedOutSince(account, signOutMark, tabProfileId()))
+              )
+                return yield* setupChanged();
+            },
+            Effect.provideService(AccountsService, accounts),
+          ),
+        }
+      : {}),
     askCode: (asked) => codes.askCode(asked).pipe(Effect.tap(() => arrived)),
     // During a limit the person's sign-in is by hand: no code goes in without them.
     ...(limiting
@@ -1461,7 +1517,16 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     const seen = yield* withEvidence(account, ran, invocation, tabProfile);
     // The person signed out while Scient was signing in by itself: their sign-out stands, and a
     // session the late answer left in the tab's jar goes with the tab.
-    if (byItself(caller) && (yield* endedBySignOut)) {
+    const setupSignedOut =
+      setupVersion &&
+      ((yield* signedOutSince(account, signOutMark, tabProfileId()).pipe(
+        Effect.orElseSucceed(() => true),
+      )) ||
+        signedOutAfter(
+          (yield* accounts.snapshot).accounts.find((row) => row.accountId === accountId) ?? account,
+          now,
+        ));
+    if (setupSignedOut || (byItself(caller) && (yield* endedBySignOut))) {
       unrecorded = true;
       if (account.details.kind === "website") {
         const browser = yield* browserOf(invocation);

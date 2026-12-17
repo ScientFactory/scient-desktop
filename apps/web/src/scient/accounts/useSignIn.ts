@@ -38,6 +38,7 @@ export function useSignIn(environmentId: EnvironmentId) {
     accountId: AccountId,
     options: {
       readonly university?: true;
+      readonly hujiSetupVersion?: string;
       readonly threadId?: ThreadId;
       readonly discardIfUnfinished?: true;
     } = {},
@@ -100,6 +101,7 @@ export function useSignIn(environmentId: EnvironmentId) {
     const started = await signIn({
       accountId,
       ...(quiet ? { quietUniversity: true as const } : {}),
+      ...(options.hujiSetupVersion ? { hujiSetupVersion: options.hujiSetupVersion } : {}),
       threadId: thread.threadId,
       ...(options.discardIfUnfinished ? { discardIfUnfinished: true } : {}),
     });

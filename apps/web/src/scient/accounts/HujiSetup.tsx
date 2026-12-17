@@ -3,7 +3,13 @@ import {
   singleAuthenticatorEntry,
 } from "@t3tools/shared/scientAuthenticatorExport";
 import { useId, useRef, useState } from "react";
-import { ThreadId, type AccountSummary, type EnvironmentId } from "@t3tools/contracts";
+import {
+  ACCOUNTS_PROTOCOL_10,
+  ACCOUNTS_PROTOCOL_11,
+  ThreadId,
+  type AccountSummary,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
 import {
   ArrowRightIcon,
@@ -32,6 +38,7 @@ import {
   beginAccountBrowserObservation,
   recordAccountBrowserEvent,
 } from "../analytics/accountBrowserAnalytics";
+import { useSignIn } from "./useSignIn";
 import { readImageQr } from "./imageQr";
 import { useAccountCommand } from "./useAccounts";
 import { accountsState } from "./accountsState";
@@ -46,19 +53,24 @@ export function HujiSetup({
   onClose,
   onSaved,
   canEnroll,
-  reuseId = false,
+  accountsProtocol,
 }: {
   account: AccountSummary;
   environmentId: EnvironmentId;
   onClose: () => void;
   onSaved: () => void;
   canEnroll: boolean;
-  reuseId?: boolean;
+  accountsProtocol: number;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const hebrew = useLocale().startsWith("he");
+  const setupHelp =
+    accountsProtocol >= ACCOUNTS_PROTOCOL_11
+      ? gt`After a private test, Scient saves your setup and signs you in.`
+      : gt`Scient saves this setup only after a successful sign-in.`;
   const reuse = useAccountCommand(accountsState.reveal, environmentId);
+  const signIn = useSignIn(environmentId);
   const test = useAccountCommand(accountsState.signInAsPerson, environmentId);
   const [step, setStep] = useState<Stage>("start");
   const [busy, setBusy] = useState(false);
@@ -151,7 +163,7 @@ export function HujiSetup({
     });
     if (
       draftId !== undefined ||
-      !reuseId ||
+      accountsProtocol < ACCOUNTS_PROTOCOL_10 ||
       !account.secrets.hujiKey?.verifiedAt ||
       account.secrets.hujiId?.source.type !== "scient"
     ) {
@@ -281,6 +293,15 @@ export function HujiSetup({
       setEnrolledId("");
       setDraftId("");
       onSaved();
+      // A private test can verify the setup, but only a normal sign-in opens the
+      // account's own profile. Older servers only support the test.
+      if (result.value.hujiSetupVersion) {
+        void signIn(account.accountId, {
+          university: true,
+          threadId: ThreadId.make("scient-accounts-check"),
+          hujiSetupVersion: result.value.hujiSetupVersion,
+        });
+      }
     } else if (capture && result && (result.ok || result.resetHujiSetup)) {
       reset();
       setError((!result.ok && result.message) || gt`Open HUJI again or use your existing setup.`);
@@ -475,7 +496,7 @@ export function HujiSetup({
                     </Button>
                   </div>
                 </div>
-                <p className="col-span-full mt-1 text-muted-foreground">{gt`After verification, Scient tests one sign-in before saving.`}</p>
+                <p className="col-span-full mt-1 text-muted-foreground">{setupHelp}</p>
               </form>
             )}
             {step === "existing" && (
@@ -581,12 +602,11 @@ export function HujiSetup({
                       onClick={() => setShowPin(true)}
                     >{gt`Replace imported PIN`}</Button>
                   ))}
+                {needsSample && !busy && (
+                  <p className="text-muted-foreground">{gt`A current code lets Scient check the timing on this device.`}</p>
+                )}
                 <p className="text-muted-foreground" role="status">
-                  {busy
-                    ? gt`Testing sign-in… This can take up to a minute.`
-                    : needsSample
-                      ? gt`A current code lets Scient check the timing on this device.`
-                      : gt`Scient saves this setup only after a successful sign-in.`}
+                  {busy ? gt`Testing sign-in… This can take up to a minute.` : setupHelp}
                 </p>
               </>
             )}

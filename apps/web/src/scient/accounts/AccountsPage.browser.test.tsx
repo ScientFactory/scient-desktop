@@ -991,6 +991,73 @@ it("keeps the button and search field still while checking accounts", async () =
   }
 });
 
+it("continues a verified HUJI setup once in the saved profile without resending the setup", async () => {
+  using _fixture = fixture();
+  const protocol = state.protocol;
+  const primary = state.primary;
+  state.protocol = 11;
+  state.primary = "synthetic";
+  state.calls = [];
+  state.results["accounts:plainKeys"] = [];
+  const hujiSetupVersion = "2026-10-26T00:01:00.000Z";
+  state.results["accounts:signInAsPerson"] = { finished: true, hujiSetupVersion };
+  state.rows = [
+    {
+      ...account,
+      secrets: {},
+      details: {
+        kind: "website",
+        sites: ["huji.ac.il"],
+        username: "reader@mail.huji.ac.il",
+        institution: {
+          name: "Hebrew University of Jerusalem",
+          domain: "huji.ac.il",
+          entityId: "https://idp.cc.huji.ac.il/fixture",
+        },
+      },
+    },
+  ];
+  Object.defineProperty(window, "desktopBridge", {
+    configurable: true,
+    value: {
+      accounts: {
+        enrollHuji: async () => ({ sealed: "synthetic-capture", hasPin: true }),
+        signedInSites: async () => [],
+      },
+    },
+  });
+  try {
+    await using _screen = await render(<AccountsPage />);
+    await page.getByRole("button", { name: "Sign in automatically", exact: true }).click();
+    await page.getByRole("button", { name: /Continue with HUJI/ }).click();
+    await page.getByLabelText("ID number (ת״ז)", { exact: true }).fill("012345678");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    const inputs = state.calls.flatMap((call) =>
+      Array.isArray(call) && call[1]?.threadId ? [call[1]] : [],
+    );
+    expect(inputs).toEqual([
+      expect.objectContaining({
+        hujiSetup: expect.objectContaining({ sealed: "synthetic-capture" }),
+      }),
+      {
+        accountId: account.accountId,
+        threadId: "scient-accounts-check",
+        quietUniversity: true,
+        hujiSetupVersion,
+      },
+    ]);
+    // Only the server's next account snapshot can establish the session.
+    await expect.element(page.getByText("Signed in", { exact: true })).not.toBeInTheDocument();
+  } finally {
+    delete state.results["accounts:plainKeys"];
+    delete state.results["accounts:signInAsPerson"];
+    state.rows = [];
+    state.protocol = protocol;
+    state.primary = primary;
+  }
+});
+
 it("opens automatic sign-in and verification codes directly from Accounts", async () => {
   using _fixture = fixture();
   const protocol = state.protocol;
@@ -1070,12 +1137,17 @@ it("opens automatic sign-in and verification codes directly from Accounts", asyn
     const ready = page.getByText("Automatic sign-in is ready", { exact: true });
     await expect.element(ready).not.toBeInTheDocument();
     await page.getByRole("button", { name: "Sign in automatically", exact: true }).click();
+    state.calls = [];
     state.results["accounts:signInAsPerson"] = { finished: true };
     await page.getByRole("button", { name: /Continue with HUJI/ }).click();
     await id.fill("012345678");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     await expect.element(ready).toBeVisible();
+    expect(state.calls).not.toContainEqual([
+      "record",
+      expect.objectContaining({ quietUniversity: true }),
+    ]);
     expect(ready.element().closest('[aria-label="Edit Example library"]')).not.toBeNull();
     await expect.element(status).toBeVisible();
     await expect.element(ready, { timeout: 5500 }).not.toBeInTheDocument();

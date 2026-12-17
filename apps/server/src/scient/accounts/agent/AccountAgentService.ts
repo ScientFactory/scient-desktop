@@ -678,7 +678,12 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
         message: result.message ?? "Could not verify the HUJI setup. Nothing was saved.",
         hujiTrialStop: result.hujiTrialStop,
       });
-    return { tabId: result.tabId, threadId: HUJI_TRIAL_THREAD, finished: true as const };
+    return {
+      tabId: result.tabId,
+      threadId: HUJI_TRIAL_THREAD,
+      finished: true as const,
+      ...(result.hujiSetupVersion ? { hujiSetupVersion: result.hujiSetupVersion } : {}),
+    };
   }
   const quiet = input.quietUniversity && !input.tabId && universityDetails(account.details);
   let owner = input.threadId;
@@ -692,6 +697,7 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
     ...(input.tabId ? { page: { tabId: input.tabId } } : {}),
     caller: {
       kind: "person",
+      ...(input.hujiSetupVersion ? { hujiSetupVersion: input.hujiSetupVersion } : {}),
       onResume: (threadId) => {
         owner = threadId;
       },
@@ -740,7 +746,12 @@ export class AccountAgentService extends Context.Service<
       input: PreparedSignIn,
       environmentId: EnvironmentId,
     ) => Effect.Effect<
-      { readonly tabId: PreviewTabId; readonly threadId: ThreadId; readonly finished?: true },
+      {
+        readonly tabId: PreviewTabId;
+        readonly threadId: ThreadId;
+        readonly finished?: true;
+        readonly hujiSetupVersion?: string;
+      },
       AccountsError,
       PreviewAutomationBroker | FileSystem.FileSystem | Path.Path
     >;
