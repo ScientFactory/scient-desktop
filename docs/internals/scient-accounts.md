@@ -856,23 +856,33 @@ An interrupted preview action, navigation or evaluation can wait up to
 25 seconds outside the input queue, as can a snapshot. After checking the
 profile and sign-in again, return a fresh page snapshot to the active
 caller. If editing continues, the caller can take another snapshot to wait.
-Never queue the old action for replay or start a new turn. Explicit takeover,
-Stop and revoked access still win.
+Never queue the old action for replay or start a new turn. Stop and revoked
+access still win.
+
+**Take over** on an agent's tab is the same pause started by a button: it ends by
+the same quiet period, when the person leaves, or with **Hand back**. A streamed
+tab with no agent owner stays the person's until they release it.
 
 ### Persistent jobs
 
-Account operations and preview opens for a scheduled task use the server's
-persistent Chromium profile on the task's computer. The server derives a
-key from the task and the resolved profile after checking access. Neither a
-model argument nor a window appearing on the desktop can select the store.
-A key grants no permissions. Read, fill and sign-in paths check the same
-profile, task pin and grants, including after a wait.
+One profile id names two separate stores: the desktop window's Electron
+partition and the server's own Chromium profile folder. Their cookies differ.
+Scheduled tasks are unkeyed and follow the ordinary order: the open desktop
+window first, then the server's browser.
+
+Only a live Message Yourself job gets a key, because it can need a private
+handoff for hours and must come back to the same signed-in pages. The server
+derives the key from the job and the resolved profile after checking access; no
+model argument can select it. A keyed job also prefers the open desktop window.
+Without one it uses the bound server store, and a tab opened there keeps its
+binding. A key grants no permissions. Read, fill and sign-in paths check the
+same profile and grants, including after a wait.
 
 The server records the profile generation and a random stamp in the profile
 directory before opening the first tab. A changed, quarantined or missing
-store fails the check. Explicit Clear or Undo removes that profile's scheduled
-bindings for future runs. Older tabs keep their old identity and cannot read
-the new store. An unreadable binding file blocks new keyed opens.
+store fails the check. Older tabs keep their old identity and cannot read the
+new store. An unreadable binding file blocks new keyed opens in the server's
+browser.
 
 If setup fails after creation, Desktop asks the same connection to close its
 new tab while it still has control. If the connection is lost, the page can
@@ -969,8 +979,9 @@ automatically, including filling a stored authenticator code after phone approva
 show a confidently detected phone match number. A client with no view of the tab gets an
 "Open browser" button instead.
 Codes are never requested in chat. Unattended sign-ins normally return
-`needs-user`. A live personal job or a scheduled task can offer its owner a private handoff
-in the server browser.
+`needs-user`. A live personal job can offer its owner a private handoff in the
+server browser. When the step is a code Scient can read itself, the link waits 20
+seconds (`CODE_ALONE_MS`) so a code it finds sends no message.
 Hand-offs live only in memory and disappear on completion, cancellation, timeout or interruption;
 only the account name, host, challenge kind and optional match number reach the card.
 Account approvals and hand-offs use the thread notification settings, with desktop notifications
@@ -1133,9 +1144,12 @@ every resolve of a stored password or 2FA key: an agent through `authorize`, a p
 paper request only when Allowed; Check, a person and the user's own paper request always (Off
 governs agents only); renewal unless Off.
 `signInsForPage` narrows the choice to the expected identity first. It
-prefers logins in this profile, then logins without a profile. Only a
-person choosing to sign in without a named account can use a sole match
-from a different profile. An attempt stopped at a second factor keeps
+prefers logins in this profile, then logins without a profile, then another
+profile's when it is the only one. A named identity is never borrowed from
+another profile. A page counts as the wrong account only when it names a
+different identity of the same kind (`pageIdentityContradicts`); a page that
+names nobody stays signed in, with a note to check it when the site has
+several saved logins. An attempt stopped at a second factor keeps
 its tab as the key's pending attempt, in memory, with its submissions; the next person press or
 attended agent call in that tab's thread resumes it (`SignInOptions.resume`) instead of typing
 again. Person mode opens a visible tab and hands whatever Scient can't do to the person for 15

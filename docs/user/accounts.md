@@ -249,10 +249,11 @@ after a click, or 15 seconds after your last edit if the cursor stays in
 a text field. It waits while you compose text. Leave the tab to end the
 pause immediately.
 
-The agent reads the page again and continues from your edits. You don't
-need to send a message. If you choose **Take over**, the agent waits
-until you choose **Hand back**. Chrome tabs you used stay open, even if the
-agent opened them.
+The agent then reads the page again and continues from your edits. You don't
+need to send a message or hand the page back, and **Take over** works the same
+way. Choose **Hand back** if you want the agent to continue right away. A page
+you opened yourself in Scient stays yours until you hand it over. Chrome tabs
+you used stay open, even if the agent opened them.
 
 To take back a tab for good, cancel debugging in Chrome. To stop sharing a profile, choose
 **Connect Chrome → Manage in Chrome → Turn off access**. Sharing lasts until you
@@ -260,10 +261,10 @@ turn it off. Share again to let an agent use a stopped tab.
 
 ## Staying signed in
 
-Scheduled work uses the saved browser profile on the computer running it.
-That computer can have a different sign-in from the one in your open desktop
-window. You may need to sign in there once. If the profile is unavailable,
-Scient pauses the work instead of trying another profile.
+Scheduled work runs in the open Scient window on the computer running it, with
+the same sign-ins you use there. With no window open, for example on a remote
+computer, it uses that computer's own copy of the profile. Scient signs in there
+with the saved password, or you may need to sign in there once.
 
 You stay signed in across restarts and updates, on this computer and on remote ones. The server
 looks at one sign-in every ten minutes, each about once a day, in its own profile, and signs back in

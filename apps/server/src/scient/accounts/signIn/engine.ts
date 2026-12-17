@@ -234,6 +234,8 @@ const POST_SUBMIT_LOOK_MS = 500;
 const SECOND_FACTORS = new Set(["code", "push", "captcha", "passkey"]);
 const AGENT_WAIT = { waitMs: 180_000, lookGapMs: 2_000 };
 const CODE_LOOK_GAP_MS = 2_000;
+/** How long Scient looks for a code by itself before it sends the person a link to finish. */
+const CODE_ALONE_MS = 20_000;
 const SITE_LIMITED = "The site is limiting access from this network. Try again later.";
 
 /**
@@ -1273,8 +1275,24 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             claimedUnder = before;
           }
         });
+        const findsCodes =
+          privatePage !== undefined &&
+          options.codes !== undefined &&
+          (yield* options.codes.enabled);
         const wait = Effect.gen(function* () {
           let published = "";
+          const share = (site: string) => {
+            if (
+              action.type === "needs-user" &&
+              action.kind === "code" &&
+              findsCodes &&
+              offered.size === 0 &&
+              codeIssue === undefined &&
+              timestamp < startedAt + CODE_ALONE_MS
+            )
+              return;
+            privatePage?.show(handoffId, site, startedAt + waitFor.waitMs);
+          };
           const update = Effect.fn("accounts.signIn.updateHandoff")(function* () {
             if (action.type !== "needs-user" || action.kind === undefined) return;
             const site = new URL(page.origin).host;
@@ -1313,7 +1331,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 : undefined;
             const savedKey = action.kind === "code" && keyOffered(page);
             const signature = `${action.kind}|${"choose" in action ? action.choose : ""}|${notLoaded}|${site}|${number ?? ""}|${via ?? ""}|${[...offered.keys()].join(",")}|${codeIssue ?? ""}|${refused}|${offering ? savedRevision?.id : ""}|${savedKey}`;
-            if (signature === published) return;
+            if (signature === published) return share(site);
             yield* accounts.setHandoff(
               {
                 handoffId,
@@ -1354,7 +1372,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 target,
               ).pipe(Effect.asVoid),
             );
-            privatePage?.show(handoffId, site, startedAt + waitFor.waitMs);
+            share(site);
             published = signature;
           });
           // The card shows this tab live in the conversation; "Open browser" reveals it elsewhere.

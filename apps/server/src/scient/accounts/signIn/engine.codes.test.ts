@@ -283,6 +283,69 @@ const finding = (
   };
 };
 
+/** A sign-in asked for over WhatsApp: when the person's link is ready, in ms from the start. */
+const sharedAt = Effect.fnUntraced(function* (
+  codes: NonNullable<Parameters<typeof signIn>[4]["codes"]>,
+  adjust: ReadonlyArray<number>,
+) {
+  const shown = new Set<string>();
+  const fiber = yield* run(
+    {
+      // Between real looks the page settles for two seconds; this fixture's page answers at once.
+      codes: {
+        ...codes,
+        look: (input) => Effect.sleep("2 seconds").pipe(Effect.andThen(codes.look(input))),
+      },
+      privatePage: () => ({
+        active: () => true,
+        current: Effect.succeed(true),
+        show: (handoffId) => void shown.add(handoffId),
+        hide: () => undefined,
+        finish: () => undefined,
+      }),
+    },
+    "111222",
+  ).pipe(Effect.forkChild);
+  const ready: boolean[] = [];
+  for (const ms of adjust) {
+    yield* TestClock.adjust(ms);
+    ready.push(shown.size > 0);
+  }
+  return { fiber, shown, ready };
+});
+
+it.effect("a code Scient finds by itself sends the person no link", () =>
+  Effect.gen(function* () {
+    const none = unsure();
+    const { fiber, shown } = yield* sharedAt(finding(none, none, sure("111222")).codes, [30_000]);
+    const { result, typed } = yield* Fiber.join(fiber);
+    expect(result.outcome).toBe("signed-in");
+    expect(typed).toEqual(["111222"]);
+    expect(shown.size).toBe(0);
+  }),
+);
+
+it.effect("the link goes out when no code turned up, and at once when the person is needed", () =>
+  Effect.gen(function* () {
+    const waited = yield* sharedAt(nothingFound, [10_000, 8_000, 10_000]);
+    expect(waited.ready).toEqual([false, false, true]);
+    yield* Fiber.interrupt(waited.fiber);
+    for (const codes of [
+      { ...nothingFound, enabled: Effect.succeed(false) },
+      finding(unsure("111222", "333444")).codes,
+      {
+        ...nothingFound,
+        look: () =>
+          Effect.succeed({ automatic: undefined, offered: [], codeIssue: "unavailable" as const }),
+      },
+    ]) {
+      const asked = yield* sharedAt(codes, [5_000]);
+      expect(asked.ready).toEqual([true]);
+      yield* Fiber.interrupt(asked.fiber);
+    }
+  }),
+);
+
 it.effect("a certain code found in Messages or Mail goes in with nobody, even unattended", () =>
   Effect.gen(function* () {
     const found = finding(sure("111222"));
