@@ -154,9 +154,7 @@ import { useSearchableSetting } from "./settingsSearch";
 import { LanguageSelect } from "./LanguageSelect";
 // SCIENT-FORK: fork context size preference.
 import { ForkContextSettings } from "../../scient/fork/ForkContextSettings";
-import { ScientProjectImportAction } from "../../scient/onboarding/ScientProjectImportAction";
-import { WorkProfileSettingsRow } from "../../scient/onboarding/WorkProfileSettingsRow";
-import { ScientGettingStartedSettingsRow } from "../../scient/onboarding/ScientGettingStartedSettingsRow";
+import { ScientStartSettings } from "../../scient/onboarding/ScientStartSettings";
 // SCIENT-FORK: Scient's settings rows that Restore defaults covers.
 import {
   getChangedScientSettingLabels,
@@ -906,13 +904,7 @@ export function GeneralSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <ScientGettingStartedSettingsRow />
-      <SettingsRow
-        title={gt`Import projects and conversations`}
-        description={gt`Projects and chats from Codex, Claude Code or Pi`}
-        control={<ScientProjectImportAction settings />}
-      />
-      <WorkProfileSettingsRow />
+      <ScientStartSettings />
       <SettingsSection id="notifications" title={gt`Notifications`}>
         <NotificationSettings />
         <SettingsRow

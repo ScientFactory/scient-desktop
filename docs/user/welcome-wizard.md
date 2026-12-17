@@ -1,7 +1,7 @@
 # Import projects and conversations
 
 Choose **Import previous work** when you first start in Scient or later in
-**Settings → General → Import projects and conversations**. To choose a
+**Settings → General → Import previous work**. To choose a
 different connected computer, use **Settings → Projects** for that machine.
 Scient checks the selected computer only when you open the importer.
 

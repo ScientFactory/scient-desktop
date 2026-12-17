@@ -110,16 +110,6 @@ export function profileChoices(profile: ScientPersonalizationProfile) {
   };
 }
 
-export function hasSavedScientPreferences(profile: ScientPersonalizationProfile): boolean {
-  const { fields, roles } = profileChoices(profile);
-  return (
-    profile.workKinds.length > 0 ||
-    profile.fieldOrTopic.trim().length > 0 ||
-    fields.length > 0 ||
-    roles.length > 0
-  );
-}
-
 function updateState(
   state: ScientOnboardingState,
   status: ScientOnboardingPresentationStatus,
