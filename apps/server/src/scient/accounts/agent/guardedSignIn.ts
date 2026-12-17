@@ -1653,7 +1653,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     if (pendingAttempts.get(key)?.attemptId === attemptId) pendingAttempts.delete(key);
     // Evidence first, then recorded, then kept: only a sign-in that worked keeps what was typed.
     // A combined one-time code is never a password correction, even when entered by hand.
-    if (result.outcome === "signed-in" && !huji) {
+    if (result.outcome === "signed-in" && !huji && !("sessionOnly" in result)) {
       const keptPassword = yield* keepCandidate(
         attemptId,
         account.updatedAt,

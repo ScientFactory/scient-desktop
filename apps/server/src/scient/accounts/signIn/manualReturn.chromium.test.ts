@@ -1,0 +1,96 @@
+import { afterAll, beforeAll, expect, it } from "@effect/vitest";
+import { chromium, type Browser } from "playwright-core";
+import { profileDetectionScript, type ProfileDetection } from "../agent/profileDetection.ts";
+import { sessionState } from "../checkAccounts.ts";
+import { signInDetectionScript, type SignInDetection } from "./detection.ts";
+
+let browser: Browser;
+beforeAll(async () => {
+  browser = await chromium.launch({ headless: true });
+});
+afterAll(() => browser.close());
+
+const menu = `<button aria-expanded="false" aria-controls="user">My account</button>
+  <div id="user" hidden><a href="/login/logout.php">התנתקות</a></div>`;
+// Moodle core/user_menu before the first click. Bootstrap has not set aria-expanded yet.
+const moodle = (version: "4.5" | "5.0") => `<div class="dropdown show">
+  <a href="#" role="button" id="user-menu-toggle" ${version === "4.5" ? "data-toggle" : "data-bs-toggle"}="dropdown"
+     aria-label="User menu" aria-haspopup="true" aria-controls="user-action-menu" class="btn dropdown-toggle">
+    <span class="userbutton">Reader</span>
+  </a>
+  <div id="user-action-menu" class="dropdown-menu dropdown-menu-${version === "4.5" ? "right" : "end"}" style="display:none">
+    <div id="usermenu-carousel" class="carousel slide"><div class="carousel-inner">
+      <div id="carousel-item-main" role="menu" class="carousel-item active">
+        <a href="/login/logout.php" class="dropdown-item" role="menuitem" tabindex="-1">Log out</a>
+      </div>
+    </div></div>
+  </div>
+</div>`;
+const detect = async (body: string) => {
+  const tab = await browser.newPage();
+  try {
+    await tab.route("**/*", (route) =>
+      route.fulfill({ contentType: "text/html; charset=utf-8", body }),
+    );
+    await tab.goto("https://portal.example.com/my/");
+    return {
+      interactive: await tab.evaluate<SignInDetection>(signInDetectionScript),
+      profile: await tab.evaluate<ProfileDetection>(profileDetectionScript),
+    };
+  } finally {
+    await tab.close();
+  }
+};
+
+it.each([
+  moodle("4.5"),
+  moodle("5.0"),
+  '<span data-email="reader@example.com">Me</span><button>Log out</button>',
+  "<p>Manage your security key</p><button>Log out</button>",
+  "<p>Use keyboard shortcuts</p><button>Log out</button>",
+  "<p>Because keys can expire</p><button>Log out</button>",
+  "<button>Sign out</button>",
+  '<div role="menuitem">Log out</div>',
+  '<span role="button">Sign off</span>',
+  '<a href="/logout">התנתק</a>',
+  menu,
+  '<button aria-expanded="false" data-bs-toggle="dropdown">Me</button><div class="dropdown-menu" hidden><a href="/login/logout.php">Log out</a></div>',
+])("the profile and interactive sign-in recognize the same logout control %s", async (body) => {
+  const { interactive, profile } = await detect(body);
+  expect(profile.signOutLink).toBe(true);
+  expect(interactive.signedIn).toBe(true);
+});
+
+it.each([
+  moodle("5.0").replace("aria-haspopup", 'aria-expanded="true" aria-haspopup'),
+  moodle("4.5").replace("aria-haspopup", "hidden aria-haspopup"),
+  "<div hidden><button>Log out</button></div>",
+  menu.replace("/login/logout.php", "https://elsewhere.example/logout"),
+  menu.replace("/login/logout.php", "/help"),
+  '<a href="/exit">יציאה</a>',
+  menu + '<a href="/login">Sign in</a>',
+  menu + '<input autocomplete="one-time-code">',
+  menu + '<input type="password">',
+  menu + '<input type="password" autocomplete="new-password"><input type="password">',
+  menu + '<input autocomplete="one-time-code" disabled>',
+  '<div hidden><a href="/logout">Log out</a></div>',
+  '<div style="opacity:0"><button>Log out</button></div>',
+  menu + "<p>Approve on your phone</p>",
+  "<button>Log out</button><p>Approve on your phone</p>",
+  "<button>Log out</button><p>Insert your security key</p>",
+])("does not finish a handoff on an ambiguous or unfinished page %s", async (body) => {
+  expect((await detect(body)).interactive.signedIn).toBe(false);
+});
+
+it("a newsletter signup does not sign out an existing session", async () => {
+  const { profile } = await detect("<button>Log out</button><button>Sign up</button>");
+  expect(profile.signInLink).toBe(true);
+  expect(
+    sessionState(
+      { details: { kind: "website", sites: ["https://portal.example.com"] }, secrets: {} },
+      profile.finalUrl,
+      profile,
+      false,
+    ),
+  ).toBe("signed-in");
+});

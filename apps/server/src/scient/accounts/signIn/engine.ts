@@ -20,12 +20,14 @@ import * as Result from "effect/Result";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { googleSignInPage } from "@t3tools/shared/scientGoogleSignIn";
+import { signedOutOnPurpose } from "@t3tools/shared/scientAccountSignIn";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import { browserFailure, previewInvoker } from "../agent/broker.ts";
 import type { KeyDispatch } from "../agent/browserOperations.ts";
 import { authorizePreviewProfile, recordProfileUse } from "../agent/previewProfileAccess.ts";
+import { confirmWebsiteReturn } from "./manualReturn.ts";
 import { AccountsService, type AccountSessionScope } from "../AccountsService.ts";
 import {
   decideSignIn,
@@ -578,6 +580,13 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           Effect.ensuring(notePlace),
         )
       : Effect.sync(() => typedCodes.push(code)).pipe(Effect.andThen(typing));
+  // Only the person can finish this way, on the return from a real prompt. A check
+  // can prove a session, never what the person typed or which saved value worked.
+  const manual =
+    options.person && !options.codeOnly && !university && options.attemptId
+      ? (yield* accounts.signInAttempts).typed.get(options.attemptId)
+      : undefined;
+  let sawPrompt = false;
   let signedInAtEnd = false;
   let codeTakenAtEnd = false;
   /** The code field of the last challenge seen: a new one makes earlier messages someone else's. */
@@ -669,6 +678,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       );
       const timestamp = yield* Clock.currentTimeMillis;
       const fields = Boolean(page.username || page.password || page.otp);
+      sawPrompt ||= fields || !!page.challenge;
       if (options.person?.learnOrigins && page.origin.startsWith("https://") && fields)
         learned.add(page.origin);
       options.onPage?.({
@@ -1264,9 +1274,21 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               target,
             ).pipe(Effect.andThen(inspect(step)), Effect.option);
             if (yield* accounts.handoffCancelled(handoffId)) return "cancelled" as const;
-            if (looked._tag === "None") continue;
+            if (looked._tag === "None") {
+              if (manual) delete manual.returnPage;
+              continue;
+            }
             ({ page, timestamp, otpPeriod, continuation } = looked.value);
             action = decide(page);
+            if (manual && sawPrompt && confirmWebsiteReturn(manual, page, account.updatedAt)) {
+              // An edit or sign-out between the check and this poll voids the evidence.
+              const latest = (yield* accounts.snapshot).accounts.find(
+                (item) => item.accountId === account.accountId,
+              );
+              if (latest?.updatedAt === account.updatedAt && !signedOutOnPurpose(latest.signIn))
+                return "confirmed" as const;
+              delete manual.returnPage;
+            }
             if (!(yield* tellCodeStep)) return "untold" as const;
             if (
               action.type !== "needs-user" ||
@@ -1375,6 +1397,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         const result = yield* Effect.raceFirst(wait, answered).pipe(
           Effect.ensuring(accounts.removeHandoff(handoffId)),
         );
+        if (manual) delete manual.returnPage;
         // Nobody was here to finish: the tab waits at its step for the person, as before the wait,
         // at the step the page shows now: a push may have turned into a code while it waited.
         if (result === "timeout" && (lookOnly || watchPush)) {
@@ -1385,6 +1408,10 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             tabId: target,
             ...pendingAt(now?.kind, page.via),
           };
+        }
+        if (result === "confirmed") {
+          clearFilled = false;
+          return { outcome: "signed-in" as const, tabId: target, sessionOnly: true as const };
         }
         if (result === "untold") return { ...untold, tabId: target };
         if (result === "refused")
@@ -1773,7 +1800,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     ),
     // An existing session or a correction by the person proves neither saved method.
     Effect.map((result) => {
-      const submitted = passwordSent() && !correcting && !options.personSubmitted?.();
+      const submitted =
+        !("sessionOnly" in result) && passwordSent() && !correcting && !options.personSubmitted?.();
       return {
         ...result,
         ...(submitted &&

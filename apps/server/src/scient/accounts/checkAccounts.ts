@@ -250,9 +250,8 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
   // A tab without a profile is a throwaway session, so name the one the account lives in.
   const browser = yield* invoke<PreviewAutomationStatus>("status", {});
   // Read again right before opening it: a Sign out may have come while the browser answered.
-  const now = (yield* accounts.snapshot).accounts.find(
-    (item) => item.accountId === account.accountId,
-  );
+  const current = yield* accounts.snapshot;
+  const now = current.accounts.find((item) => item.accountId === account.accountId);
   if (!forSignIn && signedOutOnPurpose(now?.signIn)) return "signed-out" as const;
   const notReached = Effect.gen(function* () {
     visit.unreachable = true;
@@ -264,19 +263,32 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
       });
     return "unknown" as const;
   });
+  // A university with no profile of its own lives in Main, where its sign-in opens too; renewal
+  // looks where its sign-out check looked: the row's profile, else Main.
+  const profileId =
+    ("profileId" in account.details ? account.details.profileId : undefined) ??
+    (universityDetails(account.details) || after === "renewal" || after === "task"
+      ? undefined
+      : browser.defaultProfileId) ??
+    DEFAULT_BROWSER_PROFILE_ID;
+  // Capture the visit before navigation. A lookup begun on a different prompt,
+  // account revision or profile must never finish this handoff.
+  const attempt = current.attempts?.find(
+    (item) =>
+      item.accountId === account.accountId &&
+      item.state === "person" &&
+      item.profileId === profileId,
+  );
+  const visitHere =
+    attempt && (after === "look" || after === "check") && !forSignIn
+      ? (yield* accounts.signInAttempts).typed.get(attempt.attemptId)?.returnPage
+      : undefined;
   // A page the network couldn't reach fails the open itself: that row is unreachable, not signed out.
   const opened = yield* previewInvoker(broker, scope, {
     updateCurrentTab: false,
   })<PreviewAutomationStatus>("open", {
     url,
-    // A university with no profile of its own lives in Main, where its sign-in opens too; renewal
-    // looks where its sign-out check looked: the row's profile, else Main.
-    profileId:
-      ("profileId" in account.details ? account.details.profileId : undefined) ??
-      (universityDetails(account.details) || after === "renewal" || after === "task"
-        ? undefined
-        : browser.defaultProfileId) ??
-      DEFAULT_BROWSER_PROFILE_ID,
+    profileId,
     open: false,
     reuseExistingTab: false,
   }).pipe(
@@ -336,6 +348,18 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
           page,
           cookies.some((cookie) => cookie.httpOnly),
         ),
+        confirmsReturn:
+          visitHere !== undefined &&
+          visitHere.version === account.updatedAt &&
+          visitHere.version === now?.updatedAt &&
+          account.details.kind === "website" &&
+          opened.tabs?.find((tab) => tab.tabId === tabId)?.profileId === profileId &&
+          URL.parse(page.finalUrl)?.origin === visitHere.origin &&
+          (!page.identity ||
+            !account.details.username ||
+            loginUserKey(page.identity) === loginUserKey(account.details.username)) &&
+          !page.signInLink &&
+          page.signOutLink === true,
         identity: page.identity,
         digest:
           after === "task" &&
@@ -349,9 +373,10 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
       };
     });
     const openAthens = openAthensRow(account);
-    const { state, identity, unreachable, digest } = openAthens
+    const { state, identity, unreachable, digest, confirmsReturn } = openAthens
       ? {
           state: yield* askOpenAthens(invoke, tabId),
+          confirmsReturn: false,
           identity: undefined,
           unreachable: false,
           digest: undefined,
@@ -399,6 +424,7 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
           ? { detail: "The site is limiting access from this network." }
           : {}),
       });
+      if (visitHere) visitHere.confirmed = state === "signed-in" && confirmsReturn;
       return state;
     }
     const result = yield* guardedSignIn({

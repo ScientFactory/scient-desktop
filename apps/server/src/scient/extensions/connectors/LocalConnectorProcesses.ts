@@ -64,6 +64,8 @@ export interface LocalExchange {
 
 export interface LocalStart {
   readonly launch: ResolvedLocalLaunch;
+  /** Only the temporary setup stub shown during a manual sign-in. */
+  readonly waitingForSignIn?: boolean;
   /** Its keys and session cookies, hidden from its error output before Scient shows it. */
   readonly credentials: CredentialSet;
   /** Which sign-in the program's session files came from, for a connector that signs in. */
@@ -132,6 +134,7 @@ interface Session {
   readonly start: Effect.Effect<LocalStart, LocalLaunchError>;
   readonly signIn: LocalSignInHandler | undefined;
   signInGeneration: number | undefined;
+  waitingForSignIn: boolean;
   /** Requests written and not answered yet, resent to a replacement process. */
   readonly inFlight: Map<string, JsonMessage>;
   /** The agent's handshake, replayed to a replacement process. */
@@ -656,6 +659,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       start,
       signIn,
       signInGeneration: prepared.signInGeneration,
+      waitingForSignIn: prepared.waitingForSignIn === true,
       inFlight: new Map(),
       initialize: undefined,
       initializedNote: undefined,
@@ -682,7 +686,19 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     });
 
   /** Agent messages: requests are remembered until answered; while signing in they wait. */
-  const write = (session: Session, messages: ReadonlyArray<JsonMessage>) => {
+  const write = Effect.fn("LocalConnectorHost.write")((
+    session: Session,
+    messages: ReadonlyArray<JsonMessage>,
+  ) => {
+    // Only an idle placeholder may be replaced here. A previous call that got the
+    // waiting message is finished. Just the new requests go to the real program.
+    const refresh =
+      session.waitingForSignIn &&
+      session.initialized &&
+      session.inFlight.size === 0 &&
+      messages.some(
+        (message) => message.method === "tools/call" || message.method === "tools/list",
+      );
     for (const message of messages) {
       if (isRequest(message)) session.inFlight.set(idKey(message.id), message);
       if (message.method === "initialize") session.initialize = message;
@@ -696,8 +712,36 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       session.held.push(...messages);
       return Effect.void;
     }
+    if (refresh) {
+      session.held = [...messages];
+      return replaceProcess(session).pipe(
+        Effect.tapError(({ message }) =>
+          Effect.gen(function* () {
+            if (session.stopping) return;
+            yield* options.onEvent({
+              type: "failed",
+              connectorId: session.identity.connectorId,
+              message,
+            });
+            yield* stopSession(session, message);
+          }),
+        ),
+        Effect.andThen(() => {
+          if (!session.waitingForSignIn) {
+            // Clients may have seen only the placeholder tool, or incomplete schemas.
+            deliver(
+              session,
+              { jsonrpc: "2.0", method: "notifications/tools/list_changed" },
+              undefined,
+            );
+          }
+          return releaseHeld(session);
+        }),
+        Effect.onInterrupt(() => stopSession(session, "The connector restart was interrupted.")),
+      );
+    }
     return writeTo(session.process, messages);
-  };
+  });
 
   /** Answers every call waiting on the new sign-in with `text` instead. */
   const answerAwaiting = (session: Session, text: string) => {
@@ -720,22 +764,30 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     const gone = { message: `${session.identity.displayName} was closed.` };
     const prepared = yield* session.start;
     if (session.stopping) return yield* Effect.fail(gone);
-    const next = yield* spawn(session.identity, prepared, session.id);
-    // The session stopped while this one started: it must not outlive it.
-    if (session.stopping) {
-      yield* Scope.close(next.scope, Exit.void);
-      return yield* Effect.fail(gone);
-    }
-    const previous = session.scope;
-    session.scope = next.scope;
-    session.process = next.process;
-    session.credentials = prepared.credentials;
-    session.live = prepared.liveCredentials;
-    session.signInGeneration = prepared.signInGeneration;
-    session.stderr = "";
-    // A list the old process gave late says nothing about the new one.
-    session.lateList = undefined;
-    yield* Scope.close(previous, Exit.void);
+    if (session.waitingForSignIn && prepared.waitingForSignIn) return;
+    // Keep ownership continuous if the POST is cancelled while the new process starts.
+    const next = yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        const next = yield* spawn(session.identity, prepared, session.id);
+        // The session stopped while this one started: it must not outlive it.
+        if (session.stopping) {
+          yield* Scope.close(next.scope, Exit.void);
+          return yield* Effect.fail(gone);
+        }
+        const previous = session.scope;
+        session.scope = next.scope;
+        session.process = next.process;
+        session.credentials = prepared.credentials;
+        session.live = prepared.liveCredentials;
+        session.signInGeneration = prepared.signInGeneration;
+        session.waitingForSignIn = prepared.waitingForSignIn === true;
+        session.stderr = "";
+        // A list the old process gave late says nothing about the new one.
+        session.lateList = undefined;
+        yield* Scope.close(previous, Exit.void);
+        return next;
+      }),
+    );
     yield* watch(session);
     const handshake = session.initialize;
     if (handshake === undefined) return;
@@ -755,6 +807,12 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     if (session.initializedNote !== undefined)
       yield* writeTo(next.process, [session.initializedNote]).pipe(Effect.ignore);
   });
+
+  const releaseHeld = (session: Session) => {
+    const waiting = session.held ?? [];
+    session.held = undefined;
+    return writeTo(session.process, waiting);
+  };
 
   const expired = Effect.fn("LocalConnectorHost.expired")(function* (
     session: Session,
@@ -777,11 +835,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     session.held = [];
     const outcome = yield* signIn.expired(session.signInGeneration);
     if (session.stopping) return;
-    const release = Effect.suspend(() => {
-      const waiting = session.held ?? [];
-      session.held = undefined;
-      return writeTo(session.process, waiting).pipe(Effect.ignore);
-    });
+    const release = Effect.suspend(() => releaseHeld(session).pipe(Effect.ignore));
     if (!outcome.retry) {
       answerAwaiting(session, outcome.message);
       yield* release;
@@ -975,6 +1029,14 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     for (const waiting of owner.backlog.splice(0)) registered.write(waiting);
     request.signal.addEventListener("abort", () => {
       owner.posts.delete(registered);
+      // The process has not seen these requests. A cancelled call must not run after restart.
+      if (owner.held) {
+        owner.held = owner.held.filter((message) => {
+          if (!isRequest(message) || !requests.includes(message)) return true;
+          owner.inFlight.delete(idKey(message.id));
+          return false;
+        });
+      }
       registered.close();
     });
     const written = yield* write(owner, messages).pipe(Effect.exit);

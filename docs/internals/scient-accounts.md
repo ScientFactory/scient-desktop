@@ -696,7 +696,10 @@ A local connector can also link a **website sign-in** for the site its manifest 
 (`signIn`). Scient hands it that site's current cookies, never the password, re-checks the
 sign-in's Off switches and scope on every exchange, and signs in again unattended (the
 `connector` caller of `guardedSignIn`, at most once per 2 minutes) when the connector reports an
-ended session; see [signed-in connectors](scient-extensions.md#signed-in-connectors).
+ended session. A connector opened during a manual sign-in shows a temporary message. Its next
+tool request or tool listing checks Accounts again. Once sign-in is complete, the real program
+starts in the same agent session and asks the client to refresh its tool list. Calls that already
+returned the message stay finished. See [signed-in connectors](scient-extensions.md#signed-in-connectors).
 
 Plugin keys use the same two calls with a `plugin-key` consumer (agent, plugin,
 variable name, optional site and project). Without a site, `listBindable` offers
@@ -1075,7 +1078,13 @@ else another profile's only when it is the only one). An attempt stopped at a se
 its tab as the key's pending attempt, in memory, with its submissions; the next person press or
 attended agent call in that tab's thread resumes it (`SignInOptions.resume`) instead of typing
 again. Person mode opens a visible tab and hands whatever Scient can't do to the person for 15
-minutes at 400 ms. A university counts as signed in only once `checkAccountNow` reaches a journal,
+minutes at 400 ms. Website checks and the handoff recognize the same sign-out controls, including
+a same-site logout link inside a collapsed menu with a visible toggle. After a prompt, a fresh
+website check can also confirm a manual return if it sees a sign-out control on the same origin
+in the same profile for the same account revision. The handoff must still see the same document
+without a sign-in prompt or challenge. This check proves a session only. It cannot verify a saved
+password or save a typed one. Connectors wait until the attempt ends.
+A university counts as signed in only once `checkAccountNow` reaches a journal,
 before anything is recorded; then the return tab and leftovers close and waiting papers continue.
 `snapshot.attempts` lists the tabs of running and pending attempts; `authorizePreviewTab` refuses
 every guarded preview operation on them, and on a university's own sign-in pages, and

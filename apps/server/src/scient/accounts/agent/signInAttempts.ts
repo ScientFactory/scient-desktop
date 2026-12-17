@@ -51,6 +51,14 @@ export interface Typed {
   submitted: number;
   /** Set once the sign-in worked: what arrives after can't be the password it followed. */
   signedIn: boolean;
+  /** A quiet page reached during a manual website handoff. A concurrent check may
+   * confirm only this visit. Leaving it discards the object, including late replies. */
+  returnPage?: {
+    readonly origin: string;
+    readonly document: number;
+    readonly version: string;
+    confirmed: boolean;
+  };
   candidate?: {
     readonly origin: string;
     readonly username: string;
