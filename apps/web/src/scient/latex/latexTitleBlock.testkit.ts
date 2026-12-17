@@ -24,6 +24,13 @@ export function typedPiece(piece: LatexFieldPiece, next: string): LatexFieldPiec
   };
 }
 
+export function nodes(node: JSONContent): JSONContent[] {
+  return [node, ...(node.content ?? []).flatMap(nodes)];
+}
+
+export const titleNode = (content: JSONContent) =>
+  nodes(content).find((node) => node.attrs?.kind === "title")!;
+
 /** A title block node's declarations, in source order. */
 export function titleEntries(node: JSONContent): LatexFrontMatterEntry[] {
   return (node.attrs?.frontMatter ?? []) as LatexFrontMatterEntry[];

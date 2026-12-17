@@ -1,4 +1,3 @@
-import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { invertLatexSourcePatches } from "./latexSourceEditPlan";
@@ -8,51 +7,39 @@ import {
   latexFrontMatterPieceRange,
   projectLatexVisualDocument,
   type LatexVisualDocument,
+  type LatexVisualDocumentChange,
 } from "./latexVisualDocument";
-import { titleEntries, typeInTitleField } from "./latexTitleBlock.testkit";
+import { titleNode, titleEntries, typeInTitleField } from "./latexTitleBlock.testkit";
 
 // Every declaration of the title block is one entry, read and written as its own argument: the
 // same writer edits it, clears it and fills it again, and it stays the same entry throughout.
 
-function nodes(node: JSONContent): JSONContent[] {
-  return [node, ...(node.content ?? []).flatMap(nodes)];
-}
-const titleNode = (content: JSONContent) =>
-  nodes(content).find((node) => node.attrs?.kind === "title")!;
 /** Each entry as its name and the text it prints. */
 const shown = (projection: LatexVisualDocument) =>
   titleEntries(titleNode(projection.content)).map(
     (entry) => `${entry.name}:${latexFieldPrintedText(entry.pieces)}`,
   );
 
-/** Applies one typing change to a projection; the change's source, or null when refused. */
-function type(
-  source: string,
-  projection: LatexVisualDocument,
+type View = LatexVisualDocument | LatexVisualDocumentChange;
+
+/** Submit the input against the exact projection the editor saw. */
+function input(
+  view: View,
   name: string,
-  text: string,
-  nth: number,
+  text: Parameters<typeof typeInTitleField>[2],
+  options?: Parameters<typeof typeInTitleField>[3],
 ) {
+  const projection = "projection" in view ? view.projection : view;
   const content = structuredClone(projection.content);
-  typeInTitleField(titleNode(content), name, text, { nth });
-  const change = applyLatexVisualDocumentChange(source, projection, content);
-  if (change) expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
-  return change;
+  typeInTitleField(titleNode(content), name, text, options);
+  return applyLatexVisualDocumentChange(view.source, projection, content);
 }
 
-/** One input to a projection's entry: it showed `base`, and kept the runs `same` of it. */
-function input(
-  source: string,
-  projection: LatexVisualDocument,
-  name: string,
-  nth: number,
-  base: string,
-  next: string,
-  same: readonly (readonly [number, number, number])[],
-) {
-  const content = structuredClone(projection.content);
-  typeInTitleField(titleNode(content), name, next, { nth, edit: { base, same } });
-  return applyLatexVisualDocumentChange(source, projection, content);
+function type(view: View, name: string, text: string, nth = 0) {
+  const change = input(view, name, text, { nth });
+  if (change)
+    expect(applyDocumentSourcePatches(view.source, change.edit.patches)).toBe(change.source);
+  return change;
 }
 
 /** The source with the `nth` occurrence of `from` replaced. */
@@ -63,28 +50,24 @@ function replaceNth(source: string, from: string, to: string, nth: number) {
   return source.slice(0, at) + to + source.slice(at + from.length);
 }
 
-// The affiliation each class declares, where it has one.
-const AFFILIATION: Record<string, string | undefined> = {
-  amsart: "address",
-  "revtex4-2": "affiliation",
-  elsarticle: "address",
-  acmart: "affiliation",
-  llncs: "institute",
-  "sn-jnl": "affil",
-  beamer: "institute",
+// Standard fields and the affiliation command each class declares, where it has one.
+const CLASSES = {
+  article: [],
+  amsart: ["address"],
+  "revtex4-2": ["affiliation"],
+  elsarticle: ["address"],
+  IEEEtran: [],
+  acmart: ["affiliation"],
+  llncs: ["institute"],
+  "sn-jnl": ["affil"],
+  beamer: ["institute"],
+  scrartcl: [],
 };
-const CLASSES = [
-  "article",
-  "amsart",
-  "revtex4-2",
-  "elsarticle",
-  "IEEEtran",
-  "acmart",
-  "llncs",
-  "sn-jnl",
-  "beamer",
-  "scrartcl",
-];
+const FIELDS = Object.entries(CLASSES).flatMap(([documentClass, extra]) =>
+  ["title", "author", "date", ...extra].map((name) => [documentClass, name] as const),
+);
+const document = (documentClass: string, preamble: string, body: string) =>
+  `\\documentclass{${documentClass}}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
 const FORMS = ["single", "repeated", "empty", "preamble and body equal"] as const;
 
 /**
@@ -94,33 +77,25 @@ const FORMS = ["single", "repeated", "empty", "preamble and body equal"] as cons
 function sample(documentClass: string, name: string, form: (typeof FORMS)[number]) {
   const declare = (text: string) => `\\${name}{${text}}`;
   const other = name === "title" ? "\\author{Ann}" : "\\title{Paper}";
-  const own = {
-    single: [other, declare("Bob")],
-    repeated: [other, declare("Cy"), declare("Bob")],
-    empty: [other, declare("")],
-    "preamble and body equal": [other, declare("Bob")],
-  }[form];
-  const preamble = form === "preamble and body equal" ? declare("Bob") : "";
-  const elsevier = documentClass === "elsarticle";
-  const body = elsevier
-    ? `\\begin{frontmatter}\n${own.join("\n")}\n\\end{frontmatter}\nBody.`
-    : `${own.join("\n")}\n\\maketitle\nBody.`;
-  const source = `\\documentclass{${documentClass}}\n${preamble ? `${preamble}\n` : ""}\\begin{document}\n${body}\n\\end{document}\n`;
-  const nth = form === "repeated" ? 1 : form === "preamble and body equal" ? 1 : 0;
   const text = form === "empty" ? "" : "Bob";
+  const declaration = declare(text);
+  const own = form === "repeated" ? [other, declare("Cy"), declaration] : [other, declaration];
+  const preamble = form === "preamble and body equal" ? declaration + "\n" : "";
+  const end =
+    documentClass === "elsarticle"
+      ? `\\begin{frontmatter}\n${own.join("\n")}\n\\end{frontmatter}`
+      : `${own.join("\n")}\n\\maketitle`;
   return {
-    source,
-    nth,
+    source: document(documentClass, preamble, `${end}\nBody.`),
+    nth: form === "repeated" || form === "preamble and body equal" ? 1 : 0,
     text,
-    declaration: declare(text),
+    declaration,
     other: name === "title" ? "author" : "title",
   };
 }
 
-const CASES = CLASSES.flatMap((documentClass) =>
-  ["title", "author", "date", AFFILIATION[documentClass]]
-    .filter((name): name is string => name !== undefined)
-    .flatMap((name) => FORMS.map((form) => [documentClass, name, form] as const)),
+const CASES = FIELDS.flatMap(([documentClass, name]) =>
+  FORMS.map((form) => [documentClass, name, form] as const),
 );
 
 describe("each declaration is one entry, edited in its own argument", () => {
@@ -140,7 +115,7 @@ describe("each declaration is one entry, edited in its own argument", () => {
 
     // Edit, clear and fill: the same entry, patched in its own argument.
     for (const typed of form === "empty" ? ["Zed"] : ["Bob Lee", ""]) {
-      const change = type(source, projection, name, typed, nth);
+      const change = type(projection, name, typed, nth);
       expect(change?.source, typed).toBe(write(typed));
       const next = projectLatexVisualDocument(change!.source);
       expect(shown(next).length).toBe(entries.length);
@@ -151,14 +126,14 @@ describe("each declaration is one entry, edited in its own argument", () => {
         invertLatexSourcePatches(source, change!.edit.patches),
       );
       expect(undone).toBe(source);
-      expect(at(projectLatexVisualDocument(undone))).toBe(`${name}:${text}`);
-      // Leaving the field after Undo writes nothing.
       const restored = projectLatexVisualDocument(undone);
+      expect(at(restored)).toBe(`${name}:${text}`);
+      // Leaving the field after Undo writes nothing.
       expect(
         applyLatexVisualDocumentChange(undone, restored, restored.content)?.edit.patches,
       ).toEqual([]);
       // A second field edited after the first is checked against the bytes the first saved.
-      const second = type(change!.source, change!.projection, other, "Other", 0);
+      const second = type(change!, other, "Other");
       expect(second?.source, `${typed} then ${other}`).toBe(
         replaceNth(
           change!.source,
@@ -169,66 +144,57 @@ describe("each declaration is one entry, edited in its own argument", () => {
       );
     }
     // Two changes of one input: each is written where it stands.
-    const kept = (length: number) => (length ? [[0, 0, length] as const] : []);
-    const both = input(source, projection, name, nth, text, `X${text}Y`, text ? [[0, 1, 3]] : []);
+    const both = input(projection, name, `X${text}Y`, {
+      nth,
+      edit: { base: text, same: text ? [[0, 1, 3]] : [] },
+    });
     expect(both?.source, "two changes").toBe(write(`X${text}Y`));
     // A space saved at the end, then typing after it: the space is written once.
-    const spaced = input(source, projection, name, nth, text, `${text} `, kept(text.length));
+    const append = (current: View, base: string, suffix: string) =>
+      input(current, name, base + suffix, {
+        nth,
+        edit: { base, same: base ? [[0, 0, base.length]] : [] },
+      });
+    const spaced = append(projection, text, " ");
     expect(spaced?.source, "a space").toBe(write(`${text} `));
-    const typedOn = input(
-      spaced!.source,
-      spaced!.projection,
-      name,
-      nth,
-      `${text} `,
-      `${text} Lee`,
-      kept(text.length + 1),
-    );
+    const typedOn = append(spaced!, `${text} `, "Lee");
     expect(typedOn?.source, "after the space").toBe(write(`${text} Lee`));
     // Filling a cleared or empty declaration: the same entry again.
     if (form === "empty") return;
-    const cleared = type(source, projection, name, "", nth)!;
-    const refilled = type(cleared.source, cleared.projection, name, "Bob", nth);
+    const cleared = type(projection, name, "", nth)!;
+    const refilled = type(cleared, name, "Bob", nth);
     expect(refilled?.source).toBe(source);
   });
 });
 
 // Round 7, decision 2: text typed after a bare command saves, in every class and declaration.
 describe("typing after a bare command", () => {
-  const SINGLE = CASES.filter(([, , form]) => form === "single");
-  it.each(SINGLE)("%s %s", (documentClass, name) => {
+  it.each(FIELDS)("%s %s", (documentClass, name) => {
     const { source, declaration } = sample(documentClass, name, "single");
     const declared = source.replace(declaration, `\\${name}{A \\LaTeX}`);
-    const type = (text: string) => {
-      const projection = projectLatexVisualDocument(declared);
-      const content = structuredClone(projection.content);
-      typeInTitleField(titleNode(content), name, (current) => current + text, { piece: "last" });
-      return applyLatexVisualDocumentChange(declared, projection, content)?.source;
-    };
-    expect(type(" Guide")).toBe(declared.replace("\\LaTeX}", "\\LaTeX{} Guide}"));
-    expect(type("X")).toBe(declared.replace("\\LaTeX}", "\\LaTeX{}X}"));
-    expect(type(", 2e")).toBe(declared.replace("\\LaTeX}", "\\LaTeX, 2e}"));
+    const projection = projectLatexVisualDocument(declared);
+    for (const [suffix, expected] of [
+      [" Guide", "\\LaTeX{} Guide}"],
+      ["X", "\\LaTeX{}X}"],
+      [", 2e", "\\LaTeX, 2e}"],
+    ] as const) {
+      const change = input(projection, name, (current) => current + suffix, { piece: "last" });
+      expect(change?.source).toBe(declared.replace("\\LaTeX}", expected));
+    }
   });
 });
 
 // Round 7, decision 4: a typed line break is `\\\\` in a title, an author or an address.
 describe("typing a line break", () => {
-  const SINGLE = CASES.filter(([, name, form]) => form === "single" && name !== "date");
-  it.each(SINGLE)("%s %s", (documentClass, name) => {
+  it.each(FIELDS.filter(([, name]) => name !== "date"))("%s %s", (documentClass, name) => {
     const { source, declaration } = sample(documentClass, name, "single");
     const declared = source.replace(declaration, `\\${name}{BobLee}`);
-    const projection = projectLatexVisualDocument(declared);
-    const content = structuredClone(projection.content);
-    typeInTitleField(titleNode(content), name, "Bob\nLee");
-    const change = applyLatexVisualDocumentChange(declared, projection, content);
+    const change = input(projectLatexVisualDocument(declared), name, "Bob\nLee");
     expect(change?.source).toBe(declared.replace("{BobLee}", "{Bob\\\\Lee}"));
   });
 });
 
 describe("the title block's entries", () => {
-  const document = (documentClass: string, preamble: string, body: string) =>
-    `\\documentclass{${documentClass}}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
-
   it("draws every title where it is declared and edits each one", () => {
     const source = document(
       "article",
@@ -237,12 +203,8 @@ describe("the title block's entries", () => {
     );
     const projection = projectLatexVisualDocument(source);
     expect(shown(projection)).toEqual(["title:First", "author:Ann", "title:Second"]);
-    expect(type(source, projection, "title", "Early", 0)?.source).toBe(
-      source.replace("{First}", "{Early}"),
-    );
-    expect(type(source, projection, "title", "Late", 1)?.source).toBe(
-      source.replace("{Second}", "{Late}"),
-    );
+    expect(type(projection, "title", "Early")?.source).toBe(source.replace("{First}", "{Early}"));
+    expect(type(projection, "title", "Late", 1)?.source).toBe(source.replace("{Second}", "{Late}"));
   });
 
   it("anchors Elsevier's frontmatter by the environment and the declarations in force", () => {
@@ -257,9 +219,7 @@ describe("the title block's entries", () => {
     // The preamble's title is drawn, locked: only its own place could be patched.
     expect(title!.pieces.every((piece) => !piece.editable)).toBe(true);
     expect(author!.pieces).toEqual([{ text: "Bob", editable: true }]);
-    expect(type(source, projection, "author", "BobX", 0)?.source).toBe(
-      source.replace("{Bob}", "{BobX}"),
-    );
+    expect(type(projection, "author", "BobX")?.source).toBe(source.replace("{Bob}", "{BobX}"));
   });
 
   it("draws Beamer's subtitle, institute and title graphic with a standalone \\maketitle", () => {
@@ -277,7 +237,7 @@ describe("the title block's entries", () => {
       "institute:University",
       "titlegraphic:Logo",
     ]);
-    expect(type(source, projection, "institute", "College", 0)?.source).toBe(
+    expect(type(projection, "institute", "College")?.source).toBe(
       source.replace("{University}", "{College}"),
     );
   });
@@ -337,8 +297,6 @@ describe("the title block's entries", () => {
     // The accepted block is the one the source reads: the author is an entry, not a draft.
     expect(titleNode(added.projection.content).attrs?.author).toBeNull();
     expect(shown(added.projection)).toEqual(["title:T", "author:Ann"]);
-    expect(type(added.source, added.projection, "author", "", 0)?.source).toBe(
-      added.source.replace("{Ann}", "{}"),
-    );
+    expect(type(added, "author", "")?.source).toBe(added.source.replace("{Ann}", "{}"));
   });
 });

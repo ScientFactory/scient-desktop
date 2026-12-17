@@ -1,3 +1,4 @@
+import { LATEX_LOGOS, LATEX_RAISED_DIGITS } from "./latexFieldPieces";
 import { latexCommentRanges, latexSourceArgument } from "./latexSourceSyntax";
 import { MATH_SYMBOLS } from "./mathSymbols";
 
@@ -6,19 +7,9 @@ const EM_DASH = String.fromCodePoint(0x2014);
 const EN_DASH = String.fromCodePoint(0x2013);
 const NO_BREAK_SPACE = String.fromCodePoint(0xa0);
 
+// Unlike fixed class marks, display text also raises a few letters and signs.
 const SUPERSCRIPTS: Record<string, string> = {
-  "0": "⁰",
-  "1": "¹",
-  "2": "²",
-  "3": "³",
-  "4": "⁴",
-  "5": "⁵",
-  "6": "⁶",
-  "7": "⁷",
-  "8": "⁸",
-  "9": "⁹",
-  "*": "*",
-  ",": "˒",
+  ...LATEX_RAISED_DIGITS,
   "+": "⁺",
   "-": "⁻",
   a: "ᵃ",
@@ -27,56 +18,38 @@ const SUPERSCRIPTS: Record<string, string> = {
   d: "ᵈ",
   e: "ᵉ",
   f: "ᶠ",
-  "†": "†",
-  "‡": "‡",
 };
 
 const superscript = (text: string) =>
-  [...text.replace(/\\[,;:! ]|\s+/gu, "")]
+  Array.from(text.replace(/\\[,;:! ]|\s+/gu, ""))
     .map((character) => SUPERSCRIPTS[character] ?? character)
     .join("");
 
-// Logos print their name.
-const LOGOS: Record<string, string> = {
-  LaTeXe: "LaTeX2ε",
-  LaTeX: "LaTeX",
-  TeX: "TeX",
-  BibTeX: "BibTeX",
-  XeLaTeX: "XeLaTeX",
-  LuaLaTeX: "LuaLaTeX",
-};
+const logos = new RegExp(
+  `\\\\(${Object.keys(LATEX_LOGOS).join("|")})(?![A-Za-z@])(?:\\{\\})?`,
+  "gu",
+);
 
-/** Replaces `\name{…}` (and `\name[…]{…}`) with `replace(argument, option)`. */
+/** Consume a command's optional argument and its one or two braced arguments.
+ * Display text has already had comments removed and whitespace collapsed. */
 function replaceCommand(
   source: string,
   name: string,
-  replace: (argument: string, option: string | null, more: string[]) => string,
-  argumentCount = 1,
+  replace: (first: string, second?: string) => string,
+  argumentCount: 1 | 2 = 1,
 ): string {
   const pattern = new RegExp(`\\\\${name}(?![A-Za-z@])\\*?`, "gu");
   let result = "";
   let cursor = 0;
   for (let match = pattern.exec(source); match; match = pattern.exec(source)) {
-    let at = match.index + match[0].length;
-    const option = /^\s*\[/u.test(source.slice(at))
-      ? latexSourceArgument(source, at, "[", "]")
-      : null;
-    if (option) at = option.end;
-    const argument = /^\s*\{/u.test(source.slice(at)) ? latexSourceArgument(source, at) : null;
-    if (!argument) continue;
-    let end = argument.end;
-    const more: string[] = [];
-    for (let extra = 1; extra < argumentCount; extra++) {
-      const next = /^\s*\{/u.test(source.slice(end)) ? latexSourceArgument(source, end) : null;
-      if (next) {
-        end = next.end;
-        more.push(next.value);
-      }
-    }
-    result +=
-      source.slice(cursor, match.index) + replace(argument.value, option?.value ?? null, more);
-    cursor = end;
-    pattern.lastIndex = end;
+    const at = pattern.lastIndex;
+    const option = latexSourceArgument(source, at, "[", "]");
+    const first = latexSourceArgument(source, option?.end ?? at);
+    if (!first) continue;
+    const second = argumentCount === 2 ? latexSourceArgument(source, first.end) : null;
+    result += source.slice(cursor, match.index) + replace(first.value, second?.value);
+    cursor = second?.end ?? first.end;
+    pattern.lastIndex = cursor;
   }
   return result + source.slice(cursor);
 }
@@ -127,26 +100,20 @@ export function latexFrontMatterText(source: string, journal = false): string {
   // Spacing and pictures print no text: their lengths and file names never show.
   for (const name of ["hspace", "vspace"]) text = replaceCommand(text, name, () => " ");
   text = replaceCommand(text, "includegraphics", () => "");
-  text = text.replace(
-    /\\(LaTeXe|LaTeX|TeX|BibTeX|XeLaTeX|LuaLaTeX)(?![A-Za-z@])(?:\{\})?/gu,
-    (_, name: string) => LOGOS[name]!,
-  );
+  text = text.replace(logos, (_, name: string) => LATEX_LOGOS[name]!);
   text = text.replace(/\\q?quad(?![A-Za-z@])/gu, " ");
   text = latexMathGlyphs(text);
   // A link prints its text, a note's text prints in the note, and a mark prints a mark.
-  text = replaceCommand(text, "href", (_, __, [shown]) => shown ?? "", 2);
+  text = replaceCommand(text, "href", (_, shown) => shown ?? "", 2);
   text = replaceCommand(text, "footnotetext", () => "");
   text = text.replace(/\\footnotemark(?![A-Za-z@])(?:\s*\[[^\]]*\])?/gu, "*");
   for (const name of ["thanks", "footnote", "corref", "fnref", "tnoteref"])
     text = replaceCommand(text, name, () => "*");
-  for (const name of ["textsuperscript", "inst"])
-    text = replaceCommand(text, name, (argument) => superscript(argument));
+  for (const name of ["textsuperscript", "inst"]) text = replaceCommand(text, name, superscript);
   text = text.replace(/\$\s*\^\s*\{([^{}$]*)\}\s*\$|\$\s*\^\s*([^{}$\s])\s*\$/gu, (_, group, one) =>
     superscript(group ?? one),
   );
-  text = replaceCommand(text, "orcid", () => "");
-  text = replaceCommand(text, "orcidlink", () => "");
-  text = replaceCommand(text, "orcidID", () => "");
+  for (const name of ["orcid", "orcidlink", "orcidID"]) text = replaceCommand(text, name, () => "");
   text = replaceCommand(text, "IEEEauthorblockA", (argument) => `\n${argument}`);
   text = text
     .replace(/\\today(?![A-Za-z@])/gu, new Date().toLocaleDateString())

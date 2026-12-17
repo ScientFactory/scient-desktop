@@ -57,7 +57,7 @@ const BREAKING = new Set(["title", "author", "affiliation", "address", "institut
 /** Whether a line break typed in the field named `name` is written as `\\`. */
 export const latexFieldTakesBreaks = (name: string) => BREAKING.has(name);
 
-const LOGOS: Record<string, string> = {
+export const LATEX_LOGOS: Readonly<Record<string, string>> = {
   LaTeXe: "LaTeX2ε",
   LaTeX: "LaTeX",
   TeX: "TeX",
@@ -66,7 +66,7 @@ const LOGOS: Record<string, string> = {
   LuaLaTeX: "LuaLaTeX",
 };
 
-const RAISED: Record<string, string> = {
+export const LATEX_RAISED_DIGITS: Readonly<Record<string, string>> = {
   "0": "⁰",
   "1": "¹",
   "2": "²",
@@ -88,17 +88,17 @@ const RAISED: Record<string, string> = {
 function fixedPrint(name: string, groups: readonly string[], reading: LatexFieldReading) {
   if (reading.own.has(name)) return null;
   if (name === "inst") {
-    const marks = [...(groups[0] ?? "").replace(/\s+/gu, "")];
+    const marks = Array.from((groups[0] ?? "").replace(/\s+/gu, ""));
     return groups.length === 1 &&
       ["llncs", "svjour3"].includes(reading.documentClass) &&
       marks.length &&
-      marks.every((mark) => RAISED[mark])
-      ? marks.map((mark) => RAISED[mark]).join("")
+      marks.every((mark) => LATEX_RAISED_DIGITS[mark])
+      ? marks.map((mark) => LATEX_RAISED_DIGITS[mark]).join("")
       : null;
   }
   // An empty group after a command's name only ends the name.
   if (groups.some((group) => group !== "")) return null;
-  if (LOGOS[name]) return LOGOS[name];
+  if (LATEX_LOGOS[name]) return LATEX_LOGOS[name];
   if (name === "and") return reading.field === "keywords" ? null : "\n";
   if (name === "sep") return reading.field === "keywords" ? ", " : null;
   return null;

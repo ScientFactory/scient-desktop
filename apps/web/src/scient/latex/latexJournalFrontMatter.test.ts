@@ -1,6 +1,13 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { titleEntries, typedPiece, typeInTitleField } from "./latexTitleBlock.testkit";
+import { latexFieldPiecesText } from "./latexFieldPieces";
+import {
+  nodes,
+  titleNode,
+  titleEntries,
+  typedPiece,
+  typeInTitleField,
+} from "./latexTitleBlock.testkit";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import {
   applyLatexVisualDocumentChange,
@@ -16,17 +23,25 @@ const document = (body: string, documentClass: string, preamble = "") =>
   `\\documentclass{${documentClass}}\n${preamble ? `${preamble}\n` : ""}\\begin{document}\n${body}\n\\end{document}\n`;
 const crlf = (source: string) => source.replace(/\r?\n/gu, "\r\n");
 
-function nodes(node: JSONContent): JSONContent[] {
-  return [node, ...(node.content ?? []).flatMap(nodes)];
-}
+const field = (text: string) => ({ text, editable: true });
+const locked = (text: string) => ({ text, editable: false });
+const unchanged = (source: string) => {
+  const projection = projectLatexVisualDocument(source);
+  expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
+    source,
+  );
+};
 
 const blocks = (source: string) => projectLatexVisualDocument(source).content.content!;
 const all = (source: string) => blocks(source).flatMap(nodes);
-const title = (source: string) => all(source).find((node) => node.attrs?.kind === "title")!;
+const commands = (source: string) =>
+  blocks(source).filter((node) => node.attrs?.kind === "documentCommand");
+const environments = (source: string) => commands(source).map((node) => node.attrs?.environment);
+const title = (source: string) => titleNode(projectLatexVisualDocument(source).content);
 /** An entry with the text its pieces show, editable when it is one text field. */
 const shown = (entry: LatexFrontMatterEntry) => ({
   ...entry,
-  text: entry.pieces.map((piece) => piece.text).join(""),
+  text: latexFieldPiecesText(entry.pieces),
   editable: entry.pieces.length === 1 && entry.pieces[0]!.editable,
 });
 /** The lines under the title: its entries but the titles. */
@@ -34,10 +49,10 @@ const entries = (source: string) =>
   titleEntries(title(source))
     .filter((entry) => entry.name !== "title")
     .map(shown);
-/** What the `nth` title declaration shows. */
-const titleText = (source: string, nth = 0) => {
-  const titles = titleEntries(title(source)).filter((entry) => entry.name === "title");
-  return titles[nth]?.pieces.map((piece) => piece.text).join("");
+/** What the first title declaration shows. */
+const titleText = (source: string) => {
+  const first = titleEntries(title(source)).find((entry) => entry.name === "title");
+  return first && latexFieldPiecesText(first.pieces);
 };
 
 /** Applies `action` to the whole document and returns the accepted source, or null when refused. */
@@ -53,19 +68,32 @@ function edit(source: string, action: (doc: JSONContent) => void) {
   return change?.source ?? null;
 }
 
-/** Types into a keyword line's or concept's only text field, as the view does. */
-const typeInLine =
-  (environment: string, text: (current: string) => string) => (doc: JSONContent) => {
-    const line = nodes(doc).find((node) => node.attrs?.environment === environment)!;
-    const pieces = line.attrs!.pieces as LatexFrontMatterEntry["pieces"];
-    expect(pieces.filter((piece) => piece.editable)).toHaveLength(1);
-    line.attrs!.pieces = pieces.map((piece) =>
-      piece.editable ? typedPiece(piece, text(piece.text)) : piece,
-    );
-    line.attrs!.body = (line.attrs!.pieces as LatexFrontMatterEntry["pieces"])
-      .map((piece) => piece.text)
-      .join("");
-  };
+type Typing = string | ((current: string) => string);
+
+const append = (suffix: string) => (text: string) => text + suffix;
+const typeTitle = (text: Typing, piece?: number) => (doc: JSONContent) =>
+  typeInTitleField(titleNode(doc), "title", text, piece === undefined ? {} : { piece });
+const typeAuthor = (text: string) => (doc: JSONContent) =>
+  typeInTitleField(titleNode(doc), "author", text);
+
+/** Type in one keyword or concept field, identified by position if there are several. */
+const typeInLine = (environment: string, text: Typing, index?: number) => (doc: JSONContent) => {
+  const line = nodes(doc).find((node) => node.attrs?.environment === environment)!;
+  const pieces = line.attrs!.pieces as LatexFrontMatterEntry["pieces"];
+  if (index === undefined) expect(pieces.filter((piece) => piece.editable)).toHaveLength(1);
+  const next = pieces.map((piece, at) => {
+    if (index === undefined ? !piece.editable : index !== at) return piece;
+    return typedPiece(piece, typeof text === "string" ? text : text(piece.text));
+  });
+  line.attrs!.pieces = next;
+  line.attrs!.body = latexFieldPiecesText(next);
+};
+
+/** Each example changes one exact source fragment. Check the entire document, including whitespace. */
+function writes(source: string, action: (doc: JSONContent) => void, from: string, to: string) {
+  if (!source.includes(from)) throw new Error(`Missing source fragment ${from}`);
+  expect(edit(source, action), from).toBe(source.replace(from, to));
+}
 
 /**
  * Changes one text field of one line under the title: the line by its place, the field by its
@@ -74,27 +102,21 @@ const typeInLine =
 const editEntry =
   (index: number, text: string, piece: number | string = 0) =>
   (doc: JSONContent) => {
-    const block = nodes(doc).find((node) => node.attrs?.kind === "title")!;
-    const line = titleEntries(block).filter((entry) => entry.name !== "title")[index];
-    block.attrs!.frontMatter = titleEntries(block).map((entry) => {
-      if (entry !== line) return entry;
-      const place =
-        typeof piece === "number"
-          ? piece
-          : entry.pieces.findIndex((item) => item.editable && item.text === piece);
-      return {
-        ...entry,
-        pieces: entry.pieces.map((item, where) =>
-          where === place ? typedPiece(item, text) : item,
-        ),
-      };
-    });
+    const block = titleNode(doc);
+    const entries = titleEntries(block);
+    const line = entries.filter((entry) => entry.name !== "title")[index]!;
+    const at =
+      typeof piece === "number"
+        ? piece
+        : line.pieces.findIndex((item) => item.editable && item.text === piece);
+    if (at < 0) throw new Error(`Missing piece ${piece} in ${line.name}`);
+    const pieces = line.pieces.with(at, typedPiece(line.pieces[at]!, text));
+    block.attrs!.frontMatter = entries.with(entries.indexOf(line), { ...line, pieces });
   };
 
-function bothEndings(body: string, run: (body: string) => void) {
-  run(body);
-  run(crlf(body));
-}
+const bothEndings = (text: string) => [text, crlf(text)];
+const documents = (body: string, documentClass: string, preamble = "") =>
+  bothEndings(body).map((variant) => document(variant, documentClass, preamble));
 
 const revtex = String.raw`\preprint{APS/123-QED}
 \title{Magnon gap}
@@ -116,8 +138,7 @@ Body.`;
 
 describe("REVTeX front matter", () => {
   it("draws every declaration once, in source order, above the abstract", () => {
-    bothEndings(revtex, (body) => {
-      const source = document(body, "revtex4-2");
+    for (const source of documents(revtex, "revtex4-2")) {
       const kinds = blocks(source).map((node) =>
         node.type === "latexRichPreview"
           ? `${node.attrs?.kind}:${node.attrs?.environment ?? ""}`
@@ -147,31 +168,27 @@ describe("REVTeX front matter", () => {
       ]);
       // A comment and a line break are locked pieces; the text around them are fields.
       expect(entries(source)[5]!.pieces).toEqual([
-        { text: "", editable: true },
-        { text: "", editable: false },
-        { text: "First institution", editable: true },
-        { text: "\n", editable: false },
-        { text: "Second line", editable: true },
+        field(""),
+        locked(""),
+        field("First institution"),
+        locked("\n"),
+        field("Second line"),
       ]);
-    });
+    }
   });
 
   it("changes only the bytes of the line that was edited", () => {
-    bothEndings(revtex, (body) => {
-      const source = document(body, "revtex4-2");
-      expect(edit(source, editEntry(3, "Bo B. Author"))).toBe(
-        document(body.replace("{Bo Author}", "{Bo B. Author}"), "revtex4-2"),
+    for (const source of documents(revtex, "revtex4-2")) {
+      writes(source, editEntry(3, "Bo B. Author"), "{Bo Author}", "{Bo B. Author}");
+      writes(source, editEntry(6, "MUSE Collaboration"), "MUSO", "MUSE");
+      writes(source, editEntry(2, "Physics Department, ABC University."), "XYZ", "ABC");
+      writes(
+        source,
+        editEntry(5, "Second line, Lab", "Second line"),
+        "Second line}",
+        "Second line, Lab}",
       );
-      expect(edit(source, editEntry(6, "MUSE Collaboration"))).toBe(
-        document(body.replace("MUSO", "MUSE"), "revtex4-2"),
-      );
-      expect(edit(source, editEntry(2, "Physics Department, ABC University."))).toBe(
-        document(body.replace("XYZ", "ABC"), "revtex4-2"),
-      );
-      expect(edit(source, editEntry(5, "Second line, Lab", "Second line"))).toBe(
-        document(body.replace("Second line}", "Second line, Lab}"), "revtex4-2"),
-      );
-    });
+    }
   });
 
   it("refuses a locked line and a second line changed at once", () => {
@@ -189,23 +206,15 @@ describe("REVTeX front matter", () => {
     const source = document(revtex, "revtex4-2");
     const projection = projectLatexVisualDocument(source);
     const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
-    typeInTitleField(
-      nodes(doc).find((node) => node.attrs?.kind === "title")!,
-      "title",
-      "Magnon gaps",
-    );
+    typeTitle("Magnon gaps")(doc);
     const first = applyLatexVisualDocumentChange(source, projection, doc)!;
-    expect(first.source).toBe(
-      document(revtex.replace("{Magnon gap}", "{Magnon gaps}"), "revtex4-2"),
-    );
+    const saved = source.replace("{Magnon gap}", "{Magnon gaps}");
+    expect(first.source).toBe(saved);
     // The editor keeps its own nodes, with the title block's older source.
     const next = structuredClone(doc);
     nodes(next).find((node) => node.text === "Body.")!.text = "Body text.";
     expect(applyLatexVisualDocumentChange(first.source, first.projection, next)?.source).toBe(
-      document(
-        revtex.replace("{Magnon gap}", "{Magnon gaps}").replace("Body.", "Body text."),
-        "revtex4-2",
-      ),
+      saved.replace("Body.", "Body text."),
     );
   });
 });
@@ -247,104 +256,69 @@ Body.`;
     ]);
     // Each value is a field; the keys and braces stay as written.
     expect(entries(source)[5]!.pieces.filter((piece) => piece.editable)).toEqual([
-      { text: "University of Freiburg", editable: true },
-      { text: "Freiburg", editable: true },
-      { text: "Germany", editable: true },
+      field("University of Freiburg"),
+      field("Freiburg"),
+      field("Germany"),
     ]);
   });
 
   it("edits a labelled author or address and leaves its label as written", () => {
     const labelled =
       "\\begin{frontmatter}\n\\title{T}\n\\author[2]{Ann}\n\\author[1]{Bo}\n\\address[2]{East}\n\\address[1]{West}\n\\end{frontmatter}";
-    bothEndings(labelled, (body) => {
-      const source = document(body, "elsarticle");
+    for (const source of documents(labelled, "elsarticle")) {
       expect(entries(source).map(({ text, mark }) => [text, mark])).toEqual([
         ["Ann", undefined],
         ["Bo", undefined],
         ["East", undefined],
         ["West", undefined],
       ]);
-      expect(edit(source, editEntry(0, "Ann Lee"))).toBe(
-        document(body.replace("{Ann}", "{Ann Lee}"), "elsarticle"),
-      );
-      expect(edit(source, editEntry(3, "North West"))).toBe(
-        document(body.replace("{West}", "{North West}"), "elsarticle"),
-      );
-    });
+      writes(source, editEntry(0, "Ann Lee"), "{Ann}", "{Ann Lee}");
+      writes(source, editEntry(3, "North West"), "{West}", "{North West}");
+    }
   });
+
+  const loneAuthor = (after = "") =>
+    `\\begin{frontmatter}\n\\title{T}\n\\author{Ann}${after}\n\\end{frontmatter}\nBody.`;
 
   it("saves typing in a lone author inside the frontmatter environment", () => {
     for (const after of ["", "\n\\ead{a@example.org}"])
-      bothEndings(
-        `\\begin{frontmatter}\n\\title{T}\n\\author{Ann}${after}\n\\end{frontmatter}\nBody.`,
-        (body) => {
-          const source = document(body, "elsarticle");
-          const typed = edit(source, (doc) =>
-            typeInTitleField(
-              nodes(doc).find((node) => node.attrs?.kind === "title")!,
-              "author",
-              "AnnX",
-            ),
-          );
-          expect(typed).toBe(source.replace("{Ann}", "{AnnX}"));
-        },
-      );
+      for (const source of documents(loneAuthor(after), "elsarticle"))
+        writes(source, typeAuthor("AnnX"), "{Ann}", "{AnnX}");
   });
 
   it("checks a second edit against the bytes the first one saved", () => {
-    bothEndings(
-      "\\begin{frontmatter}\n\\title{T}\n\\author{Ann}\n\\end{frontmatter}\nBody.",
-      (body) => {
-        const source = document(body, "elsarticle");
-        const author = (doc: JSONContent, text: string) => {
-          typeInTitleField(
-            nodes(doc).find((node) => node.attrs?.kind === "title")!,
-            "author",
-            text,
-          );
-        };
-        const projection = projectLatexVisualDocument(source);
-        const doc = structuredClone(projection.content);
-        author(doc, "AnnX");
-        const first = applyLatexVisualDocumentChange(source, projection, doc)!;
-        expect(first.source).toBe(source.replace("{Ann}", "{AnnX}"));
-        // The editor shows the saved projection, then the next edit is made.
-        const next = structuredClone(first.projection.content);
-        author(next, "AnnXX");
-        expect(applyLatexVisualDocumentChange(first.source, first.projection, next)?.source).toBe(
-          source.replace("{Ann}", "{AnnXX}"),
-        );
-      },
-    );
+    for (const source of documents(loneAuthor(), "elsarticle")) {
+      let view = { source, projection: projectLatexVisualDocument(source) };
+      for (const next of ["AnnX", "AnnXX"]) {
+        const doc = structuredClone(view.projection.content);
+        typeAuthor(next)(doc);
+        const change = applyLatexVisualDocumentChange(view.source, view.projection, doc);
+        expect(change?.source).toBe(source.replace("{Ann}", `{${next}}`));
+        view = change!;
+      }
+    }
   });
 
   it("edits a line inside the frontmatter environment narrowly", () => {
-    bothEndings(body, (body) => {
-      const source = document(body, "elsarticle");
+    for (const source of documents(body, "elsarticle")) {
       // The mark stays as written; only the name's or the address's own text changes.
-      expect(edit(source, editEntry(2, "Jonas M. Becker"))).toBe(
-        document(body.replace("{Jonas Becker}", "{Jonas M. Becker}"), "elsarticle"),
-      );
-      expect(edit(source, editEntry(4, "Mohammed V University, Rabat, Morocco"))).toBe(
-        document(body.replace("Rabat}", "Rabat, Morocco}"), "elsarticle"),
+      writes(source, editEntry(2, "Jonas M. Becker"), "{Jonas Becker}", "{Jonas M. Becker}");
+      writes(
+        source,
+        editEntry(4, "Mohammed V University, Rabat, Morocco"),
+        "Rabat}",
+        "Rabat, Morocco}",
       );
       // The name beside a note reference is a field; the reference stays as written.
-      expect(edit(source, editEntry(0, "Fatima Idrissi"))).toBe(
-        document(body.replace("{Fatima El Idrissi", "{Fatima Idrissi"), "elsarticle"),
+      writes(source, editEntry(0, "Fatima Idrissi"), "{Fatima El Idrissi", "{Fatima Idrissi");
+      writes(
+        source,
+        editEntry(5, "Freiburg im Breisgau", "Freiburg"),
+        "city={Freiburg}",
+        "city={Freiburg im Breisgau}",
       );
-      expect(edit(source, editEntry(5, "Freiburg im Breisgau", "Freiburg"))).toBe(
-        document(body.replace("city={Freiburg}", "city={Freiburg im Breisgau}"), "elsarticle"),
-      );
-      expect(
-        edit(source, (doc) => {
-          typeInTitleField(
-            nodes(doc).find((node) => node.attrs?.kind === "title")!,
-            "title",
-            (text) => `${text} now`,
-          );
-        }),
-      ).toBe(document(body.replace("classification}", "classification now}"), "elsarticle"));
-    });
+      writes(source, typeTitle(append(" now")), "classification}", "classification now}");
+    }
   });
 });
 
@@ -386,10 +360,9 @@ Body.`;
       node.type === "latexScientific" ? "abstract" : String(node.attrs?.environment ?? ""),
     );
     expect(order.indexOf("abstract")).toBeLessThan(order.indexOf("ccsdesc"));
-    const commands = blocks(source).filter((node) => node.attrs?.kind === "documentCommand");
     // No bullet or arrow the class would print: each concept's own text.
     expect(
-      commands
+      commands(source)
         .filter((node) => node.attrs?.body)
         .map((node) => [node.attrs?.environment, node.attrs?.body.replace(/\u00a0/gu, " ")]),
     ).toEqual([
@@ -401,29 +374,19 @@ Body.`;
   });
 
   it("edits the subtitle, the keywords and a CCS concept narrowly", () => {
-    bothEndings(acmart, (body) => {
-      const source = document(body, "acmart");
-      expect(edit(source, editEntry(0, "A Large Log Study"))).toBe(
-        document(body.replace("{A Log Study}", "{A Large Log Study}"), "acmart"),
-      );
+    for (const source of documents(acmart, "acmart")) {
+      writes(source, editEntry(0, "A Large Log Study"), "{A Log Study}", "{A Large Log Study}");
       // An address part is a field between the commands that name it.
-      expect(edit(source, editEntry(3, "Rondebosch", "Cape Town"))).toBe(
-        document(body.replace("\\city{Cape Town}", "\\city{Rondebosch}"), "acmart"),
+      writes(
+        source,
+        editEntry(3, "Rondebosch", "Cape Town"),
+        "\\city{Cape Town}",
+        "\\city{Rondebosch}",
       );
-      expect(
-        edit(
-          source,
-          typeInLine("keywords", (text) => `${text}, logs`),
-        ),
-      ).toBe(document(body.replace("debugging}", "debugging, logs}"), "acmart"));
+      writes(source, typeInLine("keywords", append(", logs")), "debugging}", "debugging, logs}");
       // The concept's weight and its separator survive byte for byte.
-      expect(
-        edit(
-          source,
-          typeInLine("ccsdesc", (text) => `${text} control`),
-        ),
-      ).toBe(document(body.replace("evolution}", "evolution control}"), "acmart"));
-    });
+      writes(source, typeInLine("ccsdesc", append(" control")), "evolution}", "evolution control}");
+    }
   });
 
   it("draws LNCS names, institutes and keywords as fields between their commands", () => {
@@ -439,14 +402,14 @@ Grounding dominates.
 \end{abstract}`;
     const source = document(body, "llncs");
     expect(all(source).some((node) => node.type === "latexRawBlock")).toBe(false);
-    expect(
-      blocks(source)
-        .filter((node) => node.attrs?.kind === "documentCommand")
-        .map((node) => node.attrs?.environment),
-    ).toEqual(["titlerunning", "author", "authorrunning", "institute", "maketitle"]);
+    expect(environments(source)).toEqual([
+      "titlerunning",
+      "author",
+      "authorrunning",
+      "institute",
+      "maketitle",
+    ]);
     // Every gap between two locked pieces is a field, an empty one too.
-    const field = (text: string) => ({ text, editable: true });
-    const locked = (text: string) => ({ text, editable: false });
     expect(entries(source).map(({ pieces }) => pieces)).toEqual([
       [
         field("Chiara Russo"),
@@ -478,19 +441,16 @@ Grounding dominates.
       locked("\\and "),
       field("grounding"),
     ]);
-    bothEndings(body, (body) => {
-      const source = document(body, "llncs");
-      expect(edit(source, editEntry(0, "Mateo García", "Mateo Garcia"))).toBe(
-        document(body.replace("Mateo Garcia", "Mateo García"), "llncs"),
-      );
+    for (const source of documents(body, "llncs")) {
+      writes(source, editEntry(0, "Mateo García", "Mateo Garcia"), "Mateo Garcia", "Mateo García");
       expect(
         edit(source, (doc) => {
           const line = nodes(doc).find((node) => node.attrs?.environment === "keywords")!;
           line.attrs!.pieces = [field("planning "), locked("\\and "), field("lazy grounding")];
           line.attrs!.body = "planning \\and lazy grounding";
         }),
-      ).toBe(document(body.replace("\\and grounding", "\\and lazy grounding"), "llncs"));
-    });
+      ).toBe(source.replace("\\and grounding", "\\and lazy grounding"));
+    }
   });
 });
 
@@ -499,8 +459,6 @@ describe("author text", () => {
     const pieces = (author: string, preamble = "") =>
       entries(document("\\maketitle", "article", `${preamble}\\title{T}\n\\author{${author}}`))[0]!
         .pieces;
-    const field = (text: string) => ({ text, editable: true });
-    const locked = (text: string) => ({ text, editable: false });
     expect(pieces("Ann\\hspace{1em} Bo")).toEqual([
       field("Ann"),
       locked("\\hspace{1em}"),
@@ -543,17 +501,14 @@ describe("author text", () => {
   });
 
   it("edits a name beside a command and leaves the command byte for byte", () => {
-    bothEndings(
+    for (const source of documents(
       "\\title{T}\n\\author{Ann\\thanks{Funded} \\and Bo\\thanks{Other}}\n\\maketitle",
-      (body) => {
-        const source = document(body, "article");
-        expect(edit(source, editEntry(0, "Bo Chen", "Bo"))).toBe(
-          document(body.replace("Bo\\thanks", "Bo Chen\\thanks"), "article"),
-        );
-        // A locked piece refuses typing.
-        expect(edit(source, editEntry(0, "\\thanks{More}", 1))).toBeNull();
-      },
-    );
+      "article",
+    )) {
+      writes(source, editEntry(0, "Bo Chen", "Bo"), "Bo\\thanks", "Bo Chen\\thanks");
+      // A locked piece refuses typing.
+      expect(edit(source, editEntry(0, "\\thanks{More}", 1))).toBeNull();
+    }
   });
 
   it("edits the given and family names inside Springer Nature's name commands", () => {
@@ -561,48 +516,37 @@ describe("author text", () => {
       "\\title{T}\n\\author*[1]{\\fnm{Ann} \\sur{Lee}}\\email{a@b.org}\n\\affil[1]{Lab}\n\\maketitle";
     const source = document(body, "sn-jnl");
     expect(entries(source)[0]!.pieces).toEqual([
-      { text: "", editable: true },
-      { text: "\\fnm{", editable: false },
-      { text: "Ann", editable: true },
-      { text: "}", editable: false },
-      { text: " ", editable: true },
-      { text: "\\sur{", editable: false },
-      { text: "Lee", editable: true },
-      { text: "}", editable: false },
-      { text: "", editable: true },
+      field(""),
+      locked("\\fnm{"),
+      field("Ann"),
+      locked("}"),
+      field(" "),
+      locked("\\sur{"),
+      field("Lee"),
+      locked("}"),
+      field(""),
     ]);
-    expect(edit(source, editEntry(0, "Lees", "Lee"))).toBe(
-      document(body.replace("{Lee}", "{Lees}"), "sn-jnl"),
-    );
+    writes(source, editEntry(0, "Lees", "Lee"), "{Lee}", "{Lees}");
   });
 
   // Round 7, decision 2: a bare command's name ends where TeX ends it; a letter typed right
   // after it gets an empty group, as the command's.
   it("edits the words after a bare command, whose name ends where TeX ends it", () => {
-    bothEndings("\\title{\\revtex~4.2 Guide}\n\\author{A}\n\\maketitle", (body) => {
-      const source = document(body, "revtex4-2");
-      const pieces = (text: string) => [
-        { text: "", editable: true },
-        { text: "\\revtex", editable: false },
-        { text, editable: true },
-      ];
-      expect(titleEntries(title(source))[0]!.pieces).toEqual(pieces("\u00a04.2 Guide"));
-      const typed = (text: (current: string) => string) =>
-        edit(source, (doc) =>
-          typeInTitleField(
-            nodes(doc).find((item) => item.attrs?.kind === "title")!,
-            "title",
-            text,
-            { piece: 2 },
-          ),
-        );
+    for (const source of documents(
+      "\\title{\\revtex~4.2 Guide}\n\\author{A}\n\\maketitle",
+      "revtex4-2",
+    )) {
+      expect(titleEntries(title(source))[0]!.pieces).toEqual([
+        field(""),
+        locked("\\revtex"),
+        field("\u00a04.2 Guide"),
+      ]);
+      const typed = (text: Typing) => edit(source, typeTitle(text, 2));
       expect(typed((text) => text.replace("Guide", "Authors Guide"))).toBe(
-        document(body.replace("4.2 Guide", "4.2 Authors Guide"), "revtex4-2"),
+        source.replace("4.2 Guide", "4.2 Authors Guide"),
       );
-      expect(typed((text) => `X${text}`)).toBe(
-        document(body.replace("\\revtex~", "\\revtex{}X~"), "revtex4-2"),
-      );
-    });
+      expect(typed((text) => `X${text}`)).toBe(source.replace("\\revtex~", "\\revtex{}X~"));
+    }
   });
 
   it("draws an empty address part as an empty field and fills it", () => {
@@ -610,16 +554,14 @@ describe("author text", () => {
       "\\begin{frontmatter}\n\\title{T}\n\\author{A}\n\\affiliation{organization={},%Department\n            city={}}\n\\end{frontmatter}";
     const source = document(body, "elsarticle");
     expect(entries(source)[1]!.pieces).toEqual([
-      { text: "organization={", editable: false },
-      { text: "", editable: true },
+      locked("organization={"),
+      field(""),
       // The comment prints nothing.
-      { text: "},city={", editable: false },
-      { text: "", editable: true },
-      { text: "}", editable: false },
+      locked("},city={"),
+      field(""),
+      locked("}"),
     ]);
-    expect(edit(source, editEntry(1, "Paris", 3))).toBe(
-      document(body.replace("city={}", "city={Paris}"), "elsarticle"),
-    );
+    writes(source, editEntry(1, "Paris", 3), "city={}", "city={Paris}");
   });
 
   it("edits amsart's long title and keeps its short title", () => {
@@ -627,21 +569,7 @@ describe("author text", () => {
       "\\title[Coercive functionals]{A note on coercive functionals}\n\\author{E. P.}";
     const source = document("\\maketitle\nBody.", "amsart", preamble);
     expect(titleText(source)).toBe("A note on coercive functionals");
-    expect(
-      edit(source, (doc) => {
-        typeInTitleField(
-          nodes(doc).find((node) => node.attrs?.kind === "title")!,
-          "title",
-          (text) => `${text} again`,
-        );
-      }),
-    ).toBe(
-      document(
-        "\\maketitle\nBody.",
-        "amsart",
-        preamble.replace("functionals}", "functionals again}"),
-      ),
-    );
+    writes(source, typeTitle(append(" again")), "functionals}", "functionals again}");
   });
 });
 
@@ -652,8 +580,7 @@ describe("abstract and keyword forms", () => {
   it("draws the command form of an abstract and edits only its text", () => {
     const body =
       "\\title{T}\n\\abstract{Objects are occluded, front--back. % note\n We test $x$.}\n\n\\keywords{vision, occlusion}\n\n\\maketitle\nBody.";
-    bothEndings(body, (body) => {
-      const source = document(body, "sn-jnl");
+    for (const source of documents(body, "sn-jnl")) {
       const abstract = all(source).find((node) => node.attrs?.environment === "abstract")!;
       expect(abstract.type).toBe("latexScientific");
       expect(all(source).some((node) => node.type === "latexRawBlock")).toBe(false);
@@ -662,32 +589,28 @@ describe("abstract and keyword forms", () => {
           const run = nodes(doc).find((node) => node.text?.startsWith("Objects"))!;
           run.text = run.text!.replace("Objects", "Most objects");
         }),
-      ).toBe(document(body.replace("{Objects", "{Most objects"), "sn-jnl"));
-    });
+      ).toBe(source.replace("{Objects", "{Most objects"));
+    }
   });
 
   it("clears a keyword environment and fills it again, also after a comment", () => {
-    /** Types `text` into the keyword line's `piece`th piece. */
-    const typeAt = (piece: number, text: string) => (doc: JSONContent) => {
-      const line = nodes(doc).find((node) => node.attrs?.environment === "keywords")!;
-      const pieces = (line.attrs!.pieces as LatexFrontMatterEntry["pieces"]).map((item, index) =>
-        index === piece ? typedPiece(item, text) : item,
-      );
-      line.attrs!.pieces = pieces;
-      line.attrs!.body = pieces.map((item) => item.text).join("");
-    };
-    bothEndings("\\begin{keyword}\n%% a\n\n%% b\n\\end{keyword}", (body) => {
-      const source = document(body, "elsarticle");
-      const eol = body.includes("\r\n") ? "\r\n" : "\n";
+    const typeAt = (index: number, text: string) => typeInLine("keywords", text, index);
+    for (const source of documents(
+      "\\begin{keyword}\n%% a\n\n%% b\n\\end{keyword}",
+      "elsarticle",
+    )) {
+      const eol = source.includes("\r\n") ? "\r\n" : "\n";
       for (const text of ["Study", "", " Study"]) {
         const replacement = text === " Study" ? eol + "Study" : text;
         expect(edit(source, typeAt(2, text))).toBe(
           source.replace(eol + "%% b", replacement + "%% b"),
         );
       }
-    });
-    bothEndings("\\begin{keyword}\nECG \\sep test \\sep Study\n\\end{keyword}", (body) => {
-      const source = document(body, "elsarticle");
+    }
+    for (const source of documents(
+      "\\begin{keyword}\nECG \\sep test \\sep Study\n\\end{keyword}",
+      "elsarticle",
+    )) {
       for (const [index, text] of [
         [0, "ECG"],
         [2, "test"],
@@ -696,23 +619,24 @@ describe("abstract and keyword forms", () => {
         expect(clear).toBe(source.replace(text, ""));
         expect(edit(clear, typeAt(index, text))).toBe(source);
       }
-    });
-    bothEndings("\\begin{IEEEkeywords}\nfault detection\n\\end{IEEEkeywords}\nBody.", (body) => {
-      const source = document(body, "IEEEtran");
+    }
+    for (const source of documents(
+      "\\begin{IEEEkeywords}\nfault detection\n\\end{IEEEkeywords}\nBody.",
+      "IEEEtran",
+    )) {
       const cleared = edit(source, typeAt(0, ""))!;
       expect(cleared).toBe(source.replace("fault detection", ""));
       expect(edit(cleared, typeAt(0, "fault detection"))).toBe(source);
-    });
-    bothEndings(
+    }
+    for (const source of documents(
       "\\begin{frontmatter}\n\\title{T}\n\\begin{keyword}\n%% keywords here\n\n\\end{keyword}\n\\end{frontmatter}\nBody.",
-      (body) => {
-        const source = document(body, "elsarticle");
-        const eol = body.includes("\r\n") ? "\r\n" : "\n";
-        expect(edit(source, typeAt(2, "karst"))).toBe(
-          source.replace(`here${eol}`, `here${eol}karst`),
-        );
-      },
-    );
+      "elsarticle",
+    )) {
+      const eol = source.includes("\r\n") ? "\r\n" : "\n";
+      expect(edit(source, typeAt(2, "karst"))).toBe(
+        source.replace(`here${eol}`, `here${eol}karst`),
+      );
+    }
   });
 
   it("draws Elsevier and IEEE keyword environments as a keyword line", () => {
@@ -726,26 +650,13 @@ describe("abstract and keyword forms", () => {
       (keywordsOf(elsevier).attrs!.pieces as { text: string; editable: boolean }[]).filter(
         (piece) => piece.editable,
       ),
-    ).toEqual(["ECG", "calibration ", " 92C55", "68T07"].map((text) => ({ text, editable: true })));
+    ).toEqual(["ECG", "calibration ", " 92C55", "68T07"].map(field));
     const body =
       "\\begin{IEEEkeywords}\n  energy harvesting, duty cycling\n\\end{IEEEkeywords}\nBody.";
-    bothEndings(body, (body) => {
-      const source = document(body, "IEEEtran");
+    for (const source of documents(body, "IEEEtran")) {
       expect(keywordsOf(source).attrs?.body).toBe("energy harvesting, duty cycling");
-      expect(
-        edit(
-          source,
-          typeInLine("keywords", (text) => `${text}, sensors`),
-        ),
-      ).toBe(
-        document(
-          body
-            .replace("cycling\n", "cycling, sensors\n")
-            .replace("cycling\r\n", "cycling, sensors\r\n"),
-          "IEEEtran",
-        ),
-      );
-    });
+      writes(source, typeInLine("keywords", append(", sensors")), "cycling", "cycling, sensors");
+    }
   });
 
   it("draws no date unless one is declared, and \\today as written", () => {
@@ -759,15 +670,8 @@ describe("abstract and keyword forms", () => {
     expect(title(document("\\maketitle", "article", "\\title{T}")).attrs?.date).toBe("");
     const today = document("\\maketitle", "article", "\\title{T}\n\\author{A}\n\\date{\\today}");
     expect(entries(today).map(({ name, pieces }) => [name, pieces])).toEqual([
-      ["author", [{ text: "A", editable: true }]],
-      [
-        "date",
-        [
-          { text: "", editable: true },
-          { text: "\\today", editable: false },
-          { text: "", editable: true },
-        ],
-      ],
+      ["author", [field("A")]],
+      ["date", [field(""), locked("\\today"), field("")]],
     ]);
   });
 });
@@ -857,10 +761,9 @@ describe("block-ending commands", () => {
     for (const [command, documentClass] of forms)
       for (const separator of ["\n", " ", "\t", "\n\n", "%\n"])
         for (const paragraph of ["Body text.", "* Body.", "[2] Body."])
-          for (const source of [
+          for (const source of bothEndings(
             document(`${command}${separator}${paragraph}`, documentClass, "\\title{T}"),
-            crlf(document(`${command}${separator}${paragraph}`, documentClass, "\\title{T}")),
-          ]) {
+          )) {
             const owned = projectLatexVisualDocument(source).blocks.find((block) =>
               block.source.startsWith(command.slice(0, 6)),
             )!.source;
@@ -950,13 +853,22 @@ describe("the document's own commands", () => {
 });
 
 describe("split title declarations", () => {
-  const retitle = (doc: JSONContent) => {
-    typeInTitleField(
-      nodes(doc).find((node) => node.attrs?.kind === "title")!,
-      "title",
-      (text) => `${text}X`,
-    );
-  };
+  // A locked declaration shows its exact source and refuses to add a second one.
+  function expectLocked(source: string, name: string, raw: string, replacement: string) {
+    const block = title(source);
+    expect(titleEntries(block).find((entry) => entry.name === name)?.pieces, source).toEqual([
+      locked(raw),
+    ]);
+    expect(block.attrs?.[name], source).toBeNull();
+    expect(
+      edit(source, (doc) => {
+        titleNode(doc).attrs![name] = replacement;
+      }),
+      source,
+    ).toBeNull();
+  }
+
+  const retitle = typeTitle(append("X"));
 
   it("reads the argument after a line end or a comment, as TeX does, and edits it alone", () => {
     for (const declaration of [
@@ -965,33 +877,22 @@ describe("split title declarations", () => {
       "\\title% keep\n{Long}",
       "\\title[Short] % keep\n   {Long}",
     ])
-      bothEndings(declaration, (split) => {
+      for (const split of bothEndings(declaration)) {
         const source = document("\\maketitle\nBody.", "amsart", `${split}\n\\author{Jane}`);
         expect(titleText(source), split).toBe("Long");
         expect(edit(source, retitle), split).toBe(source.replace("{Long}", "{LongX}"));
-      });
+      }
   });
 
   it("locks a declaration it cannot read and never writes a second one", () => {
     for (const declaration of ["\\title\n\n{Long}", "\\title[Short]\n\n{Long}"]) {
       const source = document("\\maketitle\nBody.", "amsart", `${declaration}\n\\author{Jane}`);
-      // It is drawn as written at its place, locked: no field edits it, and none adds a second one.
-      expect(
-        titleEntries(title(source)).find((entry) => entry.name === "title")?.pieces,
-        declaration,
-      ).toEqual([{ text: declaration.split("\n")[0], editable: false }]);
-      expect(title(source).attrs?.title, declaration).toBeNull();
-      expect(
-        edit(source, (doc) => {
-          nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs!.title = "LongX";
-        }),
-        declaration,
-      ).toBeNull();
+      expectLocked(source, "title", declaration.split("\n")[0]!, "LongX");
     }
     const date = title(document("\\maketitle", "article", "\\title{T}\n\\date[x]\n\n{May}"));
     expect(titleEntries(date).map(({ name, pieces }) => [name, pieces])).toEqual([
-      ["title", [{ text: "T", editable: true }]],
-      ["date", [{ text: "\\date[x]", editable: false }]],
+      ["title", [field("T")]],
+      ["date", [locked("\\date[x]")]],
     ]);
     expect(date.attrs?.date).toBeNull();
   });
@@ -1002,48 +903,32 @@ describe("split title declarations", () => {
       ["beamer", "\\title[Short\nnote]{Long Title}\n\\author{Ann}\n\\date{May}"],
       ["article", "\\title[Short% note\n]{Long Title}\n\\author{Ann}\n\\date{May}"],
     ] as const)
-      for (const source of [
-        document("\\maketitle\nBody.", documentClass, preamble),
-        crlf(document("\\maketitle\nBody.", documentClass, preamble)),
-      ]) {
+      for (const source of bothEndings(document("\\maketitle\nBody.", documentClass, preamble))) {
         expect(
           titleEntries(title(source)).map(({ name, pieces }) => [name, pieces]),
           preamble,
         ).toEqual([
-          ["title", [{ text: "Long Title", editable: true }]],
-          ["author", [{ text: "Ann", editable: true }]],
-          ["date", [{ text: "May", editable: true }]],
+          ["title", [field("Long Title")]],
+          ["author", [field("Ann")]],
+          ["date", [field("May")]],
         ]);
-        // The short form keeps its bytes: only the long one changes.
-        expect(
-          edit(source, (doc) => {
-            const block = nodes(doc).find((node) => node.attrs?.kind === "title")!;
-            block.attrs!.frontMatter = titleEntries(block).map((entry) =>
-              entry.name === "title"
-                ? { ...entry, pieces: [typedPiece(entry.pieces[0]!, "Long Title X")] }
-                : entry,
-            );
-          }),
-          preamble,
-        ).toBe(source.replace("{Long Title}", "{Long Title X}"));
+        writes(source, typeTitle("Long Title X"), "{Long Title}", "{Long Title X}");
       }
     // A blank line ends a short form with TeX's error: the declaration is source.
     const blank = document("\\maketitle\nBody.", "beamer", "\\title[Short\n\nnote]{Long}");
-    expect(titleEntries(title(blank))[0]?.pieces).toEqual([
-      { text: "\\title[Short\n\nnote]{Long}", editable: false },
-    ]);
+    expect(titleEntries(title(blank))[0]?.pieces).toEqual([locked("\\title[Short\n\nnote]{Long}")]);
   });
 
   it("keeps the complete starred author across a comment", () => {
-    bothEndings("\\author% note\n*[1]{Ann}", (preamble) => {
+    for (const preamble of bothEndings("\\author% note\n*[1]{Ann}")) {
       const source = document("\\maketitle\nBody.", "sn-jnl", preamble);
       expect(entries(source)[0]!.text).toBe("Ann");
       expect(edit(source, editEntry(0, "Anne"))).toBe(source.replace("{Ann}", "{Anne}"));
       const unread = preamble.replace("[1]", "[1\n\n2]");
       expect(entries(document("\\maketitle", "sn-jnl", unread))[0]!.pieces).toEqual([
-        { text: unread, editable: false },
+        locked(unread),
       ]);
-    });
+    }
   });
 
   it("draws a declaration inside a group locked, and reads nothing in a macro body", () => {
@@ -1055,24 +940,8 @@ describe("split title declarations", () => {
       ["\\title{T}\n\\bgroup\\author{Hidden}\\egroup", "\\author{Hidden}"],
       ["\\title{T}\n\\begingroup\n  \\author{Hidden}\n\\endgroup", "\\author{Hidden}"],
     ] as const)
-      for (const source of [
-        document("\\maketitle\nBody.", "article", preamble),
-        crlf(document("\\maketitle\nBody.", "article", preamble)),
-      ]) {
-        const block = title(source);
-        const name = raw.startsWith("\\title") ? "title" : "author";
-        // Its effect ends with the group: shown as written where it stands, never edited.
-        expect(titleEntries(block).find((entry) => entry.name === name)?.pieces, preamble).toEqual([
-          { text: raw, editable: false },
-        ]);
-        // And no field adds a second one.
-        expect(block.attrs?.[name], preamble).toBeNull();
-        expect(
-          edit(source, (doc) => {
-            nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs![name] = "X";
-          }),
-          preamble,
-        ).toBeNull();
+      for (const source of bothEndings(document("\\maketitle\nBody.", "article", preamble))) {
+        expectLocked(source, raw.startsWith("\\title") ? "title" : "author", raw, "X");
       }
     for (const preamble of [
       "\\title{T}\n\\NewDocumentCommand{\\x}{m}% note\n{\\author{#1}}",
@@ -1096,12 +965,6 @@ describe("split title declarations", () => {
 });
 
 describe("front matter by class", () => {
-  const unchanged = (source: string) => {
-    const projection = projectLatexVisualDocument(source);
-    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
-      source,
-    );
-  };
   const lines = (source: string) =>
     entries(source).map(({ name, text, mark }) =>
       mark ? `${name}:${mark}:${text}` : `${name}:${text}`,
@@ -1133,11 +996,8 @@ describe("front matter by class", () => {
     const shared =
       "\\title{T}\n\\author{A}\n\\affiliation{Lab}\n\\author{B}\n\\affiliation{Lab}\n\\maketitle";
     for (const options of ["", "[aps,superscriptaddress]", "[aip]"])
-      bothEndings(shared, (body) => {
-        const source = document(body, "revtex4-2").replace(
-          "\\documentclass{",
-          `\\documentclass${options}{`,
-        );
+      for (const doc of documents(shared, "revtex4-2")) {
+        const source = doc.replace("\\documentclass{", `\\documentclass${options}{`);
         expect(lines(source), options).toEqual([
           "author:A",
           "affiliation:Lab",
@@ -1147,18 +1007,17 @@ describe("front matter by class", () => {
         expect(edit(source, editEntry(3, "Other Lab")), options).toBe(
           source.replace(/\{Lab\}(\r?\n\\maketitle)/u, "{Other Lab}$1"),
         );
-      });
+      }
   });
 
   it("shows a declared date and AMS addresses where they are declared", () => {
     const lncs = title(document("\\title{T}\n\\author{A}\n\\date{2021}\n\\maketitle", "llncs"));
     expect(titleEntries(lncs).find((entry) => entry.name === "date")?.pieces).toEqual([
-      { text: "2021", editable: true },
+      field("2021"),
     ]);
     const body =
       "\\title{T}\n\\author{Ann}\n\\address{Dept}\n\\email{a@b.org}\n\\author{Bo}\n\\subjclass[2020]{11A11}\n\\maketitle";
-    bothEndings(body, (body) => {
-      const source = document(body, "amsart");
+    for (const source of documents(body, "amsart")) {
       expect(lines(source)).toEqual([
         "author:Ann",
         "address:Dept",
@@ -1166,30 +1025,23 @@ describe("front matter by class", () => {
         "author:Bo",
         "subjclass:11A11",
       ]);
-      expect(edit(source, editEntry(1, "Dept of Maths"))).toBe(
-        document(body.replace("{Dept}", "{Dept of Maths}"), "amsart"),
-      );
-      expect(edit(source, editEntry(4, "11A12"))).toBe(
-        document(body.replace("{11A11}", "{11A12}"), "amsart"),
-      );
-    });
+      writes(source, editEntry(1, "Dept of Maths"), "{Dept}", "{Dept of Maths}");
+      writes(source, editEntry(4, "11A12"), "{11A11}", "{11A12}");
+    }
   });
 
   it("draws authblk's labels as written and edits around them", () => {
     const body =
       "\\title{T}\n\\author[1]{Ann}\n\\author[1,2]{Bo}\n\\affil[1]{Lab}\n\\affil[2]{Uni}\n\\maketitle";
-    bothEndings(body, (body) => {
-      const source = document(body, "article", "\\usepackage{authblk}");
+    for (const source of documents(body, "article", "\\usepackage{authblk}")) {
       expect(lines(source)).toEqual([
         "author:1:Ann",
         "author:1,2:Bo",
         "affil:1:Lab",
         "affil:2:Uni",
       ]);
-      expect(edit(source, editEntry(1, "Bo Lee"))).toBe(
-        document(body.replace("{Bo}", "{Bo Lee}"), "article", "\\usepackage{authblk}"),
-      );
-    });
+      writes(source, editEntry(1, "Bo Lee"), "{Bo}", "{Bo Lee}");
+    }
   });
 
   it("shows IEEE and LNCS class marks as written or as their fixed print", () => {
@@ -1198,29 +1050,24 @@ describe("front matter by class", () => {
       "IEEEtran",
     );
     expect(entries(ieee)[0]!.pieces).toEqual([
-      { text: "", editable: true },
-      { text: "\\IEEEauthorblockN{", editable: false },
-      { text: "Ann", editable: true },
-      { text: "\\IEEEauthorrefmark{1}", editable: false },
-      { text: "", editable: true },
-      { text: "}", editable: false },
-      { text: "", editable: true },
+      field(""),
+      locked("\\IEEEauthorblockN{"),
+      field("Ann"),
+      locked("\\IEEEauthorrefmark{1}"),
+      field(""),
+      locked("}"),
+      field(""),
     ]);
     unchanged(ieee);
     expect(edit(ieee, editEntry(0, "Ann Lee", "Ann"))).toBe(ieee.replace("{Ann\\", "{Ann Lee\\"));
     const body =
       "\\title{T}\n\\author{Ann\\inst{1} \\and Bo\\inst{2}}\n\\institute{East \\and West}\n\\maketitle";
-    bothEndings(body, (body) => {
-      const lncs = document(body, "llncs");
+    for (const lncs of documents(body, "llncs")) {
       expect(lines(lncs)).toEqual(["author:Ann¹\nBo²", "institute:East\nWest"]);
       unchanged(lncs);
-      expect(edit(lncs, editEntry(0, "Ann Lee"))).toBe(
-        document(body.replace("{Ann\\inst", "{Ann Lee\\inst"), "llncs"),
-      );
-      expect(edit(lncs, editEntry(1, "North West", 2))).toBe(
-        document(body.replace("\\and West}", "\\and North West}"), "llncs"),
-      );
-    });
+      writes(lncs, editEntry(0, "Ann Lee"), "{Ann\\inst", "{Ann Lee\\inst");
+      writes(lncs, editEntry(1, "North West", 2), "\\and West}", "\\and North West}");
+    }
     // A class command the document redefines is shown as written, not as its class meaning.
     const own = document(
       "\\title{T}\n\\author{Ann\\inst{1}}\n\\maketitle",
@@ -1234,34 +1081,25 @@ describe("front matter by class", () => {
       "\\renewcommand{\\city}[1]{}",
     );
     expect(entries(city)[1]!.pieces).toEqual([
-      { text: "", editable: true },
-      { text: "\\institution{", editable: false },
-      { text: "East", editable: true },
-      { text: "}", editable: false },
-      { text: "", editable: true },
-      { text: "\\city{Paris}", editable: false },
-      { text: "", editable: true },
+      field(""),
+      locked("\\institution{"),
+      field("East"),
+      locked("}"),
+      field(""),
+      locked("\\city{Paris}"),
+      field(""),
     ]);
   });
 
   it("reads only the standard fields in a class it does not know", () => {
     const body = "\\title{T}\n\\author{Ann}\n\\date{2021}\n\\maketitle\nBody.";
-    bothEndings(body, (body) => {
-      const source = document(body, "mystery");
+    for (const source of documents(body, "mystery")) {
       expect(entries(source).map(({ name, text }) => [name, text])).toEqual([
         ["author", "Ann"],
         ["date", "2021"],
       ]);
-      expect(
-        edit(source, (doc) => {
-          typeInTitleField(
-            nodes(doc).find((node) => node.attrs?.kind === "title")!,
-            "author",
-            "Ann Lee",
-          );
-        }),
-      ).toBe(document(body.replace("{Ann}", "{Ann Lee}"), "mystery"));
-    });
+      writes(source, typeAuthor("Ann Lee"), "{Ann}", "{Ann Lee}");
+    }
     // A class line the class may not declare stays in source.
     const keywords = document("\\title{T}\n\\keywords{k}\n\\maketitle", "mystery");
     expect(all(keywords).some((node) => node.attrs?.raw === "\\keywords{k}")).toBe(true);
@@ -1270,17 +1108,6 @@ describe("front matter by class", () => {
 });
 
 describe("keywords and CCS concepts", () => {
-  const environments = (source: string) =>
-    blocks(source)
-      .filter((node) => node.attrs?.kind === "documentCommand")
-      .map((node) => node.attrs?.environment);
-  const unchanged = (source: string) => {
-    const projection = projectLatexVisualDocument(source);
-    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
-      source,
-    );
-  };
-
   it("draws keywords and concepts whatever the class's printing switches", () => {
     const revtex = document(
       "\\title{T}\n\\author{A}\n\\keywords{shown}\n\\maketitle\nBody.",
@@ -1300,8 +1127,7 @@ describe("keywords and CCS concepts", () => {
   it("draws preamble declarations in the title block and body ones where they stand", () => {
     const body =
       "\\title{T}\n\\author{A}\n\\begin{abstract}\nA.\n\\end{abstract}\n\\maketitle\nBody.";
-    bothEndings(body, (body) => {
-      const preamble = document(body, "acmart", "\\keywords{K1, K2}\n\\ccsdesc{Foo~Bar}");
+    for (const preamble of documents(body, "acmart", "\\keywords{K1, K2}\n\\ccsdesc{Foo~Bar}")) {
       expect(
         entries(preamble).map(({ name, text, editable }) => [
           name,
@@ -1314,10 +1140,8 @@ describe("keywords and CCS concepts", () => {
         ["author", "A", true],
       ]);
       unchanged(preamble);
-      expect(edit(preamble, editEntry(0, "K1, K2, K3"))).toBe(
-        document(body, "acmart", "\\keywords{K1, K2, K3}\n\\ccsdesc{Foo~Bar}"),
-      );
-    });
+      writes(preamble, editEntry(0, "K1, K2, K3"), "K1, K2", "K1, K2, K3");
+    }
     // Declared before the abstract: drawn there, and editable.
     const early = document(
       "\\title{T}\n\\author{A}\n\\keywords{K}\n\\begin{abstract}\nA.\n\\end{abstract}\n\\maketitle",
@@ -1329,12 +1153,7 @@ describe("keywords and CCS concepts", () => {
         : String(node.attrs?.environment ?? node.attrs?.kind),
     );
     expect(order.indexOf("keywords")).toBeLessThan(order.indexOf("abstract"));
-    expect(
-      edit(
-        early,
-        typeInLine("keywords", (text) => `${text}, L`),
-      ),
-    ).toBe(early.replace("{K}", "{K, L}"));
+    writes(early, typeInLine("keywords", append(", L")), "{K}", "{K, L}");
   });
 
   it("reads only declarations that stand as statements", () => {
@@ -1358,12 +1177,6 @@ describe("where the title block is drawn", () => {
         ? String(node.attrs?.kind === "documentCommand" ? node.attrs.environment : node.attrs?.kind)
         : node.type,
     );
-  const unchanged = (source: string) => {
-    const projection = projectLatexVisualDocument(source);
-    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
-      source,
-    );
-  };
 
   it.each(["", "\\maketitle\n\\maketitle\n"])(
     "keeps later declarations in place without a unique title anchor (%s)",
@@ -1375,19 +1188,22 @@ describe("where the title block is drawn", () => {
   );
 
   it("draws the title before the abstracts and keywords declared with it, all editable", () => {
+    const checkSummary = (source: string) =>
+      writes(
+        source,
+        (doc) => {
+          nodes(doc).find((node) => node.text === "Summary.")!.text = "Short summary.";
+        },
+        "Summary.",
+        "Short summary.",
+      );
     for (const documentClass of ["amsart", "acmart", "revtex4-2", "sn-jnl"]) {
       const body =
         "\\begin{abstract}\nSummary.\n\\end{abstract}\n\\keywords{k}\n\\maketitle\nBody.";
       const source = document(body, documentClass, "\\title{T}\n\\author{Jane}");
       const shown = order(source).filter((kind) => kind !== "latexRawBlock");
       expect(shown.slice(0, 2), documentClass).toEqual(["title", "latexScientific"]);
-      expect(
-        edit(source, (doc) => {
-          const run = nodes(doc).find((node) => node.text === "Summary.")!;
-          run.text = "Short summary.";
-        }),
-        documentClass,
-      ).toBe(source.replace("Summary.", "Short summary."));
+      checkSummary(source);
     }
     // A teaser figure or a PACS line before \maketitle changes nothing about the abstract.
     for (const [documentClass, between] of [
@@ -1398,13 +1214,7 @@ describe("where the title block is drawn", () => {
         `\\title{T}\n\\author{Ann}\n\\begin{abstract}\nSummary.\n\\end{abstract}\n${between}\n\\maketitle\nBody.`,
         documentClass,
       );
-      expect(
-        edit(source, (doc) => {
-          const run = nodes(doc).find((node) => node.text === "Summary.")!;
-          run.text = "Short summary.";
-        }),
-        documentClass,
-      ).toBe(source.replace("Summary.", "Short summary."));
+      checkSummary(source);
     }
   });
 
@@ -1437,12 +1247,6 @@ describe("two-column headers", () => {
           ? String(node.attrs?.kind ?? node.attrs?.environment ?? node.type)
           : String(node.type),
     );
-  const unchanged = (source: string) => {
-    const projection = projectLatexVisualDocument(source);
-    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
-      source,
-    );
-  };
   const withOptions = (source: string, options: string) =>
     source.replace("\\documentclass{", `\\documentclass[${options}]{`);
 
@@ -1490,14 +1294,6 @@ describe("a hidden author left by an older version", () => {
   it("stays as written when the active author is edited", () => {
     const preamble = "% scient-hidden-author: Old Name\n\\title{T}\n\\author{Ann}";
     const source = document("\\maketitle\nBody.", "article", preamble);
-    expect(
-      edit(source, (doc) => {
-        typeInTitleField(
-          nodes(doc).find((node) => node.attrs?.kind === "title")!,
-          "author",
-          "Annx",
-        );
-      }),
-    ).toBe(document("\\maketitle\nBody.", "article", preamble.replace("{Ann}", "{Annx}")));
+    writes(source, typeAuthor("Annx"), "{Ann}", "{Annx}");
   });
 });
