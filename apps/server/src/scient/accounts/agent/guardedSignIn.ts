@@ -367,6 +367,7 @@ const keepCandidate = Effect.fn("AccountsAgent.keepCandidate")(function* (
   return kept === "dropped" ? ("failed" as const) : kept;
 });
 
+/** Accounts' own work on a tab: after a person left it, only an agent has to look again first. */
 const browserOf = Effect.fn("AccountsAgent.browserOf")(function* (
   invocation: Invocation,
   persistentKey?: string,
@@ -374,6 +375,7 @@ const browserOf = Effect.fn("AccountsAgent.browserOf")(function* (
   const broker = yield* PreviewAutomationBroker;
   return previewInvoker(broker, invocation, {
     updateCurrentTab: false,
+    guardedSignIn: true,
     ...(persistentKey ? { persistent: { scientPersistentKey: persistentKey } } : {}),
   });
 });

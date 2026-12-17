@@ -131,6 +131,8 @@ const world = (
 ) => {
   const opened: string[] = [];
   const operations: string[] = [];
+  /** What reached the browser as an agent's step, not as Accounts' own. */
+  const asAgent: string[] = [];
   /** Where a tab other than the engine's shows, when asked about by id. */
   const elsewhere = new Map<string, string>();
   const cleared: Array<ReadonlyArray<string>> = [];
@@ -202,9 +204,11 @@ const world = (
       readonly operation: string;
       readonly input?: unknown;
       readonly tabId?: string;
+      readonly guardedSignIn?: true;
     }) =>
       Effect.gen(function* () {
         operations.push(request.operation);
+        if (!request.guardedSignIn) asAgent.push(request.operation);
         if (request.operation === "accountClearCookies")
           cleared.push((request.input as { readonly urls: ReadonlyArray<string> }).urls);
         if (refused.has(request.operation))
@@ -266,6 +270,7 @@ const world = (
     run,
     opened,
     operations,
+    asAgent,
     elsewhere,
     cleared,
     resolved,
@@ -762,7 +767,7 @@ it.effect("a sign-out made and undone mid sign-in still ends it, and takes its s
         },
       }),
     ];
-    const { run, operations, cleared, service } = world(rows);
+    const { run, operations, asAgent, cleared, service } = world(rows);
     let sequence = 0;
     const late = AccountsService.of({
       ...service,
@@ -789,6 +794,8 @@ it.effect("a sign-out made and undone mid sign-in still ends it, and takes its s
       "accountClearCookies",
       "close",
     ]);
+    // regression: asked as an agent, the browser refused all of it once a person had helped.
+    expect(asAgent).toEqual([]);
     // Each saved site once, an origin as it was saved.
     expect(cleared.at(-1)).toEqual(["https://example.com/", "https://login.example.com:8443/"]);
   }),

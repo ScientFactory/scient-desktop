@@ -235,6 +235,7 @@ function makeSession(
       }
       // Snapshots shrink their screenshot in the page; the header stands in for the result.
       if (method === "Runtime.callFunctionOn") return { result: { value: PNG_HEADER } };
+      if (method === "Network.getCookies") return { cookies: [] };
       if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
       if (method === "Page.createIsolatedWorld") {
         const worldContexts: Record<string, number> = {
@@ -1792,6 +1793,47 @@ it.live("a private viewer permits only the engine's inspection and never an agen
       expect((yield* snapshot).accessibilityTree).toBeDefined();
       yield* write(false);
       expect((yield* status).url).toBe("https://example.test/private");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("Accounts clears and closes a tab a person left before an agent looked again", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      contexts[0]!.page.commit("https://example.test/account");
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      const step = (
+        operation: Broker.PreviewAutomationInvokeInput["operation"],
+        trusted: boolean,
+        input: object = {},
+      ) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation,
+          ...(trusted ? { guardedSignIn: true } : {}),
+          input,
+        });
+      const clear = (trusted: boolean) =>
+        step("accountClearCookies", trusted, { urls: ["https://example.test/"] });
+      const inUse = { reason: "humanControl" };
+      using clock = vi.spyOn(performance, "now").mockReturnValue(0);
+      yield* viewer.input({
+        type: "takeControl",
+        temporary: true,
+        generation: (yield* step("status", false)).control!.generation,
+      });
+      yield* viewer.input({ type: "text", text: "synthetic-human-input" });
+      // While the person uses it, the tab is theirs, from Accounts too.
+      expect(yield* Effect.flip(clear(true))).toMatchObject(inUse);
+      expect(yield* Effect.flip(step("close", true))).toMatchObject(inUse);
+      clock.mockReturnValue(60_000);
+      yield* step("evaluate", true, { world: "accounts", expression: signInDetectionScript });
+      expect(yield* Effect.flip(clear(false))).toMatchObject(inUse);
+      yield* clear(true);
+      yield* step("close", true);
+      expect(contexts[0]!.page.isClosed()).toBe(true);
     }),
   ).pipe(Effect.provide(layer)),
 );
