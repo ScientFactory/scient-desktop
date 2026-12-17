@@ -7336,13 +7336,6 @@ function LatexVisualEditorReady(
   if (journalState.draftKey !== draftKey)
     setJournalState({ draftKey, journal: createVisualTypingJournal(draftKey) });
   const typingJournal = journalState.journal;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the typing journal storage resource on unmount
-  useEffect(
-    () => () => {
-      void typingJournal.release();
-    },
-    [typingJournal],
-  );
   const retainOwnTyping = useStableCallback((baseSource: string, doc: ProseMirrorNode) => {
     ownTyping.current =
       retainTypingDraft(draftKey, baseSource, doc, ownTyping.current) ?? ownTyping.current;
@@ -8087,6 +8080,14 @@ function LatexVisualEditorReady(
       cancelTyping.current?.();
     };
   }, [props.draftKey, flushTyping, flushSourceEdit]);
+  // After the flush above, which settles the last typing: a record released first would stay.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the typing journal storage resource on unmount
+  useEffect(
+    () => () => {
+      void typingJournal.release();
+    },
+    [typingJournal],
+  );
 
   const queueTyping = useStableCallback((doc: ProseMirrorNode) => {
     cancelConversion.current?.();
