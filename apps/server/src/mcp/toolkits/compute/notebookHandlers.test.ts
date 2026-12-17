@@ -523,3 +523,127 @@ it.effect("loads large outputs of selected cells when alternatives are asked for
     expect(result.cells[0]?.output).toBe("loaded 7");
   });
 });
+
+it.effect("reads a deferred figure's text in a selected read without attaching it", () => {
+  const view: NotebookView = {
+    revision: "r1",
+    language: "python",
+    cells: [
+      codeCell("c1", {
+        executionCount: 1,
+        outputs: [
+          {
+            outputType: "display_data",
+            mediaTypes: ["image/png", "text/plain"],
+            bytes: 70_000,
+            json: null,
+            token: "t",
+          },
+        ],
+      }),
+    ],
+  };
+  const gateway = {
+    readNotebook: () => Effect.succeed(view),
+    readNotebookOutput: () =>
+      Effect.succeed({
+        json: JSON.stringify({
+          output_type: "display_data",
+          data: { "image/png": PNG, "text/plain": "estimate 0.42 (95% CI 0.3-0.5)" },
+        }),
+      }),
+  };
+  return Effect.gen(function* () {
+    const result = yield* scoped(gateway, readScientNotebook({ path: PATH, cells: ["c1"] }));
+    expect(result.cells[0]?.output).toBe("[figure, not attached] estimate 0.42 (95% CI 0.3-0.5)");
+    expect(imagesOf(result)).toBeUndefined();
+  });
+});
+
+const imageRun = (order: ReadonlyArray<string>, reads: string[]) => {
+  const pngOutput = JSON.stringify({ output_type: "display_data", data: { "image/png": PNG } });
+  const deferredPng = {
+    outputType: "display_data",
+    mediaTypes: ["image/png"],
+    bytes: 1000,
+    json: null,
+    token: "t",
+  };
+  return runGateway(
+    { revision: "r1", language: "python", cells: order.map((id) => codeCell(id)) },
+    {
+      status: () => "succeeded",
+      record: (cellId, executionId) => ({
+        executionCount: 2,
+        run: ranRun(executionId),
+        outputs:
+          cellId === "a"
+            ? [deferredPng]
+            : cellId === "b"
+              ? Array.from({ length: 6 }, () => deferredPng)
+              : Array.from({ length: 6 }, () => inline(JSON.parse(pngOutput))),
+      }),
+      readNotebookOutput: (input) => {
+        reads.push(`${input.cellId}:${input.index}`);
+        return Effect.succeed(
+          input.cellId === "a" ? { json: null, stale: true } : { json: pngOutput },
+        );
+      },
+    },
+  );
+};
+
+it.effect("reads no deferred figure once inline ones fill every place", () => {
+  const reads: string[] = [];
+  return Effect.gen(function* () {
+    const result = yield* scoped(
+      imageRun(["c", "b"], reads),
+      runScientNotebook({ path: PATH, waitSeconds: 0 }),
+    );
+    expect(imagesOf(result)).toHaveLength(6);
+    expect(reads).toEqual([]);
+  });
+});
+
+it.effect("fills every image place with usable figures, counting inline ones", () => {
+  const pngOutput = JSON.stringify({ output_type: "display_data", data: { "image/png": PNG } });
+  const deferredPng = {
+    outputType: "display_data",
+    mediaTypes: ["image/png"],
+    bytes: 1000,
+    json: null,
+    token: "t",
+  };
+  const reads: string[] = [];
+  const gateway = runGateway(
+    { revision: "r1", language: "python", cells: [codeCell("a"), codeCell("b"), codeCell("c")] },
+    {
+      status: () => "succeeded",
+      record: (cellId, executionId) => ({
+        executionCount: 2,
+        run: ranRun(executionId),
+        outputs:
+          cellId === "a"
+            ? [deferredPng]
+            : cellId === "b"
+              ? Array.from({ length: 6 }, () => deferredPng)
+              : Array.from({ length: 6 }, () => ({ ...inline(JSON.parse(pngOutput)) })),
+      }),
+      readNotebookOutput: (input) => {
+        reads.push(`${input.cellId}:${input.index}`);
+        return Effect.succeed(
+          input.cellId === "a" ? { json: null, stale: true } : { json: pngOutput },
+        );
+      },
+    },
+  );
+  return Effect.gen(function* () {
+    const result = yield* scoped(gateway, runScientNotebook({ path: PATH, waitSeconds: 0 }));
+    // The stale one takes no place; once six are usable, the inline ones need no read.
+    expect(imagesOf(result)).toHaveLength(6);
+    expect(reads).toEqual(["a:0", "b:0", "b:1", "b:2", "b:3", "b:4", "b:5"]);
+    expect(result.cells[1]?.output).toBe(
+      "[figure 1]\n[figure 2]\n[figure 3]\n[figure 4]\n[figure 5]\n[figure 6]",
+    );
+  });
+});

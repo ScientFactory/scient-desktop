@@ -292,15 +292,23 @@ const describeNotebook = (
   };
 };
 
-const isVisual = (output: NotebookCellView["outputs"][number]) =>
-  output.mediaTypes.some((type) => VISUAL_TYPE.test(type));
-const isAttachable = (output: NotebookCellView["outputs"][number]) =>
-  IMAGE_TYPES.some((type) => output.mediaTypes.includes(type));
+type CellOutput = NotebookCellView["outputs"][number];
+const isVisual = (output: CellOutput) => output.mediaTypes.some((type) => VISUAL_TYPE.test(type));
+const attachableType = (output: CellOutput) =>
+  IMAGE_TYPES.find((type) => output.mediaTypes.includes(type));
+/** A figure that also carries text, such as a caption or a printed estimate. */
+const hasText = (output: CellOutput) => output.mediaTypes.some((type) => !VISUAL_TYPE.test(type));
+const imageData = (json: string | "stale" | null, mediaType: string) => {
+  const parsed = json === null || json === "stale" ? null : parseOutput(json);
+  const data = isRecord(parsed) && isRecord(parsed.data) ? parsed.data[mediaType] : undefined;
+  return data === undefined ? null : text(data).replaceAll(/\s/gu, "");
+};
 
 /**
  * Loads the large outputs of the given cells within one byte budget, charged before each read:
- * failures first, then other text, then the figures of `figureCells` that can be attached. A cell
- * that changed since the view was read answers `stale` instead of another output at its index.
+ * failures first, then other text (figures that carry text included), then, in order, the
+ * figures of `figureCells` until MAXIMUM_IMAGES can be attached. A cell that changed since the
+ * view was read answers `stale` instead of another output at its index.
  */
 const loadOutputs = Effect.fn("ScientComputeToolkit.loadNotebookOutputs")(function* (
   scope: AgentScope,
@@ -309,36 +317,43 @@ const loadOutputs = Effect.fn("ScientComputeToolkit.loadNotebookOutputs")(functi
   cellIds: ReadonlySet<string>,
   figureCells: ReadonlySet<string> = new Set(),
 ) {
-  const rank = (cellId: string, output: NotebookCellView["outputs"][number]) =>
-    output.outputType === "error" ? 0 : !isVisual(output) ? 1 : figureCells.has(cellId) ? 2 : -1;
-  let figures = 0;
-  const deferred = view.cells
-    .flatMap((cell) =>
-      cell.outputs.flatMap((output, index) => {
-        if (output.token === undefined) return [];
-        if (output.json !== null) {
-          if (figureCells.has(cell.id) && isAttachable(output)) figures += 1;
-          return [];
-        }
-        if (!cellIds.has(cell.id) && !figureCells.has(cell.id)) return [];
-        const order = rank(cell.id, output);
-        if (order === -1 || (order === 2 && !isAttachable(output))) return [];
-        return [{ cell, output, index, order }];
-      }),
-    )
-    .toSorted((left, right) => left.order - right.order);
   const loaded = new Map<string, string | "stale">();
   let left = LOAD_BYTES;
-  for (const { cell, output, index, order } of deferred) {
-    if (order === 2 && figures >= MAXIMUM_IMAGES) break;
-    if (output.bytes > left) continue;
+  const load = Effect.fn("ScientComputeToolkit.loadNotebookOutput")(function* (
+    cellId: string,
+    index: number,
+    output: CellOutput,
+  ) {
+    const key = outputKey(cellId, index);
+    if (output.json !== null || output.token === undefined || loaded.has(key)) return;
+    if (output.bytes > left) return;
     left -= output.bytes;
-    if (order === 2) figures += 1;
     const read = yield* scope.gateway
-      .readNotebookOutput({ cwd: scope.cwd, path, cellId: cell.id, index, token: output.token })
+      .readNotebookOutput({ cwd: scope.cwd, path, cellId, index, token: output.token })
       .pipe(Effect.mapError(notebookFailed));
-    if (read.stale) loaded.set(outputKey(cell.id, index), "stale");
-    else if (read.json !== null) loaded.set(outputKey(cell.id, index), read.json);
+    if (read.stale) loaded.set(key, "stale");
+    else if (read.json !== null) loaded.set(key, read.json);
+  });
+  const selected = view.cells
+    .filter((cell) => cellIds.has(cell.id))
+    .flatMap((cell) => cell.outputs.map((output, index) => ({ cell, output, index })));
+  for (const { cell, output, index } of selected)
+    if (output.outputType === "error") yield* load(cell.id, index, output);
+  for (const { cell, output, index } of selected)
+    if (output.outputType !== "error" && (!isVisual(output) || hasText(output)))
+      yield* load(cell.id, index, output);
+  // Figures in the order they are attached; only one that can be attached takes a place.
+  let attachable = 0;
+  for (const cell of view.cells) {
+    if (!figureCells.has(cell.id)) continue;
+    for (const [index, output] of cell.outputs.entries()) {
+      if (attachable >= MAXIMUM_IMAGES) return loaded;
+      const mediaType = attachableType(output);
+      if (mediaType === undefined) continue;
+      yield* load(cell.id, index, output);
+      const json = output.json ?? loaded.get(outputKey(cell.id, index)) ?? null;
+      if (imageData(json, mediaType) !== null) attachable += 1;
+    }
   }
   return loaded;
 });
@@ -388,14 +403,15 @@ function figuresOf(view: NotebookView, cellIds: ReadonlySet<string>, loaded: Loa
     if (!cellIds.has(cell.id)) continue;
     for (const [index, output] of cell.outputs.entries()) {
       if (images.length >= MAXIMUM_IMAGES) return { images, numbers };
-      const mediaType = IMAGE_TYPES.find((type) => output.mediaTypes.includes(type));
+      const mediaType = attachableType(output);
       if (mediaType === undefined) continue;
       // An output that changed while it was read is not this run's figure.
-      const json = output.json ?? loaded.get(outputKey(cell.id, index)) ?? null;
-      const parsed = json === null || json === "stale" ? null : parseOutput(json);
-      const data = isRecord(parsed) && isRecord(parsed.data) ? parsed.data[mediaType] : undefined;
-      if (data === undefined) continue;
-      images.push({ mediaType, data: text(data).replaceAll(/\s/gu, "") });
+      const data = imageData(
+        output.json ?? loaded.get(outputKey(cell.id, index)) ?? null,
+        mediaType,
+      );
+      if (data === null) continue;
+      images.push({ mediaType, data });
       numbers.set(outputKey(cell.id, index), images.length);
     }
   }
