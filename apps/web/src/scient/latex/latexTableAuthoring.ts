@@ -259,12 +259,16 @@ const WRAPPER_COMMANDS = signatures({
 });
 
 /** Lengths a wrapper may set locally without printing anything. */
-const TABLE_REGISTERS = [
-  /^(?:tabcolsep|arraycolsep|doublerulesep|extrarowheight)$/u,
-  /^(?:array|heavy|light|cmid)rulewidth$/u,
-  /^(?:(?:above|below)(?:captionskip|rulesep)|abovetopsep|belowbottomsep)$/u,
-  /^LT(?:pre|post|left|right|capwidth)$/u,
-];
+const TABLE_REGISTERS = new Set(
+  [
+    "tabcolsep arraycolsep arrayrulewidth doublerulesep extrarowheight",
+    "heavyrulewidth lightrulewidth cmidrulewidth aboverulesep belowrulesep",
+    "abovetopsep belowbottomsep abovecaptionskip belowcaptionskip",
+    "LTpre LTpost LTleft LTright LTcapwidth",
+  ]
+    .join(" ")
+    .split(" "),
+);
 
 export interface LatexTableNote {
   label: string;
@@ -320,7 +324,7 @@ export function latexTableWrapper(outside: string): { notes: LatexTableNote[] } 
       const assignment = /^\s*=\s*-?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|mm|cm|in|em|ex|bp|sp)?/u.exec(
         source.slice(at),
       );
-      if (!assignment || !TABLE_REGISTERS.some((register) => register.test(name))) return null;
+      if (!assignment || !TABLE_REGISTERS.has(name)) return null;
       at += assignment[0].length;
       continue;
     }
@@ -584,10 +588,7 @@ function hhlineColumns(spec: string) {
       body.repeat(Math.min(Number(n), 64)),
     );
   if (!/^[-=~|:#tb]*$/u.test(expanded)) return null;
-  return expanded
-    .split("")
-    .filter((char) => "-=~".includes(char))
-    .map((char) => char !== "~");
+  return [...expanded].filter((char) => "-=~".includes(char)).map((char) => char !== "~");
 }
 
 const ROW_PREFIX = signatures({
@@ -961,11 +962,12 @@ export function editLatexTable(
         !/^(?:\d+(?:\.\d+)?|\.\d+)(?:mm|cm|in|pt|em|\\linewidth)$/u.test(action.width.trim()))
     )
       return fail("Use a positive width such as 30mm or 0.3\\linewidth.");
-    const [letter, prefix] = {
-      center: ["c", "\\centering"],
-      right: ["r", "\\raggedleft"],
-      left: ["l", "\\raggedright"],
-    }[action.alignment];
+    const [letter, prefix] =
+      action.alignment === "center"
+        ? ["c", "\\centering"]
+        : action.alignment === "right"
+          ? ["r", "\\raggedleft"]
+          : ["l", "\\raggedright"];
     const value =
       action.wrapping === "natural"
         ? letter

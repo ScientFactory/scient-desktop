@@ -24,9 +24,9 @@ function level(item: string, style: string, suffix: string, nested?: string) {
     nested,
     style,
     suffix,
-    prefix: item === "part" ? "(" : "",
+    prefix: "",
     label: `${item}label`,
-    counter: item === "part" ? "partno" : item,
+    counter: item,
   };
 }
 
@@ -48,7 +48,7 @@ const checkboxes = {
 };
 const LEVELS = {
   questions: level("question", "decimal", ".", "parts"),
-  parts: level("part", "lower-alpha", ")", "subparts"),
+  parts: { ...level("part", "lower-alpha", ")", "subparts"), prefix: "(", counter: "partno" },
   subparts: level("subpart", "lower-roman", ".", "subsubparts"),
   subsubparts: level("subsubpart", "lower-greek", ")"),
 };
