@@ -7267,7 +7267,6 @@ function LatexVisualEditorReady(
     updateProcessingContext(props.sourceSnapshot.id, props.canEditRoot);
   }, [props.sourceSnapshot.id, props.canEditRoot]);
   const [typingTask] = useState(createEditorBackgroundTask);
-  const flushTypingRef = useRef<() => boolean>(() => true);
   const pendingSourceEdit = useRef<{
     expected: string;
     snapshot: LatexEditorSourceSnapshot;
@@ -7665,94 +7664,6 @@ function LatexVisualEditorReady(
     );
     return false;
   });
-  const flushSourceEditRef = useRef(flushSourceEdit);
-  const revealSourceAtPoint = useStableCallback(
-    (target: HTMLElement, point: { left: number; top: number }) => {
-      if (!selectionProps.current.onRevealSource) return;
-      if (sourceNavigationFrame.current !== null)
-        cancelAnimationFrame(sourceNavigationFrame.current);
-      const request = ++sourceNavigationRequest.current;
-      // Let normal word/cell selection finish before publishing drafts.
-      queueMicrotask(() => {
-        if (sourceNavigationRequest.current !== request || !selectionProps.current.onRevealSource)
-          return;
-        const math = activeMath.get();
-        if (!flushTypingRef.current() || (math && !math.flush()) || !flushSourceEditRef.current())
-          return;
-        // Read project ownership after React commits the published source.
-        sourceNavigationFrame.current = requestAnimationFrame(() => {
-          sourceNavigationFrame.current = null;
-          if (sourceNavigationRequest.current !== request) return;
-          const currentEditor = editorRef.current;
-          if (!currentEditor || currentEditor.isDestroyed) return;
-          const view = currentEditor.view;
-          const position = target.isConnected ? null : view.posAtCoords(point)?.pos;
-          const resolved = position != null ? view.state.doc.resolve(position) : null;
-          const replacement = resolved
-            ? view.nodeDOM(resolved.depth > 0 ? resolved.before(1) : resolved.pos)
-            : null;
-          const clicked = target.isConnected
-            ? target
-            : replacement instanceof HTMLElement
-              ? replacement
-              : null;
-          const snapshot = clicked ? captureSelection(clicked, point) : null;
-          const reveal = selectionProps.current.onRevealSource;
-          if (!reveal) return;
-          if (snapshot) reveal(snapshot.sourceOwner);
-          else
-            setNotice(
-              gt`This content could not be mapped to the current source. Try again after finishing the edit.`,
-            );
-        });
-      });
-    },
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for source-interaction and dblclick events on the split container DOM node until unmount
-  useEffect(() => {
-    const workspace = workspaceRef.current;
-    if (!workspace) return;
-    const split =
-      workspace.closest(".scient-latex-content") ?? workspace.closest("[data-latex-split]");
-    const cancel = () => {
-      sourceNavigationRequest.current += 1;
-      if (sourceNavigationFrame.current !== null)
-        cancelAnimationFrame(sourceNavigationFrame.current);
-      sourceNavigationFrame.current = null;
-    };
-    split?.addEventListener("scient-latex-source-interaction", cancel);
-    // Math owns pointer selection and suppresses the browser's dblclick.
-    // Its completed second tap reveals source through the same pipeline.
-    const reveal = (event: Event) => {
-      if (!(event instanceof CustomEvent) || !(event.target instanceof HTMLElement)) return;
-      const point = event.detail as { left: number; top: number };
-      revealSourceAtPoint(event.target, point);
-    };
-    workspace.addEventListener("scient-latex-reveal-source", reveal);
-    return () => {
-      workspace.removeEventListener("scient-latex-reveal-source", reveal);
-      split?.removeEventListener("scient-latex-source-interaction", cancel);
-    };
-  }, [revealSourceAtPoint]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the source-edit flush callback for the pagehide flush to call
-  useLayoutEffect(() => {
-    flushSourceEditRef.current = flushSourceEdit;
-  }, [flushSourceEdit]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flushes pending typing and drafts on pagehide and on unmount
-  useEffect(() => {
-    const flush = () => {
-      flushTypingRef.current();
-      flushSourceEditRef.current();
-      flushVisualDraft(props.draftKey);
-    };
-    window.addEventListener("pagehide", flush);
-    return () => {
-      window.removeEventListener("pagehide", flush);
-      flush();
-      cancelTyping.current?.();
-    };
-  }, [props.draftKey]);
-
   /** The projection block of a live top-level index; none for a pending paragraph. */
   const projectedBlockAt = useStableCallback((doc: ProseMirrorNode, index: number) => {
     const at = latexProjectionBlockIndex(doc, index);
@@ -7882,7 +7793,7 @@ function LatexVisualEditorReady(
       };
       reportDraft("source-publication", true);
       cancelSourcePublish.current?.();
-      cancelSourcePublish.current = afterEditorPaint(() => flushSourceEditRef.current());
+      cancelSourcePublish.current = afterEditorPaint(() => flushSourceEdit());
       setNotice(
         changed.materializedGenerator
           ? gt`The edited loop is now ordinary LaTeX. Its generated content can be edited independently.`
@@ -7891,11 +7802,6 @@ function LatexVisualEditorReady(
       return true;
     },
   );
-  const handleUpdateRef = useRef(handleUpdate);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the editor update handler for plugins to call
-  useLayoutEffect(() => {
-    handleUpdateRef.current = handleUpdate;
-  }, [handleUpdate]);
 
   const flushTyping = useStableCallback(() => {
     cancelConversion.current?.();
@@ -7912,17 +7818,14 @@ function LatexVisualEditorReady(
       return false;
     }
     const base = pendingSourceEdit.current?.expected ?? currentSource.current;
-    if (!flushSourceEditRef.current()) {
+    if (!flushSourceEdit()) {
       retainOwnTyping(base, doc);
       reportDraft("ordinary-text", true);
       return false;
     }
     while (pendingTypingEvents.current.length) {
       const previous = pendingTypingEvents.current[0]!;
-      if (
-        !handleUpdateRef.current(previous.doc, true, previous.ranges) ||
-        !flushSourceEditRef.current()
-      ) {
+      if (!handleUpdate(previous.doc, true, previous.ranges) || !flushSourceEdit()) {
         if (pendingTyping.current) {
           retainOwnTyping(base, doc);
           reportDraft("ordinary-text", true);
@@ -7934,7 +7837,7 @@ function LatexVisualEditorReady(
       if (editRanges.current?.base === previous.doc && editRanges.current.doc === previous.doc)
         editRanges.current = previous.since;
     }
-    if (!handleUpdateRef.current(doc, true) || !flushSourceEditRef.current()) {
+    if (!handleUpdate(doc, true) || !flushSourceEdit()) {
       if (pendingTyping.current) {
         retainOwnTyping(base, doc);
         reportDraft("ordinary-text", true);
@@ -7949,10 +7852,91 @@ function LatexVisualEditorReady(
     else retainOwnTyping(base, doc);
     return true;
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the typing flush callback for scheduled flushes to call
-  useLayoutEffect(() => {
-    flushTypingRef.current = flushTyping;
-  }, [flushTyping]);
+
+  // Commands need both the typed text and any resulting source edit published.
+  const commitTyping = useStableCallback(() => flushTyping() && flushSourceEdit());
+
+  const revealSourceAtPoint = useStableCallback(
+    (target: HTMLElement, point: { left: number; top: number }) => {
+      if (!selectionProps.current.onRevealSource) return;
+      if (sourceNavigationFrame.current !== null)
+        cancelAnimationFrame(sourceNavigationFrame.current);
+      const request = ++sourceNavigationRequest.current;
+      // Let normal word/cell selection finish before publishing drafts.
+      queueMicrotask(() => {
+        if (sourceNavigationRequest.current !== request || !selectionProps.current.onRevealSource)
+          return;
+        const math = activeMath.get();
+        if (!flushTyping() || (math && !math.flush()) || !flushSourceEdit()) return;
+        // Read project ownership after React commits the published source.
+        sourceNavigationFrame.current = requestAnimationFrame(() => {
+          sourceNavigationFrame.current = null;
+          if (sourceNavigationRequest.current !== request) return;
+          const currentEditor = editorRef.current;
+          if (!currentEditor || currentEditor.isDestroyed) return;
+          const view = currentEditor.view;
+          const position = target.isConnected ? null : view.posAtCoords(point)?.pos;
+          const resolved = position != null ? view.state.doc.resolve(position) : null;
+          const replacement = resolved
+            ? view.nodeDOM(resolved.depth > 0 ? resolved.before(1) : resolved.pos)
+            : null;
+          const clicked = target.isConnected
+            ? target
+            : replacement instanceof HTMLElement
+              ? replacement
+              : null;
+          const snapshot = clicked ? captureSelection(clicked, point) : null;
+          const reveal = selectionProps.current.onRevealSource;
+          if (!reveal) return;
+          if (snapshot) reveal(snapshot.sourceOwner);
+          else
+            setNotice(
+              gt`This content could not be mapped to the current source. Try again after finishing the edit.`,
+            );
+        });
+      });
+    },
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for source-interaction and dblclick events on the split container DOM node until unmount
+  useEffect(() => {
+    const workspace = workspaceRef.current;
+    if (!workspace) return;
+    const split =
+      workspace.closest(".scient-latex-content") ?? workspace.closest("[data-latex-split]");
+    const cancel = () => {
+      sourceNavigationRequest.current += 1;
+      if (sourceNavigationFrame.current !== null)
+        cancelAnimationFrame(sourceNavigationFrame.current);
+      sourceNavigationFrame.current = null;
+    };
+    split?.addEventListener("scient-latex-source-interaction", cancel);
+    // Math owns pointer selection and suppresses the browser's dblclick.
+    // Its completed second tap reveals source through the same pipeline.
+    const reveal = (event: Event) => {
+      if (!(event instanceof CustomEvent) || !(event.target instanceof HTMLElement)) return;
+      const point = event.detail as { left: number; top: number };
+      revealSourceAtPoint(event.target, point);
+    };
+    workspace.addEventListener("scient-latex-reveal-source", reveal);
+    return () => {
+      workspace.removeEventListener("scient-latex-reveal-source", reveal);
+      split?.removeEventListener("scient-latex-source-interaction", cancel);
+    };
+  }, [revealSourceAtPoint]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flushes pending typing and drafts on pagehide and on unmount
+  useEffect(() => {
+    const flush = () => {
+      flushTyping();
+      flushSourceEdit();
+      flushVisualDraft(props.draftKey);
+    };
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+      cancelTyping.current?.();
+    };
+  }, [props.draftKey, flushTyping, flushSourceEdit]);
 
   const queueTyping = useStableCallback((doc: ProseMirrorNode) => {
     cancelConversion.current?.();
@@ -7964,7 +7948,7 @@ function LatexVisualEditorReady(
     typingTask.schedule(() => {
       cancelTyping.current = null;
       const finish = () => {
-        if (!flushTypingRef.current()) return;
+        if (!flushTyping()) return;
         const editor = editorRef.current;
         if (!editor || editor.isDestroyed || editor.view.composing || editor.state.doc !== doc)
           return;
@@ -7993,8 +7977,7 @@ function LatexVisualEditorReady(
         return;
       }
       const editor = editorRef.current;
-      if (!editor || editor.isDestroyed || editor.view.composing || !flushSourceEditRef.current())
-        return;
+      if (!editor || editor.isDestroyed || editor.view.composing || !flushSourceEdit()) return;
       const expected = currentSource.current;
       const snapshot = currentSnapshot.current;
       const document = projection.current;
@@ -8162,7 +8145,7 @@ function LatexVisualEditorReady(
         ) {
           const previous = pendingTyping.current;
           if (
-            !flushTypingRef.current() &&
+            !flushTyping() &&
             pendingTyping.current === previous &&
             pendingTypingEvents.current.at(-1)?.doc !== previous
           )
@@ -8295,7 +8278,7 @@ function LatexVisualEditorReady(
       return true;
     }
     // Settle pending typing before validating a structural command.
-    if (!flushTypingRef.current() || !flushSourceEditRef.current()) {
+    if (!commitTyping()) {
       refusedChanges.current++;
       setNotice(
         (previous) =>
@@ -8881,7 +8864,7 @@ function LatexVisualEditorReady(
     onUpdate: ({ editor: updated }) => {
       const doc = updated.state.doc;
       if (ordinaryDocuments.current.has(doc)) queueTyping(doc);
-      else handleUpdateRef.current(doc);
+      else handleUpdate(doc);
     },
     onSelectionUpdate: ({ transaction }) => {
       if (transaction.getMeta("uiEvent") !== "cut") lastCut.current = null;
@@ -8917,7 +8900,7 @@ function LatexVisualEditorReady(
         transaction.steps.some((step) => step instanceof LatexSourceStep) &&
         transaction.doc.eq(transaction.before)
       )
-        handleUpdateRef.current(updated.state.doc);
+        handleUpdate(updated.state.doc);
       if (
         (transaction.docChanged || transaction.selectionSet || transaction.storedMarksSet) &&
         !ordinaryDocuments.current.has(updated.state.doc) &&
@@ -8997,10 +8980,6 @@ function LatexVisualEditorReady(
         props.compiledBibliography,
       ),
     [editor, props.sourceSnapshot.setupSource, props.compiledBibliography],
-  );
-  // Replace all writes each text block to the source before it edits the next.
-  const commitTyping = useStableCallback(
-    () => flushTypingRef.current() && flushSourceEditRef.current(),
   );
   const find = useLatexVisualSearch(editor, !readOnly, commitTyping);
   // Search is a field in the reader controls; the full find and replace bar
@@ -9553,13 +9532,13 @@ function LatexVisualEditorReady(
         field.blur();
       editor?.commands.blur();
       activeMath.get()?.dismiss();
-      const typingFinished = flushTypingRef.current();
-      const sourceFinished = flushSourceEditRef.current();
+      const typingFinished = flushTyping();
+      const sourceFinished = flushSourceEdit();
       const rawFinished = finishRawCheckpoint.current();
       return typingFinished && sourceFinished && rawFinished && pendingFields.current.size === 0;
     });
     return () => registerFinishEditing?.(null);
-  }, [editor, registerFinishEditing, activeMath]);
+  }, [editor, registerFinishEditing, activeMath, flushTyping, flushSourceEdit]);
 
   const registerBackgroundCommit = props.registerBackgroundCommit;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the background-commit inspector with the parent registry until unmount
@@ -9583,13 +9562,13 @@ function LatexVisualEditorReady(
           .querySelectorAll("[data-table-cell]")
           .forEach((field) => field.dispatchEvent(new Event("scient-latex-flush-field")));
         activeMath.get()?.flush();
-        flushTypingRef.current();
-        flushSourceEditRef.current();
+        flushTyping();
+        flushSourceEdit();
         return state();
       },
     });
     return () => registerBackgroundCommit?.(null);
-  }, [editor, registerBackgroundCommit, activeMath]);
+  }, [editor, registerBackgroundCommit, activeMath, flushTyping, flushSourceEdit]);
 
   const onEditingChange = props.onEditingChange;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports editing ended to the parent through its imperative callback on unmount
@@ -9706,7 +9685,7 @@ function LatexVisualEditorReady(
     return nodes.length > 0;
   };
   const captureInsertion = () => {
-    if (!editor || textReadOnly || !flushTypingRef.current()) return false;
+    if (!editor || textReadOnly || !flushTyping()) return false;
     insertionTarget.current = { doc: editor.state.doc, selection: editor.state.selection };
     return true;
   };
@@ -9794,13 +9773,7 @@ function LatexVisualEditorReady(
     caret?: number,
     quiet = false,
   ) => {
-    if (
-      !editor ||
-      readOnly ||
-      !flushTypingRef.current() ||
-      !flushSourceEditRef.current() ||
-      currentSource.current !== edit.source
-    )
+    if (!editor || readOnly || !commitTyping() || currentSource.current !== edit.source)
       return false;
     if (
       [...pendingFields.current].some(
@@ -9844,9 +9817,7 @@ function LatexVisualEditorReady(
     }
     quietAdmission.current = false;
     editor.view.dispatch(closeHistory(editor.state.tr));
-    return (
-      refusedChanges.current === refused && history.inverse !== null && flushSourceEditRef.current()
-    );
+    return refusedChanges.current === refused && history.inverse !== null && flushSourceEdit();
   };
   /** The current source blocks, for formatting written around their exact bytes. */
   const formattingSource = (): LatexBlockSource | null => {
@@ -9868,8 +9839,7 @@ function LatexVisualEditorReady(
     plan: (context: LatexBlockSource, target: LatexBlockTarget) => LatexSourceEdit | null,
     quiet = false,
   ) => {
-    if (!editor || textReadOnly || !flushTypingRef.current() || !flushSourceEditRef.current())
-      return false;
+    if (!editor || textReadOnly || !commitTyping()) return false;
     const context = formattingSource();
     const target = context && latexBlockTarget(editor.state.doc, context.projection, first, last);
     const edit = target && plan(context, target);
@@ -10064,7 +10034,7 @@ function LatexVisualEditorReady(
 
   /** Wraps the selected paragraphs in `environment`, or removes their wrapper for null. */
   const setTextBlockEnvironment = (environment: LatexTextBlockEnvironment | null) => {
-    if (!editor || !flushTypingRef.current()) return;
+    if (!editor || !flushTyping()) return;
     const target = latexTextBlockSelection(editor.state);
     // Where the caret is in the first block, kept when that block becomes a field.
     const caret = editor.state.selection.$head;
@@ -10582,7 +10552,7 @@ function LatexVisualEditorReady(
     });
   }, [editor, shortcutAction]);
   const renameDocumentLabel = (before: string, after: string, fieldId?: string) => {
-    if (!editor || !flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+    if (!editor || !commitTyping()) return false;
     const expected = currentSource.current;
     const result = renameLatexLabel(expected, before, after);
     if ("error" in result) {
@@ -10605,7 +10575,7 @@ function LatexVisualEditorReady(
   };
   /** Pasted bytes written where typing at the caret goes, when the result reads as `nodes` there. */
   const pasteExactSource = (bytes: string, nodes: readonly JSONContent[]) => {
-    if (!editor || !flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+    if (!editor || !commitTyping()) return false;
     const { state } = editor;
     const fragment = ProseMirrorFragment.fromArray(
       nodes.map((node) => editor.schema.nodeFromJSON(node)),
@@ -10638,7 +10608,7 @@ function LatexVisualEditorReady(
   };
   /** Whole items taken out, put between items at a position, or both; refused outside a list. */
   const carryListItems = (removed: LatexCarriedItems | null, put: LatexItemsPut | null) => {
-    if (!editor || !flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+    if (!editor || !commitTyping()) return false;
     const source = currentSource.current;
     const place = put
       ? latexItemPlace(editor.state.doc, put.position, projection.current, source, put.opener)
@@ -10663,7 +10633,7 @@ function LatexVisualEditorReady(
     carryItems.current = carryListItems;
   });
   const addTitleBlock = () => {
-    if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
+    if (!commitTyping()) return;
     const expected = currentSource.current;
     const prepared = prepareLatexDocumentTitle(expected);
     if (!prepared) {
@@ -10675,7 +10645,7 @@ function LatexVisualEditorReady(
     if (commitDocumentSource(prepared.edit)) focusTitleField("title");
   };
   const openTitleField = (field: "title" | "author" | "date") => {
-    if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
+    if (!commitTyping()) return;
     const title = projection.current.blocks.find((block) => block.node.attrs?.kind === "title");
     if (!title) {
       if (!props.source.includes("\\begin{document}") && props.onOpenRoot) {
@@ -10715,7 +10685,7 @@ function LatexVisualEditorReady(
     );
   };
   const openReferenceManager = useStableCallback((key?: string) => {
-    if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
+    if (!commitTyping()) return;
     setReferencesRequest((previous) => ({
       ...(key ? { key } : {}),
       sequence: previous.sequence + 1,
@@ -10724,7 +10694,7 @@ function LatexVisualEditorReady(
   });
   const applyBibliographyDocument = useStableCallback(
     async (id: string, expected: string, next: string) => {
-      if (readOnly || !flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+      if (readOnly || !commitTyping()) return false;
       if ([...pendingFields.current].some((field) => field !== "references")) {
         setNotice(gt`Finish the current document field before saving a reference.`);
         return false;
@@ -10804,7 +10774,7 @@ function LatexVisualEditorReady(
    */
   const ensureResultPreambleLine = (line: string, present: RegExp) => {
     if (!editor || readOnly || !resultSelectionReady()) return false;
-    if (!flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+    if (!commitTyping()) return false;
     if (present.test(currentSetupSource.current ?? "")) return true;
     const expected = currentSource.current;
     const root = currentSnapshot.current.rootSource;
@@ -10864,7 +10834,7 @@ function LatexVisualEditorReady(
         settingsSourceAfterClose.current = true;
       }}
       onApply={(draft, original) => {
-        if (!flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+        if (!commitTyping()) return false;
         const expected = currentSource.current;
         const root = currentSnapshot.current.rootSource;
         const ownRoot = root == null || root === expected;
@@ -11449,7 +11419,7 @@ function LatexVisualEditorReady(
       return false;
     // Writing done since must be part of the source the user compared. If any
     // of it was still unconverted or unpublished, the comparison is out of date.
-    if (!flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+    if (!commitTyping()) return false;
     if (currentSource.current !== comparedSource) return false;
     // Saved against the exact source the user compared. If the file moved
     // since, the revision-checked save refuses and the bar shows the new state.
@@ -11531,7 +11501,7 @@ function LatexVisualEditorReady(
       setNotice(gt`Apply or cancel this LaTeX draft before opening another block.`);
       return;
     }
-    if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
+    if (!commitTyping()) return;
     if (!editor) return;
     // Source IDs reflect the previous projection until the next renderer install.
     // The node view's live position follows insertions and deletions immediately.
@@ -11607,7 +11577,7 @@ function LatexVisualEditorReady(
     remove: (position: number, original: string) => {
       if (!editor || readOnly || !editor.isEditable || editor.isDestroyed) return;
       if (rawInputAccepted.current) return;
-      if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
+      if (!commitTyping()) return;
       const ownDraft = blockSource?.position === position;
       if (
         deferredSource.current ||
@@ -11717,7 +11687,7 @@ function LatexVisualEditorReady(
   const applySourcePiece = useStableCallback(
     (position: number, original: string, draft: string, owner?: string): boolean => {
       if (!editor || readOnly || !editor.isEditable || editor.isDestroyed) return false;
-      if (!flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+      if (!commitTyping()) return false;
       const doc = editor.state.doc;
       if (position < 0 || position >= doc.content.size) return false;
       const node = doc.nodeAt(position);
@@ -11816,7 +11786,7 @@ function LatexVisualEditorReady(
         }
         releasePieceInput(true);
       }
-      if (!flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+      if (!commitTyping()) return false;
       const node = editor.state.doc.nodeAt(position);
       if (!node || !isLatexGuardedAtom(node) || node.attrs.raw !== original) return false;
       pieceInput.current = { interaction: randomUUID(), recovery: null, persisted: null };
@@ -11854,7 +11824,7 @@ function LatexVisualEditorReady(
         releasePieceInput(false);
         return true;
       }
-      if (!flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+      if (!commitTyping()) return false;
       // Apply writes over the bytes it was opened on, or nothing.
       if (
         deferredSource.current ||
@@ -12296,7 +12266,7 @@ function LatexVisualEditorReady(
   };
   const canAddTitle = !displayedTitle && prepareLatexDocumentTitle(props.source) !== null;
   const openDocumentSettings = (section: LatexDocumentSettingsSection) => {
-    if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
+    if (!commitTyping()) return;
     setSettingsSection(section);
     setSettingsOpen(true);
   };
