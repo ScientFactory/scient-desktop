@@ -2,6 +2,7 @@ import "../../index.css";
 import "./scient-latex.css";
 import { Profiler, useState } from "react";
 import type { Editor } from "@tiptap/core";
+import { closeHistory } from "@tiptap/pm/history";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
@@ -16,8 +17,23 @@ import {
 } from "./latexVisualTestOwner";
 import { clearVisualDraft } from "./visualDrafts";
 import { clearTypingDraft } from "./visualTyping";
+import { isMacKeyboard } from "../keyboard/keys";
 
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
+
+// Refuse a particular intermediate document, even when the final one could be written.
+vi.mock("./latexVisualDocument", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./latexVisualDocument")>();
+  return {
+    ...actual,
+    applyLatexVisualDocumentChange: (
+      ...args: Parameters<typeof actual.applyLatexVisualDocumentChange>
+    ) =>
+      args[2].content?.[0]?.content?.[0]?.text === "AlphaxQ."
+        ? null
+        : actual.applyLatexVisualDocumentChange(...args),
+  };
+});
 
 // Publication renders the editor with the new source. How often it runs while
 // keys arrive depends on the machine's speed, so it waits until typing ends.
@@ -48,19 +64,25 @@ vi.mock("./editorBackgroundTask", async (importOriginal) => {
   };
 });
 
+function releasePublication() {
+  publication.held = false;
+  for (const release of publication.waiting) release();
+  publication.waiting.clear();
+}
+
 /** Types `keys` with publication held; returns the React commits the keys caused. */
 async function typeCounting(renders: { count: number }, keys: string, afterKey = () => {}) {
   renders.count = 0;
   publication.held = true;
-  for (const key of keys) {
-    await userEvent.keyboard(key);
-    await act(afterKey);
+  try {
+    for (const key of keys) {
+      await userEvent.keyboard(key);
+      await act(afterKey);
+    }
+    return renders.count;
+  } finally {
+    releasePublication();
   }
-  const count = renders.count;
-  publication.held = false;
-  for (const release of publication.waiting) release();
-  publication.waiting.clear();
-  return count;
 }
 
 const KEY = "typing-renders";
@@ -289,6 +311,86 @@ describe("typing in LaTeX Visual", () => {
     expect(host.querySelector(".scient-latex-visual-notice")).toBeNull();
     expect(paper()).toEqual(origin);
   });
+
+  it.each(["pause", "Save", "close"])(
+    "publishes queued typing in undo order on %s",
+    async (finish) => {
+      using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+      const original = document_("Alpha.");
+      const saved = { source: document_("Alphaxyz."), edits: 3 };
+      const mounted = await mountAt(original, "Alpha");
+      const {
+        editor: { view },
+        shown,
+      } = mounted;
+      publication.held = true;
+      try {
+        await using _editor = mounted;
+        await userEvent.keyboard("x");
+        // Simulate queued keys arriving more than one undo interval apart without sleeping.
+        for (const key of ["y", "z"]) {
+          await act(() => view.dispatch(closeHistory(view.state.tr)));
+          await userEvent.keyboard(key);
+        }
+        expect(shown).toEqual({ source: original, edits: 0 });
+        if (finish !== "close") {
+          if (finish === "Save") await act(() => expect(mounted.save()).toBe(true));
+          releasePublication();
+          if (finish === "pause") await expect.poll(() => shown).toEqual(saved);
+          else expect(shown).toEqual(saved);
+          for (const suffix of ["xy", "x", ""]) {
+            await userEvent.keyboard(isMacKeyboard() ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}");
+            await expect.poll(() => shown.source).toBe(document_(`Alpha${suffix}.`));
+          }
+        }
+      } finally {
+        releasePublication();
+      }
+      if (finish === "close") expect(shown).toEqual(saved);
+    },
+  );
+
+  it.each(["available", "full"])(
+    "keeps later keys after a refused undo step with storage %s",
+    async (storage) => {
+      using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+      await using mounted = await mountAt(document_("Alpha."), "Alpha");
+      const { view } = mounted.editor;
+      const parked = `scient:latex-visual-draft:recovered:${KEY}`;
+      const write = Storage.prototype.setItem;
+      using _storage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+        this: Storage,
+        key,
+        value,
+      ) {
+        if (storage === "full" && key === parked)
+          throw new DOMException("Full", "QuotaExceededError");
+        write.call(this, key, value);
+      });
+      publication.held = true;
+      try {
+        for (const key of ["x", "Q", "zz"]) {
+          await act(() => view.dispatch(closeHistory(view.state.tr)));
+          await userEvent.keyboard(key);
+        }
+        await act(() => expect(mounted.save()).toBe(false));
+        expect(mounted.shown).toEqual({ source: document_("Alphax."), edits: 1 });
+        const button = document.querySelector<HTMLButtonElement>(
+          '.scient-latex-visual-recovery [data-closed-label="View"]',
+        );
+        expect(button).not.toBeNull();
+        await act(() => button!.click());
+        expect(document.querySelector('[aria-label="Recovered writing"]')?.textContent).toBe(
+          "AlphaxQzz.",
+        );
+        if (storage === "available") expect(localStorage.getItem(parked)).toContain("AlphaxQzz.");
+        else expect(mounted.editor.isEditable).toBe(false);
+      } finally {
+        releasePublication();
+        localStorage.removeItem(parked);
+      }
+    },
+  );
 
   it("renders nothing for a key or its page plan", async () => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };

@@ -423,7 +423,16 @@ can be newer than the accepted source. The small draft indicator refers to that
 unpublished input, not to successful disk saving.
 
 Ordinary prose conversion is coalesced after paint with a 120 ms quiet period and
-a 1000 ms maximum batching wait. Text/math fields use a 180 ms quiet period;
+a 1000 ms maximum batching wait. When ProseMirror starts another undo step
+during a burst, Visual queues the previous document and its edit ranges.
+Publication drains those steps in order so Undo can restore each one. Saving
+or closing the editor also drains the queue. If the writer refuses an intermediate
+step, each later document still includes the refused edit. Visual preserves
+the latest full snapshot for copying at that point, without writing a draft on
+each successful flush. If the recovery store is full, the copy is available
+only in the open editor.
+
+Text/math fields use a 180 ms quiet period;
 rich cells use 120 ms, also with a maximum batching wait. Composition and
 unfinished math commands wait for completion. These scheduling values are not
 input-latency guarantees. Explicit structure operations and required flushes can

@@ -1568,6 +1568,10 @@ If the current file was deleted while the editor held unsaved text, the notice
 can offer **Recreate file**. Check the intended folder before
 choosing that action. A failed recreation leaves the text in the editor.
 
+If Visual cannot save an edit in the middle of a burst of typing, choose
+**View** under **Unsaved text** to copy the later text too. If recovery storage
+is full, copy it before you close the document.
+
 If a Visual edit cannot synchronize to LaTeX, its notice can offer **Open Source**,
 **Keep draft** and **Discard draft**. Try correcting the edit or Undo while the
 input remains available. Keep draft leaves the local writing in place; it does

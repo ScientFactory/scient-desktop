@@ -507,6 +507,12 @@ export function parseTypingDraft(stored: string): TypingDraft | null {
   }
 }
 
+export function typingSnapshot(baseSource: string, doc: DocumentNode): string {
+  return storedTypingSnapshot(
+    `{"baseSource":${JSON.stringify(baseSource)},"content":${serializedVisualDocument(doc)}}`,
+  );
+}
+
 /**
  * Used after paint or on exit, never on the ordinary input path. Returns the
  * identity of the snapshot it stored, so the writer can later remove exactly
@@ -519,9 +525,7 @@ export function retainTypingDraft(
   previousIdentity: string | null = null,
 ): string | null {
   try {
-    const stored = storedTypingSnapshot(
-      `{"baseSource":${JSON.stringify(baseSource)},"content":${serializedVisualDocument(doc)}}`,
-    );
+    const stored = typingSnapshot(baseSource, doc);
     const occupant = localStorage.getItem(keyFor(key));
     if (occupant !== null && occupant !== previousIdentity && occupant !== stored) {
       // Another window may own the only durable copy of this writing.

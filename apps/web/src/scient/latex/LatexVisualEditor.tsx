@@ -386,6 +386,8 @@ import {
   parkUninstalledTypingDraft,
   parkUnpublishedSource,
   parkUnappliedInput,
+  parkUnconvertedInput,
+  readableSnapshotText,
   parkVisualFieldDrafts,
   readStartupRecovery,
   readStoredRecovery,
@@ -397,6 +399,7 @@ import {
   discardTypingDraft,
   isSourceOwnedTyping,
   retainTypingDraft,
+  typingSnapshot,
   rebindVisualTypingContent,
   reconcileVisualPendingContent,
 } from "./visualTyping";
@@ -7356,8 +7359,7 @@ function LatexVisualEditorReady(
     | null
   >(null);
   const pendingTyping = useRef<ProseMirrorNode | null>(null);
-  // Documents awaiting publication when IME prevents settling an earlier PM
-  // undo event. Undo itself remains exclusively in ProseMirror history.
+  // Immutable documents at undo boundaries within a typing burst. ProseMirror owns Undo.
   const pendingTypingEvents = useRef<LatexQueuedEdits[]>([]);
   const cancelTyping = useRef<(() => void) | null>(null);
   const cancelConversion = useRef<(() => void) | null>(null);
@@ -7818,7 +7820,18 @@ function LatexVisualEditorReady(
     cancelTyping.current?.();
     cancelConversion.current?.();
     cancelTyping.current = cancelConversion.current = null;
-    if (recoveryUnpublished.current)
+    const latest = pendingTyping.current;
+    if (latest && pendingTypingEvents.current.length) {
+      // Later steps include the refused one. Keep the complete burst for copying without
+      // reapplying it to source or replacing another window's live draft.
+      setRecovery(
+        parkUnconvertedInput(
+          props.draftKey,
+          readableSnapshotText(visualDocumentJson(latest)),
+          typingSnapshot(currentSource.current, latest),
+        ),
+      );
+    } else if (recoveryUnpublished.current)
       setRecovery(parkUninstalledTypingDraft(props.draftKey, undefined, props.projectRecovery));
     recoveryUnpublished.current = false;
     const revert = () => {
@@ -8250,19 +8263,15 @@ function LatexVisualEditorReady(
           );
       }
       if (ordinaryDocuments.current.has(nextState.doc)) {
-        // Conversion may coalesce typing, never separate native PM
-        // undo events. Settle the previous event before this one is queued.
+        // Conversion may coalesce typing, never separate native PM undo events. The previous
+        // event is queued with its ranges and published after the keys, not between them.
         if (
           pendingTyping.current &&
           pendingTyping.current !== nextState.doc &&
           undoDepth(previousState) !== undoDepth(nextState)
         ) {
           const previous = pendingTyping.current;
-          if (
-            !flushTyping() &&
-            pendingTyping.current === previous &&
-            pendingTypingEvents.current.at(-1)?.doc !== previous
-          )
+          if (pendingTypingEvents.current.at(-1)?.doc !== previous)
             pendingTypingEvents.current.push(
               latexEditsQueued(pendingTypingEvents.current, editRanges.current, previous),
             );

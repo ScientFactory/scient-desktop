@@ -496,13 +496,22 @@ export function parkUnappliedInput(
   interactionId: string,
   previous: LatexVisualRecovery | null,
 ): LatexVisualRecovery {
-  const entry: ParkedEntry = {
-    origin: "typing",
-    source: null,
+  return parkUnconvertedInput(
+    key,
     text,
-    baseRevision: null,
-    snapshot: JSON.stringify({ kind: "raw-input", interactionId }),
-  };
+    JSON.stringify({ kind: "raw-input", interactionId }),
+    previous,
+  );
+}
+
+/** Keep the full refused input apart from live draft slots, even when another window owns them. */
+export function parkUnconvertedInput(
+  key: string,
+  text: string,
+  snapshot: string,
+  previous?: LatexVisualRecovery | null,
+): LatexVisualRecovery {
+  const entry: ParkedEntry = { origin: "typing", source: null, text, baseRevision: null, snapshot };
   const identity = serialize(entry);
   const remaining = readParked(key)
     .map((item) => item.identity)
