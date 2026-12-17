@@ -2389,6 +2389,15 @@ Visual mode reuses the existing controlled file editor and save coordinator;
 preserve the controlled-editor export and optional save debounce rather than
 forking persistence. Its interaction host stays in the source-neutral PDF reader.
 
+The workspace pins and patches `prosemirror-view@1.42.3`. Visual creates
+thousands of block decorations on long papers. The patch skips repeated
+inline scans on sets without inline decorations and reuses the child index
+for ordered validation on large immutable parents. It affects Markdown and
+other ProseMirror views too. When upgrading, check both JS entry points,
+backwards lookups, mixed inline and block decorations, table navigation,
+and the Visual typing benchmark. Remove the patch when upstream handles
+both scans within the same interaction budget.
+
 Browser HTML-to-PDF export prints the selected live tab through its physical owner:
 `apps/desktop/src/scient/documentExport` for native desktop tabs, or the environment's
 `ServerBrowser` for streamed server tabs. Publication remains under
