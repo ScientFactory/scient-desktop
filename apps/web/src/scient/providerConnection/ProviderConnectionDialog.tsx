@@ -242,7 +242,6 @@ function AssistedProviderConnectionDialog(props: ProviderConnectionDialogContent
   const isConnected = isProviderAccountPresentedAsConnected(props.provider);
   const isAntigravity = props.provider.driver === "antigravity";
   const isClaude = props.provider.driver === "claudeAgent";
-  const isGrok = props.provider.driver === "grok";
   const isDroid = props.provider.driver === "droid";
   const isCursor = props.provider.driver === "cursor";
   const isPi = props.provider.driver === "pi";
@@ -296,15 +295,13 @@ function AssistedProviderConnectionDialog(props: ProviderConnectionDialogContent
                 ? gt`Install Antigravity and connect your Google subscription.`
                 : isClaude
                   ? gt`Connect and manage your Claude account.`
-                  : isGrok
-                    ? gt`Install Grok and connect your existing subscription.`
-                    : isDroid
-                      ? gt`Install Droid and connect your Factory account.`
-                      : isCursor
-                        ? gt`Connect and manage your Cursor account.`
-                        : props.provider.driver === "codex"
-                          ? gt`Connect and manage your existing ChatGPT subscription.`
-                          : gt`Manage ${{ provider: assistedDisplayName }}'s runtime and model connections.`}
+                  : isDroid
+                    ? gt`Install Droid and connect your Factory account.`
+                    : isCursor
+                      ? gt`Connect and manage your Grok Build account.`
+                      : props.provider.driver === "codex"
+                        ? gt`Connect and manage your existing ChatGPT subscription.`
+                        : gt`Manage ${{ provider: assistedDisplayName }}'s runtime and model connections.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel spacing="compact">

@@ -660,7 +660,7 @@ it.effect(
             makeTestLayer({
               state,
               idleTimeoutMs: 1_000,
-              driver: ProviderDriverKind.make("grok"),
+              driver: ProviderDriverKind.make("droid"),
               mcpConfigs,
               serverSettingsLayer: settingsLayer,
               extensionsLayer: Layer.merge(

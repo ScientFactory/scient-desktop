@@ -16,7 +16,6 @@ const SCIENT_AWARENESS_DELIVERY = {
   cursor: "first-prompt",
   droid: "system-prompt-append",
   fx: "first-prompt",
-  grok: "rules-append",
   kiro: "first-prompt",
   // Muse has no system seam: the first turn carries it, and a changed one again.
   muse: "first-turn-and-on-change",

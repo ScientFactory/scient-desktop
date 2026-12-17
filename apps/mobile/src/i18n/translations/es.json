@@ -4915,6 +4915,7 @@
   "d9d985895fec59a3": "Tu configuración de Claude desactiva el modo automático.",
   "ee9ff58cbf4e181d": "La configuración de Claude de este proyecto desactiva el modo automático.",
   "4066a6fa46581d96": "La configuración de Claude desactiva el modo automático.",
+  "50d1e3c0765b2cc7": "Grok Build no puede restringir el acceso a los archivos en Windows.",
   "38a44e5419e8155a": [
     "La política de ",
     ["organization"],
@@ -9137,7 +9138,7 @@
   "89e943b7b71b1bef": "Esta conexión no tiene acceso al diagnóstico ni al uso.",
   "9f57a1daf0a75a15": "Historial de sesiones e inicio de sesión",
   "a8c1a1e41c6653b5": "Base de datos de uso y clave de Go",
-  "38d3b175ee996092": "Uso de la cuenta desde Cursor",
+  "ecd9aae1a8d3b727": "Uso de la cuenta desde Grok Build",
   "991b6ef93df44316": "Historial de sesiones",
   "ffe2543835965fb9": ["Actualizando ", ["provider"], "…"],
   "5bf4e4a7d3901fc7": ["Actualizando ", ["count"], " proveedores…"],

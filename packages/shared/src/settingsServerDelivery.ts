@@ -16,7 +16,6 @@ const ACP_DRIVERS: ReadonlySet<string> = new Set([
   "antigravity",
   "droid",
   "fx",
-  "grok",
   "kiro",
 ]);
 /**

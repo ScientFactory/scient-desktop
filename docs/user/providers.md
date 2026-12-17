@@ -1,7 +1,7 @@
 # Providers in Scient
 
 A provider supplies the AI models that work inside Scient. For example, you
-can connect Scient Agent, Codex, Claude, Cursor, Grok, Droid, Antigravity, Pi, or Oh My Pi, then choose an
+can connect Scient Agent, Codex, Claude, Grok Build, Droid, Antigravity, Pi, or Oh My Pi, then choose an
 available model for each conversation. Different providers can have different
 models, tools, account requirements, and usage limits.
 
@@ -158,7 +158,7 @@ In onboarding, **Install & sign in** starts sign-in when the local installation 
 you can keep that account. Connect as many providers as you want, then select **Continue**.
 
 In **Settings > Providers** and in onboarding, **Sign in** starts the browser flow directly for
-Codex, Cursor, Antigravity and Claude subscriptions. For Claude Console, open **Manage** and
+Codex, Grok Build, Antigravity and Claude subscriptions. For Claude Console, open **Manage** and
 choose the Console option. Claude opens its own browser. If you need to enter a code, Scient
 keeps a card available while you finish in the browser. Scient Agent lets you choose the model
 account to connect. While a sign-in waits for a code,
@@ -228,9 +228,8 @@ You can still use an installation administered directly on the server when that 
 - [Codex](./providers-codex.md)
 - [Claude](./providers-claude.md)
 - [Antigravity](./providers-antigravity.md)
-- [Grok](./providers-grok.md)
+- [Grok Build](./providers-grok.md)
 - [Droid](./providers-droid.md)
-- [Cursor](./providers-cursor.md)
 - [Pi](./providers-pi.md)
 - [Oh My Pi](./providers-omp.md)
 

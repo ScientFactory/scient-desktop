@@ -1194,24 +1194,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings 
       const serverConfig = yield* ServerConfig.ServerConfig;
       const fileSystem = yield* FileSystem.FileSystem;
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      const grokId = ProviderInstanceId.make("grok");
-      yield* recordProviderUsage("grok");
+      const openCodeId = ProviderInstanceId.make("opencode");
+      yield* recordProviderUsage("opencode");
 
-      assert.isTrue((yield* serverSettings.getSettings).providerInstances[grokId]?.enabled);
+      assert.isTrue((yield* serverSettings.getSettings).providerInstances[openCodeId]?.enabled);
       const settings = yield* serverSettings.updateSettings({
         providerInstances: {
-          [grokId]: {
-            driver: ProviderDriverKind.make("grok"),
+          [openCodeId]: {
+            driver: ProviderDriverKind.make("opencode"),
             enabled: false,
             config: {},
           },
         },
       });
-      assert.isFalse(settings.providerInstances[grokId]?.enabled);
+      assert.isFalse(settings.providerInstances[openCodeId]?.enabled);
 
       const persisted = JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath));
       assert.isUndefined(persisted.providers);
-      assert.isFalse(persisted.providerInstances.grok.enabled);
+      assert.isFalse(persisted.providerInstances.opencode.enabled);
     }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 

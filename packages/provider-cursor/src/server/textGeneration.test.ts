@@ -236,8 +236,7 @@ describe("CursorTextGeneration", () => {
       status: "error",
       error: { message: "Raw Cursor usage text", code: "PRO_USER_USAGE_LIMIT" },
       detail:
-        // SCIENT-FORK: the provider keeps its Cursor name in Scient.
-        "Cursor usage limit reached. Try again later or choose another text-generation provider.",
+        "Grok Build usage limit reached. Try again later or choose another text-generation provider.",
     },
     {
       status: "error",

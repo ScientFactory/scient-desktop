@@ -58,7 +58,8 @@ const metadataByDriver: Readonly<
     accountLabel: msg("Claude subscription"),
     searchAliases: ["anthropic"],
   },
-  grok: { vendorLabel: "xAI", searchAliases: ["xai"] },
+  // SCIENT-FORK: people still look for the old name.
+  cursor: { searchAliases: ["cursor"] },
   // oxlint-disable-next-line t3code/no-untranslated-copy -- company name
   droid: { vendorLabel: "Factory", searchAliases: ["factory"], supportsCustomModels: false },
   antigravity: {

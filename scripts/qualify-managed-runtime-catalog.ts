@@ -12,7 +12,6 @@ import {
   ManagedCodexRuntime,
   ManagedCursorRuntime,
   ManagedDroidRuntime,
-  ManagedGrokRuntime,
   ManagedOmpRuntime,
   ManagedPiRuntime,
   ManagedScientAgentRuntime,
@@ -29,7 +28,6 @@ import {
   resolveReviewedCodexArtifact,
   resolveReviewedCursorArtifact,
   resolveReviewedDroidArtifact,
-  resolveReviewedGrokArtifact,
   resolveReviewedOmpArtifact,
   resolveReviewedPiArtifact,
   resolveScientAgentArtifactPolicy,
@@ -369,10 +367,6 @@ const providerFactories: Readonly<
   droid: {
     policy: resolveReviewedDroidArtifact,
     runtime: (baseDir) => new ManagedDroidRuntime(baseDir),
-  },
-  grok: {
-    policy: resolveReviewedGrokArtifact,
-    runtime: (baseDir) => new ManagedGrokRuntime(baseDir),
   },
   pi: {
     policy: resolveReviewedPiArtifact,

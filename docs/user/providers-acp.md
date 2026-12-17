@@ -5,7 +5,7 @@ Scient can run installed ACP commands or coding agents from the official
 own models, tools, and sign-in, while Scient provides projects, threads, checkpoints, and task
 delegation.
 
-Agents that Scient supports as their own providers, such as Codex, Claude, Cursor, Grok, Droid,
+Agents that Scient supports as their own providers, such as Codex, Claude, Grok Build, Droid,
 OpenCode, Pi, and [Antigravity](./providers-antigravity.md), don't appear in the Registry list.
 Enable them in **Settings → Providers** instead.
 
@@ -85,8 +85,7 @@ are kept. ACP does not describe account isolation, so adding another instance do
 a separate account; use the agent's own configuration to isolate accounts when supported.
 
 If an agent cannot complete its advertised flow remotely, its CLI remains available on the
-server. For example, Codex supports `codex login --device-auth`, and Grok Build supports
-`grok login --device-auth`.
+server. For example, Codex supports `codex login --device-auth`.
 
 ## Models and options
 

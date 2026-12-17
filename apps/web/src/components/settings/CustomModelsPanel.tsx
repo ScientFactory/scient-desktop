@@ -34,7 +34,8 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import { ClaudeAI, OpenAI, OpenRouterIcon, type Icon } from "../Icons";
-import { PROVIDER_ICON_BY_PROVIDER } from "../chat/providerIconUtils";
+import { xaiIcon } from "@t3tools/client-runtime/provider-clients";
+import { ProviderPackageIcon } from "../chat/ProviderPackageIcon";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import {
@@ -85,7 +86,7 @@ const CONNECTION_ICON_BY_PRESET: Partial<Record<string, Icon>> = {
   openrouter: OpenRouterIcon,
   openai: OpenAI,
   anthropic: ClaudeAI,
-  spacexai: PROVIDER_ICON_BY_PROVIDER[ProviderDriverKind.make("grok")],
+  spacexai: (props) => <ProviderPackageIcon icon={xaiIcon} {...props} />,
 };
 
 function CustomModelConnectionIcon({ connection }: { connection: CustomModelConnection }) {

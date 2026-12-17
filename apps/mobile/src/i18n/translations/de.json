@@ -4895,6 +4895,7 @@
   "d9d985895fec59a3": "Deine Claude-Einstellungen schalten den Auto-Modus ab.",
   "ee9ff58cbf4e181d": "Die Claude-Einstellungen dieses Projekts schalten den Auto-Modus ab.",
   "4066a6fa46581d96": "Die Claude-Einstellungen schalten den Auto-Modus ab.",
+  "50d1e3c0765b2cc7": "Grok Build kann den Dateizugriff unter Windows nicht einschränken.",
   "38a44e5419e8155a": [
     "Die Richtlinie von ",
     ["organization"],
@@ -9140,7 +9141,7 @@
   "89e943b7b71b1bef": "Diese Verbindung hat keinen Zugriff auf Diagnose und Nutzung.",
   "9f57a1daf0a75a15": "Sitzungsverlauf und Anmeldung",
   "a8c1a1e41c6653b5": "Nutzungsdatenbank und Go-Schlüssel",
-  "38d3b175ee996092": "Kontonutzung von Cursor",
+  "ecd9aae1a8d3b727": "Kontonutzung von Grok Build",
   "991b6ef93df44316": "Sitzungsverlauf",
   "ffe2543835965fb9": [["provider"], " wird aktualisiert…"],
   "5bf4e4a7d3901fc7": [["count"], " Anbieter werden aktualisiert…"],

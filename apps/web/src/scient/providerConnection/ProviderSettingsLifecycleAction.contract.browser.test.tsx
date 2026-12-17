@@ -57,14 +57,7 @@ vi.mock("../../components/ui/toast", () => ({
 }));
 
 function provider(input: {
-  readonly driver?:
-    | "codex"
-    | "claudeAgent"
-    | "antigravity"
-    | "cursor"
-    | "droid"
-    | "grok"
-    | "opencode";
+  readonly driver?: "codex" | "claudeAgent" | "antigravity" | "cursor" | "droid" | "opencode";
   readonly source: "scient_managed" | "system" | "missing";
   readonly authenticated?: boolean;
   readonly enabled?: boolean;
@@ -209,7 +202,7 @@ describe("ProviderSettingsLifecycleAction", () => {
     await _setupFixture2(_fixture);
 
     const withMethods = (
-      driver: "codex" | "claudeAgent" | "antigravity" | "cursor" | "droid" | "grok",
+      driver: "codex" | "claudeAgent" | "antigravity" | "cursor" | "droid",
       methods: NonNullable<ServerProvider["connection"]>["methods"],
     ) => {
       const value = provider({ driver, source: "system", authenticated: false });
@@ -232,7 +225,6 @@ describe("ProviderSettingsLifecycleAction", () => {
     for (const value of [
       withMethods("claudeAgent", ["claude_console"]),
       withMethods("antigravity", ["antigravity_credentials"]),
-      withMethods("grok", ["grok_account", "grok_device_code"]),
       withMethods("droid", ["droid_device_pairing"]),
     ]) {
       expect(oneClickSignInMethod(value)).toBeNull();
