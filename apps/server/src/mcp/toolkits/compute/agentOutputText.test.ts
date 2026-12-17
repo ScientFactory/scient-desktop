@@ -389,6 +389,26 @@ describe("agentOutputText under a cut", () => {
     expect(text).toContain("frame 199");
   });
 
+  it.each(splits)("keeps the type, cause and location of a long message ($budget)", (split) => {
+    const long: AgentOutputRecord<number> = {
+      _tag: "error",
+      name: "ValueError",
+      message: `MIDDLE FAILURE: ${"z".repeat(1200)}`,
+      traceback: [
+        "Traceback (most recent call last):",
+        '  File "<cell>", line 3, in <module>',
+        `ValueError: MIDDLE FAILURE: ${"z".repeat(1200)}`,
+      ],
+    };
+    const { text } = agentOutputText(
+      [out("x".repeat(72_000)), long, out("y".repeat(72_000))],
+      split,
+    );
+    expect(text.length).toBeLessThanOrEqual(split.budget);
+    expect(text).toContain("ValueError: MIDDLE FAILURE: zzz");
+    expect(text).toContain("line 3, in <module>");
+  });
+
   it("keeps notices that say output was lost or the run went differently", () => {
     const { text } = agentOutputText(
       [

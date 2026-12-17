@@ -627,21 +627,29 @@ export function fitText(
   return out;
 }
 
-/** The end of a failure an agent most needs: up to 800 characters, and the summary line. */
+/**
+ * What a cut keeps of the last failure: all of it when short, else where it happened (the end of
+ * the trace before the summary), the start of the summary, and whatever follows the summary.
+ */
 function errorRanges(block: Block, offset: number): KeptRange[] {
-  const length = Math.min(block.text.length, PROTECTED_ERROR_CHARACTERS);
-  const tail = tailOf(block.text, length);
-  const ranges: KeptRange[] = [
-    { start: offset + block.text.length - tail.length, end: offset + block.text.length },
-  ];
+  const { text } = block;
+  if (text.length <= PROTECTED_ERROR_CHARACTERS)
+    return [{ start: offset, end: offset + text.length }];
+  const part = PROTECTED_ERROR_CHARACTERS / 2;
   const summary = block.error?.summary ?? "";
-  const summaryAt = summary === "" ? -1 : block.text.lastIndexOf(summary);
-  if (summaryAt !== -1 && summaryAt < block.text.length - tail.length)
-    ranges.unshift({
-      start: offset + summaryAt,
-      end: offset + summaryAt + Math.min(summary.length, PROTECTED_ERROR_CHARACTERS / 2),
-    });
-  return ranges;
+  const at = summary === "" ? -1 : text.lastIndexOf(summary);
+  if (at === -1) {
+    const tail = tailOf(text, PROTECTED_ERROR_CHARACTERS);
+    return [{ start: offset + text.length - tail.length, end: offset + text.length }];
+  }
+  const summaryEnd = at + summary.length;
+  const location = tailOf(text.slice(0, at), part).length;
+  const after = tailOf(text.slice(summaryEnd), part).length;
+  return [
+    { start: offset + at, end: offset + at + Math.min(summary.length, part) },
+    { start: offset + at - location, end: offset + at },
+    { start: offset + text.length - after, end: offset + text.length },
+  ];
 }
 
 /** The text an agent reads for one output area: a cell, or a run. */
