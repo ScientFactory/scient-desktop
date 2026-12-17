@@ -401,19 +401,19 @@ function LatexPendingViewer(props: { readonly label: string }) {
 }
 
 const VIEW_SWITCH = ".scient-latex-modes:not(.scient-latex-split-modes)";
-/** What the header row gives up, in order, when it runs out of room. */
+/** What the header row gives up, in order, when it runs out of room; past them it wraps. */
 const HEADER_FIT_STEPS = [
+  "messages",
+  "status",
   "zoom",
   "page",
   "sidebar",
-  "status",
   "search-short",
   "split",
   "search-icon",
   "separators",
   "percent",
   "page-number",
-  "wrap",
 ] as const;
 const SPLIT_SWITCH = ".scient-latex-split-modes";
 
@@ -1779,6 +1779,17 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
     () => restoreSwitchFocus(mode, splitPreview, readerHosted, hostedReaders, readerSlot),
     [mode, splitPreview, readerHosted, hostedReaders, readerSlot],
   );
+  // The PDF on screen predates the source: Rebuild is what the reader is asked for.
+  const pdfOutdated =
+    descriptor?._tag === "generated-pdf" &&
+    (status.stale ||
+      sourcePending ||
+      visualProjectState.pending ||
+      hasLocalVisualDraft ||
+      compiledRevision === undefined ||
+      (sourceIdentity !== null && sourceIdentity.revision !== compiledRevision));
+  const pdfOutdatedReason =
+    status.staleReason ?? gt`Save and rebuild to update the PDF from the current source.`;
   const buildButton = (
     <ScientTooltip
       content={
@@ -1788,12 +1799,19 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
             ? status.label
             : status.state === "failed"
               ? gt`Build failed. Rebuild PDF or open the log.`
-              : gt`Save and rebuild the PDF`
+              : pdfOutdated
+                ? pdfOutdatedReason
+                : gt`Save and rebuild the PDF`
       }
     >
       <button
         type="button"
         className="scient-latex-action scient-latex-build-action"
+        // Read by the header's CSS once the build messages have given way: Rebuild then shows the
+        // build turning, or a dot when the PDF is out of date.
+        data-busy={status.busy || undefined}
+        data-cancel={status.canCancel || undefined}
+        data-outdated={(pdfOutdated && !status.busy) || undefined}
         aria-label={status.canCancel ? gt`Cancel PDF build` : gt`Rebuild PDF`}
         disabled={
           target === null ||
@@ -1805,14 +1823,18 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
         }}
       >
         {status.canCancel ? (
-          <X className="size-3.5" aria-hidden="true" />
-        ) : status.busy ? (
-          <LoaderCircle className="size-3.5" aria-hidden="true" />
+          <X className="scient-latex-build-icon size-3.5" aria-hidden="true" />
         ) : (
           // After a failure too: the build messages show the failure.
-          <RotateCw className="size-3.5" aria-hidden="true" />
+          <RotateCw className="scient-latex-build-icon size-3.5" aria-hidden="true" />
         )}
-        <span>{status.canCancel ? gt`Cancel` : status.busy ? gt`Building…` : gt`Rebuild`}</span>
+        {status.busy ? (
+          <LoaderCircle
+            className="scient-latex-build-spinner size-3.5 animate-spin"
+            aria-hidden="true"
+          />
+        ) : null}
+        <span>{status.canCancel ? gt`Cancel` : gt`Rebuild`}</span>
       </button>
     </ScientTooltip>
   );
@@ -2071,7 +2093,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
           <T>Build status unavailable</T>
         </span>
       ) : status.busy ? (
-        <span className="scient-latex-status-label" role="status">
+        <span className="scient-latex-status-label" role="status" data-build-message="">
           {descriptor !== null ? gt`${{ status: status.label }} · Previous PDF` : status.label}
         </span>
       ) : overleafConflicts > 0 ? (
@@ -2104,24 +2126,14 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
             </button>
           </ScientTooltip>
         )
-      ) : descriptor?._tag === "generated-pdf" &&
-        (status.stale ||
-          sourcePending ||
-          visualProjectState.pending ||
-          hasLocalVisualDraft ||
-          compiledRevision === undefined ||
-          (sourceIdentity !== null && sourceIdentity.revision !== compiledRevision)) ? (
-        <ScientTooltip
-          content={
-            status.staleReason ?? gt`Save and rebuild to update the PDF from the current source.`
-          }
-        >
-          <span className="scient-latex-status-label" role="status">
+      ) : pdfOutdated ? (
+        <ScientTooltip content={pdfOutdatedReason}>
+          <span className="scient-latex-status-label" role="status" data-build-message="">
             <T>Rebuild required</T>
           </span>
         </ScientTooltip>
       ) : descriptor?._tag === "generated-pdf" && sourceIdentity === null ? (
-        <span className="scient-latex-status-label" role="status">
+        <span className="scient-latex-status-label" role="status" data-build-message="">
           <T>Checking PDF source</T>
         </span>
       ) : null}

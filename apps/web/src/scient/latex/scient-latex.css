@@ -3765,6 +3765,11 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   cursor: pointer;
 }
 
+/* The row's side padding; the build messages card lines up with it. */
+.scient-latex-toolbar,
+.scient-latex-diagnostics-anchor {
+  --scient-latex-row-inset: 8px;
+}
 .scient-latex-toolbar {
   display: flex;
   flex-wrap: nowrap;
@@ -3778,7 +3783,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   --scient-latex-row-gap: 8px;
   gap: var(--scient-latex-row-gap);
   border-bottom: 1px solid color-mix(in srgb, var(--border) 64%, transparent);
-  padding: 3px 8px;
+  padding: 3px var(--scient-latex-row-inset);
   background: color-mix(in srgb, var(--background) 96%, var(--muted));
 }
 
@@ -3857,6 +3862,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   margin-left: auto;
 }
 .scient-latex-build-action {
+  position: relative;
   width: 88px;
   flex: none;
   white-space: nowrap;
@@ -4370,8 +4376,11 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   }
 }
 @container scient-latex-surface (max-width: 360px) {
+  .scient-latex-toolbar,
+  .scient-latex-diagnostics-anchor {
+    --scient-latex-row-inset: 4px;
+  }
   .scient-latex-toolbar {
-    padding-inline: 4px;
     --scient-latex-row-gap: 2px;
   }
   .scient-latex-toolbar .scient-latex-mode-button {
@@ -4397,7 +4406,8 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 
 /* Pilot: one height in every mode, and Rebuild and More at the same place. */
 .scient-latex-toolbar {
-  height: 36px;
+  --scient-latex-row-height: 36px;
+  height: var(--scient-latex-row-height);
 }
 .scient-latex-actions {
   gap: 2px;
@@ -4453,10 +4463,10 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   position: absolute;
   inset-block-start: 4px;
   /* Under the build messages that open it, at the row's end. */
-  inset-inline-end: 8px;
+  inset-inline-end: var(--scient-latex-row-inset);
   /* As wide as its longest message, up to the same limit as before. */
   width: max-content;
-  max-width: min(680px, calc(100% - 16px));
+  max-width: min(680px, calc(100% - 2 * var(--scient-latex-row-inset)));
   max-height: min(300px, 50vh);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -4590,14 +4600,22 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 
 /* When the header row runs short of room, the surface measures it and hides
    the next item in this order until everything fits (data-fit, in
-   ScientLatexSurface): the zoom steps (the percentage stays), the page
-   arrows, the sidebar button; build messages and Rebuild keep their icons;
-   search gets shorter; Split's PDF/Visual switch moves into More; search keeps
-   its icon; the separators; the percentage; the page number. When even that
-   is too wide, the row wraps onto a second line so every control stays in
-   reach. Nothing is hidden while there is room for it. */
-.scient-latex-toolbar[data-fit~="zoom"] .scient-pdf-action-zoom-step,
-.scient-latex-toolbar[data-fit~="page"] .scient-pdf-action-page-step,
+   ScientLatexSurface): the messages that only tell the build's state ("Rebuild
+   required", "Building… · Previous PDF"), which Rebuild then shows itself, and
+   screen readers still hear; the counts and Rebuild keep their icons; the zoom
+   steps (the percentage stays), the page arrows, the sidebar button; search
+   gets shorter; Split's PDF/Visual switch moves into More; search keeps its
+   icon; the separators; the percentage; the page number. When even that is
+   too wide, the row wraps onto a second line so every control stays in reach.
+   The order alone decides: a save changes the row only by its messages, and a
+   control hidden while the row narrows does not come back before it widens. */
+/* A step hides everything its control loses at that level, earlier levels
+   included, so each step holds on its own: the percentage goes with the zoom
+   steps, the page number with the page arrows, both with the separators that
+   framed them, and search as an icon is also search made shorter. */
+.scient-latex-toolbar:is([data-fit~="zoom"], [data-fit~="percent"]) .scient-pdf-action-zoom-step,
+.scient-latex-toolbar:is([data-fit~="page"], [data-fit~="page-number"])
+  .scient-pdf-action-page-step,
 .scient-latex-toolbar[data-fit~="sidebar"] .scient-pdf-action-sidebar,
 .scient-latex-toolbar[data-fit~="sidebar"]
   .scient-pdf-action-sidebar
@@ -4605,13 +4623,59 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-toolbar[data-fit~="status"] .scient-latex-chip-text,
 .scient-latex-toolbar[data-fit~="status"] .scient-latex-build-action > span,
 .scient-latex-toolbar[data-fit~="split"] .scient-latex-split-modes,
-.scient-latex-toolbar[data-fit~="separators"] .scient-pdf-toolbar-separator,
+.scient-latex-toolbar:is([data-fit~="separators"], [data-fit~="percent"], [data-fit~="page-number"])
+  .scient-pdf-toolbar-separator,
 .scient-latex-toolbar[data-fit~="percent"] .scient-pdf-zoom-label,
 .scient-latex-toolbar[data-fit~="page-number"] .scient-pdf-page-control {
   display: none;
 }
 .scient-latex-toolbar[data-fit~="status"] .scient-latex-chip-icon {
   display: block;
+}
+/* The build's state messages give way first, to screen readers only, and
+   Rebuild shows the state: a dot when the PDF is out of date (its tooltip gives
+   the reason), its icon turning during a build, Cancel's cross again when
+   pointed at or focused. While the messages show, Rebuild shows only what a
+   click does. */
+.scient-latex-toolbar[data-fit~="messages"] [data-build-message] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.scient-latex-build-spinner,
+.scient-latex-toolbar[data-fit~="messages"]
+  .scient-latex-build-action[data-busy]
+  .scient-latex-build-icon {
+  display: none;
+}
+.scient-latex-toolbar[data-fit~="messages"]
+  .scient-latex-build-action[data-busy]
+  .scient-latex-build-spinner {
+  display: block;
+}
+.scient-latex-toolbar[data-fit~="messages"]
+  .scient-latex-build-action[data-cancel]:is(:hover, :focus-visible)
+  .scient-latex-build-icon {
+  display: block;
+}
+.scient-latex-toolbar[data-fit~="messages"]
+  .scient-latex-build-action[data-cancel]:is(:hover, :focus-visible)
+  .scient-latex-build-spinner {
+  display: none;
+}
+.scient-latex-toolbar[data-fit~="messages"] .scient-latex-build-action[data-outdated]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+  box-shadow: 0 0 0 1.5px var(--background);
 }
 .scient-latex-toolbar[data-fit~="status"] .scient-latex-chip {
   padding: 4px;
@@ -4621,11 +4685,21 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   padding: 0;
   justify-content: center;
 }
+/* In the header the search field has one width per step, as other controls do:
+   a field that shrank with the free room would give it to a build message, and
+   the controls after it would move at each save. */
+.scient-latex-toolbar .scient-reader-search {
+  flex: 0 0 150px;
+}
 .scient-latex-toolbar[data-fit~="search-short"] .scient-reader-search {
   min-width: 84px;
+  flex-basis: 84px;
 }
-.scient-latex-toolbar[data-fit~="search-short"] .scient-reader-search-count,
-.scient-latex-toolbar[data-fit~="search-short"] .scient-reader-search button {
+.scient-latex-toolbar:is([data-fit~="search-short"], [data-fit~="search-icon"])
+  .scient-reader-search-count,
+.scient-latex-toolbar:is([data-fit~="search-short"], [data-fit~="search-icon"])
+  .scient-reader-search
+  button {
   display: none;
 }
 /* Search as an icon. Clicking it opens the field in place, in its usual quiet
@@ -4697,6 +4771,11 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   flex-wrap: wrap;
   height: auto;
   row-gap: 2px;
+}
+/* Wrap mode packs the build group tighter, so it can still hold on one line:
+   the row then keeps its usual height. */
+.scient-latex-toolbar[data-fit~="wrap"] {
+  min-height: var(--scient-latex-row-height);
 }
 .scient-latex-toolbar[data-fit~="wrap"] > .scient-latex-reader-slot {
   flex: 1 1 auto;

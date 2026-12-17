@@ -498,7 +498,7 @@ its reader controls in its own footer.
 | Search                               | Finds through the active surface's search adapter. Visual's fuller Find and replace is in Document.                                                                     |
 | Rebuild / Cancel                     | Prepare and save relevant sources, then request a build; the same slot cancels a cancellable build.                                                                     |
 | Error/warning counts                 | Toggle a floating diagnostic card without moving paper. Without an error count, a failed-build message opens the same card; an error count alone says the build failed. |
-| More                                 | Retains controls hidden as the header narrows; other views also expose format-specific export/actions here.                                                             |
+| More                                 | Offers what the narrowed header hides (zoom, Fit width, page arrows, search, sidebar, Split's preview, build messages); also format-specific export/actions.            |
 
 The view switch, with Split's preview selector beside it, starts the row in
 every view; the build messages and Rebuild end it, before More. Each of these
@@ -508,9 +508,26 @@ page and zoom controls and its free space) or directly in the header. Neither
 the length of a build message nor the reader controls can move them, and the
 diagnostic card opens under the messages, aligned to the row's end. The row
 does not horizontally scroll; its fit measures each group against the row's
-content edge, padding excluded. Zoom steps, arrows and sidebar yield first; labels compress, the Split
-preview selector moves into More, and search/zoom/page fields yield later.
-Hidden commands remain available in More. Reader shortcuts also attach to the hosted header
+content edge, padding excluded. The messages a save brings (Rebuild required;
+Queued…, Building…, Publishing… or an install, with Previous PDF; Checking PDF
+source) give way first, to screen readers only; Rebuild then shows the state
+with a dot or a turning icon, and Cancel's cross on hover and focus. Because
+these messages give way before anything else, a save changes only them, never
+the other controls. Messages a save does not bring (a failure without an error
+count, an Overleaf conflict, a missing compiler) stay. Labels compress to their
+icons next; then zoom
+steps, arrows and sidebar yield; search gets shorter; the Split preview selector
+moves into More; search keeps its icon; then the separators, the percentage and
+the page number yield. Steps are taken in this order and none is given back,
+even when a later step frees more room than needed, so a control does not
+reappear while the row narrows; past the last step the row wraps. Each step
+hides everything its control loses at that level: the percentage goes with the
+zoom steps, the page number with the arrows, both with the separators, and
+search as an icon is also the shorter search. A row in wrap mode that still
+holds on one line keeps its height. The fit runs before the frame that shows a
+content change is painted; a resize is fitted one frame later. Scrolling does
+not change the row; a search query does, through its count. Hidden commands
+remain available in More. Reader shortcuts also attach to the hosted header
 slot, so a focused header control still owns its zoom/find actions. Changing
 Split's preview returns focus to the new view switch. Diagnostics close on
 outside interaction or Escape.
