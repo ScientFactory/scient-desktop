@@ -31,7 +31,12 @@ export type AgentOutputRecord<Figure> =
       readonly message: string;
       readonly traceback: ReadonlyArray<string>;
     }
-  | { readonly _tag: "notice"; readonly text: string };
+  | {
+      readonly _tag: "notice";
+      readonly text: string;
+      /** Says output was lost or is not what it seems; it survives any cut. */
+      readonly integrity?: boolean;
+    };
 
 export interface AgentOutputOptions<Figure> {
   /** Characters the text may take, markers included. */
@@ -60,6 +65,12 @@ const MAXIMUM_HTML_CHARACTERS = 200_000;
 const MAXIMUM_TABLE_ROWS = 100;
 /** A failure keeps at most this much of its end when a long text is cut. */
 const PROTECTED_ERROR_CHARACTERS = 800;
+/** Integrity notices kept through a cut, in characters. */
+const PROTECTED_NOTICE_CHARACTERS = 600;
+/** HTML nested deeper than this is not read. */
+const MAXIMUM_HTML_DEPTH = 200;
+/** A figure's own repr says nothing its marker does not. */
+const FIGURE_REPR = /^<Figure size [\d.]+x[\d.]+ with \d+ Axes>$/u;
 
 /** Opaque labels a kernel prints in place of a value it renders some other way. */
 const OPAQUE_PLAIN = [
@@ -84,6 +95,30 @@ function informative(plain: string | null): plain is string {
 
 function nonBlank(text: string | null): text is string {
   return text !== null && text.trim() !== "";
+}
+
+/** JSON media types keep their structure; every other type is text. */
+export const isJsonMediaType = (mediaType: string) =>
+  mediaType === "application/json" || mediaType.endsWith("+json");
+
+const RAW_NUMBER = "\u0000number:";
+type JsonReviver = (key: string, value: unknown) => unknown;
+
+/**
+ * JSON.parse that keeps a number's own digits when a JavaScript number would change them, such
+ * as an integer beyond 2^53 or a long decimal.
+ */
+export function parseJsonLossless(text: string): unknown {
+  const reviver = (_key: string, value: unknown, context?: { readonly source?: string }) =>
+    typeof value === "number" && context?.source !== undefined && String(value) !== context.source
+      ? `${RAW_NUMBER}${context.source}`
+      : value;
+  return JSON.parse(text, reviver as JsonReviver);
+}
+
+/** JSON text for a value from `parseJsonLossless`, with kept digits written back as numbers. */
+export function stringifyJsonLossless(value: unknown): string {
+  return (JSON.stringify(value) ?? "").replaceAll(/"\\u0000number:([^"]*)"/gu, "$1");
 }
 
 type HtmlNode = DefaultTreeAdapterMap["childNode"];
@@ -137,29 +172,53 @@ function hiddenElement(node: DefaultTreeAdapterMap["element"]): boolean {
 
 type HtmlElement = DefaultTreeAdapterMap["element"];
 
-const spans = (node: HtmlElement) =>
-  node.attrs.some(
-    (attribute) =>
-      (attribute.name === "rowspan" || attribute.name === "colspan") &&
-      Number.parseInt(attribute.value, 10) > 1,
-  );
+const isCell = (node: HtmlElement) => node.tagName === "td" || node.tagName === "th";
 
-/** Every element below `node`, in document order, without entering nested tables. */
-function* tableElements(node: HtmlParent): Generator<HtmlElement, void> {
+/** A cell that spans rows or columns; rowspan="0" spans the rest of its row group. */
+const spans = (node: HtmlElement) =>
+  node.attrs.some((attribute) => {
+    const count = Number.parseInt(attribute.value, 10);
+    return (
+      (attribute.name === "rowspan" && (count > 1 || count === 0)) ||
+      (attribute.name === "colspan" && count > 1)
+    );
+  });
+
+/** Set when markup nested deeper than MAXIMUM_HTML_DEPTH was not read. */
+interface HtmlDepth {
+  deep: boolean;
+}
+
+/** Every element below `node`, in document order, hidden cells included, not nested tables. */
+function* tableElements(
+  node: HtmlParent,
+  depth: number,
+  limit: HtmlDepth,
+): Generator<HtmlElement, void> {
+  if (depth > MAXIMUM_HTML_DEPTH) {
+    limit.deep = true;
+    return;
+  }
   for (const child of node.childNodes as ReadonlyArray<HtmlNode>) {
-    if (!("tagName" in child) || SKIPPED_HTML.has(child.tagName) || hiddenElement(child)) continue;
+    if (!("tagName" in child) || SKIPPED_HTML.has(child.tagName)) continue;
+    // A hidden cell still holds its column; a hidden row or section holds none.
+    if (hiddenElement(child) && !isCell(child)) continue;
     yield child;
-    if (child.tagName !== "table") yield* tableElements(child);
+    if (child.tagName !== "table") yield* tableElements(child, depth + 1, limit);
   }
 }
 
 /** Text with no markup, whitespace folded. */
-function inlineText(node: HtmlParent): string {
+function inlineText(node: HtmlParent, depth: number, limit: HtmlDepth): string {
+  if (depth > MAXIMUM_HTML_DEPTH) {
+    limit.deep = true;
+    return "";
+  }
   let text = "";
   for (const child of node.childNodes as ReadonlyArray<HtmlNode>) {
     if (child.nodeName === "#text") text += (child as DefaultTreeAdapterMap["textNode"]).value;
     else if ("tagName" in child && !SKIPPED_HTML.has(child.tagName) && !hiddenElement(child))
-      text += child.tagName === "br" ? " " : ` ${inlineText(child)} `;
+      text += child.tagName === "br" ? " " : ` ${inlineText(child, depth + 1, limit)} `;
   }
   return text.replaceAll(/\s+/gu, " ").trim();
 }
@@ -168,25 +227,25 @@ function inlineText(node: HtmlParent): string {
  * A table as tab-separated rows. A merged cell would shift later values into the wrong column,
  * so such a table is left out rather than misread.
  */
-function tableHtmlText(table: HtmlElement): string {
-  const elements = [...tableElements(table)];
-  if (
-    elements.some(
-      (element) => (element.tagName === "td" || element.tagName === "th") && spans(element),
-    )
-  )
+function tableHtmlText(table: HtmlElement, depth: number, limit: HtmlDepth): string {
+  const elements = [...tableElements(table, depth, limit)];
+  if (elements.some((element) => isCell(element) && spans(element)))
     return "[table with merged cells left out]";
   const lines: string[] = [];
   for (const element of elements) {
-    if (element.tagName === "caption") lines.push(inlineText(element));
+    if (element.tagName === "caption" && !hiddenElement(element))
+      lines.push(inlineText(element, depth, limit));
     if (element.tagName !== "tr") continue;
     const cells = (element.childNodes as ReadonlyArray<HtmlNode>).filter(
-      (cell): cell is HtmlElement =>
-        "tagName" in cell &&
-        (cell.tagName === "td" || cell.tagName === "th") &&
-        !hiddenElement(cell),
+      (cell): cell is HtmlElement => "tagName" in cell && isCell(cell),
     );
-    lines.push(cells.map((cell) => inlineText(cell).replaceAll("\t", " ")).join("\t"));
+    lines.push(
+      cells
+        .map((cell) =>
+          hiddenElement(cell) ? "" : inlineText(cell, depth, limit).replaceAll("\t", " "),
+        )
+        .join("\t"),
+    );
   }
   return lines.join("\n");
 }
@@ -200,7 +259,12 @@ export function htmlText(html: string): string {
     out = out.replace(/ +$/u, "");
     if (out !== "" && !out.endsWith("\n")) out += "\n";
   };
-  const walk = (parent: HtmlParent, preformatted: boolean) => {
+  const limit: HtmlDepth = { deep: false };
+  const walk = (parent: HtmlParent, preformatted: boolean, depth: number) => {
+    if (depth > MAXIMUM_HTML_DEPTH) {
+      limit.deep = true;
+      return;
+    }
     for (const node of parent.childNodes as ReadonlyArray<HtmlNode>) {
       if (node.nodeName === "#text") {
         const value = (node as DefaultTreeAdapterMap["textNode"]).value;
@@ -221,40 +285,46 @@ export function htmlText(html: string): string {
       }
       if (tag === "table") {
         newline();
-        out += tableHtmlText(node);
+        out += tableHtmlText(node, depth + 1, limit);
         newline();
         continue;
       }
       const block = BLOCK_HTML.has(tag);
       if (block) newline();
-      walk(node, preformatted || tag === "pre");
+      walk(node, preformatted || tag === "pre", depth + 1);
       if (block) newline();
     }
   };
-  walk(fragment, false);
+  walk(fragment, false, 0);
   const text = out
     .replaceAll(/ +\n/gu, "\n")
     .replaceAll(/\n{3,}/gu, "\n\n")
     .replace(/^\n+/u, "")
     .replace(/[ \n]+$/u, "");
-  return partial ? `${text}\n[HTML cut, only its start was read]` : text;
+  const notes = [
+    ...(limit.deep ? ["[HTML nested too deeply; that part was not read]"] : []),
+    ...(partial ? ["[HTML cut, only its start was read]"] : []),
+  ];
+  return [text, ...notes].filter((part) => part !== "").join("\n");
 }
 
 function tableCell(value: unknown): string {
   if (value === null || value === undefined) return "null";
-  if (typeof value === "string")
+  if (typeof value === "string") {
+    if (value.startsWith(RAW_NUMBER)) return value.slice(RAW_NUMBER.length);
     return value === "" || value === "null" || /[\t\n\r"]/u.test(value)
       ? JSON.stringify(value)
       : value;
+  }
   if (typeof value === "number" || typeof value === "boolean") return String(value);
-  return JSON.stringify(value);
+  return stringifyJsonLossless(value);
 }
 
 /** A data-resource table preview as tab-separated rows, or null when it is not one. */
 export function tableText(json: string): string | null {
   let value: unknown;
   try {
-    value = JSON.parse(json);
+    value = parseJsonLossless(json);
   } catch {
     return null;
   }
@@ -284,13 +354,15 @@ export function tableText(json: string): string | null {
         .join("\t"),
     ),
   ];
-  const clipped =
-    data.length > MAXIMUM_TABLE_ROWS ||
-    (typeof scientPreview === "object" &&
-      scientPreview !== null &&
-      (scientPreview as Record<string, unknown>).truncated === true);
-  if (clipped)
-    lines.push(`[table preview: ${rows.length} rows shown; the table has more rows or columns]`);
+  if (data.length > MAXIMUM_TABLE_ROWS)
+    lines.push(`[table preview: first ${rows.length} of ${data.length} rows]`);
+  else if (
+    typeof scientPreview === "object" &&
+    scientPreview !== null &&
+    (scientPreview as Record<string, unknown>).truncated === true
+  )
+    // The kernel clips rows, columns or long values alike; which one is not recorded.
+    lines.push("[table preview truncated or simplified]");
   return lines.join("\n");
 }
 
@@ -347,8 +419,7 @@ export function displayText(
   const visual = visualOf(new Set(byType.keys()));
   if (visual !== null) {
     const marker = visualMarker(visual, figureNumber);
-    // A figure's own repr (<Figure size 640x480 with 1 Axes>) adds nothing to its marker.
-    const caption = informative(plain) && !/^<[^\n]*>$/u.test(plain.trim()) ? plain : null;
+    const caption = informative(plain) && !FIGURE_REPR.test(plain.trim()) ? plain : null;
     if (caption === null) return marker;
     return caption.includes("\n") ? `${marker}\n${caption}` : `${marker} ${caption}`;
   }
@@ -371,7 +442,10 @@ export function displayText(
     const text = htmlText(html);
     if (text !== "") return text;
   }
-  const types = [...byType.keys()].filter((type) => type !== "text/plain");
+  // A plain text stored out of line is still named, so the output is never silent.
+  const types = [...byType.keys()].filter(
+    (type) => type !== "text/plain" || byType.get(type) === null,
+  );
   const unreadable = [...byType.entries()].some(([, value]) => value === null);
   const what = [opaque, types.length > 0 ? types.join(", ") : null].filter(Boolean).join("; ");
   if (what === "") return "";
@@ -399,6 +473,7 @@ export function errorText(error: {
 interface Block {
   readonly text: string;
   readonly error?: { readonly summary: string };
+  readonly integrity?: true;
 }
 
 function blocksOf<Figure>(
@@ -452,7 +527,9 @@ function blocksOf<Figure>(
         break;
       }
       case "notice":
-        blocks.push({ text: record.text });
+        blocks.push(
+          record.integrity ? { text: record.text, integrity: true } : { text: record.text },
+        );
         break;
     }
   }
@@ -483,38 +560,88 @@ function tailOf(text: string, length: number): string {
 
 const gap = (omitted: number) => `\n[… ${omitted} characters left out …]\n`;
 
-/** Fits text to a budget: its start, its end, and the last failure, with each gap marked. */
+/** A part of the text, [start, end), that a cut must keep. */
+export interface KeptRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Moves a range's ends off the middle of a surrogate pair, inward. */
+function pairSafe(text: string, range: KeptRange): KeptRange {
+  let { start, end } = range;
+  if (start > 0 && start < text.length && isLowSurrogate(text.charCodeAt(start))) start += 1;
+  if (end > start && end < text.length && isHighSurrogate(text.charCodeAt(end - 1))) end -= 1;
+  return { start, end: Math.max(start, end) };
+}
+
+/**
+ * Fits text to a budget: its start, its end and every kept range, with each gap marked. Kept
+ * ranges are given in order of importance, most important first; any that do not fit with half the
+ * budget are dropped. The result is never longer than the budget.
+ */
 export function fitText(
   text: string,
   budget: number,
   headShare: number,
-  protectedText?: string,
+  keep: ReadonlyArray<KeptRange> = [],
 ): string {
   if (text.length <= budget) return text;
   const marker = gap(text.length).length;
-  const room = Math.max(0, budget - marker);
-  const headRoom = Math.floor(room * headShare);
-  const protect =
-    protectedText === undefined
-      ? ""
-      : tailOf(protectedText, Math.min(PROTECTED_ERROR_CHARACTERS, Math.floor(budget / 2)));
-  const errorAt = protect === "" ? -1 : text.lastIndexOf(protect);
-  // The failure is kept anyway when it falls in the start or the end.
-  if (
-    errorAt === -1 ||
-    errorAt + protect.length <= headRoom ||
-    errorAt >= text.length - (room - headRoom)
-  ) {
-    const head = headOf(text, headRoom);
-    const tail = tailOf(text, room - head.length);
-    return `${head}${gap(text.length - head.length - tail.length)}${tail}`;
+  if (budget <= marker) return headOf(text, budget);
+  const kept: KeptRange[] = [];
+  let keptLength = 0;
+  for (const range of keep) {
+    const safe = pairSafe(text, range);
+    const length = safe.end - safe.start;
+    if (length <= 0) continue;
+    // Every kept range can add a gap; the start and end keep at least half the budget.
+    if (keptLength + length + marker * (kept.length + 2) > budget / 2) continue;
+    kept.push(safe);
+    keptLength += length;
   }
-  const rest = Math.max(0, budget - marker * 2 - protect.length);
-  const head = headOf(text, Math.floor(rest * headShare));
-  const after = text.slice(errorAt + protect.length);
-  const tail = tailOf(after, rest - head.length);
-  const omittedAfter = after.length - tail.length;
-  return `${head}${gap(errorAt - head.length)}${protect}${omittedAfter > 0 ? gap(omittedAfter) : ""}${tail}`;
+  const room = budget - keptLength - marker * (kept.length + 1);
+  const headLength = headOf(text, Math.floor(room * headShare)).length;
+  const tailLength = tailOf(text, room - headLength).length;
+  const ranges = [
+    { start: 0, end: headLength },
+    ...kept,
+    { start: text.length - tailLength, end: text.length },
+  ]
+    .filter((range) => range.end > range.start)
+    .toSorted((left, right) => left.start - right.start);
+  const merged: KeptRange[] = [];
+  for (const range of ranges) {
+    const last = merged.at(-1);
+    if (last !== undefined && range.start <= last.end)
+      merged[merged.length - 1] = { start: last.start, end: Math.max(last.end, range.end) };
+    else merged.push(range);
+  }
+  let out = "";
+  let at = 0;
+  for (const range of merged) {
+    if (range.start > at) out += gap(range.start - at);
+    out += text.slice(range.start, range.end);
+    at = range.end;
+  }
+  if (at < text.length) out += gap(text.length - at);
+  return out;
+}
+
+/** The end of a failure an agent most needs: up to 800 characters, and the summary line. */
+function errorRanges(block: Block, offset: number): KeptRange[] {
+  const length = Math.min(block.text.length, PROTECTED_ERROR_CHARACTERS);
+  const tail = tailOf(block.text, length);
+  const ranges: KeptRange[] = [
+    { start: offset + block.text.length - tail.length, end: offset + block.text.length },
+  ];
+  const summary = block.error?.summary ?? "";
+  const summaryAt = summary === "" ? -1 : block.text.lastIndexOf(summary);
+  if (summaryAt !== -1 && summaryAt < block.text.length - tail.length)
+    ranges.unshift({
+      start: offset + summaryAt,
+      end: offset + summaryAt + Math.min(summary.length, PROTECTED_ERROR_CHARACTERS / 2),
+    });
+  return ranges;
 }
 
 /** The text an agent reads for one output area: a cell, or a run. */
@@ -525,6 +652,19 @@ export function agentOutputText<Figure>(
   const blocks = blocksOf(records, options.figureNumber);
   const full = blocks.map((block) => block.text).join("\n");
   const lastError = blocks.findLast((block) => block.error !== undefined);
+  // The last failure comes first, then integrity notices from the latest back.
+  const keep: KeptRange[] = [];
+  const notices: KeptRange[] = [];
+  let offset = 0;
+  for (const block of blocks) {
+    if (block === lastError) keep.push(...errorRanges(block, offset));
+    else if (block.integrity)
+      notices.unshift({
+        start: offset,
+        end: offset + Math.min(block.text.length, PROTECTED_NOTICE_CHARACTERS),
+      });
+    offset += block.text.length + 1;
+  }
   const summary =
     lastError?.error?.summary ??
     blocks
@@ -533,7 +673,7 @@ export function agentOutputText<Figure>(
       .split("\n")[0] ??
     "";
   return {
-    text: fitText(full, options.budget, options.headShare, lastError?.text),
+    text: fitText(full, options.budget, options.headShare, [...keep, ...notices]),
     summary,
     failed: lastError !== undefined,
   };

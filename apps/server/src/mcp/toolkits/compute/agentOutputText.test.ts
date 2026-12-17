@@ -98,7 +98,7 @@ describe("displayText", () => {
     });
     expect(displayText(bundle({ "application/vnd.dataresource+json": table }))).toBe(
       'group\tnote\tdose\na\t"x\\ty"\t5\n"null"\t""\tnull\n' +
-        "[table preview: 2 rows shown; the table has more rows or columns]",
+        "[table preview truncated or simplified]",
     );
   });
 
@@ -294,10 +294,24 @@ describe("fitText", () => {
   it("keeps a failure that falls in the part left out", () => {
     const error = "Traceback\n  File x, line 3\nValueError: bad dose";
     const text = `${lines(1000, "log")}\n${error}\n${lines(1000, "cleanup")}`;
-    const fitted = fitText(text, 4000, 0.25, error);
+    const at = text.indexOf(error);
+    const fitted = fitText(text, 4000, 0.25, [{ start: at, end: at + error.length }]);
     expect(fitted.length).toBeLessThanOrEqual(4000);
-    expect(fitted).toContain("ValueError: bad dose");
+    expect(fitted).toContain(error);
     expect(fitted.endsWith("cleanup 999")).toBe(true);
+  });
+
+  it("marks only real gaps and never repeats text when a kept part touches the start", () => {
+    const text = `${"x".repeat(500)}\n${"E".repeat(750)}\n${"z".repeat(6000)}`;
+    const fitted = fitText(text, 4000, 0.25, [{ start: 501, end: 1251 }]);
+    expect(fitted.length).toBeLessThanOrEqual(4000);
+    expect(fitted).not.toMatch(/-\d+ characters/u);
+    expect(fitted.match(/E/gu)?.length).toBe(750);
+    const counts = [...fitted.matchAll(/\[… (\d+) characters left out …\]/gu)].map((match) =>
+      Number(match[1]),
+    );
+    const kept = fitted.replaceAll(/\n\[… \d+ characters left out …\]\n/gu, "").length;
+    expect(kept + counts.reduce((sum, count) => sum + count, 0)).toBe(text.length);
   });
 
   it("never splits a surrogate pair", () => {
@@ -311,5 +325,157 @@ describe("fitText", () => {
 
   it("returns short text unchanged", () => {
     expect(fitText("ok", 10, 0.25)).toBe("ok");
+  });
+});
+
+describe("agentOutputText under a cut", () => {
+  const failure: AgentOutputRecord<number> = {
+    _tag: "error",
+    name: "ValueError",
+    message: "bad dose",
+    traceback: ["Traceback (most recent call last):", '  File "<cell>", line 3, in <module>'],
+  };
+  const out = (text: string): AgentOutputRecord<number> => ({
+    _tag: "stream",
+    channel: "stdout",
+    text,
+  });
+
+  // A notebook cell's limit, and a Compute run's.
+  const splits = [
+    { budget: 4000, headShare: 0.25 },
+    { budget: 30_000, headShare: 8 / 30 },
+  ];
+
+  it.each(splits)("keeps a whole short failure between long outputs ($budget)", (split) => {
+    const scale = split.budget / 4000;
+    const records = [
+      out("a".repeat(5000 * scale)),
+      failure,
+      { _tag: "stream", channel: "stderr", text: "x".repeat(2955 * scale) } as const,
+    ];
+    const { text } = agentOutputText(records, split);
+    expect(text.length).toBeLessThanOrEqual(split.budget);
+    expect(text).toContain("line 3, in <module>\nValueError: bad dose");
+  });
+
+  it.each(splits)("keeps a short failure's location when the end is long ($budget)", (split) => {
+    const { text } = agentOutputText(
+      [failure, out("t".repeat((5000 * split.budget) / 4000))],
+      split,
+    );
+    expect(text.length).toBeLessThanOrEqual(split.budget);
+    expect(text).toContain("Traceback (most recent call last):");
+    expect(text).toContain("line 3, in <module>");
+  });
+
+  it("keeps the summary of a failure whose traceback is long", () => {
+    const long: AgentOutputRecord<number> = {
+      _tag: "error",
+      name: "RuntimeError",
+      message: "solver diverged",
+      traceback: [
+        "RuntimeError: solver diverged",
+        ...Array.from({ length: 200 }, (_, index) => `  frame ${index}`),
+      ],
+    };
+    const { text, summary } = agentOutputText([out("b".repeat(9000)), long], {
+      budget: 4000,
+      headShare: 0.25,
+    });
+    expect(text.length).toBeLessThanOrEqual(4000);
+    expect(summary).toBe("RuntimeError: solver diverged");
+    expect(text).toContain("RuntimeError: solver diverged");
+    expect(text).toContain("frame 199");
+  });
+
+  it("keeps notices that say output was lost or the run went differently", () => {
+    const { text } = agentOutputText(
+      [
+        out("c".repeat(6000)),
+        { _tag: "notice", text: "[output truncated: 2 MB dropped]", integrity: true },
+        out("d".repeat(6000)),
+        { _tag: "notice", text: "[session restarted]", integrity: true },
+        out("e".repeat(6000)),
+      ],
+      { budget: 4000, headShare: 0.25 },
+    );
+    expect(text.length).toBeLessThanOrEqual(4000);
+    expect(text).toContain("[output truncated: 2 MB dropped]");
+    expect(text).toContain("[session restarted]");
+  });
+});
+
+describe("HTML tables that cannot be aligned", () => {
+  it("keeps a hidden cell's column empty instead of shifting the row", () => {
+    expect(
+      htmlText(
+        '<table><tr><th>dose</th><th>response</th></tr><tr><td style="visibility:hidden">5</td><td>0.8</td></tr></table>',
+      ),
+    ).toBe("dose\tresponse\n\t0.8");
+  });
+
+  it("leaves out a table with a row span to the end of its group", () => {
+    expect(
+      htmlText(
+        '<table><tr><th>group</th><th>dose</th><th>response</th></tr><tr><td rowspan="0">A</td><td>1</td><td>0.2</td></tr><tr><td>5</td><td>0.8</td></tr></table>',
+      ),
+    ).toBe("[table with merged cells left out]");
+  });
+
+  it("stops at deeply nested markup and says so", () => {
+    const deep = `${"<div>".repeat(5000)}x${"</div>".repeat(5000)}`;
+    expect(htmlText(`<p>start</p>${deep}`)).toContain("[HTML nested too deeply");
+    expect(htmlText(`<p>start</p>${deep}`)).toContain("start");
+  });
+});
+
+describe("numbers and JSON stay exact", () => {
+  it("keeps an integer beyond 2^53 and a JSON array as written", () => {
+    expect(
+      displayText(
+        bundle({
+          "text/plain": "<IPython.core.display.JSON object>",
+          "application/json": '{"id":9007199254740993}',
+        }),
+      ),
+    ).toContain("9007199254740993");
+    expect(
+      tableText(
+        JSON.stringify({
+          schema: { fields: [{ name: "id" }] },
+          data: [{ id: 1 }],
+        }).replace('"id":1}', '"id":9007199254740993}'),
+      ),
+    ).toContain("9007199254740993");
+  });
+
+  it("names a visual's own text, but drops only a matplotlib figure's repr", () => {
+    expect(
+      displayText(
+        bundle({ "image/png": "x", "text/plain": "<Figure size 640x480 with 1 Axes>" }),
+        1,
+      ),
+    ).toBe("[figure 1]");
+    expect(
+      displayText(bundle({ "image/png": "x", "text/plain": "<PIL.Image size=20x20>" }), 1),
+    ).toContain("<PIL.Image size=20x20>");
+  });
+
+  it("names plain text stored out of line instead of reading as no output", () => {
+    expect(displayText(bundle({ "text/plain": null }))).toContain("text/plain");
+  });
+
+  it("says a table was simplified without claiming rows were left out", () => {
+    const table = (rows: number, truncated: boolean) =>
+      tableText(
+        JSON.stringify({
+          schema: { fields: [{ name: "v" }] },
+          data: Array.from({ length: rows }, (_, index) => ({ v: index })),
+          ...(truncated ? { scientPreview: { truncated: true } } : {}),
+        }),
+      ) ?? "";
+    expect(table(3, true)).toContain("[table preview truncated or simplified]");
+    expect(table(150, false)).toContain("[table preview: first 100 of 150 rows]");
   });
 });
