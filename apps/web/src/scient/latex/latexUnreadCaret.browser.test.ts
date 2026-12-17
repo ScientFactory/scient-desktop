@@ -86,8 +86,9 @@ async function open(
 
 /**
  * Presses `key` and runs `update` inside the selection change it causes, before
- * ProseMirror reads that change. ProseMirror must then hold `expected`, as without the
- * update. Then `typed` arrives, or with `at once`, arrives without waiting for that.
+ * ProseMirror reads that change. Once that update is done, ProseMirror must hold
+ * `expected`, the selection the key made. Then `typed` arrives: after ProseMirror's
+ * selection settles, or with "at once", without waiting.
  */
 async function keyThenType(
   editor: Editor,
@@ -100,10 +101,16 @@ async function keyThenType(
   const view = editor.view;
   const observer = (view as unknown as Observed).domObserver;
   let updated = false;
+  let held: number[] = [];
+  const read = () => [editor.state.selection.anchor, editor.state.selection.head];
   const changed = () => {
     if (updated || observer.currentSelection.eq(document.getSelection()!)) return;
     updated = true;
     update();
+    // However late the next input arrives, the update's own work is done by now.
+    queueMicrotask(() => {
+      held = read();
+    });
   };
   document.addEventListener("selectionchange", changed);
   try {
@@ -114,10 +121,9 @@ async function keyThenType(
   } finally {
     document.removeEventListener("selectionchange", changed);
   }
-  const held = () => [editor.state.selection.anchor, editor.state.selection.head];
-  if (timing === "settled") await expect.poll(held).toEqual(expected);
+  await expect.poll(() => held).toEqual(expected);
+  if (timing === "settled") await expect.poll(read).toEqual(expected);
   await batch(typed);
-  if (timing === "at once") expect(held()).toEqual(expected);
 }
 
 const redraw = (editor: Editor, count: number) => () =>
@@ -150,7 +156,7 @@ describe.each([false, true])("with text redrawn around it: %s", (inline) => {
       editor,
       ARROW_LEFT,
       redraw(editor, 1),
-      [7, 7],
+      [4, 4],
       [{ method: "Input.insertText", event: { text: "XYZ" } }],
       "at once",
     );
