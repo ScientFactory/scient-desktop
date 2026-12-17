@@ -896,6 +896,8 @@ export interface ProviderAdapterSessionRuntime extends ScientTextSnapshotRuntime
    * then closes as soon as no turn runs and no background work waits; the next turn opens a fresh one.
    */
   readonly replacementRequested?: Deferred.Deferred<void>;
+  /** Completes `replacementRequested` if a saved change the session has not noticed yet needs it. */
+  readonly checkReplacement?: Effect.Effect<void>;
   // SCIENT-FORK:END
   /** Manager-projected, instance-specific host MCP injection support. Absence is unsupported. */
   readonly mcpSessionInjection?: boolean;

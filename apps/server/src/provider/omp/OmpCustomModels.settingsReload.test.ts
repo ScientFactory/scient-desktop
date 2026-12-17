@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { AccountId, ProviderInstanceId } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -63,15 +64,21 @@ it.live("an unrelated settings save leaves an agent on a linked account key runn
     yield* accounts.setBinding(saved.connections[0]!, { accountId, credentialId: null });
     // The Accounts service installs its resolver like this at every server start.
     const resolved = yield* Queue.unbounded<void>();
+    const keyRead = yield* Deferred.make<void>();
+    let blockKeyReads = false;
     yield* accounts.install(
       () =>
         Queue.offer(resolved, undefined).pipe(
+          Effect.andThen(
+            Effect.suspend(() => (blockKeyReads ? Deferred.await(keyRead) : Effect.void)),
+          ),
           Effect.as({ token: Redacted.make("synthetic-key-0123456789") }),
         ),
       Effect.void,
     );
 
     let shutdowns = 0;
+    const stopped = yield* Deferred.make<void>();
     const factory = yield* makeOmpCustomModelsClientFactory(
       scientAgentTarget,
       customModelSettingsSource(settings, scient),
@@ -86,24 +93,38 @@ it.live("an unrelated settings save leaves an agent on a linked account key runn
           shutdown: Effect.sync(() => {
             shutdowns += 1;
             return { code: 0, forced: false, stderrTail: "" };
-          }),
+          }).pipe(Effect.tap(() => Deferred.succeed(stopped, undefined))),
         } as unknown as OmpRpcProcess),
     );
-    const agent = yield* factory({
-      target: scientAgentTarget,
-      command: "fake-scient-agent",
-      env: { PATH: "" },
+    const options = { target: scientAgentTarget, command: "fake-scient-agent", env: { PATH: "" } };
+    const agent = yield* factory(options);
+    yield* Queue.take(resolved);
+    let superseded = false;
+    const conversation = yield* factory({
+      ...options,
+      onConnectionsSuperseded: Effect.sync(() => {
+        superseded = true;
+      }),
     });
     yield* Queue.take(resolved);
 
     yield* settings.updateSettings({ sidebarAutoSettleAfterDays: 9 });
     // The agent checks its keys under the same permit this command waits for.
-    yield* Queue.take(resolved);
+    yield* Queue.takeN(resolved, 2);
     yield* agent.getState();
+    yield* conversation.getState();
+    yield* conversation.checkConnections!;
+    assert.isFalse(superseded);
     assert.equal(shutdowns, 0);
 
+    blockKeyReads = true;
     yield* accounts.invalidate(new Set([accountId]), "replaced");
-    yield* Queue.take(resolved);
+    // A message sent now sees the replaced key, although neither agent could read it yet.
+    yield* conversation.checkConnections!;
+    assert.isTrue(superseded);
+    yield* Deferred.succeed(keyRead, undefined);
+    // Without an owner to replace it, the other agent stops once its key is read.
+    yield* Deferred.await(stopped);
     assert.equal((yield* Effect.exit(agent.getState()))._tag, "Failure");
     assert.equal(shutdowns, 1);
   }).pipe(Effect.scoped, Effect.timeout("10 seconds"), Effect.provide(layer)),

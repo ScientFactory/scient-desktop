@@ -2389,6 +2389,9 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
               effect.pipe(Effect.provideService(Scope.Scope, scope), Effect.mapError(safeFailure)),
           ),
           replacementRequested,
+          ...(client.checkConnections === undefined
+            ? {}
+            : { checkReplacement: client.checkConnections }),
           beforeOwnerClose: Effect.suspend(() => processLossPublished ?? Effect.void),
           // SCIENT-FORK: Scient Agent predicts the user's next message; an agent without the
           // command, or one that fails to answer, offers none.

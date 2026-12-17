@@ -177,6 +177,11 @@ export interface OmpRpcProcess extends OmpRpcClient {
    * until Oh My Pi acknowledges it has registered them.
    */
   readonly refreshModels?: () => Effect.Effect<void, OmpRpcError | OmpModelRefreshError>;
+  /**
+   * Custom-model bridge only: compare the loaded connections with the saved ones, without reading
+   * a key, and report a replaced one through `onConnectionsSuperseded` before this completes.
+   */
+  readonly checkConnections?: Effect.Effect<void>;
 }
 
 const childEnv = (

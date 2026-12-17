@@ -291,6 +291,7 @@ const makeProviderAdapter = Effect.fn("makeProviderAdapter")(function* (
     }) => Effect.Effect<void, never, McpProviderSessions.McpProviderSessions>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly replacementRequested?: Deferred.Deferred<void>;
+    readonly checkReplacement?: Effect.Effect<void>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly closeSession?: (id: ProviderSessionId) => Effect.Effect<void>;
     readonly interruptSession?: (
@@ -393,6 +394,9 @@ const makeProviderAdapter = Effect.fn("makeProviderAdapter")(function* (
         ...(options.replacementRequested === undefined
           ? {}
           : { replacementRequested: options.replacementRequested }),
+        ...(options.checkReplacement === undefined
+          ? {}
+          : { checkReplacement: options.checkReplacement }),
         ...(options.hasPendingBackgroundWorkForThread === undefined
           ? {}
           : {
@@ -478,6 +482,7 @@ function makeTestLayer(input: {
   readonly onAuthenticationFailure?: ProviderRegistry.ProviderRegistry["Service"]["setProviderAuthenticationFailure"];
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly replacementRequested?: Deferred.Deferred<void>;
+  readonly checkReplacement?: Effect.Effect<void>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly closeSession?: (id: ProviderSessionId) => Effect.Effect<void>;
   readonly interruptSession?: (
@@ -524,6 +529,7 @@ function makeTestLayer(input: {
     ...(input.replacementRequested === undefined
       ? {}
       : { replacementRequested: input.replacementRequested }),
+    ...(input.checkReplacement === undefined ? {} : { checkReplacement: input.checkReplacement }),
     ...(input.hasPendingBackgroundWorkForThread === undefined
       ? {}
       : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),

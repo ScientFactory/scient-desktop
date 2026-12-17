@@ -1146,7 +1146,7 @@ it.effect.each(
 );
 
 it.effect.each(
-  (["reserved", "closing"] as const).map((timing) => ({
+  (["unnoticed", "reserved", "closing"] as const).map((timing) => ({
     caseTitle: `a message never runs on replaced model keys (${timing} session)`,
     timing,
   })),
@@ -1156,7 +1156,7 @@ it.effect.each(
     const replacementRequested = yield* Deferred.make<void>();
     const closing = yield* Deferred.make<void>();
     const finishClose = yield* Deferred.make<void>();
-    if (timing === "reserved") yield* Deferred.succeed(finishClose, undefined);
+    if (timing !== "closing") yield* Deferred.succeed(finishClose, undefined);
     yield* Effect.gen(function* () {
       const sink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -1175,7 +1175,7 @@ it.effect.each(
 
       // A turn start reserves its session first, which holds off the idle release.
       if (timing === "reserved") yield* reserveSessionForStartup(manager, providerSessionId);
-      yield* Deferred.succeed(replacementRequested, undefined);
+      if (timing !== "unnoticed") yield* Deferred.succeed(replacementRequested, undefined);
       if (timing === "closing")
         yield* Deferred.await(closing).pipe(Effect.timeout("5 seconds"), TestClock.withLive);
       else assert.isTrue(yield* manager.isLive(providerSessionId));
@@ -1203,8 +1203,58 @@ it.effect.each(
           state,
           idleTimeoutMs: 60_000,
           replacementRequested,
+          // A key saved a moment ago, which only a check against the saved settings shows.
+          ...(timing === "unnoticed"
+            ? {
+                checkReplacement: Deferred.succeed(replacementRequested, undefined).pipe(
+                  Effect.asVoid,
+                ),
+              }
+            : {}),
           closeSession: () =>
             Deferred.succeed(closing, undefined).pipe(Effect.andThen(Deferred.await(finishClose))),
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect("keeps silent background work alive past the idle pin cap beside a dev server", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const replacementRequested = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-replaced-keys-silent-work");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* sink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      yield* Deferred.succeed(replacementRequested, undefined);
+      for (let check = 0; check < 5; check += 1) {
+        yield* TestClock.adjust("1 minute");
+        yield* Effect.yieldNow;
+      }
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+    }).pipe(
+      Effect.provide(
+        makeTestLayer({
+          state,
+          idleTimeoutMs: 60_000,
+          maxIdlePinMs: 2 * 60_000,
+          replacementRequested,
+          hasPendingBackgroundWork: Effect.succeed(true),
+          portDiscoveryLayer: Layer.mock(PortScanner.PortDiscovery)({
+            trackAgent: () => () => undefined,
+            hasAgentServerForThreads: () => Effect.succeed(true),
+          }),
         }),
       ),
     );

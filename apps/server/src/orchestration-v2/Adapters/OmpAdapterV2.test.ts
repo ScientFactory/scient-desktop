@@ -4436,18 +4436,19 @@ it.layer(TestLayer)("OMP shared desktop presentation", (it) => {
     Effect.scoped(
       Effect.gen(function* () {
         const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
-        let superseded: Effect.Effect<void> | undefined;
         const h = yield* harness(false, {
           makeProcess: (options) => {
-            superseded = options.onConnectionsSuperseded;
-            return peer.makeProcess(options);
+            const onSuperseded = options.onConnectionsSuperseded!;
+            return peer
+              .makeProcess(options)
+              .pipe(Effect.map((client) => ({ ...client, checkConnections: onSuperseded })));
           },
         });
         const replacement = h.runtime.replacementRequested!;
         yield* h.runtime.startTurn(h.input);
         yield* peer.promptDelivered();
         assert.isFalse(yield* Deferred.isDone(replacement));
-        yield* superseded!;
+        yield* h.runtime.checkReplacement!;
         assert.isTrue(yield* Deferred.isDone(replacement));
         yield* peer.finish();
         const terminal = yield* h.takeUntil((event) => event.type === "turn.terminal");

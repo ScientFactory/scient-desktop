@@ -82,7 +82,9 @@ export const interruptAndJoinRetirement = Effect.fn("SessionRetirement.interrupt
 export const isReplacementRequested = (runtime: ProviderAdapterSessionRuntime) =>
   runtime.replacementRequested === undefined
     ? Effect.succeed(false)
-    : Deferred.isDone(runtime.replacementRequested);
+    : (runtime.checkReplacement ?? Effect.void).pipe(
+        Effect.andThen(Deferred.isDone(runtime.replacementRequested)),
+      );
 
 /**
  * Opening snapshots cannot make a known-unusable live owner eligible for reuse. An `idle` owner

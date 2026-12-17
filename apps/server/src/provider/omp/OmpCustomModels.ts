@@ -30,7 +30,10 @@ import {
   effectiveCustomModelReasoning,
 } from "../../customModelCapabilities.ts";
 import type { ServerSettings } from "@t3tools/contracts";
-import type { CustomModelSettingsSource } from "../../scientServerSettings.ts";
+import type {
+  CustomModelSettingsMethods,
+  CustomModelSettingsSource,
+} from "../../scientServerSettings.ts";
 import { OmpExecutableGate } from "./OmpExecutableGate.ts";
 import {
   ompExtensionBootstrapPrelude,
@@ -526,7 +529,8 @@ const settingsRevision = (settings: ServerSettings): number | undefined => {
 export const makeOmpCustomModelsClientFactory = Effect.fn("OmpCustomModels.makeClientFactory")(
   function* (
     target: OmpTarget,
-    settings: CustomModelSettingsSource<"subscribeChanges", "resolveCustomModels">,
+    settings: CustomModelSettingsSource<"subscribeChanges", "resolveCustomModels"> &
+      Partial<Pick<CustomModelSettingsMethods, "committedCustomModels">>,
     instanceId: ProviderInstanceId,
     stateDir: string,
     makeProcess: OmpProcessFactory = makeOmpRpcProcess,
@@ -613,6 +617,14 @@ export const makeOmpCustomModelsClientFactory = Effect.fn("OmpCustomModels.makeC
           superseded = true;
           return options.onConnectionsSuperseded;
         });
+        /** Notice a committed change now; the settings watcher may still be reading its key. */
+        const checkConnections = Effect.suspend(() => {
+          const committed = settings.committedCustomModels?.().connections;
+          if (retired || superseded || closed || committed === undefined) return Effect.void;
+          return customModelRuntimeChange(loaded, committed, instanceId) === "revoke"
+            ? supersede.pipe(Effect.ignore)
+            : Effect.void;
+        });
         const activeConnections = (current: ReadonlyArray<ResolvedModelConnection>) => {
           pendingCredentialIds = pendingCredentialConnectionIds(loaded, current);
           return current.filter((connection) => !pendingCredentialIds.has(connection.id));
@@ -648,6 +660,7 @@ export const makeOmpCustomModelsClientFactory = Effect.fn("OmpCustomModels.makeC
               if (!force && revision !== undefined && revision === resolvedRevision) return;
               const current = yield* resolveCurrent;
               if (retired || closed) return yield* fail(modelsRetiredDetail);
+              if (superseded) return;
               resolvedRevision = force ? undefined : revision;
               yield* adopt(current);
             }),
@@ -971,6 +984,7 @@ export const makeOmpCustomModelsClientFactory = Effect.fn("OmpCustomModels.makeC
               (connection) => customModelProviderId(connection.id) === provider,
             )?.name,
           refreshModels,
+          checkConnections,
           // Built from the secrets passed above: the endpoint token and every
           // key this process received. Keys only change by retiring it.
           redaction: nativeProcess.redaction,

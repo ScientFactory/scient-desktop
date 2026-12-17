@@ -87,6 +87,7 @@ const fakeProcess = (
       Effect.sync(() => ({
         models: extension.models().map(({ provider, id, name }) => ({ provider, id, name })),
       })),
+    setModel: () => Effect.succeed(response("set_model")),
     close: () => Effect.void,
     shutdown: Effect.sync(() => {
       shutdowns.count += 1;
@@ -257,6 +258,7 @@ it.effect("keeps a process its owner replaces on the connections it started with
 
       // The running turn still lists, selects and refreshes what it already had.
       expect((yield* client.getModels()).models).toEqual(before);
+      yield* client.setModel("scient_local", "local-model");
       yield* client.refreshModels!();
       const served = yield* Effect.promise(() =>
         // @effect-diagnostics-next-line globalFetchInEffect:off

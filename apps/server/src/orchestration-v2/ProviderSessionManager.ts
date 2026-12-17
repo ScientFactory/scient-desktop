@@ -2608,7 +2608,8 @@ export const layerWithOptions = (
           // dev server the agent started while its thread is still active.
           // SCIENT-FORK:START — a dev server can listen for days; its agent must not keep old keys.
           const hasListeningAgentServer =
-            runtimeProcessBound || (yield* isReplacementRequested(probedRuntime))
+            runtimeProcessBound ||
+            (!hasPendingRuntimeWork && (yield* isReplacementRequested(probedRuntime)))
               ? false
               : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
           // SCIENT-FORK:END
