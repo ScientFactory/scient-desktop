@@ -148,3 +148,21 @@ it("bounds lookahead and gives each formula its own deadline after the previous 
     expect(replies[i]).toHaveBeenCalledExactlyOnceWith(String(i));
   }
 });
+
+it("keeps the worker and the remaining queue when a later sent formula is cancelled", async () => {
+  const { mathReadingPreview } = await import("./mathReadingPreview");
+  const received: string[] = [];
+  const send = (name: string) =>
+    mathReadingPreview(name, false, {}, undefined, (value) => received.push(value!));
+  send("a");
+  const worker = PreviewWorker.instances[0]!;
+  worker.receive({ ready: true });
+  const cancel = send("b");
+  send("c");
+  cancel();
+  expect(worker.terminated).toBe(false);
+  send("d");
+  expect(worker.messages.map((request) => request.source)).toEqual(["a", "b", "c", "d"]);
+  for (const { id, source } of worker.messages) worker.receive({ id, markup: source });
+  expect(received).toEqual(["a", "c", "d"]);
+});

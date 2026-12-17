@@ -1995,11 +1995,12 @@ formula/image/font completion invalidates affected measurements. Cached heights
 and immutable-node measurements survive cancelled batches when still valid.
 
 On a cold pass, Visual reveals up to 16 adjacent paragraphs, display equations
-and headings above the run-in levels together. It measures them and restores
+and headings at levels 1–3 together. It measures them and restores
 their visibility before yielding. The selection anchor stays out of that batch.
 Blocks that need a copy still use one. For a live block, Visual uses its local
 CSS border-box height if it agrees with the scaled rectangle within 1/8 pixel.
-This avoids losing precision in page breaks far down a zoomed paper.
+This stabilizes block heights far down a zoomed paper. Individual line positions
+still use transformed rectangles and can vary slightly.
 
 `latexPagedFlow.ts` reuses a plan only when the paper dimensions and every
 measured unit are unchanged. Otherwise it places the units again using cached
@@ -2417,8 +2418,9 @@ budgets remain in [performance](scient-latex-visual-performance.md).
   are field/source/macro/display scoped; outside adoption cannot revive stale data.
 - One math-preview worker converts formulas in order. The renderer sends up to
   eight distinct requests ahead, choosing visible formulas first as slots open.
-  Equivalent requests share a conversion. Cancelling the last subscriber to a
-  sent request retires the worker. Other subscribed requests can run again.
+  Equivalent requests share a conversion. If the first outstanding request loses
+  its last subscriber, the worker restarts for the remaining subscribers. Later
+  cancelled requests drain in order and their replies are ignored.
   The first outstanding request has three seconds to reply. Each later request
   gets its own three seconds when it reaches the front of the queue. Worker
   startup is 15 seconds in production/60 in development, output is bounded and

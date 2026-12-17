@@ -215,7 +215,7 @@ function finish(markup: string | null) {
   const job = inFlight.shift()!;
   watchFirst();
   try {
-    if (markup !== null)
+    if (job.subscribers.size && markup !== null)
       remember(
         job.key,
         markup,
@@ -265,7 +265,7 @@ function pump(): void {
     return;
   }
   if (!ready) return;
-  while (inFlight.length < LOOKAHEAD && inFlight.length < requests.size) {
+  while (inFlight.length < LOOKAHEAD) {
     let active: PreviewJob | undefined;
     let maximum = -Infinity;
     for (const job of requests.values()) {
@@ -340,9 +340,9 @@ export function mathReadingPreview(
     if (!job.subscribers.delete(subscriber)) return;
     if (job.subscribers.size) return;
     if (requests.get(key) === job) requests.delete(key);
-    // A synchronous expansion cannot be interrupted by a cancellation
-    // message. Unanswered requests still belong to their subscribers.
-    if (inFlight.includes(job)) stopWorker();
+    // Only the first expansion can block the queue. Drain later replies in
+    // order without restarting the worker or disturbing other subscribers.
+    if (inFlight[0] === job) stopWorker();
     pump();
   };
 }
