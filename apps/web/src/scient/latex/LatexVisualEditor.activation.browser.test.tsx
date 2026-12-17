@@ -90,6 +90,10 @@ async function mount(source: string) {
       editor = readMountedLatexVisualTestEditor(screen.container);
       expect(editor?.view.dom).toBeDefined();
       expect(editor?.view.dom.dataset.latexLoading).toBeUndefined();
+      // Without the app shell, the page controls share the footer row with the
+      // object tools and appear once paging has a plan. Arriving later, they
+      // move every tool about 100 px after a press was aimed at it.
+      expect(screen.container.querySelector(".scient-pdf-page-control")).not.toBeNull();
     },
     { interval: 5 },
   );
@@ -319,7 +323,22 @@ async function clickButton(button: Element) {
   const x = box.left + box.width / 2;
   const y = box.top + box.height / 2;
   expect(button.contains(document.elementFromPoint(x, y))).toBe(true);
-  await batch(click(x, y));
+  // The press is hit-tested again when it arrives. Name what it reached if the
+  // layout moved in between, rather than waiting for a menu that cannot open.
+  let pressed: EventTarget | null = null;
+  const press = (event: PointerEvent) => {
+    pressed ??= event.target;
+  };
+  window.addEventListener("pointerdown", press, true);
+  try {
+    await batch(click(x, y));
+    await expect.poll(() => pressed, { interval: 5 }).not.toBeNull();
+  } finally {
+    window.removeEventListener("pointerdown", press, true);
+  }
+  const reached = pressed as Element | null;
+  const target = reached?.closest("button") ?? reached;
+  expect(button.contains(reached), `pressed ${target && nameOf(target)}`).toBe(true);
 }
 
 /** Opens the path's menus and highlights its item, so Enter chooses it. */
