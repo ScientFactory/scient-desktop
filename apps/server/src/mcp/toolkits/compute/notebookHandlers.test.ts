@@ -647,3 +647,75 @@ it.effect("fills every image place with usable figures, counting inline ones", (
     );
   });
 });
+
+it.effect("does not spend the budget on a chart's unused HTML before the result", () => {
+  const view: NotebookView = {
+    revision: "r1",
+    language: "python",
+    cells: [
+      codeCell("c1", {
+        executionCount: 1,
+        outputs: [
+          {
+            outputType: "display_data",
+            mediaTypes: ["application/vnd.plotly.v1+json", "text/html"],
+            bytes: 4_150_159,
+            json: null,
+            token: "t",
+          },
+          { outputType: "stream", mediaTypes: [], bytes: 70_071, json: null, token: "t" },
+        ],
+      }),
+    ],
+  };
+  const reads: number[] = [];
+  const gateway = {
+    readNotebook: () => Effect.succeed(view),
+    readNotebookOutput: (input: { index: number }) => {
+      reads.push(input.index);
+      return Effect.succeed({
+        json: JSON.stringify({
+          output_type: "stream",
+          name: "stdout",
+          text: "FINAL ESTIMATE 0.45\n",
+        }),
+      });
+    },
+  };
+  return Effect.gen(function* () {
+    const result = yield* scoped(gateway, readScientNotebook({ path: PATH, cells: ["c1"] }));
+    expect(reads).toEqual([1]);
+    expect(result.cells[0]?.output).toContain("FINAL ESTIMATE 0.45");
+  });
+});
+
+it.effect("an empty image takes no image place", () => {
+  const valid = JSON.stringify({ output_type: "display_data", data: { "image/png": PNG } });
+  const gateway = runGateway(
+    { revision: "r1", language: "python", cells: [codeCell("c1")] },
+    {
+      status: () => "succeeded",
+      record: (_cellId, executionId) => ({
+        executionCount: 2,
+        run: ranRun(executionId),
+        outputs: [
+          inline({ output_type: "display_data", data: { "image/png": " \n" } }),
+          ...Array.from({ length: 6 }, () => ({
+            outputType: "display_data",
+            mediaTypes: ["image/png"],
+            bytes: 1000,
+            json: null,
+            token: "t",
+          })),
+        ],
+      }),
+      readNotebookOutput: () => Effect.succeed({ json: valid }),
+    },
+  );
+  return Effect.gen(function* () {
+    const result = yield* scoped(gateway, runScientNotebook({ path: PATH, waitSeconds: 0 }));
+    expect(imagesOf(result)).toEqual(
+      Array.from({ length: 6 }, () => ({ mediaType: "image/png", data: PNG })),
+    );
+  });
+});

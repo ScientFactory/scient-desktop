@@ -296,17 +296,18 @@ type CellOutput = NotebookCellView["outputs"][number];
 const isVisual = (output: CellOutput) => output.mediaTypes.some((type) => VISUAL_TYPE.test(type));
 const attachableType = (output: CellOutput) =>
   IMAGE_TYPES.find((type) => output.mediaTypes.includes(type));
-/** A figure that also carries text, such as a caption or a printed estimate. */
-const hasText = (output: CellOutput) => output.mediaTypes.some((type) => !VISUAL_TYPE.test(type));
+/** A figure's plain text is its caption, such as a printed estimate; other text is not read. */
+const hasCaption = (output: CellOutput) => output.mediaTypes.includes("text/plain");
 const imageData = (json: string | "stale" | null, mediaType: string) => {
   const parsed = json === null || json === "stale" ? null : parseOutput(json);
   const data = isRecord(parsed) && isRecord(parsed.data) ? parsed.data[mediaType] : undefined;
-  return data === undefined ? null : text(data).replaceAll(/\s/gu, "");
+  const base64 = data === undefined ? "" : text(data).replaceAll(/\s/gu, "");
+  return base64 === "" ? null : base64;
 };
 
 /**
  * Loads the large outputs of the given cells within one byte budget, charged before each read:
- * failures first, then other text (figures that carry text included), then, in order, the
+ * failures first, then other text (figures with a caption included), then, in order, the
  * figures of `figureCells` until MAXIMUM_IMAGES can be attached. A cell that changed since the
  * view was read answers `stale` instead of another output at its index.
  */
@@ -340,7 +341,7 @@ const loadOutputs = Effect.fn("ScientComputeToolkit.loadNotebookOutputs")(functi
   for (const { cell, output, index } of selected)
     if (output.outputType === "error") yield* load(cell.id, index, output);
   for (const { cell, output, index } of selected)
-    if (output.outputType !== "error" && (!isVisual(output) || hasText(output)))
+    if (output.outputType !== "error" && (!isVisual(output) || hasCaption(output)))
       yield* load(cell.id, index, output);
   // Figures in the order they are attached; only one that can be attached takes a place.
   let attachable = 0;

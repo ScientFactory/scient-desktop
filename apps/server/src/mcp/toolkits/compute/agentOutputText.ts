@@ -240,7 +240,13 @@ function inlineText(node: HtmlParent, depth: number, limit: HtmlDepth): string {
  * so such a table is left out rather than misread.
  */
 function tableHtmlText(table: HtmlElement, depth: number, limit: HtmlDepth): string {
-  const elements = [...tableElements(table, depth, limit)];
+  // A table not scanned to its cells could hide a span, so it is not read at all.
+  const scan: HtmlDepth = { deep: false };
+  const elements = [...tableElements(table, depth, scan)];
+  if (scan.deep) {
+    limit.deep = true;
+    return "[table nested too deeply; left out]";
+  }
   if (elements.some(({ element }) => isCell(element) && spans(element)))
     return "[table with merged cells left out]";
   const lines: string[] = [];

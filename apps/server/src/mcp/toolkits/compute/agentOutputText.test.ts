@@ -564,4 +564,12 @@ describe("re-review cases", () => {
     expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u);
     expect(text).toContain("[HTML cut");
   });
+
+  it("leaves out a table too deep to scan to its cells", () => {
+    const table =
+      '<table><tr><th>dose</th><th>response</th></tr><tr style="visibility:hidden"><td rowspan="2">5</td><td>0.8</td></tr><tr><td>0.9</td></tr></table>';
+    const text = htmlText(`${"<div>".repeat(198)}${table}${"</div>".repeat(198)}`);
+    expect(text).toContain("[table nested too deeply; left out]");
+    expect(text).not.toContain("0.9");
+  });
 });
