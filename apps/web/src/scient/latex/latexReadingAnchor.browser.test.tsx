@@ -8,10 +8,34 @@ vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
+// Holds back the rendering of chosen formulas, as a busy math worker delivers it late.
+const previews = vi.hoisted(() => ({
+  hold: (_source: string): boolean => false,
+  held: [] as (() => void)[],
+  release() {
+    this.hold = () => false;
+    for (const complete of this.held.splice(0)) complete();
+  },
+}));
+vi.mock("./mathReadingPreview", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./mathReadingPreview")>();
+  return {
+    ...actual,
+    mathReadingPreview: (...args: Parameters<typeof actual.mathReadingPreview>) => {
+      const [source, display, macros, colors, complete, priority] = args;
+      const deliver: typeof complete = (...result) => {
+        if (previews.hold(source)) previews.held.push(() => complete(...result));
+        else complete(...result);
+      };
+      return actual.mathReadingPreview(source, display, macros, colors, deliver, priority);
+    },
+  };
+});
 
 import { mountVisual, article } from "./latexVisualBrowser.testkit";
 import "./scient-latex.css";
 import { latexPagedKey, pagedLayoutSettled } from "./latexPagedGeometry";
+import { mathReadingPreviewReady } from "./mathReadingPreview";
 
 // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- these tests measure each painted frame; no event says that nothing moved.
 const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
@@ -31,10 +55,10 @@ function glue() {
 /** One line's worth of letters at a paragraph's end: it wraps, and its page sets glue again. */
 const LINE = "abcdefghij".repeat(7);
 
-async function mount(options?: Parameters<typeof mountVisual>[2]) {
+async function mount(options?: Parameters<typeof mountVisual>[2], wait = settled) {
   const visual = await mountVisual("browser-reading-anchor", glue(), options);
   visual.container.style.cssText += ";display:flex;flex-direction:column";
-  await settled(visual.editor);
+  await wait(visual.editor);
   const scroll = visual.editor.view.dom.closest<HTMLElement>(".scient-latex-visual-scroll")!;
   return Object.assign(visual, { scroll });
 }
@@ -43,7 +67,7 @@ async function mount(options?: Parameters<typeof mountVisual>[2]) {
  * Until pagination has nothing pending two frames after the last change. A scroll reveals
  * blocks in the next rendering update, so a check right after it can precede their pass.
  */
-async function settled(editor: Editor) {
+async function laidOut(editor: Editor) {
   await expect
     .poll(
       async () => {
@@ -54,6 +78,25 @@ async function settled(editor: Editor) {
       { timeout: 15000, interval: 0 },
     )
     .toBe(true);
+}
+
+/**
+ * Until every formula is drawn as well, and laid out. Pagination settles without waiting
+ * for formulas the math worker has not drawn yet. One that lands after the caret is placed,
+ * between the top of the reading area and the caret, moves the caret's line before any key:
+ * until typing, the line at the top is the one held still.
+ */
+async function settled(editor: Editor) {
+  await expect
+    .poll(
+      () =>
+        [...editor.view.dom.querySelectorAll(".scient-latex-math-preview")].every(
+          mathReadingPreviewReady,
+        ),
+      { timeout: 15000, interval: 0 },
+    )
+    .toBe(true);
+  await laidOut(editor);
 }
 
 /** One `beforeinput` and one edit, as an input method or paste commits text. */
@@ -83,7 +126,12 @@ function paragraph(editor: Editor, k: number) {
  * area, once layout and the reading anchor have settled there. Blocks far from the reader have
  * estimated heights until revealed, so the first scroll can land the paragraph elsewhere.
  */
-async function writeAt(visual: Awaited<ReturnType<typeof mount>>, k: number, offset: number) {
+async function writeAt(
+  visual: Awaited<ReturnType<typeof mount>>,
+  k: number,
+  offset: number,
+  wait = settled,
+) {
   const { view } = visual.editor;
   const { start, end } = paragraph(visual.editor, k);
   const area = () => visual.scroll.getBoundingClientRect().top;
@@ -93,7 +141,7 @@ async function writeAt(visual: Awaited<ReturnType<typeof mount>>, k: number, off
         const delta = view.coordsAtPos(start).top - area() - offset;
         if (Math.abs(delta) < 1) return true;
         visual.scroll.scrollTop += delta;
-        await settled(visual.editor);
+        await wait(visual.editor);
         return false;
       },
       { timeout: 15000, interval: 0 },
@@ -101,7 +149,7 @@ async function writeAt(visual: Awaited<ReturnType<typeof mount>>, k: number, off
     .toBe(true);
   view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, end)));
   view.focus();
-  await settled(visual.editor);
+  await wait(visual.editor);
   const lines = latexPagedKey.getState(view.state)!.geometry;
   const page = lines.find((line) => line.from >= start)!.page;
   const top = (position: number) => view.coordsAtPos(position).top - area();
@@ -169,6 +217,24 @@ describe("the line being written", () => {
       expect((await moved.stop()).writing, `paragraph ${k}`).toBeLessThanOrEqual(0.51);
       expect(Math.abs(glue()), `paragraph ${k}: glue above changed`).toBeGreaterThan(2);
     }
+  });
+
+  it("stays still while a formula above it on its page is drawn late", async () => {
+    // The formula between the top of the reading area and the written paragraph is drawn
+    // only after the key: the line being written is held from then on.
+    previews.hold = (source) => source.includes("f_{21}");
+    using _release = { [Symbol.dispose]: () => previews.release() };
+    await using visual = await mount(undefined, laidOut);
+    const at = await writeAt(visual, 22, 400, laidOut);
+    expect(previews.held.length).toBeGreaterThan(0);
+    const glue = at.between(at.reading);
+    const moved = track({ writing: () => at.top(at.start) });
+    await insert(LINE);
+    previews.release();
+    await settled(visual.editor);
+    expect((await moved.stop()).writing).toBeLessThanOrEqual(0.51);
+    // Drawing the formula moved the text above the written line.
+    expect(Math.abs(glue())).toBeGreaterThan(2);
   });
 
   it("leaves an earlier page in view still", async () => {
