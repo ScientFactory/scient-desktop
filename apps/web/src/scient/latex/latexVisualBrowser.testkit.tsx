@@ -1,6 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
-import { useState } from "react";
+import { createRef, useImperativeHandle, useState } from "react";
 import { expect, vi } from "vite-plus/test";
 import { page } from "vitest/browser";
 import { render } from "../../../test/render";
@@ -25,14 +25,22 @@ export async function mountVisual(draftKey: string, initial: string, options: Vi
   let source = initial;
   let edits = 0;
   let finishEditing: (() => boolean) | null = null;
-  let replaceSource: (next: string) => void;
+  const update = createRef<(text: string) => void>();
+  const recordSource = (next: string, accepted = false) => {
+    if (accepted) edits++;
+    source = next;
+  };
+  const registerFinishEditing = (finish: typeof finishEditing) => {
+    finishEditing = finish;
+  };
   function Harness() {
     const [text, setText] = useState(initial);
     const owner = useLatexVisualTestOwner(text);
-    replaceSource = (next) => {
-      source = next;
+    const replaceSource = (next: string, accepted = false) => {
+      recordSource(next, accepted);
       setText(next);
     };
+    useImperativeHandle(update, () => replaceSource);
     return (
       <LatexVisualEditor
         draftKey={draftKey}
@@ -43,19 +51,12 @@ export async function mountVisual(draftKey: string, initial: string, options: Vi
         {...(options.projectIncomplete !== undefined && {
           projectIncomplete: options.projectIncomplete,
         })}
-        {...(options.captureFinish && {
-          registerFinishEditing: (finish) => {
-            finishEditing = finish;
-          },
-        })}
+        {...(options.captureFinish && { registerFinishEditing })}
         onEditingChange={() => {}}
         onOpenSource={() => {}}
         onEdit={(request) => {
           const result = owner.edit(request);
-          if (result.accepted) {
-            edits++;
-            replaceSource(result.snapshot.source);
-          }
+          if (result.accepted) replaceSource(result.snapshot.source, true);
           return result;
         }}
       />
@@ -95,7 +96,7 @@ export async function mountVisual(draftKey: string, initial: string, options: Vi
     get finishEditing() {
       return finishEditing;
     },
-    replaceSource: replaceSource!,
+    replaceSource: update.current!,
     [Symbol.asyncDispose]: () => cleanup.disposeAsync(),
   };
 }
