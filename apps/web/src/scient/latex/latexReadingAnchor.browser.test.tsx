@@ -226,10 +226,21 @@ describe("the line being written", () => {
     using _release = { [Symbol.dispose]: () => previews.release() };
     await using visual = await mount(undefined, laidOut);
     const at = await writeAt(visual, 22, 400, laidOut);
-    expect(previews.held.length).toBeGreaterThan(0);
+    // Every other formula is drawn, and that one is waiting: however fast the worker is.
+    const pending = () =>
+      [...visual.editor.view.dom.querySelectorAll(".scient-latex-math-preview")].filter(
+        (preview) => !mathReadingPreviewReady(preview),
+      ).length;
+    await expect
+      .poll(() => previews.held.length > 0 && pending() <= previews.held.length, {
+        timeout: 15000,
+      })
+      .toBe(true);
+    await laidOut(visual.editor);
     const glue = at.between(at.reading);
     const moved = track({ writing: () => at.top(at.start) });
-    await insert(LINE);
+    // One letter, which does not wrap: only the formula changes the glue above.
+    await insert("q");
     previews.release();
     await settled(visual.editor);
     expect((await moved.stop()).writing).toBeLessThanOrEqual(0.51);
