@@ -254,7 +254,8 @@ describe("pasted LaTeX written as its own bytes", () => {
     if (!Array.isArray(blocks)) return blocks;
     const at = (text: (y: JSONContent[]) => JSONContent[]) => {
       const content = structuredClone(projection.content);
-      const y = content.content![1]!;
+      const block = content.content![1]!;
+      const y = block.type === "paragraph" ? block : block.content![0]!;
       y.content = text(y.content ?? []);
       return content;
     };
@@ -273,6 +274,20 @@ describe("pasted LaTeX written as its own bytes", () => {
     );
     return edit && read(edit);
   }
+
+  it.each(["theorem", "frame"])(
+    "keeps the pasted bytes inside a %s without hiding the following text",
+    (env) => {
+      const setup =
+        env === "frame"
+          ? "\\documentclass{beamer}"
+          : "\\documentclass{article}\n\\newtheorem{theorem}{Theorem}";
+      const document = `${setup}\n\\begin{document}\nX\n\n\\begin{${env}}\nY\n\\end{${env}}\n\\end{document}\n`;
+      const bytes = "\\emph{New}  text";
+      expect(paste(bytes, document)).toBe(document.replace("\nY", `\n${bytes}Y`));
+      expect(paste(bytes + " % comment", document)).toBeNull();
+    },
+  );
 
   it("pastes a paragraph Visual would respell as the bytes that were copied", () => {
     // The review's probe: a cut paragraph with \textit moves by paste.

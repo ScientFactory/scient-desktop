@@ -166,7 +166,7 @@ export function latexExactPasteEdit(
     applyDocumentSourcePatches(edit.source, edit.patches),
     setupSource,
     [LATEX_PASTE_MARKER],
-    nodes,
+    { nodes, bytes },
   )
     ? edit
     : null;

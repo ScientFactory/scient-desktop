@@ -169,12 +169,12 @@ export function latexReadsAsMarked(
   result: string,
   setupSource: string,
   markers: readonly string[],
-  inserted?: readonly JSONContent[],
+  inserted?: { nodes: readonly JSONContent[]; bytes: string },
 ): boolean {
   const before = projectLatexVisualDocument(marked, 0, setupSource).content;
   const after = projectLatexVisualDocument(result, 0, setupSource).content;
   const [first, second, third] = markers.length === 1 ? [null, null, markers[0]!] : markers;
-  let moved: JSONContent[] | null = inserted ? [...inserted] : null;
+  let moved: JSONContent[] | null = inserted ? [...inserted.nodes] : null;
   let expected: JSONContent | null = before;
   if (first && second) {
     const taken = takeBetween(before, first, second);
@@ -182,7 +182,7 @@ export function latexReadsAsMarked(
     expected = taken.node;
     moved ??= taken.moved;
   }
-  if (third) expected = expected && putAt(expected, third, moved ?? [], !inserted);
+  if (third) expected = expected && putAt(expected, third, moved ?? [], inserted?.bytes);
   return (
     !!expected &&
     latexVisualNodeSignature(normalized(expected)) === latexVisualNodeSignature(normalized(after))
@@ -239,11 +239,15 @@ function putAt(
   root: JSONContent,
   marker: string,
   nodes: readonly JSONContent[],
-  replaceMarks: boolean,
+  pastedBytes?: string,
 ): JSONContent | null {
   let found = false;
   const inline = nodes.every(isInline);
   const visit = (node: JSONContent): JSONContent => {
+    // Theorem and frame nodes also retain the marked body as literal source.
+    const raw = node.attrs?.raw;
+    if (pastedBytes !== undefined && typeof raw === "string" && raw.includes(marker))
+      node = { ...node, attrs: { ...node.attrs, raw: raw.replace(marker, () => pastedBytes) } };
     if (!node.content) return node;
     const content = node.content.flatMap((child): JSONContent[] => {
       const parts = child.content && splitMarkers(child.content, marker);
@@ -264,7 +268,7 @@ function putAt(
     // Moved bytes take the marks of their new place; pasted ones keep theirs too.
     const context = parts[at]!.marks ?? [];
     const placed = nodes.map(({ marks: own, ...item }) => {
-      const kept = [...context, ...(replaceMarks ? [] : (own ?? []))];
+      const kept = [...context, ...(pastedBytes === undefined ? [] : (own ?? []))];
       const marks = kept.filter(
         (mark, index) =>
           kept.findIndex((other) => JSON.stringify(other) === JSON.stringify(mark)) === index,

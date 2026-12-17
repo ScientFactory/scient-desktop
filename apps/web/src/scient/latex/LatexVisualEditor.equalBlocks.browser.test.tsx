@@ -46,7 +46,7 @@ const containers: readonly [string, (body: string) => string][] = [
 const COPIES = ["Old    text.", "Old text."] as const;
 const body = (copies: readonly string[]) => ["First.", ...copies, "Tail."].join("\n\n");
 // LaTeX from elsewhere: Visual's paste reads its command, where ProseMirror's would type it.
-const PASTED = String.raw`\emph{Pasted}.`;
+const PASTED = String.raw`\emph{Pasted} in.`;
 
 /** The text positions of the `which`th paragraph that reads `Old text.`. */
 function copyAt(editor: Editor, which: number): { from: number; to: number } {

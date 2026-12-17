@@ -11639,6 +11639,7 @@ function latexKeptOnly(
   for (const [index, old] of before.entries()) {
     const next = after[index]!;
     const edit = latexProseEdit(next);
+    if (edit?.same.length === 0) return undefined;
     if (edit) {
       if (edit.base !== latexProseEditBase(old.content ?? [])) return undefined;
       const was = inlineEditorUnits(old.content ?? []);
@@ -12927,6 +12928,8 @@ function minimallyPatchedBlock(
   const edit = latexProseEdit(next);
   const kept = edit?.base === base ? latexKeptPairs(edit.same, was, now) : null;
   const stretch = kept && latexKeptStretch(kept, oldUnits.length, keys.length);
+  // The editor replaced all of it: no old unit keeps its bytes, however alike it reads.
+  const islands = preserveIslands && kept?.length !== 0;
   const stretches = stretch ? null : kept;
   if (stretch) ({ prefix, suffix } = stretch);
   else if (!kept) {
@@ -13056,7 +13059,7 @@ function minimallyPatchedBlock(
   // their source. Matching from the start and from the end must agree.
   if (stretches) return patchedAround(stretches) ?? acrossStyles?.() ?? null;
   const area = (oldEnd - prefix) * (keys.length - suffix - prefix);
-  if (preserveIslands && area > 0 && area <= 250_000) {
+  if (islands && area > 0 && area <= 250_000) {
     const old = was.slice(prefix, oldEnd);
     const desired = now.slice(prefix, keys.length - suffix);
     const common = (fromEnd: boolean) =>
@@ -13076,7 +13079,7 @@ function minimallyPatchedBlock(
   // nested atoms continue through the existing validated replacement path.
   const unwrappedAtom = (unit: InlineSourceUnit) =>
     unit.node.type !== "text" && !unit.marks.length && !unit.wrappers.length;
-  if (preserveIslands && oldUnits.slice(prefix, oldEnd).some(unwrappedAtom)) {
+  if (islands && oldUnits.slice(prefix, oldEnd).some(unwrappedAtom)) {
     const positions = new Map<string, number>();
     now.forEach((key, index) => positions.set(key, positions.has(key) ? -1 : index));
     const counts = new Map<string, number>();

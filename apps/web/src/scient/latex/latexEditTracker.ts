@@ -272,7 +272,16 @@ function proseEdit(
     cursor = Math.max(cursor, to);
   }
   if (end > cursor) unchanged.push([cursor, end]);
-  if (!unchanged.length) return null;
+  if (!unchanged.length) {
+    // All of it changed: it kept nothing of the text block whose whole content it replaced.
+    const baseFrom = inverse.map(start, -1);
+    const $from = tracker.base.resolve(baseFrom);
+    return $from.parent.isTextblock &&
+      $from.start() === baseFrom &&
+      $from.end() === inverse.map(end, 1)
+      ? { kind: "prose", base: contentSignature($from.parent), same: [] }
+      : null;
+  }
   const newStarts = unitStarts(block);
   let baseBlock: ProseMirrorNode | null = null;
   let baseStart = 0;
