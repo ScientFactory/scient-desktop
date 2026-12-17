@@ -7112,7 +7112,7 @@ function LatexVisualEditorReady(
   // the user's choice, so writing continues meanwhile.
   const [startup] = useState(() =>
     props.journalOffer
-      ? { typing: null, typingIdentity: null, recovery: props.journalOffer.recovery }
+      ? { typing: null, typingIdentity: null, recovery: null }
       : readStartupRecovery(props.draftKey, {
           source: props.source,
           project: props.projectRecovery,
@@ -7125,7 +7125,11 @@ function LatexVisualEditorReady(
       ? { draft: next.typing, identity: next.typingIdentity }
       : null;
   const [typingRecovery, setTypingRecovery] = useState(() => typingToReinstall(startup));
-  const [recovery, setRecovery] = useState(startup.recovery);
+  const [storedRecovery, setRecovery] = useState(startup.recovery);
+  // A retained journal the synchronous store could not take exists only in
+  // IndexedDB. It stays offered, and editing paused, over any later recovery
+  // until it is discarded or imported; the editor then opens again.
+  const recovery = props.journalOffer?.recovery ?? storedRecovery;
   // Set once work has been resolved from a live draft slot: whatever else waits
   // in those slots is then read again, as on opening.
   const [rereadStartup, setRereadStartup] = useState(false);
@@ -11528,9 +11532,21 @@ function LatexVisualEditorReady(
     settleRecovery(recovery, resolved);
     return true;
   };
+  // One choice per retained journal: a second Discard or a Retry while one is
+  // in flight would act on a record that may already be gone or replaced.
+  const journalSettling = useRef(false);
+  // Read the journal again through the opening import. Nothing is removed
+  // unless its exact copy is installed or parked, so a full store keeps it.
+  const retryJournalImport = () => {
+    if (journalSettling.current) return;
+    journalSettling.current = true;
+    props.onJournalResolved();
+  };
   const discardRecovery = () => {
     if (!recovery) return;
     if (props.journalOffer?.recovery === recovery) {
+      if (journalSettling.current) return;
+      journalSettling.current = true;
       // Read again on a token mismatch too, so a newer owner gets its own review.
       void props.journalOffer.discard().then(props.onJournalResolved, props.onJournalResolved);
       return;
@@ -12475,6 +12491,7 @@ function LatexVisualEditorReady(
           disabled={props.disabled}
           onApply={applyRecovery}
           onDiscard={discardRecovery}
+          onRetry={props.journalOffer?.recovery === recovery ? retryJournalImport : undefined}
         />
       )}
       {mathPicker === "symbols" && !readOnly && (
