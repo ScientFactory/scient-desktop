@@ -402,6 +402,7 @@ import {
   typingSnapshot,
   rebindVisualTypingContent,
   reconcileVisualPendingContent,
+  reinstalledTypingContent,
 } from "./visualTyping";
 import { latexProjectionSelection } from "./latexProjectionSelection";
 import { LatexObjectToolbar } from "./LatexObjectToolbar";
@@ -9257,9 +9258,10 @@ function LatexVisualEditorReady(
     if (!editor || !typingRecovery || restoredTyping.current === typingRecovery) return;
     restoredTyping.current = typingRecovery;
     const installed = completes(() => {
-      const rebound = rebindVisualTypingContent(
+      const rebound = reinstalledTypingContent(
         typingRecovery.draft.content,
-        projection.current.content,
+        projection.current,
+        (content) => editor.schema.nodeFromJSON(content).toJSON(),
       );
       if (!rebound) throw new Error("The retained typing has no unambiguous native origin.");
       const doc = editor.schema.nodeFromJSON(rebound);

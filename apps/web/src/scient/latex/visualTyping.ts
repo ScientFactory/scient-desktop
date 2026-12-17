@@ -1,3 +1,4 @@
+import { diffArrays } from "diff";
 import { sha256 } from "@noble/hashes/sha2";
 import { deflateSync, inflateSync, strFromU8, strToU8 } from "fflate";
 import type { JSONContent } from "@tiptap/core";
@@ -7,10 +8,13 @@ import { ReplaceStep, type Step } from "@tiptap/pm/transform";
 import { LatexSourceStep } from "./LatexSourceStep";
 import { serializedVisualDocument } from "./visualDocumentJson";
 import { LATEX_WRAPPER_COMPOSITION, LATEX_WRAPPER_EDIT } from "./latexWrapperTyping";
+import type { LatexBlockOrigins } from "./latexBlockOrigins";
 import {
+  applyLatexVisualDocumentChange,
   latexVisualNodeSignature,
   latexVisualPrintsAlike,
   projectLatexVisualDocument,
+  type LatexVisualDocument,
 } from "./latexVisualDocument";
 
 /** Source history annotations have no content or positional effect. */
@@ -211,6 +215,182 @@ function detachedTableSourceMeta(node: JSONContent): unknown {
     : undefined;
 }
 
+const emptyParagraph = (node: JSONContent) => node.type === "paragraph" && !node.content?.length;
+
+/** A block as a draft stores it: its content, without the source its parse gave it. */
+const draftKeys = new WeakMap<JSONContent, string>();
+function draftKey(node: JSONContent): string {
+  let key = draftKeys.get(node);
+  if (key === undefined) {
+    const stored = JSON.stringify(node, (name, value) => {
+      if (name !== "attrs" || !value || typeof value !== "object") return value;
+      const { sourceId: _id, sourceMeta: _meta, ...rest } = value as Record<string, unknown>;
+      return rest;
+    });
+    key = latexVisualNodeSignature(JSON.parse(stored));
+    draftKeys.set(node, key);
+  }
+  return key;
+}
+
+/** How a retained draft's blocks were paired with its source's, one way of choosing. */
+interface DraftAlignment {
+  readonly last: boolean;
+  /** Each empty draft paragraph paired: true with an equal one, such as `\par`; false with a block it emptied. */
+  readonly empties: Map<JSONContent, boolean>;
+  /** For each rebound container, its blocks' origins as `latexBlockOrigins` gives them. */
+  readonly origins: Map<JSONContent, LatexBlockOrigins>;
+  /** Blocks left unpaired on either side. */
+  unpaired: number;
+}
+
+/**
+ * Each draft child's baseline index by content, -1 if new: equal blocks, then one of the same kind
+ * between them (an edit). Undefined: by position, no paragraph here. Null: by position, too
+ * changed to align, so no origins. A draft has no ids: an insert shifts every later block.
+ */
+function draftPairs(
+  proposed: readonly JSONContent[],
+  original: readonly JSONContent[],
+  alignment: DraftAlignment,
+): number[] | null | undefined {
+  if (![...proposed, ...original].some((node) => node.type === "paragraph")) return undefined;
+  const flip = <T>(items: readonly T[]) => (alignment.last ? items.toReversed() : items);
+  const draft = flip(proposed);
+  const was = flip(original);
+  const changes = diffArrays(was.map(draftKey), draft.map(draftKey), { maxEditLength: 1024 });
+  if (!changes) {
+    // Too changed to align: by position, and every empty paragraph shown must be written back.
+    for (const node of draft) if (emptyParagraph(node)) alignment.empties.set(node, true);
+    return null;
+  }
+  const pairs = draft.map(() => -1);
+  let oldIndex = 0;
+  let newIndex = 0;
+  for (const { added, removed, count } of changes) {
+    if (added) newIndex += count;
+    else if (removed) oldIndex += count;
+    else for (let i = 0; i < count; i++) pairs[newIndex++] = oldIndex++;
+  }
+  const kind = (node: JSONContent) => blockLevel(node.type) || node.type;
+  // Each unpaired block takes the next one of its kind before the next equal pair.
+  const ends: number[] = [];
+  let end = was.length;
+  for (let index = pairs.length - 1; index >= 0; index--) {
+    ends[index] = end;
+    if (pairs[index]! >= 0) end = pairs[index]!;
+  }
+  let from = 0;
+  for (const [index, node] of draft.entries()) {
+    const equal = pairs[index]! >= 0;
+    if (equal) from = pairs[index]! + 1;
+    else
+      for (let at = from; at < ends[index]!; at++)
+        if (kind(was[at]!) === kind(node)) {
+          pairs[index] = at;
+          from = at + 1;
+          break;
+        }
+    if (pairs[index]! >= 0 && emptyParagraph(node)) alignment.empties.set(node, equal);
+  }
+  const matched = pairs.filter((origin) => origin >= 0).length;
+  alignment.unpaired += draft.length + was.length - 2 * matched;
+  return alignment.last
+    ? pairs.map((origin) => (origin < 0 ? -1 : was.length - 1 - origin)).toReversed()
+    : pairs;
+}
+
+/** The writer can treat empty paragraphs as no source. Check each surviving break
+ * against the written blocks, excluding only paragraphs the draft actually emptied. */
+function keepsParagraphs(
+  draft: JSONContent,
+  read: JSONContent,
+  empties: DraftAlignment["empties"],
+): boolean {
+  if (draft.type !== read.type) return false;
+  if (draft.type === "paragraph" || draft.type === "heading") return true;
+  const children = draft.content ?? [];
+  const written = read.content ?? [];
+  if (
+    children.some((child) => child.type === "text") ||
+    written.some((child) => child.type === "text")
+  )
+    return true;
+  let at = 0;
+  for (const child of children) {
+    if (empties.get(child) === false) continue;
+    const found = written[at++];
+    if (
+      !found ||
+      emptyParagraph(child) !== emptyParagraph(found) ||
+      !keepsParagraphs(child, found, empties)
+    )
+      return false;
+  }
+  return at === written.length;
+}
+
+/**
+ * A typing draft written over its base source, or null to keep it. Blocks pair by content, never
+ * by stored ids. Keep the draft for copying if equally good pairings disagree on the bytes.
+ * Written only if it reads back with every block and authored empty paragraph in place.
+ */
+export function recoveredTypingSource(
+  content: JSONContent,
+  source: string,
+  projection: LatexVisualDocument,
+): { readonly content: JSONContent; readonly source: string } | null {
+  const align = (last: boolean) => {
+    const alignment: DraftAlignment = { last, empties: new Map(), origins: new Map(), unpaired: 0 };
+    const rebound = reboundContent(content, projection.content, undefined, alignment);
+    return rebound && { rebound, alignment };
+  };
+  const early = align(false);
+  const late = early && align(true);
+  if (!early || !late) return null;
+  const { unpaired } = early.alignment;
+  const chosen =
+    unpaired === late.alignment.unpaired
+      ? [early, late]
+      : [unpaired < late.alignment.unpaired ? early : late];
+  let sourceBytes: string | undefined;
+  for (const { rebound, alignment } of chosen) {
+    const written = applyLatexVisualDocumentChange(source, projection, rebound, {
+      origins: alignment.origins.get(rebound) ?? null,
+    })?.source;
+    if (written == null || (sourceBytes !== undefined && written !== sourceBytes)) return null;
+    sourceBytes = written;
+  }
+  if (sourceBytes === undefined) return null;
+  const read = projectLatexVisualDocument(sourceBytes).content;
+  return chosen.every(({ alignment }) => keepsParagraphs(content, read, alignment.empties))
+    ? { content: chosen[0]!.rebound, source: sourceBytes }
+    : null;
+}
+
+/**
+ * A typing draft to put back into an editor that shows `projection`, as its schema reads it
+ * (`read`), or null to park it. Its first write after that is typing's: blocks bound by position
+ * and none by an edit's origin. Put back only a draft that write turns into its recovered source.
+ */
+export function reinstalledTypingContent(
+  content: JSONContent,
+  projection: LatexVisualDocument,
+  read: (content: JSONContent) => JSONContent,
+): JSONContent | null {
+  const recovered = recoveredTypingSource(content, projection.source, projection);
+  if (!recovered) return null;
+  const installed = read(recovered.content);
+  const typed = reboundContent(installed, projection.content);
+  const unknown = (typed?.content ?? []).map(() => null);
+  const written =
+    typed &&
+    applyLatexVisualDocumentChange(projection.source, projection, typed, {
+      origins: { at: unknown, place: unknown, inner: unknown },
+    })?.source;
+  return written === recovered.source ? installed : null;
+}
+
 /**
  * Rebind syntax trivia to the current projection without changing authored
  * content. Split origins must agree with surviving semantic evidence; return
@@ -220,6 +400,16 @@ export function rebindVisualTypingContent(
   content: JSONContent,
   baseline: JSONContent,
   before?: JSONContent,
+): JSONContent | null {
+  return reboundContent(content, baseline, before);
+}
+
+function reboundContent(
+  content: JSONContent,
+  baseline: JSONContent,
+  before?: JSONContent,
+  /** A retained draft's recovery: pair its blocks by content, not position. */
+  draft?: DraftAlignment,
 ): JSONContent | null {
   if (content === baseline) return content;
   // A live insertion has no earlier/native counterpart to rebind. Its detached
@@ -304,8 +494,12 @@ export function rebindVisualTypingContent(
   }
   let children: JSONContent[] | undefined;
   let origins: Map<string | number, number> | undefined;
+  const paired =
+    draft && sameOwner && !splitOrigins
+      ? draftPairs(content.content ?? [], baseline.content ?? [], draft)
+      : undefined;
   for (const [index, node] of (content.content ?? []).entries()) {
-    let originalIndex = splitOrigins?.[index] ?? index;
+    let originalIndex = splitOrigins?.[index] ?? paired?.[index] ?? index;
     if (before && !list && (node.type === "listItem" || (node.attrs && "sourceId" in node.attrs))) {
       const key = visualNodeOrigin(node);
       if (key === null) originalIndex = -1;
@@ -341,22 +535,48 @@ export function rebindVisualTypingContent(
       const { itemSource: _source, itemLabel: _label, ...meta } = owner.attrs.sourceMeta;
       owner = { ...owner, attrs: { ...owner.attrs, sourceMeta: meta } };
     }
-    const rebound = rebindVisualTypingContent(
+    const rebound = reboundContent(
       node,
       owner,
       before ? (before.content?.[originalIndex] ?? {}) : undefined,
+      draft,
     );
     if (!rebound) return null;
     if (rebound === node) continue;
     children ??= content.content!.slice();
     children[index] = rebound;
   }
-  if (!changedAttrs && !children) return content;
-  return {
-    ...content,
-    ...(changedAttrs ? { attrs } : {}),
-    ...(children ? { content: children } : {}),
-  };
+  const result =
+    !changedAttrs && !children
+      ? content
+      : {
+          ...content,
+          ...(changedAttrs ? { attrs } : {}),
+          ...(children ? { content: children } : {}),
+        };
+  // A container's blocks' origins, as a live edit gives them: `at` a block unchanged, `place` the
+  // one it stands for. A split list item has none: its parts share one. Nor has an unaligned run.
+  if (
+    draft &&
+    sameOwner &&
+    !splitOrigins &&
+    paired !== null &&
+    !["paragraph", "heading"].includes(content.type ?? "") &&
+    !content.content?.some((node) => node.type === "text")
+  ) {
+    const at: (number | null)[] = [];
+    const place: (number | null)[] = [];
+    const inner: (LatexBlockOrigins | null)[] = [];
+    for (const [index, node] of (content.content ?? []).entries()) {
+      const origin = paired?.[index] ?? index;
+      const was = baseline.content?.[origin];
+      at.push(was && draftKey(node) === draftKey(was) ? origin : null);
+      place.push(was ? origin : null);
+      inner.push((was && draft.origins.get(result.content![index]!)) ?? null);
+    }
+    draft.origins.set(result, { at, place, inner });
+  }
+  return result;
 }
 
 /** `attrs` with each one still as `stale` had it taken from `fresh`. */

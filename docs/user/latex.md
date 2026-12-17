@@ -1596,6 +1596,10 @@ unsaved-work button to open the same comparison. When the recovered source can b
 parked safely, you can keep writing while the offer remains. Other recovery
 states pause editing until you use or discard the recovered copy.
 
+If two paragraphs look the same but have different source comments, Visual
+may be unable to tell which one you edited. In that case, use **View** to
+copy the recovered text. The original file stays unchanged.
+
 If storage is full, Visual may show **Unsaved text** with editing paused.
 Choose **View** and copy the text you need. Once storage has room, choose
 **Retry** to bring the text back with its formatting. If storage is still full,

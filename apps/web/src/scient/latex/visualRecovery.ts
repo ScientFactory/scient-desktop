@@ -1,4 +1,4 @@
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 import {
   adoptPersistedVisualDraft,
   checkpointVisualDraft,
@@ -17,7 +17,7 @@ import {
   parseTypingDraft,
   readTypingDraft,
   typingDraftIdentity,
-  rebindVisualTypingContent,
+  recoveredTypingSource,
 } from "./visualTyping";
 
 type TypingDraft = NonNullable<ReturnType<typeof readTypingDraft>>;
@@ -277,10 +277,7 @@ function typingEntry(draft: TypingDraft, snapshot: string): ParkedEntry {
   let source: string | null = null;
   try {
     const projection = projectLatexVisualDocument(draft.baseSource);
-    const content = rebindVisualTypingContent(draft.content, projection.content);
-    if (content)
-      source =
-        applyLatexVisualDocumentChange(draft.baseSource, projection, content)?.source ?? null;
+    source = recoveredTypingSource(draft.content, draft.baseSource, projection)?.source ?? null;
   } catch {
     source = null;
   }

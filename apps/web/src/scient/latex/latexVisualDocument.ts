@@ -14492,6 +14492,12 @@ function planLatexVisualDocumentChange(
         );
         if (same) {
           keptBlocks.add(same);
+          // A structural edit rebuilds the gaps. Carry a kept paragraph break's own
+          // comment with it so preserveSourceComments won't move it to the end.
+          if (same.to < oldChanged.at(-1)!.to && /^\\par(?:\{\})?$/u.test(same.source)) {
+            const note = /^[ \t]*%[^\r\n]*/u.exec(source.slice(same.to))?.[0];
+            if (note) return same.source + note;
+          }
           return same.source;
         }
       }
@@ -14694,6 +14700,20 @@ function planLatexVisualDocumentChange(
   const sourceGaps = oldChanged
     .slice(1)
     .map((block, index) => source.slice(oldChanged[index]!.to, block.from));
+  // Equal-length rewrites patch blocks by position and leave every gap in place.
+  // If that would detach a comment, let the item's writer use its child origins.
+  if (
+    !resized &&
+    sourceGaps.length > 0 &&
+    origins?.at.some(
+      (old, at) =>
+        old !== null &&
+        old !== at &&
+        /^[ \t]*%/u.test(sourceGaps[old - prefix] ?? "") &&
+        /^\\par(?:\{\})?$/u.test(previous[old]!.source),
+    )
+  )
+    return null;
   const hasContentsGap = sourceGaps.some((gap) => {
     const at = findDelimiter(gap, "\\addcontentsline", 0);
     return at >= 0 && contentsEntry(gap, at) !== null;

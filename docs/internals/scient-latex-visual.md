@@ -434,6 +434,14 @@ the copy in IndexedDB. The copy-only flag prevents it from being installed
 as an editable draft on reopening. Explicit Discard retires the matching
 journal token. If neither store is available, only the open editor holds it.
 
+A retained prose draft has no reliable block IDs. At startup Visual matches its
+blocks against the saved source from both ends, including inside list items.
+It checks that the resulting source still contains the expected empty
+paragraphs in order. Equally good matches that produce different bytes leave
+the draft available for copying. Visual reinstalls a draft only if the first
+typing flush would produce the same source. Otherwise it offers the recovered
+source for comparison when available. This matching runs only during recovery.
+
 Text/math fields use a 180 ms quiet period;
 rich cells use 120 ms, also with a maximum batching wait. Composition and
 unfinished math commands wait for completion. These scheduling values are not
