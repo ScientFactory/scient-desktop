@@ -1,4 +1,4 @@
-import { toolGroupAction } from "@t3tools/client-runtime/work-log/presentation";
+import { toolGroupAction, workEntryFileLabel } from "@t3tools/client-runtime/work-log/presentation";
 import { formatFilePathPosition, splitFilePathPosition } from "@t3tools/shared/fileLinks";
 import {
   collapseAbsoluteFilePath,
@@ -6,11 +6,14 @@ import {
   stripSlashPrefixedWindowsDrive,
 } from "@t3tools/shared/path";
 import { dynamicToolTitle } from "@t3tools/shared/toolActivity";
+import { type M, mSource } from "gt-react";
 
 import type { WorkLogEntry } from "../../session-logic";
 
 const PATH_START = /^(?:\/|~[\\/]|\.{1,2}[\\/]|[A-Za-z]:[\\/]|\\\\)/u;
 const KEPT_SEGMENTS = 2;
+// Stands in for the path while upstream's translated file verb is split around it.
+const PATH_SLOT = "\u0000path\u0000";
 
 /** A recorded tool path, shortened for its row and retained for hover and inspection. */
 export function tracePathPresentation(path: string, workspaceRoot: string | undefined) {
@@ -69,13 +72,15 @@ export interface TraceEntryPathPresentation {
 
 /**
  * The path that owns a trace heading, with its surrounding action text: "Read "
- * before a read file, " +N more" after the first of several. `readRawPaths` is
- * the host's reading of the paths a read tool recorded.
+ * before a read file, " +N more" after the first of several, upstream's verb
+ * around a single created or edited file ("Created …"). `readRawPaths` is the
+ * host's reading of the paths a read tool recorded.
  */
 export function traceEntryPathPresentation(
   entry: WorkLogEntry,
   workspaceRoot: string | undefined,
   readRawPaths: (entry: WorkLogEntry) => readonly string[],
+  resolve: M = mSource,
 ): TraceEntryPathPresentation | undefined {
   if (entry.itemType === "reasoning" || entry.tone === "thinking" || entry.command?.trim()) {
     return undefined;
@@ -100,10 +105,16 @@ export function traceEntryPathPresentation(
         ? tracePathPresentation(paths[0], workspaceRoot)
         : undefined;
   if (!path) return undefined;
-  const prefix = action === "read" ? "Read " : "";
-  const suffix =
+  let prefix = action === "read" ? "Read " : "";
+  let suffix =
     paths.length > 1 && (action === "read" || !detail || providerRetry)
       ? ` +${paths.length - 1} more`
       : "";
+  // Upstream names one file with its verb; the translation sets the word order.
+  const fileLabel =
+    action !== "read" && suffix === ""
+      ? workEntryFileLabel(entry, resolve, PATH_SLOT)?.split(PATH_SLOT)
+      : undefined;
+  if (fileLabel?.length === 2) [prefix, suffix] = fileLabel as [string, string];
   return { ...path, prefix, suffix, text: `${prefix}${path.label}${suffix}` };
 }

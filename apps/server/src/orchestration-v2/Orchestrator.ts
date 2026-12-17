@@ -11766,6 +11766,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 mergeBackDeltaItems,
               ),
               deltaItems: mergeBackDeltaItems,
+              // SCIENT-FORK:START — delivery finds usage-limit resumes through the source runs.
+              runs: mergeBackSourceProjection.runs,
+              // SCIENT-FORK:END
               createdAt: now,
             })
             .pipe(
