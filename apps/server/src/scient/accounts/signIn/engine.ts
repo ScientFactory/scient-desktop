@@ -1162,6 +1162,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             : Effect.succeed(true);
         /** This step's challenge: the attempt, the page and its code field, across resumes. */
         const challengeId = () => `${attemptKey}|${codeOrigin ?? ""}|${codeField ?? ""}`;
+        /** The challenge whose box holds a code Scient typed and left for the person to send. */
+        let left: string | undefined;
         /**
          * `found`: Scient's own (a source's or an agent's), one per challenge and only with the
          * hand-off's claim; otherwise the person's. `fromSources`: it obeys the switch.
@@ -1296,6 +1298,10 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           yield* used(sent);
           // The code is in the box and the person is at the page: they send it.
           if (!sent) {
+            left = challengeId();
+            // Given before that, and still waiting to go in: it would type over this one.
+            textedCode = undefined;
+            claimedId = undefined;
             ({ page, timestamp } = yield* inspect(step));
             return "spent" as const;
           }
@@ -1307,8 +1313,20 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         // and none once another's answer has ended this wait.
         const entry = yield* Semaphore.make(1);
         let over = false;
-        const enterCode = (...code: Parameters<typeof typeCode>) =>
-          Effect.suspend(() => (over ? Effect.succeed("spent" as const) : typeCode(...code))).pipe(
+        /** Over a code left for the person, only what they give from then on may go in. */
+        const enterCode = (
+          code: string,
+          found = false,
+          pickedUnder?: number,
+          candidate?: CodeCandidate,
+          /** What was left when the person gave this code. */
+          since = left,
+        ) =>
+          Effect.suspend(() =>
+            over || (found ? left === challengeId() : left !== since)
+              ? Effect.succeed("spent" as const)
+              : typeCode(code, found, pickedUnder, candidate),
+          ).pipe(
             Effect.tap((entered) =>
               Effect.sync(() => {
                 over ||= entered === "continue" || entered === "refused";
@@ -1323,14 +1341,15 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 Effect.andThen(
                   Effect.suspend(() => options.askCode!(new URL(codeOrigin ?? page.origin).host)),
                 ),
-                Effect.flatMap((code) =>
-                  enterCode(code).pipe(
+                Effect.flatMap((code) => {
+                  const since = left;
+                  return enterCode(code, false, undefined, undefined, since).pipe(
                     Effect.repeat({
                       while: (entered) => entered === "busy",
                       schedule: Schedule.spaced(waitFor.lookGapMs),
                     }),
-                  ),
-                ),
+                  );
+                }),
                 Effect.filterOrElse(
                   (entered): entered is "continue" | "refused" =>
                     entered === "continue" || entered === "refused",

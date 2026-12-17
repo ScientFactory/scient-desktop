@@ -354,6 +354,71 @@ it.effect("the same code from the person and from Scient goes in once, on a slow
   }),
 );
 
+it.effect("over a code left for the person, only what they give afterwards goes in", () =>
+  Effect.gen(function* () {
+    // Refused once or more first, so both wait and either one is the first to get in.
+    for (const { busy, answer, tapped, sends } of [
+      { busy: 2, answer: "0 seconds", tapped: false, sends: 1 },
+      { busy: 3, answer: "0 seconds", tapped: false, sends: 1 },
+      { busy: 4, answer: "0 seconds", tapped: true, sends: 1 },
+      { busy: 3, answer: "0 seconds", tapped: true, sends: 1 },
+      { busy: 0, answer: "20 seconds", tapped: false, sends: 2 },
+    ] as const) {
+      let kit: ReturnType<typeof fakeAccounts> | undefined;
+      let taps = 0;
+      let fills = 0;
+      let clicks = 0;
+      let asked = 0;
+      let budget = 0;
+      const fiber = yield* run(
+        {
+          codes: {
+            ...nothingFound,
+            look: () =>
+              Effect.sync(() => {
+                if (!tapped) return sure("111222");
+                const [handoffId, card] = [...kit!.handoffs.entries()][0]!;
+                const codeId = card.codes?.[0]?.codeId;
+                if (codeId && taps++ === 0) kit!.chosen.set(handoffId, codeId);
+                return unsure("111222");
+              }).pipe(Effect.delay("1 second")),
+          },
+          askCode: () =>
+            Effect.suspend(() =>
+              asked++ === 0 ? Effect.succeed("111222").pipe(Effect.delay(answer)) : Effect.never,
+            ),
+          fallback: () => Effect.sync(() => (budget += 1) > 0),
+        },
+        "never",
+        undefined,
+        scope,
+        (made) => (kit = made),
+        undefined,
+        {
+          inUse: (operation) =>
+            operation === "accountType"
+              ? ++fills <= busy
+              : operation === "click"
+                ? ++clicks === 1
+                : false,
+        },
+      ).pipe(Effect.forkChild);
+      yield* TestClock.adjust("15 minutes");
+      const { typed, pressed } = yield* Fiber.join(fiber);
+      // regression: the other answer typed over it and sent it, on the person's page.
+      const went = { typed: typed.filter(Boolean).length, pressed: pressed.length };
+      expect({ busy, tapped, taps: taps > 0, ...went }).toEqual({
+        busy,
+        tapped,
+        taps: tapped,
+        typed: sends,
+        pressed: sends - 1,
+      });
+      if (sends === 1) expect(budget).toBe(0);
+    }
+  }),
+);
+
 it.effect("a code typed as the person reaches the page is left for them to send", () =>
   Effect.gen(function* () {
     const found = finding(sure("111222"));
