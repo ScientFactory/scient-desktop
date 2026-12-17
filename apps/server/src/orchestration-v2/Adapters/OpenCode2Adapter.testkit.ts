@@ -173,9 +173,16 @@ const replayHttpClient = (
 ) => {
   // OpenCode's global SSE endpoint broadcasts to every live runtime. One
   // transcript cursor feeds all subscribers, including pooled predecessors.
+  interface Subscriber {
+    detach: () => void;
+    /** A frame has been queued for it. */
+    sent: boolean;
+    /** It has read a frame, so the feed now waits for it. */
+    reading: boolean;
+  }
   interface Feed {
     lifetime: AbortController;
-    subscribers: Map<ReadableStreamDefaultController<Uint8Array>, () => void>;
+    subscribers: Map<ReadableStreamDefaultController<Uint8Array>, Subscriber>;
     /** Resumes the broadcast once a subscriber reads, leaves or the feed ends. */
     wake: () => void;
   }
@@ -207,7 +214,11 @@ const replayHttpClient = (
           feed = created;
         }
         ownedFeed = feed;
-        ownedFeed.subscribers.set(stream, () => signal.removeEventListener("abort", abort));
+        ownedFeed.subscribers.set(stream, {
+          detach: () => signal.removeEventListener("abort", abort),
+          sent: false,
+          reading: false,
+        });
         signal.addEventListener("abort", abort, { once: true });
         if (signal.aborted) abort();
         if (!startsFeed) return;
@@ -218,13 +229,18 @@ const replayHttpClient = (
               replayGate?.beforeEmit,
             )) {
               const bytes = encoder.encode(`data: ${encodeJson(event)}\n\n`);
-              for (const reader of ownedFeed.subscribers.keys()) reader.enqueue(bytes);
-              // Like upstream's pull-based body, take the next frame only when every subscriber
-              // has read this one. Running ahead lets a reply to a later request overtake events
-              // the adapter has not handled yet, such as the running tool a steer may background.
+              for (const [reader, subscriber] of ownedFeed.subscribers) {
+                subscriber.sent = true;
+                reader.enqueue(bytes);
+              }
+              // Like upstream's pull-based body, wait until this frame is read, or a later reply can
+              // overtake events the adapter has not handled. Wait only for subscribers already
+              // reading: a recovering runtime needs a reply before it starts, so its frames queue.
               while (
                 !ownedFeed.lifetime.signal.aborted &&
-                [...ownedFeed.subscribers.keys()].some((reader) => (reader.desiredSize ?? 1) <= 0)
+                [...ownedFeed.subscribers].some(
+                  ([reader, subscriber]) => subscriber.reading && (reader.desiredSize ?? 1) <= 0,
+                )
               ) {
                 await new Promise<void>((resolve) => {
                   ownedFeed.wake = resolve;
@@ -235,7 +251,7 @@ const replayHttpClient = (
           } catch (error) {
             for (const reader of ownedFeed.subscribers.keys()) reader.error(error);
           } finally {
-            for (const detach of ownedFeed.subscribers.values()) detach();
+            for (const { detach } of ownedFeed.subscribers.values()) detach();
             ownedFeed.subscribers.clear();
             if (feed === ownedFeed) feed = undefined;
             signal.removeEventListener("abort", abort);
@@ -243,7 +259,10 @@ const replayHttpClient = (
         };
         void broadcast();
       },
-      pull() {
+      pull(stream) {
+        // The stream also pulls once on opening; only a pull after a frame means it was read.
+        const self = ownedFeed.subscribers.get(stream);
+        if (self?.sent === true) self.reading = true;
         ownedFeed.wake();
       },
       cancel() {
@@ -319,7 +338,7 @@ const replayHttpClient = (
     close: () => {
       if (feed === undefined) return;
       feed.lifetime.abort();
-      for (const [reader, detach] of feed.subscribers) {
+      for (const [reader, { detach }] of feed.subscribers) {
         detach();
         reader.close();
       }
