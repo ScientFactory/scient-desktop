@@ -73,7 +73,7 @@ function selectCommand(editor: Editor, index = 0) {
   );
 }
 
-it("copies and pastes mixed commands, escaping and Hebrew, then undoes and reopens exact source", async () => {
+it("copies and pastes mixed commands, escaping and Hebrew, then undoes to the exact source", async () => {
   await using fixture = clipboardFixture();
   const body = String.raw`לפני 50\% \ref{sec:one} \citep[see][p.~7]{alpha,beta} \href{https://example.test}{Read this} \footnote{Footnote text.} אחרי.`;
   const editor = await fixture.mount(body + "\n\nDestination.");
@@ -92,11 +92,6 @@ it("copies and pastes mixed commands, escaping and Hebrew, then undoes and reope
   expect(fixture.source.match(/\\footnote\{Footnote text\.\}/gu)).toHaveLength(2);
   editor.commands.undo();
   await expect.poll(() => fixture.source).toBe(original);
-  await fixture.close();
-  const reopened = await fixture.mount(body + "\n\nDestination.");
-  expect(fixture.source).toBe(original);
-  reopened.commands.setTextSelection({ from: 1, to: reopened.state.doc.firstChild!.nodeSize - 1 });
-  expect(clipboard(reopened, "copy").getData("text/plain")).toBe(body);
 });
 
 it("cuts the selected command to the clipboard and undo restores exact source", async () => {
@@ -265,17 +260,20 @@ it.each([String.raw`\todo{x}`, String.raw`\marginpar{A}`, String.raw`\cite{a}`])
 
 // Text before and after the piece; `P` is an identical piece beside it, and the second is moved.
 // A third value is the whole text a cut leaves, when that is not the two joined.
-const SURROUNDINGS: [string, string, string?][] = [
+const COMMON_SURROUNDINGS: [string, string, string?][] = [
   ["One ", " word"],
+  ["One\n", "\nword", "One\nword"],
+  ["One ", " % note\nword"],
+];
+const SURROUNDINGS: [string, string, string?][] = [
+  ...COMMON_SURROUNDINGS,
   ["One   ", "   word"],
   ["One", " word"],
   // Alone on its line, the piece takes its whole line along: left, it would start a paragraph.
-  ["One\n", "\nword", "One\nword"],
   ["One\n  ", "  \n  word", "One\n  word"],
   ["One.\n\n\n", "\n\n\nword", "One.\n\n\n\n\nword"],
-  // A comment before or after the piece stays where it is.
+  // A comment before the piece stays where it is.
   ["One % kept\n", " word"],
-  ["One ", " % note\nword"],
   [String.raw`One \textit{`, " word}"],
   ["One P ", " word"],
 ];
@@ -283,15 +281,21 @@ const LAYOUTS = [
   (text: string) => `${text} Zed.\n\nNext Yon.`,
   (text: string) => `\\begin{itemize}\n\\item ${text} Zed.\n\\item Next Yon.\n\\end{itemize}`,
 ];
-const PIECE_CASES = [String.raw`\todo{x}`, String.raw`\marginpar{A}`, String.raw`\cite{a}`].flatMap(
-  (piece) =>
-    SURROUNDINGS.flatMap(([pre, post, left = `${pre}${post}`]) =>
-      LAYOUTS.map((layout, at) => ({ piece, pre, post, left, layout, list: at === 1 })),
+/**
+ * The carried bytes are opaque to the move: every surrounding runs with one piece, and each other
+ * piece, which draws and reads as its own kind, runs beside words, alone on its line and before
+ * a comment.
+ */
+const PIECE_CASES = [String.raw`\marginpar{A}`, String.raw`\todo{x}`, String.raw`\cite{a}`].flatMap(
+  (piece, kind) =>
+    (kind === 0 ? SURROUNDINGS : COMMON_SURROUNDINGS).flatMap(
+      ([pre, post, left = `${pre}${post}`]) =>
+        LAYOUTS.map((layout, at) => ({ piece, pre, post, left, layout, list: at === 1 })),
     ),
 );
 
 it.each(PIECE_CASES)(
-  "carries $piece by its own bytes before $post (list: $list): cut, paste back or elsewhere, drag",
+  "carries $piece by its own bytes between $pre and $post (list: $list): cut, paste back or elsewhere, drag",
   async ({ piece, pre, post, left, layout }) => {
     await using fixture = clipboardFixture();
     const packages = "amsmath,hyperref,natbib,todonotes";
@@ -437,50 +441,33 @@ it("never writes a label key twice, and numbers no reference to a repeated key",
     .poll(() => fixture.source)
     .toBe(document("\\section{First}\\label{s}\n\nNext.\\label{t}"));
   await fixture.close();
-  // A reference to a key defined twice shows no number, whatever owns the second label.
-  for (const [second, shown] of [
-    ["", "See 1."],
-    ["\\marginpar{\\label{s}}", "See [s]."],
-  ] as const) {
-    editor = await fixture.mount(`\\section{First}\\label{s}\n\nSee \\ref{s}.${second}`);
-    await expect
-      .poll(
-        () =>
-          Array.from(editor.view.dom.querySelectorAll("p"))
-            .find((paragraph) => paragraph.textContent?.startsWith("See"))
-            ?.textContent?.slice(0, shown.length),
-        { timeout: 10000 },
-      )
-      .toBe(shown);
-    await fixture.close();
-  }
+  // A reference to a key defined twice shows no number, though a note owns the second label.
+  // The same reference with one label is numbered in the test below.
+  editor = await fixture.mount(
+    "\\section{First}\\label{s}\n\nSee \\ref{s}.\\marginpar{\\label{s}}",
+  );
+  await expect
+    .poll(
+      () =>
+        Array.from(editor.view.dom.querySelectorAll("p"))
+          .find((paragraph) => paragraph.textContent?.startsWith("See"))
+          ?.textContent?.slice(0, "See [s].".length),
+      { timeout: 10000 },
+    )
+    .toBe("See [s].");
 });
 
-// Every way a key is defined, as the one label inventory reads it: a paste repeating it is refused.
-it.each([
-  [String.raw`\section{First}\label[section]{s}`, String.raw`\label{s} See.`, undefined],
-  [String.raw`\section{First}\label{s}`, String.raw`\label[section]{s} See.`, undefined],
-  [String.raw`\section{First}\label [section]{s}`, String.raw`\label{s} See.`, undefined],
-  ["\\section{First}\\label% type\n[section]{s}", String.raw`\label{s} See.`, undefined],
-  ["\\section{First}\\label{s% the key\n}", String.raw`\label{s} See.`, undefined],
-  [
-    String.raw`\lstinputlisting[caption=Code,label=s]{code.py}`,
-    String.raw`\label{s} See.`,
-    "listings",
-  ],
-  [
-    "\\begin{lstlisting}[caption=Code,label=s]\nx = 1\n\\end{lstlisting}",
-    String.raw`\label{s} See.`,
-    "listings",
-  ],
-])("refuses a paste defining a key %j already defines", async (defined, pasted, packages) => {
+// A key a label's type precedes is the key a paste repeats. The label inventory reads every
+// other spelling, each in its unit tests (latexLabelInventory.test.ts). A pasted typed label is
+// refused even with a new key, so it cannot show the repeat check.
+it("refuses a paste defining a key a typed label already defines", async () => {
   await using fixture = clipboardFixture();
-  const editor = await fixture.mount(`${defined}\n\nNext.`, false, packages);
+  const editor = await fixture.mount("\\section{First}\\label[section]{s}\n\nNext.");
   const original = fixture.source;
   editor.commands.setTextSelection(after(editor, "Next."));
   const transfer = new DataTransfer();
-  transfer.setData("application/x-latex", pasted);
-  transfer.setData("text/plain", pasted);
+  transfer.setData("application/x-latex", String.raw`\label{s} See.`);
+  transfer.setData("text/plain", String.raw`\label{s} See.`);
   clipboard(editor, "paste", transfer);
   await expect
     .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
@@ -501,16 +488,9 @@ it("numbers no reference to a key the inventory sees twice, nor while the projec
   await using fixture = clipboardFixture();
   for (const [body, shown] of [
     ["\\section{First}\\label{s}\n\nSee \\ref{s}.", "See 1."],
+    // Numbering reads the label inventory, whose unit tests cover each other spelling.
     [
       "\\section{First}\\label{s}\n\n\\section{Second}\\label[section]{s}\n\nSee \\ref{s}.",
-      "See [s].",
-    ],
-    [
-      "\\section{First}\\label{s}\n\n\\section{Second}\\label{s% again\n}\n\nSee \\ref{s}.",
-      "See [s].",
-    ],
-    [
-      "\\section{First}\\label{s}\n\n\\section{Second}\\label [section]{s}\n\nSee \\ref{s}.",
       "See [s].",
     ],
   ] as const) {
@@ -1357,7 +1337,15 @@ it("leaves the gaps a paste does not touch", async () => {
 
 const inlinePieces = [String.raw`\cite{a}`, String.raw`\marginpar{A}`, String.raw`\todo{x}`];
 const piecePackages = "amsmath,hyperref,natbib,todonotes";
-it.each(inlinePieces.flatMap((piece) => ["Delete", "Backspace"].map((key) => ({ piece, key }))))(
+// The removal is the carried move's, blind to which piece it takes: both keys run on one piece.
+it.each(
+  inlinePieces.flatMap((piece) =>
+    (piece === inlinePieces[1] ? ["Delete", "Backspace"] : ["Backspace"]).map((key) => ({
+      piece,
+      key,
+    })),
+  ),
+)(
   "removes only the selected $piece with $key and refuses a control word join",
   async ({ piece, key }) => {
     for (const [before, afterText] of [

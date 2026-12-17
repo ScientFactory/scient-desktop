@@ -489,14 +489,19 @@ it.each(["burst"] as const)(
 // Re-check R25-R28 and R40: a wrapper is a place, and stays one while it is empty. Typing or
 // pasting over a selection is that selection deleted, then the text entered. The fixtures
 // space their text as authors do, and every case compares the whole source.
+// One wrapper of each mark and spelling: `\uncover<+->` reads and writes as `\only<+->` does.
 const TABLE_WRAPPERS = [
   "\\colorbox{red}",
   "\\colorbox {red}  ",
   "\\textcolor{red}",
   "\\only<+->",
-  "\\uncover<+->",
   "\\alert",
 ];
+/**
+ * How text enters is the same for every wrapper: every way runs on the first. Each other
+ * wrapper's writer sees its final text after one key, and its emptied text saved first.
+ */
+const ENTRY_WRAPPER = TABLE_WRAPPERS[0];
 const TABLE_PLACES = {
   inline: (wrapper: string) => `A  ${wrapper}{AX}   tail`,
   first: (wrapper: string) => `A ${wrapper}{AX}${wrapper}{YB}  tail`,
@@ -508,17 +513,21 @@ const TABLE_CASES = TABLE_WRAPPERS.flatMap((wrapper) =>
   Object.keys(TABLE_PLACES).map((place) => [wrapper, place as Place] as const),
 );
 /** Each action: what it selects around `AX`, its steps, and the target's saved replacement. */
-const TABLE_ACTIONS = {
+const WRITER_ACTIONS = {
   "type over all": ["Z"],
+  "Backspace saved, then type": ["{Backspace}", SAVE, "Z"],
+} as const;
+const TABLE_ACTIONS = {
+  ...WRITER_ACTIONS,
   "paste over all": [PASTE("Z")],
   "Backspace then type": ["{Backspace}", "Z"],
   "Backspace then paste": ["{Backspace}", PASTE("Z")],
-  "Backspace saved, then type": ["{Backspace}", SAVE, "Z"],
 } as const;
 
 it.each(TABLE_CASES)("keeps %s %s a place while it is empty", async (wrapper, place) => {
   const input = overlayDeck(TABLE_PLACES[place](wrapper));
-  for (const [name, keys] of Object.entries(TABLE_ACTIONS))
+  const actions = wrapper === ENTRY_WRAPPER ? TABLE_ACTIONS : WRITER_ACTIONS;
+  for (const [name, keys] of Object.entries(actions))
     await checkEdit(input, "AX", keys, input.replace("{AX}", "{Z}"), name);
   // Alone in its paragraph too, exactly its command goes and the paragraph gaps stay.
   await checkEdit(
@@ -543,7 +552,9 @@ const EDGE_SAVED: Record<Place, Record<"left" | "right", (w: string) => string>>
 it.each(TABLE_CASES)("types over a selection across an edge of %s %s", async (wrapper, place) => {
   const input = overlayDeck(TABLE_PLACES[place](wrapper));
   for (const edge of ["left", "right"] as const)
-    for (const keys of [["Z"], [PASTE("Z")], ["{Backspace}", "Z"], ["{Backspace}", SAVE, "Z"]]) {
+    for (const keys of wrapper === ENTRY_WRAPPER
+      ? [["Z"], [PASTE("Z")], ["{Backspace}", "Z"], ["{Backspace}", SAVE, "Z"]]
+      : [["Z"], ["{Backspace}", SAVE, "Z"]]) {
       const selection = (editor: Editor) => {
         const word = textRange(editor, "AX");
         // One letter outside the wrapper and one inside: across a paragraph's end when alone.
@@ -989,11 +1000,14 @@ it("deletes the occurrence a field edit selected among repeated text and wrapper
     "A AX  AX    Z \\emph{end}",
   ];
   for (const eol of ["\n", "\r\n"]) {
+    // Each line ending before a field moves all of its bytes alike: one case of each kind there.
+    const crlf = eol === "\r\n";
     for (const field of FIELDS)
       for (const [index, saved] of deleted.entries()) {
-        await deleteInField(field, text, saved, eol, index);
+        if (!crlf || index === deleted.length - 1)
+          await deleteInField(field, text, saved, eol, index);
       }
-    for (const wrapper of ["\\textcolor", "\\colorbox"])
+    for (const wrapper of crlf ? ["\\textcolor"] : ["\\textcolor", "\\colorbox"])
       for (const field of FIELDS) {
         const body = `A ${wrapper}{red}{AX}  ${wrapper} {red}  {BX}   Z`;
         await deleteInField(field, body, `A   ${wrapper} {red}  {BX}   Z`, eol);

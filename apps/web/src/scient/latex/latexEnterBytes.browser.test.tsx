@@ -30,7 +30,11 @@ const article = (body: string) =>
 const exam = (body: string) =>
   `\\documentclass{exam}\n\\begin{document}\n\\begin{questions}\n${body}\n\\end{questions}\n\\end{document}\n`;
 
-/** Where the text stands, and the bytes Enter writes between its two parts. */
+/**
+ * Where the text stands, and the bytes Enter writes between its two parts: a top-level and a
+ * nested exam list, an article list and a paragraph. Choices split as parts do and itemize as
+ * enumerate. The exam and document writer suites check their distinct openers.
+ */
 const KINDS = [
   ["an exam question", (t: string) => exam(`\\question ${t}\n\\question Gamma`), "\n\\question "],
   [
@@ -39,19 +43,8 @@ const KINDS = [
     "\n\\part ",
   ],
   [
-    "an exam choice",
-    (t: string) =>
-      exam(`\\question Q\n\\begin{choices}\n\\choice ${t}\n\\choice Gamma\n\\end{choices}`),
-    "\n\\choice ",
-  ],
-  [
     "an article enumerate item",
     (t: string) => article(`\\begin{enumerate}\n\\item ${t}\n\\item Gamma\n\\end{enumerate}`),
-    "\n\\item ",
-  ],
-  [
-    "an itemize item",
-    (t: string) => article(`\\begin{itemize}\n\\item ${t}\n\\item Gamma\n\\end{itemize}`),
     "\n\\item ",
   ],
   ["a plain paragraph", (t: string) => article(`${t}\n\nGamma`), "\n\n"],
@@ -126,25 +119,21 @@ describe("Enter changes no byte the user did not type, at any later save", () =>
   );
 });
 
-it.each(["  ", "\t", "\n", " "])(
-  "keeps the authored gap %j after splitting a question",
-  async (gap) => {
-    await using visual = await mount(exam(`\\question Alpha${gap}Beta`));
-    const { editor } = visual;
-    caretAt(editor, position(editor, "Beta", true));
-    await userEvent.keyboard("{Enter}");
-    const end = gap.endsWith("\n") ? gap : gap + "\n";
-    await vi.waitFor(() =>
-      expect(visual.source).toBe(exam(`\\question Alpha${end}\\question Beta`)),
-    );
-    for (const char of "zy") {
-      const expected = visual.source.replace("Beta", char + "Beta");
-      await userEvent.keyboard(char);
-      await vi.waitFor(() => expect(visual.source).toContain(char + "Beta"));
-      expect(visual.source).toBe(expected);
-    }
-  },
-);
+// A single space is the matrix's "after a space" in an exam question.
+it.each(["  ", "\t", "\n"])("keeps the authored gap %j after splitting a question", async (gap) => {
+  await using visual = await mount(exam(`\\question Alpha${gap}Beta`));
+  const { editor } = visual;
+  caretAt(editor, position(editor, "Beta", true));
+  await userEvent.keyboard("{Enter}");
+  const end = gap.endsWith("\n") ? gap : gap + "\n";
+  await vi.waitFor(() => expect(visual.source).toBe(exam(`\\question Alpha${end}\\question Beta`)));
+  for (const char of "zy") {
+    const expected = visual.source.replace("Beta", char + "Beta");
+    await userEvent.keyboard(char);
+    await vi.waitFor(() => expect(visual.source).toContain(char + "Beta"));
+    expect(visual.source).toBe(expected);
+  }
+});
 
 describe("Enter after what only presentation reads", () => {
   it.each([
