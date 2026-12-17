@@ -149,7 +149,7 @@ import { LatexVisualRecoveryBar } from "./LatexVisualRecovery";
 import { useLatexSourceIdentity } from "./visualPdfPublication";
 import { prepareLatexDocument } from "./prepareLatexDocument";
 import { latexDocumentInputs, type LatexInputState } from "./latexDocumentInputs";
-import type { LatexBackgroundCommit } from "./LatexVisualEditor";
+import type { FinishLatexEditing, LatexBackgroundCommit } from "./LatexVisualEditor";
 import { useLatexAutoBuild } from "./useLatexAutoBuild";
 import {
   DEFAULT_LATEX_COMPILATION,
@@ -756,7 +756,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
   const [splitFraction, setSplitFraction] = useState(initialSplitFraction);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [hasLocalVisualDraft, setHasLocalVisualDraft] = useState(false);
-  const finishVisualEditingRef = useRef<(() => boolean) | null>(null);
+  const finishVisualEditingRef = useRef<FinishLatexEditing | null>(null);
   const backgroundVisualCommitRef = useRef<LatexBackgroundCommit | null>(null);
   const localVisualDraftRef = useRef(false);
   const [lastEditAt, setLastEditAt] = useState(0);
@@ -1411,7 +1411,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
   const [visualOpened, setVisualOpened] = useState(showVisual);
   if (showVisual && !visualOpened) setVisualOpened(true);
 
-  const registerFinishVisualEditing = (finish: (() => boolean) | null) => {
+  const registerFinishVisualEditing = (finish: FinishLatexEditing | null) => {
     finishVisualEditingRef.current = finish;
   };
   const registerBackgroundVisualCommit = (commit: LatexBackgroundCommit | null) => {
@@ -1431,7 +1431,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
           relativePath: props.relativePath,
         },
         root: target?.relativePath ?? props.relativePath,
-        finish: () => finishVisualEditingRef.current?.() ?? !localVisualDraftRef.current,
+        finish: () => finishVisualEditingRef.current?.("save") ?? !localVisualDraftRef.current,
         pending: () => localVisualDraftRef.current,
         // Without a mounted Visual editor, only its reported draft remains.
         inspect: (): LatexInputState =>
@@ -1715,7 +1715,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       event.stopPropagation();
       // The open file is saved under its own revision whatever the document's other files
       // allow; only the build waits for those.
-      finishVisualEditingRef.current?.();
+      finishVisualEditingRef.current?.("save");
       void (persistence?.flushNow() ?? Promise.resolve(true)).then(() =>
         saveAndBuild(false, compilationMode !== "manual" && !!build.toolchain?.kind),
       );

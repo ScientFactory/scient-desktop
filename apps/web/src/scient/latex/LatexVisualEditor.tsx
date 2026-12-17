@@ -6674,10 +6674,12 @@ export interface LatexVisualEditorProps {
   readonly environmentId?: EnvironmentId | undefined;
   readonly cwd?: string | undefined;
   readonly relativePath?: string | undefined;
-  readonly registerFinishEditing?: (finish: (() => boolean) | null) => void;
+  readonly registerFinishEditing?: (finish: FinishLatexEditing | null) => void;
   /** Background saving: commit or inspect pending input without moving focus. */
   readonly registerBackgroundCommit?: (input: LatexBackgroundCommit | null) => void;
 }
+
+export type FinishLatexEditing = (reason?: "save") => boolean;
 
 export interface LatexBackgroundCommit {
   readonly inspect: () => LatexInputState;
@@ -9555,63 +9557,67 @@ function LatexVisualEditorReady(
       scope.removeEventListener(WRITING_COMMAND_RAN, ran);
     };
   }, [editor]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the finish-editing callback with the parent registry until unmount
+  const registerBackgroundCommit = props.registerBackgroundCommit;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register both ways of publishing pending editor input until unmount
   useLayoutEffect(() => {
-    registerFinishEditing?.(() => {
-      if (editor?.view.composing) return false;
+    const composing = () => {
+      if (editor?.view.composing) return true;
       const scope = editor?.view.dom.closest(".scient-latex-visual-workspace") ?? editor?.view.dom;
       for (const field of composingFields.current) {
-        if (field instanceof globalThis.Node && scope?.contains(field)) return false;
+        if (field instanceof globalThis.Node && scope?.contains(field)) return true;
         composingFields.current.delete(field);
       }
+      return false;
+    };
+    const flushCells = () =>
       editor?.view.dom
         .querySelectorAll("[data-table-cell]")
         .forEach((field) => field.dispatchEvent(new Event("scient-latex-flush-field")));
+    const state = (): LatexInputState =>
+      composing() ? "composing" : pendingFields.current.size > 0 ? "unconverted" : "clean";
+    registerFinishEditing?.((reason) => {
+      if (composing()) return false;
+      flushCells();
+      // Save and the following build can both finish input. Blurring prose
+      // schedules a selection clear that swallows the next key after Save.
       const field = document.activeElement;
-      if (
-        field instanceof HTMLElement &&
-        editor?.view.dom.closest(".scient-latex-visual-workspace")?.contains(field)
-      )
-        field.blur();
-      editor?.commands.blur();
+      if (reason !== "save" || field !== editor?.view.dom) {
+        if (
+          field instanceof HTMLElement &&
+          editor?.view.dom.closest(".scient-latex-visual-workspace")?.contains(field)
+        )
+          field.blur();
+        editor?.commands.blur();
+      }
       activeMath.get()?.dismiss();
       const typingFinished = flushTyping();
       const sourceFinished = flushSourceEdit();
       const rawFinished = finishRawCheckpoint.current();
       return typingFinished && sourceFinished && rawFinished && pendingFields.current.size === 0;
     });
-    return () => registerFinishEditing?.(null);
-  }, [editor, registerFinishEditing, activeMath, flushTyping, flushSourceEdit]);
-
-  const registerBackgroundCommit = props.registerBackgroundCommit;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the background-commit inspector with the parent registry until unmount
-  useLayoutEffect(() => {
-    const composing = () => {
-      if (editor?.view.composing) return true;
-      const scope = editor?.view.dom.closest(".scient-latex-visual-workspace") ?? editor?.view.dom;
-      return [...composingFields.current].some(
-        (field) => field instanceof globalThis.Node && scope?.contains(field) === true,
-      );
-    };
-    const state = (): LatexInputState =>
-      composing() ? "composing" : pendingFields.current.size > 0 ? "unconverted" : "clean";
     registerBackgroundCommit?.({
       inspect: state,
       commit: () => {
         if (composing()) return "composing";
-        // The publications each field and the typing task make on their own
-        // when idle: nothing is blurred, dismissed or closed.
-        editor?.view.dom
-          .querySelectorAll("[data-table-cell]")
-          .forEach((field) => field.dispatchEvent(new Event("scient-latex-flush-field")));
+        flushCells();
         activeMath.get()?.flush();
         flushTyping();
         flushSourceEdit();
         return state();
       },
     });
-    return () => registerBackgroundCommit?.(null);
-  }, [editor, registerBackgroundCommit, activeMath, flushTyping, flushSourceEdit]);
+    return () => {
+      registerFinishEditing?.(null);
+      registerBackgroundCommit?.(null);
+    };
+  }, [
+    editor,
+    registerFinishEditing,
+    registerBackgroundCommit,
+    activeMath,
+    flushTyping,
+    flushSourceEdit,
+  ]);
 
   const onEditingChange = props.onEditingChange;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports editing ended to the parent through its imperative callback on unmount

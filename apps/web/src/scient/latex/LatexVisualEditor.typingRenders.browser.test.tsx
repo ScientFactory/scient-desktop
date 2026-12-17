@@ -77,6 +77,7 @@ ${body}
 async function mountAt(source: string, anchor: string) {
   const renders = { count: 0 };
   const shown = { source };
+  let finish: ((reason?: "save") => boolean) | null = null;
   function Harness() {
     const [value, setValue] = useState(source);
     const owner = useLatexVisualTestOwner(value);
@@ -88,6 +89,9 @@ async function mountAt(source: string, anchor: string) {
         }}
       >
         <LatexVisualEditor
+          registerFinishEditing={(handler) => {
+            finish = handler;
+          }}
           draftKey={KEY}
           fileRevision="r1"
           source={value}
@@ -132,6 +136,7 @@ async function mountAt(source: string, anchor: string) {
   renders.count = 0;
   return {
     editor: editor!,
+    save: () => finish!("save"),
     renders,
     shown,
     [Symbol.asyncDispose]: async () => {
@@ -145,6 +150,26 @@ async function mountAt(source: string, anchor: string) {
 // A key changes one paragraph and ProseMirror draws it. React work per key (a
 // toolbar or a whole-editor render) is what made Visual lag behind Markdown.
 describe("typing in LaTeX Visual", () => {
+  it("keeps prose focused across Save and the following build preparation", async () => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await mountAt(document_("Before."), "Before");
+    const { view } = mounted.editor;
+    await userEvent.keyboard("x");
+    const caret = view.state.selection.head;
+    await act(() => {
+      expect(mounted.save()).toBe(true);
+      expect(mounted.save()).toBe(true);
+    });
+    expect(mounted.shown.source).toBe(document_("Beforex."));
+    expect(view.hasFocus()).toBe(true);
+    expect(view.state.selection.head).toBe(caret);
+    await userEvent.keyboard("{Enter}");
+    expect(view.state.doc.childCount).toBe(2);
+    await userEvent.keyboard("{Backspace}");
+    expect(view.state.doc.childCount).toBe(1);
+    expect(view.state.selection.head).toBe(caret);
+  });
+
   it("keeps the paper and caret still when recovery fails and the warning is dismissed", async () => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     await using mounted = await mountAt(document_("A paragraph."), "paragraph");
