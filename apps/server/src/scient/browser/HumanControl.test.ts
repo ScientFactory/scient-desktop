@@ -120,6 +120,23 @@ it("a fresh private sign-in inspection resumes only the sign-in engine", async (
   expect(submit).toThrow(BrowserControlInterrupted);
 });
 
+it("a person who is done lets Scient's own work on, never an agent before it looks", async () => {
+  const { control, human, advance } = tab();
+  human.input();
+  human.settle();
+  expect(() => human.assertWritable(true)).toThrow(BrowserControlInterrupted);
+  advance(5_000);
+  await control.take("viewer");
+  human.settle();
+  await control.release("viewer");
+  expect(() => human.assertWritable(true)).toThrow(BrowserControlInterrupted);
+  human.settle();
+  const close = human.assertWritable(true);
+  expect(() => human.assertWritable()).toThrow(BrowserControlInterrupted);
+  human.input();
+  expect(close).toThrow(BrowserControlInterrupted);
+});
+
 it("a new gesture, explicit takeover or Stop defeats an observation already in flight", async () => {
   const { control, human, advance } = tab();
   const read = () => human.observe(async () => "current");

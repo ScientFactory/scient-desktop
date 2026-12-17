@@ -859,6 +859,10 @@ caller. If editing continues, the caller can take another snapshot to wait.
 Never queue the old action for replay or start a new turn. Stop and revoked
 access still win.
 
+Only an agent has to look again. Scient's own work (`scientOwnWork`: papers,
+checks, connectors, and clearing or closing after a sign-in) goes on as soon
+as the person is done, because nobody would take that snapshot for it.
+
 **Take over** on an agent's tab is the same pause started by a button: it ends by
 the same quiet period, when the person leaves, or with **Hand back**. A streamed
 tab with no agent owner stays the person's until they release it. Hiding the

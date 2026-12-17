@@ -166,6 +166,13 @@ export class HumanControl {
     this.idleAt = this.now();
   }
 
+  /** The person is done with the tab. Scient's own work goes on; an agent looks at it first. */
+  settle() {
+    if (!this.ready || this.control.controller !== null) return;
+    this.active = false;
+    this.needsSnapshot = true;
+  }
+
   /** Capture this before an await and use it again just before dispatching subsequent input. */
   assertWritable(forSignIn = false) {
     const generation = this.control.generation;

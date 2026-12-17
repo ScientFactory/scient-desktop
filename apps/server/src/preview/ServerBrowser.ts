@@ -72,6 +72,7 @@ import {
   waitForAccountPage,
   accountHistory,
   accountsOwnRequest,
+  scientOwnWork,
   outsidePrivateHistory,
   statusOffPrivateHistory,
 } from "../scient/accounts/agent/browserOperations.ts";
@@ -3617,14 +3618,15 @@ const make = Effect.gen(function* () {
     (request.operation === "accountType" &&
       asRecord(request.input)?.text === "" &&
       typeof asRecord(request.input)?.expected === "string");
+  const onlyReads = (request: PreviewAutomationRequest) =>
+    READ_OPERATIONS.has(request.operation) ||
+    request.operation === "accountCookies" ||
+    signInObservation(request);
   const writeGuard = (tab: ServerTab, request: PreviewAutomationRequest) => {
-    if (
-      READ_OPERATIONS.has(request.operation) ||
-      request.operation === "accountCookies" ||
-      signInObservation(request)
-    )
-      return constVoid;
-    const check = tab.human.assertWritable(request.scientSignIn);
+    if (onlyReads(request)) return constVoid;
+    const own = scientOwnWork(request);
+    if (own) tab.human.settle();
+    const check = tab.human.assertWritable(own || request.scientSignIn);
     const assertCurrent = () => {
       check();
       if (!request.scientSignIn && tab.privateSignIn?.())
@@ -3889,18 +3891,17 @@ const make = Effect.gen(function* () {
       }
     }
     const tab = await requireTab(request);
-    // SCIENT-FORK:START — A person at a streamed view reserves control synchronously. It
-    // expires once they pause or leave, and only the owner can release it with a new
-    // snapshot. Drain the viewer before generating new refs.
-    const assertCurrent = writeGuard(tab, request);
-    // Internal history bookkeeping, load waits and expected-value cleanup are safe
-    // while the private viewer edits. Only an actual inspection can resume sign-in.
+    // SCIENT-FORK:START — A person at a streamed view reserves control synchronously. Once they
+    // pause or leave, the owner's snapshot or Scient's own work releases it, drained first.
+    // Sign-in bookkeeping is safe meanwhile; only its actual inspection can resume it.
     const signInRead = request.scientSignIn === true && signInObservation(request);
     const signInInspection = signInRead && request.operation === "evaluate";
     const temporary = tab.temporaryViewer;
     if (
       temporary &&
-      (request.operation === "snapshot" || signInInspection) &&
+      (request.operation === "snapshot" ||
+        signInInspection ||
+        (scientOwnWork(request) && !onlyReads(request))) &&
       tab.control.agentId === request.agentSessionId &&
       tab.human.ready &&
       !tab.dialog &&
@@ -3920,6 +3921,7 @@ const make = Effect.gen(function* () {
           await temporary.returnControl();
       });
     }
+    const assertCurrent = writeGuard(tab, request);
     const resume = request.operation === "snapshot" && asRecord(input)?.resumeAfterGesture === true;
     if (resume && !tab.control.agentCanActNow(request.agentSessionId!))
       throw new BrowserControlInterrupted();

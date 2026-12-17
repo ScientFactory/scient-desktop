@@ -1797,43 +1797,67 @@ it.live("a private viewer permits only the engine's inspection and never an agen
   ).pipe(Effect.provide(layer)),
 );
 
-it.live("Accounts clears and closes a tab a person left before an agent looked again", () =>
+it.live("Scient's own work goes on once the person is done, and an agent still looks first", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { browser, broker, tabId } = yield* ready;
-      contexts[0]!.page.commit("https://example.test/account");
-      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
-      const step = (
-        operation: Broker.PreviewAutomationInvokeInput["operation"],
-        trusted: boolean,
-        input: object = {},
-      ) =>
-        broker.invoke<PreviewAutomationStatus>({
-          scope,
-          tabId,
-          operation,
-          ...(trusted ? { guardedSignIn: true } : {}),
-          input,
-        });
-      const clear = (trusted: boolean) =>
-        step("accountClearCookies", trusted, { urls: ["https://example.test/"] });
+      const { browser, broker } = yield* ready;
       const inUse = { reason: "humanControl" };
-      using clock = vi.spyOn(performance, "now").mockReturnValue(0);
-      yield* viewer.input({
-        type: "takeControl",
-        temporary: true,
-        generation: (yield* step("status", false)).control!.generation,
-      });
-      yield* viewer.input({ type: "text", text: "synthetic-human-input" });
-      // While the person uses it, the tab is theirs, from Accounts too.
-      expect(yield* Effect.flip(clear(true))).toMatchObject(inUse);
-      expect(yield* Effect.flip(step("close", true))).toMatchObject(inUse);
-      clock.mockReturnValue(60_000);
-      yield* step("evaluate", true, { world: "accounts", expression: signInDetectionScript });
-      expect(yield* Effect.flip(clear(false))).toMatchObject(inUse);
-      yield* clear(true);
-      yield* step("close", true);
-      expect(contexts[0]!.page.isClosed()).toBe(true);
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      const own = { ...scope, providerSessionId: personRunSession(scope.threadId) };
+      for (const run of ["late sign-out", "late sign-out, inspected", "paper"] as const)
+        for (const leaves of [true, false]) {
+          const caller = run === "paper" ? own : scope;
+          const opened = yield* broker.invoke<PreviewAutomationStatus>({
+            scope: caller,
+            operation: "open",
+            input: { reuseExistingTab: false, show: false },
+          });
+          const tabId = PreviewTabId.make(opened.tabId!);
+          const { page } = contexts.at(-1)!;
+          page.commit("https://example.test/account");
+          const step = (
+            operation: Broker.PreviewAutomationInvokeInput["operation"],
+            input: object = {},
+            trusted = run !== "paper",
+          ) =>
+            broker.invoke<PreviewAutomationStatus>({
+              scope: caller,
+              tabId,
+              operation,
+              ...(trusted ? { guardedSignIn: true } : {}),
+              input,
+            });
+          const work =
+            run === "paper"
+              ? step("evaluate", { expression: "document.title" })
+              : step("accountClearCookies", { urls: ["https://example.test/"] });
+          const using = yield* Scope.make();
+          const viewer = yield* browser
+            .attachViewer(viewerInput(tabId, true))
+            .pipe(Scope.provide(using));
+          yield* viewer.input({
+            type: "takeControl",
+            temporary: true,
+            generation: opened.control!.generation,
+          });
+          yield* viewer.input({ type: "text", text: "synthetic-human-input" });
+          // While they use it, the tab is theirs, from Scient's own work too.
+          expect(yield* Effect.flip(work)).toMatchObject(inUse);
+          expect(yield* Effect.flip(step("close"))).toMatchObject(inUse);
+          // They leave, or stop and keep watching.
+          if (leaves) yield* Scope.close(using, Exit.void);
+          else now += 60_000;
+          if (run === "late sign-out, inspected")
+            yield* step("evaluate", { world: "accounts", expression: signInDetectionScript });
+          if (run !== "paper")
+            expect(yield* Effect.flip(step("close", {}, false))).toMatchObject(inUse);
+          // regression: only an agent's look ended the pause, so this was refused for good.
+          yield* work;
+          yield* step("close");
+          expect(page.isClosed()).toBe(true);
+          if (!leaves) yield* Scope.close(using, Exit.void);
+        }
     }),
   ).pipe(Effect.provide(layer)),
 );

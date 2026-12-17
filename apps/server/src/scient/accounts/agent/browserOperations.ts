@@ -1219,10 +1219,26 @@ export async function statusOffPrivateHistory(
 
 /** The provider session of the person's own runs in Scient: a code answered in their tab, its hand-off. */
 export const personRunSession = (threadId: string) => `user-run:${threadId}`;
+/** The broker keys a caller as environment, session, thread. */
+const personRun = (agentSessionId: string | undefined) =>
+  agentSessionId?.split("\u0000")[1]?.startsWith(personRunSession("")) === true;
+
+/**
+ * Work no agent will look at the page for: what Scient runs itself, papers and checks included,
+ * and the end of a sign-in. A sign-in's other steps read the page again first.
+ */
+export const scientOwnWork = (request: {
+  readonly operation: string;
+  readonly agentSessionId?: string | undefined;
+  readonly scientSignIn?: true | undefined;
+}) =>
+  request.scientSignIn
+    ? request.operation === "close" || request.operation === "accountClearCookies"
+    : personRun(request.agentSessionId);
 
 /**
  * Scient's own work on a tab, not an agent's: account operations, its sign-in reading, its keys,
- * and the person's own runs (the broker keys a caller as environment, session, thread).
+ * and the person's own runs.
  */
 export const accountsOwnRequest = (request: {
   readonly operation: string;
@@ -1231,7 +1247,7 @@ export const accountsOwnRequest = (request: {
 }) => {
   const { operation, input, agentSessionId } = request;
   if (operation.startsWith("account")) return true;
-  if (agentSessionId?.split("\u0000")[1]?.startsWith(personRunSession("")) === true) return true;
+  if (personRun(agentSessionId)) return true;
   const { world, instance } = (input ?? {}) as {
     world?: unknown;
     instance?: unknown;
