@@ -659,9 +659,6 @@ function blockFileLinkSources(
   cwd: string | undefined,
   imageBaseDir: string | undefined,
   homeDirectory: string | undefined,
-  // SCIENT-FORK:START — links resolve against the editable workspace root.
-  workspaceRoot: string | null | undefined,
-  // SCIENT-FORK:END
 ): BlockFileLinkSources {
   const rawHrefs = extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(text));
   const hrefs =
@@ -673,28 +670,15 @@ function blockFileLinkSources(
             encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false),
           )
           .map(normalizeMarkdownLinkHrefKey)
-          // SCIENT-FORK: links also resolve against the editable workspace root.
           .filter((href) =>
-            resolveMarkdownFileLinkMeta(
-              href,
-              cwd,
-              imageBaseDir ?? cwd,
-              homeDirectory,
-              workspaceRoot,
-            ),
+            resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd, homeDirectory),
           );
   const rawSpans = extractInlineCodeSpans(text);
   const spans =
     rawSpans.length === 0
       ? EMPTY_STRINGS
       : rawSpans.filter((span) =>
-          resolveInlineCodeFileLinkMeta(
-            span,
-            cwd,
-            imageBaseDir ?? cwd,
-            homeDirectory,
-            workspaceRoot,
-          ),
+          resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd, homeDirectory),
         );
   return { hrefs, spans };
 }
@@ -735,9 +719,6 @@ function getPrefixFileLinkSources(
   cwd: string | undefined,
   imageBaseDir: string | undefined,
   homeDirectory: string | undefined,
-  // SCIENT-FORK:START — links resolve against the editable workspace root.
-  workspaceRoot: string | null | undefined,
-  // SCIENT-FORK:END
 ): PrefixFileLinkSources {
   if (finishedBlocks.length === 0) return EMPTY_PREFIX_FILE_LINK_SOURCES;
   let byConfig = prefixFileLinkSourcesByBlocks.get(finishedBlocks);
@@ -751,7 +732,7 @@ function getPrefixFileLinkSources(
     const block = finishedBlocks[index]!;
     let sources = configCache?.get(block);
     if (!sources) {
-      sources = blockFileLinkSources(block, cwd, imageBaseDir, homeDirectory, workspaceRoot);
+      sources = blockFileLinkSources(block, cwd, imageBaseDir, homeDirectory);
       if (cachedBlockChars + block.length > MAX_CACHED_BLOCK_CHARS) {
         finishedBlockFileLinkSourcesByConfig.clear();
         configCache = undefined;
@@ -785,39 +766,22 @@ function fileLinkSourcesKey(
   cwd: string | undefined,
   imageBaseDir: string | undefined,
   homeDirectory: string | undefined,
-  // SCIENT-FORK:START — links resolve against the editable workspace root.
-  workspaceRoot: string | null | undefined,
-  // SCIENT-FORK:END
   streamingBlocks: MarkdownStreamBlocks | null,
 ): string {
   if (!streamingBlocks) {
-    const { hrefs, spans } = blockFileLinkSources(
-      text,
-      cwd,
-      imageBaseDir,
-      homeDirectory,
-      workspaceRoot,
-    );
+    const { hrefs, spans } = blockFileLinkSources(text, cwd, imageBaseDir, homeDirectory);
     return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
   }
-  // SCIENT-FORK: the workspace root is part of what a block's links resolve against.
-  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000${String(workspaceRoot)}`;
+  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${homeDirectory ?? ""}`;
   const prefix = getPrefixFileLinkSources(
     streamingBlocks.finished,
     config,
     cwd,
     imageBaseDir,
     homeDirectory,
-    workspaceRoot,
   );
   // The tail block still grows; caching each of its prefixes would only fill the cache.
-  const tailSources = blockFileLinkSources(
-    streamingBlocks.tail,
-    cwd,
-    imageBaseDir,
-    homeDirectory,
-    workspaceRoot,
-  );
+  const tailSources = blockFileLinkSources(streamingBlocks.tail, cwd, imageBaseDir, homeDirectory);
   let hasNewHref = false;
   for (let index = 0; index < tailSources.hrefs.length; index += 1) {
     if (!prefix.hrefs.has(tailSources.hrefs[index]!)) {
@@ -1195,7 +1159,7 @@ function useChatMarkdownState(
   // Keyed by the file links found, not the text, so streamed text that adds none keeps the
   // renderer context, and every block reading it, unchanged.
   // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, fileLinkWorkspaceRoot, resolvedStreamingBlocks)}`;
+  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks)}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
     resolveFileLinkSources(
       fileLinksKey,
@@ -2910,9 +2874,6 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
     inlineCodeFileLinkMetaByText,
     onTaskListChange,
     skills,
-    // SCIENT-FORK:START — file links resolve against the editable workspace root.
-    fileLinkWorkspaceRoot,
-    // SCIENT-FORK:END
   } = state;
   const options: MarkdownIslandOptions = {
     components: CHAT_MARKDOWN_COMPONENTS,
@@ -2939,16 +2900,10 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
           const codeText = hastPlainTextDeep(node);
           return (
             (inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
-              // SCIENT-FORK:START — file links resolve against the editable workspace root, and an
-              // exact CSS colour shows its swatch.
-              resolveInlineCodeFileLinkMeta(
-                codeText,
-                cwd,
-                imageBaseDir ?? cwd,
-                homeDirectory,
-                fileLinkWorkspaceRoot,
-              )) != null || resolveInlineCssColor(codeText) !== null
-            // SCIENT-FORK:END
+              resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, homeDirectory)) !=
+              null ||
+            // SCIENT-FORK: an exact CSS colour shows its swatch.
+            resolveInlineCssColor(codeText) !== null
           );
         }
         // SCIENT-FORK:START — a <picture> source never fetches a web address (ScientMarkdownSource).
