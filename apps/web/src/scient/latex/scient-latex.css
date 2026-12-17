@@ -2133,20 +2133,25 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   padding: 2px 5px;
 }
 /* A proved exam switch takes no line on paper. Keep its source reachable
-   next to the first line it affects, including from the keyboard. */
+   next to the first line it affects, including from the keyboard. A narrow pane
+   keeps little margin, and what hangs off the paper is clipped: fit the button to it. */
 .scient-latex-visual-document [data-latex-answer-setting] {
+  --answer-setting-room: min(
+    var(--scient-latex-margin-left, 1in),
+    var(--scient-latex-margin-right, 1in)
+  );
   position: relative;
   height: 0;
   user-select: none;
 }
 .scient-latex-visual-document [data-latex-answer-setting] button {
   position: absolute;
-  inset-inline-end: calc(100% + 0.35em);
+  inset-inline-end: calc(100% + clamp(0px, var(--answer-setting-room) - 22px, 0.35em));
   top: 0;
   z-index: 1;
   display: grid;
   place-items: center;
-  width: 22px;
+  width: min(22px, var(--answer-setting-room));
   height: 22px;
   border-radius: 4px;
   color: #64748b;
@@ -2167,7 +2172,10 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   word-spacing: normal;
   text-transform: none;
   hyphens: manual;
-  color: var(--foreground);
+  /* The card lies on white paper whatever the app theme, so its text and controls do too. */
+  --contrast-foreground: #171717;
+  --contrast-accent: #e2e8f0;
+  color: #171717;
   margin: 1.2em 0;
   border: 1px solid #dbe0e7;
   border-left: 3px solid #a3b3c5;
@@ -2184,7 +2192,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   resize: vertical;
   overflow: auto;
   padding: 8px;
-  border: 1px solid var(--border);
+  border: 1px solid #dbe0e7;
   background: transparent;
   color: inherit;
   font: 12px/1.5 var(--font-mono);

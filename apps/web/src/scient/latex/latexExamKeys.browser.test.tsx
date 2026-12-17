@@ -2,13 +2,15 @@ import type { Editor, JSONContent } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
+import "~/index.css";
+import { latexPagedKey, pagedLayoutSettled } from "./latexPagedGeometry";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import { mountVisual, position, key, type MountedVisual } from "./latexVisualBrowser.testkit";
 import "./scient-latex.css";
@@ -67,6 +69,98 @@ it.each(["true", "false"])(
     await vi.waitFor(() => expect(visual.source).toBe(original.replace("even?", "even? More.")));
   },
 );
+
+const settle = (editor: Editor) =>
+  expect.poll(() => pagedLayoutSettled(editor.view), { timeout: 15000 }).toBe(true);
+const openSetting = () => page.getByRole("button", { name: "Edit this block’s LaTeX" }).click();
+
+it.each([1200, 360])("makes room for the open answer setting at %i px", async (width) => {
+  const original = conditionalExam("false");
+  await using visual = await mountVisual("browser-exam-setting-room", original, { width });
+  const { editor } = visual;
+  const { dom } = editor.view;
+  /** The gap between the setting and the questions, in paper pixels. */
+  const gap = () => {
+    const setting = dom.querySelector("[data-latex-answer-setting],.scient-latex-visual-raw")!;
+    const scale = dom.getBoundingClientRect().width / dom.offsetWidth;
+    return (
+      (dom.querySelector("ol")!.getBoundingClientRect().top -
+        setting.getBoundingClientRect().bottom) /
+      scale
+    );
+  };
+  // Laid out with the height the setting has now, not the one it had before it opened or closed.
+  const laidOut = async () => {
+    const block = () => dom.firstElementChild as HTMLElement;
+    await expect
+      .poll(() =>
+        Math.abs(
+          latexPagedKey.getState(editor.state)!.plan!.units[0]!.height - block().offsetHeight,
+        ),
+      )
+      .toBeLessThan(1);
+    await settle(editor);
+  };
+  await laidOut();
+  const closed = gap();
+  const pages = () => latexPagedKey.getState(editor.state)!.plan!.pages;
+  expect(pages()).toBe(1);
+
+  await openSetting();
+  const field = page.getByRole("textbox", { name: "Block LaTeX source" });
+  await expect.element(field).toHaveFocus();
+  await laidOut();
+  expect(gap()).toBeGreaterThanOrEqual(0);
+  await userEvent.keyboard("% one{Enter}% two{Enter}");
+  await expect.element(field).toHaveValue("% one\n% two\n\\unless\\ifkey\n\\printanswers\n\\fi");
+  await laidOut();
+  expect(gap()).toBeGreaterThanOrEqual(0);
+  // The field can be dragged taller, past the end of the page.
+  dom.querySelector("textarea")!.style.height = "700px";
+  await laidOut();
+  expect(pages()).toBe(2);
+  expect(gap()).toBeGreaterThanOrEqual(0);
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(field).not.toBeInTheDocument();
+  await laidOut();
+  expect(pages()).toBe(1);
+  expect(Math.abs(gap() - closed)).toBeLessThan(1);
+  expect(visual.source).toBe(original);
+
+  await openSetting();
+  await field.fill("\\unless\\ifkey\n\\noprintanswers\n\\fi");
+  await page.getByRole("button", { name: "Apply LaTeX" }).click();
+  await vi.waitFor(() =>
+    expect(visual.source).toBe(original.replace("\\printanswers", "\\noprintanswers")),
+  );
+  await expect.element(field).not.toBeInTheDocument();
+  await laidOut();
+  expect(Math.abs(gap() - closed)).toBeLessThan(1);
+});
+
+it("draws source cards in the paper's own colours under a dark app", async () => {
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => document.documentElement.classList.remove("dark"));
+  const { editor } = stack.use(await mount(conditionalExam("true", "\\printanswers Extra")));
+  const { dom } = editor.view;
+  const colours = () =>
+    [...dom.querySelectorAll(".scient-latex-visual-raw :is(pre,textarea,button)")].map((part) => {
+      const { color, borderTopWidth, borderTopColor } = getComputedStyle(part);
+      return [part.tagName, color, borderTopWidth === "0px" ? null : borderTopColor];
+    });
+  const inBothThemes = () => {
+    document.documentElement.classList.remove("dark");
+    const light = colours();
+    document.documentElement.classList.add("dark");
+    expect(colours()).toEqual(light);
+    return light.map(([tag]) => tag);
+  };
+  expect(inBothThemes()).toEqual(["BUTTON", "PRE"]);
+  await openSetting();
+  await expect.element(page.getByRole("textbox", { name: "Block LaTeX source" })).toHaveFocus();
+  expect(inBothThemes()).toEqual(["BUTTON", "BUTTON", "BUTTON", "TEXTAREA"]);
+});
 
 it("keeps the source card for conditional answer settings with text or an unknown flag", async () => {
   for (const source of [

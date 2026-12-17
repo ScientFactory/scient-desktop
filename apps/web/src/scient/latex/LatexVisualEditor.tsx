@@ -2838,6 +2838,20 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
     const field = sourceField.current;
     if (field && active) return installLatexTextSelectionSession(field);
   }, [active]);
+  // Opening, dragging or closing the field changes no document node, so pagination would keep
+  // the height it measured before and lay the next blocks over the card.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports the open card's DOM size to pagination with a ResizeObserver, and once more when it closes
+  useLayoutEffect(() => {
+    const card = sourceField.current?.parentElement;
+    if (!card || !active) return;
+    const report = () =>
+      card.dispatchEvent(new Event("scient-latex-content-resized", { bubbles: true }));
+    const stopResize = observeResize(card, report);
+    return () => {
+      stopResize();
+      report();
+    };
+  }, [active]);
   const open = () => {
     const position = getPos();
     if (typeof position === "number" && source && editor.isEditable) {
