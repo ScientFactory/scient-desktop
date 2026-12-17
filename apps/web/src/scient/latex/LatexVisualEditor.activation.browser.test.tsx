@@ -1006,6 +1006,118 @@ describe("Enter and Tab in a table cell", () => {
   });
 });
 
+describe("Up and Down in a table cell", () => {
+  const DOWN = press("ArrowDown", "ArrowDown", 40);
+  const UP = press("ArrowUp", "ArrowUp", 38);
+  const END = press("End", "End", 35);
+  const cell = (at: string) =>
+    document.querySelector<HTMLElement & { editor?: Editor }>(`[data-table-cell="${at}"]`)!;
+  async function caretIn(at: string, end = false) {
+    const field = cell(at).editor!;
+    await act(() => {
+      field.commands.setTextSelection(end ? field.state.doc.content.size - 1 : 1);
+      field.view.focus();
+    });
+  }
+  /** Sends `keys` at once, as a fast typist's reach the page: where each keyup found the caret. */
+  async function rapidly(keys: readonly CdpInput[][]) {
+    using recorded = recordKeys();
+    await batch(keys.flat());
+    await expect.poll(() => recorded.states.length).toBe(keys.length);
+    await settled();
+    return [...recorded.states];
+  }
+
+  it("keep the column past merged, covered and locked cells, and leave at the edges", async () => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    const SOURCE = document_(
+      "\\usepackage{multirow}\n",
+      "Before.\n\n\\begin{tabular}{lll}\n\\multicolumn{2}{l}{wide} & c \\\\\n\\multirow{2}{*}{m} & e & \\unsupported{x} \\\\\n & h & i \\\\\nj & k & l\n\\end{tabular}\n\nAfter.",
+    );
+    await using mounted = await mount(SOURCE);
+    await caretIn("0-2");
+    // Past the locked cell below "c", then out below the table. "Y" follows the caret's x.
+    expect(await rapidly([DOWN, typing("X"), DOWN, typing("Y"), DOWN, typing("Z")])).toEqual([
+      "Table row 3 column 3|i|0",
+      "Table row 3 column 3|Xi|1",
+      "Table row 4 column 3|l|1",
+      "Table row 4 column 3|lY|2",
+      "Visual LaTeX document editor|Before.widecme\\unsupported{x}hXijklYAfter.|0",
+      "Visual LaTeX document editor|Before.widecme\\unsupported{x}hXijklYZAfter.|1",
+    ]);
+    await caretIn("3-0");
+    // Past the row the multirow cell covers into its owner, then the multicolumn cell's owner.
+    expect(await rapidly([UP, UP, typing("Q"), UP, typing("R")])).toEqual([
+      "Table row 2 column 1|m|0",
+      "Table row 1 column 1|wide|0",
+      "Table row 1 column 1|Qwide|1",
+      "Visual LaTeX document editor|Before.Qwidecme\\unsupported{x}hXijklYZAfter.|7",
+      "Visual LaTeX document editor|Before.RQwidecme\\unsupported{x}hXijklYZAfter.|8",
+    ]);
+    expect(mounted.shown.source).toBe(
+      SOURCE.replace("Before.", "Before.R")
+        .replace("{wide}", "{Qwide}")
+        .replace("& i \\\\", "& Xi \\\\")
+        .replace("& l\n", "& lY\n")
+        .replace("After.", "ZAfter."),
+    );
+    // History groups typing by time: five one-letter edits are at most five steps.
+    await batch(Array.from({ length: 10 }, () => UNDO).flat());
+    await expect.poll(() => mounted.shown.source).toBe(SOURCE);
+    // Text an input method commits is the cell's before Down leaves it.
+    await caretIn("1-1", true);
+    using recorded = recordKeys();
+    await batch([...composing("ü"), ...DOWN, ...typing("V")]);
+    await expect
+      .poll(() => recorded.states)
+      .toEqual(["Table row 3 column 2|h|1", "Table row 3 column 2|hV|2"]);
+    await expect
+      .poll(() => mounted.shown.source)
+      .toBe(SOURCE.replace("& e &", "& eü &").replace("& h &", "& hV &"));
+  });
+
+  it("move line by line inside a wrapped cell and leave it only from its first or last line", async () => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    const SOURCE = document_(
+      "",
+      "\\begin{tabular}{p{1.5cm}l}\ntop & r \\\\\none two three four five six & s \\\\\nbottom & t\n\\end{tabular}",
+    );
+    await using mounted = await mount(SOURCE);
+    const text = cell("1-0").querySelector("p")!.firstChild!;
+    const range = document.createRange();
+    const tops = Array.from(text.textContent!, (_, at) => {
+      range.setStart(text, at);
+      range.setEnd(text, at + 1);
+      return range.getBoundingClientRect().top;
+    });
+    const starts = tops.flatMap((top, at) => (at === 0 || top > tops[at - 1]! + 1 ? [at] : []));
+    expect(starts.length).toBeGreaterThan(2);
+    const lineOf = (at: number) => starts.findLastIndex((start) => start <= at);
+    const shown = (state: string) => {
+      const [place, content, at] = state.split("|");
+      return place === "Table row 2 column 1" && content === "one two three four five six"
+        ? `line ${lineOf(Number(at))}`
+        : `${place}|${content}`;
+    };
+    // A second column: the browser's own Down reaches the cell to the right.
+    // From the end of "top", so no key puts the caret at a field's start, where ProseMirror
+    // takes a caret in the first 200 ms after focus for the browser's reset and puts it back.
+    await caretIn("0-0", true);
+    const lines = starts.map((_, line) => `line ${line}`);
+    const ups = starts.map(() => UP);
+    const states = await rapidly([...starts.map(() => DOWN), DOWN, UP, ...ups, END, typing("C")]);
+    expect(states.map(shown)).toEqual([
+      ...lines,
+      "Table row 3 column 1|bottom",
+      ...[...lines].reverse(),
+      "Table row 1 column 1|top",
+      "Table row 1 column 1|top",
+      "Table row 1 column 1|topC",
+    ]);
+    expect(mounted.shown.source).toBe(SOURCE.replace("top &", "topC &"));
+  });
+});
+
 describe("a command whose field cannot open", () => {
   it("is not offered: a caption kept as source, a note across paragraphs", async () => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };

@@ -80,6 +80,23 @@ function whileAdopting(adopting: { current: boolean }, adopt: () => void) {
   }
 }
 
+/**
+ * Keys sent faster than `selectionchange` find the state's caret behind the one on screen,
+ * where a previous key such as Home put it. Line checks and the caret's place read the screen's.
+ */
+function followDomCaret(view: EditorView) {
+  const { selection } = view.state;
+  const shown = view.dom.ownerDocument.getSelection();
+  if (!(selection instanceof TextSelection) || !shown?.anchorNode || !shown.focusNode) return;
+  if (!view.dom.contains(shown.anchorNode) || !view.dom.contains(shown.focusNode)) return;
+  const anchor = view.posAtDOM(shown.anchorNode, shown.anchorOffset);
+  const head = view.posAtDOM(shown.focusNode, shown.focusOffset);
+  if (anchor === selection.anchor && head === selection.head) return;
+  const { doc } = view.state;
+  const at = (position: number) => doc.resolve(Math.max(0, Math.min(position, doc.content.size)));
+  view.dispatch(view.state.tr.setSelection(TextSelection.between(at(anchor), at(head))));
+}
+
 /** Inline content in source-owned objects shares the document's math views and history. */
 export function LatexInlineField(props: {
   owner: Editor;
@@ -99,6 +116,11 @@ export function LatexInlineField(props: {
     history?: LatexFieldHistory,
   ) => boolean | "refused";
   onTab: (direction: -1 | 1) => void;
+  /**
+   * Up on the field's first visual line or Down on its last, with the caret's left edge.
+   * Without it the browser moves the caret, which in a table cell reaches its neighbour.
+   */
+  onVertical?: ((direction: -1 | 1, left: number) => void) | undefined;
   onExit: (direction: -1 | 1) => void;
   /** An extra delete press in an empty field removes what owns it, such as a caption. */
   onRemoveEmpty?: ((direction: -1 | 1) => void) | undefined;
@@ -252,6 +274,23 @@ export function LatexInlineField(props: {
     }
     if (event.key === "Escape") {
       if (flushCell.current()) current.current.onExit(1);
+      return true;
+    }
+    const vertical = current.current.onVertical;
+    if (
+      vertical &&
+      !command &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (event.key === "ArrowUp" || event.key === "ArrowDown")
+    ) {
+      const direction = event.key === "ArrowUp" ? -1 : 1;
+      followDomCaret(view);
+      // Within the field the line above or below is the browser's: only its edge lines leave.
+      if (!view.endOfTextblock(direction < 0 ? "up" : "down")) return false;
+      event.preventDefault();
+      const { left } = view.coordsAtPos(view.state.selection.head);
+      if (flushCell.current()) vertical(direction, left);
       return true;
     }
     if (!command && !event.altKey && !event.shiftKey && view.state.selection.empty) {

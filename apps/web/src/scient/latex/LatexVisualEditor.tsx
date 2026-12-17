@@ -1,5 +1,5 @@
 import { GapCursor } from "@tiptap/pm/gapcursor";
-import { fieldNavigation } from "./latexFieldNavigation";
+import { fieldNavigation, latexTableCellVertically } from "./latexFieldNavigation";
 import { LatexResultFileDigests, latexPlacedImageUrl } from "./latexResultFileDigests";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
@@ -2050,6 +2050,45 @@ function focusInlineField(field: HTMLElement | null | undefined, at: "start" | "
   } else field?.focus({ preventScroll: true });
 }
 
+/**
+ * Focuses a table cell reached by Up or Down: the caret goes on its last line or first,
+ * nearest `left`, so the next press keeps moving line by line.
+ */
+function focusInlineFieldVertically(
+  field: HTMLElement | null | undefined,
+  direction: -1 | 1,
+  left: number,
+) {
+  const inner = (field as (HTMLElement & { editor?: Editor }) | null | undefined)?.editor;
+  if (!inner || inner.isDestroyed) return focusInlineField(field, direction < 0 ? "end" : "start");
+  const { view } = inner;
+  const near = () => {
+    const { doc } = view.state;
+    const edge = direction < 0 ? Selection.atEnd(doc) : Selection.atStart(doc);
+    const line = view.coordsAtPos(edge.head);
+    const box = view.dom.getBoundingClientRect();
+    const found = view.posAtCoords({
+      left: Math.min(Math.max(left, box.left + 1), box.right - 1),
+      top: (line.top + line.bottom) / 2,
+    });
+    return found ? Selection.near(doc.resolve(found.pos)) : null;
+  };
+  // A cell outside the view has no position under a point until it is scrolled in,
+  // and the view scrolls to its caret only once it has focus.
+  let target = near();
+  if (!target) {
+    const { doc } = view.state;
+    view.dispatch(
+      view.state.tr.setSelection(direction < 0 ? Selection.atEnd(doc) : Selection.atStart(doc)),
+    );
+    view.focus();
+    view.dispatch(view.state.tr.scrollIntoView());
+    target = near();
+  }
+  if (target) view.dispatch(view.state.tr.setSelection(target).scrollIntoView());
+  view.focus();
+}
+
 // Read the current root after openFieldNow has mounted the field.
 function fieldByLabel<T extends HTMLElement = HTMLElement>(
   root: RefObject<HTMLElement | null>,
@@ -3762,7 +3801,11 @@ function LatexRichPreviewView({
     );
     return applied;
   };
-  const focusTableCell = (row: number, column: number) => {
+  const focusTableCell = (
+    row: number,
+    column: number,
+    place: (field: HTMLElement) => void = (field) => focusInlineField(field, "end"),
+  ) => {
     const owner = tableLayout[row]?.[column];
     if (owner) {
       row = owner.row;
@@ -3785,7 +3828,7 @@ function LatexRichPreviewView({
     moveFocus(
       () => {
         const field = find();
-        return field && { dom: field, focus: () => focusInlineField(field, "end") };
+        return field && { dom: field, focus: () => place(field) };
       },
       { afterRender: true },
     );
@@ -5276,6 +5319,21 @@ function LatexRichPreviewView({
                               if (next) focusTableCell(next.row, next.column);
                               else if (direction > 0 && tableEditable)
                                 changeTableAxis("row", "insert-after", rows.length - 1);
+                              else leaveObject(direction);
+                            }}
+                            // Same column, never a new row: past the first or last row it leaves.
+                            onVertical={(direction, left) => {
+                              const next = latexTableCellVertically(
+                                tableCells,
+                                tableLayout,
+                                rows.length,
+                                { row: rowIndex, column: cellIndex },
+                                direction,
+                              );
+                              if (next)
+                                focusTableCell(next.row, next.column, (field) =>
+                                  focusInlineFieldVertically(field, direction, left),
+                                );
                               else leaveObject(direction);
                             }}
                             onExit={leaveObject}

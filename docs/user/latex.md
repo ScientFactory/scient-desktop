@@ -851,7 +851,10 @@ the table differently after such a change, or a locked cell would move, the
 change is refused and the source is unchanged. Click a cell, including its blank space, to edit it. Clicking existing
 text keeps normal caret placement and selection. Type directly in cells and use
 Tab to move through the grid. At the last cell, Tab adds a row when
-structural editing is available; otherwise it leaves the table. The
+structural editing is available; otherwise it leaves the table. Up and Down
+move between lines inside a cell, and from its first or last line to the cell
+above or below in the same column, past covered and read-only cells. Above the
+first row or below the last they leave the table; they never add a row. The
 footer offers **Rows & columns**, **Cells**, **Appearance**, and **Caption**
 directly. Rows & columns inserts, deletes and moves rows or columns;
 Cells merges or splits cells, retaining supported cell content. Appearance uses standard menus for rules, widths,

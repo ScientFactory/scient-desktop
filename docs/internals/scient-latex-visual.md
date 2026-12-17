@@ -1221,7 +1221,10 @@ The table adapter supports these column types, multicolumn cells with any
 single-column format, multirow with its options, width and negative counts,
 named xcolor mixes and common rules. Logical slots map
 to owner cells; covered slots are not rendered as competing editors. Navigation
-skips them and selections expand to complete merged owners. Content edits patch
+skips them and selections expand to complete merged owners. Up and Down leave a
+cell only from its first or last visual line (`endOfTextblock`, after the state
+takes the caret the DOM already shows); `latexTableCellVertically` picks the
+same column's next editable owner, and the caret lands nearest its x. Content edits patch
 inner ranges. Generic structural serialization is refused when it would normalize
 unsupported spans; source-owned operations provide supported rule/color,
 merge/split and grid changes. Unsupported reorderings remain disabled.
