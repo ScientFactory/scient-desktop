@@ -131,7 +131,9 @@ function createSurface(
     guest.once("render-process-gone", () => {
       if (surfaces.get(tabId) === current) closed();
     });
-    resolve(guest);
+    // The host sends the guest its size from its own queue, which can run late. Wait for
+    // that queue, or an agent could press a button while its page is still 0 x 0.
+    frame.executeJavaScript("void 0").then(() => resolve(guest), reject);
   });
   // The host is static. No app preload or user-provided HTML runs here.
   // A hidden host is not laid out on its own, and a guest attached before layout stays

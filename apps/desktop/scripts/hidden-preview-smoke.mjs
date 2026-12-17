@@ -24,6 +24,18 @@ async function run() {
   await app.whenReady();
   const { updatePreviewSurface, disposePreviewSurface } =
     await import("../src/scient/multiWindow/nativePreview.ts");
+  // On a slow computer the host can still be busy after its guest attaches, before it has sent
+  // the guest a size. Keep it busy right after it starts the page, so every run covers that.
+  app.on("web-contents-created", (_event, contents) => {
+    const execute = contents.executeJavaScript.bind(contents);
+    contents.executeJavaScript = (code) => {
+      const result = execute(code);
+      if (code.includes("page.src=")) {
+        void execute("{ const t = performance.now(); while (performance.now() - t < 400); }");
+      }
+      return result;
+    };
+  });
   const host = new BrowserWindow({ show: false });
   const id = { lease: "fixture", tabId: "hidden" };
   try {
@@ -69,7 +81,13 @@ async function run() {
       const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
       return { width: innerWidth, height: innerHeight, hit: document.elementFromPoint(x, y) === button, x, y };
     })()`);
-    NodeAssert.deepEqual([point.width, point.height], [layout.pageWidth, layout.pageHeight]);
+    const size = [point.width, point.height];
+    if (size[0] !== layout.pageWidth) {
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      const later = await guest.executeJavaScript("innerWidth + ' x ' + innerHeight");
+      console.error(`Hidden preview was ${size.join(" x ")}, and ${later} two seconds later`);
+    }
+    NodeAssert.deepEqual(size, [layout.pageWidth, layout.pageHeight]);
     NodeAssert.ok(point.hit);
     guest.debugger.attach();
     for (const type of ["mousePressed", "mouseReleased"]) {
