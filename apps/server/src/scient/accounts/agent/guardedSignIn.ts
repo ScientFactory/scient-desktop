@@ -1394,15 +1394,13 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
           codes: {
             ...codes.codes,
             used: (candidate, sent) =>
-              codes.codes
-                .used(candidate, sent)
-                .pipe(
-                  Effect.tap(() =>
-                    Effect.sync(
-                      () => void (delivered = { source: candidate.source, at: candidate.at }),
-                    ),
-                  ),
+              codes.codes.used(candidate, sent).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    if (candidate) delivered = { source: candidate.source, at: candidate.at };
+                  }),
                 ),
+              ),
           },
         }),
     // The login's one fallback, shared with another copy's password and a paper's other route.

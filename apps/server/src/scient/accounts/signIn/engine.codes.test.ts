@@ -84,6 +84,7 @@ const run = (
     readonly otpContext?: boolean;
     readonly otpSent?: "text" | "email";
     readonly otpTouched?: boolean;
+    readonly challenge?: "push";
     readonly origin?: string;
     readonly document?: number;
     readonly otpBox?: string;
@@ -110,7 +111,7 @@ const run = (
     /** The browser shows the tab gone: the person closed it. */
     tabGone?: boolean;
     /** A person is using the page, so it refuses this step. */
-    inUse?: (operation: string) => boolean;
+    inUse?: (operation: string, input: unknown) => boolean;
     /** How long the page takes to load after a send. */
     loads?: "2 seconds";
   } = {},
@@ -159,7 +160,7 @@ const run = (
           ((request.operation === "click" || request.operation === "press") &&
             trouble.sendRefused === true &&
             (request.input as { world?: string }).world === "accounts");
-        if (trouble.inUse?.(request.operation))
+        if (trouble.inUse?.(request.operation, request.input))
           return Effect.fail(
             new PreviewAutomationControlInterruptedError({
               operation: request.operation,
@@ -419,6 +420,139 @@ it.effect("over a code left for the person, only what they give afterwards goes 
   }),
 );
 
+it.effect(
+  "a choice made before a code was left for the person is dropped, a later one counts",
+  () =>
+    Effect.gen(function* () {
+      for (const { early, typedCodes } of [
+        { early: true, typedCodes: ["111111"] },
+        { early: false, typedCodes: ["111111", "222222"] },
+      ]) {
+        let kit: ReturnType<typeof fakeAccounts> | undefined;
+        let clicks = 0;
+        let looks = 0;
+        const tap = Effect.suspend(() => {
+          const [handoffId, card] = [...kit!.handoffs.entries()][0]!;
+          // As the service does: refused while another code holds the card.
+          return kit!.service.claimHandoffCode(handoffId).pipe(
+            Effect.map((free) => {
+              expect(free).toBe(true);
+              kit!.chosen.set(handoffId, card.codes![0]!.codeId);
+            }),
+          );
+        });
+        const fiber = yield* run(
+          {
+            codes: {
+              ...nothingFound,
+              look: () =>
+                Effect.gen(function* () {
+                  looks += 1;
+                  // Early: tapped during a slow look, before the chat's answer is left in the box.
+                  if (early && looks === 2) {
+                    yield* tap;
+                    yield* Effect.sleep("10 seconds");
+                  }
+                  if (!early && looks === 1) return sure("111111");
+                  if (!early && looks === 4) yield* tap;
+                  return unsure("222222");
+                }),
+            },
+            ...(early
+              ? { askCode: () => Effect.succeed("111111").pipe(Effect.delay("5 seconds")) }
+              : {}),
+          },
+          "never",
+          undefined,
+          scope,
+          (made) => (kit = made),
+          undefined,
+          { inUse: (operation) => operation === "click" && ++clicks === 1, loads: "2 seconds" },
+        ).pipe(Effect.forkChild);
+        yield* TestClock.adjust("15 minutes");
+        const { typed, pressed } = yield* Fiber.join(fiber);
+        expect({ early, typed: typed.filter(Boolean), pressed: pressed.length }).toEqual({
+          early,
+          typed: typedCodes,
+          pressed: typedCodes.length - 1,
+        });
+      }
+    }),
+);
+
+it.effect("after a person interrupts, their own digits are neither replaced nor cleared", () =>
+  Effect.gen(function* () {
+    let fills = 0;
+    const { result, typedInputs, pressed } = yield* run(
+      { codes: finding(sure("111222")).codes },
+      "never",
+      undefined,
+      scope,
+      undefined,
+      () => (fills > 0 ? { otpTouched: true } : {}),
+      { inUse: (operation) => operation === "accountType" && ++fills <= 1 },
+    );
+    expect({ typedInputs, pressed }).toEqual({ typedInputs: [], pressed: [] });
+    expect(result.outcome).toBe("needs-user");
+  }),
+);
+
+it.effect("a person arriving before the last look has the code, as at the send itself", () =>
+  Effect.gen(function* () {
+    let typedOnce = false;
+    let looks = 0;
+    const found = finding(sure("111222"));
+    const { typed, pressed } = yield* run(
+      { codes: found.codes },
+      "never",
+      undefined,
+      scope,
+      undefined,
+      (typed) => {
+        typedOnce = typed.length > 0;
+        return {};
+      },
+      {
+        inUse: (operation, input) =>
+          operation === "evaluate" &&
+          (input as { world?: string }).world !== "accounts" &&
+          ++looks > 0,
+      },
+    );
+    expect({ typedOnce, looks }).toEqual({ typedOnce: true, looks: 1 });
+    // regression: it read as a check on the page, and the code as sent and refused.
+    expect({ typed: typed.filter(Boolean), pressed }).toEqual({ typed: ["111222"], pressed: [] });
+    expect(found).toMatchObject({ used: ["messages:111222"], sent: [] });
+  }),
+);
+
+it.effect("a push that becomes a code takes the first code found", () =>
+  Effect.gen(function* () {
+    for (const options of [
+      { codes: finding(sure("111222")).codes },
+      { codes: nothingFound, agentCode: "111222" },
+    ]) {
+      let reads = 0;
+      const { result, typed } = yield* run(
+        options,
+        "111222",
+        undefined,
+        scope,
+        undefined,
+        (typed, detecting) => {
+          if (detecting) reads += 1;
+          return typed.length === 0 && reads < 3 ? { otp: null, challenge: "push" } : {};
+        },
+      );
+      // regression: the code was used up before its box was known.
+      expect({ outcome: result.outcome, typed }).toEqual({
+        outcome: "signed-in",
+        typed: ["111222"],
+      });
+    }
+  }),
+);
+
 it.effect("a code typed as the person reaches the page is left for them to send", () =>
   Effect.gen(function* () {
     const found = finding(sure("111222"));
@@ -641,8 +775,9 @@ const finding = (
     codes: {
       enabled: Effect.succeed(true),
       look: () => Effect.sync(() => looks[Math.min(at++, looks.length - 1)]!),
-      used: (found: CodeCandidate, submitted: boolean) =>
+      used: (found: CodeCandidate | undefined, submitted: boolean) =>
         Effect.sync(() => {
+          if (!found) return;
           used.push(found.key);
           if (submitted) sent.push(found.key);
         }),

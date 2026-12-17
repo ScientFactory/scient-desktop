@@ -118,8 +118,8 @@ export interface SignInOptions {
       readonly offered: ReadonlyArray<CodeCandidate>;
       readonly codeIssue?: AccountHandoff["codeIssue"];
     }>;
-    /** No sign-in takes it again. `sent`: Scient typed and submitted it. */
-    readonly used: (candidate: CodeCandidate, sent: boolean) => Effect.Effect<void>;
+    /** No sign-in takes it again. `sent`: Scient typed and submitted it; undefined: the person's. */
+    readonly used: (candidate: CodeCandidate | undefined, sent: boolean) => Effect.Effect<void>;
     /** Whether the source a code came from is still on: one turned off stops its codes alone. */
     readonly sourceOn?: (candidate: CodeCandidate) => Effect.Effect<boolean>;
   };
@@ -674,15 +674,15 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       : Effect.sync(() => typedCodes.push(code)).pipe(Effect.andThen(typing));
   const { mapError, ...unmapped } = guarded;
   const direct = previewInvoker(broker, scope, { ...unmapped, persistent });
+  const inUse = (error: { readonly _tag: string; readonly reason?: unknown }) =>
+    error._tag === "PreviewAutomationControlInterruptedError" &&
+    (error.reason === "humanControl" || error.reason === "interrupted");
   /** False when a person was using the page: their input wins and nothing was typed or pressed. */
   const unlessInUse = (...step: Parameters<typeof direct>) =>
     direct(...step).pipe(
       Effect.as(true),
       Effect.catch((error) =>
-        error._tag === "PreviewAutomationControlInterruptedError" &&
-        (error.reason === "humanControl" || error.reason === "interrupted")
-          ? Effect.succeed(false)
-          : Effect.fail(mapError(error)),
+        inUse(error) ? Effect.succeed(false) : Effect.fail(mapError(error)),
       ),
     );
   // Only the person can finish this way, on the return from a real prompt. A check
@@ -859,13 +859,15 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       return undefined;
     });
     /** Looked at right before a submit: a limit or a check means nothing more is sent. */
-    const lookBeforeSubmit = invoke<unknown>(
+    const lookBeforeSubmit = direct<unknown>(
       "evaluate",
       { expression: period ? hujiSignInStopScript : signInStopScript },
       target,
     ).pipe(
       Effect.flatMap(decodeStop),
-      Effect.map((seen) => seen.limited === true || seen.captcha === true),
+      Effect.map((seen): boolean | "in use" => seen.limited === true || seen.captcha === true),
+      // A person using the page is no check or limit: they have what was typed.
+      Effect.catchIf(inUse, () => Effect.succeed("in use" as const)),
     );
     /** Why `stillAllowed` stopped the last submit. */
     let stopReason: string | undefined;
@@ -882,7 +884,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             Effect.andThen(lookBeforeSubmit),
           ),
         ),
-        Effect.orElseSucceed(() => true),
+        Effect.orElseSucceed(() => true as const),
       );
     });
     let settledHujiTab = false;
@@ -1164,6 +1166,16 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         const challengeId = () => `${attemptKey}|${codeOrigin ?? ""}|${codeField ?? ""}`;
         /** The challenge whose box holds a code Scient typed and left for the person to send. */
         let left: string | undefined;
+        /** A person used the page as a code was to go in: what they typed in its box stays. */
+        let personCame = false;
+        /** What was given before this and still waits would type over it; a later choice may. */
+        const leaveForPerson = Effect.gen(function* () {
+          left = challengeId();
+          textedCode = undefined;
+          claimedId = undefined;
+          yield* accounts.chosenHandoffCode(handoffId);
+          yield* accounts.releaseHandoffCode(handoffId);
+        });
         /**
          * `found`: Scient's own (a source's or an agent's), one per challenge and only with the
          * hand-off's claim; otherwise the person's. `fromSources`: it obeys the switch.
@@ -1187,7 +1199,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             return (yield* on) && (yield* switchVersion) === pickedUnder;
           });
           const used = (sent: boolean) =>
-            candidate && options.codes ? options.codes.used(candidate, sent) : Effect.void;
+            options.codes ? options.codes.used(candidate, sent) : Effect.void;
           const field = yield* inspect(step);
           // Only into the challenge it was found or chosen for; a limit or a check that appeared
           // meanwhile stops it before anything is sent.
@@ -1198,13 +1210,13 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             field.page.limited ||
             field.page.challenge
           ) {
-            yield* used(false);
+            if (candidate) yield* used(false);
             ({ page, timestamp } = field);
             return "continue" as const;
           }
           // In the person's own tab, or the one they use from another device, a box they started
           // is theirs: Scient's own code is offered.
-          if (found && (options.codeOnly || shared()) && field.page.otpTouched) {
+          if (found && (options.codeOnly || shared() || personCame) && field.page.otpTouched) {
             ({ page, timestamp } = field);
             return "spent" as const;
           }
@@ -1230,13 +1242,14 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             return "refused" as const;
           }
           const before = fallback;
+          const entry: Typed = {
+            origin: codeOrigin,
+            selector: field.page.otp,
+            expected: code,
+            ...identity(field.page),
+          };
           const typed = yield* typeHeld(
-            {
-              origin: codeOrigin,
-              selector: field.page.otp,
-              expected: code,
-              ...identity(field.page),
-            },
+            entry,
             Effect.suspend(() => {
               if (found && submitted("otp")) fallback = "spent";
               return unlessInUse(
@@ -1256,6 +1269,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           // Not now, and not for good: the sign-in keeps waiting and the code can still go in.
           if (!typed) {
             fallback = before;
+            personCame = true;
+            // Never in the page, so nothing there is Scient's to clear.
+            typedCodes.splice(typedCodes.indexOf(entry), 1);
             if (found) yield* accounts.releaseHandoffCode(handoffId);
             ({ page, timestamp } = field);
             return "busy" as const;
@@ -1268,7 +1284,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ...(found ? { found: true as const, challenge: challengeId() } : {}),
             ...(fromSources ? { sourced: true as const } : {}),
           });
-          if (yield* stopBeforeSubmit) {
+          const stop = yield* stopBeforeSubmit;
+          if (stop === true) {
             yield* used(false);
             ({ page, timestamp } = yield* inspect(step));
             return "continue" as const;
@@ -1292,16 +1309,15 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ({ page, timestamp } = yield* inspect(step));
             return holds ? ("refused" as const) : ("spent" as const);
           }
-          const sent = yield* field.page.submit
-            ? unlessInUse("click", { selector: field.page.submit }, target)
-            : unlessInUse("press", { key: "Enter" }, target);
+          const sent =
+            stop === false &&
+            (yield* field.page.submit
+              ? unlessInUse("click", { selector: field.page.submit }, target)
+              : unlessInUse("press", { key: "Enter" }, target));
           yield* used(sent);
           // The code is in the box and the person is at the page: they send it.
           if (!sent) {
-            left = challengeId();
-            // Given before that, and still waiting to go in: it would type over this one.
-            textedCode = undefined;
-            claimedId = undefined;
+            yield* leaveForPerson;
             ({ page, timestamp } = yield* inspect(step));
             return "spent" as const;
           }
@@ -1311,7 +1327,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         });
         // The person's answer in the chat and Scient's own lookup race. One code goes in at a time,
         // and none once another's answer has ended this wait.
-        const entry = yield* Semaphore.make(1);
+        const turns = yield* Semaphore.make(1);
         let over = false;
         /** Over a code left for the person, only what they give from then on may go in. */
         const enterCode = (
@@ -1332,7 +1348,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 over ||= entered === "continue" || entered === "refused";
               }),
             ),
-            entry.withPermits(1),
+            turns.withPermits(1),
           );
         // A push or CAPTCHA can turn into a code partway, so the card waits until one is needed.
         const answered =
@@ -1545,6 +1561,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               (options.codeOnly && action.kind !== "code")
             )
               return "continue" as const;
+            // A push can have become a code: its box is known before anything goes in.
+            yield* noteCodeNeeded;
             // The person's click comes first, and counts until the wait's own deadline.
             yield* readClaim;
             const chosen = claimedId === undefined ? undefined : offered.get(claimedId);
@@ -1637,7 +1655,6 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               }
             }
             yield* update();
-            yield* noteCodeNeeded;
           }
           return "timeout" as const;
         });

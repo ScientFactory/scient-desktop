@@ -1015,6 +1015,11 @@ typed nothing goes back to the login (`returnFallback`). It counts as spent
 from just before the typing, because a page can stall after the value landed.
 Only a code Scient typed and submitted teaches it to trust the sender.
 
+If the person arrives after a code was typed but before it was sent, the code
+stays for them to send. Anything given before that is dropped, and only a
+later choice may replace it. Once a person has interrupted, a box they touched
+is theirs in an ordinary tab too.
+
 A computer with a managed HTTPS endpoint can serve its own `/finish` page.
 The guest page starts no workspace connection. It posts the locator and a
 random per-page key to the same host. Opening a link for a live server tab

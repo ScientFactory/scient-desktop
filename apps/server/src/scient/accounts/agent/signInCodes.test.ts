@@ -117,6 +117,13 @@ it.effect("a sender is trusted for the site once its code worked", () => {
       const still = yield* codes.codes.look(look);
       expect(still.automatic).toBeUndefined();
       yield* codes.codes.used(still.offered[0]!, true);
+      // The site refused it, and then took one the person gave.
+      yield* codes.codes.used(undefined, true);
+      yield* codes.codes.worked;
+      found.splice(0, found.length, text({ key: "messages:4", code: "640217" }));
+      const refused = yield* codes.codes.look(look);
+      expect(refused.automatic).toBeUndefined();
+      yield* codes.codes.used(refused.offered[0]!, true);
       yield* codes.codes.worked;
       yield* codes.codes.release;
       // The next code from that sender, naming the service, goes in by itself.
