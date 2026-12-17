@@ -247,9 +247,10 @@ it("reveals blocks at their reserved size without paging again, but follows one 
   expect(grown.getBoundingClientRect().height).toBe(height);
   grown.scrollIntoView({ block: "center" });
   await vi.waitFor(() => expect(skipped.get(grown)).toBe(false));
+  // Its new size can be reported frames after the reveal, once paging has settled.
+  await expect.poll(() => passes, { timeout: 5000 }).toBeGreaterThan(0);
   await settled(editor, container);
   expect(grown.getBoundingClientRect().height).toBeGreaterThan(height + 10);
-  expect(passes).toBeGreaterThan(0);
   expect(misplaced()).toEqual([]);
 
   // Still shown, it grows again without an edit, as when a late image or a page gap arrives.
@@ -257,6 +258,26 @@ it("reveals blocks at their reserved size without paging again, but follows one 
   const shown = grown.getBoundingClientRect().height;
   grown.animate([{ letterSpacing: "6px" }], { fill: "forwards" });
   expect(grown.getBoundingClientRect().height).toBeGreaterThan(shown + 10);
+  await expect.poll(() => passes, { timeout: 5000 }).toBeGreaterThan(0);
+  await settled(editor, container);
+  expect(misplaced()).toEqual([]);
+
+  // Revealed at its reserved size, a block can still change frames later, as when
+  // Chromium reports its render late or a font arrives: the pages still follow it.
+  const quiet = blocks[80]!;
+  expect(skipped.get(quiet)).toBe(true);
+  quiet.scrollIntoView({ block: "center" });
+  await vi.waitFor(() => expect(skipped.get(quiet)).toBe(false));
+  const revealedAt = Number(document.timeline.currentTime);
+  await settled(editor, container);
+  // The document timeline advances only as frames render: a few have passed.
+  await vi.waitFor(() =>
+    expect(Number(document.timeline.currentTime)).toBeGreaterThan(revealedAt + 50),
+  );
+  passes = 0;
+  const quietHeight = quiet.getBoundingClientRect().height;
+  quiet.animate([{ letterSpacing: "3px" }], { fill: "forwards" });
+  expect(quiet.getBoundingClientRect().height).toBeGreaterThan(quietHeight + 10);
   await expect.poll(() => passes, { timeout: 5000 }).toBeGreaterThan(0);
   await settled(editor, container);
   expect(misplaced()).toEqual([]);

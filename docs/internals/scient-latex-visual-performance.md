@@ -234,11 +234,11 @@ document on every transaction or frame:
 - a layout pass for every `content-visibility` reveal. A reveal now starts one
   only when the block's rendered size differs from its skipped size. Observing
   a block reports its size once, which at its reservation is no change.
-  Chromium reports the resize before or after the reveal event, so a block
-  revealed unchanged still pages if its first render reports a resize within
-  two frames. A block that paged pages again on each later resize until its
-  next hide or edit, at most eight times, which restores the passive page gaps
-  its reveal dropped;
+  Chromium reports the resize before or after the reveal event, sometimes
+  several frames later, so a block revealed unchanged pages on its first
+  resize report before its next hide or edit. A block that paged pages again
+  on each later resize until its next hide or edit, at most eight times, which
+  restores the passive page gaps its reveal dropped;
 - republishing spacers from positions read back from layout, which drift by
   fractions of a pixel: within the 1 px that needs no spacer, a pass keeps the
   published value, so an unchanged layout publishes identical decorations;

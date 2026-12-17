@@ -681,9 +681,10 @@ export const LatexPagedPresentation = Extension.create<{
           const sized = new Map<Element, () => void>();
           const resized = new WeakSet<Element>();
           const reported = new WeakSet<Element>();
-          // Chromium can report a revealed block's first render in the frame after its
-          // reveal event. A block revealed unchanged waits that long for a late report.
-          const rendering = new WeakSet<Element>();
+          // Chromium can report a revealed block's first render frames after its reveal
+          // event, later still on a busy machine. Until the next edit or hide, the first
+          // report from a block revealed unchanged pages it as a reveal would have.
+          let rendering = new WeakSet<Element>();
           // A revealed block can keep changing once paged, as when the pass restores its
           // passive page gaps. Until the next edit or hide, each change pages it again;
           // the count stops content that never settles from paging every frame.
@@ -1952,9 +1953,7 @@ export const LatexPagedPresentation = Extension.create<{
                 skipped,
                 reveal: progress.laidOutReveals,
               });
-              const revealed = event.target;
-              rendering.add(revealed);
-              requestAnimationFrame(() => requestAnimationFrame(() => rendering.delete(revealed)));
+              rendering.add(event.target);
               return;
             }
             pageRevealed(event.target);
@@ -1990,6 +1989,7 @@ export const LatexPagedPresentation = Extension.create<{
               if (view.state.doc === before.doc) return;
               // An edit pages its own blocks again.
               settling = new WeakMap();
+              rendering = new WeakSet();
               schedule();
             },
             destroy() {
