@@ -912,6 +912,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         changes: Stream.empty,
         save: unavailable,
         remove: unavailable,
+        discard: unavailable,
         restore: unavailable,
         agentRestore: unavailable,
         test: unavailable,

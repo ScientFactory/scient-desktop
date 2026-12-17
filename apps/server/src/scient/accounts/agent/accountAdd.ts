@@ -351,27 +351,26 @@ const signInHere = Effect.fn("AccountsAgent.addSignIn")(function* (
   reason: string,
   created: boolean,
 ) {
-  const discard = Effect.gen(function* () {
-    const accounts = yield* AccountsService;
-    const row = (yield* accounts.snapshot).accounts.find(
-      (item) => item.accountId === account.accountId,
-    );
-    if (row && Object.keys(row.secrets).length === 0 && row.signIn?.state !== "signed-in")
-      yield* accounts.remove(account.accountId).pipe(Effect.ignore);
-  });
+  const accounts = yield* AccountsService;
   const result = yield* guardedSignIn({
     signIn: account,
     caller: {
       kind: "person",
       agent: scope,
       reason,
-      ...(created ? { discardIfUnfinished: true } : {}),
+      ...(created ? { discardIfUnfinished: account.updatedAt } : {}),
     },
     // A call the agent gave up on ends the card, and a row made for it.
-  }).pipe(Effect.onInterrupt(() => (created ? discard.pipe(Effect.ignore) : Effect.void)));
+  }).pipe(
+    Effect.onInterrupt(() =>
+      created
+        ? accounts.discard(account.accountId, account.updatedAt).pipe(Effect.ignore)
+        : Effect.void,
+    ),
+  );
   if (result.outcome === "signed-in") {
     yield* continueWaitingPapers((yield* AgentInvocationContext).environmentId, account.accountId);
-    const signedIn = (yield* (yield* AccountsService).forSession(scope)).accounts.find(
+    const signedIn = (yield* accounts.forSession(scope)).accounts.find(
       (item) => item.accountId === account.accountId,
     );
     return {

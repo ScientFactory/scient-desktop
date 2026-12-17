@@ -501,6 +501,8 @@ export interface AccountsServiceShape {
     seenAt?: string | undefined,
     operationId?: string | undefined,
   ) => Effect.Effect<{ readonly removalId: string }, AccountsError>;
+  /** Drops a row made for a sign-in that came to nothing, unchanged since `seenAt`: no Undo. */
+  readonly discard: (accountId: AccountId, seenAt: string) => Effect.Effect<void, AccountsError>;
   /** Undo of that removal, for an hour: the row comes back with its id, values and controls. */
   readonly restore: (accountId: AccountId, removalId: string) => Effect.Effect<void, AccountsError>;
   /** An agent's Undo of its own removal, where it may still use the row; recorded with its chat. */

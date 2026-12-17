@@ -1928,11 +1928,7 @@ const typedVisit = (
         return "kept" as const;
       }),
     recordUse: () => Effect.void,
-    remove: (accountId) =>
-      Effect.sync(() => {
-        removed.push(accountId);
-        return { removalId: "synthetic-removal" };
-      }),
+    discard: (accountId, seenAt) => Effect.sync(() => void removed.push(`${accountId} ${seenAt}`)),
     setAttempt: (attempt) =>
       Effect.sync(() => {
         attemptId = attempt.attemptId;
@@ -2123,11 +2119,12 @@ it.effect("a row made for a sign-in that never finished goes again", () =>
       {},
       {
         kind: "person",
-        discardIfUnfinished: true,
+        discardIfUnfinished: "as-it-was-made",
       },
     );
     expect((yield* visit.run).outcome).toBe("needs-user");
-    expect(visit.removed).toEqual(["acc_fixture_typed"]);
+    // regression: the row as it was after the sign-in went, an edit made meanwhile included.
+    expect(visit.removed).toEqual(["acc_fixture_typed as-it-was-made"]);
     const kept = typedVisit([signInPage(), publicPage], {}, { kind: "person" });
     yield* kept.run;
     expect(kept.removed).toEqual([]);

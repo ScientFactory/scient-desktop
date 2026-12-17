@@ -137,8 +137,8 @@ export type SignInCaller =
       readonly agent?: AccountSessionScope;
       /** Why the agent asked, for the card. */
       readonly reason?: string;
-      /** A row made just for this sign-in goes again if nothing comes of it. */
-      readonly discardIfUnfinished?: boolean;
+      /** A row made just for this sign-in, by its revision then, goes again if nothing comes of it. */
+      readonly discardIfUnfinished?: string;
       readonly onInteraction?: (tabId: PreviewTabId) => Effect.Effect<void>;
       readonly onResume?: (owner: Invocation["threadId"]) => void;
       /** After a sign-in that worked: papers waiting for it go on. */
@@ -1782,7 +1782,9 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       : result.outcome === "signed-in"
         ? epilogue(account, result, invocation, caller.afterSignIn)
         : Effect.all([
-            discardUnfinished(account.accountId, caller.discardIfUnfinished),
+            caller.discardIfUnfinished === undefined
+              ? Effect.void
+              : accounts.discard(account.accountId, caller.discardIfUnfinished).pipe(Effect.ignore),
             kept ||
             (returnedTo !== undefined && finalUrl === undefined) ||
             !university ||
@@ -2024,16 +2026,4 @@ const epilogue = Effect.fn("AccountsAgent.signInEpilogue")(function* (
     }
   }
   if (afterSignIn) yield* afterSignIn;
-});
-
-/** A row made just for an unfinished sign-in goes, while it still holds nothing. */
-const discardUnfinished = Effect.fn("AccountsAgent.discardUnfinished")(function* (
-  accountId: AccountId,
-  discard: boolean | undefined,
-) {
-  if (!discard) return;
-  const accounts = yield* AccountsService;
-  const row = (yield* accounts.snapshot).accounts.find((item) => item.accountId === accountId);
-  if (row && Object.keys(row.secrets).length === 0 && row.signIn?.state !== "signed-in")
-    yield* accounts.remove(accountId).pipe(Effect.ignore);
 });
