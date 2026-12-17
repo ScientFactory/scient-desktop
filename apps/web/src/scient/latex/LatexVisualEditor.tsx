@@ -9018,6 +9018,7 @@ function LatexVisualEditorReady(
         allowRootUpdates: props.canEditRoot === true,
       },
     ) !== null;
+  const headingPlan = useRef<{ inputs: readonly unknown[]; switchable: boolean } | null>(null);
   const textStyle = useEditorState({
     editor,
     selector: ({ editor: current }) => ({
@@ -9031,17 +9032,40 @@ function LatexVisualEditorReady(
         : null,
       // The numbering switch for the selected heading, as its plan allows.
       switchable: (() => {
-        const $from = current?.state.selection.$from;
-        const heading = $from?.parent;
-        if (!current || !$from || heading?.type.name !== "heading") return true;
-        if (!currentSource.current.includes("\\label")) return true;
-        const unnumbered = heading.attrs.unnumbered !== true;
-        return plans(
-          current.state.tr.setNodeMarkup($from.before(), undefined, {
-            ...heading.attrs,
-            unnumbered,
-          }).doc,
-        );
+        // The switch is disabled during opening. Plan against the whole document
+        // when loading ends, even if the caret hasn't moved since the last slice.
+        if (loading || !current) return true;
+        const { $from } = current.state.selection;
+        const heading = $from.parent;
+        if (heading.type.name !== "heading") {
+          headingPlan.current = null;
+          return true;
+        }
+        // Toolbar transactions and caret moves within this heading leave the plan unchanged.
+        const position = $from.before();
+        const inputs = [
+          current.state.doc,
+          position,
+          currentSource.current,
+          projection.current,
+          currentSnapshot.current.rootSource,
+          currentSetupSource.current,
+          canEditRoot,
+          applyLatexVisualDocumentChange,
+        ];
+        const cached = headingPlan.current;
+        if (cached?.inputs.every((value, index) => value === inputs[index]))
+          return cached.switchable;
+        const switchable =
+          !currentSource.current.includes("\\label") ||
+          plans(
+            current.state.tr.setNodeMarkup(position, undefined, {
+              ...heading.attrs,
+              unnumbered: heading.attrs.unnumbered !== true,
+            }).doc,
+          );
+        headingPlan.current = { inputs, switchable };
+        return switchable;
       })(),
     }),
   });

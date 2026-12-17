@@ -8,7 +8,7 @@ import { page } from "vitest/browser";
 
 import { act, render } from "../../../test/render";
 import { createLatexEditorSourceSnapshot } from "./latexSourceEditPlan";
-import { projectLatexVisualDocument } from "./latexVisualDocument";
+import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 import { processVisualDocument } from "./visualProcessing";
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { batch, click, typing } from "./latexCdpInput.testkit";
@@ -22,6 +22,10 @@ import { waitForLatexVisualTestReadiness } from "./latexVisualTestReadiness";
 import { clearVisualDraft } from "./visualDrafts";
 import { clearTypingDraft } from "./visualTyping";
 
+vi.mock(import("./latexVisualDocument"), async (importOriginal) => {
+  const real = await importOriginal();
+  return { ...real, applyLatexVisualDocumentChange: vi.fn(real.applyLatexVisualDocumentChange) };
+});
 vi.mock(import("./visualProcessing"), { spy: true });
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
@@ -236,6 +240,49 @@ describe("typing while a long document loads", () => {
     } finally {
       process.mockReset();
     }
+  });
+
+  it("checks heading numbering once the document is whole and again only when the plan changes", async (context) => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    const source = LINES.replace(
+      "\\maketitle",
+      "\\section{Alpha}\\label{s}\n\nSee \\ref{s}.\n\n\\section{Beta}",
+    );
+    const planner = vi.mocked(applyLatexVisualDocumentChange);
+    planner.mockClear();
+    await using mounted = await mountVisual(source, context, "opening-heading", false);
+    const { editor } = mounted;
+    const { view } = editor;
+    await expect
+      .poll(() => view.dom.hasAttribute("data-latex-loading"), within(context))
+      .toBe(false);
+    expect(view.state.selection.$from.parent.textContent).toBe("Alpha");
+    const checks = () =>
+      planner.mock.calls.flatMap(([, , doc], i) =>
+        doc.content?.some((node) => node.type === "heading" && node.attrs?.unnumbered)
+          ? [{ blocks: doc.content.length, allowed: planner.mock.results[i]!.value !== null }]
+          : [],
+      );
+    const blocks = view.state.doc.childCount;
+    await expect.poll(checks).toEqual([{ blocks, allowed: false }]);
+    await act(() => {
+      editor.commands.setTextSelection(2);
+      view.dispatch(view.state.tr.setMeta("toolbar", true));
+    });
+    expect(checks()).toEqual([{ blocks, allowed: false }]);
+    let beta = 0;
+    view.state.doc.forEach((node, offset) => {
+      if (node.textContent === "Beta") beta = offset + 1;
+    });
+    await act(() => editor.commands.setTextSelection(beta));
+    expect(checks()).toEqual([
+      { blocks, allowed: false },
+      { blocks, allowed: true },
+    ]);
+    await act(() => view.dispatch(view.state.tr.insertText("New ")));
+    expect(view.state.selection.$from.parent.textContent).toBe("New Beta");
+    expect(checks().length).toBeGreaterThan(2);
+    expect(checks().at(-1)).toEqual({ blocks, allowed: true });
   });
 
   it("keeps keys typed into the shown pages", async (context) => {
