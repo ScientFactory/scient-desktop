@@ -2902,8 +2902,9 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
             (inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
               resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, homeDirectory)) !=
               null ||
-            // SCIENT-FORK: an exact CSS colour shows its swatch.
+            // SCIENT-FORK:START — an exact CSS colour shows its swatch.
             resolveInlineCssColor(codeText) !== null
+            // SCIENT-FORK:END
           );
         }
         // SCIENT-FORK:START — a <picture> source never fetches a web address (ScientMarkdownSource).

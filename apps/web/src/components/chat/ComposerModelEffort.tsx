@@ -681,8 +681,9 @@ export function ComposerPickerFooter(props: {
 }) {
   return (
     <div className="ms-auto flex min-w-0 items-center justify-end gap-2 whitespace-nowrap">
-      {/* SCIENT-FORK: one control that shrinks with the picker, for T3's speed and Ultracode. */}
+      {/* SCIENT-FORK:START — one control that shrinks with the picker, for T3's speed and Ultracode. */}
       {props.traits ? <FooterModelOptions traits={props.traits} /> : null}
+      {/* SCIENT-FORK:END */}
       <PermissionsMenu
         runtimeMode={props.runtimeMode}
         options={props.runtimeModeOptions}

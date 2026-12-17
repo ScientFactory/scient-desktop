@@ -451,10 +451,11 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   // shown with find already open restores before find reveals its match.
   return (
     <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
-      {/* SCIENT-FORK: Scient's reading sizes, for the rows and the empty view. */}
+      {/* SCIENT-FORK:START — Scient's reading sizes, for the rows and the empty view. */}
       <div className="scient-reading-ui h-full min-h-0">
         <ConversationTimeline {...props} {...find} />
       </div>
+      {/* SCIENT-FORK:END */}
     </McpServerIconsProvider>
   );
 }
