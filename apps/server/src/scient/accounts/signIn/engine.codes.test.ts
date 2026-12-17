@@ -111,6 +111,8 @@ const run = (
     tabGone?: boolean;
     /** A person is using the page, so it refuses this step. */
     inUse?: (operation: string) => boolean;
+    /** How long the page takes to load after a send. */
+    loads?: "2 seconds";
   } = {},
   /** The row's saved values, its authenticator key included. */
   values: Parameters<typeof signIn>[2] = {},
@@ -189,7 +191,11 @@ const run = (
             }),
           );
         }
-        return Effect.sync(() => {
+        const loading =
+          request.operation === "accountWaitForLoad" && trouble.loads
+            ? Effect.sleep(trouble.loads)
+            : Effect.void;
+        const answer = Effect.sync(() => {
           if (request.operation === "accountType") {
             typed.push((request.input as { text: string }).text);
             typedInputs.push(request.input as Record<string, unknown>);
@@ -227,6 +233,7 @@ const run = (
                 : status
           ) as A;
         });
+        return loading.pipe(Effect.andThen(answer));
       }),
   });
   const fake = fakeAccounts({ profiles: [defaultBrowserProfileRecord(profileId)] });
@@ -314,6 +321,36 @@ it.effect("a code waits while a person uses the page, whoever gave it, and then 
       expect(typed).toEqual(["111222"]);
     }
     expect(found.used).toEqual(["messages:111222"]);
+  }),
+);
+
+it.effect("the same code from the person and from Scient goes in once, on a slow site", () =>
+  Effect.gen(function* () {
+    let asked = 0;
+    let busy = 4;
+    let reads = 0;
+    const fiber = yield* run(
+      {
+        codes: finding(sure("111222")).codes,
+        askCode: () =>
+          Effect.suspend(() => (asked++ === 0 ? Effect.succeed("111222") : Effect.never)),
+      },
+      "never",
+      undefined,
+      scope,
+      undefined,
+      // The site takes a while to answer: its code box stays for the next looks.
+      (_typed, detecting, submits) => {
+        if (detecting && submits > 0) reads += 1;
+        return reads > 3 ? { otp: null, signedIn: true } : {};
+      },
+      { inUse: (operation) => operation === "accountType" && busy-- > 0, loads: "2 seconds" },
+    ).pipe(Effect.forkChild);
+    yield* TestClock.adjust("60 seconds");
+    const { result, typed, pressed } = yield* Fiber.join(fiber);
+    // regression: both waited out the person's touch, then each typed and sent it.
+    expect({ typed, pressed }).toEqual({ typed: ["111222"], pressed: ["click"] });
+    expect(result.outcome).toBe("signed-in");
   }),
 );
 

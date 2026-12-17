@@ -20,6 +20,7 @@ import * as Result from "effect/Result";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import { googleSignInPage } from "@t3tools/shared/scientGoogleSignIn";
 import { pageIdentityContradicts, signedOutOnPurpose } from "@t3tools/shared/scientAccountSignIn";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
@@ -1165,7 +1166,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
          * `found`: Scient's own (a source's or an agent's), one per challenge and only with the
          * hand-off's claim; otherwise the person's. `fromSources`: it obeys the switch.
          */
-        const enterCode = Effect.fn("accounts.signIn.enterCode")(function* (
+        const typeCode = Effect.fn("accounts.signIn.enterCode")(function* (
           code: string,
           found = false,
           /** A source's code: the switch as it was when the code was picked. */
@@ -1302,6 +1303,19 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           ({ page, timestamp } = yield* inspect(step));
           return "continue" as const;
         });
+        // The person's answer in the chat and Scient's own lookup race. One code goes in at a time,
+        // and none once another's answer has ended this wait.
+        const entry = yield* Semaphore.make(1);
+        let over = false;
+        const enterCode = (...code: Parameters<typeof typeCode>) =>
+          Effect.suspend(() => (over ? Effect.succeed("spent" as const) : typeCode(...code))).pipe(
+            Effect.tap((entered) =>
+              Effect.sync(() => {
+                over ||= entered === "continue" || entered === "refused";
+              }),
+            ),
+            entry.withPermits(1),
+          );
         // A push or CAPTCHA can turn into a code partway, so the card waits until one is needed.
         const answered =
           options.askCode && !lookOnly && !privatePage
