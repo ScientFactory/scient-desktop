@@ -1218,7 +1218,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         !job.background &&
         !request &&
         job.startedAt !== undefined &&
-        (yield* Clock.currentTimeMillis) - job.startedAt >= 20000
+        (yield* Clock.currentTimeMillis) - job.startedAt >= 60_000
       ) {
         const before = state;
         yield* save({

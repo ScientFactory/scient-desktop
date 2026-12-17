@@ -193,7 +193,7 @@ Manual runs and desktop turns never become automatic replies. Explicit shares
 resolve the finished assistant message separately from the destination.
 Notification discovery and pending run delivery use independent persisted state.
 
-Each direct request can receive one acknowledgment after 20 seconds. A
+Each direct request can receive one acknowledgment after 60 seconds. A
 24-hour input cutoff applies to all setups. Pending results have no age cutoff. Each part is reserved before send.
 A definite disconnect can retry. An uncertain send or crash during dispatch
 can lose a part. Detached launch notices are best effort across server restarts.

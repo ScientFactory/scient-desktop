@@ -1290,7 +1290,7 @@ it.effect("acknowledges once, then quotes the original on reconnect even the nex
     yield* f.setupGroup;
     f.add("@scient Long task", { chat: dm });
     yield* f.bridge.tick;
-    yield* TestClock.adjust("19 seconds");
+    yield* TestClock.adjust("59 seconds");
     yield* f.bridge.tick;
     expect(f.sent).toHaveLength(1);
     yield* TestClock.adjust("1 second");
@@ -1428,7 +1428,7 @@ it.effect(
       f.add("First", { chat: group });
       f.add("Second", { chat: group });
       yield* f.bridge.tick;
-      yield* TestClock.adjust("21 seconds");
+      yield* TestClock.adjust("61 seconds");
       yield* f.bridge.tick;
       expect(f.sent.slice(1).map((s) => s.reply)).toEqual(["m0", "m1"]);
       f.data.ready = true;
