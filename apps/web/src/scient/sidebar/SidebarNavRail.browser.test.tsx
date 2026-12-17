@@ -35,9 +35,16 @@ vi.mock("../../components/clerk/T3ConnectSidebarSignIn", () => ({
   T3ConnectRailAccount: () => null,
 }));
 const accounts = vi.hoisted(() => ({ available: false }));
+vi.mock("../accounts/defaultAccountsEnvironment", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { defaultAccountsEnvironmentIdAtom: Atom.make("remote") };
+});
 vi.mock("../accounts/accountsState", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { accountsAvailability: () => Atom.make(accounts.available) };
+  return {
+    accountsAvailability: (environmentId: string | null) =>
+      Atom.make(environmentId === "remote" && accounts.available),
+  };
 });
 const scratch = vi.hoisted(() => ({ available: false }));
 vi.mock("../../hooks/useScratchProject", () => ({

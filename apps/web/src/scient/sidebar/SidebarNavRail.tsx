@@ -27,6 +27,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { APP_HOVER_DELAY_MS } from "../presentation/AppTooltipTiming";
 import { AccountsIcon } from "../accounts/AccountsIcon";
 import { accountsAvailability } from "../accounts/accountsState";
+import { defaultAccountsEnvironmentIdAtom } from "../accounts/defaultAccountsEnvironment";
 import { scientRecordingsSurface } from "../rightPanel/surfaces";
 import { openPodcastCollection } from "../podcast/threadPodcastDraft";
 import { openWholeLibrary } from "../sources/librarySourceRequest";
@@ -229,7 +230,9 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
   const [hiddenEntries] = useHiddenNavigationEntries();
   const showPullRequests = actions.pullRequestsSupported && !hiddenEntries.includes("pullRequests");
   const showIssues = actions.issuesSupported && !hiddenEntries.includes("issues");
-  const accountsAvailable = useAtomValue(accountsAvailability(usePrimaryEnvironmentId()));
+  const accountsAvailable = useAtomValue(
+    accountsAvailability(useAtomValue(defaultAccountsEnvironmentIdAtom)),
+  );
   const openCollection = useOpenCollection();
   const pinned = useRef(false);
   const pickCollection = (name: Parameters<typeof openCollection>[0]) => () => {

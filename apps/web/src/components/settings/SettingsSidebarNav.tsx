@@ -1,9 +1,9 @@
 // SCIENT-FORK:START — Scient Accounts: discover supported Accounts environments.
 import { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { usePrimaryEnvironmentId } from "~/state/environments";
 import { AccountsIcon } from "~/scient/accounts/AccountsIcon";
 import { accountsAvailability, accountsNeedYou } from "~/scient/accounts/accountsState";
+import { defaultAccountsEnvironmentIdAtom } from "~/scient/accounts/defaultAccountsEnvironment";
 // SCIENT-FORK:END
 import {
   lazy,
@@ -216,10 +216,10 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   // SCIENT-FORK:START — Scient Accounts: hide account navigation on older servers.
   const currentSearch = useLocation({ select: (location) => location.search });
   const scopeSearch = validateSettingsScopeSearch(currentSearch);
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const defaultAccountsEnvironmentId = useAtomValue(defaultAccountsEnvironmentIdAtom);
   const accountsEnvironmentId = scopeSearch.machine
     ? EnvironmentId.make(scopeSearch.machine)
-    : primaryEnvironmentId;
+    : defaultAccountsEnvironmentId;
   const accountsAvailable = useAtomValue(accountsAvailability(accountsEnvironmentId));
   const accountsWaiting = useAtomValue(accountsNeedYou(accountsEnvironmentId));
   // SCIENT-FORK:END
