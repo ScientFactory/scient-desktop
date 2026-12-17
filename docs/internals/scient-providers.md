@@ -10,7 +10,7 @@ manifest.
 
 ## Built-in drivers
 
-[`builtInDrivers.ts`][drivers] exports `BUILT_IN_DRIVERS` with twelve entries:
+[`builtInDrivers.ts`][drivers] exports `BUILT_IN_DRIVERS`. Its main entries:
 
 | Driver kind   | Driver source                                                                   |
 | ------------- | ------------------------------------------------------------------------------- |
@@ -18,7 +18,6 @@ manifest.
 | `codex`       | [`Drivers/CodexDriver.ts`][codex]                                               |
 | `claudeAgent` | [`Drivers/ClaudeDriver.ts`][claude]                                             |
 | `cursor`      | [`Drivers/CursorDriver.ts`][cursor]                                             |
-| `grok`        | [`Drivers/GrokDriver.ts`][grok]                                                 |
 | `opencode`    | [`Drivers/OpenCodeDriver.ts`][opencode]                                         |
 | `droid`       | [`Drivers/DroidDriver.ts`][droid]                                               |
 | `antigravity` | [`Drivers/AntigravityDriver.ts`][antigravity]                                   |
@@ -59,11 +58,10 @@ order, native dispatch identifiers, or persisted selections.
 | OpenCode              | Configured native model, or a single connected vendor's reported default; otherwise OpenAI GPT 6.1 Sol when available | Medium for OpenAI/Anthropic models when advertised; other families retain their adapter default |
 | Antigravity           | Native default model family, choosing its verified High Gemini variant when available                                 | High through the native model ID; unsupported/unknown models stay native                        |
 | Pi / Oh My Pi / Droid | Reported default                                                                                                      | Existing reported/configured effort; shared supported-level fallback prefers Medium             |
-| Cursor / Grok         | Reported default                                                                                                      | Native reported effort                                                                          |
+| Grok Build (`cursor`) | Reported default                                                                                                      | Native reported effort                                                                          |
 
 Opening a provider session can start MCP servers, run hooks, or launch a login browser.
-[Grok probes](../../packages/provider-grok/src/server/status.ts) avoid authentication and
-session creation for this reason. Antigravity likewise reserves authenticated catalog sessions for
+Antigravity therefore reserves authenticated catalog sessions for
 explicit setup or model refresh; background checks use initialization only.
 
 Preferred models must exist in the instance's current non-legacy catalog. When neither
@@ -97,10 +95,9 @@ where their protocol supports that channel; Pi also carries orchestration guidan
 its MCP bridge. These instructions describe Markdown image/video embeds and the runtime.
 Codex includes them in developer instructions; Claude appends them to its system preset;
 OpenCode uses a per-prompt `system` field. Cursor appends runtime text to its SDK prompt;
-Grok and Antigravity use separate text blocks in ACP prompts, which have no system-message field. This does not change the stored user message.
+Antigravity uses separate text blocks in ACP prompts, which have no system-message field. This does not change the stored user message.
 
-Per-turn context includes the current model when known. Codex includes reasoning effort;
-Grok includes it when explicitly selected for the turn. Claude's session-level context omits model and effort because they can
+Per-turn context includes the current model when known. Codex includes reasoning effort. Claude's session-level context omits model and effort because they can
 change during a session. OpenCode variants are not assumed to be reasoning-effort levels.
 
 ## Codex async questions
@@ -198,16 +195,29 @@ in `BUILT_IN_DRIVERS`. Expose capabilities truthfully; new wire behavior may als
 and client work. Production composition is in
 [`runtimeLayer.ts`](../../apps/server/src/orchestration-v2/runtimeLayer.ts).
 
-### Grok health check
+### Retired Grok CLI provider
 
-`checkGrokProviderStatus` never opens an ACP session. It runs `grok --version`, then `grok models`
-for login state and model slugs, then a single ACP `initialize` and reads models from
-`_meta.modelState`. `authenticate` and `session/new` are skipped on purpose: `authenticate` can open
-a browser login and `session/new` boots every configured MCP server, both of which made background
-probes hang or surprise the user. A failed `initialize` degrades to `warning` with the CLI's model
-list instead of persisting `error` over a working install. The built-in `grok-build` slug is the
-CLI's product name, not an ACP model id. `applyGrokAcpModelSelection` treats it as "keep the
-session's current model" and never sends it in `session/set_model`.
+The `grok` driver, which ran the Grok CLI over ACP, is gone, as in T3. `cursor` is the driver shown as
+Grok Build. It keeps its ID, settings, credentials and native session references. Saved `grok`
+instances and threads still load:
+
+- `resolveProviderInstanceEnabled` is always false for `grok`, and the registry and adapter lookup
+  return a retirement message instead of "unknown driver".
+- A `grok` thread continues through the normal provider switch, with a portable handoff.
+- `grokTranscriptUsage.ts` still counts past usage for instances that had Usage access.
+- Clients keep the `grok_account` and `grok_device_code` method names, because an older server can
+  still report them.
+- Grok voice and Scient Agent's Grok sign-in are separate features and don't use this driver.
+
+Scient never starts xAI's account unification, which is permanent and cancels the old plans.
+
+### Grok Build on Windows
+
+`@cursor/sdk` has no file sandbox on Windows: its support check returns false there, although the
+package includes `cursorsandbox.exe`, which only proxies network access. The adapter refuses any policy
+that needs a sandbox before it opens the SDK, and `runtimeModeLimitsForCwd` reports the refused modes.
+Never put this limit in `supportedRuntimeModes`: `RuntimePolicy` would replace Auto-accept edits with
+Supervised, which has no sandbox on Windows.
 
 ### Claude health check
 
@@ -514,7 +524,7 @@ Each built-in driver has an explicit delivery decision, kept in `ScientAwareness
 guarded against `BUILT_IN_DRIVERS`:
 
 - Codex uses developer instructions; Claude appends to its preset system prompt; OpenCode uses its
-  per-prompt system field; Grok uses `--rules`; Droid uses `--append-system-prompt`; Pi appends
+  per-prompt system field; Droid uses `--append-system-prompt`; Pi appends
   awareness through its session-local `before_agent_start` extension hook. Oh My Pi and Scient Agent use that
   hook from their own generated extension; its hook receives the prompt as `string[]` and treats a
   returned value as the whole replacement, so awareness is appended as one more element.
@@ -992,7 +1002,7 @@ Scient Agent.
 
 ## Scient-assisted provider lifecycle
 
-Codex, Claude, Cursor, Antigravity, Grok, and Droid optionally expose assisted runtime and account
+Codex, Claude, Cursor, Antigravity, and Droid optionally expose assisted runtime and account
 capabilities on their existing provider instances. OpenCode keeps its inherited multi-provider setup.
 Pi, Oh My Pi, and Scient Agent expose assisted runtime management, but leave model-specific credentials to the
 agent rather than inventing a single account login or logout flow.
@@ -1045,8 +1055,8 @@ installing; `brew info` only reads local metadata as of the last `brew update`. 
 followed: a versioned keg or cask under `brew --prefix`, or `<prefix>/lib/node_modules/<pkg>/`
 (Windows: the shim beside `node_modules`). Native installer layouts and the global bin
 directories of pnpm, Bun, and Vite+ may match on either the resolved path or its real target,
-because those installers place real files or their own symlinks there. Cursor and Grok are the
-exception: the provider CLI is its own updater and detects the installer that owns it, so any
+because those installers place real files or their own symlinks there. Cursor is the
+exception: its CLI is its own updater and detects the installer that owns it, so any
 resolved executable runs `<binary> update`. Anything unproven stays manual-only but still reports
 the version gap. Resolution is cached per instance and revalidated immediately before mutation;
 the runner refuses when the lock key changed since the advisory and reports success only when the
@@ -1106,7 +1116,7 @@ The [attachment boundary](../../apps/server/src/orchestration-v2/AttachmentClaim
 and claims uploads for a thread; adapters choose native input formats for those environment-local
 files.
 
-- Codex, Claude, Cursor, and Grok send images as native image inputs and skip generic files. For
+- Codex, Claude, and Cursor send images as native image inputs and skip generic files. For
   these providers, generic files reach the agent only as file paths in the turn text.
 - OpenCode sends PNG/JPEG/GIF/WebP images, text files, and PDFs up to 20 MB as native file parts
   with their real mime type. Everything else (ZIP and other binaries, image formats model APIs
@@ -1202,7 +1212,6 @@ bound client delivery separately from provider execution and stored history.
 [codex]: ../../apps/server/src/provider/Drivers/CodexDriver.ts
 [claude]: ../../apps/server/src/provider/Drivers/ClaudeDriver.ts
 [cursor]: ../../packages/provider-cursor/src/server/driver.ts
-[grok]: ../../packages/provider-grok/src/server/driver.ts
 [opencode]: ../../packages/provider-opencode/src/server/driver.ts
 [antigravity]: ../../apps/server/src/provider/Drivers/AntigravityDriver.ts
 [antigravity-adapter]: ../../apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts

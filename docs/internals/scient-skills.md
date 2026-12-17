@@ -264,7 +264,7 @@ available. This metadata is calculated and returned with the existing per-turn
 scope; it is not persisted as a second catalog or cache.
 
 Every built-in provider has implemented skill transport through Scient's
-authenticated MCP session. Codex, Claude, Droid, Grok, Scient-managed OpenCode,
+authenticated MCP session. Codex, Claude, Droid, Scient-managed OpenCode,
 Pi, Oh My Pi and Scient Agent receive awareness privately; Antigravity, Cursor,
 ACP registry agents, fx and Kiro receive it in their wrapped first-prompt
 instructions, and Muse with its first turn (see [Provider architecture](./scient-providers.md#scient-awareness)). Transport support does not
@@ -494,8 +494,7 @@ exact contextual `scient://` entry remains available for explicit selection.
 reported by each connected provider instance. Providers remain the source of
 truth. Codex supplies its inventory through app-server; Claude uses the Agent
 SDK's skill-only reload response plus narrow filesystem discovery for scope
-metadata; Droid uses its official SDK inventory; Grok uses `grok inspect
---json`; Cursor reads its documented personal compatibility roots and
+metadata; Droid uses its official SDK inventory; Cursor reads its documented personal compatibility roots and
 provider-managed built-ins; managed Antigravity reads its loose and plugin
 skill roots; and legacy Antigravity asks `agy /skills` for the exact native
 catalog, including provider built-ins. Plugins that `agy plugin disable` turned
@@ -517,9 +516,7 @@ inventory is expanded. Native skill controls are capability-gated:
   path rather than an ambiguous name;
 - Droid uses the official SDK's settings ledger. Skills disabled in their own
   frontmatter or by a different settings level remain read-only because the
-  current surface cannot truthfully override them;
-- Grok updates only the user `config.toml` `[skills].disabled` list and preserves
-  unrelated TOML text; and
+  current surface cannot truthfully override them; and
 - Claude updates only simple user-scoped `skillOverrides` on/off values while
   preserving JSONC comments. Project, managed-policy, plugin, and specialized
   invocation-mode entries remain read-only.

@@ -258,7 +258,7 @@ Claude's fast mode, and is absent when the selection does not set one. `observed
 `mixedModels` appear only when the provider reported the models for the counted
 work (Codex thread settings and reroutes, Claude root messages, OpenCode steps).
 `mixedModels: false` without `reportVersion` was never checked. Model labels
-come from the bundled model manifest and the Cursor and Grok catalogs, also for
+come from the bundled model manifest and the Cursor catalog, also for
 routed ids such as `anthropic/claude-opus-5-5`, and efforts come from a closed
 list. Like T3, a user-configured model name is sent when it looks like a model id.
 
@@ -268,9 +268,8 @@ Pi and Cursor report them from their own adapters. Each counts every model reque
 reports during the turn. Where an agent reports them, a turn also carries the per-request facts
 Scient Agent's /stats shows: `requests`, `failedRequests`, `estimatedCostUsd` (the agent's own
 price estimate; an unpriced request leaves the total unknown), `modelDurationMs` and
-`firstTokenMs`; `provider.request.completed` sums them per run. Grok, Droid, fx and the legacy
-Antigravity path do not report usage yet: Grok's counts arrive on a separate notification, and
-Droid's and fx's protocols have no verified per-turn source. `OmpTurnUsage.native.live.test.ts`
+`firstTokenMs`; `provider.request.completed` sums them per run. Droid, fx and the legacy
+Antigravity path do not report usage yet: Droid's and fx's protocols have no verified per-turn source. `OmpTurnUsage.native.live.test.ts`
 proves the installed agent's report end to end (`OMP_QUALIFY_BINARY`).
 
 Status and counters answer different questions. `usageReported: false` means

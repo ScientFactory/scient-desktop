@@ -2135,17 +2135,17 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   `onAuthRequired` (ACP `-32000`, not `onSignedOut`) and Cursor's catalog 401. Antigravity's
   refusal, like its verified account, survives a restart's inconclusive probe until a verified
   session replaces it (`carrySavedAntigravityAccount`). Snapshot `status` can't say it: Claude,
-  Droid, Grok and Antigravity report a plain sign-out as `warning` too, and
+  Droid and Antigravity report a plain sign-out as `warning` too, and
   Cursor reports its 401 as `error`, like a missing key. Without `rejected` an unauthenticated
   provider is `signed-out` and shows no Report.
 - **Where Report shows.** The banner (failed sign-in operations), the generic connection dialog,
   Scient Agent's failed account sign-in and signed-out model account, and every assisted setup's
-  sign-in step through `ProviderSignInStatusBody` (Codex, Claude, Antigravity, Cursor, Grok,
+  sign-in step through `ProviderSignInStatusBody` (Codex, Claude, Antigravity, Cursor,
   Droid). That step shows a refused sign-in's message with Report on both surfaces, since the
   banner hides for a provider awaiting sign-in; a failed operation gets Report there only in the
   dialog (`reportsSignInFailure`), as the composer's banner already has one. Muse's own sign-in
   flow (`providerAuthState`, `phase: "failed"`) reports as `muse/sign-in-failed` on both surfaces.
-  Pi and Oh My Pi have no Scient sign-in. Grok, Pi and Muse report no refused sign-in.
+  Pi and Oh My Pi have no Scient sign-in. Pi and Muse report no refused sign-in.
 
 ### Assisted adding
 
