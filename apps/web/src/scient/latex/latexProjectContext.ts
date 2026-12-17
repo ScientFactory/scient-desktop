@@ -553,7 +553,7 @@ function readDeclarations(
     if (name === "let")
       end += stickyAt(/\s*=?\s*(?:\\(?:[A-Za-z@]+|[^\r\n])|[^\s\\])?/uy, clean, end)![0].length;
     let groups = 0;
-    while (definitionEnd === null || end < definitionEnd) {
+    for (; groups < 10 && end < (definitionEnd ?? clean.length); groups++) {
       const space = stickyAt(/\s*/uy, clean, end)![0].length;
       const open = clean[end + space];
       const close =
@@ -564,7 +564,6 @@ function readDeclarations(
             : null;
       if (close === null) break;
       end = close;
-      if (++groups === 10) break;
     }
     end = definitionEnd ?? end;
     tokens.lastIndex = Math.max(tokens.lastIndex, end);
