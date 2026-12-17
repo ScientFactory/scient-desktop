@@ -50,7 +50,7 @@ import {
   signInStopScript,
   tickRememberScript,
 } from "./detection.ts";
-import { keepPrivateUntil } from "./keepPrivate.ts";
+import { keepPrivateUntil, showsTab } from "./keepPrivate.ts";
 import { decodeTabHistory, holdTypedCodes } from "./privateHistory.ts";
 import type { CodeCandidate } from "./messageCodes.ts";
 import { hujiAccount } from "@t3tools/shared/scientLoginIdentity";
@@ -1293,6 +1293,13 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             if (yield* accounts.handoffCancelled(handoffId)) return "cancelled" as const;
             if (looked._tag === "None") {
               if (manual) delete manual.returnPage;
+              // A tab that is gone is the person's no, said or not; any other failure is waited out.
+              yield* Effect.sleep(waitFor.lookGapMs);
+              const status = yield* invoke<PreviewAutomationStatus>("status", {}, target).pipe(
+                Effect.option,
+              );
+              if (Option.isSome(status) && !showsTab(status.value, target))
+                return "cancelled" as const;
               continue;
             }
             ({ page, timestamp, otpPeriod, continuation } = looked.value);
@@ -1411,7 +1418,13 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           }
           return "timeout" as const;
         });
-        const result = yield* Effect.raceFirst(wait, answered).pipe(
+        // The browser says the tab closed: no look still on its way to that page is waited for.
+        const { tabWaits } = yield* accounts.signInAttempts;
+        const tabWait = { tabId: target, closed: yield* Deferred.make<void>() };
+        tabWaits.add(tabWait);
+        const closed = Deferred.await(tabWait.closed).pipe(Effect.as("cancelled" as const));
+        const result = yield* Effect.raceFirst(Effect.raceFirst(wait, answered), closed).pipe(
+          Effect.ensuring(Effect.sync(() => tabWaits.delete(tabWait))),
           Effect.ensuring(accounts.removeHandoff(handoffId)),
         );
         if (manual) delete manual.returnPage;

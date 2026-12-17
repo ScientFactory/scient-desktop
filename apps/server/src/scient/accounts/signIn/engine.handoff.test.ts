@@ -4,20 +4,26 @@ import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  PreviewAutomationUnavailableError,
   ThreadId,
   defaultBrowserProfileRecord,
   type AccountSummary,
   type PreviewAutomationStatus,
+  type PreviewEvent,
 } from "@t3tools/contracts";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as PubSub from "effect/PubSub";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import { AccountsService } from "../AccountsService.ts";
 import { fakeAccounts } from "../Accounts.testkit.ts";
+import { settleKeptOnClose } from "../agent/guardedSignIn.ts";
 import { signIn } from "./engine.ts";
 
 it.effect.each(["signed-in", "code", "cancel", "timeout", "unattended"] as const)(
@@ -252,6 +258,79 @@ const personRun = (
     }),
   );
 };
+
+// regression: a closed tab was looked at again thousands of times a second, then told as a timeout.
+it.effect.each(["the browser says so", "only its looks fail"] as const)(
+  "a tab the person closes ends the wait as cancelled: %s",
+  (how) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fake = fakeAccounts();
+        const { broker } = personBrowser({ password: "#password" });
+        const said = how === "the browser says so";
+        const seen = { looks: 0, closed: false };
+        const events = yield* PubSub.unbounded<PreviewEvent>();
+        yield* settleKeptOnClose(yield* PubSub.subscribe(events)).pipe(
+          Effect.provideService(AccountsService, fake.service),
+          Effect.forkScoped,
+        );
+        const closing = PreviewAutomationBroker.of({
+          ...broker,
+          invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) => {
+            if (
+              request.operation === "accountWaitForLoad" &&
+              (request.input as { settleMs?: number }).settleMs === 2000
+            ) {
+              seen.looks++;
+              // A look already on its way to the page never hears back.
+              if (said) return Effect.never;
+              // The first fails with the tab still there, as while a page changes.
+              if (seen.looks > 1) seen.closed = true;
+              return Effect.fail(
+                new PreviewAutomationUnavailableError({
+                  capability: "preview",
+                  environmentId: EnvironmentId.make("env-fixture"),
+                  threadId: ThreadId.make("thread-person"),
+                }),
+              );
+            }
+            return broker
+              .invoke<A>(request)
+              .pipe(
+                Effect.map((result) =>
+                  request.operation === "status" && seen.closed
+                    ? ({ ...result, tabId: null, tabs: [] } as A)
+                    : result,
+                ),
+              );
+          },
+        });
+        const running = yield* personRun(closing, fake, {
+          userRun: true,
+          person: { waitMs: 15 * 60_000, lookGapMs: 2_000, learnOrigins: false },
+        }).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* TestClock.adjust("3 seconds");
+        expect(fake.handoffs.size).toBe(1);
+        if (said)
+          yield* PubSub.publish(events, {
+            type: "closed",
+            threadId: ThreadId.make("thread-person"),
+            tabId: "tab-person",
+            createdAt: "2026-12-17T00:00:00.000Z",
+            serverEpoch: "epoch-fixture",
+            revision: 1,
+          });
+        else yield* TestClock.adjust("3 seconds");
+        expect(yield* Fiber.join(running)).toMatchObject({
+          message: "The user cancelled the sign-in.",
+          ended: "cancelled",
+        });
+        expect(seen.looks).toBe(said ? 1 : 2);
+        expect(fake.handoffs.size).toBe(0);
+        expect((yield* fake.service.signInAttempts).tabWaits.size).toBe(0);
+      }),
+    ),
+);
 
 it.effect("a university sign-in waits when Google drops the connection, and ends on return", () =>
   Effect.gen(function* () {

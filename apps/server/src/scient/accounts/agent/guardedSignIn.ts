@@ -49,6 +49,7 @@ import { HujiTrial } from "../hujiDiagnostics.ts";
 import { type PreparedSignIn, checkHujiCapture, consumeHujiCapture } from "../hujiSetup.ts";
 import { parseTotp } from "../signIn/totp.ts";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -376,15 +377,21 @@ const settle = Effect.fn("AccountsAgent.settleKept")(function* (key: string) {
   yield* endAttempt(kept.attemptId);
 });
 
-/** Ends the kept attempts of each tab the browser says closed, however it went; forgets its codes. */
+/**
+ * Ends the kept attempts of each tab the browser says closed, however it went, and the waits for a
+ * person in it; forgets its codes.
+ */
 export const settleKeptOnClose = (events: PubSub.Subscription<PreviewEvent>) =>
   PubSub.take(events).pipe(
     Effect.flatMap((event) =>
       event.type !== "closed"
         ? Effect.void
         : Effect.gen(function* () {
-            const { pending, privateHistory } = yield* (yield* AccountsService).signInAttempts;
+            const { pending, privateHistory, tabWaits } = yield* (yield* AccountsService)
+              .signInAttempts;
             privateHistory.delete(event.tabId);
+            for (const wait of tabWaits)
+              if (wait.tabId === event.tabId) yield* Deferred.succeed(wait.closed, undefined);
             for (const [key, kept] of pending) if (kept.tabId === event.tabId) yield* settle(key);
           }),
     ),
