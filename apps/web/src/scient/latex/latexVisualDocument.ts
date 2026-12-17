@@ -9738,7 +9738,13 @@ function patchFigurePreviewFields(
       // Width, placement, alignment and star are spliced around a read-only caption.
       return locked && !(FIGURE_APPEARANCE as readonly string[]).includes(key) ? null : undefined;
   const path = safeLatexArgument(node.attrs?.path);
-  const label = safeLatexLabel(node.attrs?.label ?? "");
+  // A label Visual would not write, such as `fig: a` with its space, stays as written while
+  // unchanged: its field matches its source, so the edit leaves its bytes alone.
+  const keptLabel =
+    typeof original.label === "string" &&
+    node.attrs?.label === original.label &&
+    meta.labelRange?.original === original.label;
+  const label = keptLabel ? original.label : safeLatexLabel(node.attrs?.label ?? "");
   const caption = node.attrs?.caption;
   if (path === null || label === null || typeof caption !== "string") return null;
   // A label written inside the caption is part of the caption's text: renaming it is a source edit.
@@ -9975,15 +9981,20 @@ function serializeFigurePreview(node: JSONContent): string | null {
   // Rebuilding writes captions and lines from display text: only a figure the
   // rebuild reproduces byte for byte may be rebuilt, never one with a read-only caption.
   if (original?.attrs?.sourceMeta?.captionLocked === true) return null;
-  if (original && rebuildFigurePreview(original) !== raw) return null;
-  return rebuildFigurePreview(node);
+  const kept = original?.attrs?.label;
+  if (original && rebuildFigurePreview(original, kept) !== raw) return null;
+  return rebuildFigurePreview(node, kept);
 }
 
-function rebuildFigurePreview(node: JSONContent): string | null {
+/** `kept`: the label as read, written again while unchanged even where Visual would not write it. */
+function rebuildFigurePreview(node: JSONContent, kept?: unknown): string | null {
   const path = safeLatexArgument(node.attrs?.path);
   const width = safeGraphicsWidth(node.attrs?.figureWidth ?? "");
   const placement = safeLatexArgument(node.attrs?.figurePlacement ?? "");
-  const label = safeLatexLabel(node.attrs?.label ?? "");
+  const label =
+    typeof kept === "string" && node.attrs?.label === kept && safeLatexArgument(kept) === kept
+      ? kept
+      : safeLatexLabel(node.attrs?.label ?? "");
   const caption = typeof node.attrs?.caption === "string" ? node.attrs.caption : "";
   const originalOptions =
     typeof node.attrs?.figureOptions === "string" ? node.attrs.figureOptions : "";

@@ -1,5 +1,10 @@
 import type { JSONContent } from "@tiptap/core";
-import { walk as nodes, project, edit as editDocument } from "./latexVisualDocument.testkit";
+import {
+  walk as nodes,
+  project,
+  edit as editDocument,
+  expectReversible,
+} from "./latexVisualDocument.testkit";
 import { describe, expect, it } from "vite-plus/test";
 import { titleEntries, typeInTitleField } from "./latexTitleBlock.testkit";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
@@ -1243,6 +1248,84 @@ describe("figure caption removal and read-only captions", () => {
       { caption: "Other", figureWidth: "0.5\\linewidth" },
     ])
       expect(editFigure(source, change)).toBeNull();
+  });
+});
+
+describe("figures whose label Visual would not write", () => {
+  // Corpus shape (2612.17249): `\label{fig: a}` is valid LaTeX, and `~` reads as a space.
+  const figure = (label: string, environment = "figure") =>
+    `\\begin{${environment}}[h]\n\\centering\n\\includegraphics[width=.4\\textwidth]{f}\n\\caption{Radial velocities.}\n\\label{${label}}\n\\end{${environment}}`;
+  const change = (source: string, apply: (attrs: Record<string, unknown>) => void) => {
+    const { projection, content } = project(source);
+    apply(nodes(content).find((node) => node.attrs?.kind === "figure")!.attrs!);
+    const changed = applyLatexVisualDocumentChange(source, projection, content);
+    if (changed) expectReversible(source, changed);
+    return changed?.source ?? null;
+  };
+
+  it("keeps it as written while the caption, image or appearance changes", () => {
+    for (const label of ["fig: a", "fig:a~b"]) {
+      const source = document(`${figure(label)}\n\nSee~\\ref{${label}}.`, graphicx);
+      expect(change(source, (attrs) => void (attrs.caption += "Ж"))).toBe(
+        source.replace("velocities.}", "velocities.Ж}"),
+      );
+      expect(change(source, (attrs) => void (attrs.path = "g"))).toBe(
+        source.replace("]{f}", "]{g}"),
+      );
+      expect(change(source, (attrs) => void (attrs.figureWidth = "3cm"))).toBe(
+        source.replace(".4\\textwidth", "3cm"),
+      );
+      expect(change(source, (attrs) => void (attrs.figurePlacement = "t"))).toBe(
+        source.replace("[h]", "[t]"),
+      );
+      expect(change(source, (attrs) => void (attrs.figureAlignment = "left"))).toBe(
+        source.replace("\\centering", "\\raggedright"),
+      );
+      const columns = document(figure(label, "figure*"), graphicx).replace(
+        "{article}",
+        "[twocolumn]{article}",
+      );
+      expect(change(columns, (attrs) => void (attrs.caption += "Ж"))).toBe(
+        columns.replace("velocities.}", "velocities.Ж}"),
+      );
+      const inside = document(
+        figure(label).replace(`.}\n\\label{${label}}`, `.\\label{${label}}}`),
+        graphicx,
+      );
+      expect(
+        change(inside, (attrs) => {
+          attrs.caption = String(attrs.caption).replace("Radial", "RadialЖ");
+        }),
+      ).toBe(inside.replace("Radial", "RadialЖ"));
+    }
+  });
+
+  it("never writes one itself", () => {
+    const source = document(figure("fig: a"), graphicx);
+    expect(change(source, (attrs) => void (attrs.label = "fig: b"))).toBeNull();
+    expect(
+      change(source, (attrs) => {
+        attrs.caption += "Ж";
+        attrs.label = "fig:x}";
+      }),
+    ).toBeNull();
+    // Moving the caption rebuilds the float, which writes the label as read only when that
+    // gives back its exact bytes: `~` would become a space.
+    const lines = "\\caption{Radial velocities.}\n\\label{fig: a}";
+    const graphic = "\\includegraphics[width=.4\\textwidth]{f}";
+    expect(change(source, (attrs) => void (attrs.figureCaptionPosition = "above"))).toBe(
+      source.replace(`${graphic}\n${lines}`, `${lines}\n${graphic}`),
+    );
+    expect(
+      change(source, (attrs) => {
+        attrs.figureCaptionPosition = "above";
+        attrs.label = "fig: b";
+      }),
+    ).toBeNull();
+    const tilde = document(figure("fig:a~b"), graphicx);
+    expect(change(tilde, (attrs) => void (attrs.figureCaptionPosition = "above"))).toBeNull();
+    // `_` does not read as label text, so such a figure stays source.
+    expect(firstBlock(document(figure("fig:v_r"), graphicx)).type).toBe("latexRawBlock");
   });
 });
 
