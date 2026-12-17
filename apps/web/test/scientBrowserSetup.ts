@@ -5,6 +5,8 @@ declare module "vite-plus/test/browser" {
   interface BrowserCommands {
     /** Defined in test/scientCpuThrottle.ts. Applies SCIENT_TEST_CPU_THROTTLE to this page. */
     applyCpuThrottle: () => Promise<number>;
+    /** Defined in test/scientIme.ts. Composes `steps` through an input method, then commits `text`. */
+    composeText: (steps: string[], text: string) => Promise<void>;
     /** Defined in vite.config.ts. Hovers `selector` in the test frame and wheels there, without moving fake timers. */
     wheelOver: (selector: string, deltaY: number) => Promise<void>;
   }

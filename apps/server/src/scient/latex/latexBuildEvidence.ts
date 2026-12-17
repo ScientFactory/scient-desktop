@@ -73,36 +73,39 @@ export type PublishedLatexBuildEvidence = typeof PublishedLatexBuildEvidence.Typ
 /** A real content hash, as opposed to one of the missing/unverified/oversize markers. */
 const isHashed = (item: LatexDependencyEvidence): boolean => /^[a-f0-9]{64}$/u.test(item.sha256);
 
-/** The dependency set or any dependency's content differs between the two snapshots. */
-function dependenciesDiffer(before: LatexBuildEvidence, after: LatexBuildEvidence): boolean {
-  const prior = new Map(before.dependencies.map((item) => [item.path, item.sha256]));
-  return (
-    before.dependencies.length !== after.dependencies.length ||
-    after.dependencies.some((item) => prior.get(item.path) !== item.sha256)
-  );
-}
-
-/** Current-source export requires stable inputs across the compile, not merely a post-build stat. */
-export function latexVisualSourceRevisions(
-  before: LatexBuildEvidence,
-  after: LatexBuildEvidence,
-): Readonly<Record<string, string>> {
-  if (before.truncated || after.truncated) return {};
-  const prior = new Map(before.dependencies.map((item) => [item.path, item.sha256]));
-  if (after.dependencies.some((item) => prior.get(item.path) !== item.sha256 || !isHashed(item)))
-    return {};
+function hashedSourceRevisions(evidence: LatexBuildEvidence): Readonly<Record<string, string>> {
+  if (evidence.truncated || !evidence.dependencies.every(isHashed)) return {};
   return Object.fromEntries(
-    after.dependencies
+    evidence.dependencies
       .filter((item) => /\.(?:tex|latex|ltx)$/iu.test(item.path))
       .map((item) => [item.path, `sha256:${item.sha256}`]),
   );
 }
 
+/** Current-source export requires stable inputs across the compile. */
+export function latexVisualSourceRevisions(
+  before: LatexBuildEvidence,
+  after: LatexBuildEvidence,
+): Readonly<Record<string, string>> {
+  return latexEvidenceMatches(before, after) ? hashedSourceRevisions(after) : {};
+}
+
+/** After restart, post-build hashes alone cannot establish pre-compile identity. */
+export function restoredLatexSourceRevisions(
+  evidence: LatexBuildEvidence,
+  proof: PublishedLatexBuildEvidence["sourceRevisions"],
+): Readonly<Record<string, string>> {
+  if (!proof) return {};
+  const expected = hashedSourceRevisions(evidence);
+  return Object.entries(expected).every(([path, revision]) => proof[path] === revision)
+    ? expected
+    : {};
+}
+
 /**
  * A complete recorder may discover workspace inputs that were not available to
  * the pre-compile snapshot. One bounded second compile can then observe that
- * now-known set on both sides; transient changes and incomplete evidence never
- * qualify for an automatic retry here.
+ * now-known set on both sides. Only a complete, hashed recorder can seed it.
  */
 export function latexVisualNeedsRequalification(
   before: LatexBuildEvidence,
@@ -110,8 +113,7 @@ export function latexVisualNeedsRequalification(
 ): boolean {
   if (after.truncated) return false;
   if (!after.dependencies.every(isHashed)) return false;
-  if (before.truncated) return true;
-  return dependenciesDiffer(before, after);
+  return !latexEvidenceMatches(before, after);
 }
 
 /** A definite source-set or content change observed across one engine run. */
@@ -121,7 +123,7 @@ export function latexBuildInputsChangedDuringCompile(
 ): boolean {
   if (before.truncated || after.truncated) return false;
   if (!before.dependencies.every(isHashed) || !after.dependencies.every(isHashed)) return false;
-  return dependenciesDiffer(before, after);
+  return !latexEvidenceMatches(before, after);
 }
 
 const PublishedEvidenceJson = Schema.fromJsonString(PublishedLatexBuildEvidence);
@@ -231,9 +233,7 @@ function boundedDependencies(input: {
 }
 
 /**
- * Accepted race: a save after engine exit but before evidence read can be recorded as build input
- * despite missing the PDF. The next save corrects that missed rebuild; closing it would require
- * pre/post hashes on every compile.
+ * Both sides of a compile use the same sorted, deduplicated paths for comparison.
  */
 export const collectLatexBuildEvidence = Effect.fn("latexBuildEvidence.collectLatexBuildEvidence")(
   function* (input: {

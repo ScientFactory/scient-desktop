@@ -1,6 +1,3 @@
-import { MessageSquareIcon } from "lucide-react";
-import type { ShortcutMatchContext } from "~/keybindings";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import type { TimelineResponseFollow } from "./responseFollow";
 import { deriveTimelineSendMotion } from "./timelineEntranceMotion";
 import { useWorkingRowExit } from "./workingRowExit";
@@ -77,7 +74,6 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
-
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import { observeResize } from "~/lib/observeResize";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
@@ -95,14 +91,16 @@ import {
   memo,
   use,
   useContext,
+  useLayoutEffect,
   useEffect,
   useEffectEvent,
   useId,
-  useLayoutEffect,
+  useImperativeHandle,
   useRef,
   useState,
   type ComponentRef,
   type ReactNode,
+  type Ref,
   type SyntheticEvent,
 } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -113,10 +111,12 @@ import {
   ArrowRightIcon,
   BotIcon,
   CircleAlertIcon,
+  MessageSquareIcon,
   MessagesSquareIcon,
   ChevronDownIcon,
   ChevronRightIcon,
 } from "lucide-react";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Skeleton } from "../ui/skeleton";
 import { ExpandedImagePreview } from "./ExpandedImagePreview";
 import {
@@ -126,14 +126,17 @@ import {
 } from "./timelineScrollAnchoring";
 import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
+import type { ShortcutMatchContext } from "~/keybindings";
 import { type AssistantCitationRequest } from "./AssistantCitationSource";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
+  resolveTimelineMinimapHasPersistentGutter,
   resolveTimelineMinimapCurrentIndex,
   isTimelineMinimapTurnVisible,
   resolveTimelineMinimapVisibleRange,
+  resolveTimelineMinimapHitStrip,
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
@@ -146,8 +149,6 @@ import { useThreadFindNavigation } from "./useThreadFindNavigation";
 import { TooltipProvider, TooltipScrollDismissArea } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
-import { useClientSettings } from "~/hooks/useSettings";
-
 import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
@@ -196,6 +197,7 @@ import { attachTimelineViewport, type TimelineViewport } from "./timelineViewpor
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
+import { useClientSettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
 
@@ -283,12 +285,12 @@ interface MessagesTimelineProps {
   onRespondToApproval?: TimelineRowSharedState["onRespondToApproval"];
   citationRequest?: AssistantCitationRequest | null;
   citationHistory?: CitedHistory;
-  getShortcutContext?: (target?: EventTarget | null) => ShortcutMatchContext;
   onCiteAssistantText?: (
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
     destination: CitationDestination,
   ) => boolean;
+  getShortcutContext?: (target?: EventTarget | null) => ShortcutMatchContext;
   // SCIENT-FORK:START — agent-spawn rows read the agent panel model.
   agentPanelModel?: AgentPanelModel;
   onOpenSubagents?: (() => void) | undefined;
@@ -357,7 +359,6 @@ interface MessagesTimelineProps {
     readonly relation?: { readonly label: string; readonly actionLabel: string };
     readonly open?: () => void;
   } | null;
-
   workflowOpening?: WorkflowOpening | null;
   onForkFromRun?: (input: {
     readonly sourceThreadId: ThreadId;
@@ -428,6 +429,12 @@ interface MessagesTimelineProps {
   findQuery?: string;
   activeFindMatch?: ThreadFindMatch | null;
   findNavigationId?: number;
+  turnNavigationRef?: Ref<TimelineTurnNavigation>;
+}
+
+export interface TimelineTurnNavigation {
+  /** Jumps like the minimap arrows; false when there is no turn that way. */
+  step(direction: "previous" | "next"): boolean;
 }
 
 export function MessagesTimeline(props: MessagesTimelineProps) {
@@ -444,7 +451,11 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   // shown with find already open restores before find reveals its match.
   return (
     <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
-      <ConversationTimeline {...props} {...find} />
+      {/* SCIENT-FORK:START — Scient's reading sizes, for the rows and the empty view. */}
+      <div className="scient-reading-ui h-full min-h-0">
+        <ConversationTimeline {...props} {...find} />
+      </div>
+      {/* SCIENT-FORK:END */}
     </McpServerIconsProvider>
   );
 }
@@ -457,14 +468,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onRespondToApproval,
   citationRequest = null,
   citationHistory = CITED_HISTORY_LOADING,
-  getShortcutContext,
   onCiteAssistantText,
+  getShortcutContext,
   // SCIENT-FORK:START
   agentPanelModel,
   onOpenSubagents,
   // SCIENT-FORK:END
   onReplyToResponse,
   isWorking,
+  syncing = false,
   runlessWorkActive = false,
   activeTurnStartedAt = null,
   providerStartingLabel = null,
@@ -491,6 +503,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   findQuery = "",
   activeFindMatch = null,
   findNavigationId = 0,
+  turnNavigationRef,
   latestRun,
   announcedRun = null,
   detailBehindShell = false,
@@ -551,7 +564,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onPositionedThreadKeyChange,
   // SCIENT-FORK:END
   onFooterGrow,
-  syncing = false,
   hideEmptyPlaceholder = false,
   // SCIENT-FORK:START — the restore waits while older history loads.
   positionHistoryLoading = false,
@@ -564,9 +576,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // SCIENT-FORK:END
 }: MessagesTimelineProps) {
   const m = useMessages();
-  const windowsHost =
-    useAtomValue(serverEnvironment.configValueAtom(activeThreadEnvironmentId))?.environment.platform
-      .os === "windows";
+  const windowsHost = useAtomValue(
+    serverEnvironment.configValueAtom(activeThreadEnvironmentId),
+    (config) => config?.environment.platform.os === "windows",
+  );
   const gt = useGT();
   const canvas = use(ChatCanvasTimelineContext);
   const previewEndInset = canvas?.previewEndInset;
@@ -801,33 +814,42 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   };
 
-  const previousLatestRunRef = useRef({ identity: listIdentityKey, run: latestRun });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands a run's disclosure when the server reports it interrupted, comparing against the previous committed run
-  useEffect(() => {
-    const { identity, run: previous } = previousLatestRunRef.current;
-    previousLatestRunRef.current = { identity: listIdentityKey, run: latestRun };
-    if (identity !== listIdentityKey || !latestRun || previous?.runId === undefined) {
-      return;
-    }
-    if (latestRun.runId === previous.runId) {
-      if (previous.status === "running" && latestRun.status === "interrupted") {
+  // An interrupted run opens its fold; a newer run closes the previous run's.
+  const [observedLatestRun, setObservedLatestRun] = useState({
+    identity: listIdentityKey,
+    runId: latestRun?.runId,
+    status: latestRun?.status,
+  });
+  if (
+    observedLatestRun.identity !== listIdentityKey ||
+    observedLatestRun.runId !== latestRun?.runId ||
+    observedLatestRun.status !== latestRun?.status
+  ) {
+    setObservedLatestRun({
+      identity: listIdentityKey,
+      runId: latestRun?.runId,
+      status: latestRun?.status,
+    });
+    const previousRunId = observedLatestRun.runId;
+    if (
+      observedLatestRun.identity === listIdentityKey &&
+      latestRun &&
+      previousRunId !== undefined
+    ) {
+      if (latestRun.runId === previousRunId) {
+        if (observedLatestRun.status === "running" && latestRun.status === "interrupted") {
+          setExpandedRunIds((existing) => new Set(existing).add(latestRun.runId));
+        }
+      } else {
         setExpandedRunIds((existing) => {
+          if (!existing.has(previousRunId)) return existing;
           const next = new Set(existing);
-          next.add(latestRun.runId);
+          next.delete(previousRunId);
           return next;
         });
       }
-      return;
     }
-    setExpandedRunIds((existing) => {
-      if (!existing.has(previous.runId)) {
-        return existing;
-      }
-      const next = new Set(existing);
-      next.delete(previous.runId);
-      return next;
-    });
-  }, [latestRun, listIdentityKey]);
+  }
 
   const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
   const screenReaderAnnouncements = useClientSettings(
@@ -1381,6 +1403,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const followAlwaysRender = followPromptIndex >= 0 ? { indices: [followPromptIndex] } : undefined;
   // SCIENT-FORK:END
   const [fullscreenAppRowId, setFullscreenAppRowId] = useState<string | null>(null);
+  const [minimapHasPersistentGutter, setMinimapHasPersistentGutter] = useState(false);
   // Every full-screen viewer reports false when it unmounts, so a row that leaves the list
   // while full screen releases its pin too.
   const onAppFullscreenChange = (rowId: string, fullscreen: boolean) => {
@@ -1413,8 +1436,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
           ...(alwaysRenderIndices.length === 0 ? {} : { indices: alwaysRenderIndices }),
           ...(alwaysRenderKeys.length === 0 ? {} : { keys: alwaysRenderKeys }),
         };
-  const [minimapGutter, setMinimapGutter] = useState(0);
+  const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
   const minimapRef = useRef<ComponentRef<typeof TimelineMinimap>>(null);
+  useImperativeHandle(turnNavigationRef, () => ({
+    step: (direction) => minimapRef.current?.step(direction) ?? false,
+  }));
   const handleAnchorReady = (info: { anchorIndex: number | undefined }) => {
     if (anchorMessageId !== null && info.anchorIndex !== undefined) {
       onAnchorReady(anchorMessageId, info.anchorIndex);
@@ -1859,7 +1885,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
         ? viewportRect.right - laneRect.right
         : laneRect.left - viewportRect.left;
     // SCIENT-FORK:END
-    setMinimapGutter(Math.max(0, sideGutter));
+    const nextHasPersistentGutter = resolveTimelineMinimapHasPersistentGutter(sideGutter);
+    setMinimapHasPersistentGutter((current) =>
+      current === nextHasPersistentGutter ? current : nextHasPersistentGutter,
+    );
+    const nextHitStrip = resolveTimelineMinimapHitStrip(sideGutter);
+    setMinimapHitStrip((current) =>
+      current.left === nextHitStrip.left && current.width === nextHitStrip.width
+        ? current
+        : nextHitStrip,
+    );
   };
   // SCIENT-FORK:START — the first frame laid out with these rows ends a history load's settling.
   const settleHistoryAutoLoadStable = useStableCallback((laidOutData: unknown) => {
@@ -2363,7 +2398,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       <TooltipProvider>
         {activityAnnouncer}
         <div
-          className="scient-reading-ui relative flex h-full min-h-0 items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
+          className="relative flex h-full min-h-0 items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
           data-timeline-loading={hideEmptyPlaceholder ? "true" : undefined}
           style={{ paddingBottom: hideEmptyPlaceholder ? undefined : emptyPlaceholderInset }}
         >
@@ -2399,112 +2434,112 @@ const ConversationTimeline = memo(function ConversationTimeline({
       {activityAnnouncer}
       <MarkdownFindContext value={findActive}>
         <TimelineRowActivityCtx value={activityState}>
-          <div className="scient-reading-ui h-full min-h-0">
-            <TooltipScrollDismissArea
-              ref={attachTimelineViewportElement}
-              className="relative h-full min-h-0"
-              data-assistant-citation-viewport="true"
-              data-timeline-loading={loading ? "true" : undefined}
-              // Scopes the find ::highlight rules in index.css to a timeline that is searching.
-              data-thread-find-highlights={findActive ? "" : undefined}
-              // SCIENT-FORK:START — Legend coalesces public scroll callbacks into a later frame.
-              // Capture the native event now, before a same-frame thread switch can replace rows.
-              onScrollCapture={(event) => {
-                if (event.target === listRef.current?.getScrollableNode()) saveReadingPosition();
-              }}
-              // SCIENT-FORK:END
-            >
-              {(onCiteAssistantText || readFromHere) && citationThreadRef ? (
-                <AssistantSelectionToolbar
-                  isWorking={isWorking}
-                  getShortcutContext={getShortcutContext}
-                  viewport={timelineViewportElement}
-                  threadRef={citationThreadRef}
-                  {...(onCiteAssistantText ? { onCite: onCiteAssistantText } : {})}
-                  {...(readFromHere ? { readFromHere } : {})}
-                />
-              ) : null}
-              <LegendList<MessagesTimelineRow>
-                ref={setTimelineList}
-                data={rows}
-                extraData={listExtraData}
-                keyExtractor={keyExtractor}
-                getItemType={getItemType}
-                renderItem={renderItem}
-                estimatedItemSize={90}
-                // SCIENT-FORK:START — the restore places the list (startTimelinePositionRestore):
-                // Legend's opening end session would pin the end on every data change until the
-                // reader scrolls, pulling a row the reader just opened to the end.
-                initialScrollAtEnd={false}
-                // SCIENT-FORK:END
-                // Legend needs a data refresh to mount new pins without a scroll event.
-                dataVersion={`${readyCitationRequest?.key ?? listIdentityKey}:${alwaysRenderKeys.join(",")}`}
-                {...(alwaysRender ? { alwaysRender } : {})}
-                onLoad={handleListLoad}
-                {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
-                contentInsetEndAdjustment={anchoredEndSpace ? contentInsetEndAdjustment : 0}
-                // SCIENT-FORK:START — never pins to the end: the reading follow moves the view
-                // (chat/useBoundedAnswerFollow.ts). Scrolls, row sizes and header/footer
-                // measurements run the same per-frame bookkeeping.
-                maintainScrollAtEnd={false}
-                // SCIENT-FORK:END
-                // A restore owns the scroll position until it lands. Anchoring would
-                // move it for the previous thread's header as the list swaps threads.
-                maintainVisibleContentPosition={
-                  findActive || citationPositioning || restoringThreadPosition
-                    ? false
-                    : maintainVisibleContentPosition
-                }
-                maintainScrollAtEndThreshold={1}
-                // SCIENT-FORK:START
-                onScroll={handleScrollOnNextFrame}
-                onItemSizeChanged={handleScrollOnNextFrame}
-                onMetricsChange={handleScrollOnNextFrame}
-                // SCIENT-FORK:END
-                // Keyboard scrolling only moves the focused element; F6 and clicks land here.
-                tabIndex={-1}
-                data-workspace-focus-default
-                // LegendList defaults this to true and writes inline overflowX: "auto", overriding overflow-x-hidden.
-                showsHorizontalScrollIndicator={false}
-                className={cn(
-                  "messages-timeline-scroll scrollbar-gutter-both h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
-                  topFadeEnabled && "topbar-scroll-fade",
-                )}
-                ListHeaderComponent={listHeader}
-                ListFooterComponent={timelineListFooter}
+          <TooltipScrollDismissArea
+            ref={attachTimelineViewportElement}
+            className="relative h-full min-h-0"
+            data-assistant-citation-viewport="true"
+            data-thread-find-key={listIdentityKey}
+            data-timeline-loading={loading ? "true" : undefined}
+            // Scopes the find ::highlight rules in index.css to a timeline that is searching.
+            data-thread-find-highlights={findActive ? "" : undefined}
+            // SCIENT-FORK:START — Legend coalesces public scroll callbacks into a later frame.
+            // Capture the native event now, before a same-frame thread switch can replace rows.
+            onScrollCapture={(event) => {
+              if (event.target === listRef.current?.getScrollableNode()) saveReadingPosition();
+            }}
+            // SCIENT-FORK:END
+          >
+            {(onCiteAssistantText || readFromHere) && citationThreadRef ? (
+              <AssistantSelectionToolbar
+                isWorking={isWorking}
+                viewport={timelineViewportElement}
+                threadRef={citationThreadRef}
+                {...(onCiteAssistantText ? { onCite: onCiteAssistantText } : {})}
+                {...(getShortcutContext ? { getShortcutContext } : {})}
+                {...(readFromHere ? { readFromHere } : {})}
               />
-              <TimelineMinimap
-                items={minimapItems}
-                gutter={minimapGutter}
-                ref={minimapRef}
-                stripMap={minimapStripMap}
-                onWheel={forwardMinimapWheel}
-                onSelect={(item) => {
-                  navigateTimeline();
-                  void listRef.current?.scrollToIndex({
-                    index: item.rowIndex,
-                    animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-                    viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
-                  });
+            ) : null}
+            <LegendList<MessagesTimelineRow>
+              ref={setTimelineList}
+              data={rows}
+              extraData={listExtraData}
+              keyExtractor={keyExtractor}
+              getItemType={getItemType}
+              renderItem={renderItem}
+              estimatedItemSize={90}
+              // SCIENT-FORK:START — the restore places the list (startTimelinePositionRestore):
+              // Legend's opening end session would pin the end on every data change until the
+              // reader scrolls, pulling a row the reader just opened to the end.
+              initialScrollAtEnd={false}
+              // SCIENT-FORK:END
+              // Legend needs a data refresh to mount new pins without a scroll event.
+              dataVersion={`${readyCitationRequest?.key ?? listIdentityKey}:${alwaysRenderKeys.join(",")}`}
+              {...(alwaysRender ? { alwaysRender } : {})}
+              onLoad={handleListLoad}
+              {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
+              contentInsetEndAdjustment={anchoredEndSpace ? contentInsetEndAdjustment : 0}
+              // SCIENT-FORK:START — never pins to the end: the reading follow moves the view
+              // (chat/useBoundedAnswerFollow.ts). Scrolls, row sizes and header/footer
+              // measurements run the same per-frame bookkeeping.
+              maintainScrollAtEnd={false}
+              // SCIENT-FORK:END
+              // A restore owns the scroll position until it lands. Anchoring would
+              // move it for the previous thread's header as the list swaps threads.
+              maintainVisibleContentPosition={
+                findActive || citationPositioning || restoringThreadPosition
+                  ? false
+                  : maintainVisibleContentPosition
+              }
+              maintainScrollAtEndThreshold={1}
+              // SCIENT-FORK:START
+              onScroll={handleScrollOnNextFrame}
+              onItemSizeChanged={handleScrollOnNextFrame}
+              onMetricsChange={handleScrollOnNextFrame}
+              // SCIENT-FORK:END
+              // Keyboard scrolling only moves the focused element; F6 and clicks land here.
+              tabIndex={-1}
+              data-workspace-focus-default
+              // LegendList defaults this to true and writes inline overflowX: "auto", overriding overflow-x-hidden.
+              showsHorizontalScrollIndicator={false}
+              className={cn(
+                "messages-timeline-scroll scrollbar-gutter-both h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
+                topFadeEnabled && "topbar-scroll-fade",
+              )}
+              ListHeaderComponent={listHeader}
+              ListFooterComponent={timelineListFooter}
+            />
+            <TimelineMinimap
+              ref={minimapRef}
+              items={minimapItems}
+              hasPersistentGutter={minimapHasPersistentGutter}
+              hitStrip={minimapHitStrip}
+              stripMap={minimapStripMap}
+              onWheel={forwardMinimapWheel}
+              onSelect={(item) => {
+                navigateTimeline();
+                void listRef.current?.scrollToIndex({
+                  index: item.rowIndex,
+                  animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+                  viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+                });
+              }}
+            />
+            {/* SCIENT-FORK:START — covers an opening until it is positioned. */}
+            {hiddenForOpening ? (
+              <div
+                aria-hidden
+                data-timeline-opening-cover=""
+                className="absolute inset-0 z-50 bg-background"
+                // The wheel still reaches the timeline, so the reader can take over.
+                ref={(cover) => {
+                  if (!cover) return;
+                  cover.addEventListener("wheel", forwardMinimapWheel, { passive: false });
+                  return () => cover.removeEventListener("wheel", forwardMinimapWheel);
                 }}
               />
-              {/* SCIENT-FORK:START — covers an opening until it is positioned. */}
-              {hiddenForOpening ? (
-                <div
-                  aria-hidden
-                  data-timeline-opening-cover=""
-                  className="absolute inset-0 z-50 bg-background"
-                  // The wheel still reaches the timeline, so the reader can take over.
-                  ref={(cover) => {
-                    if (!cover) return;
-                    cover.addEventListener("wheel", forwardMinimapWheel, { passive: false });
-                    return () => cover.removeEventListener("wheel", forwardMinimapWheel);
-                  }}
-                />
-              ) : null}
-              {/* SCIENT-FORK:END */}
-            </TooltipScrollDismissArea>
-          </div>
+            ) : null}
+            {/* SCIENT-FORK:END */}
+          </TooltipScrollDismissArea>
         </TimelineRowActivityCtx>
       </MarkdownFindContext>
     </TooltipProvider>

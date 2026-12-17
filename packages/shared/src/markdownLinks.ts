@@ -58,8 +58,11 @@ const INLINE_CODE_POSITION_PATTERN = /(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+)?(?:-L?
 const POSITION_ONLY_PATTERN = /^\d+(?::\d+|-\d+)?$/;
 
 const INLINE_CODE_WHITESPACE_PATTERN = /\s/;
-// SCIENT-FORK: `%` admits percent-encoded names (`docs/My%20File.md`); the decoded name is checked below.
-const INLINE_CODE_RELATIVE_PATH_CHARACTER_PATTERN = /^[A-Za-z0-9._:/%-]+$/;
+// SCIENT-FORK:START — `%` admits percent-encoded names (`docs/My%20File.md`); the decoded name is
+// checked below. `$` admits route files (`routes/$threadId.tsx`); a leading shell variable is
+// rejected before this check.
+const INLINE_CODE_RELATIVE_PATH_CHARACTER_PATTERN = /^[A-Za-z0-9._:/%$-]+$/;
+// SCIENT-FORK:END
 
 // Inline code with spaces is a file only when it is absolute and every word is a plain name:
 // `/Users/me/Mobile Documents/a - b.md` is, `/usr/bin/python3 -m venv .venv` (a flag) is not.
@@ -176,7 +179,7 @@ const INLINE_CODE_SEGMENT_ATOM = String.raw`(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]|${P
 
 const inlineCodeFileLinkRegex = (drives: string) =>
   new RegExp(
-    String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)?|(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN})$`,
+    String.raw`^(?!\S*:\/\/|\$[A-Z_][A-Z0-9_]*[\\/])(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)?|(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN})$`,
     "u",
   );
 
@@ -290,6 +293,8 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
   const withoutPosition = candidate.replace(INLINE_CODE_POSITION_PATTERN, "");
   // Resolvers cut a path at its first `#` or `?`, so a name holding one would open a cut-off file.
   if (/[#?]/.test(withoutPosition)) return null;
+  // `$HOME/.zshrc` starts at a shell variable, which no link resolver expands.
+  if (/^\$[A-Z_][A-Z0-9_]*\//.test(candidate)) return null;
   if (!hasPosition && !PATH_SEPARATOR_PATTERN.test(candidate)) return null;
   if (ELIDED_PATH_SEGMENT_PATTERN.test(withoutPosition)) return null;
   if (ROOT_ONLY_PATH_PATTERN.test(withoutPosition)) return null;
@@ -311,13 +316,10 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
       splitMarkdownLinkSearchAndHash(withoutPosition).path,
     );
     if (/[&',!#%?]/.test(decodedPath)) return null;
-    const firstSegment = withoutPosition.split("/")[0] ?? withoutPosition;
+    const firstSegment = withoutPosition.split("/", 1)[0] ?? withoutPosition;
     if (looksLikeHostname(firstSegment, hasPosition)) return null;
-    const basename =
-      withoutPosition
-        .replace(/[/\\]+$/, "")
-        .split(/[\\/]/)
-        .at(-1) ?? "";
+    const path = withoutPosition.replace(/[/\\]+$/, "");
+    const basename = path.slice(nameStart(path, true));
     if (VERSION_SUFFIX_PATTERN.test(basename)) return null;
     if (!FILE_EXTENSION_PATTERN.test(basename)) {
       if (!hasPosition) return EXTENSIONLESS_FILE_NAMES.has(basename) ? candidate : null;

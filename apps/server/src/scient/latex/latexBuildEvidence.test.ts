@@ -45,7 +45,8 @@ const makeWorkspace = (files: Readonly<Record<string, string>>) =>
  * Model present-but-unreadable separately: portable real directories cannot reliably reproduce
  * Windows EBUSY/EACCES locks, scanner holds, and OneDrive placeholders.
  */
-type FakeEntry = { readonly kind: "file"; readonly contents: string } | { readonly kind: "locked" };
+// A read lock still exposes metadata. A stat lock prevents both operations.
+type FakeEntry = { readonly contents: string; readonly readLocked?: boolean } | "locked";
 
 const FAKE_WORKSPACE_ROOT = "/workspace";
 
@@ -97,7 +98,7 @@ const fakeFileSystemLayer = (files: Readonly<Record<string, FakeEntry>>) => {
   const readFile = (path: string): Effect.Effect<Uint8Array, PlatformError.PlatformError> => {
     const entry = lookup(path);
     if (entry === null) return Effect.fail(systemErrorOf("NotFound", "readFile", path));
-    if (entry.kind === "locked")
+    if (entry === "locked" || entry.readLocked)
       return Effect.fail(systemErrorOf("PermissionDenied", "readFile", path));
     return Effect.succeed(new TextEncoder().encode(entry.contents));
   };
@@ -106,8 +107,7 @@ const fakeFileSystemLayer = (files: Readonly<Record<string, FakeEntry>>) => {
       stat: (path: string): Effect.Effect<FileSystem.File.Info, PlatformError.PlatformError> => {
         const entry = lookup(path);
         if (entry === null) return Effect.fail(systemErrorOf("NotFound", "stat", path));
-        if (entry.kind === "locked")
-          return Effect.fail(systemErrorOf("PermissionDenied", "stat", path));
+        if (entry === "locked") return Effect.fail(systemErrorOf("PermissionDenied", "stat", path));
         return Effect.succeed(fakeInfoOf(entry.contents));
       },
       readFile,
@@ -116,48 +116,6 @@ const fakeFileSystemLayer = (files: Readonly<Record<string, FakeEntry>>) => {
     Path.layer,
   );
 };
-
-/**
- * The same, except `stat` always answers and only the read is refused — the
- * shape a file takes when the lock lands in the window between the two calls,
- * and the one that reaches `digestOf` rather than `statOf`.
- */
-const readOnlyFailingFileSystemLayer = (
-  files: Readonly<Record<string, string>>,
-  unreadable: ReadonlySet<string>,
-) => {
-  const suffixMatch = (absolutePath: string, relativePath: string) =>
-    absolutePath.replaceAll("\\", "/").endsWith(`/${relativePath}`);
-  const entries = Object.entries(files);
-  const readFile = (path: string): Effect.Effect<Uint8Array, PlatformError.PlatformError> => {
-    const found = entries.find(([relativePath]) => suffixMatch(path, relativePath));
-    if (found === undefined) return Effect.fail(systemErrorOf("NotFound", "readFile", path));
-    if ([...unreadable].some((relativePath) => suffixMatch(path, relativePath)))
-      return Effect.fail(systemErrorOf("PermissionDenied", "readFile", path));
-    return Effect.succeed(new TextEncoder().encode(found[1]));
-  };
-  return Layer.merge(
-    FileSystem.layerNoop({
-      stat: (path: string): Effect.Effect<FileSystem.File.Info, PlatformError.PlatformError> => {
-        const found = entries.find(([relativePath]) => suffixMatch(path, relativePath));
-        if (found === undefined) return Effect.fail(systemErrorOf("NotFound", "stat", path));
-        return Effect.succeed(fakeInfoOf(found[1]));
-      },
-      readFile,
-      stream: (path: string) => Stream.fromEffect(readFile(path)),
-    }),
-    Path.layer,
-  );
-};
-
-const collectFake = (dependencies: ReadonlyArray<string>) =>
-  collectLatexBuildEvidence({
-    workspaceRoot: FAKE_WORKSPACE_ROOT,
-    rootRelativePath: "main.tex",
-    dependencies,
-    truncated: false,
-    nowEpochMs: 1_700_000_000_000,
-  });
 
 const collect = (input: {
   readonly workspaceRoot: string;
@@ -172,13 +130,30 @@ const collect = (input: {
     nowEpochMs: 1_700_000_000_000,
   });
 
+const introFiles = { "main.tex": ROOT, "sections/intro.tex": INTRO };
+const withIntroduction = Effect.gen(function* () {
+  const workspaceRoot = yield* makeWorkspace(introFiles);
+  const collected = yield* collect({ workspaceRoot, dependencies: ["sections/intro.tex"] });
+  return { workspaceRoot, ...collected };
+});
+
+const fakeWorkspace = (entry: FakeEntry, dependency = "sections/intro.tex") =>
+  Effect.provide(
+    fakeFileSystemLayer({
+      "main.tex": { contents: "\\documentclass{a}\n" },
+      [dependency]: entry,
+    }),
+  );
+
+const collectFake = (entry: FakeEntry, dependency = "sections/intro.tex") =>
+  collect({ workspaceRoot: FAKE_WORKSPACE_ROOT, dependencies: [dependency] }).pipe(
+    fakeWorkspace(entry, dependency),
+  );
+
 describe("latexBuildEvidence", () => {
   it.effect("records every dependency by content and survives a round trip through JSON", () =>
     Effect.gen(function* () {
-      const workspaceRoot = yield* makeWorkspace({
-        "main.tex": ROOT,
-        "sections/intro.tex": INTRO,
-      });
+      const workspaceRoot = yield* makeWorkspace(introFiles);
       const { evidence } = yield* collect({
         workspaceRoot,
         // The root arrives from the caller too; it must not be counted twice.
@@ -259,11 +234,7 @@ describe("latexBuildEvidence", () => {
 
   it.effect("answers unchanged for an untouched workspace, and cheaply after the first pass", () =>
     Effect.gen(function* () {
-      const workspaceRoot = yield* makeWorkspace({
-        "main.tex": ROOT,
-        "sections/intro.tex": INTRO,
-      });
-      const collected = yield* collect({ workspaceRoot, dependencies: ["sections/intro.tex"] });
+      const collected = yield* withIntroduction;
 
       // The collection pass leaves the stat marks behind, so the very first
       // probe already has everything it needs to answer without hashing.
@@ -272,8 +243,7 @@ describe("latexBuildEvidence", () => {
       let marks = collected.marks;
       for (let poll = 0; poll < 5; poll += 1) {
         const probe = yield* probeLatexEvidence({
-          workspaceRoot,
-          evidence: collected.evidence,
+          ...collected,
           marks,
         });
         expect(probe.changed).toBe(false);
@@ -287,21 +257,13 @@ describe("latexBuildEvidence", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const workspaceRoot = yield* makeWorkspace({
-        "main.tex": ROOT,
-        "sections/intro.tex": INTRO,
-      });
-      const collected = yield* collect({ workspaceRoot, dependencies: ["sections/intro.tex"] });
+      const collected = yield* withIntroduction;
 
       yield* fileSystem.writeFileString(
-        path.join(workspaceRoot, "sections/intro.tex"),
+        path.join(collected.workspaceRoot, "sections/intro.tex"),
         "The introduction, rewritten.\n",
       );
-      const probe = yield* probeLatexEvidence({
-        workspaceRoot,
-        evidence: collected.evidence,
-        marks: collected.marks,
-      });
+      const probe = yield* probeLatexEvidence(collected);
 
       expect(probe.changed).toBe(true);
       expect(probe.changedPath).toBe("sections/intro.tex");
@@ -314,19 +276,17 @@ describe("latexBuildEvidence", () => {
       // the content does not. Rebuilding on that is a loop, not a refresh.
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const workspaceRoot = yield* makeWorkspace({
-        "main.tex": ROOT,
-        "sections/intro.tex": INTRO,
-      });
-      const collected = yield* collect({ workspaceRoot, dependencies: ["sections/intro.tex"] });
+      const collected = yield* withIntroduction;
 
-      yield* fileSystem.writeFileString(path.join(workspaceRoot, "sections/intro.tex"), INTRO);
+      yield* fileSystem.writeFileString(
+        path.join(collected.workspaceRoot, "sections/intro.tex"),
+        INTRO,
+      );
 
       // Probed with no stat memory at all — the state every dependency is in
       // on the first poll after a restart — so only the bytes can answer.
       const probe = yield* probeLatexEvidence({
-        workspaceRoot,
-        evidence: collected.evidence,
+        ...collected,
         marks: EMPTY_EVIDENCE_MARKS,
       });
       expect(probe.changed).toBe(false);
@@ -339,18 +299,10 @@ describe("latexBuildEvidence", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const workspaceRoot = yield* makeWorkspace({
-        "main.tex": ROOT,
-        "sections/intro.tex": INTRO,
-      });
-      const collected = yield* collect({ workspaceRoot, dependencies: ["sections/intro.tex"] });
+      const collected = yield* withIntroduction;
 
-      yield* fileSystem.remove(path.join(workspaceRoot, "sections/intro.tex"));
-      const probe = yield* probeLatexEvidence({
-        workspaceRoot,
-        evidence: collected.evidence,
-        marks: collected.marks,
-      });
+      yield* fileSystem.remove(path.join(collected.workspaceRoot, "sections/intro.tex"));
+      const probe = yield* probeLatexEvidence(collected);
 
       expect(probe.changed).toBe(true);
       expect(probe.changedPath).toBe("sections/intro.tex");
@@ -375,24 +327,17 @@ describe("latexBuildEvidence", () => {
   describe("a file that is there and cannot be read", () => {
     it.effect("records it unverified rather than missing when the stat itself is refused", () =>
       Effect.gen(function* () {
-        const { evidence } = yield* collectFake(["sections/intro.tex"]);
+        const { evidence } = yield* collectFake("locked");
         expect(evidence.dependencies).toEqual([
           { path: "main.tex", sha256: expect.stringMatching(/^[0-9a-f]{64}$/u), byteLength: 18 },
           { path: "sections/intro.tex", sha256: UNVERIFIED_FILE_DIGEST, byteLength: -1 },
         ]);
-      }).pipe(
-        Effect.provide(
-          fakeFileSystemLayer({
-            "main.tex": { kind: "file", contents: "\\documentclass{a}\n" },
-            "sections/intro.tex": { kind: "locked" },
-          }),
-        ),
-      ),
+      }),
     );
 
     it.effect("records it unverified when only the read is refused", () =>
       Effect.gen(function* () {
-        const { evidence } = yield* collectFake(["sections/intro.tex"]);
+        const { evidence } = yield* collectFake({ contents: "intro\n", readLocked: true });
         const intro = evidence.dependencies.find(
           (dependency) => dependency.path === "sections/intro.tex",
         );
@@ -401,14 +346,7 @@ describe("latexBuildEvidence", () => {
           sha256: UNVERIFIED_FILE_DIGEST,
           byteLength: -1,
         });
-      }).pipe(
-        Effect.provide(
-          readOnlyFailingFileSystemLayer(
-            { "main.tex": "\\documentclass{a}\n", "sections/intro.tex": "intro\n" },
-            new Set(["sections/intro.tex"]),
-          ),
-        ),
-      ),
+      }),
     );
 
     it.effect("refreshes unverified evidence once the dependency becomes readable", () =>
@@ -416,29 +354,14 @@ describe("latexBuildEvidence", () => {
       // required to replace "unverified" with the content identity the prior
       // evidence could never establish.
       Effect.gen(function* () {
-        const locked = yield* collectFake(["sections/intro.tex"]).pipe(
-          Effect.provide(
-            fakeFileSystemLayer({
-              "main.tex": { kind: "file", contents: "\\documentclass{a}\n" },
-              "sections/intro.tex": { kind: "locked" },
-            }),
-          ),
-        );
+        const locked = yield* collectFake("locked");
 
         // Same evidence, probed against a workspace where the file reads fine
         // and holds bytes the evidence never saw.
         const probe = yield* probeLatexEvidence({
           workspaceRoot: FAKE_WORKSPACE_ROOT,
-          evidence: locked.evidence,
-          marks: locked.marks,
-        }).pipe(
-          Effect.provide(
-            fakeFileSystemLayer({
-              "main.tex": { kind: "file", contents: "\\documentclass{a}\n" },
-              "sections/intro.tex": { kind: "file", contents: "something else entirely\n" },
-            }),
-          ),
-        );
+          ...locked,
+        }).pipe(fakeWorkspace({ contents: "something else entirely\n" }));
 
         expect(probe.changed).toBe(true);
         expect(probe.changedPath).toBe("sections/intro.tex");
@@ -447,30 +370,15 @@ describe("latexBuildEvidence", () => {
 
     it.effect("does not loop when a readable unverified dependency already earned a rebuild", () =>
       Effect.gen(function* () {
-        const locked = yield* collectFake(["sections/intro.tex"]).pipe(
-          Effect.provide(
-            fakeFileSystemLayer({
-              "main.tex": { kind: "file", contents: "\\documentclass{a}\n" },
-              "sections/intro.tex": { kind: "locked" },
-            }),
-          ),
-        );
+        const locked = yield* collectFake("locked");
         const probe = yield* probeLatexEvidence({
           workspaceRoot: FAKE_WORKSPACE_ROOT,
-          evidence: locked.evidence,
-          marks: locked.marks,
+          ...locked,
           // The prior readable transition already caused the one rebuild that
           // was allowed to replace this unverified record. Evidence collection
           // hit the transient lock again, so another poll must stop here.
           reverifiedUnverifiedPaths: new Set(["sections/intro.tex"]),
-        }).pipe(
-          Effect.provide(
-            fakeFileSystemLayer({
-              "main.tex": { kind: "file", contents: "\\documentclass{a}\n" },
-              "sections/intro.tex": { kind: "file", contents: "readable again\n" },
-            }),
-          ),
-        );
+        }).pipe(fakeWorkspace({ contents: "readable again\n" }));
 
         expect(probe.changed).toBe(false);
         expect(probe.changedPath).toBeNull();
@@ -479,10 +387,7 @@ describe("latexBuildEvidence", () => {
 
     it.effect("does not call it changed when only the probe's read is refused", () =>
       Effect.gen(function* () {
-        const files = { "main.tex": "\\documentclass{a}\n", "sections/intro.tex": "intro\n" };
-        const collected = yield* collectFake(["sections/intro.tex"]).pipe(
-          Effect.provide(readOnlyFailingFileSystemLayer(files, new Set())),
-        );
+        const collected = yield* collectFake({ contents: "intro\n" });
 
         // No marks, so the probe has to reach for the bytes — and the read is
         // the call that fails.
@@ -490,9 +395,7 @@ describe("latexBuildEvidence", () => {
           workspaceRoot: FAKE_WORKSPACE_ROOT,
           evidence: collected.evidence,
           marks: EMPTY_EVIDENCE_MARKS,
-        }).pipe(
-          Effect.provide(readOnlyFailingFileSystemLayer(files, new Set(["sections/intro.tex"]))),
-        );
+        }).pipe(fakeWorkspace({ contents: "intro\n", readLocked: true }));
 
         expect(probe.changed).toBe(false);
       }),
@@ -502,41 +405,19 @@ describe("latexBuildEvidence", () => {
       // An unreadable poll must not weaken the evidence: once the file reads
       // again, it is checked against the digest it always had.
       Effect.gen(function* () {
-        const collected = yield* collectFake(["sections/intro.tex"]).pipe(
-          Effect.provide(
-            fakeFileSystemLayer({
-              "main.tex": { kind: "file", contents: "\\documentclass{a}\n" },
-              "sections/intro.tex": { kind: "file", contents: "intro\n" },
-            }),
-          ),
-        );
+        const collected = yield* collectFake({ contents: "intro\n" });
 
         const duringLock = yield* probeLatexEvidence({
           workspaceRoot: FAKE_WORKSPACE_ROOT,
-          evidence: collected.evidence,
-          marks: collected.marks,
-        }).pipe(
-          Effect.provide(
-            fakeFileSystemLayer({
-              "main.tex": { kind: "file", contents: "\\documentclass{a}\n" },
-              "sections/intro.tex": { kind: "locked" },
-            }),
-          ),
-        );
+          ...collected,
+        }).pipe(fakeWorkspace("locked"));
         expect(duringLock.changed).toBe(false);
 
         const afterEdit = yield* probeLatexEvidence({
           workspaceRoot: FAKE_WORKSPACE_ROOT,
           evidence: collected.evidence,
           marks: duringLock.marks,
-        }).pipe(
-          Effect.provide(
-            fakeFileSystemLayer({
-              "main.tex": { kind: "file", contents: "\\documentclass{a}\n" },
-              "sections/intro.tex": { kind: "file", contents: "a real edit\n" },
-            }),
-          ),
-        );
+        }).pipe(fakeWorkspace({ contents: "a real edit\n" }));
         expect(afterEdit.changed).toBe(true);
         expect(afterEdit.changedPath).toBe("sections/intro.tex");
       }),
@@ -548,14 +429,7 @@ describe("latexBuildEvidence", () => {
       const byteLength = 16 * 1_024 * 1_024 + 1;
       const before = "a".repeat(byteLength);
       const after = "b".repeat(byteLength);
-      const collected = yield* collectFake(["data/large.bin"]).pipe(
-        Effect.provide(
-          fakeFileSystemLayer({
-            "main.tex": { kind: "file", contents: "\\documentclass{a}\n" },
-            "data/large.bin": { kind: "file", contents: before },
-          }),
-        ),
-      );
+      const collected = yield* collectFake({ contents: before }, "data/large.bin");
       const large = collected.evidence.dependencies.find(
         (dependency) => dependency.path === "data/large.bin",
       );
@@ -566,14 +440,7 @@ describe("latexBuildEvidence", () => {
         evidence: collected.evidence,
         // No stat shortcut: this represents the first probe after a restart.
         marks: EMPTY_EVIDENCE_MARKS,
-      }).pipe(
-        Effect.provide(
-          fakeFileSystemLayer({
-            "main.tex": { kind: "file", contents: "\\documentclass{a}\n" },
-            "data/large.bin": { kind: "file", contents: after },
-          }),
-        ),
-      );
+      }).pipe(fakeWorkspace({ contents: after }, "data/large.bin"));
 
       expect(probe.changed).toBe(true);
       expect(probe.changedPath).toBe("data/large.bin");

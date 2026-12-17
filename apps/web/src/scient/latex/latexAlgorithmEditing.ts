@@ -1,16 +1,13 @@
 import type { JSONContent } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
 import type { Selection } from "@tiptap/pm/state";
-import { algorithmLineLayout } from "./latexAlgorithm";
+import {
+  algorithmBlockPairs as algorithmBlockEnds,
+  algorithmLineLayout,
+  algorithmRowIdentity,
+  parseLatexAlgorithm,
+} from "./latexAlgorithm";
 
-const algorithmBlockEnds: Readonly<Record<string, string>> = {
-  For: "EndFor",
-  ForAll: "EndFor",
-  If: "EndIf",
-  While: "EndWhile",
-  Repeat: "Until",
-  Loop: "EndLoop",
-};
 const closing = new Set(Object.values(algorithmBlockEnds));
 const branch = (name: string) => name === "Else" || name === "ElsIf";
 
@@ -129,6 +126,17 @@ export function editAlgorithmSteps(
   kind = "State",
 ) {
   const rows: JSONContent[] = node.toJSON().content ?? [];
+  // Carry each row's source identity so saving acts on exactly these rows, even when
+  // two rows read the same. Without a matching parse the rows are matched by content.
+  const raw = String(node.attrs.raw ?? "");
+  const parsed = parseLatexAlgorithm(raw, node.attrs.layout?.packageOptions);
+  if (
+    parsed?.rows.length === rows.length &&
+    parsed.rows.every((row, index) => row.command === rows[index]!.attrs?.command)
+  )
+    rows.forEach((row, index) => {
+      row.attrs = { ...row.attrs, source: algorithmRowIdentity(raw, parsed.rows[index]!) };
+    });
   const line = (command: string): JSONContent => ({
     type: "latexAlgorithmLine",
     attrs: { command },
@@ -164,6 +172,8 @@ export function editAlgorithmSteps(
     if (operation === "else") index++;
   } else if (operation === "unwrap") {
     if (!selection.canUnwrap || selection.wrapper === null) return null;
+    // A procedure's name and parameters are not a step's text.
+    if (["Procedure", "Function"].includes(selection.names[selection.wrapper]!)) return null;
     index = selection.wrapper;
     const end = selection.pairs.get(index)!;
     const contents = rows.slice(index, end + 1).flatMap((row, offset) => {

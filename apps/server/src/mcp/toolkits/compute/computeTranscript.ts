@@ -1,12 +1,23 @@
 import {
   projectComputeOutputs,
   type ComputeOutput,
+  type ComputeProjectedOutput,
   type ComputeRepresentation,
 } from "@scientfactory/compute";
+
+import {
+  RASTER_IMAGE_TYPES,
+  agentOutputText,
+  isJsonMediaType,
+  parseJsonLossless,
+  type AgentOutputRecord,
+  type AgentRepresentation,
+} from "./agentOutputText.ts";
 
 /** What the agent reads back from a run: one text transcript plus the figures to attach. */
 export interface ComputeTranscript {
   readonly text: string;
+  /** Every figure the run produced, attached or not. */
   readonly figures: ReadonlyArray<ComputeTranscriptFigure>;
 }
 
@@ -17,120 +28,159 @@ export interface ComputeTranscriptFigure {
 }
 
 const MAXIMUM_TRANSCRIPT_CHARACTERS = 30_000;
-const TRANSCRIPT_HEAD_CHARACTERS = 8_000;
-const VIEWABLE_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif"];
-const ANSI_ESCAPE = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*\u0007/g;
+/** Of a cut transcript, 8 parts of 30 come from its start; its end usually holds the result. */
+const TRANSCRIPT_HEAD_SHARE = 8 / 30;
 
-/** Applies carriage returns and backspaces the way a terminal shows them, then drops colors. */
-function terminalText(raw: string): string {
-  return raw
-    .replace(ANSI_ESCAPE, "")
-    .split("\n")
-    .map((line) => {
-      const segments = line.replace(/\r$/, "").split("\r");
-      let rendered = "";
-      for (const segment of segments) {
-        rendered = segment + rendered.slice(segment.length);
-      }
-      let withBackspaces = "";
-      for (const character of rendered) {
-        withBackspaces =
-          character === "\b" ? withBackspaces.slice(0, -1) : withBackspaces + character;
-      }
-      return withBackspaces;
-    })
-    .join("\n");
-}
+const NOTICES: Partial<Record<string, string>> = {
+  "session-restarted": "[session restarted]",
+  "execution-interrupted": "[run interrupted]",
+  "session-lost": "[session lost]",
+  "output-truncated": "[output truncated]",
+  "input-unsupported": "[input not supported]",
+  "runtime-warning": "[runtime warning]",
+};
+/** Events that say output was lost or the run did not go as written; a cut keeps them. */
+const INTEGRITY_EVENTS = new Set([
+  "session-restarted",
+  "execution-interrupted",
+  "session-lost",
+  "output-truncated",
+]);
 
-function textOf(representation: ComputeRepresentation): string | null {
-  const data = representation.data;
-  return data._tag === "text" ? data.text : data._tag === "json" ? data.json : null;
-}
-
-function describeBundle(
-  representations: ReadonlyArray<ComputeRepresentation>,
-  figures: ComputeTranscriptFigure[],
-): string {
-  const byType = new Map(representations.map((entry) => [entry.mediaType, entry]));
-  const image = VIEWABLE_IMAGE_TYPES.map((type) => byType.get(type)).find(Boolean);
-  if (image?.data._tag === "resource") {
-    figures.push({
-      contentHash: image.data.contentHash,
-      kind: "resource",
-      mediaType: image.mediaType,
-    });
-    return `[figure ${figures.length}]`;
+/** Text kept as JSON is read back as text: a string, or lines joined. */
+function jsonText(json: string): string {
+  try {
+    const value = parseJsonLossless(json);
+    if (typeof value === "string") return value;
+    if (Array.isArray(value) && value.every((line) => typeof line === "string"))
+      return value.join("");
+  } catch {
+    // Kept as written.
   }
-  if (byType.has("application/vnd.plotly.v1+json"))
-    return "[interactive Plotly figure, shown to the user]";
-  if (byType.has("image/svg+xml")) return "[SVG figure, shown to the user]";
-  const plain = byType.get("text/plain");
-  if (plain !== undefined) return textOf(plain) ?? "";
-  const markdown = byType.get("text/markdown") ?? byType.get("text/latex");
-  if (markdown !== undefined) return textOf(markdown) ?? "";
-  const html = byType.get("text/html");
-  if (html !== undefined) {
-    return (textOf(html) ?? "")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/[ \t]+/g, " ")
-      .trim();
-  }
-  return `[output: ${representations.map((entry) => entry.mediaType).join(", ")}]`;
+  return json;
 }
 
-function bounded(text: string): string {
-  if (text.length <= MAXIMUM_TRANSCRIPT_CHARACTERS) return text;
-  const tail = MAXIMUM_TRANSCRIPT_CHARACTERS - TRANSCRIPT_HEAD_CHARACTERS;
-  const omitted = text.length - MAXIMUM_TRANSCRIPT_CHARACTERS;
-  return `${text.slice(0, TRANSCRIPT_HEAD_CHARACTERS)}\n[… ${omitted} characters omitted …]\n${text.slice(-tail)}`;
-}
-
-export function computeTranscript(outputs: ReadonlyArray<ComputeOutput>): ComputeTranscript {
-  const figures: ComputeTranscriptFigure[] = [];
-  const parts: string[] = [];
-  const pending: { stream: "stdout" | "stderr" | null; text: string } = { stream: null, text: "" };
-  const flush = () => {
-    const text = terminalText(pending.text).replace(/\n+$/, "");
-    if (text.length > 0) parts.push(pending.stream === "stderr" ? `[stderr]\n${text}` : text);
-    pending.stream = null;
-    pending.text = "";
+function representationText(representation: ComputeRepresentation): AgentRepresentation {
+  const { data, mediaType } = representation;
+  return {
+    mediaType,
+    text:
+      data._tag === "text"
+        ? data.text
+        : data._tag === "json"
+          ? isJsonMediaType(mediaType)
+            ? data.json
+            : jsonText(data.json)
+          : null,
   };
-  for (const output of projectComputeOutputs(outputs)) {
-    if (output._tag === "stream") {
-      if (pending.stream !== output.stream) flush();
-      pending.stream = output.stream;
-      pending.text += output.text;
-      continue;
-    }
-    flush();
+}
+
+/** A run's projected outputs as records, with each figure that can be attached numbered. */
+function transcriptRecords(outputs: ReadonlyArray<ComputeProjectedOutput>): {
+  readonly records: ReadonlyArray<AgentOutputRecord<number>>;
+  readonly figures: ReadonlyArray<ComputeTranscriptFigure>;
+} {
+  const figures: ComputeTranscriptFigure[] = [];
+  const figure = (candidate: ComputeTranscriptFigure) => figures.push(candidate) - 1;
+  const records: AgentOutputRecord<number>[] = [];
+  for (const output of outputs) {
     switch (output._tag) {
-      case "diagnostic": {
-        const { errorName, message, traceback } = output.diagnostic;
-        const trace = terminalText(traceback.join("\n")).trim();
-        parts.push(trace.length > 0 ? trace : [errorName, message].filter(Boolean).join(": "));
+      case "stream":
+        records.push({ _tag: "stream", channel: output.stream, text: output.text });
+        break;
+      case "diagnostic":
+        records.push({
+          _tag: "error",
+          name: output.diagnostic.errorName,
+          message: output.diagnostic.message,
+          traceback: output.diagnostic.traceback,
+        });
+        break;
+      case "image":
+        records.push({
+          _tag: "image",
+          mediaType: output.mediaType,
+          figure:
+            output.mediaType === "image/png"
+              ? figure({
+                  contentHash: output.contentHash,
+                  kind: "image",
+                  mediaType: output.mediaType,
+                })
+              : null,
+        });
+        break;
+      case "representation": {
+        const representations = output.bundle.representations;
+        const raster = RASTER_IMAGE_TYPES.map((type) =>
+          representations.find((entry) => entry.mediaType === type),
+        ).find((entry) => entry !== undefined);
+        records.push({
+          _tag: "display",
+          representations: representations.map(representationText),
+          figure:
+            raster?.data._tag === "resource"
+              ? figure({
+                  contentHash: raster.data.contentHash,
+                  kind: "resource",
+                  mediaType: raster.mediaType,
+                })
+              : null,
+        });
         break;
       }
-      case "image":
-        if (output.mediaType === "image/png") {
-          figures.push({
-            contentHash: output.contentHash,
-            kind: "image",
-            mediaType: output.mediaType,
+      case "system": {
+        const notice = NOTICES[output.event];
+        if (notice !== undefined)
+          records.push({
+            _tag: "notice",
+            text: output.detail === null ? notice : `${notice.slice(0, -1)}: ${output.detail}]`,
+            integrity: INTEGRITY_EVENTS.has(output.event),
           });
-          parts.push(`[figure ${figures.length}]`);
-        } else {
-          parts.push("[SVG figure, shown to the user]");
-        }
         break;
-      case "representation":
-        parts.push(describeBundle(output.bundle.representations, figures));
-        break;
-      case "system":
-        if (output.event === "output-truncated") parts.push("[output truncated]");
-        if (output.event === "session-restarted") parts.push("[session restarted]");
-        break;
+      }
     }
   }
-  flush();
-  return { text: bounded(parts.filter((part) => part.length > 0).join("\n")), figures };
+  return { records, figures };
+}
+
+/** A run's outputs read once: the figures to attach, and the records the text is written from. */
+export interface PreparedTranscript {
+  readonly records: ReadonlyArray<AgentOutputRecord<number>>;
+  readonly figures: ReadonlyArray<ComputeTranscriptFigure>;
+}
+
+export const prepareTranscript = (outputs: ReadonlyArray<ComputeOutput>): PreparedTranscript =>
+  transcriptRecords(projectComputeOutputs(outputs));
+
+/**
+ * The run as text. `attached` holds, per figure of the prepared transcript, whether it was
+ * attached; attached figures are numbered in attachment order and the rest say they are not.
+ */
+export function computeTranscript(
+  outputs: ReadonlyArray<ComputeOutput> | PreparedTranscript,
+  options: { readonly attached?: ReadonlyArray<boolean>; readonly corruptLineCount?: number } = {},
+): ComputeTranscript {
+  const { records, figures } = "records" in outputs ? outputs : prepareTranscript(outputs);
+  const numbers = new Map<number, number>();
+  for (const [index, attached] of (options.attached ?? []).entries())
+    if (attached) numbers.set(index, numbers.size + 1);
+  const corrupt = options.corruptLineCount ?? 0;
+  const withLoss: ReadonlyArray<AgentOutputRecord<number>> =
+    corrupt > 0
+      ? [
+          ...records,
+          {
+            _tag: "notice",
+            text: `[transcript incomplete: ${corrupt} stored output record${corrupt === 1 ? " was" : "s were"} unreadable]`,
+            integrity: true,
+          },
+        ]
+      : records;
+  const { text } = agentOutputText(withLoss, {
+    budget: MAXIMUM_TRANSCRIPT_CHARACTERS,
+    headShare: TRANSCRIPT_HEAD_SHARE,
+    figureNumber: (index) => numbers.get(index) ?? null,
+  });
+  return { text, figures };
 }

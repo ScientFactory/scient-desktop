@@ -1,3 +1,4 @@
+import type { JSONContent } from "@tiptap/core";
 import { Schema, Slice } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
@@ -5,6 +6,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   applyLatexVisualDocumentChange,
   latexVisualTableSource,
+  latexVisualNodeSignature,
+  latexVisualPrintsAlike,
   projectLatexVisualDocument,
 } from "./latexVisualDocument";
 import {
@@ -193,6 +196,26 @@ describe("reopened typing ownership", () => {
     );
   });
 
+  it("binds a recovered moved item by its origin, or keeps the draft when that is unproved", () => {
+    // The review's probe: [X] Beta moves first; Z is typed into it.
+    const source = "\\begin{enumerate}\n\\item Beta\n\\item[X] Beta\n\\end{enumerate}";
+    const recover = (typed: string) => {
+      const input = structuredClone(projectLatexVisualDocument(source).content);
+      const list = input.content![0]!;
+      list.content!.reverse();
+      list.content![0]!.content![0]!.content![0]!.text = `${typed}Beta`;
+      const draft = parseTypingDraft(
+        `{"baseSource":${JSON.stringify(source)},"content":${serializedVisualDocument(schema.nodeFromJSON(input))}}`,
+      )!;
+      const native = projectLatexVisualDocument(draft.baseSource);
+      const rebound = rebindVisualTypingContent(draft.content, native.content);
+      return rebound && applyLatexVisualDocumentChange(source, native, rebound)?.source;
+    };
+    expect(recover("")).toBe("\\begin{enumerate}\n\\item[X] Beta\n\\item Beta\n\\end{enumerate}");
+    // Z never lands in the other item: unproved, the draft stays for Compare and Copy.
+    expect(recover("Z")).toBeNull();
+  });
+
   it("refuses a recovered split whose hint points to another real item's valid offset", () => {
     const source =
       "\\begin{itemize}\r\n  \\item   First words\r\n\r\n    \\item Keep these bytes\r\n\\end{itemize}";
@@ -280,6 +303,24 @@ describe("reopened typing ownership", () => {
     expect(next.content![2]!.content![0]!.text).toBe("First words");
   });
 
+  it("compares the retained link across merged text runs, including its original spelling", () => {
+    const link = (raw: string, ...runs: string[]): JSONContent => ({
+      type: "paragraph",
+      content: [
+        ...runs.map((text) => ({ type: "text", text })),
+        { type: "latexInlineCommand", attrs: { name: "href", argument: "a", linkText: "B", raw } },
+      ],
+    });
+    const raw = "\\href{a}{B}";
+    const joined = link(raw, "Visit this ");
+    const split = link(raw, "Visit", " this ");
+    const respelled = link("\\href {a}{B}", "Visit this ");
+    expect(latexVisualNodeSignature(joined)).toBe(latexVisualNodeSignature(split));
+    expect(latexVisualPrintsAlike(joined, split)).toBe(true);
+    expect(latexVisualNodeSignature(joined)).not.toBe(latexVisualNodeSignature(respelled));
+    expect(latexVisualPrintsAlike(joined, respelled)).toBe(false);
+  });
+
   it("refuses a changed appearance whose canvas baseline no longer matches native content", () => {
     const source = "First words\n\nFirst words";
     const before = projectLatexVisualDocument(source).content;
@@ -287,6 +328,98 @@ describe("reopened typing ownership", () => {
     const next = structuredClone(before);
     next.content![1]!.content![0]!.text = "B First words";
     expect(reconcileVisualPendingContent(next, before, native.content)).toBeNull();
+    expect(reconcileVisualPendingContent(next, before, native.content, true)).toBeNull();
     expect(next.content![1]!.content![0]!.text).toBe("B First words");
+  });
+
+  it("an edited block on a canvas behind its accepted repair takes the repair's attributes", () => {
+    const file = (body: string) =>
+      `\\documentclass{article}\n\\newtheorem{theorem}{Theorem}\n\\begin{document}\n\\begin{theorem}\n${body}\n\\end{theorem}\n\\end{document}\n`;
+    // The canvas shows the typed X, but its theorem still carries the source from before it.
+    const before = structuredClone(projectLatexVisualDocument(file("First\n\nSecond")).content);
+    before.content![0]!.content![0]!.content![0]!.text = "FirstX";
+    const native = projectLatexVisualDocument(file("FirstX\n\nSecond"));
+    const next = structuredClone(before);
+    next.content![0]!.content![1]!.content![0]!.text = "Second!";
+    expect(reconcileVisualPendingContent(next, before, native.content)).toBeNull();
+    const reconciled = reconcileVisualPendingContent(next, before, native.content, true)!;
+    expect(reconciled.content![0]!.attrs?.raw).toBe(native.content.content![0]!.attrs?.raw);
+    expect(reconciled.content![0]!.content![1]!.content![0]!.text).toBe("Second!");
+  });
+});
+
+describe("list items bound by their source", () => {
+  /** A live structural edit: the editor's document after the change, bound to the projection. */
+  const live = (source: string, change: (list: JSONContent) => void) => {
+    const projection = projectLatexVisualDocument(source);
+    const before = structuredClone(projection.content);
+    const content = structuredClone(projection.content);
+    change(content.content![0]!);
+    const rebound = rebindVisualTypingContent(content, projection.content, before);
+    return rebound && applyLatexVisualDocumentChange(source, projection, rebound)?.source;
+  };
+
+  it("keeps a nested item's marker when it is outdented", () => {
+    for (const eol of ["\n", "\r\n"]) {
+      const lines = (...parts: string[]) => parts.join(eol);
+      const source = lines(
+        "\\begin{enumerate}",
+        "\\item Alpha",
+        "\\begin{enumerate}",
+        "\\item[X] Beta",
+        "\\end{enumerate}",
+        "\\item Gamma",
+        "\\end{enumerate}",
+      );
+      expect(
+        live(source, (list) => {
+          const [alpha, gamma] = list.content!;
+          const beta = alpha!.content![1]!.content![0]!;
+          alpha!.content = [alpha!.content![0]!];
+          list.content = [alpha!, beta, gamma!];
+        }),
+      ).toBe(
+        lines(
+          "\\begin{enumerate}",
+          "\\item Alpha",
+          "\\item[X] Beta",
+          "\\item Gamma",
+          "\\end{enumerate}",
+        ),
+      );
+    }
+  });
+
+  it("lifts the only item of a list that starts the document to its paragraph", () => {
+    // The review's probe: Shift-Tab on Alpha. The item's paragraph and the list share an id.
+    for (const intro of ["", "Intro.\n\n"]) {
+      const source = `${intro}\\begin{itemize}\n\\item Alpha\n\\end{itemize}`;
+      const projection = projectLatexVisualDocument(source);
+      const before = structuredClone(projection.content);
+      const content = structuredClone(projection.content);
+      const index = content.content!.length - 1;
+      content.content![index] = content.content![index]!.content![0]!.content![0]!;
+      const rebound = rebindVisualTypingContent(content, projection.content, before);
+      expect(rebound && applyLatexVisualDocumentChange(source, projection, rebound)?.source).toBe(
+        `${intro}Alpha`,
+      );
+    }
+  });
+
+  it("saves a reorder of equal items and sends typing to the item that moved", () => {
+    const source =
+      "\\begin{enumerate}\n\\item Beta\n\\item[X] Beta\n\\item Gamma\n\\end{enumerate}";
+    const swap = (list: JSONContent) => {
+      list.content!.splice(0, 2, list.content![1]!, list.content![0]!);
+    };
+    expect(live(source, swap)).toBe(
+      source.replace("\\item Beta\n\\item[X] Beta", "\\item[X] Beta\n\\item Beta"),
+    );
+    expect(
+      live(source, (list) => {
+        swap(list);
+        list.content![0]!.content![0]!.content![0]!.text = "ZBeta";
+      }),
+    ).toBe(source.replace("\\item Beta\n\\item[X] Beta", "\\item[X] ZBeta\n\\item Beta"));
   });
 });

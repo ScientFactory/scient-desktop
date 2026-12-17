@@ -240,6 +240,7 @@ import {
   McpGatewayServerInput,
   McpGatewaySignOutInput,
   McpGatewayServers,
+  McpGatewayServersInput,
   McpServerIcons,
   McpGatewaySignInCompleteInput,
   McpGatewaySignInStartResult,
@@ -2540,7 +2541,7 @@ const WsThreadMcpStatusSubscribeRpc = Rpc.make(WS_METHODS.threadMcpStatusSubscri
 });
 
 const WsMcpGatewayServersRpc = Rpc.make(WS_METHODS.mcpGatewayServers, {
-  payload: Schema.Struct({}),
+  payload: McpGatewayServersInput,
   success: McpGatewayServers,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });

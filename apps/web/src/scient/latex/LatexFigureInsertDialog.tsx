@@ -1,3 +1,4 @@
+import { useFocusOnOpen } from "../writing/menuCommand";
 import { LatexSelect } from "./LatexSelect";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
@@ -25,28 +26,24 @@ export function LatexFigureInsertDialog(props: {
   relativePath: string;
   source: string;
   onInsert: (source: string) => void;
-  onCancel?: () => void;
+  onCancel?: (outside: boolean) => void;
 }) {
-  const pending = useRef<string | null>(null);
   const uploading = useRef(false);
   return (
     <Dialog
       open={props.open}
-      onOpenChange={(open) => {
-        if (!uploading.current) props.onOpenChange(open);
-      }}
-      onOpenChangeComplete={(open) => {
-        if (open) return;
-        const source = pending.current;
-        pending.current = null;
-        if (source !== null) props.onInsert(source);
-        else props.onCancel?.();
+      onOpenChange={(open, details) => {
+        if (uploading.current) return;
+        if (!open)
+          props.onCancel?.(details.reason === "outside-press" || details.reason === "focus-out");
+        props.onOpenChange(open);
       }}
     >
       <DialogPopup
         className="w-[min(560px,calc(100vw-32px))]"
         padding="none"
         gap="none"
+        initialFocus={false}
         finalFocus={false}
         data-dock-command-scope="latex"
       >
@@ -66,11 +63,15 @@ export function LatexFigureInsertDialog(props: {
             {props.open ? (
               <FigurePicker
                 {...props}
+                onOpenChange={(open) => {
+                  if (!open) props.onCancel?.(false);
+                  props.onOpenChange(open);
+                }}
                 onBusyChange={(busy) => {
                   uploading.current = busy;
                 }}
                 onInsert={(source) => {
-                  pending.current = source;
+                  props.onInsert(source);
                   props.onOpenChange(false);
                 }}
               />
@@ -117,11 +118,7 @@ function FigurePicker(
     path && !localFile ? { _tag: "workspace-file", cwd: props.cwd, relativePath: path } : null;
   const asset = useAssetUrlState(props.environmentId, resource);
   const preview = localUrl ?? (asset._tag === "Success" ? asset.url : null);
-  const input = useRef<HTMLInputElement>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the file input DOM node on mount
-  useEffect(() => {
-    input.current?.focus();
-  }, []);
+  const [, input] = useFocusOnOpen<HTMLInputElement>(props.open);
   const images = (files.data?.entries ?? []).filter(
     (entry) =>
       entry.kind === "file" &&

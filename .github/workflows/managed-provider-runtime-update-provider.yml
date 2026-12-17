@@ -390,7 +390,6 @@ jobs:
             apps/server/src/usage/usageAccountingSettingsSecrets.ts \
             packages/provider-acp-registry \
             packages/provider-cursor \
-            packages/provider-grok \
             packages/provider-kiro \
             packages/provider-muse \
             packages/provider-opencode \
@@ -489,7 +488,6 @@ jobs:
             apps/server/src/usage/usageAccountingSettingsSecrets.ts \
             packages/provider-acp-registry \
             packages/provider-cursor \
-            packages/provider-grok \
             packages/provider-kiro \
             packages/provider-muse \
             packages/provider-opencode \
@@ -556,7 +554,6 @@ jobs:
             apps/server/src/usage/usageAccountingSettingsSecrets.ts \
             packages/provider-acp-registry \
             packages/provider-cursor \
-            packages/provider-grok \
             packages/provider-kiro \
             packages/provider-muse \
             packages/provider-opencode \
@@ -681,7 +678,6 @@ jobs:
             packages/provider-acp-registry \
             packages/provider-core \
             packages/provider-cursor \
-            packages/provider-grok \
             packages/provider-kiro \
             packages/provider-muse \
             packages/provider-opencode \

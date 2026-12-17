@@ -23,12 +23,12 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-// SCIENT-FORK:START — the Grok access-mode case.
+// SCIENT-FORK:START — the access-mode case for agents that cannot change it in place.
 import * as Option from "effect/Option";
-import { GrokProviderCapabilitiesV2 } from "@t3tools/provider-grok/testing";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 // SCIENT-FORK:END
 
-import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -962,7 +962,7 @@ it.live.each(accountSwitchModes)(
     }),
 );
 
-// SCIENT-FORK:START — security: Grok over ACP (Scient-only) reopens before a send changes its access mode.
+// SCIENT-FORK:START — security: an agent that cannot switch access mode in place reopens before a send changes it.
 // A durable cursor and SQL reread close the commit/read race without timing assumptions.
 const awaitModesProjection = Effect.fn("test.awaitModesProjection")(function* (
   orchestrator: Orchestrator.OrchestratorV2["Service"],
@@ -1000,119 +1000,130 @@ const awaitModesProjection = Effect.fn("test.awaitModesProjection")(function* (
   return result.value;
 });
 
-it.live("replaces an idle Grok session before a direct send changes its access mode", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const name = "idle-grok-captured-send-mode";
-      const cwd = yield* checkpointWorkspace(name);
-      const threadId = ThreadId.make(`thread:${name}`);
-      const instanceId = ProviderInstanceId.make("grok-captured-send-mode");
-      const selection = { instanceId, model: "complete" };
-      const state = yield* Ref.make<RestartAdapterState>({
-        activeTurn: null,
-        opened: [],
-        started: [],
-        closedSessionCount: 0,
-        failedReplacementOpen: true,
-      });
-      const adapter = makeRestartAdapter(
-        state,
-        GrokProviderCapabilitiesV2,
-        instanceId,
-        ProviderDriverKind.make("grok"),
-      );
-      const registry = ProviderAdapterRegistry.layerSingle(adapter);
-      yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`${name}:create`),
-          threadId,
-          projectId: ProjectId.make(`project:${name}`),
-          title: name,
-          modelSelection: selection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: cwd,
+it.live(
+  "replaces an idle session that cannot switch in place before a direct send changes its access mode",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const name = "idle-captured-send-mode";
+        const cwd = yield* checkpointWorkspace(name);
+        const threadId = ThreadId.make(`thread:${name}`);
+        const instanceId = ProviderInstanceId.make("captured-send-mode");
+        const selection = { instanceId, model: "complete" };
+        const state = yield* Ref.make<RestartAdapterState>({
+          activeTurn: null,
+          opened: [],
+          started: [],
+          closedSessionCount: 0,
+          failedReplacementOpen: true,
         });
-        const dispatch = Effect.fn(function* (
-          step: string,
-          runtimeMode: "full-access" | "approval-required",
-        ) {
+        const adapter = makeRestartAdapter(
+          state,
+          {
+            ...AcpProviderCapabilities,
+            sessions: {
+              ...AcpProviderCapabilities.sessions,
+              supportsModelSwitchInSession: true,
+              supportsRuntimeModeSwitchInSession: false,
+            },
+          },
+          instanceId,
+          ProviderDriverKind.make("acp"),
+        );
+        const registry = ProviderAdapterRegistry.layerSingle(adapter);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
           yield* orchestrator.dispatch({
-            type: "message.dispatch",
+            type: "thread.create",
             createdBy: "user",
             creationSource: "web",
-            commandId: CommandId.make(`${name}:${step}`),
+            commandId: CommandId.make(`${name}:create`),
             threadId,
-            messageId: MessageId.make(`${name}:${step}`),
-            text: step,
-            attachments: [],
+            projectId: ProjectId.make(`project:${name}`),
+            title: name,
             modelSelection: selection,
-            runtimeMode,
+            runtimeMode: "full-access",
             interactionMode: "default",
-            dispatchMode: { type: "start_immediately" },
+            branch: null,
+            worktreePath: cwd,
           });
-          yield* worker.drain();
-          const projected = yield* awaitModesProjection(
-            orchestrator,
-            threadId,
-            (p) =>
-              p.runs.some((r) => r.userMessageId === `${name}:${step}` && r.status === "completed"),
-            "idle Grok send did not complete",
+          const dispatch = Effect.fn(function* (
+            step: string,
+            runtimeMode: "full-access" | "approval-required",
+          ) {
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make(`${name}:${step}`),
+              threadId,
+              messageId: MessageId.make(`${name}:${step}`),
+              text: step,
+              attachments: [],
+              modelSelection: selection,
+              runtimeMode,
+              interactionMode: "default",
+              dispatchMode: { type: "start_immediately" },
+            });
+            yield* worker.drain();
+            const projected = yield* awaitModesProjection(
+              orchestrator,
+              threadId,
+              (p) =>
+                p.runs.some(
+                  (r) => r.userMessageId === `${name}:${step}` && r.status === "completed",
+                ),
+              "idle send did not complete",
+            );
+            yield* worker.drain();
+            return projected;
+          });
+          const first = yield* dispatch("first", "full-access");
+          const original = first.providerThreads.find(
+            (t) => t.id === first.thread.activeProviderThreadId,
+          )!;
+          assert.isNotNull(original.providerSessionId);
+          assert.equal(first.thread.runtimeMode, "full-access");
+          // No thread.runtime-mode.set precedes this legal direct message command.
+          const second = yield* dispatch("second", "approval-required");
+          const replacement = second.providerThreads.find(
+            (t) => t.id === second.thread.activeProviderThreadId,
+          )!;
+          assert.notEqual(replacement.providerSessionId, original.providerSessionId);
+          assert.deepEqual(replacement.nativeThreadRef, original.nativeThreadRef);
+          assert.isUndefined(
+            second.providerSessions.find((s) => s.id === original.providerSessionId),
           );
-          yield* worker.drain();
-          return projected;
-        });
-        const first = yield* dispatch("first", "full-access");
-        const original = first.providerThreads.find(
-          (t) => t.id === first.thread.activeProviderThreadId,
-        )!;
-        assert.isNotNull(original.providerSessionId);
-        assert.equal(first.thread.runtimeMode, "full-access");
-        // No thread.runtime-mode.set precedes this legal direct message command.
-        const second = yield* dispatch("second", "approval-required");
-        const replacement = second.providerThreads.find(
-          (t) => t.id === second.thread.activeProviderThreadId,
-        )!;
-        assert.notEqual(replacement.providerSessionId, original.providerSessionId);
-        assert.deepEqual(replacement.nativeThreadRef, original.nativeThreadRef);
-        assert.isUndefined(
-          second.providerSessions.find((s) => s.id === original.providerSessionId),
-        );
-        const sink = yield* EventSink.EventSinkV2;
-        const stored = yield* sink
-          .readByCommandId({ commandId: CommandId.make(`${name}:second`) })
-          .pipe(Stream.runCollect);
-        assert.deepEqual(
-          stored.flatMap((row) =>
-            row.event.type === "provider-session.detached"
-              ? [row.event.payload.providerSessionId]
-              : [],
-          ),
-          [original.providerSessionId],
-        );
-        assert.equal(second.thread.runtimeMode, "approval-required");
-        assert.equal(
-          second.runs.find((r) => r.userMessageId === `${name}:second`)?.runtimeMode,
-          "approval-required",
-        );
-        const captured = yield* Ref.get(state);
-        assert.equal(captured.closedSessionCount, 1);
-        assert.deepEqual(
-          captured.opened.map((p) => p.runtimeMode),
-          ["full-access", "approval-required"],
-        );
-        assert.deepEqual(
-          captured.offeredPolicies?.map((p) => p.runtimeMode),
-          ["full-access", "approval-required"],
-        );
-      }).pipe(Effect.provide(ProviderReplayHarness.layerWithRegistry({ name }, registry)));
-    }),
-  ),
+          const sink = yield* EventSink.EventSinkV2;
+          const stored = yield* sink
+            .readByCommandId({ commandId: CommandId.make(`${name}:second`) })
+            .pipe(Stream.runCollect);
+          assert.deepEqual(
+            stored.flatMap((row) =>
+              row.event.type === "provider-session.detached"
+                ? [row.event.payload.providerSessionId]
+                : [],
+            ),
+            [original.providerSessionId],
+          );
+          assert.equal(second.thread.runtimeMode, "approval-required");
+          assert.equal(
+            second.runs.find((r) => r.userMessageId === `${name}:second`)?.runtimeMode,
+            "approval-required",
+          );
+          const captured = yield* Ref.get(state);
+          assert.equal(captured.closedSessionCount, 1);
+          assert.deepEqual(
+            captured.opened.map((p) => p.runtimeMode),
+            ["full-access", "approval-required"],
+          );
+          assert.deepEqual(
+            captured.offeredPolicies?.map((p) => p.runtimeMode),
+            ["full-access", "approval-required"],
+          );
+        }).pipe(Effect.provide(ProviderReplayHarness.layerWithRegistry({ name }, registry)));
+      }),
+    ),
 );
 // SCIENT-FORK:END

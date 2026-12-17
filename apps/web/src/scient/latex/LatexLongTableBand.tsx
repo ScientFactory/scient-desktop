@@ -54,8 +54,8 @@ export function LatexLongTableBand({
           {row.map((text, column) => {
             const layout = band.layout[rowIndex]?.[column];
             if (layout && (layout.row !== rowIndex || layout.column !== column)) return null;
-            const topRule = latexTableRulePresentation(layout?.topRule);
-            const bottomRule = latexTableRulePresentation(layout?.bottomRule);
+            const topRule = latexTableRulePresentation(layout?.topRule, layout?.topWidth);
+            const bottomRule = latexTableRulePresentation(layout?.bottomRule, layout?.bottomWidth);
             return (
               <td
                 // oxlint-disable-next-line react/no-array-index-key -- Column coordinates own merged-cell layout; equal text is not a cell identity.

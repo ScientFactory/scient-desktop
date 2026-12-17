@@ -8,12 +8,18 @@ import type { LatexSourceRange } from "@scientfactory/scient-document/latex";
 export {
   latexSourceArgument,
   latexSourceCommands,
+  latexLexicalFacts,
   latexCommentRanges,
   maskLatexSource,
   latexWithoutComments,
   latexCommands,
   latexDocumentBoundary,
   latexPreambleEnd,
+  latexUncertainLiterals,
+  latexVerbatimArgumentEnd,
+  latexSpacesEnd,
+  latexFileName,
+  latexFileSpelling,
   type LatexSourceRange,
   type LatexSourceArgument,
 } from "@scientfactory/scient-document/latex";
@@ -101,4 +107,23 @@ export function composeLatexSourcePatches(
   if (from !== source.length || replacement)
     result.push({ start: from, end: source.length, replacement, expected: source.slice(from) });
   return result;
+}
+
+/**
+ * The end of a `\loop … \repeat` whose body starts at `from`, in source with comments masked.
+ * `\loop` reads its body up to `\repeat` as one argument, so a condition in the body is not
+ * open where it stands. Null when no `\repeat` closes the loop.
+ */
+export function latexLoopEnd(clean: string, from: number): number | null {
+  const tokens = /\\(?:repeat(?![A-Za-z@])|[A-Za-z@]+|[^])|[{}]/gu;
+  tokens.lastIndex = from;
+  let depth = 0;
+  let token: RegExpExecArray | null;
+  while ((token = tokens.exec(clean))) {
+    if (token[0] === "{") depth++;
+    else if (token[0] === "}") {
+      if (--depth < 0) return null;
+    } else if (depth === 0 && token[0] === "\\repeat") return token.index + token[0].length;
+  }
+  return null;
 }

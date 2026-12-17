@@ -4905,6 +4905,7 @@
   "d9d985895fec59a3": "Suas configurações do Claude desativam o modo automático.",
   "ee9ff58cbf4e181d": "As configurações do Claude deste projeto desativam o modo automático.",
   "4066a6fa46581d96": "As configurações do Claude desativam o modo automático.",
+  "50d1e3c0765b2cc7": "O Grok Build não consegue restringir o acesso a arquivos no Windows.",
   "38a44e5419e8155a": [
     "A política de ",
     ["organization"],
@@ -5477,6 +5478,8 @@
     ["title"],
     "”."
   ],
+  "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
+  "184a922d82984a2b": "Essas instruções da habilidade deixariam a mensagem longa demais para enviar. Encurte o rascunho ou escolha uma habilidade mais curta.",
   "0ab48cf62c188906": [
     [
       "count",
@@ -9123,7 +9126,7 @@
   "89e943b7b71b1bef": "Esta conexão não tem acesso ao diagnóstico e ao uso.",
   "9f57a1daf0a75a15": "Histórico de sessões e login",
   "a8c1a1e41c6653b5": "Banco de dados de uso e chave do Go",
-  "38d3b175ee996092": "Uso da conta obtido da Cursor",
+  "ecd9aae1a8d3b727": "Uso da conta obtido do Grok Build",
   "991b6ef93df44316": "Histórico de sessões",
   "ffe2543835965fb9": ["Atualizando ", ["provider"], "…"],
   "5bf4e4a7d3901fc7": ["Atualizando ", ["count"], " provedores…"],
@@ -9216,11 +9219,22 @@
   "e6f8df86f9a695b1": "Compactação do contexto interrompida",
   "652d49a870f94e28": ["Contexto compactado de ", ["before"], " → ", ["after"], " tokens"],
   "16c02d4e869171fd": "Contexto compactado",
+  "5ef0f0c490befdec": ["Recusado · ", ["label"]],
+  "dd7a0e610bf902ea": ["Interrompido · ", ["label"]],
+  "9853fc48123a72bc": ["Falha · ", ["label"]],
   "72161971be7a78f6": "Executando comando",
   "0ab0a23e9ef2d537": "Comando com falha",
   "f1a5c9265c6696b0": "Comando recusado",
   "0e2fac3a29f00795": "Comando interrompido",
   "88a050751d858e0e": "Comando executado",
+  "07376fb60aafbb40": ["Recusado · ", ["path"]],
+  "fab434b13ad60559": ["Interrompido · ", ["path"]],
+  "ab679a5ba95bf9b2": ["Falha ao criar ", ["label"]],
+  "ff98175d9ea0ed3b": ["Falha ao editar ", ["label"]],
+  "2c35be7a859941f0": ["Criando ", ["label"]],
+  "be81ceabbb653b72": ["Editando ", ["label"]],
+  "0f8f5455c3cd666f": ["Criou ", ["label"]],
+  "e33b2780c2056117": ["Editou ", ["label"]],
   "c86bded629290a45": [
     [
       "count",
@@ -13039,6 +13053,7 @@
   "4e75e24839ff0af8": ["Remover ", ["name"], " do projeto"],
   "37e80263a4e725ab": "Remover",
   "e26f668651d90a25": "Não foi possível carregar os modelos de voz. Verifique a conexão do ambiente e a configuração do servidor de voz.",
+  "929573e3cfc82ae9": "Só é possível baixar ou alterar um modelo por vez. Aguarde a conclusão do atual e tente novamente.",
   "d36051f565e7adbe": "Não foi possível baixar o modelo. Verifique a conexão e o espaço em disco do ambiente.",
   "0a75e07822f0a9dc": "Não foi possível alterar o modelo. Tente novamente.",
   "60558c23fb38674e": [

@@ -759,6 +759,14 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`51c6141ec4cea07d399ae36befd7e3f4fb0b8e1d` is recorded in
+[the 2026-12-17 51c6141ec4c receipt](docs/internals/t3-upstream-sync-20261217-51c6141ec4c.md), Scient PR #1467.
+Literal merge `5bba8b21cad590cb58f9b39d7f6cf8f693f6f692` retains the 419 official commits after
+`e783df705d0` from owned base `d4d6708e321f1ca8d2b71b0ac6dc4797218414e5`.
+T3's lazy provider wrappers carry Scient's MCP session, podcast and pooled-workspace capabilities
+only when stated, so Scient's driver wrappers state them. T3's migration 150 is 159 here.
+
+The previous committed alignment through
 `e783df705d01577366c19e6bb2743c1386b07261` is recorded in
 [the 2026-12-16 e783df705d0 receipt](docs/internals/t3-upstream-sync-20261216-e783df705d0.md), Scient PR #1437.
 Literal merge `eadfb3f3016564e82c63e18e0bf650bb50112775` retains the 293 official commits after
@@ -2389,6 +2397,15 @@ Visual mode reuses the existing controlled file editor and save coordinator;
 preserve the controlled-editor export and optional save debounce rather than
 forking persistence. Its interaction host stays in the source-neutral PDF reader.
 
+The workspace pins and patches `prosemirror-view@1.42.3`. Visual creates
+thousands of block decorations on long papers. The patch skips repeated
+inline scans on sets without inline decorations and reuses the child index
+for ordered validation on large immutable parents. It affects Markdown and
+other ProseMirror views too. When upgrading, check both JS entry points,
+backwards lookups, mixed inline and block decorations, table navigation,
+and the Visual typing benchmark. Remove the patch when upstream handles
+both scans within the same interaction budget.
+
 Browser HTML-to-PDF export prints the selected live tab through its physical owner:
 `apps/desktop/src/scient/documentExport` for native desktop tabs, or the environment's
 `ServerBrowser` for streamed server tabs. Publication remains under
@@ -2620,10 +2637,23 @@ this is accepted to keep one shared rule. A keyboard selection keeps T3's left e
 LaTeX, Markdown and Compute surfaces share this through `SelectionCitationToolbar`, and
 the PDF reader through `PdfQuoteLayer`.
 
+## Finding words across PDF lines
+
+Scient keeps PDF.js Find for native and OCR text. The legacy viewer patch calls
+`ScientPdfFindController.prepareFindText` once per page before PDF.js removes
+line ends. A soft hyphen stands for a wrapped word's hyphen, so either spelling
+matches while the text layer keeps the original offsets. A zero-width space
+lets Latin text and numbers wrap into Japanese or Chinese with either query
+spacing. Explicit blank lines stop a match. PDF.js sometimes emits only one
+line end for a visual gap, which Find treats as an ordinary wrap. Keep these
+rules when updating PDF.js. Check `pdfFindController.browser.test.ts`,
+`pdfRuntime.find.browser.test.ts` and `pdfOcrFind.browser.test.ts` against the
+installed viewer.
+
 ## Typing beside an open PDF
 
-The web client's PDF.js 6.4.299 carries `patches/pdfjs-dist@6.4.299.patch`, a
-single condition in the legacy viewer that Scient imports. On every `keyup` and
+The web client's PDF.js 6.4.299 carries `patches/pdfjs-dist@6.4.299.patch`.
+It also guards a DOM update in the legacy viewer that Scient imports. On every `keyup` and
 `selectionchange` in the app, TextLayerBuilder re-appended each text layer's
 `endOfContent`. PDF.js's DrawLayer observes that move and reads
 `Selection.isCollapsed`, which forces a full layout, so typing in chat beside a long
@@ -2905,16 +2935,6 @@ resets the parent's opens, list position and snooze wake, as T3's own fork does.
 `delegatedFrom` itself. The field table in `scient-fork/DelegatedTaskFromFork.test.ts`
 decides every thread field for subagents, so an alignment that adds one fails typecheck until it
 is classified.
-
-## Linked threads of a pull request held twice
-
-Links stored before a forge's key canonicalization widened can name one pull request twice in a
-thread, as T3's `applyThreadPullRequestLinkUpdate` notes. `listLinkedPullRequestThreads` returned a
-row per matching link, so such a thread was listed twice. The `linked-thread dedup` seam in
-`apps/server/src/pullRequest/linkedThreads.ts` keeps each thread once, where it first matched, as
-T3's `listLinkedIssueThreads` has since pingdotgg/t3code#57449. Tested in
-`pullRequest/linkedThreads.scient.test.ts`. Offered upstream; when T3 takes it, use its version and
-delete the seam and test.
 
 ## Copied guest links
 

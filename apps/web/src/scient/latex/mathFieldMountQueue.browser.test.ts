@@ -7,16 +7,14 @@ function job(callback: () => void, priority = 0) {
   cancellations.push(queued.cancel);
   return queued;
 }
-async function _cleanupFixture0(_fixture: _Fixture) {
+function clearTestState() {
   for (const cancel of cancellations.splice(0)) cancel();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 }
 
 it("continues other previews after one scheduled view throws", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+  using _cleanup = { [Symbol.dispose]: clearTestState };
   const report = vi.spyOn(window, "reportError").mockImplementation(() => {});
   const failure = new Error("Synthetic preview failure");
   const completed: string[] = [];
@@ -28,20 +26,3 @@ it("continues other previews after one scheduled view throws", async () => {
   await expect.poll(() => report.mock.calls.length).toBe(1);
   expect(report).toHaveBeenCalledWith(failure);
 });
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    stack,
-    cleanup,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;

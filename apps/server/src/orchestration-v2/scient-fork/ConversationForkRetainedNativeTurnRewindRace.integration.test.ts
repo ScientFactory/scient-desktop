@@ -33,7 +33,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderEventRoutingState, routeProviderEvent } from "../RunExecutionService.ts";
 import * as ProviderEventIngestor from "../ProviderEventIngestor.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
-import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapterSupport.ts";
 import { layerFromAdapters as makeLayer } from "../ProviderAdapterRegistry.ts";
 import { layerWithRegistry as makeReplayLayer } from "../../../testkit/ProviderReplayHarness.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";

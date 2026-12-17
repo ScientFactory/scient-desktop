@@ -28,36 +28,94 @@ export function naturalTextLines(
   text: globalThis.Node,
   range: Range,
 ): { offset: number; top: number; bottom: number; right: number; hyphenated: boolean }[] {
-  const length = text.textContent?.length ?? 0;
+  const value = text.textContent ?? "";
+  const length = value.length;
   if (!length) return [];
   range.selectNodeContents(text);
-  const rectangles = [...range.getClientRects()].filter(
-    (rect) => rect.width > 0 && rect.height > 0,
-  );
+  const rectangles = range.getClientRects();
   let start = 0;
-  return rectangles.flatMap((rect) => {
+  return [...rectangles].flatMap(({ width, height, top, bottom, right }) => {
+    if (!width || !height) return [];
+    // One visible run can start after a collapsed break. Only skip the
+    // offset search for a single box without leading whitespace or breaks.
     let low = start,
-      high = length;
+      high = rectangles.length === 1 && /^\S/.test(value) && !/[\r\n]/.test(value) ? 0 : length;
+    let hyphenated = false;
     while (low < high) {
       const middle = Math.floor((low + high) / 2);
       range.setStart(text, middle);
-      range.setEnd(text, Math.min(length, middle + 1));
-      // The first letter after a hyphenation break also reports the hyphen
-      // left on the previous line; its own glyph box is the last with width.
-      const glyph = [...range.getClientRects()].findLast((box) => box.width > 0);
-      if ((glyph ?? range.getBoundingClientRect()).top < rect.top - 0.5) low = middle + 1;
-      else high = middle;
+      range.setEnd(text, middle + 1);
+      // At a hyphenated break the previous line's hyphen precedes the
+      // actual glyph. Keep this evidence when we narrow the upper bound.
+      const boxes = [...range.getClientRects()].filter((box) => box.width > 0);
+      if ((boxes.at(-1) ?? range.getBoundingClientRect()).top < top - 0.5) low = middle + 1;
+      else {
+        high = middle;
+        hyphenated = middle > 0 && boxes.length > 1;
+      }
     }
     start = low;
-    if (start >= length) return [];
-    // After a hyphenation break the first letter also reports the hyphen
-    // printed on the previous line: evidence that this break hyphenates.
-    range.setStart(text, start);
-    range.setEnd(text, start + 1);
-    const hyphenated =
-      start > 0 && [...range.getClientRects()].filter((box) => box.width > 0).length > 1;
-    return [{ offset: start, top: rect.top, bottom: rect.bottom, right: rect.right, hyphenated }];
+    return start < length ? [{ offset: start, top, bottom, right, hyphenated }] : [];
   });
+}
+
+/** Reveal a bounded run for one synchronous layout. Restore it before the next paint. */
+export function withVisibleBlocks<T>(view: EditorView, blocks: HTMLElement[], read: () => T): T {
+  const observer = (view as EditorView & { domObserver: { stop(): void; start(): void } })
+    .domObserver;
+  const previous = blocks.map((block) => block.style.contentVisibility);
+  observer.stop();
+  try {
+    for (const block of blocks) block.style.contentVisibility = "visible";
+    return read();
+  } finally {
+    blocks.forEach((block, index) => {
+      block.style.contentVisibility = previous[index]!;
+    });
+    observer.start();
+  }
+}
+
+// Chromium lays boxes out on a 1/64 px grid and truncates a written length onto it. A zoomed
+// rect divided by the zoom lands a float error below the live width, and truncation then makes
+// the copy one unit narrower, enough to move a word that just fit to the next line.
+const layoutUnits = 64;
+const toLayoutGrid = (pixels: number) => Math.round(pixels * layoutUnits) / layoutUnits;
+
+/** Untransformed border-box width from layout, or undefined where CSS resolves no length. */
+function layoutWidth(style: CSSStyleDeclaration) {
+  let width = parseFloat(style.width);
+  if (style.boxSizing === "content-box")
+    for (const side of [
+      style.paddingLeft,
+      style.paddingRight,
+      style.borderLeftWidth,
+      style.borderRightWidth,
+    ])
+      width += parseFloat(side) || 0;
+  return Number.isFinite(width) ? width : undefined;
+}
+
+/** The paper's transform scale. Paper widths such as A4 are fractional; offsetWidth rounds them. */
+export function paperZoom(view: EditorView, paper = view.dom.getBoundingClientRect()) {
+  return paper.width / (layoutWidth(getComputedStyle(view.dom)) || view.dom.offsetWidth || 1);
+}
+
+const pageClasses = new Set(["scient-paged-hyphen", "scient-paged-line"]);
+/**
+ * ProseMirror wraps decorated text in a span holding only the decorations' attributes, but
+ * patches them onto an inline node's own element. Only the text wrapper can be unwrapped;
+ * a formula or command keeps its element and the styles that size it.
+ */
+function pageWrapper(node: globalThis.Node) {
+  return (
+    node instanceof HTMLSpanElement &&
+    node.childNodes.length === 1 &&
+    node.firstChild instanceof Text &&
+    node.classList.length > 0 &&
+    [...node.classList].every((name) => pageClasses.has(name)) &&
+    [...node.attributes].every(({ name }) => name === "class" || name === "style")
+  );
 }
 
 /** Read natural content without page gaps, admitting fields or changing selection. */
@@ -78,6 +136,7 @@ export function measureNatural<T>(
         (node, offset) => view.posAtDOM(node, offset),
         (element) => (element instanceof HTMLElement ? element : undefined),
       );
+    if (original.style.contentVisibility === "visible") return read();
     const selection = original.ownerDocument.getSelection();
     if (
       selection?.isCollapsed &&
@@ -85,34 +144,44 @@ export function measureNatural<T>(
       original.checkVisibility?.({ contentVisibilityAuto: true }) === true
     )
       return read();
-    const observer = (view as EditorView & { domObserver: { stop(): void; start(): void } })
-      .domObserver;
-    const visibility = original.style.contentVisibility;
-    observer.stop();
-    try {
-      original.style.contentVisibility = "visible";
-      return read();
-    } finally {
-      if (visibility) original.style.contentVisibility = visibility;
-      else original.style.removeProperty("content-visibility");
-      observer.start();
-    }
+    return withVisibleBlocks(view, [original], read);
   }
   const document = original.ownerDocument;
   const positions = new WeakMap<globalThis.Node, number>();
   const copies = new WeakMap<Element, HTMLElement>();
-  const scale = view.dom.getBoundingClientRect().width / (view.dom.offsetWidth || 1);
+  const scale = paperZoom(view);
   const typography = new Array<string>(typographyProperties.length);
-  const clone = (node: globalThis.Node): globalThis.Node | null => {
+  // Chromium hyphenates a word only within one text node. Where a page break splits a word,
+  // the drawn hyphen, the gap and a shifted line split its text; natural lines must break as
+  // if no page did, otherwise each pass moves the break back and forth. Unwrap those
+  // decorations and rejoin text that is contiguous in the document, so offsets stay exact.
+  const append = (parent: globalThis.Node, node: globalThis.Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      const text = document.createTextNode(node.textContent ?? "");
+      let position: number | undefined;
       try {
-        positions.set(text, view.posAtDOM(node, 0));
+        position = view.posAtDOM(node, 0);
       } catch {
         /* Atom captions have no document text offsets. */
       }
-      return text;
+      const before = parent.lastChild;
+      if (
+        position !== undefined &&
+        before instanceof Text &&
+        positions.get(before) === position - before.length
+      ) {
+        before.appendData(node.textContent ?? "");
+        return;
+      }
+      const text = document.createTextNode(node.textContent ?? "");
+      if (position !== undefined) positions.set(text, position);
+      parent.appendChild(text);
+    } else if (pageWrapper(node)) for (const child of node.childNodes) append(parent, child);
+    else {
+      const copy = clone(node);
+      if (copy) parent.appendChild(copy);
     }
+  };
+  const clone = (node: globalThis.Node): HTMLElement | null => {
     if (
       !(node instanceof HTMLElement || node instanceof SVGElement) ||
       node.matches(".scient-latex-pagination-gap,.scient-latex-table-page-gap,[data-paged-repeat]")
@@ -162,15 +231,14 @@ export function measureNatural<T>(
     }
     copy.style.removeProperty("--scient-paged-top");
     copy.style.removeProperty("--scient-paged-left");
-    copy.style.removeProperty("--scient-paged-display-shrink");
     copy.style.removeProperty("--scient-paged-flow-offset");
     copy.classList.remove("scient-paged-line", "scient-paged-part", "scient-paged-hyphen");
     if (node instanceof HTMLTextAreaElement && node.closest("figcaption")) {
       // A detached flex caption must retain the field's actual intrinsic size;
       // otherwise field-sizing can reserve an extra line above a longtable.
       const bounds = node.getBoundingClientRect();
-      copy.style.width = `${bounds.width / scale}px`;
-      copy.style.height = `${bounds.height / scale}px`;
+      copy.style.width = `${toLayoutGrid(bounds.width / scale)}px`;
+      copy.style.height = `${toLayoutGrid(bounds.height / scale)}px`;
       copy.style.setProperty("field-sizing", "fixed");
     }
     if (atom) {
@@ -199,21 +267,17 @@ export function measureNatural<T>(
       const bounds = node.getBoundingClientRect();
       Object.assign(copy.style, {
         display: getComputedStyle(node).display === "block" ? "block" : "inline-block",
-        width: `${bounds.width / scale}px`,
-        height: `${bounds.height / scale}px`,
+        width: `${toLayoutGrid(bounds.width / scale)}px`,
+        height: `${toLayoutGrid(bounds.height / scale)}px`,
       });
       return copy;
     }
     if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)
       copy.textContent = node.value;
-    else
-      for (const child of node.childNodes) {
-        const next = clone(child);
-        if (next) copy.append(next);
-      }
+    else for (const child of node.childNodes) append(copy, child);
     return copy;
   };
-  const copy = clone(original) as HTMLElement;
+  const copy = clone(original)!;
   for (const root of copy.querySelectorAll("[data-paged-passive-root]")) root.normalize();
   let host = hosts.get(view);
   if (!host) {
@@ -246,7 +310,10 @@ export function measureNatural<T>(
       copy.style.setProperty(name, sourceStyle.getPropertyValue(name));
   }
   copy.style.position = "static";
-  copy.style.width = `${original.getBoundingClientRect().width / scale}px`;
+  // Lines break exactly where the live block's own width breaks them.
+  copy.style.width = `${toLayoutGrid(
+    layoutWidth(sourceStyle) ?? original.getBoundingClientRect().width / scale,
+  )}px`;
   copy.style.height = "auto";
   copy.style.margin = "0";
   copy.style.contentVisibility = "visible";

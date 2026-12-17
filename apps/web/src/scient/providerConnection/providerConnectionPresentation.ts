@@ -200,6 +200,11 @@ export function isProviderRuntimePresentedAsInstalled(
   return provider?.installed === true || provider?.connection?.runtime?.source === "scient_managed";
 }
 
+/** Cursor's runtime is an optional CLI; its conversations use the SDK bundled with Scient. */
+export function isProviderRuntimeOptional(provider: Pick<ServerProvider, "driver">): boolean {
+  return provider.driver === "cursor";
+}
+
 export function isProviderAccountConnected(provider: ServerProvider | undefined): boolean {
   return provider?.auth.status === "authenticated";
 }
@@ -339,19 +344,15 @@ export function preferredProviderConnectionMethod(
         ? "antigravity_google"
         : methods.includes("antigravity_credentials")
           ? "antigravity_credentials"
-          : methods.includes("grok_account")
-            ? "grok_account"
-            : methods.includes("droid_device_pairing")
-              ? "droid_device_pairing"
-              : methods.includes("cursor_browser")
-                ? "cursor_browser"
-                : methods.includes("codex_device_code")
-                  ? "codex_device_code"
-                  : methods.includes("grok_device_code")
-                    ? "grok_device_code"
-                    : methods.includes("claude_console")
-                      ? "claude_console"
-                      : undefined;
+          : methods.includes("droid_device_pairing")
+            ? "droid_device_pairing"
+            : methods.includes("cursor_browser")
+              ? "cursor_browser"
+              : methods.includes("codex_device_code")
+                ? "codex_device_code"
+                : methods.includes("claude_console")
+                  ? "claude_console"
+                  : undefined;
 }
 
 export function isSafeProviderAuthorizationUrl(value: string): boolean {

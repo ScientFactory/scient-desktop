@@ -57,7 +57,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import { makeScientPiAdapterV2 } from "../../provider/PiDriverComposition.ts";
+import { makeScientPiAdapterV2 } from "./ScientPiAdapter.testkit.ts";
 import {
   makePiRpcConnection,
   type PiRpcRecord,

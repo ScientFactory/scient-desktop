@@ -160,6 +160,15 @@ export function latexDocumentObjectSelection() {
         if (!(event.target instanceof Element) || event.target.closest("button,select")) return;
         const origin = latexSelectionObjectAtElement(view, event.target);
         if (origin && latexObjectOwnsPointerSelection(origin.node)) return;
+        // A gesture on the object already selected moves it: its native drag goes on.
+        const { selection } = view.state;
+        if (
+          origin &&
+          !event.shiftKey &&
+          selection instanceof NodeSelection &&
+          selection.from === origin.position
+        )
+          return;
         if (!origin && event.target.closest('input,textarea,[contenteditable="false"]')) return;
         const hit = view.posAtCoords({ left: event.clientX, top: event.clientY });
         if (!hit) return;

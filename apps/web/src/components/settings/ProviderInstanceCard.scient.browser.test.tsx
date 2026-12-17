@@ -77,4 +77,30 @@ describe("ProviderInstanceCard", () => {
     await userEvent.click(toggle);
     expect(toggle.textContent).toBe("developer@example.com");
   });
+
+  it("offers connection setup only for a provider this build can run", async () => {
+    const retired = ProviderDriverKind.make("grok");
+    const manage = { onManageConnection: () => undefined };
+    const hasManage = (container: HTMLElement) =>
+      [...container.querySelectorAll("button")].some((button) =>
+        button.textContent?.includes("Manage"),
+      );
+
+    await using available = await renderCard(provider({ enabled: false }), "editor", manage);
+    expect(hasManage(available.container)).toBe(true);
+
+    await using unavailable = await renderCard(
+      provider({
+        instanceId: ProviderInstanceId.make("grok"),
+        driver: retired,
+        enabled: false,
+        availability: "unavailable",
+        unavailableReason: "Synthetic retirement notice",
+      }),
+      "editor",
+      manage,
+    );
+    expect(unavailable.container.textContent).toContain("Synthetic retirement notice");
+    expect(hasManage(unavailable.container)).toBe(false);
+  });
 });

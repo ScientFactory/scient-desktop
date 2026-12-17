@@ -26,7 +26,7 @@ import * as Option from "effect/Option";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
-import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import {
@@ -44,6 +44,7 @@ import {
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import { legacyQueueFilePath } from "../scient/threadQueue/Store.ts";
+import { extractedTextPath } from "../attachmentPaths.ts";
 import { createPendingAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import { persistChatAttachments } from "../AttachmentPersistence.ts";
 import { makeLegacyQueueCompatibility } from "./legacy/LegacyQueueCompatibility.ts";
@@ -121,7 +122,7 @@ const stageRecoveryUpload = Effect.fn("LegacyQueueAdmission.stageRecoveryUpload"
   yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
   const pendingPath = `${config.attachmentsDir}/${pendingId}.docx`;
   yield* fs.writeFileString(pendingPath, "hi");
-  yield* fs.writeFileString(`${pendingPath}.txt`, "Retained extracted evidence");
+  yield* fs.writeFileString(extractedTextPath(pendingPath), "Retained extracted evidence");
   yield* writeQueue(threadId, {
     ...(yield* readQueue(threadId)),
     migrated: true,
@@ -176,13 +177,13 @@ const acceptedDocument = Effect.fn("LegacyQueueAdmission.acceptedDocument")(func
   });
   assert.ok(path);
   assert.equal(yield* fs.readFileString(path), "hi");
-  assert.equal(yield* fs.readFileString(`${path}.txt`), "Retained extracted evidence");
+  assert.equal(yield* fs.readFileString(extractedTextPath(path)), "Retained extracted evidence");
   const prompt = yield* formatScientCurrentInput({
     text: message.text,
     attachments: message.attachments,
     attachmentsDir: config.attachmentsDir,
   });
-  assert.include(prompt, `text extracted to: ${path}.txt`);
+  assert.include(prompt, `text extracted to: ${extractedTextPath(path)}`);
   return { path, receipt, events };
 });
 
@@ -245,7 +246,10 @@ it.effect.each(
     } else assert.equal(Exit.isFailure(yield* Effect.exit(admission)), true);
     assert.equal((yield* readQueue(threadId)).items.length, 1);
     assert.equal(yield* fs.readFileString(pendingPath), "hi");
-    assert.equal(yield* fs.readFileString(`${pendingPath}.txt`), "Retained extracted evidence");
+    assert.equal(
+      yield* fs.readFileString(extractedTextPath(pendingPath)),
+      "Retained extracted evidence",
+    );
     const committed = boundary === "interrupted-after" ? yield* acceptedDocument(threadId) : null;
     const files = yield* fs.readDirectory(config.attachmentsDir);
     assert.equal(
@@ -261,7 +265,7 @@ it.effect.each(
       assert.equal(claimed.length, 1);
       assert.equal(yield* fs.readFileString(`${config.attachmentsDir}/${claimed[0]}`), "hi");
       assert.equal(
-        yield* fs.readFileString(`${config.attachmentsDir}/${claimed[0]}.txt`),
+        yield* fs.readFileString(extractedTextPath(`${config.attachmentsDir}/${claimed[0]}`)),
         "Retained extracted evidence",
       );
       return;
@@ -323,7 +327,7 @@ it.effect("releases only unused claims when two legacy admissions race the same 
     const document = yield* acceptedDocument(threadId);
     assert.deepEqual(
       (yield* fs.readDirectory(config.attachmentsDir)).toSorted(),
-      [pendingPath, `${pendingPath}.txt`, document.path, `${document.path}.txt`]
+      [pendingPath, extractedTextPath(pendingPath), document.path, extractedTextPath(document.path)]
         .map((path) => path.slice(config.attachmentsDir.length + 1))
         .toSorted(),
     );

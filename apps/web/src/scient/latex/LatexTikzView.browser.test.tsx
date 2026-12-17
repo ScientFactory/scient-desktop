@@ -137,73 +137,74 @@ it("releases a raster that finishes decoding after its editor is unmounted", asy
   }
 });
 
-it.each(["source", "preamble", "relativePath", "cwd", "environmentId", "algorithmNumber"] as const)(
-  "requires a new action when the preview %s changes",
-  async (field) => {
-    await using _fixture = _createFixture();
+it("requires a new action whenever any preview input changes", async () => {
+  await using _fixture = _createFixture();
 
-    captured.requests.length = 0;
-    captured.response = { _tag: "unavailable", message: "Synthetic compiler response" };
-    const panel = document.createElement("div");
-    panel.className = "scient-latex-figure-panel";
-    panel.style.width = "420px";
-    document.body.append(panel);
-    const root = _fixture.stack.use(
-      await _fixtureRender(null, { container: panel, router: false }),
-    );
-    const original = {
-      source: String.raw`\begin{tikzpicture}\draw(0,0)--(1,1);\end{tikzpicture}`,
-      preamble: "\\usepackage{tikz}",
-      environmentId: EnvironmentId.make("admission-test"),
-      cwd: "/synthetic",
-      relativePath: "main.tex",
-      algorithmNumber: 1,
-    };
-    const changes = {
-      source: String.raw`\begin{tikzpicture}\draw(0,0)--(2,2);\end{tikzpicture}`,
-      preamble: "\\usepackage{tikz}\n\\newcommand{\\example}{changed}",
-      environmentId: EnvironmentId.make("different-environment"),
-      cwd: "/different-project",
-      relativePath: "different.tex",
-      algorithmNumber: 2,
-    };
-    try {
-      using _clock = fakeTimers();
-      await root.rerender(<LatexTikzArtwork {...original} />);
-      await expect.poll(() => panel.textContent).toContain("this is not a sandbox");
-      await act(() => vi.advanceTimersByTimeAsync(200));
-      expect(captured.requests).toEqual([]);
-      await runPreview(panel);
-      await vi.waitFor(() => expect(captured.requests).toHaveLength(1));
-      expect(captured.requests[0]).toMatchObject({
-        authorization: "execute-host-tex",
-        preamble: original.preamble,
-        source: original.source,
-        workspaceRoot: original.cwd,
-        relativePath: original.relativePath,
-      });
+  captured.requests.length = 0;
+  captured.response = { _tag: "unavailable", message: "Synthetic compiler response" };
+  const panel = document.createElement("div");
+  panel.className = "scient-latex-figure-panel";
+  panel.style.width = "420px";
+  document.body.append(panel);
+  const root = _fixture.stack.use(await _fixtureRender(null, { container: panel, router: false }));
+  const original = {
+    source: String.raw`\begin{tikzpicture}\draw(0,0)--(1,1);\end{tikzpicture}`,
+    preamble: "\\usepackage{tikz}",
+    environmentId: EnvironmentId.make("admission-test"),
+    cwd: "/synthetic",
+    relativePath: "main.tex",
+    algorithmNumber: 1,
+  };
+  const changes = {
+    source: String.raw`\begin{tikzpicture}\draw(0,0)--(2,2);\end{tikzpicture}`,
+    preamble: "\\usepackage{tikz}\n\\newcommand{\\example}{changed}",
+    environmentId: EnvironmentId.make("different-environment"),
+    cwd: "/different-project",
+    relativePath: "different.tex",
+    algorithmNumber: 2,
+  };
+  try {
+    using _clock = fakeTimers();
+    await root.rerender(<LatexTikzArtwork {...original} />);
+    await expect.poll(() => panel.textContent).toContain("this is not a sandbox");
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(captured.requests).toEqual([]);
+    await runPreview(panel);
+    await vi.waitFor(() => expect(captured.requests).toHaveLength(1));
+    expect(captured.requests[0]).toMatchObject({
+      authorization: "execute-host-tex",
+      preamble: original.preamble,
+      source: original.source,
+      workspaceRoot: original.cwd,
+      relativePath: original.relativePath,
+    });
+    // One mount walks every input; each starts from a freshly admitted original.
+    for (const [index, field] of (
+      ["source", "preamble", "relativePath", "cwd", "environmentId", "algorithmNumber"] as const
+    ).entries()) {
+      const admitted = index + 1;
       await root.rerender(<LatexTikzArtwork {...original} {...{ [field]: changes[field] }} />);
       await expect
-        .poll(() => panel.querySelector("button")?.textContent)
+        .poll(() => panel.querySelector("button")?.textContent, { message: `${field} changed` })
         .toBe("Run this drawing preview");
-      expect(panel.querySelector("canvas")?.hidden).toBe(true);
+      expect(panel.querySelector("canvas")?.hidden, field).toBe(true);
       await act(() => vi.advanceTimersByTimeAsync(200));
-      expect(captured.requests.length).toBe(1);
+      expect(captured.requests.length, field).toBe(admitted);
       // Returning to previously admitted text must not revive the old action.
       await root.rerender(<LatexTikzArtwork {...original} />);
       await expect
-        .poll(() => panel.querySelector("button")?.textContent)
+        .poll(() => panel.querySelector("button")?.textContent, { message: `${field} restored` })
         .toBe("Run this drawing preview");
       await act(() => vi.advanceTimersByTimeAsync(200));
-      expect(captured.requests.length).toBe(1);
+      expect(captured.requests.length, field).toBe(admitted);
       await runPreview(panel);
-      await vi.waitFor(() => expect(captured.requests).toHaveLength(2));
-    } finally {
-      await root.unmount();
-      panel.remove();
+      await vi.waitFor(() => expect(captured.requests, field).toHaveLength(admitted + 1));
     }
-  },
-);
+  } finally {
+    await root.unmount();
+    panel.remove();
+  }
+});
 
 function _createFixture() {
   const stack = new AsyncDisposableStack();

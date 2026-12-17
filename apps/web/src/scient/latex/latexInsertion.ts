@@ -10,6 +10,15 @@ function detached(node: JSONContent): JSONContent {
   };
 }
 
+/** A link as Insert › Link writes it, with the URL's TeX specials escaped. */
+export function latexHrefNode(url: string, linkText: string): JSONContent {
+  const argument = url.replace(/[%#&]/gu, (character) => "\\" + character);
+  return {
+    type: "latexInlineCommand",
+    attrs: { name: "href", argument, linkText, raw: `\\href{${argument}}{${linkText}}` },
+  };
+}
+
 /** Insert at a valid block boundary; only explicit wrapping replaces selected content. */
 export function insertLatexBlock(
   editor: Editor,

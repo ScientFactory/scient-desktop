@@ -1,7 +1,7 @@
 import type { Dispatch, SetStateAction, RefObject } from "react";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { FileNotice, FileVersionReview, MissingFileNotice } from "../../fileSurfaces/FileNotice";
-import { ChevronDown, ChevronUp, Copy } from "lucide-react";
+import { ChevronDown, ChevronUp, Copy, Download } from "lucide-react";
 import { T, useGT } from "gt-react";
 
 import { Button } from "~/components/ui/button";
@@ -73,6 +73,7 @@ export function ScientMarkdownPersistenceNotice({
           : "refresh"
         : null;
   const failed = issue === "failure";
+  const paused = failed && snapshot.savePaused;
   const plainReason = failed ? documentFailurePlainReason(snapshot.error) : null;
   // A plain reason is read only for a failed save.
   const title =
@@ -116,7 +117,9 @@ export function ScientMarkdownPersistenceNotice({
         ? gt`Your text is still here and hasn’t been saved anywhere.`
         : issue === "refresh"
           ? refreshCopy.description
-          : gt`Your text is still here, and Scient keeps trying.`;
+          : paused || snapshot.attention
+            ? gt`Your changes are still here.`
+            : gt`Your text is still here, and Scient keeps trying.`;
 
   const run = (operation: () => Promise<boolean>) =>
     createPersistenceNoticeOperation({ regionRef, setBusy })(operation);
@@ -147,7 +150,7 @@ export function ScientMarkdownPersistenceNotice({
       aria-labelledby={issue === "missing-current" ? undefined : titleId}
       aria-label={issue === "missing-current" ? title : undefined}
       data-tone="warning"
-      className="min-w-0 shrink-0 bg-card scient-reading-micro text-foreground"
+      className="@container/notice min-w-0 shrink-0 bg-card scient-reading-micro text-foreground"
     >
       {issue === "missing-current" ? (
         <MissingFileNotice
@@ -165,6 +168,15 @@ export function ScientMarkdownPersistenceNotice({
         />
       ) : (
         <FileNotice id={titleId} label={title} detail={description}>
+          {paused ? (
+            <Button
+              size="xs"
+              disabled={busy}
+              onClick={() => void run(() => persistence.flushNow())}
+            >
+              <T>Retry</T>
+            </Button>
+          ) : null}
           {issue === "input" ? (
             onReturnToRich ? (
               <Button size="xs" onClick={onReturnToRich}>
@@ -177,7 +189,10 @@ export function ScientMarkdownPersistenceNotice({
               variant="outline"
               onClick={() => saveTextCopy(persistence.target.relativePath, snapshot.draftSource)}
             >
-              <T>Save a copy</T>
+              {paused && <Download aria-hidden="true" className="size-3 @sm/notice:hidden" />}
+              <span className={paused ? "@max-sm/notice:sr-only" : undefined}>
+                <T>Save a copy</T>
+              </span>
             </Button>
           ) : (
             <Button
@@ -194,7 +209,9 @@ export function ScientMarkdownPersistenceNotice({
               aria-expanded={detailsOpen}
               onClick={() => setDetailsOpen((open) => !open)}
             >
-              <T context="button, shows technical details">Details</T>
+              <span className={paused ? "@max-sm/notice:sr-only" : undefined}>
+                <T context="button, shows technical details">Details</T>
+              </span>
               {detailsOpen ? (
                 <ChevronUp className="size-3" aria-hidden="true" />
               ) : (

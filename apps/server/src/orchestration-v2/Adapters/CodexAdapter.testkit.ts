@@ -37,6 +37,11 @@ import {
 } from "../../../testkit/ProviderReplayHarness.ts";
 import type { ProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import * as CodexAdapter from "./CodexAdapter.ts";
+import {
+  CODEX_DEFAULT_INSTANCE_ID,
+  CODEX_DRIVER_KIND,
+  CodexAppServerClientFactory,
+} from "./CodexAdapterSupport.ts";
 
 const DEFAULT_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({});
 
@@ -122,14 +127,14 @@ export function layer(input: {
     input.driver === undefined
       ? CodexReplay.layerReplay(input.transcript)
       : CodexReplay.layerReplayWithDriver(input.driver);
-  const layerReplayClientFactory = Layer.succeed(CodexAdapter.CodexAppServerClientFactory, {
+  const layerReplayClientFactory = Layer.succeed(CodexAppServerClientFactory, {
     open: (openInput) =>
       Effect.gen(function* () {
         const context = yield* Layer.build(layerReplay).pipe(
           Effect.mapError(
             (cause) =>
               new ProviderAdapter.ProviderAdapterOpenSessionError({
-                driver: CodexAdapter.CODEX_DRIVER_KIND,
+                driver: CODEX_DRIVER_KIND,
                 providerSessionId: openInput.providerSessionId,
                 cause,
               }),
@@ -147,7 +152,7 @@ export function layer(input: {
   ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
   // SCIENT-FORK:START — replay can register several configured Codex instances.
   const layerRegistry = ProviderAdapterRegistry.layerFromAdaptersEffect(
-    Effect.forEach(input.instanceIds ?? [CodexAdapter.CODEX_DEFAULT_INSTANCE_ID], (instanceId) =>
+    Effect.forEach(input.instanceIds ?? [CODEX_DEFAULT_INSTANCE_ID], (instanceId) =>
       CodexAdapter.createCodexAdapter({
         instanceId,
         displayName: undefined,
@@ -265,7 +270,7 @@ export const CodexOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness
   CodexReplay.CodexAppServerReplayTranscript,
   CodexOrchestratorReplayHarnessError
 > = {
-  driver: CodexAdapter.CODEX_DRIVER_KIND,
+  driver: CODEX_DRIVER_KIND,
   decodeTranscript: (transcript) =>
     decodeCodexAppServerReplayTranscript(materializeScientClientIdentity(transcript)).pipe(
       Effect.mapError(
@@ -356,6 +361,7 @@ export function withIssuedCodexMcpReplayExpectations(
                 if (frame.method !== "turn/start") {
                   const native = CodexAdapter.codexThreadRuntimeParams({
                     backgroundCompaction: false,
+                    lateBackgroundCompaction: false,
                     threadId: scope.threadId,
                     mcpSession: issued,
                     modelSelection: scope.modelSelection,
@@ -388,7 +394,7 @@ export function withIssuedCodexMcpReplayExpectations(
                   issued.capabilities.has("skills:read")
                     ? {
                         ...item,
-                        text: emptyMcpReplayPrompt(CodexAdapter.CODEX_DRIVER_KIND, item.text),
+                        text: emptyMcpReplayPrompt(CODEX_DRIVER_KIND, item.text),
                       }
                     : item,
                 );

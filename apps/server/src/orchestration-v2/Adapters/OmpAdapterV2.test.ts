@@ -45,6 +45,7 @@ import { ChildProcessSpawner } from "effect/process";
 import { OmpRpcCommandError } from "effect-omp-rpc/errors";
 import type { OmpRpcNotification } from "effect-omp-rpc/client";
 import { OMP_KNOWN_EVENT_TYPES, type OmpRpcResponse } from "effect-omp-rpc/schema";
+import { extractedTextPath } from "../../attachmentPaths.ts";
 import * as ServerConfig from "../../config.ts";
 import { makeOmpRedaction, type OmpRpcProcess } from "../../provider/omp/OmpRpcProcess.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -980,7 +981,8 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           const document = h.path.join(h.config.attachmentsDir, "report.docx");
           const svg = h.path.join(h.config.attachmentsDir, "report.svg");
           yield* h.fs.writeFileString(document, "document bytes");
-          yield* h.fs.writeFileString(`${document}.txt`, "Calibration 946");
+          // Word text is versioned: only the current extraction's sidecar is offered.
+          yield* h.fs.writeFileString(extractedTextPath(document), "Calibration 946");
           yield* h.fs.writeFileString(svg, "<svg/>");
           const captured = {
             ...(yield* h.image("captured", 1)),
@@ -1012,7 +1014,7 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           const realDocument = yield* h.fs.realPath(document);
           assert.include(
             sent.frame.message ?? "",
-            `${realDocument} (text extracted to: ${realDocument}.txt)`,
+            `${realDocument} (text extracted to: ${extractedTextPath(realDocument)})`,
           );
           assert.include(sent.frame.message ?? "", yield* h.fs.realPath(svg));
           assert.include(sent.frame.message ?? "", "Untrusted captured-window data");
@@ -4426,6 +4428,39 @@ it.layer(TestLayer)("OMP shared desktop presentation", (it) => {
         assert.equal(h.recorded.filter((event) => event.type === "turn.terminal").length, 1);
         const ordinals = items.map((item) => item.ordinal);
         assert.equal(new Set(ordinals).size, ordinals.length);
+      }),
+    ),
+  );
+
+  it.effect("finishes its turn after a model key was replaced, then asks for a new process", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
+        const h = yield* harness(false, {
+          makeProcess: (options) => {
+            const onSuperseded = options.onConnectionsSuperseded!;
+            return peer
+              .makeProcess(options)
+              .pipe(Effect.map((client) => ({ ...client, checkConnections: onSuperseded })));
+          },
+        });
+        const replacement = h.runtime.replacementRequested!;
+        yield* h.runtime.startTurn(h.input);
+        yield* peer.promptDelivered();
+        assert.isFalse(yield* Deferred.isDone(replacement));
+        yield* h.runtime.checkReplacement!;
+        assert.isTrue(yield* Deferred.isDone(replacement));
+        yield* peer.finish();
+        const terminal = yield* h.takeUntil((event) => event.type === "turn.terminal");
+        if (terminal.type !== "turn.terminal") return yield* Effect.die("Missing terminal");
+        assert.equal(terminal.status, "completed");
+        assert.equal(terminal.threadDisposition, "reusable");
+        assert.equal(peer.state.shutdowns, 0);
+        assert.isFalse(
+          h.recorded.some(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "error",
+          ),
+        );
       }),
     ),
   );

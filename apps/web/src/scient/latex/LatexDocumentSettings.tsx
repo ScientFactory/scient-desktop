@@ -112,12 +112,12 @@ function Choice<T extends string>(props: {
               const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
               if (step === 0) return;
               event.preventDefault();
-              const next = props.options[(index + step + count) % count]!;
-              props.onChange(next.value);
-              const group = event.currentTarget.parentElement;
-              requestAnimationFrame(() =>
-                group?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus(),
-              );
+              const target = (index + step + count) % count;
+              props.onChange(props.options[target]!.value);
+              // The next choice exists already: focus it now, so Space next presses it.
+              event.currentTarget.parentElement
+                ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
+                [target]?.focus();
             }}
           >
             {option.label}

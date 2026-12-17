@@ -29,12 +29,6 @@ export class ManagedDroidRuntime extends ManagedProviderRuntime {
   }
 }
 
-export class ManagedGrokRuntime extends ManagedProviderRuntime {
-  constructor(baseDir: string, dependencies?: Dependencies) {
-    super(baseDir, { providerDirectory: "grok", displayName: "Grok" }, dependencies);
-  }
-}
-
 export class ManagedPiRuntime extends ManagedProviderRuntime {
   constructor(baseDir: string, dependencies?: Dependencies) {
     super(baseDir, { providerDirectory: "pi", displayName: "Pi" }, dependencies);

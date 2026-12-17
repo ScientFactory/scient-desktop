@@ -28,7 +28,6 @@ import { CursorInlineSetup } from "./CursorInlineSetup";
 import { DroidInlineSetup } from "./DroidInlineSetup";
 import { ModelPickerOverlayContext } from "./ModelPickerOverlayContext";
 import { ConnectModelsButton } from "./ConnectModelsButton";
-import { GrokInlineSetup } from "./GrokInlineSetup";
 import { OmpInlineSetup } from "./OmpInlineSetup";
 import { ScientAgentInlineSetup } from "./ScientAgentInlineSetup";
 import { PiInlineSetup } from "./PiInlineSetup";
@@ -51,7 +50,6 @@ const CONTROLLER_SETUPS: Partial<Record<string, ControllerSetupView>> = {
   claudeAgent: ClaudeInlineSetup,
   codex: CodexInlineSetup,
   cursor: CursorInlineSetup,
-  grok: GrokInlineSetup,
 };
 
 export function supportsAssistedProviderSetupSurface(
@@ -64,7 +62,6 @@ export function supportsAssistedProviderSetupSurface(
     case "codex":
     case "cursor":
     case "droid":
-    case "grok":
     case "omp":
     case "scient":
     case "pi":

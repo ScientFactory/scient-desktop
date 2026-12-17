@@ -2,6 +2,8 @@
 import * as NodeCrypto from "node:crypto";
 import {
   defaultInstanceIdForDriver,
+  providerInstanceConfigEnabledFlag,
+  type ProviderInstanceConfig,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
   type UsageAccessRequest,
@@ -39,11 +41,13 @@ import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import type {
   ProviderUsageInstance,
   TranscriptUsageFormat,
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
+import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
   canonicalModelFilter,
   makeUsageDayFormatter,
@@ -77,6 +81,7 @@ import {
   decodeScanCache,
   dedupeWithinFile,
   LEGACY_SCAN_CACHE_FILE_NAMES,
+  LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES,
   makeScanCacheWriter,
   SCAN_CACHE_FILE_NAME,
   scanCacheBase,
@@ -124,6 +129,7 @@ const providerRateModels = new Map(
 const transcriptFormats = new Map(
   transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
 );
+transcriptFormats.set("grok", grokUsageFormat);
 
 interface TranscriptSource {
   readonly provider: UsageProviderKind;
@@ -183,6 +189,18 @@ const CachedSource = Schema.Struct({
   // Keep canonical roots when a symlink disappears, so its cached files still belong here.
   transcriptDirs: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
+
+// The retired Grok driver always resolves as disabled, so its usage follows the saved flags instead.
+function grokInstanceEnabled(
+  instance: Pick<ProviderInstanceConfig, "enabled" | "config">,
+): boolean {
+  const configEnabled = providerInstanceConfigEnabledFlag(instance.config);
+  return (
+    instance.enabled !== false &&
+    configEnabled !== false &&
+    (instance.enabled === true || configEnabled === true)
+  );
+}
 
 function isLaterRead(a: CachedFile, b: CachedFile): boolean {
   return a.mtimeMs > b.mtimeMs || (a.mtimeMs === b.mtimeMs && a.size > b.size);
@@ -827,6 +845,32 @@ export const make = Effect.gen(function* () {
         };
       }),
     );
+    // The retired ACP driver still has transcripts on disk. Honor existing usage grants.
+    const grokDirectories = yield* Effect.forEach(
+      Object.values(settings.providerInstances).filter(
+        (instance) =>
+          instance.driver === "grok" &&
+          // SCIENT-FORK: other agents are read unless the user turned that off.
+          instance.usageAccess !== "denied" &&
+          grokInstanceEnabled(instance),
+      ),
+      (instance) =>
+        Effect.gen(function* () {
+          const environment = yield* mergeProviderInstanceEnvironment(
+            instance.environment?.filter(({ name }) => name.toUpperCase() === "GROK_HOME"),
+            hostEnvironment,
+          );
+          const home = yield* HostProcess.HomeDirectory;
+          return {
+            dir: path.resolve(
+              expandHomePath(environment.GROK_HOME?.trim() || path.join(home, ".grok"), home),
+              "sessions",
+            ),
+            fileName: "updates.jsonl",
+          };
+        }),
+    );
+    sources.push({ provider: "grok", format: grokUsageFormat, directories: grokDirectories });
     for (const { provider, format, directories } of sources) {
       for (const { dir: directory, transcriptDirs, fileName, refreshing } of directories) {
         if (refreshing) {
@@ -943,9 +987,11 @@ export const make = Effect.gen(function* () {
         );
       let document = yield* readDocument(scanCachePath);
       const current = document !== null;
+      let legacyPath: string | undefined;
       for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
         if (document !== null) break;
-        document = yield* readDocument(path.join(config.stateDir, fileName));
+        legacyPath = path.join(config.stateDir, fileName);
+        document = yield* readDocument(legacyPath);
         cacheDirty = document !== null;
       }
       if (document === null) {
@@ -964,6 +1010,45 @@ export const make = Effect.gen(function* () {
             complete = complete && patch.complete;
             for (const [path, entry] of patch.files) decoded.set(path, entry);
             document = changes;
+          }
+        }
+      }
+      // An older version's changes file holds usage its snapshot lacks, deleted transcripts
+      // included. One that could not be read stays on disk with its snapshot, and is merged on a
+      // later start, after this version's cache was saved without it.
+      let legacy = current ? undefined : snapshot;
+      for (const fileName of current ? LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES : []) {
+        legacyPath = path.join(config.stateDir, fileName);
+        const saved = yield* readDocument(legacyPath);
+        if (saved === null) continue;
+        legacy = decodeSnapshot(saved);
+        // An older server sharing this directory may have saved usage this cache never held.
+        for (const [path, entry] of legacy.files) {
+          if (decoded.has(path)) continue;
+          decoded.set(path, entry);
+          cacheDirty = true;
+        }
+        break;
+      }
+      if (legacy?.id !== undefined && legacyPath !== undefined) {
+        const changes = yield* fileSystem.readFileString(`${legacyPath}.changes`).pipe(
+          Effect.flatMap((raw) => decodeScanCacheFile(raw)),
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+          Effect.catchCause(() => Effect.succeed("unreadable" as const)),
+        );
+        // SCIENT-FORK: older cache files are never removed, so an unreadable one needs no record.
+        if (changes !== null && changes !== "unreadable") {
+          const patch = decodeSnapshot(changes);
+          if (patch.id === legacy.id) {
+            for (const [path, entry] of patch.files) {
+              // An entry scanned again since the legacy snapshot is newer than the changes file.
+              const loaded = decoded.get(path);
+              if (loaded === undefined || loaded.mtimeMs === legacy.files.get(path)?.mtimeMs) {
+                decoded.set(path, entry);
+              }
+            }
+            if (!current) document = changes;
+            cacheDirty = true;
           }
         }
       }
@@ -1067,7 +1152,9 @@ export const make = Effect.gen(function* () {
         return [
           id,
           instance.driver,
-          resolveProviderInstanceEnabled(instance),
+          instance.driver === "grok"
+            ? grokInstanceEnabled(instance)
+            : resolveProviderInstanceEnabled(instance),
           instance.usageAccess ?? null,
           typeof instanceConfig?.["setupMode"] === "string" ? instanceConfig["setupMode"] : null,
           typeof instanceConfig?.["homePath"] === "string" ? instanceConfig["homePath"] : null,

@@ -26,7 +26,7 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
-import { cli, makeCli } from "./binCli.ts";
+import { makeCli } from "./binCli.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
@@ -91,8 +91,8 @@ describe("Restored bin.test.ts", () => {
 
   const connectCli = makeCli({ cloudEnabled: true });
 
-  const runCli = (args: ReadonlyArray<string>, command = cli) =>
-    Command.runWith(command, { version: "0.0.0" })(args);
+  const runCli = (args: ReadonlyArray<string>, command = makeCli()) =>
+    Effect.flatMap(command, (cli) => Command.runWith(cli, { version: "0.0.0" })(args));
 
   const runConnectCli = (args: ReadonlyArray<string>) => runCli(args, connectCli);
 

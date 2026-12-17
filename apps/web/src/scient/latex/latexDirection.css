@@ -79,10 +79,6 @@
 .scient-latex-framed-figure .scient-latex-figure-numbered-caption {
   justify-content: center;
 }
-.scient-latex-visual-raw-reason {
-  font: inherit;
-  margin: 0.4em 0;
-}
 .scient-latex-alignment-block .scient-latex-literal-code {
   width: fit-content;
   max-width: 100%;

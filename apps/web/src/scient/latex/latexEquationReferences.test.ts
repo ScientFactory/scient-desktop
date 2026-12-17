@@ -16,7 +16,7 @@ const schema = new Schema({
       group: "inline",
       inline: true,
       atom: true,
-      attrs: { name: { default: "label" }, argument: { default: "" } },
+      attrs: { name: { default: "label" }, argument: { default: "" }, raw: { default: "" } },
     },
     latexScientific: {
       group: "block",
@@ -30,6 +30,7 @@ const schema = new Schema({
         level: { default: 1 },
         unnumbered: { default: false },
         referenceLabel: { default: null },
+        latexSource: { default: null },
       },
     },
     latexDisplayMath: {
@@ -46,6 +47,7 @@ const schema = new Schema({
       atom: true,
       attrs: {
         kind: { default: "table" },
+        environment: { default: null },
         raw: { default: "" },
         caption: { default: "" },
         label: { default: "" },
@@ -62,6 +64,56 @@ const source = (body: string) =>
   `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}`;
 
 describe("reference counter dependencies", () => {
+  it("numbers no heading after a body definition that changes a counter", () => {
+    const definition = String.raw`\renewcommand*{\thesection}{S\arabic{section}}`;
+    const heading = (text: string) => schema.node("heading", null, schema.text(text));
+    const numbers = (raw: string) => {
+      const state = EditorState.create({
+        schema,
+        doc: schema.node("doc", null, [
+          heading("A"),
+          schema.node("latexRichPreview", {
+            kind: "documentCommand",
+            environment: "definition",
+            raw,
+          }),
+          heading("B"),
+        ]),
+        plugins: [latexEquationReferences(() => source(`\\section{A}\n\n${raw}\n\n\\section{B}`))],
+      });
+      return [...latexEquationReferencesKey.getState(state)!.headings.values()].map(
+        (entry) => entry.number,
+      );
+    };
+    expect(numbers(definition)).toEqual(["1", null]);
+    expect(numbers("\\renewcommand*%\n{\\thesection}{S\\arabic{section}}")).toEqual(["1", null]);
+    expect(numbers(String.raw`\renewcommand{\abstractname}{Summary}`)).toEqual(["1", "2"]);
+    // A later reset leaves the number before it known.
+    expect(numbers(String.raw`\setcounter{section}{5}`)).toEqual(["1", null]);
+  });
+
+  it("numbers no statement whose counter a \\stepcounter moves", () => {
+    // The review's probe: `\stepcounter{claim}` makes the first claim 2, not 1.
+    const number = (preamble: string) => {
+      const label = schema.node("latexInlineCommand", { name: "label", argument: "c:one" });
+      const native = `\\documentclass{article}\n\\newtheorem{claim}{Claim}\n${preamble}\n\\begin{document}\n\\begin{claim}\\label{c:one}\\end{claim}\n\\end{document}`;
+      const state = EditorState.create({
+        schema,
+        doc: schema.node("doc", null, [
+          schema.node("latexScientific", { environment: "claim" }, [
+            schema.node("paragraph", null, [label]),
+          ]),
+        ]),
+        plugins: [latexEquationReferences(() => native)],
+      });
+      return latexEquationReferencesKey.getState(state)?.labels.get("c:one")?.number;
+    };
+    expect(number("")).toBe("1");
+    expect(number("\\stepcounter{claim}")).toBeNull();
+    expect(number("\\refstepcounter{claim}")).toBeNull();
+    expect(number("\\setcounter{claim}{8}")).toBeNull();
+  });
+
   it("rechecks label ownership when a label moves out of its statement", () => {
     const native = source(String.raw`\begin{theorem}\label{thm:one}\end{theorem}`);
     const label = schema.node("latexInlineCommand", { name: "label", argument: "thm:one" });
@@ -161,5 +213,82 @@ describe("reference counter dependencies", () => {
     );
     expect(latexReferenceRevision(state)).not.toBe(counted);
     expect(latexEquationReferencesKey.getState(state)?.labels.has("tab:values")).toBe(false);
+  });
+});
+
+describe("footnote numbers", () => {
+  it("shows an explicit value as printed and never steps the counter for it", () => {
+    const note = (raw: string) =>
+      schema.node("latexInlineCommand", { name: "footnote", argument: "N", raw });
+    const raws = ["\\footnote[02]{N}", "\\footnote[\\value{footnote}]{S}", "\\footnote{T}"];
+    const native = source(`A${raws[0]} B${raws[1]} C${raws[2]}`);
+    const state = EditorState.create({
+      schema,
+      doc: schema.node("doc", null, [
+        schema.node("paragraph", null, [
+          schema.text("A"),
+          note(raws[0]!),
+          schema.text(" B"),
+          note(raws[1]!),
+          schema.text(" C"),
+          note(raws[2]!),
+        ]),
+      ]),
+      plugins: [latexEquationReferences(() => native)],
+    });
+    const footnotes = latexEquationReferencesKey.getState(state)?.footnotes;
+    // LaTeX prints 2, 0 and 1; the computed value is not shown.
+    expect([...footnotes!.values()].map((footnote) => footnote.number)).toEqual(["2", null, "1"]);
+  });
+});
+
+describe("biblatex bibliographies", () => {
+  it("never shows a compiled thebibliography list as biblatex entries", () => {
+    const native = source("\\printbibliography");
+    const compiled = "\\begin{thebibliography}{1}\n\\bibitem{k} Old entry.\n\\end{thebibliography}";
+    const state = EditorState.create({
+      schema,
+      doc: schema.node("doc", null, [
+        schema.node("latexRichPreview", {
+          kind: "bibliography",
+          raw: "\\printbibliography",
+          sourceMeta: { externalBibliography: true, biblatex: true },
+        }),
+      ]),
+      plugins: [
+        latexEquationReferences(
+          () => native,
+          () => compiled,
+        ),
+      ],
+    });
+    const references = latexEquationReferencesKey.getState(state)!;
+    expect([...references.bibliographies.values()][0]?.items).toEqual([]);
+    expect(references.citations.has("k")).toBe(false);
+  });
+});
+
+describe("generated contents entries", () => {
+  it("use the short title and the short caption LaTeX prints there", () => {
+    const table =
+      "\\begin{table}\n\\caption[Short]{Long}\n\\label{t}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\end{table}";
+    const native = source(
+      `\\tableofcontents\n\\section[Contents]{Long Title}\n\\listoftables\n${table}`,
+    );
+    const state = EditorState.create({
+      schema,
+      doc: schema.node("doc", null, [
+        schema.node(
+          "heading",
+          { level: 1, latexSource: "\\section[Contents]{Long Title}" },
+          schema.text("Long Title"),
+        ),
+        schema.node("latexRichPreview", { kind: "table", raw: table, caption: "Long", label: "t" }),
+      ]),
+      plugins: [latexEquationReferences(() => native)],
+    });
+    const references = latexEquationReferencesKey.getState(state)!;
+    expect(references.contents.map((entry) => entry.title)).toEqual(["Contents"]);
+    expect(references.floatContents.map((entry) => entry.title)).toEqual(["Short"]);
   });
 });

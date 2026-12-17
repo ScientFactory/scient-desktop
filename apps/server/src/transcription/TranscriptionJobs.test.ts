@@ -522,27 +522,18 @@ it.effect("creates a new correction revision and preserves the completed parent"
     if (Array.isArray(result) || !("job" in result)) throw new Error("Expected a revision.");
     expect(result.job.previousRevision).toBe(id);
     const revisedPath = NodePath.join(project, "Transcripts", result.job.id, "transcript.json");
-    yield* Effect.promise(() =>
-      expect
-        .poll(async () => {
-          const text = await NodeFSP.readFile(revisedPath, "utf8").catch(
-            (error: NodeJS.ErrnoException) => {
-              if (error.code === "ENOENT") return "{}";
-              throw error;
-            },
-          );
-          const state = await NodeFSP.readFile(
-            NodePath.join(NodePath.dirname(revisedPath), "state.json"),
-            "utf8",
-          );
-          return { ...JSON.parse(text), stage: JSON.parse(state).stage };
-        })
-        .toMatchObject({
-          stage: "completed",
-          segments: [{ text: "One  two.", textRaw: " One  two." }, { text: "End." }],
-          correctionOutcome: { status: "skipped", reason: "model-not-configured" },
-        }),
+    // The state file says completed before the job ends, and a review meanwhile is refused as busy.
+    const finished = yield* service.execute(
+      { action: "status", project, id: result.job.id },
+      { waitSeconds: 30 },
     );
+    expect(finished).toMatchObject({ state: { stage: "completed" } });
+    expect(
+      JSON.parse(yield* Effect.promise(() => NodeFSP.readFile(revisedPath, "utf8"))),
+    ).toMatchObject({
+      segments: [{ text: "One  two.", textRaw: " One  two." }, { text: "End." }],
+      correctionOutcome: { status: "skipped", reason: "model-not-configured" },
+    });
     const estimate = yield* service.execute({
       action: "correction-estimate",
       project,

@@ -17,7 +17,6 @@ import {
   OmpSettings,
 } from "@t3tools/contracts";
 import { CursorSettings } from "@t3tools/provider-cursor/settings";
-import { GrokSettings } from "@t3tools/provider-grok/settings";
 import { PiSettings } from "@t3tools/provider-pi/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterEach, describe, expect } from "vite-plus/test";
@@ -38,7 +37,6 @@ import { makeAntigravityManagedRuntimeResolution } from "./LegacyAntigravityMana
 import { makeClaudeManagedRuntimeResolution } from "./ClaudeManagedRuntimeActions.ts";
 import { makeCursorManagedRuntimeResolution } from "./CursorManagedRuntimeActions.ts";
 import { makeDroidManagedRuntimeResolution } from "./DroidManagedRuntimeActions.ts";
-import { makeGrokManagedRuntimeResolution } from "./GrokManagedRuntimeActions.ts";
 import type { ManagedProviderRuntimeResolution } from "./ManagedProviderRuntimeActions.ts";
 import { makeOmpManagedRuntimeResolution } from "./OmpManagedRuntimeActions.ts";
 import { makePiManagedRuntimeResolution } from "./PiManagedRuntimeActions.ts";
@@ -46,7 +44,6 @@ import { makePiManagedRuntimeResolution } from "./PiManagedRuntimeActions.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 const decodePiSettings = Schema.decodeSync(PiSettings);
 const decodeDroidSettings = Schema.decodeSync(DroidSettings);
-const decodeGrokSettings = Schema.decodeSync(GrokSettings);
 const decodeOmpSettings = Schema.decodeSync(OmpSettings);
 const decodeCursorSettings = Schema.decodeSync(CursorSettings);
 const decodeAntigravitySettings = Schema.decodeSync(AntigravitySettings);
@@ -110,14 +107,6 @@ const providers: ReadonlyArray<ProviderCase> = [
         ...input,
         settings: decodeDroidSettings({}),
       }),
-  },
-  {
-    name: "Grok",
-    binary: "grok",
-    catalog: "grok",
-    versionOutput: (version) => `grok ${version} (eb1a2256660d) [stable]\n`,
-    resolve: (input) =>
-      makeGrokManagedRuntimeResolution({ ...input, settings: decodeGrokSettings({}) }),
   },
   {
     name: "Oh My Pi",

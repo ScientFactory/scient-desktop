@@ -16,418 +16,490 @@ import {
   reconcileV2PreviewMigration,
 } from "./reconcileV2PreviewMigration.ts";
 
-import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
-import Migration0002 from "./Migrations/002_OrchestrationCommandReceipts.ts";
-import Migration0003 from "./Migrations/003_CheckpointDiffBlobs.ts";
-import Migration0004 from "./Migrations/004_ProviderSessionRuntime.ts";
-import Migration0005 from "./Migrations/005_Projections.ts";
-import Migration0006 from "./Migrations/006_ProjectionThreadSessionRuntimeModeColumns.ts";
-import Migration0007 from "./Migrations/007_ProjectionThreadMessageAttachments.ts";
-import Migration0008 from "./Migrations/008_ProjectionThreadActivitySequence.ts";
-import Migration0009 from "./Migrations/009_ProviderSessionRuntimeMode.ts";
-import Migration0010 from "./Migrations/010_ProjectionThreadsRuntimeMode.ts";
-import Migration0011 from "./Migrations/011_OrchestrationThreadCreatedRuntimeMode.ts";
-import Migration0012 from "./Migrations/012_ProjectionThreadsInteractionMode.ts";
-import Migration0013 from "./Migrations/013_ProjectionThreadProposedPlans.ts";
-import Migration0014 from "./Migrations/014_ProjectionThreadProposedPlanImplementation.ts";
-import Migration0015 from "./Migrations/015_ProjectionTurnsSourceProposedPlan.ts";
-import Migration0016 from "./Migrations/016_CanonicalizeModelSelections.ts";
-import Migration0017 from "./Migrations/017_ProjectionThreadsArchivedAt.ts";
-import Migration0018 from "./Migrations/018_ProjectionThreadsArchivedAtIndex.ts";
-import Migration0019 from "./Migrations/019_ProjectionSnapshotLookupIndexes.ts";
-import Migration0020 from "./Migrations/020_AuthAccessManagement.ts";
-import Migration0021 from "./Migrations/021_AuthSessionClientMetadata.ts";
-import Migration0022 from "./Migrations/022_AuthSessionLastConnectedAt.ts";
-import Migration0023 from "./Migrations/023_ProjectionThreadShellSummary.ts";
-import Migration0024 from "./Migrations/024_BackfillProjectionThreadShellSummary.ts";
-import Migration0025 from "./Migrations/025_CleanupInvalidProjectionPendingApprovals.ts";
-import Migration0026 from "./Migrations/026_CanonicalizeModelSelectionOptions.ts";
-import Migration0027 from "./Migrations/027_ProviderSessionRuntimeInstanceId.ts";
-import Migration0028 from "./Migrations/028_ProjectionThreadSessionInstanceId.ts";
-import Migration0029 from "./Migrations/029_ProjectionThreadDetailOrderingIndexes.ts";
-import Migration0030 from "./Migrations/030_ProjectionThreadShellArchiveIndexes.ts";
-import Migration0031 from "./Migrations/031_AuthAuthorizationScopes.ts";
-import Migration0032 from "./Migrations/032_AuthPairingProofKeyThumbprint.ts";
-import Migration0033 from "./Migrations/033_ProjectionThreadsSettled.ts";
-import Migration0034 from "./Migrations/034_ProjectionThreadsSnoozed.ts";
-import Migration0035 from "./Migrations/035_ProjectionThreadTitleRegeneration.ts";
-import Migration0036 from "./Migrations/036_ProjectionThreadsPinned.ts";
-import Migration0037 from "./Migrations/037_ProjectionTurnsKeysetIndex.ts";
-import Migration0038 from "./Migrations/038_ProjectionThreadsPinOrderKey.ts";
-import Migration0039 from "./Migrations/039_ProjectionProjectsDefaultThreadEnvMode.ts";
-import Migration0040 from "./Migrations/040_ProjectionProjectFaviconPath.ts";
-import Migration0041 from "./Migrations/041_ProjectlessThreads.ts";
-import Migration0042 from "./Migrations/042_AuthSessionClientConnection.ts";
-import Migration0043 from "./Migrations/043_RetireProjectlessThreads.ts";
-import Migration0044 from "./Migrations/044_ProjectionThreadLinkedPullRequest.ts";
-import Migration0045 from "./Migrations/045_ProjectionThreadsUnsettledAt.ts";
-import Migration0046 from "./Migrations/046_ClearAutomaticProjectModelDefaults.ts";
-import Migration0047 from "./Migrations/047_ProjectionProjectsAutoPull.ts";
-import Migration0048 from "./Migrations/048_RepairAutomaticSettlementTimestamps.ts";
-import Migration0049 from "./Migrations/049_ProjectionProjectIcon.ts";
-import Migration0051 from "./Migrations/051_ProjectionThreadBranchPullRequest.ts";
-import Migration0052 from "./Migrations/052_ProjectionThreadsActiveOrderKey.ts";
-import Migration0053 from "./Migrations/053_ProjectionThreadPullRequests.ts";
-import Migration0054 from "./Migrations/054_ProjectionThreadMessageContext.ts";
-import Migration0055 from "./Migrations/055_ProjectionThreadTitleState.ts";
-import Migration0056 from "./Migrations/056_PullRequestFilesViewed.ts";
-// T3's migration 54 is renumbered to 57 because Scient's migration IDs are immutable.
-import Migration0057 from "./Migrations/057_ProjectionThreadsAutoSettleDisabledAt.ts";
-// SCIENT-FORK:START
-import Migration0058 from "./Migrations/058_ProjectionThreadSections.ts";
-// SCIENT-FORK:END
-// T3's migration 55 is renumbered to 059 because Scient already shipped 055 and 056.
-// A recorded migration ID is immutable; the runner compares ids only.
-import Migration0059 from "./Migrations/059_OrchestrationV2.ts";
-// T3's migration 56 follows Scient's immutable migration sequence at the next free ID.
-import Migration0060 from "./Migrations/060_RemoveRedundantProjectionIndexes.ts";
-// Incoming migrations follow Scient's immutable shipped ledger.
-import Migration0061 from "./Migrations/061_ScheduledTaskWebhooks.ts";
-import Migration0062 from "./Migrations/062_WebhookRelayDeliveries.ts";
-import Migration0063 from "./Migrations/063_McpAppModelContext.ts";
-// Incoming migrations follow Scient's immutable shipped ledger.
-import Migration0064 from "./Migrations/064_ThreadSnapshotWindowIndexes.ts";
-// T3 migration 61 follows Scient shipped ledger at the next free ID.
-import Migration0065 from "./Migrations/065_PullRequestReviewGuides.ts";
-// Incoming T3 migration 62 follows the immutable Scient ledger.
-import Migration0066 from "./Migrations/066_ThreadFailureLookupIndex.ts";
-// T3 migration 63 follows the immutable Scient ledger. Scient keeps the V1 tables its history
-// import reads; see the migration.
-import Migration0067 from "./Migrations/067_DropUnusedV1Projections.ts";
-// SCIENT-FORK:START — incoming T3 migration 64 follows the immutable Scient ledger.
-import Migration0068 from "./Migrations/068_CanonicalizeThreadPullRequestLinks.ts";
-import Migration0069 from "./Migrations/069_CodexUsageNativeTurnIndex.ts";
-import Migration0070 from "./Migrations/070_RepairClientSettlementTimestamps.ts";
-import Migration0071 from "./Migrations/071_WebhookDedupe.ts";
-import Migration0072 from "./Migrations/072_ShellStopRequestIndex.ts";
-// T3's migration 69 lands at the next free ID; Scient already recorded 069-072.
-import Migration0073 from "./Migrations/073_ThreadMessageSearch.ts";
-// T3's migrations 70-72 land at the next free IDs; Scient already recorded 070-073.
-import Migration0074 from "./Migrations/074_PeerLinks.ts";
-import Migration0075 from "./Migrations/075_PeerLinkFence.ts";
-import Migration0076 from "./Migrations/076_WaitingLinkRequestIndex.ts";
-// T3's migration 73 lands at the next free ID; Scient already recorded 073-076.
-import Migration0077 from "./Migrations/077_ActiveTurnItemIndexes.ts";
-// T3's migrations 74-75 land at the next free IDs; Scient already recorded 074-077.
-import Migration0078 from "./Migrations/078_ExcludeAttachmentPlaceholdersFromSearch.ts";
-import Migration0079 from "./Migrations/079_SubagentDeliveryState.ts";
-// T3's migration 76 lands at the next free ID; Scient already recorded 076-079.
-import Migration0080 from "./Migrations/080_ProjectionProjectsPinArchive.ts";
-// T3's migration 77 lands at the next free ID; Scient already recorded 077-080.
-import Migration0081 from "./Migrations/081_RepairBooleanSettledOverride.ts";
-// T3's migration 78 lands at the next free ID; Scient already recorded 078-081.
-import Migration0082 from "./Migrations/082_DropOrchestrationEventCorrelationIndex.ts";
-// T3's migration 79 lands at the next free ID; Scient already recorded 079-082.
-import Migration0083 from "./Migrations/083_DelegatedRecoveryIndexes.ts";
-// T3's migration 80 lands at the next free ID; Scient already recorded 080-083.
-import Migration0084 from "./Migrations/084_ScheduledTaskThreadMode.ts";
-// T3's migrations 81-82 land at the next free IDs; Scient already recorded 081-084.
-import Migration0085 from "./Migrations/085_ProjectionMessageSearchText.ts";
-import Migration0086 from "./Migrations/086_TurnItemConversationIndex.ts";
-// T3's migrations 83-86 land at the next free IDs; Scient already recorded 083-086.
-import Migration0087 from "./Migrations/087_CommandReadIndexes.ts";
-import Migration0088 from "./Migrations/088_LastExecutedRunIndex.ts";
-import Migration0089 from "./Migrations/089_TurnItemCounts.ts";
-import Migration0090 from "./Migrations/090_QueuedTurnInputIndex.ts";
-// T3's migrations 87-89 land at the next free IDs; Scient already recorded 087-090.
-import Migration0091 from "./Migrations/091_ProjectionProjectsCustomTitle.ts";
-import Migration0092 from "./Migrations/092_TurnItemTypeStatusIndex.ts";
-import Migration0093 from "./Migrations/093_ShellThreadReadIndexes.ts";
-// T3's migrations 90-91 land at the next free IDs; Scient already recorded 090-093.
-import Migration0094 from "./Migrations/094_AuthConnectDevices.ts";
-import Migration0095 from "./Migrations/095_AuthConnectDeniedRequests.ts";
-// T3's migrations 92-94 land at the next free IDs; Scient already recorded 092-095.
-import Migration0096 from "./Migrations/096_QueuedTurnInputIndexJsonValid.ts";
-import Migration0097 from "./Migrations/097_ProviderTurnAttemptIndex.ts";
-import Migration0098 from "./Migrations/098_TurnItemMessageOrdinalIndex.ts";
-// T3's migration 95 follows Scient's immutable migration sequence.
-import Migration0099 from "./Migrations/099_TurnItemInlineWorkOutput.ts";
-// T3's migration 96 follows Scient's immutable migration sequence.
-import Migration0100 from "./Migrations/100_RepairStaleTitleRegeneration.ts";
-// T3's migrations 97-98 follow Scient's immutable migration sequence.
-import Migration0101 from "./Migrations/101_IssueTrackerBindings.ts";
-import Migration0102 from "./Migrations/102_ActiveShellIndexIndexes.ts";
-// T3's migration 99 follows Scient's immutable migration sequence.
-import Migration0103 from "./Migrations/103_BackgroundRecoveryIndexes.ts";
-// T3's migrations 100-102 follow Scient's immutable migration sequence.
-import Migration0104 from "./Migrations/104_TurnStartReadIndexes.ts";
-import Migration0105 from "./Migrations/105_DelegatedTaskReadIndexes.ts";
-import Migration0106 from "./Migrations/106_ThreadItemCounts.ts";
-// T3's migrations 103-105 follow Scient's immutable migration sequence.
-import Migration0107 from "./Migrations/107_IssueTrackerAdditionalScopes.ts";
-import Migration0108 from "./Migrations/108_ProjectionProjectsTrackedFolders.ts";
-import Migration0109 from "./Migrations/109_TaskFolders.ts";
-// T3's migrations 106-107 follow Scient's immutable migration sequence.
-import Migration0110 from "./Migrations/110_WorktreePathKeyIndex.ts";
-import Migration0111 from "./Migrations/111_DeferredSlashCommandIndex.ts";
-// T3's migrations 108-110 follow Scient's immutable migration sequence.
-import Migration0112 from "./Migrations/112_AgentFeedback.ts";
-import Migration0113 from "./Migrations/113_IssueTrackerAccounts.ts";
-import Migration0114 from "./Migrations/114_Workflows.ts";
-// T3's migration 111 follows Scient's immutable migration sequence.
-import Migration0115 from "./Migrations/115_SupersededRunAttemptIndex.ts";
-// T3's migrations 112-116 follow Scient's immutable migration sequence.
-import Migration0116 from "./Migrations/116_LayoutCommandApprovals.ts";
-import Migration0117 from "./Migrations/117_WorkflowSkippedRuns.ts";
-import Migration0118 from "./Migrations/118_WorkflowRunIndexes.ts";
-import Migration0119 from "./Migrations/119_WorkflowRunTags.ts";
-import Migration0120 from "./Migrations/120_ForkHistoryMembership.ts";
-// T3's migrations 117-119 follow Scient's immutable migration sequence.
-import Migration0121 from "./Migrations/121_WorkflowMailSender.ts";
-import Migration0122 from "./Migrations/122_WorkflowPools.ts";
-import Migration0123 from "./Migrations/123_WorkflowRunSubject.ts";
-import Migration0124 from "./Migrations/124_GuardMessageSearchTriggers.ts";
-import Migration0125 from "./Migrations/125_PeerLinkReachabilityErrors.ts";
-// T3's migration 121 follows Scient's immutable migration sequence.
-import Migration0126 from "./Migrations/126_AgentFeedbackErrorCode.ts";
-// T3 migration 122 follows the immutable Scient ledger.
-import Migration0127 from "./Migrations/127_WorkflowOpenedRunReceipts.ts";
-// T3 migrations 123-124 follow the immutable Scient ledger.
-import Migration0128 from "./Migrations/128_WorkflowRunTagIndex.ts";
-import Migration0129 from "./Migrations/129_PullRequestThreadIndex.ts";
-// T3 migrations 125-127 follow the immutable Scient ledger.
-import Migration0130 from "./Migrations/130_WorkflowRunReferenceLookup.ts";
-import Migration0131 from "./Migrations/131_ScheduledTaskPendingOutcome.ts";
-import Migration0132 from "./Migrations/132_ScheduledRunPromptIndex.ts";
-import Migration0133 from "./Migrations/133_RunRestartContinuationIndex.ts";
-import Migration0134 from "./Migrations/134_PendingSettleScripts.ts";
-import Migration0135 from "./Migrations/135_CleanMessageSearchIndex.ts";
-import Migration0136 from "./Migrations/136_WorkflowRunResultPreviews.ts";
-// T3's migrations 132 and 133 are renumbered to 137 and 138 because Scient's migration IDs are immutable.
-import Migration0137 from "./Migrations/137_DropCommandReceiptSequenceIndex.ts";
-import Migration0138 from "./Migrations/138_StripStoredToolOutputImageBytes.ts";
-// T3's migration 134 is renumbered to 139 because Scient's migration IDs are immutable.
-import Migration0139 from "./Migrations/139_RefreshLinkLabelSearchText.ts";
-import Migration0140 from "./Migrations/140_ScheduledTaskGateScript.ts";
-// T3 migration 136 follows the shipped scheduled-task gate.
-import Migration0141 from "./Migrations/141_DropUnusedNodeAndTurnItemIndexes.ts";
-import Migration0142 from "./Migrations/142_ScheduledTaskOrigin.ts";
-// T3's migration 137 is renumbered to 143 because Scient's migration IDs are immutable.
-import Migration0143 from "./Migrations/143_EffectClaimIndex.ts";
-import Migration0144 from "./Migrations/144_ActiveShellIndexDelegatedFrom.ts";
-import Migration0145 from "./Migrations/145_TurnItemFoldPlanningIndexes.ts";
-import Migration0146 from "./Migrations/146_LimitRecoveryWakeIndex.ts";
-import Migration0147 from "./Migrations/147_PendingHandoffIndex.ts";
-import Migration0148 from "./Migrations/148_ThreadWorktreeLookupIndex.ts";
-import Migration0149 from "./Migrations/149_IssueThreadIndex.ts";
-// T3's migrations 144-146 are renumbered to 150-152 because Scient already recorded 144-149.
-import Migration0150 from "./Migrations/150_ScheduledTaskSendMode.ts";
-import Migration0151 from "./Migrations/151_SubagentResultTransferIndex.ts";
-import Migration0152 from "./Migrations/152_EffectOutboxPruneIndex.ts";
-// T3's migration 147 is renumbered to 153 because Scient already recorded 147-152.
-import Migration0153 from "./Migrations/153_WorkflowStepThreadIndex.ts";
-import Migration0154 from "./Migrations/154_PackedHistory.ts";
-import Migration0155 from "./Migrations/155_FramedHandoffs.ts";
-import Migration0156 from "./Migrations/156_PackedHistoryGuards.ts";
-import Migration0157 from "./Migrations/157_HomeWidgets.ts";
-import Migration0158 from "./Migrations/158_HomeWidgetInlineWorkOutput.ts";
-// SCIENT-FORK:END
 // SCIENT-FORK:START — immutable owned migration identities.
 import { scientMigrationLedgerProblem } from "./scientMigrationLedger.ts";
 // SCIENT-FORK:END
 
 export const migrationEntries = [
-  [1, "OrchestrationEvents", Migration0001],
-  [2, "OrchestrationCommandReceipts", Migration0002],
-  [3, "CheckpointDiffBlobs", Migration0003],
-  [4, "ProviderSessionRuntime", Migration0004],
-  [5, "Projections", Migration0005],
-  [6, "ProjectionThreadSessionRuntimeModeColumns", Migration0006],
-  [7, "ProjectionThreadMessageAttachments", Migration0007],
-  [8, "ProjectionThreadActivitySequence", Migration0008],
-  [9, "ProviderSessionRuntimeMode", Migration0009],
-  [10, "ProjectionThreadsRuntimeMode", Migration0010],
-  [11, "OrchestrationThreadCreatedRuntimeMode", Migration0011],
-  [12, "ProjectionThreadsInteractionMode", Migration0012],
-  [13, "ProjectionThreadProposedPlans", Migration0013],
-  [14, "ProjectionThreadProposedPlanImplementation", Migration0014],
-  [15, "ProjectionTurnsSourceProposedPlan", Migration0015],
-  [16, "CanonicalizeModelSelections", Migration0016],
-  [17, "ProjectionThreadsArchivedAt", Migration0017],
-  [18, "ProjectionThreadsArchivedAtIndex", Migration0018],
-  [19, "ProjectionSnapshotLookupIndexes", Migration0019],
-  [20, "AuthAccessManagement", Migration0020],
-  [21, "AuthSessionClientMetadata", Migration0021],
-  [22, "AuthSessionLastConnectedAt", Migration0022],
-  [23, "ProjectionThreadShellSummary", Migration0023],
-  [24, "BackfillProjectionThreadShellSummary", Migration0024],
-  [25, "CleanupInvalidProjectionPendingApprovals", Migration0025],
-  [26, "CanonicalizeModelSelectionOptions", Migration0026],
-  [27, "ProviderSessionRuntimeInstanceId", Migration0027],
-  [28, "ProjectionThreadSessionInstanceId", Migration0028],
-  [29, "ProjectionThreadDetailOrderingIndexes", Migration0029],
-  [30, "ProjectionThreadShellArchiveIndexes", Migration0030],
-  [31, "AuthAuthorizationScopes", Migration0031],
-  [32, "AuthPairingProofKeyThumbprint", Migration0032],
-  [33, "ProjectionThreadsSettled", Migration0033],
-  [34, "ProjectionThreadsSnoozed", Migration0034],
-  [35, "ProjectionThreadTitleRegeneration", Migration0035],
-  [36, "ProjectionThreadsPinned", Migration0036],
-  [37, "ProjectionTurnsKeysetIndex", Migration0037],
-  [38, "ProjectionThreadsPinOrderKey", Migration0038],
-  [39, "ProjectionProjectsDefaultThreadEnvMode", Migration0039],
-  [40, "ProjectionProjectFaviconPath", Migration0040],
-  [41, "ProjectlessThreads", Migration0041],
-  [42, "AuthSessionClientConnection", Migration0042],
-  [43, "RetireProjectlessThreads", Migration0043],
-  [44, "ProjectionThreadLinkedPullRequest", Migration0044],
-  [45, "ProjectionThreadsUnsettledAt", Migration0045],
-  [46, "ClearAutomaticProjectModelDefaults", Migration0046],
-  [47, "ProjectionProjectsAutoPull", Migration0047],
-  [48, "RepairAutomaticSettlementTimestamps", Migration0048],
-  [49, "ProjectionProjectIcon", Migration0049],
+  [1, "OrchestrationEvents", () => import("./Migrations/001_OrchestrationEvents.ts")],
+  [
+    2,
+    "OrchestrationCommandReceipts",
+    () => import("./Migrations/002_OrchestrationCommandReceipts.ts"),
+  ],
+  [3, "CheckpointDiffBlobs", () => import("./Migrations/003_CheckpointDiffBlobs.ts")],
+  [4, "ProviderSessionRuntime", () => import("./Migrations/004_ProviderSessionRuntime.ts")],
+  [5, "Projections", () => import("./Migrations/005_Projections.ts")],
+  [
+    6,
+    "ProjectionThreadSessionRuntimeModeColumns",
+    () => import("./Migrations/006_ProjectionThreadSessionRuntimeModeColumns.ts"),
+  ],
+  [
+    7,
+    "ProjectionThreadMessageAttachments",
+    () => import("./Migrations/007_ProjectionThreadMessageAttachments.ts"),
+  ],
+  [
+    8,
+    "ProjectionThreadActivitySequence",
+    () => import("./Migrations/008_ProjectionThreadActivitySequence.ts"),
+  ],
+  [9, "ProviderSessionRuntimeMode", () => import("./Migrations/009_ProviderSessionRuntimeMode.ts")],
+  [
+    10,
+    "ProjectionThreadsRuntimeMode",
+    () => import("./Migrations/010_ProjectionThreadsRuntimeMode.ts"),
+  ],
+  [
+    11,
+    "OrchestrationThreadCreatedRuntimeMode",
+    () => import("./Migrations/011_OrchestrationThreadCreatedRuntimeMode.ts"),
+  ],
+  [
+    12,
+    "ProjectionThreadsInteractionMode",
+    () => import("./Migrations/012_ProjectionThreadsInteractionMode.ts"),
+  ],
+  [
+    13,
+    "ProjectionThreadProposedPlans",
+    () => import("./Migrations/013_ProjectionThreadProposedPlans.ts"),
+  ],
+  [
+    14,
+    "ProjectionThreadProposedPlanImplementation",
+    () => import("./Migrations/014_ProjectionThreadProposedPlanImplementation.ts"),
+  ],
+  [
+    15,
+    "ProjectionTurnsSourceProposedPlan",
+    () => import("./Migrations/015_ProjectionTurnsSourceProposedPlan.ts"),
+  ],
+  [
+    16,
+    "CanonicalizeModelSelections",
+    () => import("./Migrations/016_CanonicalizeModelSelections.ts"),
+  ],
+  [
+    17,
+    "ProjectionThreadsArchivedAt",
+    () => import("./Migrations/017_ProjectionThreadsArchivedAt.ts"),
+  ],
+  [
+    18,
+    "ProjectionThreadsArchivedAtIndex",
+    () => import("./Migrations/018_ProjectionThreadsArchivedAtIndex.ts"),
+  ],
+  [
+    19,
+    "ProjectionSnapshotLookupIndexes",
+    () => import("./Migrations/019_ProjectionSnapshotLookupIndexes.ts"),
+  ],
+  [20, "AuthAccessManagement", () => import("./Migrations/020_AuthAccessManagement.ts")],
+  [21, "AuthSessionClientMetadata", () => import("./Migrations/021_AuthSessionClientMetadata.ts")],
+  [
+    22,
+    "AuthSessionLastConnectedAt",
+    () => import("./Migrations/022_AuthSessionLastConnectedAt.ts"),
+  ],
+  [
+    23,
+    "ProjectionThreadShellSummary",
+    () => import("./Migrations/023_ProjectionThreadShellSummary.ts"),
+  ],
+  [
+    24,
+    "BackfillProjectionThreadShellSummary",
+    () => import("./Migrations/024_BackfillProjectionThreadShellSummary.ts"),
+  ],
+  [
+    25,
+    "CleanupInvalidProjectionPendingApprovals",
+    () => import("./Migrations/025_CleanupInvalidProjectionPendingApprovals.ts"),
+  ],
+  [
+    26,
+    "CanonicalizeModelSelectionOptions",
+    () => import("./Migrations/026_CanonicalizeModelSelectionOptions.ts"),
+  ],
+  [
+    27,
+    "ProviderSessionRuntimeInstanceId",
+    () => import("./Migrations/027_ProviderSessionRuntimeInstanceId.ts"),
+  ],
+  [
+    28,
+    "ProjectionThreadSessionInstanceId",
+    () => import("./Migrations/028_ProjectionThreadSessionInstanceId.ts"),
+  ],
+  [
+    29,
+    "ProjectionThreadDetailOrderingIndexes",
+    () => import("./Migrations/029_ProjectionThreadDetailOrderingIndexes.ts"),
+  ],
+  [
+    30,
+    "ProjectionThreadShellArchiveIndexes",
+    () => import("./Migrations/030_ProjectionThreadShellArchiveIndexes.ts"),
+  ],
+  [31, "AuthAuthorizationScopes", () => import("./Migrations/031_AuthAuthorizationScopes.ts")],
+  [
+    32,
+    "AuthPairingProofKeyThumbprint",
+    () => import("./Migrations/032_AuthPairingProofKeyThumbprint.ts"),
+  ],
+  [33, "ProjectionThreadsSettled", () => import("./Migrations/033_ProjectionThreadsSettled.ts")],
+  [34, "ProjectionThreadsSnoozed", () => import("./Migrations/034_ProjectionThreadsSnoozed.ts")],
+  [
+    35,
+    "ProjectionThreadTitleRegeneration",
+    () => import("./Migrations/035_ProjectionThreadTitleRegeneration.ts"),
+  ],
+  [36, "ProjectionThreadsPinned", () => import("./Migrations/036_ProjectionThreadsPinned.ts")],
+  [
+    37,
+    "ProjectionTurnsKeysetIndex",
+    () => import("./Migrations/037_ProjectionTurnsKeysetIndex.ts"),
+  ],
+  [
+    38,
+    "ProjectionThreadsPinOrderKey",
+    () => import("./Migrations/038_ProjectionThreadsPinOrderKey.ts"),
+  ],
+  [
+    39,
+    "ProjectionProjectsDefaultThreadEnvMode",
+    () => import("./Migrations/039_ProjectionProjectsDefaultThreadEnvMode.ts"),
+  ],
+  [
+    40,
+    "ProjectionProjectFaviconPath",
+    () => import("./Migrations/040_ProjectionProjectFaviconPath.ts"),
+  ],
+  [41, "ProjectlessThreads", () => import("./Migrations/041_ProjectlessThreads.ts")],
+  [
+    42,
+    "AuthSessionClientConnection",
+    () => import("./Migrations/042_AuthSessionClientConnection.ts"),
+  ],
+  [43, "RetireProjectlessThreads", () => import("./Migrations/043_RetireProjectlessThreads.ts")],
+  [
+    44,
+    "ProjectionThreadLinkedPullRequest",
+    () => import("./Migrations/044_ProjectionThreadLinkedPullRequest.ts"),
+  ],
+  [
+    45,
+    "ProjectionThreadsUnsettledAt",
+    () => import("./Migrations/045_ProjectionThreadsUnsettledAt.ts"),
+  ],
+  [
+    46,
+    "ClearAutomaticProjectModelDefaults",
+    () => import("./Migrations/046_ClearAutomaticProjectModelDefaults.ts"),
+  ],
+  [
+    47,
+    "ProjectionProjectsAutoPull",
+    () => import("./Migrations/047_ProjectionProjectsAutoPull.ts"),
+  ],
+  [
+    48,
+    "RepairAutomaticSettlementTimestamps",
+    () => import("./Migrations/048_RepairAutomaticSettlementTimestamps.ts"),
+  ],
+  [49, "ProjectionProjectIcon", () => import("./Migrations/049_ProjectionProjectIcon.ts")],
   // 50 was used by the retired development-only ProjectionSessionErrorReason.
   // Never reuse recorded IDs: the runner advances past the highest recorded ID.
-  [51, "ProjectionThreadBranchPullRequest", Migration0051],
-  [52, "ProjectionThreadsActiveOrderKey", Migration0052],
+  [
+    51,
+    "ProjectionThreadBranchPullRequest",
+    () => import("./Migrations/051_ProjectionThreadBranchPullRequest.ts"),
+  ],
+  [
+    52,
+    "ProjectionThreadsActiveOrderKey",
+    () => import("./Migrations/052_ProjectionThreadsActiveOrderKey.ts"),
+  ],
   // T3's migration 50 follows Scient's immutable history at the next free ID.
-  [53, "ProjectionThreadPullRequests", Migration0053],
+  [
+    53,
+    "ProjectionThreadPullRequests",
+    () => import("./Migrations/053_ProjectionThreadPullRequests.ts"),
+  ],
   // T3's migration 51 follows Scient's immutable migration sequence.
-  [54, "ProjectionThreadMessageContext", Migration0054],
+  [
+    54,
+    "ProjectionThreadMessageContext",
+    () => import("./Migrations/054_ProjectionThreadMessageContext.ts"),
+  ],
   // T3's migration 52 follows Scient's immutable migration sequence.
-  [55, "ProjectionThreadTitleState", Migration0055],
+  [
+    55,
+    "ProjectionThreadTitleState",
+    () => import("./Migrations/055_ProjectionThreadTitleState.ts"),
+  ],
   // T3's migration 53 follows Scient's immutable migration sequence.
-  [56, "PullRequestFilesViewed", Migration0056],
+  [56, "PullRequestFilesViewed", () => import("./Migrations/056_PullRequestFilesViewed.ts")],
   // T3's migration 54 follows Scient's immutable migration sequence.
-  [57, "ProjectionThreadsAutoSettleDisabledAt", Migration0057],
+  [
+    57,
+    "ProjectionThreadsAutoSettleDisabledAt",
+    () => import("./Migrations/057_ProjectionThreadsAutoSettleDisabledAt.ts"),
+  ],
   // SCIENT-FORK:START — durable thread section membership.
-  [58, "ProjectionThreadSections", Migration0058],
+  [58, "ProjectionThreadSections", () => import("./Migrations/058_ProjectionThreadSections.ts")],
   // SCIENT-FORK:END
   // T3's migration 55 lands at the next free ID. Scient already recorded 055 and
   // 056, and a recorded ID is immutable: reusing one would silently skip this
   // migration on every existing database.
-  [59, "OrchestrationV2", Migration0059],
+  [59, "OrchestrationV2", () => import("./Migrations/059_OrchestrationV2.ts")],
   // T3's migration 56 follows Scient's immutable migration sequence.
-  [60, "RemoveRedundantProjectionIndexes", Migration0060],
-  [61, "ScheduledTaskWebhooks", Migration0061],
-  [62, "WebhookRelayDeliveries", Migration0062],
-  [63, "McpAppModelContext", Migration0063],
-  [64, "ThreadSnapshotWindowIndexes", Migration0064],
-  [65, "PullRequestReviewGuides", Migration0065],
-  [66, "ThreadFailureLookupIndex", Migration0066],
-  [67, "DropUnusedV1Projections", Migration0067],
+  [
+    60,
+    "RemoveRedundantProjectionIndexes",
+    () => import("./Migrations/060_RemoveRedundantProjectionIndexes.ts"),
+  ],
+  [61, "ScheduledTaskWebhooks", () => import("./Migrations/061_ScheduledTaskWebhooks.ts")],
+  [62, "WebhookRelayDeliveries", () => import("./Migrations/062_WebhookRelayDeliveries.ts")],
+  [63, "McpAppModelContext", () => import("./Migrations/063_McpAppModelContext.ts")],
+  [
+    64,
+    "ThreadSnapshotWindowIndexes",
+    () => import("./Migrations/064_ThreadSnapshotWindowIndexes.ts"),
+  ],
+  [65, "PullRequestReviewGuides", () => import("./Migrations/065_PullRequestReviewGuides.ts")],
+  [66, "ThreadFailureLookupIndex", () => import("./Migrations/066_ThreadFailureLookupIndex.ts")],
+  [67, "DropUnusedV1Projections", () => import("./Migrations/067_DropUnusedV1Projections.ts")],
   // SCIENT-FORK:START — immutable migration numbering.
-  [68, "CanonicalizeThreadPullRequestLinks", Migration0068],
-  [69, "CodexUsageNativeTurnIndex", Migration0069],
-  [70, "RepairClientSettlementTimestamps", Migration0070],
-  [71, "WebhookDedupe", Migration0071],
-  [72, "ShellStopRequestIndex", Migration0072],
+  [
+    68,
+    "CanonicalizeThreadPullRequestLinks",
+    () => import("./Migrations/068_CanonicalizeThreadPullRequestLinks.ts"),
+  ],
+  [69, "CodexUsageNativeTurnIndex", () => import("./Migrations/069_CodexUsageNativeTurnIndex.ts")],
+  [
+    70,
+    "RepairClientSettlementTimestamps",
+    () => import("./Migrations/070_RepairClientSettlementTimestamps.ts"),
+  ],
+  [71, "WebhookDedupe", () => import("./Migrations/071_WebhookDedupe.ts")],
+  [72, "ShellStopRequestIndex", () => import("./Migrations/072_ShellStopRequestIndex.ts")],
   // T3's migration 69 follows Scient's immutable migration sequence.
-  [73, "ThreadMessageSearch", Migration0073],
+  [73, "ThreadMessageSearch", () => import("./Migrations/073_ThreadMessageSearch.ts")],
   // T3's migrations 70-72 follow Scient's immutable migration sequence.
-  [74, "PeerLinks", Migration0074],
-  [75, "PeerLinkFence", Migration0075],
-  [76, "WaitingLinkRequestIndex", Migration0076],
+  [74, "PeerLinks", () => import("./Migrations/074_PeerLinks.ts")],
+  [75, "PeerLinkFence", () => import("./Migrations/075_PeerLinkFence.ts")],
+  [76, "WaitingLinkRequestIndex", () => import("./Migrations/076_WaitingLinkRequestIndex.ts")],
   // T3's migration 73 follows Scient's immutable migration sequence.
-  [77, "ActiveTurnItemIndexes", Migration0077],
-  [78, "ExcludeAttachmentPlaceholdersFromSearch", Migration0078],
-  [79, "SubagentDeliveryState", Migration0079],
-  [80, "ProjectionProjectsPinArchive", Migration0080],
+  [77, "ActiveTurnItemIndexes", () => import("./Migrations/077_ActiveTurnItemIndexes.ts")],
+  [
+    78,
+    "ExcludeAttachmentPlaceholdersFromSearch",
+    () => import("./Migrations/078_ExcludeAttachmentPlaceholdersFromSearch.ts"),
+  ],
+  [79, "SubagentDeliveryState", () => import("./Migrations/079_SubagentDeliveryState.ts")],
+  [
+    80,
+    "ProjectionProjectsPinArchive",
+    () => import("./Migrations/080_ProjectionProjectsPinArchive.ts"),
+  ],
   // T3's migration 77 follows Scient's immutable migration sequence.
-  [81, "RepairBooleanSettledOverride", Migration0081],
+  [
+    81,
+    "RepairBooleanSettledOverride",
+    () => import("./Migrations/081_RepairBooleanSettledOverride.ts"),
+  ],
   // T3's migration 78 follows Scient's immutable migration sequence.
-  [82, "DropOrchestrationEventCorrelationIndex", Migration0082],
+  [
+    82,
+    "DropOrchestrationEventCorrelationIndex",
+    () => import("./Migrations/082_DropOrchestrationEventCorrelationIndex.ts"),
+  ],
   // T3's migration 79 follows Scient's immutable migration sequence.
-  [83, "DelegatedRecoveryIndexes", Migration0083],
+  [83, "DelegatedRecoveryIndexes", () => import("./Migrations/083_DelegatedRecoveryIndexes.ts")],
   // T3's migration 80 follows Scient's immutable migration sequence.
-  [84, "ScheduledTaskThreadMode", Migration0084],
+  [84, "ScheduledTaskThreadMode", () => import("./Migrations/084_ScheduledTaskThreadMode.ts")],
   // T3's migrations 81-82 follow Scient's immutable migration sequence.
-  [85, "ProjectionMessageSearchText", Migration0085],
-  [86, "TurnItemConversationIndex", Migration0086],
+  [
+    85,
+    "ProjectionMessageSearchText",
+    () => import("./Migrations/085_ProjectionMessageSearchText.ts"),
+  ],
+  [86, "TurnItemConversationIndex", () => import("./Migrations/086_TurnItemConversationIndex.ts")],
   // T3's migrations 83-86 follow Scient's immutable migration sequence.
-  [87, "CommandReadIndexes", Migration0087],
-  [88, "LastExecutedRunIndex", Migration0088],
-  [89, "TurnItemCounts", Migration0089],
-  [90, "QueuedTurnInputIndex", Migration0090],
+  [87, "CommandReadIndexes", () => import("./Migrations/087_CommandReadIndexes.ts")],
+  [88, "LastExecutedRunIndex", () => import("./Migrations/088_LastExecutedRunIndex.ts")],
+  [89, "TurnItemCounts", () => import("./Migrations/089_TurnItemCounts.ts")],
+  [90, "QueuedTurnInputIndex", () => import("./Migrations/090_QueuedTurnInputIndex.ts")],
   // T3's migrations 87-89 follow Scient's immutable migration sequence.
-  [91, "ProjectionProjectsCustomTitle", Migration0091],
-  [92, "TurnItemTypeStatusIndex", Migration0092],
-  [93, "ShellThreadReadIndexes", Migration0093],
+  [
+    91,
+    "ProjectionProjectsCustomTitle",
+    () => import("./Migrations/091_ProjectionProjectsCustomTitle.ts"),
+  ],
+  [92, "TurnItemTypeStatusIndex", () => import("./Migrations/092_TurnItemTypeStatusIndex.ts")],
+  [93, "ShellThreadReadIndexes", () => import("./Migrations/093_ShellThreadReadIndexes.ts")],
   // T3's migrations 90-91 follow Scient's immutable migration sequence.
-  [94, "AuthConnectDevices", Migration0094],
-  [95, "AuthConnectDeniedRequests", Migration0095],
+  [94, "AuthConnectDevices", () => import("./Migrations/094_AuthConnectDevices.ts")],
+  [95, "AuthConnectDeniedRequests", () => import("./Migrations/095_AuthConnectDeniedRequests.ts")],
   // T3's migrations 92-94 follow Scient's immutable migration sequence.
-  [96, "QueuedTurnInputIndexJsonValid", Migration0096],
-  [97, "ProviderTurnAttemptIndex", Migration0097],
-  [98, "TurnItemMessageOrdinalIndex", Migration0098],
+  [
+    96,
+    "QueuedTurnInputIndexJsonValid",
+    () => import("./Migrations/096_QueuedTurnInputIndexJsonValid.ts"),
+  ],
+  [97, "ProviderTurnAttemptIndex", () => import("./Migrations/097_ProviderTurnAttemptIndex.ts")],
+  [
+    98,
+    "TurnItemMessageOrdinalIndex",
+    () => import("./Migrations/098_TurnItemMessageOrdinalIndex.ts"),
+  ],
   // T3's migration 95 follows Scient's immutable migration sequence.
-  [99, "TurnItemInlineWorkOutput", Migration0099],
+  [99, "TurnItemInlineWorkOutput", () => import("./Migrations/099_TurnItemInlineWorkOutput.ts")],
   // T3's migration 96 follows Scient's immutable migration sequence.
-  [100, "RepairStaleTitleRegeneration", Migration0100],
+  [
+    100,
+    "RepairStaleTitleRegeneration",
+    () => import("./Migrations/100_RepairStaleTitleRegeneration.ts"),
+  ],
   // T3's migrations 97-98 follow Scient's immutable migration sequence.
-  [101, "IssueTrackerBindings", Migration0101],
-  [102, "ActiveShellIndexIndexes", Migration0102],
+  [101, "IssueTrackerBindings", () => import("./Migrations/101_IssueTrackerBindings.ts")],
+  [102, "ActiveShellIndexIndexes", () => import("./Migrations/102_ActiveShellIndexIndexes.ts")],
   // T3's migration 99 follows Scient's immutable migration sequence.
-  [103, "BackgroundRecoveryIndexes", Migration0103],
+  [103, "BackgroundRecoveryIndexes", () => import("./Migrations/103_BackgroundRecoveryIndexes.ts")],
   // T3's migrations 100-102 follow Scient's immutable migration sequence.
-  [104, "TurnStartReadIndexes", Migration0104],
-  [105, "DelegatedTaskReadIndexes", Migration0105],
-  [106, "ThreadItemCounts", Migration0106],
+  [104, "TurnStartReadIndexes", () => import("./Migrations/104_TurnStartReadIndexes.ts")],
+  [105, "DelegatedTaskReadIndexes", () => import("./Migrations/105_DelegatedTaskReadIndexes.ts")],
+  [106, "ThreadItemCounts", () => import("./Migrations/106_ThreadItemCounts.ts")],
   // T3's migrations 103-105 follow Scient's immutable migration sequence.
-  [107, "IssueTrackerAdditionalScopes", Migration0107],
-  [108, "ProjectionProjectsTrackedFolders", Migration0108],
-  [109, "TaskFolders", Migration0109],
+  [
+    107,
+    "IssueTrackerAdditionalScopes",
+    () => import("./Migrations/107_IssueTrackerAdditionalScopes.ts"),
+  ],
+  [
+    108,
+    "ProjectionProjectsTrackedFolders",
+    () => import("./Migrations/108_ProjectionProjectsTrackedFolders.ts"),
+  ],
+  [109, "TaskFolders", () => import("./Migrations/109_TaskFolders.ts")],
   // T3's migrations 106-107 follow Scient's immutable migration sequence.
-  [110, "WorktreePathKeyIndex", Migration0110],
-  [111, "DeferredSlashCommandIndex", Migration0111],
+  [110, "WorktreePathKeyIndex", () => import("./Migrations/110_WorktreePathKeyIndex.ts")],
+  [111, "DeferredSlashCommandIndex", () => import("./Migrations/111_DeferredSlashCommandIndex.ts")],
   // T3's migrations 108-110 follow Scient's immutable migration sequence.
-  [112, "AgentFeedback", Migration0112],
-  [113, "IssueTrackerAccounts", Migration0113],
-  [114, "Workflows", Migration0114],
+  [112, "AgentFeedback", () => import("./Migrations/112_AgentFeedback.ts")],
+  [113, "IssueTrackerAccounts", () => import("./Migrations/113_IssueTrackerAccounts.ts")],
+  [114, "Workflows", () => import("./Migrations/114_Workflows.ts")],
   // T3's migration 111 follows Scient's immutable migration sequence.
-  [115, "SupersededRunAttemptIndex", Migration0115],
+  [115, "SupersededRunAttemptIndex", () => import("./Migrations/115_SupersededRunAttemptIndex.ts")],
   // T3's migrations 112-116 follow Scient's immutable migration sequence.
-  [116, "LayoutCommandApprovals", Migration0116],
-  [117, "WorkflowSkippedRuns", Migration0117],
-  [118, "WorkflowRunIndexes", Migration0118],
-  [119, "WorkflowRunTags", Migration0119],
-  [120, "ForkHistoryMembership", Migration0120],
+  [116, "LayoutCommandApprovals", () => import("./Migrations/116_LayoutCommandApprovals.ts")],
+  [117, "WorkflowSkippedRuns", () => import("./Migrations/117_WorkflowSkippedRuns.ts")],
+  [118, "WorkflowRunIndexes", () => import("./Migrations/118_WorkflowRunIndexes.ts")],
+  [119, "WorkflowRunTags", () => import("./Migrations/119_WorkflowRunTags.ts")],
+  [120, "ForkHistoryMembership", () => import("./Migrations/120_ForkHistoryMembership.ts")],
   // T3's migrations 117-119 follow Scient's immutable migration sequence.
-  [121, "WorkflowMailSender", Migration0121],
-  [122, "WorkflowPools", Migration0122],
-  [123, "WorkflowRunSubject", Migration0123],
-  [124, "GuardMessageSearchTriggers", Migration0124],
-  [125, "PeerLinkReachabilityErrors", Migration0125],
+  [121, "WorkflowMailSender", () => import("./Migrations/121_WorkflowMailSender.ts")],
+  [122, "WorkflowPools", () => import("./Migrations/122_WorkflowPools.ts")],
+  [123, "WorkflowRunSubject", () => import("./Migrations/123_WorkflowRunSubject.ts")],
+  [
+    124,
+    "GuardMessageSearchTriggers",
+    () => import("./Migrations/124_GuardMessageSearchTriggers.ts"),
+  ],
+  [
+    125,
+    "PeerLinkReachabilityErrors",
+    () => import("./Migrations/125_PeerLinkReachabilityErrors.ts"),
+  ],
   // T3's migration 121 follows Scient's immutable migration sequence.
-  [126, "AgentFeedbackErrorCode", Migration0126],
-  [127, "WorkflowOpenedRunReceipts", Migration0127],
+  [126, "AgentFeedbackErrorCode", () => import("./Migrations/126_AgentFeedbackErrorCode.ts")],
+  [127, "WorkflowOpenedRunReceipts", () => import("./Migrations/127_WorkflowOpenedRunReceipts.ts")],
   // T3's migrations 123-124 follow Scient's immutable migration sequence.
-  [128, "WorkflowRunTagIndex", Migration0128],
-  [129, "PullRequestThreadIndex", Migration0129],
+  [128, "WorkflowRunTagIndex", () => import("./Migrations/128_WorkflowRunTagIndex.ts")],
+  [129, "PullRequestThreadIndex", () => import("./Migrations/129_PullRequestThreadIndex.ts")],
   // T3's migrations 125-127 follow Scient's immutable migration sequence.
-  [130, "WorkflowRunReferenceLookup", Migration0130],
-  [131, "ScheduledTaskPendingOutcome", Migration0131],
-  [132, "ScheduledRunPromptIndex", Migration0132],
-  [133, "RunRestartContinuationIndex", Migration0133],
-  [134, "PendingSettleScripts", Migration0134],
+  [
+    130,
+    "WorkflowRunReferenceLookup",
+    () => import("./Migrations/130_WorkflowRunReferenceLookup.ts"),
+  ],
+  [
+    131,
+    "ScheduledTaskPendingOutcome",
+    () => import("./Migrations/131_ScheduledTaskPendingOutcome.ts"),
+  ],
+  [132, "ScheduledRunPromptIndex", () => import("./Migrations/132_ScheduledRunPromptIndex.ts")],
+  [
+    133,
+    "RunRestartContinuationIndex",
+    () => import("./Migrations/133_RunRestartContinuationIndex.ts"),
+  ],
+  [134, "PendingSettleScripts", () => import("./Migrations/134_PendingSettleScripts.ts")],
   // T3's migrations 130-131 follow Scient's immutable migration sequence.
-  [135, "CleanMessageSearchIndex", Migration0135],
-  [136, "WorkflowRunResultPreviews", Migration0136],
-  [137, "DropCommandReceiptSequenceIndex", Migration0137],
-  [138, "StripStoredToolOutputImageBytes", Migration0138],
+  [135, "CleanMessageSearchIndex", () => import("./Migrations/135_CleanMessageSearchIndex.ts")],
+  [136, "WorkflowRunResultPreviews", () => import("./Migrations/136_WorkflowRunResultPreviews.ts")],
+  [
+    137,
+    "DropCommandReceiptSequenceIndex",
+    () => import("./Migrations/137_DropCommandReceiptSequenceIndex.ts"),
+  ],
+  [
+    138,
+    "StripStoredToolOutputImageBytes",
+    () => import("./Migrations/138_StripStoredToolOutputImageBytes.ts"),
+  ],
   // T3's migration 134 follows Scient's immutable migration sequence.
-  [139, "RefreshLinkLabelSearchText", Migration0139],
-  [140, "ScheduledTaskGateScript", Migration0140],
-  [141, "DropUnusedNodeAndTurnItemIndexes", Migration0141],
-  [142, "ScheduledTaskOrigin", Migration0142],
-  [143, "EffectClaimIndex", Migration0143],
-  [144, "ActiveShellIndexDelegatedFrom", Migration0144],
-  [145, "TurnItemFoldPlanningIndexes", Migration0145],
-  [146, "LimitRecoveryWakeIndex", Migration0146],
-  [147, "PendingHandoffIndex", Migration0147],
-  [148, "ThreadWorktreeLookupIndex", Migration0148],
-  [149, "IssueThreadIndex", Migration0149],
+  [
+    139,
+    "RefreshLinkLabelSearchText",
+    () => import("./Migrations/139_RefreshLinkLabelSearchText.ts"),
+  ],
+  [140, "ScheduledTaskGateScript", () => import("./Migrations/140_ScheduledTaskGateScript.ts")],
+  [
+    141,
+    "DropUnusedNodeAndTurnItemIndexes",
+    () => import("./Migrations/141_DropUnusedNodeAndTurnItemIndexes.ts"),
+  ],
+  [142, "ScheduledTaskOrigin", () => import("./Migrations/142_ScheduledTaskOrigin.ts")],
+  [143, "EffectClaimIndex", () => import("./Migrations/143_EffectClaimIndex.ts")],
+  [
+    144,
+    "ActiveShellIndexDelegatedFrom",
+    () => import("./Migrations/144_ActiveShellIndexDelegatedFrom.ts"),
+  ],
+  [
+    145,
+    "TurnItemFoldPlanningIndexes",
+    () => import("./Migrations/145_TurnItemFoldPlanningIndexes.ts"),
+  ],
+  [146, "LimitRecoveryWakeIndex", () => import("./Migrations/146_LimitRecoveryWakeIndex.ts")],
+  [147, "PendingHandoffIndex", () => import("./Migrations/147_PendingHandoffIndex.ts")],
+  [148, "ThreadWorktreeLookupIndex", () => import("./Migrations/148_ThreadWorktreeLookupIndex.ts")],
+  [149, "IssueThreadIndex", () => import("./Migrations/149_IssueThreadIndex.ts")],
   // T3's migrations 144-146 follow Scient's immutable migration sequence.
-  [150, "ScheduledTaskSendMode", Migration0150],
-  [151, "SubagentResultTransferIndex", Migration0151],
-  [152, "EffectOutboxPruneIndex", Migration0152],
+  [150, "ScheduledTaskSendMode", () => import("./Migrations/150_ScheduledTaskSendMode.ts")],
+  [
+    151,
+    "SubagentResultTransferIndex",
+    () => import("./Migrations/151_SubagentResultTransferIndex.ts"),
+  ],
+  [152, "EffectOutboxPruneIndex", () => import("./Migrations/152_EffectOutboxPruneIndex.ts")],
   // T3's migration 147 follows Scient's immutable migration sequence.
-  [153, "WorkflowStepThreadIndex", Migration0153],
-  [154, "PackedHistory", Migration0154],
-  [155, "FramedHandoffs", Migration0155],
-  [156, "PackedHistoryGuards", Migration0156],
-  [157, "HomeWidgets", Migration0157],
-  [158, "HomeWidgetInlineWorkOutput", Migration0158],
+  [153, "WorkflowStepThreadIndex", () => import("./Migrations/153_WorkflowStepThreadIndex.ts")],
+  [154, "PackedHistory", () => import("./Migrations/154_PackedHistory.ts")],
+  [155, "FramedHandoffs", () => import("./Migrations/155_FramedHandoffs.ts")],
+  [156, "PackedHistoryGuards", () => import("./Migrations/156_PackedHistoryGuards.ts")],
+  [157, "HomeWidgets", () => import("./Migrations/157_HomeWidgets.ts")],
+  [
+    158,
+    "HomeWidgetInlineWorkOutput",
+    () => import("./Migrations/158_HomeWidgetInlineWorkOutput.ts"),
+  ],
+  // T3's migration 150 follows Scient's immutable migration sequence.
+  [159, "ActiveThreadGroupIndex", () => import("./Migrations/159_ActiveThreadGroupIndex.ts")],
   // SCIENT-FORK:END
 ] as const;
 
@@ -442,13 +514,11 @@ const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
 ]);
 // SCIENT-FORK:END
 
-const makeMigrationLoader = (throughId?: number) =>
-  Migrator.fromRecord(
-    Object.fromEntries(
-      migrationEntries
-        .filter(([id]) => throughId === undefined || id <= throughId)
-        .map(([id, name, migration]) => [`${id}_${name}`, migration]),
-    ),
+const makeMigrationLoader = (throughId?: number): Migrator.Loader<never> =>
+  Effect.succeed(
+    migrationEntries
+      .filter(([id]) => throughId === undefined || id <= throughId)
+      .map(([id, name, load]) => [id, name, Effect.promise(load)] as const),
   );
 
 const FIRST_V2_MIGRATION_ID = 59;

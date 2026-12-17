@@ -281,6 +281,7 @@ const REMOTE_SERVER_INPUTS = new Set([
   // .pnpmfile.cjs reads apps/mobile/package.json during filtered pnpm install.
   "apps/mobile/package.json",
   "apps/web/test/scientCpuThrottle.ts",
+  "apps/web/test/scientIme.ts",
   "third-party-licenses.config.json",
   "apps/mobile/modules/t3-composer-editor/LICENSE",
   "scripts/lib/brand-assets.ts",

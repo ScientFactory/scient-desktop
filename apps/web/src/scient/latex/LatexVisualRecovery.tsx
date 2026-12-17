@@ -22,6 +22,8 @@ interface Props {
   /** Replace the compared file with the recovered work. False when nothing was replaced. */
   readonly onApply: (comparedSource: string) => boolean;
   readonly onDiscard: () => void;
+  /** Read retained writing again once storage has room. Absent when there is nothing to retry. */
+  readonly onRetry?: (() => void) | undefined;
 }
 
 /**
@@ -36,6 +38,7 @@ export function LatexVisualRecoveryBar({
   disabled,
   onApply,
   onDiscard,
+  onRetry,
 }: Props) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
@@ -83,6 +86,11 @@ export function LatexVisualRecoveryBar({
       >
         {open ? gt`Hide` : convertible ? gt`Compare` : gt({ context: "verb" })`View`}
       </button>
+      {onRetry ? (
+        <button type="button" data-wide="" onClick={onRetry}>
+          <T>Retry</T>
+        </button>
+      ) : null}
       <button type="button" data-wide="" onClick={onDiscard}>
         <T>Discard</T>
       </button>
@@ -152,6 +160,11 @@ export function LatexVisualRecoveryBar({
             >
               <T>Copy</T>
             </button>
+            {onRetry ? (
+              <button type="button" data-compact="" onClick={onRetry}>
+                <T>Retry</T>
+              </button>
+            ) : null}
             <button type="button" data-compact="" onClick={onDiscard}>
               <T>Discard</T>
             </button>

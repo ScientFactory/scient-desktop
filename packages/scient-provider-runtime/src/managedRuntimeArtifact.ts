@@ -16,7 +16,6 @@ export const MANAGED_RUNTIME_CATALOG_PROVIDERS = [
   "antigravityAcp",
   "cursor",
   "droid",
-  "grok",
   "pi",
   "omp",
   "scient",

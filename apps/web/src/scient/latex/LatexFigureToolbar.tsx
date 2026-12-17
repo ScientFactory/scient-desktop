@@ -100,6 +100,8 @@ export function LatexFigureToolbar(props: {
   selected: boolean;
   editable: boolean;
   hasCaption: boolean;
+  /** A caption kept as source, shown but not edited here: Caption has no field to open. */
+  captionLocked?: boolean;
   label: string;
   draftKey: string | undefined;
   width: string;
@@ -268,7 +270,7 @@ export function LatexFigureToolbar(props: {
       <button
         className={dockButtonClass()}
         type="button"
-        disabled={disabled}
+        disabled={disabled || props.captionLocked === true}
         aria-label={props.hasCaption ? gt`Edit figure caption` : gt`Add figure caption`}
         onClick={props.onCaption}
       >

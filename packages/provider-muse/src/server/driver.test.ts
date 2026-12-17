@@ -217,3 +217,21 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
       }),
   );
 });
+
+// SCIENT-FORK:START — podcast writing survives the lazy text generation.
+it.layer(layerTest)("MuseDriver podcast text", (it) => {
+  it.effect("exposes podcast writing before its text generation loads", () =>
+    Effect.gen(function* () {
+      const instance = yield* MuseDriver.create({
+        instanceId: ProviderInstanceId.make("muse-podcast"),
+        displayName: "Muse test",
+        enabled: true,
+        environment: [],
+        config: MuseDriver.defaultConfig(),
+      });
+      // The registry advertises podcast writing from the presence of this operation.
+      expect(typeof instance.textGeneration.generatePodcastText).toBe("function");
+    }),
+  );
+});
+// SCIENT-FORK:END

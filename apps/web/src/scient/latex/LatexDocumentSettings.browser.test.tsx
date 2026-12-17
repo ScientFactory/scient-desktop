@@ -3,6 +3,7 @@ import { useLayoutEffect, useState } from "react";
 
 import { expect, it } from "vite-plus/test";
 import { page } from "vitest/browser";
+import { batch, press } from "./latexCdpInput.testkit";
 import { LatexDocumentSettings } from "./LatexDocumentSettings";
 import { updateLatexDocumentSettingsSource } from "./latexDocumentSettingsSource";
 import { latexDocumentLanguage } from "./latexLanguage";
@@ -96,6 +97,22 @@ it("refuses a staged change after the working source changes", async () => {
     );
   await expect.element(page.getByRole("button", { name: "Apply", exact: true })).toBeDisabled();
   expect(_fixture.applyCount).toBe(0);
+});
+
+// Arrow focuses the next choice in its own task, so a Space sent with it presses that choice.
+it("presses the choice an arrow moved to, with both keys in one batch", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  await mount(_fixture);
+  const choice = (name: string) => page.getByRole("radio", { name, exact: true });
+  choice("Portrait").element().focus();
+  await batch([
+    ...press("ArrowRight", "ArrowRight", 39),
+    ...press(" ", "Space", 32, { text: " " }),
+  ]);
+  await expect.element(choice("Landscape")).toHaveAttribute("aria-checked", "true");
+  await expect.element(choice("Landscape")).toHaveFocus();
 });
 
 function _createFixture() {

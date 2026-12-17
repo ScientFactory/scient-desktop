@@ -154,6 +154,7 @@ A few settings need care:
   or pin single fields with [`providers.instances`](#providers). Scient refuses a lock on one
   field inside an instance. A whole-instance lock covers only that instance; to cover every
   instance of a provider, use `providers.instances`.
+- A locked object also locks the fields you leave out, at their defaults. This includes fields a later version adds.
 
 ## Limits
 
@@ -275,7 +276,7 @@ so restart Scient after that.
 ### Providers
 
 `providers.allowedDrivers` lists the providers that may run, by ID: `codex` (Codex),
-`claudeAgent` (Claude), `cursor` (Cursor), `grok` (Grok), `opencode` (OpenCode), `antigravity`
+`claudeAgent` (Claude), `cursor` (Grok Build), `opencode` (OpenCode), `antigravity`
 (Antigravity), `fx` (fx), `kiro` (Kiro), `pi` (Pi), `muse` (Muse Code), `droid` (Droid), `omp`
 (Oh My Pi), `scient` (Scient Agent), and `acpRegistry` (ACP Registry).
 `scient policy check` rejects an ID this version does not know. Threads on other providers stay,

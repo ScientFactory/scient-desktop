@@ -110,7 +110,7 @@ describe("managed runtime version policy", () => {
       }),
     ).toBe("newer");
     expect(
-      compareManagedRuntimeVersions({ provider: "grok", current: "1.0.5", candidate: "1.0.4" }),
+      compareManagedRuntimeVersions({ provider: "pi", current: "1.0.5", candidate: "1.0.4" }),
     ).toBe("older");
     expect(
       compareManagedRuntimeVersions({

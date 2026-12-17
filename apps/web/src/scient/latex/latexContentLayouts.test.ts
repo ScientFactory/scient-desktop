@@ -1,17 +1,14 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import { walk as descendants, project, resave } from "./latexVisualDocument.testkit";
 import template from "./fixtures/mock-medical-article.tex?raw";
 import { projectLatexVisualDocument, applyLatexVisualDocumentChange } from "./latexVisualDocument";
 import { latexContentHeadingMacros } from "./latexContentLayouts";
 
 const document = (body: string, preamble = "") =>
   `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}`;
-function descendants(node: JSONContent): JSONContent[] {
-  return [node, ...(node.content ?? []).flatMap(descendants)];
-}
 function change(source: string, edit: (nodes: JSONContent[]) => void) {
-  const projection = projectLatexVisualDocument(source);
-  const content = structuredClone(projection.content);
+  const { projection, content } = project(source);
   edit(descendants(content));
   return applyLatexVisualDocumentChange(source, projection, content);
 }
@@ -28,9 +25,7 @@ describe("complete source-owned content layouts", () => {
     ).toBe(true);
     expect(nodes.some((node) => node.text?.includes("Adjusted mean difference"))).toBe(true);
     expect(nodes.some((node) => node.text === "]")).toBe(false);
-    expect(applyLatexVisualDocumentChange(template, projection, projection.content)?.source).toBe(
-      template,
-    );
+    expect(resave(template, projection)?.source).toBe(template);
   });
   it("patches a heading argument while retaining its macro definition and unrelated source", () => {
     const result = change(template, (nodes) => {
@@ -93,7 +88,7 @@ Following paragraph.`,
     const source = document(
       String.raw`\unsupportedHeading{Heading}
 Following paragraph.`,
-      String.raw`\newcommand{\unsupportedHeading}[1]{\framebox{#1}}`,
+      String.raw`\newcommand{\unsupportedHeading}[1]{\mysteryframe{#1}}`,
     );
     const projection = projectLatexVisualDocument(source);
     expect(projection.blocks[0]?.source).toBe(String.raw`\unsupportedHeading{Heading}`);

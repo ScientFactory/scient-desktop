@@ -1,3 +1,4 @@
+import { latexDisplayMathKind } from "./latexDisplayMathKinds";
 import { matrixAt } from "../math/input/matrix";
 
 interface NumberingCommand {
@@ -42,6 +43,12 @@ function mathRows(body: string): MathRow[] | null {
       if (command?.from === at) {
         at = command.to;
         commandIndex++;
+        // A hidden command must not join a control word to the letter after it; the
+        // drawing-only space maps to the command, so an edit touching it is refused.
+        if (/\\[A-Za-z]+$/u.test(visible) && /^[\p{L}\p{M}]/u.test(source.slice(at))) {
+          positions.push(command.from);
+          visible += " ";
+        }
       } else {
         positions.push(at);
         visible += source[at++];
@@ -128,20 +135,20 @@ export function mathRowSourceRange(
   let to = source.trimEnd().length;
   for (let depth = 0; depth < 8; depth++) {
     const raw = source.slice(from, to);
-    const opening = /^\\begin\{(align\*?|gather\*?|aligned|gathered|split|equation\*?)\}/u.exec(
-      raw,
-    );
+    const named = /^\\begin\{([A-Za-z]+\*?)\}/u.exec(raw);
+    const opening =
+      named &&
+      (/^(?:aligned|gathered|split)$/u.test(named[1]!) ||
+        latexDisplayMathKind(named[1])?.editable === true)
+        ? named
+        : null;
     const head =
       opening?.[0] ?? (raw.startsWith("\\[") ? "\\[" : raw.startsWith("$$") ? "$$" : null);
     const tail = opening ? `\\end{${opening[1]}}` : head === "\\[" ? "\\]" : "$$";
     if (!head || !raw.endsWith(tail)) return null;
     from += head.length;
     to -= tail.length;
-    const displayed = opening?.[1]?.startsWith("align")
-      ? "aligned"
-      : opening?.[1]?.startsWith("gather")
-        ? "gathered"
-        : opening?.[1];
+    const displayed = latexDisplayMathKind(opening?.[1])?.field?.name ?? opening?.[1];
     if (displayed === environment) {
       const rows = mathRows(source.slice(from, to));
       if (!rows || rows.length !== rowCount || !rows[row]) return null;

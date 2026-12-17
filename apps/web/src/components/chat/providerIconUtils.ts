@@ -24,7 +24,6 @@ function iconFromPackage(driverKind: ProviderDriverKind): Icon {
     icon ? createElement(ProviderPackageIcon, { icon, ...props }) : null;
 }
 
-const GrokPackageIcon = iconFromPackage(ProviderDriverKind.make("grok"));
 const MusePackageIcon = iconFromPackage(ProviderDriverKind.make("muse"));
 const OpenCodePackageIcon = iconFromPackage(ProviderDriverKind.make("opencode"));
 
@@ -33,7 +32,6 @@ export const PROVIDER_ICON_BY_PROVIDER: Partial<Record<ProviderDriverKind, Icon>
   [ProviderDriverKind.make("claudeAgent")]: ClaudeAI,
   [ProviderDriverKind.make("opencode")]: OpenCodePackageIcon,
   [ProviderDriverKind.make("cursor")]: CursorIcon,
-  [ProviderDriverKind.make("grok")]: GrokPackageIcon,
   [ProviderDriverKind.make("muse")]: MusePackageIcon,
   [ProviderDriverKind.make("droid")]: DroidIcon,
   [ProviderDriverKind.make("pi")]: PiIcon,

@@ -1,0 +1,66 @@
+/* An environment Visual has no rule for: a thin side rule and one muted label, nothing more. */
+.scient-latex-environment-container {
+  display: flow-root;
+  min-width: 0;
+  margin-block: 0.4em;
+  padding-inline-start: 0.7em;
+  border-inline-start: 1px solid rgb(99 117 138 / 0.32);
+}
+/* A solution or answer: a box of its own, so it never reads as the paper's ordinary text. */
+.scient-latex-environment-container[data-latex-solution] {
+  padding: 0.35em 0.7em 0.5em;
+  border: 1px dashed rgb(47 133 90 / 0.5);
+  border-radius: 4px;
+  background: rgb(47 133 90 / 0.05);
+}
+/* One the document does not print here (no answers, written to a file) is muted. */
+.scient-latex-environment-container[data-latex-hidden] {
+  opacity: 0.6;
+}
+.scient-latex-environment-label {
+  font: 10px/1.4 var(--font-sans);
+  color: #7a8899;
+  user-select: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-indent: 0;
+  text-align: start;
+}
+.scient-latex-environment-label > span {
+  margin-inline-start: 0.4em;
+  font-family: var(--font-mono);
+}
+.scient-latex-environment-body > div > p:first-child {
+  margin-block-start: 0;
+}
+/* A bare switch such as \footnotesize, kept in place as protected source. */
+.scient-latex-block-switch {
+  font: 10px/1.4 var(--font-mono);
+  color: #7a8899;
+  text-indent: 0;
+  text-align: start;
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A letter: the class prints the sender and date on the right, then the recipient. */
+.scient-latex-environment-container[data-environment="letter"] {
+  padding-inline-start: 0;
+  border-inline-start: 0;
+  margin-block: 0 2em;
+}
+.scient-latex-letter-head {
+  user-select: none;
+  text-indent: 0;
+  white-space: pre-line;
+}
+.scient-latex-letter-sender {
+  margin-inline-start: 50%;
+  margin-block-end: 2em;
+}
+.scient-latex-letter-recipient {
+  margin-block-end: 2em;
+}

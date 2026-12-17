@@ -64,9 +64,14 @@ export function editLatexObjectSource(
   const replacement = editor.schema.nodeFromJSON(json);
   const tr = editor.state.tr.replaceWith(position, position + current.nodeSize, replacement);
   tr.setSelection(Selection.near(tr.doc.resolve(Math.min(position + 1, tr.doc.content.size))));
+  const before = editor.state.doc;
   editor.view.dispatch(tr);
-  const accepted = editor.state.doc.nodeAt(position);
-  return accepted?.eq(replacement)
+  // The save owner may adopt its own projection of the written source; the
+  // change is applied when this object now holds exactly that source.
+  const accepted = editor.state.doc === before ? null : editor.state.doc.nodeAt(position);
+  return accepted?.type === replacement.type &&
+    (accepted.attrs.raw === result.source ||
+      serializeLatexVisualBlock(accepted.toJSON()) === result.source)
     ? null
     : m(msg("This change could not be applied. Finish pending edits and try again."));
 }

@@ -18,6 +18,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
   disposeRetiredEventConsumer,
   interruptAndJoinRetirement,
+  isReplacementRequested,
   retireUnusableOwner,
   makeSessionRetirement,
 } from "./scient-provider/SessionRetirement.ts";
@@ -463,6 +464,9 @@ interface LiveSessionEntry {
   readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly exposedRuntime: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly eventSubscribers: Ref.Ref<ReadonlyMap<number, SessionSubscriber>>;
+  readonly preparingCompactions: Ref.Ref<number>;
+  /** Native ids of prepared copies not yet applied or discarded. */
+  readonly readyCompactions: Ref.Ref<ReadonlySet<string>>;
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
   /** Increases with every open, so a late release can tell a replacement took its session id. */
@@ -2602,12 +2606,19 @@ export const layerWithOptions = (
             hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
           // Closing a session stops its agent scope and descendant tracker, which would kill a
           // dev server the agent started while its thread is still active.
-          const hasListeningAgentServer = runtimeProcessBound
-            ? false
-            : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+          // SCIENT-FORK:START — a dev server can listen for days; its agent must not keep old keys.
+          const hasListeningAgentServer =
+            runtimeProcessBound ||
+            (!hasPendingRuntimeWork && (yield* isReplacementRequested(probedRuntime)))
+              ? false
+              : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+          // SCIENT-FORK:END
           const hasPendingWork =
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||
+            // Releasing the session drops its background copies, while preparing and once ready.
+            (yield* Ref.get(entry.preparingCompactions)) > 0 ||
+            (yield* Ref.get(entry.readyCompactions)).size > 0 ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
@@ -3543,8 +3554,21 @@ export const layerWithOptions = (
         mcpSessionInjection: boolean,
         eventSubscribers: LiveSessionEntry["eventSubscribers"],
         sessionScope: Scope.Closeable,
+        preparingCompactions: LiveSessionEntry["preparingCompactions"],
+        readyCompactions: LiveSessionEntry["readyCompactions"],
       ): ProviderAdapter.ProviderAdapterSessionRuntime => {
         const providerSessionId = runtime.providerSessionId;
+        const prepareCompaction = runtime.prepareCompaction;
+        const applyPreparedCompaction = runtime.applyPreparedCompaction;
+        const discardPreparedCompaction = runtime.discardPreparedCompaction;
+        const releaseReadyCompaction = (
+          prepared: ProviderAdapter.ProviderAdapterPreparedCompaction,
+        ) =>
+          Ref.update(readyCompactions, (ready) => {
+            const next = new Set(ready);
+            next.delete(prepared.nativeThreadId);
+            return next;
+          });
         // SCIENT-FORK:START — subscribers never see the native event consumer or text-snapshot owner.
         const subscribeEvents = (accept?: SessionSubscriber["accept"]) =>
           makeEventSubscription(eventSubscribers, accept, runtime);
@@ -3819,6 +3843,42 @@ export const layerWithOptions = (
                     runtime.compactThread!(input).pipe(
                       turnMetrics("compact", input.modelSelection.model),
                     ),
+                  ),
+              }),
+          ...(prepareCompaction === undefined
+            ? {}
+            : {
+                prepareCompaction: (input) =>
+                  Effect.acquireUseRelease(
+                    Ref.update(preparingCompactions, (count) => count + 1),
+                    () =>
+                      prepareCompaction(input).pipe(
+                        // Only an applied or discarded copy says it is done. Pi's extension takes its copy unseen.
+                        Effect.tap((prepared) =>
+                          prepared === null || applyPreparedCompaction === undefined
+                            ? Effect.void
+                            : Ref.update(readyCompactions, (ready) =>
+                                new Set(ready).add(prepared.nativeThreadId),
+                              ),
+                        ),
+                      ),
+                    () => Ref.update(preparingCompactions, (count) => count - 1),
+                  ),
+              }),
+          ...(applyPreparedCompaction === undefined
+            ? {}
+            : {
+                applyPreparedCompaction: (input) =>
+                  applyPreparedCompaction(input).pipe(
+                    Effect.ensuring(releaseReadyCompaction(input.prepared)),
+                  ),
+              }),
+          ...(discardPreparedCompaction === undefined
+            ? {}
+            : {
+                discardPreparedCompaction: (prepared) =>
+                  discardPreparedCompaction(prepared).pipe(
+                    Effect.ensuring(releaseReadyCompaction(prepared)),
                   ),
               }),
           steerTurn: (input) =>
@@ -4560,6 +4620,9 @@ export const layerWithOptions = (
                   // gate. A message sent meanwhile waits for the switch, not for a retry.
                   if (retiring !== undefined && retiring.state !== "failed") {
                     yield* installationGate.execute(input.modelSelection.instanceId, Effect.void);
+                    // Nor does one sent while a process on replaced model keys closes.
+                    if (yield* isReplacementRequested(retiring.entry.runtime))
+                      yield* awaitClosingEntry(retiring).pipe(Effect.ignore);
                     retiring = findRetiring();
                   }
                   // SCIENT-FORK:END
@@ -4672,22 +4735,25 @@ export const layerWithOptions = (
                     }
                     // SCIENT-FORK: close exact known-unusable live owners before replacement.
                     if (
-                      !(yield* retireUnusableOwner(existing.runtime, (reason) =>
-                        releaseEntry({
-                          providerSessionId: input.providerSessionId,
-                          expectedRuntime: existing.runtime,
-                          reason,
-                          detail: "The existing native owner is no longer reusable.",
-                        }).pipe(
-                          Effect.mapError(
-                            (cause) =>
-                              new ProviderSessionOpenError({
-                                instanceId: input.modelSelection.instanceId,
-                                providerSessionId: input.providerSessionId,
-                                cause,
-                              }),
+                      !(yield* retireUnusableOwner(
+                        existing.runtime,
+                        (reason) =>
+                          releaseEntry({
+                            providerSessionId: input.providerSessionId,
+                            expectedRuntime: existing.runtime,
+                            reason,
+                            detail: "The existing native owner is no longer reusable.",
+                          }).pipe(
+                            Effect.mapError(
+                              (cause) =>
+                                new ProviderSessionOpenError({
+                                  instanceId: input.modelSelection.instanceId,
+                                  providerSessionId: input.providerSessionId,
+                                  cause,
+                                }),
+                            ),
                           ),
-                        ),
+                        existing.busyTurns.size === 0,
                       ))
                     ) {
                       // Joining a shared session starts a new native ownership period for this thread.
@@ -4893,11 +4959,15 @@ export const layerWithOptions = (
                           const eventSubscribers = yield* Ref.make<
                             ReadonlyMap<number, SessionSubscriber>
                           >(new Map());
+                          const preparingCompactions = yield* Ref.make(0);
+                          const readyCompactions = yield* Ref.make<ReadonlySet<string>>(new Set());
                           const exposedRuntime = decorateRuntime(
                             runtime,
                             options.configureMcp !== false && adapter.mcpSessionInjection === true,
                             eventSubscribers,
                             sessionScope,
+                            preparingCompactions,
+                            readyCompactions,
                           );
                           const shared =
                             runtime.providerSession.capabilities.sessions
@@ -4914,6 +4984,8 @@ export const layerWithOptions = (
                             runtime,
                             exposedRuntime,
                             eventSubscribers,
+                            preparingCompactions,
+                            readyCompactions,
                             requestEventPermit: yield* Semaphore.make(1),
                             scope: sessionScope,
                             openGeneration: yield* Ref.updateAndGet(
@@ -4929,7 +5001,8 @@ export const layerWithOptions = (
                                 }
                               : {}),
                             idleGeneration: 0,
-                            requestIdleRelease,
+                            // SCIENT-FORK: replaced model keys close a session the way an update does.
+                            requestIdleRelease: requestIdleRelease ?? runtime.replacementRequested,
                             busyTurns: new Set(),
                             idleFiber: null,
                             pinnedSinceMs: null,

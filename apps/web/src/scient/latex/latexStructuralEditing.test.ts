@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { invertLatexSourcePatches } from "./latexSourceEditPlan";
 import {
+  adoptLatexVisualContent,
   applyLatexVisualDocumentChange,
   projectLatexSourceEdit,
   projectLatexVisualDocument,
@@ -16,6 +17,23 @@ const paragraph = (text: string): JSONContent => ({
 });
 
 describe("bounded structural source validation", () => {
+  it("splits two spaces separately only when the live paragraph has both caret stops", () => {
+    const source = document("Alpha  Beta");
+    const opened = projectLatexVisualDocument(source);
+    const typed = adoptLatexVisualContent(
+      source,
+      { type: "doc", content: [paragraph("Alpha  Beta")] },
+      opened,
+    );
+    const split = { type: "doc", content: [paragraph("Alpha "), paragraph("Beta")] };
+    expect(applyLatexVisualDocumentChange(source, opened, split)?.source).toBe(
+      document("Alpha  \r\n\r\nBeta"),
+    );
+    expect(applyLatexVisualDocumentChange(source, typed, split)?.source).toBe(
+      document("Alpha \r\n\r\nBeta"),
+    );
+  });
+
   it("keeps authored boundary spaces owned after a split so later edits and undo cannot strand them", () => {
     const source = document("Before.\r\n\r\nMiddle.\r\n\r\nAfter.");
     const projection = projectLatexVisualDocument(source),
@@ -159,6 +177,62 @@ describe("bounded structural source validation", () => {
         changed.projection,
       )?.source,
     ).toBe(source);
+  });
+  it.each([
+    ["inside a word", "lo", "\n"],
+    ["at a source line break", "Urban soils are a", "\n"],
+    ["inside a word", "lo", "\r\n"],
+    ["at a source line break", "Urban soils are a", "\r\n"],
+  ])("a split %s and the join after it give back the file's bytes (%j)", (_where, before, eol) => {
+    const source = [
+      "\\documentclass{article}",
+      "\\begin{document}",
+      "\\section{Intro}\\label{sec:intro}",
+      "Urban soils are a",
+      "poorly constrained part  of the long % kept",
+      "cycle.",
+      "",
+      "Next.",
+      "\\end{document}",
+      "",
+    ].join(eol);
+    const projection = projectLatexVisualDocument(source);
+    const text = (node: JSONContent): string =>
+      node.text ?? (node.content ?? []).map(text).join("");
+    const paragraph = projection.content.content![1]!;
+    const at = text(paragraph).indexOf(before === "lo" ? "long" : before) + before.length;
+    const content = {
+      ...projection.content,
+      content: [
+        projection.content.content![0]!,
+        { ...paragraph, content: [{ type: "text", text: text(paragraph).slice(0, at) }] },
+        { ...paragraph, content: [{ type: "text", text: text(paragraph).slice(at) }] },
+        ...projection.content.content!.slice(2),
+      ],
+    };
+    const split = applyLatexVisualDocumentChange(source, projection, content)!;
+    // The heading keeps its line; only the break Enter made is new.
+    expect(split.source).toContain(`\\label{sec:intro}${eol}Urban soils are a`);
+    expect(split.source.replace(before + eol + eol, before)).toBe(source);
+    const parts = split.projection.content.content!;
+    const joined = applyLatexVisualDocumentChange(split.source, split.projection, {
+      ...split.projection.content,
+      content: [
+        parts[0]!,
+        { ...parts[1]!, content: [...parts[1]!.content!, ...parts[2]!.content!] },
+        ...parts.slice(3),
+      ],
+    })!;
+    expect(joined.source).toBe(source);
+  });
+  it("joins paragraphs a blank line or more apart with nothing between them", () => {
+    const source = document("First.\r\n\r\n\r\nSecond.\r\n\r\nThird.");
+    const projection = projectLatexVisualDocument(source);
+    const changed = applyLatexVisualDocumentChange(source, projection, {
+      ...projection.content,
+      content: [paragraph("First.Second."), projection.content.content![2]!],
+    })!;
+    expect(changed.source).toBe(document("First.Second.\r\n\r\nThird."));
   });
   it("rejects an inverse whose content does not match its source edit even with a supplied projection", () => {
     const source = document("Before.\r\n\r\nMiddle.\r\n\r\nAfter.");

@@ -16,7 +16,6 @@ import { ClaudeDriver } from "../../provider/Drivers/ClaudeDriver.ts";
 import { AntigravityDriver } from "../../provider/Drivers/AntigravityDriver.ts";
 import { CursorDriver } from "../../provider/Drivers/CursorDriverComposition.ts";
 import { DroidDriver } from "../../provider/Drivers/DroidDriver.ts";
-import { GrokDriver } from "../../provider/AppProviderDriverComposition.ts";
 import { OmpDriver } from "../../provider/Drivers/OmpDriver.ts";
 import { PiDriver } from "../../provider/PiDriverComposition.ts";
 import { ScientAgentDriver } from "../../provider/Drivers/ScientAgentDriver.ts";
@@ -79,7 +78,6 @@ describe("ManagedRuntimeCatalogReconciler", () => {
       AntigravityDriver,
       CursorDriver,
       DroidDriver,
-      GrokDriver,
       PiDriver,
       OmpDriver,
       ScientAgentDriver,
@@ -250,7 +248,7 @@ describe("ManagedRuntimeCatalogReconciler", () => {
         getProviderManagedRuntimeActionsForInstance: () =>
           Ref.update(calls, (count) => count + 1).pipe(Effect.as(undefined)),
       });
-      yield* reconcileManagedRuntimeProviders(["grok"]).pipe(
+      yield* reconcileManagedRuntimeProviders(["droid"]).pipe(
         Effect.provideService(ProviderRegistry, registry),
       );
       assert.strictEqual(yield* Ref.get(calls), 0);

@@ -372,7 +372,6 @@ const MANAGED_RUNTIME_PROVIDERS = new Set([
   "antigravity",
   "cursor",
   "droid",
-  "grok",
   "pi",
   "omp",
   "scient",

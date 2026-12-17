@@ -84,7 +84,7 @@ async function openReader(
         const page = Number(await image.text());
         asked.push(page);
         await new Promise<void>((resolve) => waiting.set(page, resolve));
-        return line(options.read[page] ?? "");
+        return (options.read[page] ?? "").split("\n").flatMap(line);
       },
     }),
     queue,
@@ -167,6 +167,31 @@ async function openReader(
 }
 
 describe("finding text in a PDF with scanned pages", () => {
+  it("keeps a late wrapped OCR hit through navigation and a change of spelling", async () => {
+    await using reader = await openReader(["scan", "p-value"], {
+      height: 1400,
+      slots: 1,
+      read: { 1: "p-\nvalue" },
+    });
+    await vi.waitFor(() => expect(reader.asked).toEqual([1]));
+    reader.find("p-value");
+    await vi.waitFor(() => expect(reader.found).toMatchObject({ current: 1, total: 1 }));
+    reader.release(1);
+    await vi.waitFor(() => expect(reader.found).toMatchObject({ current: 2, total: 2 }));
+    reader.find("p-value", "again");
+    await vi.waitFor(() => expect(reader.selected().pageIdx).toBe(0));
+    reader.find("pvalue");
+    await vi.waitFor(() => expect(reader.found).toMatchObject({ current: 1, total: 1 }));
+    await vi.waitFor(() =>
+      expect(
+        Array.from(
+          reader.layer(1)!.querySelectorAll(".highlight"),
+          (node) => node.textContent,
+        ).join(""),
+      ).toBe("p-value"),
+    );
+  });
+
   it("finds the PDF's own and already read text while an earlier scan is still being read", async () => {
     // Page 1 is held; page 2 is read while in view; page 3 is the PDF's own text.
     await using reader = await openReader(["scan", "scan", "a needle in text"], {

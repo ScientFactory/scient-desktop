@@ -37,8 +37,14 @@ export function resizeCursorForPlatform(
   return axis === "horizontal" ? "col-resize" : "row-resize";
 }
 
+const NON_ASCII = /[^\x00-\x7f]/;
+
 /** Folded for matching; bidi isolates a translation puts around a variable do not count. */
 export function normalizeSearchText(value: string): string {
+  // ASCII is unchanged by NFKD, mark removal, and the final-sigma fold.
+  if (!NON_ASCII.test(value)) {
+    return value.toLowerCase().replace(/\s+/g, " ").trim();
+  }
   return withoutBidiControls(value)
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")

@@ -17,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../../config.ts";
+import { processOutput as output, spawnFailure } from "./latexProcess.testkit.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import {
   LatexToolchain,
@@ -37,26 +38,6 @@ const COMPILER_NAMES = ["pdflatex", "xelatex", "lualatex"] as const;
 const PDFLATEX_BANNER = "pdfTeX 3.141592653-2.6-1.40.28 (TeX Live 2026)\n";
 const XELATEX_BANNER = "XeTeX 3.141592653-2.6-0.999997 (TeX Live 2026)\n";
 const LUALATEX_BANNER = "This is LuaHBTeX, Version 1.22.0 (TeX Live 2026)\n";
-
-const output = (stdout: string): ProcessRunner.ProcessRunOutput => ({
-  stdout,
-  stderr: "",
-  code: ChildProcessSpawner.ExitCode(0),
-  timedOut: false,
-  stdoutTruncated: false,
-  stderrTruncated: false,
-  stdoutInvalidUtf8: false,
-  stderrInvalidUtf8: false,
-});
-
-const spawnFailure = (command: string) =>
-  Effect.fail(
-    new ProcessRunner.ProcessSpawnError({
-      command,
-      argumentCount: 1,
-      cause: new Error("spawn ENOENT"),
-    }),
-  );
 
 /** Only the win32-x64 slot matters here: the tests pin the platform and architecture to match. */
 const MANAGED_EXECUTABLE_RELATIVE_PATH = "TinyTeX/bin/windows/latexmk.exe";
@@ -83,7 +64,7 @@ const testManifest: TinyTexManifest = {
  * Wires the probe over a fake process runner and an empty state directory, so
  * a test decides both what PATH answers and whether a managed install is there.
  */
-const harness = (
+const probeLayer = (
   respond: (
     command: string,
     input: ProcessRunner.ProcessRunInput,
@@ -157,6 +138,46 @@ const harness = (
     };
   });
 
+const harness = Effect.fnUntraced(function* (...args: Parameters<typeof probeLayer>) {
+  const { layer, ...fixture } = yield* probeLayer(...args);
+  const toolchain = Context.get(yield* Layer.build(layer), LatexToolchain);
+  return { ...fixture, toolchain };
+});
+
+const unavailableCompilers = COMPILER_NAMES.map((compiler) => ({
+  compiler,
+  available: false,
+  executable: null,
+  version: null,
+}));
+
+const managedVersions = { pdflatex: "1.40.28", xelatex: "0.999997", lualatex: "1.22.0" };
+const managedCompilers = (driver: string) =>
+  COMPILER_NAMES.map((compiler) => ({
+    compiler,
+    available: true,
+    executable: driver.replace(/latexmk\.exe$/u, `${compiler}.exe`),
+    version: managedVersions[compiler],
+  }));
+
+const latexmkOnly = (command: string) =>
+  command === "latexmk" ? Effect.succeed(output(LATEXMK_BANNER)) : spawnFailure(command);
+
+const systemBanner = (command: string) => {
+  switch (command) {
+    case "latexmk":
+      return LATEXMK_BANNER;
+    case "pdflatex":
+      return PDFLATEX_BANNER;
+    case "xelatex":
+      return XELATEX_BANNER;
+    case "lualatex":
+      return LUALATEX_BANNER;
+    default:
+      throw new Error("Unexpected system compiler probe: " + command);
+  }
+};
+
 /** PATH has nothing; anything else the probe spawns is the managed copy. */
 const onlyManagedResponds = (command: string) => {
   if (command === "latexmk" || command === "tectonic") return spawnFailure(command);
@@ -187,38 +208,23 @@ describe("parseLatexToolchainVersion", () => {
 describe("LatexToolchain", () => {
   it.effect("prefers latexmk and reports its version", () =>
     Effect.gen(function* () {
-      const { layer } = yield* harness((command) =>
-        command === "latexmk" ? Effect.succeed(output(LATEXMK_BANNER)) : spawnFailure(command),
-      );
-      const status = yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        return yield* toolchain.probe(false);
-      }).pipe(Effect.provide(layer));
+      const { toolchain } = yield* harness(latexmkOnly);
+      const status = yield* toolchain.probe(false);
 
       expect(status.kind).toBe("latexmk");
       expect(status.executable).toBe("latexmk");
       expect(status.version).toBe("4.79");
       expect(status.source).toBe("system");
-      expect(status.compilers).toEqual(
-        COMPILER_NAMES.map((compiler) => ({
-          compiler,
-          available: false,
-          executable: null,
-          version: null,
-        })),
-      );
+      expect(status.compilers).toEqual(unavailableCompilers);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("treats a spawn failure as an absent candidate and falls through to tectonic", () =>
     Effect.gen(function* () {
-      const { layer, calls } = yield* harness((command) =>
+      const { toolchain, calls } = yield* harness((command) =>
         command === "tectonic" ? Effect.succeed(output(TECTONIC_BANNER)) : spawnFailure(command),
       );
-      const status = yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        return yield* toolchain.probe(false);
-      }).pipe(Effect.provide(layer));
+      const status = yield* toolchain.probe(false);
 
       expect(status.kind).toBe("tectonic");
       expect(status.version).toBe("0.15.0");
@@ -231,94 +237,51 @@ describe("LatexToolchain", () => {
     "selects explicitly requested Tectonic without replacing the system latexmk default",
     () =>
       Effect.gen(function* () {
-        const { layer, calls } = yield* harness((command) =>
-          Effect.succeed(
-            output(
-              command === "latexmk"
-                ? LATEXMK_BANNER
-                : command === "tectonic"
-                  ? TECTONIC_BANNER
-                  : command === "pdflatex"
-                    ? PDFLATEX_BANNER
-                    : command === "xelatex"
-                      ? XELATEX_BANNER
-                      : LUALATEX_BANNER,
-            ),
-          ),
+        const { toolchain, calls } = yield* harness((command) =>
+          Effect.succeed(output(command === "tectonic" ? TECTONIC_BANNER : systemBanner(command))),
         );
-        yield* Effect.gen(function* () {
-          const toolchain = yield* LatexToolchain;
-          expect((yield* toolchain.probe(false)).kind).toBe("latexmk");
-          expect((yield* toolchain.probe(false, "tectonic")).kind).toBe("tectonic");
-          yield* toolchain.probe(false, "tectonic");
-          expect((yield* toolchain.probe(false)).kind).toBe("latexmk");
-          expect((yield* Ref.get(calls)).filter((command) => command === "tectonic")).toHaveLength(
-            1,
-          );
-        }).pipe(Effect.provide(layer));
+        expect((yield* toolchain.probe(false)).kind).toBe("latexmk");
+        expect((yield* toolchain.probe(false, "tectonic")).kind).toBe("tectonic");
+        yield* toolchain.probe(false, "tectonic");
+        expect((yield* toolchain.probe(false)).kind).toBe("latexmk");
+        expect((yield* Ref.get(calls)).filter((command) => command === "tectonic")).toHaveLength(1);
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("does not substitute latexmk when an explicit Tectonic driver is absent", () =>
     Effect.gen(function* () {
-      const { layer } = yield* harness((command) =>
+      const { toolchain } = yield* harness((command) =>
         command === "tectonic"
           ? spawnFailure(command)
-          : Effect.succeed(
-              output(
-                command === "latexmk"
-                  ? LATEXMK_BANNER
-                  : command === "pdflatex"
-                    ? PDFLATEX_BANNER
-                    : command === "xelatex"
-                      ? XELATEX_BANNER
-                      : LUALATEX_BANNER,
-              ),
-            ),
+          : Effect.succeed(output(systemBanner(command))),
       );
-      yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        expect((yield* toolchain.probe(false, "tectonic")).kind).toBeNull();
-        expect((yield* toolchain.probe(false)).kind).toBe("latexmk");
-      }).pipe(Effect.provide(layer));
+      expect((yield* toolchain.probe(false, "tectonic")).kind).toBeNull();
+      expect((yield* toolchain.probe(false)).kind).toBe("latexmk");
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("falls back to the distribution Scient installed and says where it came from", () =>
     Effect.gen(function* () {
-      const { layer, managedExecutable } = yield* harness(onlyManagedResponds, {
+      const { toolchain, managedExecutable } = yield* harness(onlyManagedResponds, {
         managedInstall: true,
       });
-      const status = yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        return yield* toolchain.probe(false);
-      }).pipe(Effect.provide(layer));
+      const status = yield* toolchain.probe(false);
 
       expect(status.kind).toBe("latexmk");
       expect(status.executable).toBe(managedExecutable);
       expect(status.source).toBe("scient-managed");
-      expect(status.compilers).toEqual(
-        COMPILER_NAMES.map((compiler, index) => ({
-          compiler,
-          available: true,
-          executable: managedExecutable.replace(/latexmk\.exe$/u, `${compiler}.exe`),
-          version: ["1.40.28", "0.999997", "1.22.0"][index],
-        })),
-      );
+      expect(status.compilers).toEqual(managedCompilers(managedExecutable));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("ignores a recorded install whose engine is no longer on disk", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const { layer, managedExecutable } = yield* harness(onlyManagedResponds, {
+      const { toolchain, managedExecutable } = yield* harness(onlyManagedResponds, {
         managedInstall: true,
       });
       yield* fileSystem.remove(managedExecutable, { force: true });
-      const status = yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        return yield* toolchain.probe(false);
-      }).pipe(Effect.provide(layer));
+      const status = yield* toolchain.probe(false);
 
       expect(status).toMatchObject({ kind: null, executable: null });
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -326,124 +289,90 @@ describe("LatexToolchain", () => {
 
   it.effect("spawns one probe for concurrent callers that all find no cached answer", () =>
     Effect.gen(function* () {
-      const { layer, calls } = yield* harness(() =>
+      const { toolchain, calls } = yield* harness(() =>
         // Yield inside the probe so the second caller really is in flight
         // while the first one is still shelling out.
         Effect.yieldNow.pipe(Effect.as(output(LATEXMK_BANNER))),
       );
-      yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        const [first, second] = yield* Effect.all(
-          [toolchain.probe(false), toolchain.probe(false)],
-          {
-            concurrency: "unbounded",
-          },
-        );
-        // One spawn sequence, one answer: the loser of the gate read the cache.
-        expect(yield* Ref.get(calls)).toEqual(["latexmk", ...COMPILER_NAMES]);
-        expect(second.probedAtEpochMs).toBe(first.probedAtEpochMs);
-        expect(second.kind).toBe("latexmk");
-      }).pipe(Effect.provide(layer));
+      const [first, second] = yield* Effect.all([toolchain.probe(false), toolchain.probe(false)], {
+        concurrency: "unbounded",
+      });
+      // One spawn sequence, one answer: the loser of the gate read the cache.
+      expect(yield* Ref.get(calls)).toEqual(["latexmk", ...COMPILER_NAMES]);
+      expect(second.probedAtEpochMs).toBe(first.probedAtEpochMs);
+      expect(second.kind).toBe("latexmk");
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("reports each compiler independently instead of trusting latexmk", () =>
     Effect.gen(function* () {
-      const { layer } = yield* harness((command) => {
+      const { toolchain } = yield* harness((command) => {
         if (command === "latexmk") return Effect.succeed(output(LATEXMK_BANNER));
         if (command === "pdflatex") return Effect.succeed(output(PDFLATEX_BANNER));
         if (command === "xelatex") return spawnFailure(command);
         return Effect.succeed({ ...output(LUALATEX_BANNER), timedOut: true });
       });
-      yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        const status = yield* toolchain.probe(false);
-        expect(status.compilers).toEqual([
-          { compiler: "pdflatex", available: true, executable: "pdflatex", version: "1.40.28" },
-          { compiler: "xelatex", available: false, executable: null, version: null },
-          { compiler: "lualatex", available: false, executable: null, version: null },
-        ]);
-      }).pipe(Effect.provide(layer));
+      const status = yield* toolchain.probe(false);
+      expect(status.compilers).toEqual([
+        { compiler: "pdflatex", available: true, executable: "pdflatex", version: "1.40.28" },
+        { compiler: "xelatex", available: false, executable: null, version: null },
+        { compiler: "lualatex", available: false, executable: null, version: null },
+      ]);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("does not present standalone compilers as available through Tectonic", () =>
     Effect.gen(function* () {
-      const { layer } = yield* harness((command) =>
+      const { toolchain } = yield* harness((command) =>
         command === "latexmk"
           ? spawnFailure(command)
           : Effect.succeed(output(command === "tectonic" ? TECTONIC_BANNER : XELATEX_BANNER)),
       );
-      yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        const status = yield* toolchain.probe(false);
-        expect(status.kind).toBe("tectonic");
-        expect(status.compilers).toEqual(
-          COMPILER_NAMES.map((compiler) => ({
-            compiler,
-            available: false,
-            executable: null,
-            version: null,
-          })),
-        );
-      }).pipe(Effect.provide(layer));
+      const status = yield* toolchain.probe(false);
+      expect(status.kind).toBe("tectonic");
+      expect(status.compilers).toEqual(unavailableCompilers);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("reports a missing managed compiler even when managed latexmk runs", () =>
     Effect.gen(function* () {
-      const { layer } = yield* harness(
+      const { toolchain } = yield* harness(
         (command) =>
           command.endsWith("latexmk.exe")
             ? Effect.succeed(output(LATEXMK_BANNER))
             : spawnFailure(command),
         { managedInstall: true },
       );
-      yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        const status = yield* toolchain.probe(false);
-        expect(status.source).toBe("scient-managed");
-        expect(status.compilers).toEqual(
-          COMPILER_NAMES.map((compiler) => ({
-            compiler,
-            available: false,
-            executable: null,
-            version: null,
-          })),
-        );
-      }).pipe(Effect.provide(layer));
+      const status = yield* toolchain.probe(false);
+      expect(status.source).toBe("scient-managed");
+      expect(status.compilers).toEqual(unavailableCompilers);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("keeps a fully capable system distribution ahead of an existing managed install", () =>
     Effect.gen(function* () {
-      const { layer, calls } = yield* harness(
+      const { toolchain, calls } = yield* harness(
         (command) => {
-          if (command === "latexmk") return Effect.succeed(output(LATEXMK_BANNER));
-          if (command === "pdflatex") return Effect.succeed(output(PDFLATEX_BANNER));
-          if (command === "xelatex") return Effect.succeed(output(XELATEX_BANNER));
-          if (command === "lualatex") return Effect.succeed(output(LUALATEX_BANNER));
+          if (command === "latexmk" || COMPILER_NAMES.some((name) => name === command))
+            return Effect.succeed(output(systemBanner(command)));
           return onlyManagedResponds(command);
         },
         { managedInstall: true },
       );
-      yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        const status = yield* toolchain.probe(false);
-        expect(status).toMatchObject({
-          kind: "latexmk",
-          executable: "latexmk",
-          source: "system",
-        });
-        expect(status.compilers.every((compiler) => compiler.available)).toBe(true);
-        expect(yield* Ref.get(calls)).toEqual(["latexmk", ...COMPILER_NAMES]);
-      }).pipe(Effect.provide(layer));
+      const status = yield* toolchain.probe(false);
+      expect(status).toMatchObject({
+        kind: "latexmk",
+        executable: "latexmk",
+        source: "system",
+      });
+      expect(status.compilers.every((compiler) => compiler.available)).toBe(true);
+      expect(yield* Ref.get(calls)).toEqual(["latexmk", ...COMPILER_NAMES]);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("keeps system Tectonic as the default after optional compilers are installed", () =>
     Effect.gen(function* () {
-      const { layer, managedExecutable } = yield* harness(
+      const { toolchain, managedExecutable } = yield* harness(
         (command) => {
           if (command === "latexmk") return spawnFailure(command);
           if (command === "tectonic") return Effect.succeed(output(TECTONIC_BANNER));
@@ -451,34 +380,24 @@ describe("LatexToolchain", () => {
         },
         { managedInstall: true },
       );
-      yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        const status = yield* toolchain.probe(false);
-        expect(status).toMatchObject({
-          kind: "tectonic",
-          executable: "tectonic",
-          source: "system",
-        });
-        expect(status.compilers).toEqual(
-          COMPILER_NAMES.map((compiler, index) => ({
-            compiler,
-            available: true,
-            executable: managedExecutable.replace(/latexmk\.exe$/u, `${compiler}.exe`),
-            version: ["1.40.28", "0.999997", "1.22.0"][index],
-          })),
-        );
-        expect(yield* toolchain.probe(false, "lualatex")).toMatchObject({
-          kind: "latexmk",
-          executable: managedExecutable,
-          source: "scient-managed",
-        });
-        expect(yield* toolchain.probe(false, "xelatex")).toMatchObject({
-          kind: "tectonic",
-          executable: "tectonic",
-          source: "system",
-        });
-        expect(yield* toolchain.probe(false)).toEqual(status);
-      }).pipe(Effect.provide(layer));
+      const status = yield* toolchain.probe(false);
+      expect(status).toMatchObject({
+        kind: "tectonic",
+        executable: "tectonic",
+        source: "system",
+      });
+      expect(status.compilers).toEqual(managedCompilers(managedExecutable));
+      expect(yield* toolchain.probe(false, "lualatex")).toMatchObject({
+        kind: "latexmk",
+        executable: managedExecutable,
+        source: "scient-managed",
+      });
+      expect(yield* toolchain.probe(false, "xelatex")).toMatchObject({
+        kind: "tectonic",
+        executable: "tectonic",
+        source: "system",
+      });
+      expect(yield* toolchain.probe(false)).toEqual(status);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
@@ -486,7 +405,7 @@ describe("LatexToolchain", () => {
     "keeps partial system TeX as the default and uses TinyTeX only for a missing compiler",
     () =>
       Effect.gen(function* () {
-        const { layer, managedExecutable } = yield* harness(
+        const { toolchain, managedExecutable } = yield* harness(
           (command) => {
             if (command === "latexmk") return Effect.succeed(output(LATEXMK_BANNER));
             if (command === "pdflatex") return Effect.succeed(output(PDFLATEX_BANNER));
@@ -495,33 +414,25 @@ describe("LatexToolchain", () => {
           },
           { managedInstall: true },
         );
-        yield* Effect.gen(function* () {
-          const toolchain = yield* LatexToolchain;
-          const status = yield* toolchain.probe(false);
-          expect(status).toMatchObject({
-            kind: "latexmk",
-            executable: "latexmk",
-            source: "system",
-          });
-          expect(status.compilers).toEqual([
-            { compiler: "pdflatex", available: true, executable: "pdflatex", version: "1.40.28" },
-            ...(["xelatex", "lualatex"] as const).map((compiler, index) => ({
-              compiler,
-              available: true,
-              executable: managedExecutable.replace(/latexmk\.exe$/u, `${compiler}.exe`),
-              version: ["0.999997", "1.22.0"][index],
-            })),
-          ]);
-          expect(yield* toolchain.probe(false, "pdflatex")).toMatchObject({
-            executable: "latexmk",
-            source: "system",
-          });
-          expect(yield* toolchain.probe(false, "lualatex")).toMatchObject({
-            executable: managedExecutable,
-            source: "scient-managed",
-          });
-          expect(yield* toolchain.probe(false)).toEqual(status);
-        }).pipe(Effect.provide(layer));
+        const status = yield* toolchain.probe(false);
+        expect(status).toMatchObject({
+          kind: "latexmk",
+          executable: "latexmk",
+          source: "system",
+        });
+        expect(status.compilers).toEqual([
+          { compiler: "pdflatex", available: true, executable: "pdflatex", version: "1.40.28" },
+          ...managedCompilers(managedExecutable).slice(1),
+        ]);
+        expect(yield* toolchain.probe(false, "pdflatex")).toMatchObject({
+          executable: "latexmk",
+          source: "system",
+        });
+        expect(yield* toolchain.probe(false, "lualatex")).toMatchObject({
+          executable: managedExecutable,
+          source: "scient-managed",
+        });
+        expect(yield* toolchain.probe(false)).toEqual(status);
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
@@ -529,25 +440,22 @@ describe("LatexToolchain", () => {
     "falls back to system Tectonic when the recorded managed driver fails verification",
     () =>
       Effect.gen(function* () {
-        const { layer } = yield* harness(
+        const { toolchain } = yield* harness(
           (command) =>
             command === "tectonic"
               ? Effect.succeed(output(TECTONIC_BANNER))
               : spawnFailure(command),
           { managedInstall: true },
         );
-        yield* Effect.gen(function* () {
-          const toolchain = yield* LatexToolchain;
-          const status = yield* toolchain.probe(false);
-          expect(status).toMatchObject({ kind: "tectonic", source: "system" });
-          expect(status.compilers.every((compiler) => !compiler.available)).toBe(true);
-        }).pipe(Effect.provide(layer));
+        const status = yield* toolchain.probe(false);
+        expect(status).toMatchObject({ kind: "tectonic", source: "system" });
+        expect(status.compilers.every((compiler) => !compiler.available)).toBe(true);
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("resolves managed compilers ahead of working but different system compilers", () =>
     Effect.gen(function* () {
-      const { layer, managedExecutable } = yield* harness(
+      const { toolchain, managedExecutable } = yield* harness(
         (command) => {
           if (COMPILER_NAMES.some((compiler) => compiler === command)) {
             return Effect.succeed(output("system compiler 9.9.9"));
@@ -556,19 +464,9 @@ describe("LatexToolchain", () => {
         },
         { managedInstall: true },
       );
-      yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        const status = yield* toolchain.probe(false);
-        expect(status.source).toBe("scient-managed");
-        expect(status.compilers).toEqual(
-          COMPILER_NAMES.map((compiler, index) => ({
-            compiler,
-            available: true,
-            executable: managedExecutable.replace(/latexmk\.exe$/u, `${compiler}.exe`),
-            version: ["1.40.28", "0.999997", "1.22.0"][index],
-          })),
-        );
-      }).pipe(Effect.provide(layer));
+      const status = yield* toolchain.probe(false);
+      expect(status.source).toBe("scient-managed");
+      expect(status.compilers).toEqual(managedCompilers(managedExecutable));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
@@ -582,53 +480,45 @@ describe("LatexToolchain", () => {
       stderr: "'latexmk' is not recognized as an internal or external command.",
     },
   ];
+  const failedDriver = ({ code, timedOut, stderr }: (typeof failures)[number]) =>
+    Effect.succeed(
+      output({
+        stdout: LATEXMK_BANNER,
+        code: ChildProcessSpawner.ExitCode(code),
+        timedOut,
+        stderr,
+      }),
+    );
+
   it.effect.each(failures)(
     "rejects a driver with $name even when it prints a valid banner",
     (failure) =>
       Effect.gen(function* () {
-        const { layer } = yield* harness((command) =>
-          command === "latexmk"
-            ? Effect.succeed({
-                ...output(LATEXMK_BANNER),
-                code: ChildProcessSpawner.ExitCode(failure.code),
-                timedOut: failure.timedOut,
-                stderr: failure.stderr,
-              })
-            : Effect.succeed(output(TECTONIC_BANNER)),
+        const { toolchain } = yield* harness((command) =>
+          command === "latexmk" ? failedDriver(failure) : Effect.succeed(output(TECTONIC_BANNER)),
         );
-        yield* Effect.gen(function* () {
-          const toolchain = yield* LatexToolchain;
-          expect(yield* toolchain.probe(false)).toMatchObject({
-            kind: "tectonic",
-            executable: "tectonic",
-            version: "0.15.0",
-            source: "system",
-          });
-        }).pipe(Effect.provide(layer));
+        expect(yield* toolchain.probe(false)).toMatchObject({
+          kind: "tectonic",
+          executable: "tectonic",
+          version: "0.15.0",
+          source: "system",
+        });
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect.each(failures)("does not advertise a managed distribution with $name", (failure) =>
     Effect.gen(function* () {
-      const { layer } = yield* harness(
+      const { toolchain } = yield* harness(
         (command) =>
           command === "latexmk" || command === "tectonic"
             ? spawnFailure(command)
-            : Effect.succeed({
-                ...output(LATEXMK_BANNER),
-                code: ChildProcessSpawner.ExitCode(failure.code),
-                timedOut: failure.timedOut,
-                stderr: failure.stderr,
-              }),
+            : failedDriver(failure),
         { managedInstall: true },
       );
-      yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        const status = yield* toolchain.probe(false);
-        expect(status).toMatchObject({ kind: null, executable: null, version: null });
-        expect(status.source).toBeUndefined();
-        expect(status.compilers.every((compiler) => !compiler.available)).toBe(true);
-      }).pipe(Effect.provide(layer));
+      const status = yield* toolchain.probe(false);
+      expect(status).toMatchObject({ kind: null, executable: null, version: null });
+      expect(status.source).toBeUndefined();
+      expect(status.compilers.every((compiler) => !compiler.available)).toBe(true);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
@@ -636,7 +526,7 @@ describe("LatexToolchain", () => {
     "rejects failed compiler banners while retaining successful unversioned compilers",
     () =>
       Effect.gen(function* () {
-        const { layer } = yield* harness((command) => {
+        const { toolchain } = yield* harness((command) => {
           if (command === "latexmk") return Effect.succeed(output(LATEXMK_BANNER));
           if (command === "pdflatex") {
             return Effect.succeed({
@@ -653,42 +543,29 @@ describe("LatexToolchain", () => {
           }
           return Effect.succeed(output("Custom Lua compiler, version unavailable"));
         });
-        yield* Effect.gen(function* () {
-          const toolchain = yield* LatexToolchain;
-          const status = yield* toolchain.probe(false);
-          expect(status.kind).toBe("latexmk");
-          expect(status.compilers).toEqual([
-            { compiler: "pdflatex", available: false, executable: null, version: null },
-            { compiler: "xelatex", available: false, executable: null, version: null },
-            { compiler: "lualatex", available: true, executable: "lualatex", version: null },
-          ]);
-        }).pipe(Effect.provide(layer));
+        const status = yield* toolchain.probe(false);
+        expect(status.kind).toBe("latexmk");
+        expect(status.compilers).toEqual([
+          { compiler: "pdflatex", available: false, executable: null, version: null },
+          { compiler: "xelatex", available: false, executable: null, version: null },
+          { compiler: "lualatex", available: true, executable: "lualatex", version: null },
+        ]);
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("reads driver and compiler versions from stderr-only successful probes", () =>
     Effect.gen(function* () {
-      const { layer } = yield* harness((command) => {
-        const banner =
-          command === "latexmk"
-            ? LATEXMK_BANNER
-            : command === "pdflatex"
-              ? PDFLATEX_BANNER
-              : command === "xelatex"
-                ? XELATEX_BANNER
-                : LUALATEX_BANNER;
+      const { toolchain } = yield* harness((command) => {
+        const banner = systemBanner(command);
         return Effect.succeed({ ...output(""), stderr: banner });
       });
-      yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        const status = yield* toolchain.probe(false);
-        expect(status.version).toBe("4.79");
-        expect(status.compilers).toEqual([
-          { compiler: "pdflatex", available: true, executable: "pdflatex", version: "1.40.28" },
-          { compiler: "xelatex", available: true, executable: "xelatex", version: "0.999997" },
-          { compiler: "lualatex", available: true, executable: "lualatex", version: "1.22.0" },
-        ]);
-      }).pipe(Effect.provide(layer));
+      const status = yield* toolchain.probe(false);
+      expect(status.version).toBe("4.79");
+      expect(status.compilers).toEqual([
+        { compiler: "pdflatex", available: true, executable: "pdflatex", version: "1.40.28" },
+        { compiler: "xelatex", available: true, executable: "xelatex", version: "0.999997" },
+        { compiler: "lualatex", available: true, executable: "lualatex", version: "1.22.0" },
+      ]);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
@@ -699,7 +576,7 @@ describe("LatexToolchain", () => {
         const refreshing = yield* Ref.make(false);
         const compilerStarted = yield* Deferred.make<void>();
         const releaseCompiler = yield* Deferred.make<void>();
-        const { layer, calls } = yield* harness((command) =>
+        const { toolchain, calls } = yield* harness((command) =>
           Effect.gen(function* () {
             const isRefreshing = yield* Ref.get(refreshing);
             if (command === "latexmk") {
@@ -714,37 +591,34 @@ describe("LatexToolchain", () => {
             return yield* spawnFailure(command);
           }),
         );
-        yield* Effect.gen(function* () {
-          const toolchain = yield* LatexToolchain;
-          const initial = yield* toolchain.probe(false);
-          yield* TestClock.adjust(Duration.millis(5 * 60 * 1_000 - 1));
-          yield* Ref.set(refreshing, true);
-          const refresh = yield* Effect.forkChild(toolchain.probe(true));
-          yield* Deferred.await(compilerStarted);
-          const duringRefresh = yield* toolchain.probe(false);
-          expect(duringRefresh).toEqual(initial);
-          expect(duringRefresh.compilers.every((compiler) => !compiler.available)).toBe(true);
-          yield* TestClock.adjust(Duration.millis(1));
-          const waitingForRefresh = yield* Effect.forkChild(toolchain.probe(false));
-          yield* Effect.yieldNow;
-          expect(waitingForRefresh.pollUnsafe()).toBeUndefined();
-          yield* Deferred.succeed(releaseCompiler, undefined);
-          const completed = yield* Fiber.join(refresh);
-          expect(completed.version).toBe("4.80");
-          expect(completed.compilers).toEqual([
-            { compiler: "pdflatex", available: false, executable: null, version: null },
-            { compiler: "xelatex", available: true, executable: "xelatex", version: "0.999997" },
-            { compiler: "lualatex", available: false, executable: null, version: null },
-          ]);
-          expect(yield* toolchain.probe(false)).toEqual(completed);
-          expect(yield* Fiber.join(waitingForRefresh)).toEqual(completed);
-          expect(yield* Ref.get(calls)).toEqual([
-            "latexmk",
-            ...COMPILER_NAMES,
-            "latexmk",
-            ...COMPILER_NAMES,
-          ]);
-        }).pipe(Effect.provide(layer));
+        const initial = yield* toolchain.probe(false);
+        yield* TestClock.adjust(Duration.millis(5 * 60 * 1_000 - 1));
+        yield* Ref.set(refreshing, true);
+        const refresh = yield* Effect.forkChild(toolchain.probe(true));
+        yield* Deferred.await(compilerStarted);
+        const duringRefresh = yield* toolchain.probe(false);
+        expect(duringRefresh).toEqual(initial);
+        expect(duringRefresh.compilers.every((compiler) => !compiler.available)).toBe(true);
+        yield* TestClock.adjust(Duration.millis(1));
+        const waitingForRefresh = yield* Effect.forkChild(toolchain.probe(false));
+        yield* Effect.yieldNow;
+        expect(waitingForRefresh.pollUnsafe()).toBeUndefined();
+        yield* Deferred.succeed(releaseCompiler, undefined);
+        const completed = yield* Fiber.join(refresh);
+        expect(completed.version).toBe("4.80");
+        expect(completed.compilers).toEqual([
+          { compiler: "pdflatex", available: false, executable: null, version: null },
+          { compiler: "xelatex", available: true, executable: "xelatex", version: "0.999997" },
+          { compiler: "lualatex", available: false, executable: null, version: null },
+        ]);
+        expect(yield* toolchain.probe(false)).toEqual(completed);
+        expect(yield* Fiber.join(waitingForRefresh)).toEqual(completed);
+        expect(yield* Ref.get(calls)).toEqual([
+          "latexmk",
+          ...COMPILER_NAMES,
+          "latexmk",
+          ...COMPILER_NAMES,
+        ]);
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
@@ -753,60 +627,51 @@ describe("LatexToolchain", () => {
     () =>
       Effect.gen(function* () {
         const installed = yield* Ref.make(false);
-        const { layer, calls } = yield* harness((command) =>
+        const { toolchain, calls } = yield* harness((command) =>
           Effect.gen(function* () {
             if (!(yield* Ref.get(installed))) return yield* spawnFailure(command);
             yield* Effect.yieldNow;
-            if (command === "latexmk") return output(LATEXMK_BANNER);
-            if (command === "pdflatex") return output(PDFLATEX_BANNER);
-            if (command === "xelatex") return output(XELATEX_BANNER);
-            return output(LUALATEX_BANNER);
+            return output(systemBanner(command));
           }),
         );
-        yield* Effect.gen(function* () {
-          const toolchain = yield* LatexToolchain;
-          const absent = yield* toolchain.probe(false);
-          expect(absent.kind).toBeNull();
-          yield* Ref.set(installed, true);
-          yield* TestClock.adjust(Duration.millis(5 * 60 * 1_000 - 1));
-          expect(yield* toolchain.probe(false)).toEqual(absent);
-          yield* TestClock.adjust(Duration.millis(1));
-          const [first, second] = yield* Effect.all(
-            [toolchain.probe(false), toolchain.probe(false)],
-            { concurrency: "unbounded" },
-          );
-          expect(second).toEqual(first);
-          expect(first).toMatchObject({ kind: "latexmk", source: "system" });
-          expect(first.compilers.every((compiler) => compiler.available)).toBe(true);
-          expect(yield* Ref.get(calls)).toEqual([
-            "latexmk",
-            "tectonic",
-            "latexmk",
-            ...COMPILER_NAMES,
-          ]);
-        }).pipe(Effect.provide(layer));
+        const absent = yield* toolchain.probe(false);
+        expect(absent.kind).toBeNull();
+        yield* Ref.set(installed, true);
+        yield* TestClock.adjust(Duration.millis(5 * 60 * 1_000 - 1));
+        expect(yield* toolchain.probe(false)).toEqual(absent);
+        yield* TestClock.adjust(Duration.millis(1));
+        const [first, second] = yield* Effect.all(
+          [toolchain.probe(false), toolchain.probe(false)],
+          { concurrency: "unbounded" },
+        );
+        expect(second).toEqual(first);
+        expect(first).toMatchObject({ kind: "latexmk", source: "system" });
+        expect(first.compilers.every((compiler) => compiler.available)).toBe(true);
+        expect(yield* Ref.get(calls)).toEqual([
+          "latexmk",
+          "tectonic",
+          "latexmk",
+          ...COMPILER_NAMES,
+        ]);
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
   it.effect("serves a cached answer inside the TTL and re-probes once it lapses", () =>
     Effect.gen(function* () {
-      const { layer, calls } = yield* harness(() => Effect.succeed(output(LATEXMK_BANNER)));
-      yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        const first = yield* toolchain.probe(false);
-        yield* TestClock.adjust(Duration.minutes(1));
-        const cached = yield* toolchain.probe(false);
-        expect(cached.probedAtEpochMs).toBe(first.probedAtEpochMs);
-        expect(yield* Ref.get(calls)).toHaveLength(4);
+      const { toolchain, calls } = yield* harness(() => Effect.succeed(output(LATEXMK_BANNER)));
+      const first = yield* toolchain.probe(false);
+      yield* TestClock.adjust(Duration.minutes(1));
+      const cached = yield* toolchain.probe(false);
+      expect(cached.probedAtEpochMs).toBe(first.probedAtEpochMs);
+      expect(yield* Ref.get(calls)).toHaveLength(4);
 
-        yield* TestClock.adjust(Duration.minutes(6));
-        const refreshed = yield* toolchain.probe(false);
-        expect(refreshed.probedAtEpochMs).toBeGreaterThan(first.probedAtEpochMs);
-        expect(yield* Ref.get(calls)).toHaveLength(8);
+      yield* TestClock.adjust(Duration.minutes(6));
+      const refreshed = yield* toolchain.probe(false);
+      expect(refreshed.probedAtEpochMs).toBeGreaterThan(first.probedAtEpochMs);
+      expect(yield* Ref.get(calls)).toHaveLength(8);
 
-        yield* toolchain.probe(true);
-        expect(yield* Ref.get(calls)).toHaveLength(12);
-      }).pipe(Effect.provide(layer));
+      yield* toolchain.probe(true);
+      expect(yield* Ref.get(calls)).toHaveLength(12);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped, Effect.provide(TestClock.layer())),
   );
 });
@@ -851,7 +716,7 @@ describe("latexmk fallback", () => {
       const machine = yield* twoDistributions;
       const environment = { Path: `${machine.miktex};${machine.texlive}` };
       const seen: Array<ProcessRunner.ProcessRunInput> = [];
-      const { layer, calls } = yield* harness(
+      const { toolchain, calls } = yield* harness(
         (command, input) => {
           seen.push(input);
           if (command === "latexmk" || command === machine.miktexLatexmk) {
@@ -862,10 +727,7 @@ describe("latexmk fallback", () => {
         },
         { environment, latexmkOnPath: machine.miktexLatexmk },
       );
-      const status = yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        return yield* toolchain.probe(false);
-      }).pipe(Effect.provide(layer));
+      const status = yield* toolchain.probe(false);
 
       expect(status).toMatchObject({
         kind: "latexmk",
@@ -897,17 +759,14 @@ describe("latexmk fallback", () => {
       const miktex = path.join(localAppData, "Programs", "MiKTeX", "miktex", "bin", "x64");
       yield* fileSystem.makeDirectory(miktex, { recursive: true });
       yield* fileSystem.writeFileString(path.join(miktex, "latexmk.exe"), "");
-      const { layer } = yield* harness(
+      const { toolchain } = yield* harness(
         (command) =>
           command === path.join(miktex, "latexmk.exe")
             ? Effect.succeed(output(LATEXMK_BANNER))
             : spawnFailure(command),
         { environment: { Path: "C:\\system", LOCALAPPDATA: localAppData } },
       );
-      const status = yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        return yield* toolchain.probe(false);
-      }).pipe(Effect.provide(layer));
+      const status = yield* toolchain.probe(false);
 
       expect(status.kind).toBe("latexmk");
       expect(status.executable).toBe(path.join(miktex, "latexmk.exe"));
@@ -917,7 +776,7 @@ describe("latexmk fallback", () => {
   it.effect("names every latexmk that exists but did not run, when none did", () =>
     Effect.gen(function* () {
       const machine = yield* twoDistributions;
-      const { layer } = yield* harness(
+      const { toolchain } = yield* harness(
         (command) => {
           if (command === "latexmk" || command === machine.miktexLatexmk) {
             return Effect.succeed(failed(MIKTEX_NO_PERL));
@@ -937,10 +796,7 @@ describe("latexmk fallback", () => {
           latexmkOnPath: machine.miktexLatexmk,
         },
       );
-      const status = yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        return yield* toolchain.probe(false);
-      }).pipe(Effect.provide(layer));
+      const status = yield* toolchain.probe(false);
 
       expect(status.kind).toBeNull();
       expect(status.unusable).toEqual([
@@ -961,18 +817,11 @@ describe("latexmk fallback", () => {
   it.effect("keeps a working first latexmk exactly as before, without looking further", () =>
     Effect.gen(function* () {
       const machine = yield* twoDistributions;
-      const { layer, calls } = yield* harness(
-        (command) =>
-          command === "latexmk" ? Effect.succeed(output(LATEXMK_BANNER)) : spawnFailure(command),
-        {
-          environment: { Path: `${machine.miktex};${machine.texlive}` },
-          latexmkOnPath: machine.miktexLatexmk,
-        },
-      );
-      const status = yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        return yield* toolchain.probe(false);
-      }).pipe(Effect.provide(layer));
+      const { toolchain, calls } = yield* harness(latexmkOnly, {
+        environment: { Path: `${machine.miktex};${machine.texlive}` },
+        latexmkOnPath: machine.miktexLatexmk,
+      });
+      const status = yield* toolchain.probe(false);
 
       expect(status.executable).toBe("latexmk");
       expect(latexDriverBinDirectory(status, yield* Path.Path)).toBeNull();
@@ -984,11 +833,8 @@ describe("latexmk fallback", () => {
 
   it.effect("does not report a latexmk that is not installed as unusable", () =>
     Effect.gen(function* () {
-      const { layer } = yield* harness((command) => spawnFailure(command));
-      const status = yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        return yield* toolchain.probe(false);
-      }).pipe(Effect.provide(layer));
+      const { toolchain } = yield* harness((command) => spawnFailure(command));
+      const status = yield* toolchain.probe(false);
       expect(status.kind).toBeNull();
       expect(status.unusable).toBeUndefined();
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -1040,52 +886,44 @@ describe("latexmk discovery lifecycle", () => {
   it.effect("keeps discovering after the caller that started it gives up", () =>
     Effect.gen(function* () {
       const release = yield* Deferred.make<void>();
-      const { layer, calls } = yield* harness((command) =>
+      const { toolchain, calls } = yield* harness((command) =>
         command === "latexmk"
           ? Deferred.await(release).pipe(Effect.as(output(LATEXMK_BANNER)))
           : spawnFailure(command),
       );
-      yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        const impatient = yield* Effect.forkChild(toolchain.probe(false));
-        yield* Effect.yieldNow;
-        yield* Fiber.interrupt(impatient);
-        yield* Deferred.succeed(release, undefined);
+      const impatient = yield* Effect.forkChild(toolchain.probe(false));
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(impatient);
+      yield* Deferred.succeed(release, undefined);
 
-        // The next caller reads what the abandoned discovery found, without another spawn.
-        const status = yield* toolchain.probe(false);
-        expect(status.kind).toBe("latexmk");
-        expect((yield* Ref.get(calls)).filter((command) => command === "latexmk")).toHaveLength(1);
-      }).pipe(Effect.provide(layer));
+      // The next caller reads what the abandoned discovery found, without another spawn.
+      const status = yield* toolchain.probe(false);
+      expect(status.kind).toBe("latexmk");
+      expect((yield* Ref.get(calls)).filter((command) => command === "latexmk")).toHaveLength(1);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.live("never strands discovery, wherever a caller is cancelled", () =>
     Effect.gen(function* () {
-      const { layer } = yield* harness((command) =>
-        command === "latexmk" ? Effect.succeed(output(LATEXMK_BANNER)) : spawnFailure(command),
-      );
-      yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        // Interrupt after every number of scheduler turns up to a whole
-        // discovery: before it claims, while it runs, after it finished.
-        for (let turns = 0; turns < 40; turns += 1) {
-          const caller = yield* Effect.forkChild(toolchain.probe(true));
-          for (let turn = 0; turn < turns; turn += 1) yield* Effect.yieldNow;
-          yield* Fiber.interrupt(caller).pipe(
-            Effect.timeoutOrElse({
-              duration: "5 seconds",
-              orElse: () => Effect.die("interrupt hung"),
-            }),
+      const { toolchain } = yield* harness(latexmkOnly);
+      // Interrupt after every number of scheduler turns up to a whole
+      // discovery: before it claims, while it runs, after it finished.
+      for (let turns = 0; turns < 40; turns += 1) {
+        const caller = yield* Effect.forkChild(toolchain.probe(true));
+        for (let turn = 0; turn < turns; turn += 1) yield* Effect.yieldNow;
+        yield* Fiber.interrupt(caller).pipe(
+          Effect.timeoutOrElse({
+            duration: "5 seconds",
+            orElse: () => Effect.die("interrupt hung"),
+          }),
+        );
+        const status = yield* toolchain
+          .probe(true)
+          .pipe(
+            Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.die("stranded") }),
           );
-          const status = yield* toolchain
-            .probe(true)
-            .pipe(
-              Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.die("stranded") }),
-            );
-          expect(status.kind).toBe("latexmk");
-        }
-      }).pipe(Effect.provide(layer));
+        expect(status.kind).toBe("latexmk");
+      }
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
@@ -1094,7 +932,7 @@ describe("latexmk discovery lifecycle", () => {
       const never = yield* Deferred.make<void>();
       const started = yield* Deferred.make<void>();
       const stopped = yield* Deferred.make<void>();
-      const { layer } = yield* harness((command) =>
+      const { layer } = yield* probeLayer((command) =>
         command === "latexmk"
           ? Deferred.succeed(started, undefined).pipe(
               Effect.andThen(Deferred.await(never)),
@@ -1123,9 +961,7 @@ describe("latexmk discovery lifecycle", () => {
 
   it.live("releases a waiting caller when the service shuts down before discovery starts", () =>
     Effect.gen(function* () {
-      const { layer, calls } = yield* harness((command) =>
-        command === "latexmk" ? Effect.succeed(output(LATEXMK_BANNER)) : spawnFailure(command),
-      );
+      const { layer, calls } = yield* probeLayer(latexmkOnly);
       const serviceScope = yield* Scope.make();
       const context = yield* Layer.buildWithScope(layer, serviceScope);
       const toolchain = Context.get(context, LatexToolchain);
@@ -1144,21 +980,18 @@ describe("latexmk discovery lifecycle", () => {
 
   it.effect("counts the cache's age from when a slow discovery finished", () =>
     Effect.gen(function* () {
-      const { layer, calls } = yield* harness((command) =>
+      const { toolchain, calls } = yield* harness((command) =>
         command === "latexmk"
           ? Effect.sleep(Duration.minutes(4)).pipe(Effect.as(output(LATEXMK_BANNER)))
           : spawnFailure(command),
       );
-      yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        const first = yield* Effect.forkChild(toolchain.probe(false));
-        yield* TestClock.adjust(Duration.minutes(4));
-        yield* Fiber.join(first);
-        // Two minutes on: six after discovery began, two after it finished.
-        yield* TestClock.adjust(Duration.minutes(2));
-        yield* toolchain.probe(false);
-        expect((yield* Ref.get(calls)).filter((command) => command === "latexmk")).toHaveLength(1);
-      }).pipe(Effect.provide(layer));
+      const first = yield* Effect.forkChild(toolchain.probe(false));
+      yield* TestClock.adjust(Duration.minutes(4));
+      yield* Fiber.join(first);
+      // Two minutes on: six after discovery began, two after it finished.
+      yield* TestClock.adjust(Duration.minutes(2));
+      yield* toolchain.probe(false);
+      expect((yield* Ref.get(calls)).filter((command) => command === "latexmk")).toHaveLength(1);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
@@ -1167,7 +1000,7 @@ describe("latexmk discovery lifecycle", () => {
       const machine = yield* twoDistributions;
       const path = yield* Path.Path;
       const relative = path.relative(process.cwd(), machine.texlive);
-      const { layer } = yield* harness(
+      const { toolchain } = yield* harness(
         (command) => {
           if (command === "latexmk") return Effect.succeed(failed(MIKTEX_NO_PERL));
           if (command === machine.texliveLatexmk) return Effect.succeed(output(LATEXMK_BANNER));
@@ -1175,10 +1008,7 @@ describe("latexmk discovery lifecycle", () => {
         },
         { environment: { Path: relative } },
       );
-      const status = yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        return yield* toolchain.probe(false);
-      }).pipe(Effect.provide(layer));
+      const status = yield* toolchain.probe(false);
       expect(status.executable).toBe(machine.texliveLatexmk);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
@@ -1188,14 +1018,11 @@ describe("latexmk discovery lifecycle", () => {
       const home = "C:\\Users\\Dana Levi";
       // The 240-character cut would fall inside the home folder.
       const line = `${"x".repeat(232)} ${home}\\AppData\\x.log`;
-      const { layer } = yield* harness(
+      const { toolchain } = yield* harness(
         (command) => (command === "latexmk" ? Effect.succeed(failed(line)) : spawnFailure(command)),
         { environment: { Path: "C:\\system", USERPROFILE: home } },
       );
-      const status = yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        return yield* toolchain.probe(false);
-      }).pipe(Effect.provide(layer));
+      const status = yield* toolchain.probe(false);
       expect(status.unusable?.[0]?.reason).not.toContain("Dana");
       expect(status.unusable?.[0]?.reason).toContain(" ~\\App");
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

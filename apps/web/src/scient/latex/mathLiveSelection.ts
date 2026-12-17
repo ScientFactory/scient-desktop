@@ -82,14 +82,14 @@ interface MathMutationController {
 
 /** Preserve native typing/history preparation while owning the pointer gesture. */
 export function prepareMathPointerSelection(math: MathfieldElement): void {
-  const controller = (math as unknown as { _mathfield?: MathMutationController })._mathfield;
+  const controller = mathController(math);
   controller?.flushInlineShortcutBuffer?.();
   controller?.stopCoalescingUndo?.();
   refreshMathGeometry(math);
 }
 
 export function setMathPointerPosition(math: MathfieldElement, offset: number): void {
-  const controller = (math as unknown as { _mathfield?: MathMutationController })._mathfield;
+  const controller = mathController(math);
   if (controller && offset !== math.position) {
     const variantStyle = controller.defaultStyle?.variantStyle;
     controller.defaultStyle = variantStyle === undefined ? {} : { variantStyle };
@@ -100,13 +100,13 @@ export function setMathPointerPosition(math: MathfieldElement, offset: number): 
 
 /** MathLive caches screen coordinates until rendering, even when an ancestor scrolls. */
 function refreshMathGeometry(math: MathfieldElement): void {
-  const controller = (math as unknown as { _mathfield?: MathMutationController })._mathfield;
+  const controller = mathController(math);
   controller?.atomBoundsCache?.clear();
 }
 
 /** Restore authoritative source without retaining empty arrays from the old model. */
 export function restoreMathFieldValue(math: MathfieldElement, value: string): void {
-  const controller = (math as unknown as { _mathfield?: MathMutationController })._mathfield;
+  const controller = mathController(math);
   const options = {
     silenceNotifications: true,
     insertionMode: "replaceAll" as const,
@@ -136,7 +136,7 @@ function mutateMath(
   action: (model: MathModel) => void,
   type = "deleteContentBackward",
 ): boolean {
-  const controller = (math as unknown as { _mathfield?: MathMutationController })._mathfield;
+  const controller = mathController(math);
   const model = mathModel(math);
   if (
     math.readOnly ||
@@ -218,8 +218,7 @@ export function splitMathRow(math: MathfieldElement): string | null {
   const siblings = parent.branch?.(branch);
   if (!siblings?.length || !siblings.includes(cursor))
     return m(msg("This math slot cannot contain multiple rows."));
-  const from = model.offsetOf(siblings[0]!);
-  const to = model.offsetOf(siblings.at(-1)!);
+  const [from, to] = atomRange(model, siblings);
   if (from < 0 || to < position || from > position)
     return m(msg("Place the caret inside the math row."));
   const before = math.getValue([from, position], "latex");
@@ -291,8 +290,7 @@ export function unwrapEmptyMathCell(math: MathfieldElement): boolean {
           wrapper = parent;
           break;
         }
-        const from = model.offsetOf(branch[0]!);
-        const to = model.offsetOf(branch[branch.length - 1]!);
+        const [from, to] = atomRange(model, branch);
         if (
           from >= 0 &&
           to >= from &&
@@ -367,7 +365,7 @@ export interface MathArrayContext {
 
 /** The caret's actual array controls availability, including nested matrices. */
 export function mathArrayContext(math: MathfieldElement): MathArrayContext | null {
-  const cell = mathSelectionAtOffset(math, math.position).path.at(-1);
+  const cell = mathCellPathAt(math, math.position).at(-1);
   return cell
     ? {
         environment: cell.array.environmentName ?? "array",
@@ -406,7 +404,13 @@ export interface MathRectangleSelection {
 
 export interface MathSelectionGeometry {
   readonly arrays: WeakMap<object, DOMRect | null>;
-  readonly cells: WeakMap<object, Map<string, DOMRect | null>>;
+  readonly cells: WeakMap<
+    MathAtom,
+    {
+      atoms: readonly MathAtom[];
+      targets: { cell: MathCellSelection; bounds: DOMRect }[];
+    }
+  >;
   readonly branches: WeakMap<object, Map<unknown, DOMRect | null>>;
   readonly scopes: readonly MathCellSelection[];
 }
@@ -418,16 +422,8 @@ export function createMathSelectionGeometry(math: MathfieldElement): MathSelecti
   if (model) {
     for (const atom of model.atoms) {
       if (atom.type !== "array" || atom.isRoot) continue;
-      for (let row = 0; row < (atom.rowCount ?? 0); row += 1) {
-        for (let column = 0; column < (atom.colCount ?? 0); column += 1) {
-          const cell = arrayCell(model, atom, row, column);
-          if (cell) {
-            scopes.push(cell);
-            break;
-          }
-        }
-        if (scopes.at(-1)?.array === atom) break;
-      }
+      const first = arrayCells(model, atom).next().value;
+      if (first) scopes.push(first);
     }
   }
   const depth = (atom: MathAtom) => {
@@ -441,8 +437,12 @@ export function createMathSelectionGeometry(math: MathfieldElement): MathSelecti
 
 // MathLive 0.108 exposes offsets publicly but not the array cell that owns an
 // offset. Keep the small model read here, at the library boundary.
+function mathController(math: MathfieldElement) {
+  return (math as unknown as { _mathfield?: MathMutationController })._mathfield;
+}
+
 function mathModel(math: MathfieldElement): MathModel | null {
-  const model = (math as unknown as { _mathfield?: { model?: MathModel } })._mathfield?.model;
+  const model = mathController(math)?.model;
   if (!model || typeof model.at !== "function" || typeof model.offsetOf !== "function") return null;
   return model;
 }
@@ -466,6 +466,15 @@ export function mathCaretInAccentBody(math: MathfieldElement, offset = math.posi
   return false;
 }
 
+/** An argument or cell begins at its first caret sentinel. */
+function atomRange(model: MathModel, atoms: readonly MathAtom[]): [number, number] {
+  return [model.offsetOf(atoms[0]!), model.offsetOf(atoms.at(-1)!)];
+}
+
+function branchContents(owner: MathAtom, branch: unknown) {
+  return Array.isArray(branch) ? owner.getCell?.(branch[0], branch[1]) : owner.branch?.(branch);
+}
+
 function mathEditingSlot(math: MathfieldElement) {
   const model = mathModel(math);
   if (!model) return null;
@@ -476,10 +485,7 @@ function mathEditingSlot(math: MathfieldElement) {
     // those groups still have their own branch and must retain their guide.
     if (branch === "body" && owner.type === "group" && owner.skipBoundary && !owner.command)
       continue;
-    const contents = Array.isArray(branch)
-      ? owner.getCell?.(branch[0], branch[1])
-      : owner.branch?.(branch);
-    return { owner, contents };
+    return { owner, contents: branchContents(owner, branch) };
   }
   return null;
 }
@@ -571,113 +577,89 @@ const mathScopeLabels: Readonly<Record<string, string | Msg>> = {
   bm: msg({ context: "math structure" })`Bold`,
 };
 
+function mathSlotLabel(owner: MathAtom, command: string | undefined, branch: unknown) {
+  if (
+    (command === "underbrace" || command === "overbrace") &&
+    (branch === "subscript" || branch === "superscript")
+  )
+    return m(msg({ context: "math structure" })`Label`);
+  if (branch === "above")
+    return owner.type === "genfrac"
+      ? m(msg({ context: "math structure" })`Numerator`)
+      : m(msg({ context: "math structure" })`Above`);
+  if (branch === "below")
+    return owner.type === "genfrac"
+      ? m(msg({ context: "math structure" })`Denominator`)
+      : m(msg({ context: "math structure" })`Below`);
+  if (branch === "superscript") return m(msg({ context: "math structure" })`Superscript`);
+  if (branch === "subscript") return m(msg({ context: "math structure" })`Subscript`);
+  if (branch === "body") return m(msg({ context: "math structure" })`Body`);
+  return String(branch);
+}
+
 /** Innermost first; formatting participates in explicit scope commands only. */
 export function mathEditingScopes(math: MathfieldElement): MathEditingScope[] {
   const model = mathModel(math);
   if (!model) return [];
   const result: MathEditingScope[] = [];
   let atom = model.at(math.position);
-  const branch = atom?.parentBranch;
-  const siblings = Array.isArray(branch)
-    ? atom.parent?.getCell?.(branch[0], branch[1])
-    : atom.parent?.branch?.(branch);
+  const siblings = atom?.parent && branchContents(atom.parent, atom.parentBranch);
   // MathLive represents font commands as styled runs, not always group atoms.
-  const formats: {
-    label: string;
-    active: boolean;
-    matches: (style: MathAtom["style"]) => boolean;
-    leaveStyle: Style;
-  }[] = [
-    {
-      label: m(msg({ context: "math structure" })`Bold`),
-      active:
-        math.queryStyle({ fontSeries: "b" }) === "all" ||
-        math.queryStyle({ variantStyle: "bold" }) === "all" ||
-        math.queryStyle({ variantStyle: "bolditalic" }) === "all",
-      matches: (style) =>
-        style?.fontSeries === "b" || String(style?.variantStyle ?? "").includes("bold"),
-      leaveStyle:
-        math.mode === "text"
-          ? { fontSeries: "m" }
-          : {
-              variantStyle:
-                math.queryStyle({ variantStyle: "bolditalic" }) === "all" ? "italic" : "up",
-            },
-    },
-    {
-      label: m(msg({ context: "math structure" })`Italic`),
-      active:
-        math.queryStyle({ fontShape: "it" }) === "all" ||
-        math.queryStyle({ variantStyle: "italic" }) === "all" ||
-        math.queryStyle({ variantStyle: "bolditalic" }) === "all",
-      matches: (style) =>
-        style?.fontShape === "it" || String(style?.variantStyle ?? "").includes("italic"),
-      leaveStyle:
-        math.mode === "text"
-          ? { fontShape: "n" }
-          : {
-              variantStyle:
-                math.queryStyle({ variantStyle: "bolditalic" }) === "all" ? "bold" : "up",
-            },
-    },
-    {
-      label: m(msg({ context: "math structure" })`Monospace`),
-      active:
-        math.queryStyle({ fontFamily: "monospace" }) === "all" ||
-        math.queryStyle({ variant: "monospace" }) === "all",
-      matches: (style) => style?.fontFamily === "monospace" || style?.variant === "monospace",
-      leaveStyle: math.mode === "text" ? { fontFamily: "roman" } : { variant: "main" },
-    },
-  ];
-  for (const format of formats) {
-    if (!format.active || !siblings) continue;
+  const has = (style: Style) => math.queryStyle(style) === "all";
+  const boldItalic = has({ variantStyle: "bolditalic" });
+  const text = math.mode === "text";
+  const addFormat = (
+    label: string,
+    matches: (style: MathAtom["style"]) => boolean,
+    leaveStyle: Style,
+  ) => {
+    if (!siblings) return;
     let index = siblings.indexOf(atom);
-    if (index < 0) continue;
-    if (!format.matches(atom.style) && format.matches(siblings[index + 1]?.style)) index++;
-    if (!format.matches(siblings[index]?.style)) continue;
+    if (index < 0) return;
+    if (!matches(atom.style)) index++;
+    if (!matches(siblings[index]?.style)) return;
     let start = index,
       end = index;
-    while (start > 0 && format.matches(siblings[start - 1]?.style)) start--;
-    while (end + 1 < siblings.length && format.matches(siblings[end + 1]?.style)) end++;
+    while (start > 0 && matches(siblings[start - 1]?.style)) start--;
+    while (end + 1 < siblings.length && matches(siblings[end + 1]?.style)) end++;
     const before = siblings[start]!.leftSibling ?? siblings[start]!;
     const range: [number, number] = [model.offsetOf(before), model.offsetOf(siblings[end]!)];
-    result.push({
-      label: format.label,
-      kind: "format",
-      range,
-      exit: range,
-      leaveStyle: format.leaveStyle,
-    });
-  }
+    result.push({ label, kind: "format", range, exit: range, leaveStyle });
+  };
+  if (boldItalic || has({ fontSeries: "b" }) || has({ variantStyle: "bold" }))
+    addFormat(
+      m(mathScopeLabels.mathbf!),
+      (style) => style?.fontSeries === "b" || String(style?.variantStyle ?? "").includes("bold"),
+      text ? { fontSeries: "m" } : { variantStyle: boldItalic ? "italic" : "up" },
+    );
+  if (boldItalic || has({ fontShape: "it" }) || has({ variantStyle: "italic" }))
+    addFormat(
+      m(mathScopeLabels.mathit!),
+      (style) => style?.fontShape === "it" || String(style?.variantStyle ?? "").includes("italic"),
+      text ? { fontShape: "n" } : { variantStyle: boldItalic ? "bold" : "up" },
+    );
+  if (has({ fontFamily: "monospace" }) || has({ variant: "monospace" }))
+    addFormat(
+      m(mathScopeLabels.mathtt!),
+      (style) => style?.fontFamily === "monospace" || style?.variant === "monospace",
+      text ? { fontFamily: "roman" } : { variant: "main" },
+    );
   result.sort((a, b) => a.range[1] - a.range[0] - (b.range[1] - b.range[0]));
-  const script = atom ? mathScriptOwner(atom) : null;
-  if (script) {
+  const addScript = (script: MathAtom) => {
     const range = mathOwnerRange(model, script);
-    result.push({
-      label: m(msg({ context: "math structure" })`Scripts`),
-      kind: "structure",
-      range,
-      exit: range,
-    });
-  }
+    result.push({ label: m(mathScopeLabels.subsup!), kind: "structure", range, exit: range });
+  };
+  const script = atom ? mathScriptOwner(atom) : null;
+  if (script) addScript(script);
   while (atom?.parent && !atom.parent.isRoot) {
     const owner = atom.parent,
       branch = atom.parentBranch;
-    const [before, after] = mathOwnerRange(model, owner);
+    const whole = mathOwnerRange(model, owner);
     if (owner.type === "array" && Array.isArray(branch)) {
       const cell = arrayCell(model, owner, branch[0], branch[1]);
       if (cell) {
-        const columns = owner.colCount ?? 0,
-          rows = owner.rowCount ?? 0;
-        const index = cell.row * columns + cell.column;
-        const previous =
-          index > 0
-            ? arrayCell(model, owner, Math.floor((index - 1) / columns), (index - 1) % columns)
-            : null;
-        const next =
-          index + 1 < rows * columns
-            ? arrayCell(model, owner, Math.floor((index + 1) / columns), (index + 1) % columns)
-            : null;
+        const previous = adjacentCell(model, owner, branch[0], branch[1], -1);
+        const next = adjacentCell(model, owner, branch[0], branch[1], 1);
         result.push({
           label: m(msg`Cell (${{ row: cell.row + 1 }}, ${{ column: cell.column + 1 }})`),
           kind: "cell",
@@ -689,8 +671,8 @@ export function mathEditingScopes(math: MathfieldElement): MathEditingScope[] {
             ? m(msg({ context: "math structure" })`Cases`)
             : m(msg({ context: "math structure" })`Matrix`),
           kind: "structure",
-          range: [before, after],
-          exit: [before, after],
+          range: whole,
+          exit: whole,
         });
       }
     } else {
@@ -701,12 +683,8 @@ export function mathEditingScopes(math: MathfieldElement): MathEditingScope[] {
         knownLabel !== undefined
           ? m(knownLabel)
           : (command ?? m(msg({ context: "math structure" })`Group`));
-      if (contents?.length && after >= before) {
-        const range: [number, number] = [
-          model.offsetOf(contents[0]!),
-          model.offsetOf(contents.at(-1)!),
-        ];
-        const whole: [number, number] = [before, after];
+      if (contents?.length && whole[1] >= whole[0]) {
+        const range = atomRange(model, contents);
         if (isMathFormattingScope(owner)) {
           if (command && mathFormattingScopeCommand(owner)) {
             const styled = result.findIndex(
@@ -725,36 +703,10 @@ export function mathEditingScopes(math: MathfieldElement): MathEditingScope[] {
           )
             result.push({ label, kind: "format", range, exit: whole });
         } else {
-          const slotLabel =
-            (command === "underbrace" || command === "overbrace") &&
-            (branch === "subscript" || branch === "superscript")
-              ? m(msg({ context: "math structure" })`Label`)
-              : branch === "above"
-                ? owner.type === "genfrac"
-                  ? m(msg({ context: "math structure" })`Numerator`)
-                  : m(msg({ context: "math structure" })`Above`)
-                : branch === "below"
-                  ? owner.type === "genfrac"
-                    ? m(msg({ context: "math structure" })`Denominator`)
-                    : m(msg({ context: "math structure" })`Below`)
-                  : branch === "superscript"
-                    ? m(msg({ context: "math structure" })`Superscript`)
-                    : branch === "subscript"
-                      ? m(msg({ context: "math structure" })`Subscript`)
-                      : branch === "body"
-                        ? m(msg({ context: "math structure" })`Body`)
-                        : String(branch);
+          const slotLabel = mathSlotLabel(owner, command, branch);
           result.push({ label: slotLabel, kind: "slot", range, exit: whole });
           result.push({ label, kind: "structure", range: whole, exit: whole });
-          if (owner.rightSibling?.type === "subsup") {
-            const scripted = mathOwnerRange(model, owner.rightSibling);
-            result.push({
-              label: m(msg({ context: "math structure" })`Scripts`),
-              kind: "structure",
-              range: scripted,
-              exit: scripted,
-            });
-          }
+          if (owner.rightSibling?.type === "subsup") addScript(owner.rightSibling);
         }
       }
     }
@@ -815,14 +767,10 @@ function mathEmptySlotAnchor(math: MathfieldElement, slot: HTMLElement) {
   let atom: MathAtom | undefined;
   if (slot.hasAttribute("data-scient-math-cell")) {
     const table = slot.closest(".ML__mtable");
-    const column = slot.closest(".col-align-l,.col-align-c,.col-align-r");
+    const column = slot.closest(columnSelector);
     if (!table || !column) return null;
-    const columns = [...table.children].filter((element) =>
-      element.matches(".col-align-l,.col-align-c,.col-align-r"),
-    );
-    const cells = [...column.querySelectorAll<HTMLElement>("[data-scient-math-cell]")].filter(
-      (cell) => cell.closest(".ML__mtable") === table,
-    );
+    const columns = mathColumns(table);
+    const cells = columnCells(table, column, decoratedCell);
     for (let element: Element | null = table; element; element = element.parentElement) {
       const id = element.getAttribute("data-atom-id");
       if (!id) continue;
@@ -896,9 +844,7 @@ export function mathEditingSlotRects(math: MathfieldElement): DOMRect[] {
   if (!contents?.length) return [];
   // The first atom is the argument's caret sentinel. Font runs and scripts
   // participate in selection expansion, but must not replace this slot's bounds.
-  const rects = mathSelectionRects(math, [
-    [model.offsetOf(contents[0]!), model.offsetOf(contents.at(-1)!)],
-  ]);
+  const rects = mathSelectionRects(math, [atomRange(model, contents)]);
   if (rects.length) return rects;
   const caret = math.shadowRoot?.querySelector<HTMLElement>(".ML__caret,.ML__text-caret");
   return caret ? [mathCaretRect(math, caret)] : [];
@@ -917,13 +863,19 @@ function isMathRowFlow(atom: MathAtom): boolean {
   );
 }
 
-function unionMathRects(rectangles: readonly DOMRect[]): DOMRect | null {
+function unionMathRects(rectangles: readonly DOMRect[], minWidth = 2): DOMRect | null {
   if (!rectangles.length) return null;
-  const left = Math.min(...rectangles.map((rect) => rect.left)),
-    top = Math.min(...rectangles.map((rect) => rect.top));
-  const right = Math.max(...rectangles.map((rect) => rect.right)),
-    bottom = Math.max(...rectangles.map((rect) => rect.bottom));
-  return new DOMRect(left, top, Math.max(2, right - left), bottom - top);
+  let left = Infinity,
+    top = Infinity,
+    right = -Infinity,
+    bottom = -Infinity;
+  for (const rect of rectangles) {
+    left = Math.min(left, rect.left);
+    top = Math.min(top, rect.top);
+    right = Math.max(right, rect.right);
+    bottom = Math.max(bottom, rect.bottom);
+  }
+  return new DOMRect(left, top, Math.max(minWidth, right - left), bottom - top);
 }
 
 /** Measure glyphs and printed rules, excluding VBox struts and caret anchors. */
@@ -969,11 +921,10 @@ function mathAtomInkBounds(math: MathfieldElement, atom: MathAtom): DOMRect | nu
       const bounds = ink.getBoundingClientRect();
       if (bounds.height > 0 && bounds.width > 0) rectangles.push(bounds);
     }
-    if (node.matches("svg,.ML__frac-line,.ML__sqrt-line,.ML__rule,.ML__notation")) {
-      const bounds = node.getBoundingClientRect();
-      if (bounds.height > 0 && bounds.width > 0) rectangles.push(bounds);
-    }
-    if (atom.type === "spacing") {
+    if (
+      atom.type === "spacing" ||
+      node.matches("svg,.ML__frac-line,.ML__sqrt-line,.ML__rule,.ML__notation")
+    ) {
       const bounds = node.getBoundingClientRect();
       if (bounds.height > 0 && bounds.width > 0) rectangles.push(bounds);
     }
@@ -1063,15 +1014,10 @@ export function moveMathSlot(math: MathfieldElement, direction: -1 | 1): boolean
       continue;
     }
     if (owner.type === "array" && Array.isArray(branch)) {
-      const columns = owner.colCount ?? 0,
-        rows = owner.rowCount ?? 0;
-      const index = branch[0] * columns + branch[1] + direction;
-      if (index >= 0 && index < rows * columns) {
-        const cell = arrayCell(model, owner, Math.floor(index / columns), index % columns);
-        if (cell) {
-          math.position = cell.cell[direction < 0 ? 1 : 0];
-          return true;
-        }
+      const cell = adjacentCell(model, owner, branch[0], branch[1], direction);
+      if (cell) {
+        math.position = cell.cell[direction < 0 ? 1 : 0];
+        return true;
       }
     } else {
       // Library branch order is the structural serialization order.
@@ -1177,25 +1123,18 @@ export function mathSelectionWrapReason(
 ): string | null {
   if (math.selectionIsCollapsed) return null;
   const ranges = math.selection.ranges;
-  if (ranges.length !== 1)
-    return resolve(
-      msg("Select an expression within one math cell, or select the complete matrix."),
-    );
-  const [from, to] = ranges[0]!;
-  const start = mathCellPathAt(math, Math.min(from, to));
-  const end = mathCellPathAt(math, Math.max(from, to));
-  return start.length !== end.length ||
-    start.some((cell, index) => {
-      const other = end[index];
-      return (
-        !other ||
-        cell.array !== other.array ||
-        cell.row !== other.row ||
-        cell.column !== other.column
-      );
-    })
-    ? resolve(msg("Select an expression within one math cell, or select the complete matrix."))
-    : null;
+  if (ranges.length === 1) {
+    const [from, to] = ranges[0]!;
+    const start = mathCellPathAt(math, from);
+    const end = mathCellPathAt(math, to);
+    if (start.length === end.length && start.every((cell, i) => sameCell(cell, end[i]!)))
+      return null;
+  }
+  return resolve(msg("Select an expression within one math cell, or select the complete matrix."));
+}
+
+function sameCell(a: MathCellSelection, b: MathCellSelection) {
+  return a.array === b.array && a.row === b.row && a.column === b.column;
 }
 
 /** Start a newly mounted structured formula at its first editable cell. */
@@ -1204,13 +1143,7 @@ export function firstMathCell(math: MathfieldElement): MathCellSelection | null 
   if (!model) return null;
   const arrays = model.atoms.filter((atom) => atom.type === "array" && !atom.isRoot);
   const array = arrays.find(
-    (candidate) =>
-      !arrays.some((other) => {
-        for (let parent = candidate.parent; parent; parent = parent.parent) {
-          if (parent === other) return true;
-        }
-        return false;
-      }),
+    (candidate) => !arrays.some((other) => isInsideArray(candidate, other)),
   );
   return array ? arrayCell(model, array, 0, 0) : null;
 }
@@ -1223,13 +1156,18 @@ function arrayCell(
 ): MathCellSelection | null {
   const cell = array.getCell?.(row, column);
   if (!cell?.length) return null;
-  const from = model.offsetOf(cell[0]!);
-  const to = model.offsetOf(cell[cell.length - 1]!);
+  const [from, to] = atomRange(model, cell);
   const environmentEnd = array.isRoot ? model.atoms.length - 1 : model.offsetOf(array);
-  const firstCell = array.getCell?.(0, 0);
-  const beforeFirstCell = firstCell?.[0] ? model.offsetOf(firstCell[0]) - 1 : -1;
-  const predecessor = array.leftSibling ? model.offsetOf(array.leftSibling) : -1;
-  const environmentStart = array.isRoot ? 0 : predecessor >= 0 ? predecessor : beforeFirstCell;
+  // Top-level environments such as multline have no predecessor.
+  let environmentStart = 0;
+  if (!array.isRoot) {
+    const sibling = array.parent && array.leftSibling;
+    environmentStart = sibling ? model.offsetOf(sibling) : -1;
+    if (environmentStart < 0) {
+      const first = array.getCell?.(0, 0)?.[0];
+      if (first) environmentStart = model.offsetOf(first) - 1;
+    }
+  }
   if (from < 0 || to < from || environmentStart < 0 || environmentEnd < 0) return null;
   return {
     array,
@@ -1240,7 +1178,10 @@ function arrayCell(
   };
 }
 
-function mathCellPathAt(math: MathfieldElement, offset: number): readonly MathCellSelection[] {
+export function mathCellPathAt(
+  math: MathfieldElement,
+  offset: number,
+): readonly MathCellSelection[] {
   const model = mathModel(math);
   if (!model) return [];
   const path: MathCellSelection[] = [];
@@ -1263,14 +1204,28 @@ function mathCellPathAt(math: MathfieldElement, offset: number): readonly MathCe
   return path.reverse();
 }
 
-function mathCellAtCoordinates(
-  math: MathfieldElement,
-  reference: MathCellSelection,
+/** Tab and scope exit both follow row-major order. */
+function adjacentCell(
+  model: MathModel,
+  array: MathAtom,
   row: number,
   column: number,
-): MathCellSelection | null {
-  const model = mathModel(math);
-  return model ? arrayCell(model, reference.array, row, column) : null;
+  direction: -1 | 1,
+) {
+  const columns = array.colCount ?? 0;
+  const index = row * columns + column + direction;
+  return index >= 0 && index < (array.rowCount ?? 0) * columns
+    ? arrayCell(model, array, Math.floor(index / columns), index % columns)
+    : null;
+}
+
+function* arrayCells(model: MathModel, array: MathAtom) {
+  for (let row = 0; row < (array.rowCount ?? 0); row++) {
+    for (let column = 0; column < (array.colCount ?? 0); column++) {
+      const cell = arrayCell(model, array, row, column);
+      if (cell) yield cell;
+    }
+  }
 }
 
 /** Find a row's left edge so horizontal navigation can leave the array. */
@@ -1330,29 +1285,27 @@ function mathEnvironmentBounds(
   const arrayBounds = math.getElementInfo(cell.environment[1])?.bounds;
   const model = mathModel(math);
   if (!model) return arrayBounds ?? null;
-  let left = arrayBounds?.left ?? Infinity;
-  let top = arrayBounds?.top ?? Infinity;
-  let right = arrayBounds?.right ?? -Infinity;
-  let bottom = arrayBounds?.bottom ?? -Infinity;
-  for (let row = 0; row < (cell.array.rowCount ?? 0); row += 1) {
-    for (let column = 0; column < (cell.array.colCount ?? 0); column += 1) {
+  const rects = arrayBounds ? [arrayBounds] : [];
+  for (let row = 0; row < (cell.array.rowCount ?? 0); row++) {
+    for (let column = 0; column < (cell.array.colCount ?? 0); column++) {
       for (const atom of cell.array.getCell?.(row, column) ?? []) {
         const bounds = math.getElementInfo(model.offsetOf(atom))?.bounds;
-        if (!bounds) continue;
-        left = Math.min(left, bounds.left);
-        top = Math.min(top, bounds.top);
-        right = Math.max(right, bounds.right);
-        bottom = Math.max(bottom, bounds.bottom);
+        if (bounds) rects.push(bounds);
       }
     }
   }
-  const bounds = left === Infinity ? null : new DOMRect(left, top, right - left, bottom - top);
+  const bounds = unionMathRects(rects, 0);
   geometry?.arrays.set(cell.array, bounds);
   return bounds;
 }
 
-function containsPoint(bounds: DOMRect, x: number, y: number): boolean {
-  return x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
+function containsPoint(bounds: DOMRect, x: number, y: number, padding = 0): boolean {
+  return (
+    x >= bounds.left - padding &&
+    x <= bounds.right + padding &&
+    y >= bounds.top - padding &&
+    y <= bounds.bottom + padding
+  );
 }
 
 function isInsideArray(atom: MathAtom, array: MathAtom): boolean {
@@ -1360,69 +1313,55 @@ function isInsideArray(atom: MathAtom, array: MathAtom): boolean {
   return false;
 }
 
-function mathCellBounds(
-  math: MathfieldElement,
-  cell: MathCellSelection,
-  geometry?: MathSelectionGeometry,
-): DOMRect | null {
-  const key = `${cell.row}:${cell.column}`;
-  const cached = geometry?.cells.get(cell.array)?.get(key);
-  if (cached !== undefined) return cached;
-  const rendered = mathRenderedCellBounds(math, cell);
+function mathCellBounds(math: MathfieldElement, cell: MathCellSelection): DOMRect | null {
+  const element = mathRenderedCell(math, cell);
+  let rendered = element?.getBoundingClientRect();
+  // Empty native spans can have zero height. Include their reserved hit box
+  // and visible marker even when a drag starts above the row baseline.
+  if (element?.hasAttribute("data-empty") && rendered)
+    rendered = unionMathRects([rendered, mathEmptySlotRect(math, element)], 0) ?? rendered;
   const ink = unionMathRects(mathSelectionRects(math, [cell.cell]));
   // Preserve column hit width while deriving the row's height from its content.
   // A VBox can extend through the row gap and is not a useful vertical target.
-  const bounds =
-    ink && rendered
-      ? new DOMRect(
-          Math.min(rendered.left, ink.left),
-          ink.top,
-          Math.max(rendered.right, ink.right) - Math.min(rendered.left, ink.left),
-          ink.height,
-        )
-      : (ink ?? rendered);
-  if (geometry) {
-    let cells = geometry.cells.get(cell.array);
-    if (!cells) {
-      cells = new Map();
-      geometry.cells.set(cell.array, cells);
-    }
-    cells.set(key, bounds);
-  }
-  return bounds;
+  if (!ink || !rendered) return ink ?? rendered ?? null;
+  const left = Math.min(rendered.left, ink.left);
+  return new DOMRect(left, ink.top, Math.max(rendered.right, ink.right) - left, ink.height);
 }
 
-/** Include the reserved hit box of an empty cell, rather than its zero-width sentinel. */
-function mathRenderedCellBounds(math: MathfieldElement, cell: MathCellSelection): DOMRect | null {
-  const rendered = mathRenderedCell(math, cell);
-  if (!rendered) return null;
-  const bounds = rendered.getBoundingClientRect();
-  if (!rendered.hasAttribute("data-empty")) return bounds;
-  // Empty native spans can have zero height. The visible marker is also a
-  // navigation target, including when a drag starts above the row baseline.
-  const marker = mathEmptySlotRect(math, rendered);
-  const left = Math.min(bounds.left, marker.left),
-    top = Math.min(bounds.top, marker.top);
-  return new DOMRect(
-    left,
-    top,
-    Math.max(bounds.right, marker.right) - left,
-    Math.max(bounds.bottom, marker.bottom) - top,
+const columnSelector = ".col-align-l,.col-align-c,.col-align-r";
+const decoratedCell = "[data-scient-math-cell]";
+
+function mathColumns(table: Element) {
+  return [...table.children].filter((element) => element.matches(columnSelector));
+}
+
+function columnCells(table: Element, column: Element, selector: string) {
+  return [...column.querySelectorAll<HTMLElement>(selector)].filter(
+    (cell) => cell.closest(".ML__mtable") === table,
   );
 }
 
-function mathRenderedCell(math: MathfieldElement, cell: MathCellSelection): HTMLElement | null {
-  if (!cell.array.id) return null;
+export function mathRenderedTable(math: MathfieldElement, cell?: MathCellSelection) {
+  if (!cell?.array.id) return null;
   const wrapper = math.shadowRoot?.querySelector(`[data-atom-id="${CSS.escape(cell.array.id)}"]`);
-  const table = wrapper?.matches(".ML__mtable") ? wrapper : wrapper?.querySelector(".ML__mtable");
+  return wrapper?.matches(".ML__mtable") ? wrapper : wrapper?.querySelector(".ML__mtable");
+}
+
+export function mathRenderedCell(
+  math: MathfieldElement,
+  cell: MathCellSelection,
+  table = mathRenderedTable(math, cell),
+  selector = decoratedCell,
+): HTMLElement | null {
   if (!table) return null;
-  const column = [...table.children].filter((element) =>
-    element.matches(".col-align-l,.col-align-c,.col-align-r"),
-  )[cell.column];
-  const rendered = [
-    ...(column?.querySelectorAll<HTMLElement>("[data-scient-math-cell]") ?? []),
-  ].filter((element) => element.closest(".ML__mtable") === table)[cell.row];
-  return rendered ?? null;
+  const column = mathColumns(table)[cell.column];
+  return column ? (columnCells(table, column, selector)[cell.row] ?? null) : null;
+}
+
+function pointDistanceSquared(bounds: DOMRect, x: number, y: number) {
+  const dx = Math.max(bounds.left - x, 0, x - bounds.right);
+  const dy = Math.max(bounds.top - y, 0, y - bounds.bottom);
+  return dx * dx + dy * dy;
 }
 
 function nearestCell(
@@ -1430,23 +1369,31 @@ function nearestCell(
   reference: MathCellSelection,
   x: number,
   y: number,
-  geometry?: MathSelectionGeometry,
+  geometry: MathSelectionGeometry,
 ): MathCellSelection {
+  const model = mathModel(math);
+  if (!model) return reference;
+  // MathLive's offsetOf scans the atom list. Reuse both ranges and bounds
+  // for this drag only while the flattened model remains the same.
+  const { array } = reference;
+  const atoms = model.atoms;
+  let measured = geometry.cells.get(array);
+  if (!measured || measured.atoms !== atoms) {
+    measured = { atoms, targets: [] };
+    for (const cell of arrayCells(model, array)) {
+      const bounds = mathCellBounds(math, cell);
+      if (bounds) measured.targets.push({ cell, bounds });
+    }
+    geometry.cells.set(array, measured);
+  }
   let nearest = reference;
   let distance = Infinity;
-  for (let row = 0; row < (reference.array.rowCount ?? 0); row += 1) {
-    for (let column = 0; column < (reference.array.colCount ?? 0); column += 1) {
-      const cell = mathCellAtCoordinates(math, reference, row, column);
-      if (!cell) continue;
-      const bounds = mathCellBounds(math, cell, geometry);
-      if (!bounds) continue;
-      const dx = Math.max(bounds.left - x, 0, x - bounds.right);
-      const dy = Math.max(bounds.top - y, 0, y - bounds.bottom);
-      const nextDistance = dx * dx + dy * dy;
-      if (nextDistance < distance) {
-        nearest = cell;
-        distance = nextDistance;
-      }
+  for (const { cell, bounds } of measured.targets) {
+    const nextDistance = pointDistanceSquared(bounds, x, y);
+    if (nextDistance === 0) return cell;
+    if (nextDistance < distance) {
+      nearest = cell;
+      distance = nextDistance;
     }
   }
   return nearest;
@@ -1465,9 +1412,7 @@ function offsetInCell(
   for (let candidate = cell.cell[0]; candidate <= cell.cell[1]; candidate += 1) {
     const bounds = math.getElementInfo(candidate)?.bounds;
     if (!bounds) continue;
-    const dx = Math.max(bounds.left - x, 0, x - bounds.right);
-    const dy = Math.max(bounds.top - y, 0, y - bounds.bottom);
-    const nextDistance = dx * dx + dy * dy;
+    const nextDistance = pointDistanceSquared(bounds, x, y);
     if (nextDistance < distance) {
       nearest =
         x < bounds.left + bounds.width / 2 ? Math.max(cell.cell[0], candidate - 1) : candidate;
@@ -1485,13 +1430,8 @@ export interface MathSelectionPoint {
   readonly nearby: MathCellSelection | null;
 }
 
-export function mathSelectionPoint(
-  math: MathfieldElement,
-  x: number,
-  y: number,
-  offset = math.getOffsetFromPoint(x, y, { bias: 0 }),
-  geometry?: MathSelectionGeometry,
-): MathSelectionPoint {
+/** A placeholder inside an empty cell shares the cell's insertion stop. */
+export function* mathEmptySlots(math: MathfieldElement) {
   for (const slot of math.shadowRoot?.querySelectorAll<HTMLElement>(
     "[data-scient-math-cell][data-empty][data-guide-active],.ML__placeholder[data-guide-active],[data-scient-math-slot][data-guide-active]",
   ) ?? []) {
@@ -1500,6 +1440,18 @@ export function mathSelectionPoint(
       slot.closest("[data-scient-math-cell][data-empty]")
     )
       continue;
+    yield slot;
+  }
+}
+
+export function mathSelectionPoint(
+  math: MathfieldElement,
+  x: number,
+  y: number,
+  offset = math.getOffsetFromPoint(x, y, { bias: 0 }),
+  geometry?: MathSelectionGeometry,
+): MathSelectionPoint {
+  for (const slot of mathEmptySlots(math)) {
     if (!containsPoint(mathEmptySlotRect(math, slot), x, y)) continue;
     const insertion = mathEmptySlotOffset(math, slot);
     if (insertion !== null)
@@ -1531,8 +1483,8 @@ export function mathSelectionPoint(
   const index = geometry ?? createMathSelectionGeometry(math);
   let nearby: MathCellSelection | null = null;
   for (const candidate of [offset, offset - 1, offset + 1]) {
-    const scopes = mathCellPathAt(math, candidate);
-    nearby ??= scopes.at(0) ?? null;
+    nearby = mathCellPathAt(math, candidate).at(0) ?? null;
+    if (nearby) break;
   }
   const path: MathCellSelection[] = [];
   for (const scope of index.scopes) {
@@ -1559,7 +1511,7 @@ export function mathSelectionAtOffset(math: MathfieldElement, offset: number): M
   const bounds = target ? mathAtomInkBounds(math, target) : null;
   const path = mathCellPathAt(math, offset);
   const cell = path.at(-1);
-  const rendered = cell ? mathRenderedCell(math, cell) : null;
+  const rendered = !bounds && cell ? mathRenderedCell(math, cell) : null;
   const empty =
     !bounds && cell
       ? rendered?.hasAttribute("data-empty")
@@ -1603,12 +1555,7 @@ function mathBranchPath(model: MathModel, offset: number): MathBranchScope[] {
     if (script) {
       const whole = mathOwnerRange(model, script);
       if (whole[0] >= 0 && whole[1] > whole[0])
-        result.push({
-          owner: script,
-          branch: scriptedExpressionBranch,
-          content: [whole[0] + 1, whole[1]],
-          whole,
-        });
+        result.push({ owner: script, branch: scriptedExpressionBranch, content: whole, whole });
     }
     const owner = atom.parent;
     if (owner.isRoot) break;
@@ -1616,8 +1563,7 @@ function mathBranchPath(model: MathModel, offset: number): MathBranchScope[] {
     const contents = owner.branch?.(branch);
     // Array branches retain their existing rectangle and visible-boundary rules.
     if (owner.type !== "array" && contents?.length && owner.leftSibling) {
-      const from = model.offsetOf(contents[0]!);
-      const to = model.offsetOf(contents[contents.length - 1]!);
+      const [from, to] = atomRange(model, contents);
       const [before, after] = mathOwnerRange(model, owner);
       if (from >= 0 && to >= from && before >= 0 && after > before)
         result.push({ owner, branch, content: [from, to], whole: [before, after] });
@@ -1639,11 +1585,7 @@ function mathBranchBounds(
   }
   const cached = branches.get(scope.branch);
   if (cached !== undefined) return cached;
-  const bounds = unionMathRects(
-    mathSelectionRects(math, [
-      scope.branch === scriptedExpressionBranch ? scope.whole : scope.content,
-    ]),
-  );
+  const bounds = unionMathRects(mathSelectionRects(math, [scope.content]));
   branches.set(scope.branch, bounds);
   return bounds;
 }
@@ -1675,13 +1617,7 @@ function includeCrossedMathBranches(
       // Hit testing may keep returning the last character after the pointer has
       // already left its slot. Geometry disambiguates that for pointer drags;
       // keyboard selections use branch ownership alone.
-      const inside =
-        !bounds ||
-        (point.x >= bounds.left - 2 &&
-          point.x <= bounds.right + 2 &&
-          point.y >= bounds.top - 2 &&
-          point.y <= bounds.bottom + 2);
-      if (sameSlot && inside) continue;
+      if (sameSlot && (!bounds || containsPoint(bounds, point.x, point.y, 2))) continue;
       from = Math.min(from, scope.whole[0]);
       to = Math.max(to, scope.whole[1]);
     }
@@ -1709,7 +1645,7 @@ export function resolveMathDragSelection(
   if (common > 0) {
     const startCell = anchor.path[common - 1]!;
     const endCell = head.path[common - 1]!;
-    if (startCell.row !== endCell.row || startCell.column !== endCell.column) {
+    if (!sameCell(startCell, endCell)) {
       const rectangle = mathCellRectangle(math, startCell, endCell);
       if (rectangle) return { kind: "rectangle", rectangle };
     }
@@ -1717,23 +1653,16 @@ export function resolveMathDragSelection(
 
   const startScope = anchor.path[common];
   const endScope = head.path[common];
+  const crossing = startScope && endScope ? null : (startScope ?? endScope);
+  const bounds = crossing ? mathEnvironmentBounds(math, crossing, geometry) : null;
   let crossingDirection: boolean | undefined;
-  if (startScope && !endScope) {
-    const bounds = mathEnvironmentBounds(math, startScope, geometry);
-    if (bounds) {
-      if (head.x < bounds.left) crossingDirection = false;
-      else if (head.x > bounds.right) crossingDirection = true;
-      else if (head.y < bounds.top) crossingDirection = false;
-      else if (head.y > bounds.bottom) crossingDirection = true;
-    }
-  } else if (endScope && !startScope) {
-    const bounds = mathEnvironmentBounds(math, endScope, geometry);
-    if (bounds) {
-      if (anchor.x < bounds.left) crossingDirection = true;
-      else if (anchor.x > bounds.right) crossingDirection = false;
-      else if (anchor.y < bounds.top) crossingDirection = true;
-      else if (anchor.y > bounds.bottom) crossingDirection = false;
-    }
+  if (bounds) {
+    const outside = startScope ? head : anchor;
+    // Entering from the left/top is forward, leaving on that side is backward.
+    if (outside.x < bounds.left) crossingDirection = !startScope;
+    else if (outside.x > bounds.right) crossingDirection = Boolean(startScope);
+    else if (outside.y < bounds.top) crossingDirection = !startScope;
+    else if (outside.y > bounds.bottom) crossingDirection = Boolean(startScope);
   }
   const forward = direction
     ? direction === "forward"
@@ -1746,10 +1675,9 @@ export function resolveMathDragSelection(
 
   // Once the pointer leaves the anchor's nested array, the entire array is
   // part of the selection even if MathLive reports a nearby cell offset.
-  if (startScope && !endScope) {
-    const bounds = mathEnvironmentBounds(math, startScope, geometry);
-    if (bounds && !forward && head.x < bounds.left) end = Math.min(end, startScope.environment[0]);
-    if (bounds && forward && head.x > bounds.right) end = Math.max(end, startScope.environment[1]);
+  if (startScope && bounds) {
+    if (!forward && head.x < bounds.left) end = Math.min(end, startScope.environment[0]);
+    if (forward && head.x > bounds.right) end = Math.max(end, startScope.environment[1]);
   }
 
   // MathLive can snap a hit to an array atom before the pointer reaches its
@@ -1792,10 +1720,7 @@ export function mathCellRectangle(
     for (let column = firstColumn; column <= lastColumn; column += 1) {
       const atoms = anchor.array.getCell?.(row, column);
       if (!atoms?.length) return null;
-      const range: [number, number] = [
-        model.offsetOf(atoms[0]!),
-        model.offsetOf(atoms[atoms.length - 1]!),
-      ];
+      const range = atomRange(model, atoms);
       if (range[0] < 0 || range[1] < range[0]) return null;
       ranges.push(range);
       cells.push(math.getValue(range, "latex-without-placeholders"));
@@ -1821,17 +1746,16 @@ export function selectMathRectangle(
 ): void {
   const model = mathModel(math);
   if (!model || rectangle.ranges.length === 0) return;
+  const { anchor, focus } = rectangle;
   const backward =
-    rectangle.focus.row < rectangle.anchor.row ||
-    (rectangle.focus.row === rectangle.anchor.row &&
-      rectangle.focus.column < rectangle.anchor.column);
+    focus.row < anchor.row || (focus.row === anchor.row && focus.column < anchor.column);
   const direction = backward ? "backward" : "forward";
   applyMathSelection(
     math,
     { ranges: rectangle.ranges.map(([from, to]) => [from, to]), direction },
     {
-      anchor: backward ? rectangle.anchor.cell[1] : rectangle.anchor.cell[0],
-      head: backward ? rectangle.focus.cell[0] : rectangle.focus.cell[1],
+      anchor: anchor.cell[backward ? 1 : 0],
+      head: focus.cell[backward ? 0 : 1],
     },
   );
 }

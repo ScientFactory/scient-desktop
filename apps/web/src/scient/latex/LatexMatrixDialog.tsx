@@ -1,3 +1,4 @@
+import { useFocusOnOpen } from "../writing/menuCommand";
 import { useState } from "react";
 import { Input } from "~/components/ui/input";
 import { Button } from "~/components/ui/button";
@@ -18,25 +19,29 @@ export function LatexMatrixDialog({
   environment,
   onEnvironmentChange,
   onOpenChange,
-  onOpenChangeComplete,
   onInsert,
   display,
 }: {
   open: boolean;
   environment: MatrixEnvironment;
   onEnvironmentChange: (value: MatrixEnvironment) => void;
-  onOpenChange: (open: boolean) => void;
-  onOpenChangeComplete: (open: boolean) => void;
+  onOpenChange: (open: boolean, outside?: boolean) => void;
   onInsert: (tex: string) => void;
   display: boolean;
 }) {
   const gt = useGT();
+  const [, rowsRef] = useFocusOnOpen<HTMLInputElement>(open);
   const [rows, setRows] = useState(2);
   const [columns, setColumns] = useState(2);
   const matrix = insertMatrix({ from: 0, to: 0 }, environment, rows, columns, display);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} onOpenChangeComplete={onOpenChangeComplete}>
-      <DialogPopup data-dock-command-scope="latex" finalFocus={false}>
+    <Dialog
+      open={open}
+      onOpenChange={(next, details) =>
+        onOpenChange(next, details.reason === "outside-press" || details.reason === "focus-out")
+      }
+    >
+      <DialogPopup data-dock-command-scope="latex" initialFocus={false} finalFocus={false}>
         <DialogHeader>
           <DialogTitle>
             <T>Matrix</T>
@@ -57,6 +62,7 @@ export function LatexMatrixDialog({
               <label>
                 <T>Rows</T>{" "}
                 <Input
+                  ref={rowsRef}
                   aria-label={gt`Matrix rows`}
                   type="number"
                   min={1}

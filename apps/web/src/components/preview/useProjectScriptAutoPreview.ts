@@ -1,5 +1,5 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
-import type { ProjectScript, PreviewSessionSnapshot, ScopedThreadRef } from "@t3tools/contracts";
+import type { ProjectScript, ScopedThreadRef } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -13,6 +13,7 @@ import type { OpenPreviewMutation } from "~/browser/openFileInPreview";
 import { isPreviewAvailableFor } from "~/browser/previewRuntime";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { useDiscoveredPortsState } from "~/portDiscoveryState";
+import { readThreadPreviewState, useThreadPreviewState } from "~/previewStateStore";
 import { toastManager } from "~/components/ui/toast";
 
 import {
@@ -43,8 +44,6 @@ interface PendingProjectScriptPreview {
  */
 export function useProjectScriptAutoPreview<E>(input: {
   readonly activeThreadRef: ScopedThreadRef | null;
-  readonly activeTabId: string | null;
-  readonly sessions: Readonly<Record<string, PreviewSessionSnapshot>>;
   readonly openPreview: OpenPreviewMutation<E>;
   readonly canFocusPreview?: () => boolean;
 }): (script: ProjectScript, launchThreadRef: ScopedThreadRef) => Promise<void> {
@@ -65,6 +64,8 @@ export function useProjectScriptAutoPreview<E>(input: {
     pending?.threadRef.environmentId ?? null,
     pending ? [pending.request.requestedUrl] : undefined,
   );
+  // Only a pending wait follows the tabs, so browser activity does not re-render the chat.
+  const { sessions: pendingSessions } = useThreadPreviewState(pending?.threadRef);
   const activePendingSurface = useRightPanelStore((state) =>
     selectActiveRightPanelSurface(state.byThreadKey, pending?.threadRef),
   );
@@ -140,7 +141,7 @@ export function useProjectScriptAutoPreview<E>(input: {
       pending === null ||
       !shouldCancelProjectScriptPreviewWait({
         baseline: pending.baseline,
-        sessions: input.sessions,
+        sessions: pendingSessions,
         activePreviewTabId: activePendingPreviewTabId,
       })
     ) {
@@ -149,7 +150,7 @@ export function useProjectScriptAutoPreview<E>(input: {
     // User intent is represented by the panel/surface selection, tab set, and
     // visible navigation—not unrelated Browser runtime timestamps.
     clearPending(pending.id);
-  }, [activePendingPreviewTabId, clearPending, input.sessions, pending]);
+  }, [activePendingPreviewTabId, clearPending, pending, pendingSessions]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the preview once the discovered-ports state reports the dev server ready
   useEffect(() => {
@@ -188,13 +189,14 @@ export function useProjectScriptAutoPreview<E>(input: {
       return;
     }
     const threadRef = launchThreadRef;
+    const { activeTabId, sessions } = readThreadPreviewState(threadRef);
     let plan;
     try {
       plan = planProjectScriptAutoPreview({
         script,
         // A web client previews through the server's browser too.
         previewSupported: isPreviewAvailableFor(threadRef.environmentId),
-        sessions: input.sessions,
+        sessions,
         resolveRequest: () => resolveProjectScriptPreviewRequest(threadRef, script.previewUrl!),
       });
     } catch (error) {
@@ -220,7 +222,7 @@ export function useProjectScriptAutoPreview<E>(input: {
       return;
     }
 
-    const baseline = captureProjectScriptPreviewWaitBaseline(input.sessions, input.activeTabId);
+    const baseline = captureProjectScriptPreviewWaitBaseline(sessions, activeTabId);
     const nextPending: PendingProjectScriptPreview = {
       id: requestId,
       threadRef,

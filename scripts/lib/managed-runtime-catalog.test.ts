@@ -6,7 +6,6 @@ import {
   verifyManagedRuntimePromotionPointer,
   parseCursorInstallerVersion,
   parseDroidStableVersion,
-  parseGrokStableVersion,
   refreshManagedRuntimeCatalog,
   refreshManagedRuntimeProvider,
   validateManagedRuntimeCatalog,
@@ -466,8 +465,6 @@ function stableChannelFetch(codexVersion = bundledCatalogJson.providers.codex.ve
     if (url === "https://downloads.factory.ai/factory-cli/LATEST") {
       return new Response(`${bundledCatalogJson.providers.droid.version}\n`);
     }
-    if (url === "https://x.ai/cli/stable")
-      return new Response(bundledCatalogJson.providers.grok.version);
     if (url === "https://api.github.com/repos/earendil-works/pi/releases/latest")
       return Response.json({
         tag_name: `v${bundledCatalogJson.providers.pi.version}`,
@@ -699,11 +696,6 @@ describe("managed runtime release discovery", () => {
     expect(Object.keys(result.catalog.providers.omp!.artifacts)).toHaveLength(6);
   });
 
-  it("accepts only a strict Grok stable version", () => {
-    expect(parseGrokStableVersion("1.0.13\n")).toBe("1.0.13");
-    expect(() => parseGrokStableVersion("latest")).toThrow(/invalid/u);
-  });
-
   it("preserves the paired catalog entry but never discovers or publishes it", async () => {
     const { fetch_, requested } = stableChannelFetch();
     await expect(
@@ -889,7 +881,7 @@ describe("independent provider publication", () => {
   });
 
   it("preserves all healthy merges over repeatedly shuffled publication orders", () => {
-    const providers = ["codex", "claudeAgent", "droid", "grok", "pi", "omp"] as const;
+    const providers = ["codex", "claudeAgent", "droid", "pi", "omp"] as const;
     let seed = 7919;
     for (let run = 0; run < 100; run++) {
       const order = [...providers];

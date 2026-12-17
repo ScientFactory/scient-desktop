@@ -1,5 +1,5 @@
 import { useRef, useState, type CSSProperties } from "react";
-import { Node as TiptapNode } from "@tiptap/core";
+import { Node as TiptapNode, type Editor } from "@tiptap/core";
 import { splitBlockAs } from "@tiptap/pm/commands";
 import {
   NodeViewContent,
@@ -13,6 +13,7 @@ import { LatexObjectToolbar } from "./LatexObjectToolbar";
 import { LatexTextField } from "./LatexTextField";
 import { latexEquationReferencesKey } from "./latexEquationReferences";
 import { LatexAlgorithmControls } from "./LatexAlgorithmControls";
+import { openFieldNow } from "../writing/menuCommand";
 import { enterLatexObjectBody } from "./latexObjectCaret";
 import { deleteEmptyAlgorithmStructure } from "./latexAlgorithmCommands";
 import { T, useGT, Var } from "gt-react";
@@ -58,6 +59,7 @@ export function LatexAlgorithmView({
       ref={root}
       className="scient-latex-algorithm"
       data-floating={floating || undefined}
+      data-dialect={node.attrs.layout.dialect ?? undefined}
     >
       {floating && (captioned || captionEditing) && (
         <div className="scient-latex-algorithm-caption" contentEditable={false}>
@@ -74,6 +76,7 @@ export function LatexAlgorithmView({
           )}
           <LatexTextField
             aria-label={gt`Algorithm caption`}
+            prose
             rows={1}
             value={String(node.attrs.title)}
             draftKey={draftKey && `${draftKey}:caption`}
@@ -81,6 +84,12 @@ export function LatexAlgorithmView({
             onFocus={() => setCaptionEditing(true)}
             onBlur={() => setCaptionEditing(false)}
             onValueChange={caption}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              const at = getPos();
+              if (typeof at === "number") enterLatexObjectBody(editor.view, at);
+            }}
             onRemoveEmpty={() => {
               caption("");
               setCaptionEditing(false);
@@ -111,11 +120,13 @@ export function LatexAlgorithmView({
           editable={editable}
           draftKey={draftKey}
           onCaption={() => {
-            setCaptionEditing(true);
-            requestAnimationFrame(() =>
-              root.current
-                ?.querySelector<HTMLTextAreaElement>(".scient-latex-algorithm-caption textarea")
-                ?.focus({ preventScroll: true }),
+            openFieldNow(
+              () => setCaptionEditing(true),
+              () =>
+                root.current?.querySelector<HTMLTextAreaElement>(
+                  ".scient-latex-algorithm-caption textarea",
+                ),
+              { preventScroll: true },
             );
           }}
         />
@@ -139,6 +150,7 @@ function AlgorithmLineView({ node, editor, getPos }: NodeViewProps) {
   return (
     <NodeViewWrapper
       className="scient-latex-algorithm-line"
+      data-command={String(node.attrs.command)}
       style={{ "--algorithm-indent": layout?.indent ?? 0 } as CSSProperties}
     >
       <span className="scient-latex-algorithm-number" contentEditable={false}>
@@ -147,9 +159,29 @@ function AlgorithmLineView({ node, editor, getPos }: NodeViewProps) {
       <div className="scient-latex-algorithm-line-body">
         {keyword.prefix && <strong contentEditable={false}>{keyword.prefix} </strong>}
         <NodeViewContent<"span"> as="span" className="scient-latex-algorithm-line-content" />
-        {keyword.suffix && <strong contentEditable={false}> {keyword.suffix}</strong>}
+        {keyword.suffix === ";" ? (
+          <span contentEditable={false}>;</span>
+        ) : (
+          keyword.suffix && <strong contentEditable={false}> {keyword.suffix}</strong>
+        )}
       </div>
     </NodeViewWrapper>
+  );
+}
+
+/**
+ * algorithm2e rows are pieces of brace structure, so Visual edits their text but never
+ * splits, joins or adds rows. A key that would do so is consumed.
+ */
+function fixedAlgorithmRows(editor: Editor, edge: "start" | "end" | null) {
+  const { selection } = editor.state;
+  const { $from, $to } = selection;
+  if ($from.parent.type.name !== "latexAlgorithmLine") return false;
+  if ($from.node($from.depth - 1).attrs.layout?.dialect !== "algorithm2e") return false;
+  if (edge === null || $from.parent !== $to.parent) return true;
+  return (
+    selection.empty &&
+    (edge === "start" ? $from.parentOffset === 0 : $from.parentOffset === $from.parent.content.size)
   );
 }
 
@@ -159,7 +191,11 @@ export const LatexAlgorithmLine = TiptapNode.create({
   content: "inline*",
   defining: true,
   addAttributes() {
-    return { command: { default: "State" } };
+    return {
+      command: { default: "State" },
+      // The source row a Steps operation keeps; never copied, split or rendered.
+      source: { default: null, rendered: false, keepOnSplit: false },
+    };
   },
   parseHTML() {
     return [{ tag: "div[data-algorithm-line]" }];
@@ -172,10 +208,13 @@ export const LatexAlgorithmLine = TiptapNode.create({
   },
   addKeyboardShortcuts() {
     return {
-      Backspace: () => deleteEmptyAlgorithmStructure(this.editor),
-      Delete: () => deleteEmptyAlgorithmStructure(this.editor),
+      Backspace: () =>
+        fixedAlgorithmRows(this.editor, "start") || deleteEmptyAlgorithmStructure(this.editor),
+      Delete: () =>
+        fixedAlgorithmRows(this.editor, "end") || deleteEmptyAlgorithmStructure(this.editor),
       Enter: () => {
         if (this.editor.state.selection.$from.parent.type.name !== this.name) return false;
+        if (fixedAlgorithmRows(this.editor, null)) return true;
         return splitBlockAs(() => ({ type: this.type, attrs: { command: "State" } }))(
           this.editor.state,
           this.editor.view.dispatch,
@@ -191,10 +230,24 @@ export const LatexAlgorithmComment = TiptapNode.create({
   inline: true,
   content: "inline*",
   isolating: true,
+  addAttributes() {
+    return {
+      // algorithm2e `\tcc` prints a block comment.
+      kind: {
+        default: null,
+        parseHTML: (element) => element.getAttribute("data-kind"),
+        renderHTML: (attributes) => (attributes.kind ? { "data-kind": attributes.kind } : {}),
+      },
+    };
+  },
   parseHTML() {
     return [{ tag: "span[data-algorithm-comment]" }];
   },
-  renderHTML() {
-    return ["span", { "data-algorithm-comment": "", class: "scient-latex-algorithm-comment" }, 0];
+  renderHTML({ HTMLAttributes }) {
+    return [
+      "span",
+      { ...HTMLAttributes, "data-algorithm-comment": "", class: "scient-latex-algorithm-comment" },
+      0,
+    ];
   },
 });

@@ -11,6 +11,9 @@ export const LATEX_DIRECTION_MARKS = [
   { command: "RL", name: "latexRL", direction: "rtl", language: null },
   { command: "textLR", name: "latexTextLR", direction: "ltr", language: null },
   { command: "textRL", name: "latexTextRL", direction: "rtl", language: null },
+  // xepersian's short forms.
+  { command: "lr", name: "latexLr", direction: "ltr", language: null },
+  { command: "rl", name: "latexRl", direction: "rtl", language: null },
   {
     command: "foreignlanguage{english}",
     name: "latexForeignEnglish",
@@ -115,7 +118,12 @@ export function latexDocumentLanguage(source: string) {
   const issues: string[] = [];
   if (!["english", "hebrew"].includes(main))
     issues.push(`Visual does not yet support the declared main language “${main}”.`);
-  if (find(/\\(?:input|include|if[a-zA-Z]*)\b/gu).length)
+  // The token after a newif names the flag being declared. Only a later use
+  // can open a conditional. Comments are already blanked by the preamble reader.
+  const uncertain = find(
+    /\\(?:newif\s*\\if[A-Za-z@]+|(input|include|if[A-Za-z@]*)(?![A-Za-z@]))/gu,
+  ).some((match) => match[1] !== undefined);
+  if (uncertain)
     issues.push(
       "Language declarations in included files or conditional TeX cannot be resolved by Visual.",
     );
@@ -124,7 +132,9 @@ export function latexDocumentLanguage(source: string) {
   const polyglossia = has("polyglossia");
   return {
     main,
-    direction: (main === "hebrew" ? "rtl" : "ltr") as LatexTextDirection,
+    // The main language sets the page's direction, whether or not Visual styles the language.
+    direction: (latexLanguageDirection(main) === "rtl" ? "rtl" : "ltr") as LatexTextDirection,
+    directionKnown: latexLanguageDirection(main) !== null,
     languages,
     otherLanguages,
     provider: polyglossia ? ("polyglossia" as const) : babel ? ("babel" as const) : null,
@@ -137,13 +147,14 @@ export function latexDocumentLanguage(source: string) {
     // bidi supplies pure direction switches; language switches also select the language's font.
     bidi:
       has("bidi") ||
-      (polyglossia && languages.has("hebrew")) ||
+      (polyglossia && [...languages].some((language) => RIGHT_TO_LEFT_LANGUAGES.has(language))) ||
       babelOptions.some((option) => /^bidi\s*=/u.test(option)),
     canConfigure:
       !babel &&
       latexPreambleEnd(source) < source.length &&
       (main === "english" || main === "hebrew") &&
-      find(/\\(?:babelprovide|babelfont|input|include|if[a-zA-Z]*)\b/gu).length === 0 &&
+      !uncertain &&
+      find(/\\(?:babelprovide|babelfont)\b/gu).length === 0 &&
       !defaults.some((declaration) => declaration[0].includes("[")),
   };
 }
@@ -157,6 +168,48 @@ export function latexLanguageFont(font: string | null, fallback: string): string
     : fallback;
 }
 
+const RIGHT_TO_LEFT_LANGUAGES = new Set([
+  "hebrew",
+  "arabic",
+  "farsi",
+  "persian",
+  "urdu",
+  "pashto",
+  "sindhi",
+  "syriac",
+  "yiddish",
+  "divehi",
+  "dhivehi",
+  "uyghur",
+  "uighur",
+  "centralkurdish",
+  "sorani",
+]);
+
+/** Babel and Polyglossia names of languages written left to right. */
+const LEFT_TO_RIGHT_LANGUAGES = new Set(
+  [
+    "english american british USenglish UKenglish canadian australian newzealand",
+    "french francais acadian canadien german ngerman austrian naustrian swissgerman",
+    "nswissgerman spanish catalan italian portuguese portuges brazilian brazil dutch",
+    "afrikaans danish swedish norsk norwegian nynorsk finnish icelandic faroese polish",
+    "czech slovak slovene slovenian croatian bosnian serbian serbianc russian ukrainian",
+    "belarusian bulgarian macedonian greek polutonikogreek latin romanian hungarian magyar",
+    "turkish estonian latvian lithuanian irish scottish welsh breton basque galician",
+    "esperanto interlingua indonesian bahasa malay vietnamese albanian armenian georgian",
+    "hindi bengali tamil telugu marathi sanskrit thai mongolian kazakh",
+  ].flatMap((line) => line.split(" ")),
+);
+
+/**
+ * The direction a named language is written in, or null when Visual does not know the name
+ * or the script it uses (Kurdish and Punjabi are written in more than one).
+ */
+export function latexLanguageDirection(language: string): LatexTextDirection | null {
+  if (RIGHT_TO_LEFT_LANGUAGES.has(language)) return "rtl";
+  return LEFT_TO_RIGHT_LANGUAGES.has(language) ? "ltr" : null;
+}
+
 export function latexDirectionOpening(source: string, setup?: LatexLanguageSetup) {
   const opening = /^\\begin\{([A-Za-z]+\*?)\}/u.exec(source);
   if (!opening) return null;
@@ -166,16 +219,22 @@ export function latexDirectionOpening(source: string, setup?: LatexLanguageSetup
   let from = opening[0].length;
   let language: LatexWritingLanguage | null =
     tagged ?? (environment === "english" || environment === "hebrew" ? environment : null);
+  let rightToLeft = environment === "RTL";
   if (environment.startsWith("otherlanguage")) {
-    const argument = /^\s*\{(english|hebrew)\}/u.exec(source.slice(from));
-    if (!argument) return null;
-    language = argument[1] as LatexWritingLanguage;
+    // A known language sets the passage's direction; only English and Hebrew also choose
+    // Visual's language styling. An unknown name or an option form stays source.
+    const argument = /^\s*\{([A-Za-z]+)\}/u.exec(source.slice(from));
+    const named = argument && latexLanguageDirection(argument[1]!);
+    if (!argument || !named) return null;
+    language = ["english", "hebrew"].includes(argument[1]!)
+      ? (argument[1] as LatexWritingLanguage)
+      : null;
+    rightToLeft = named === "rtl";
     from += argument[0].length;
   }
   // Options and uncommon variants stay source-owned rather than being silently dropped.
   if (/^\s*\[/u.test(source.slice(from))) return null;
-  const direction: LatexTextDirection =
-    environment === "RTL" || language === "hebrew" ? "rtl" : "ltr";
+  const direction: LatexTextDirection = rightToLeft || language === "hebrew" ? "rtl" : "ltr";
   return {
     environment,
     from,
@@ -198,6 +257,11 @@ export function latexLanguageLabels(language: string) {
         figure: "איור",
         table: "טבלה",
         references: "מקורות",
+        keywords: "מילות מפתח",
+        concepts: "CCS Concepts",
+        cc: "העתקים",
+        encl: 'רצ"ב',
+        bibliography: "ביבליוגרפיה",
       }
     : {
         abstract: "Abstract",
@@ -207,6 +271,11 @@ export function latexLanguageLabels(language: string) {
         figure: "Figure",
         table: "Table",
         references: "References",
+        keywords: "Keywords",
+        concepts: "CCS Concepts",
+        cc: "cc",
+        encl: "encl",
+        bibliography: "Bibliography",
       };
 }
 

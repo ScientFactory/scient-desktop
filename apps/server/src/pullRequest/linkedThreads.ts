@@ -59,8 +59,7 @@ export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThre
         END
       ORDER BY "updatedAt" DESC, id ASC
     `.pipe(NodeSqliteClient.readOnly);
-    // SCIENT-FORK:START — linked-thread dedup, offered upstream: links stored before a forge's key
-    // canonicalization widened can name one pull request twice; list the thread once.
+    // Links stored before a forge's key canonicalization widened can name one pull request twice.
     const matching = new Map(
       rows.filter((row) => threadPullRequestKeysEqual(row, key)).map((row) => [row.id, row]),
     );
@@ -71,7 +70,6 @@ export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThre
       archivedAt,
       settled: settled === 1,
     }));
-    // SCIENT-FORK:END
     return yield* decodeLinkedThreads({ threads });
   },
   Effect.mapError(

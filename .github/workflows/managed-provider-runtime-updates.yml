@@ -9,7 +9,7 @@ on:
         description: Provider to qualify (scheduled runs check all providers)
         type: choice
         default: all
-        options: [all, codex, claudeAgent, antigravity, cursor, droid, grok, pi, omp, scient, muse]
+        options: [all, codex, claudeAgent, antigravity, cursor, droid, pi, omp, scient, muse]
       qualify_only:
         description: Test the selected branch without publishing (always enforced off main)
         type: boolean
@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        provider: ${{ fromJSON(inputs.provider && inputs.provider != 'all' && format('["{0}"]', inputs.provider) || '["codex","claudeAgent","antigravity","cursor","droid","grok","pi","omp","scient","muse"]') }}
+        provider: ${{ fromJSON(inputs.provider && inputs.provider != 'all' && format('["{0}"]', inputs.provider) || '["codex","claudeAgent","antigravity","cursor","droid","pi","omp","scient","muse"]') }}
     uses: ./.github/workflows/managed-provider-runtime-update-provider.yml
     with:
       provider: ${{ matrix.provider }}

@@ -1,3 +1,5 @@
+import { GapCursor } from "@tiptap/pm/gapcursor";
+import { fieldNavigation, latexTableCellVertically } from "./latexFieldNavigation";
 import { LatexResultFileDigests, latexPlacedImageUrl } from "./latexResultFileDigests";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
@@ -5,9 +7,31 @@ import type { PagedTableLayout } from "./latexPagedGeometry";
 import { resolvedLatexFontSize } from "./latexVisualLayout";
 import { useDocumentQuoteTarget } from "../annotations/documentQuoteTargets";
 import { latexQuote } from "../annotations/quoteFormat";
-import { latexSelectionClipboard } from "./latexClipboard";
+import {
+  LATEX_PASTE_MARKER,
+  latexClipboardBlocks,
+  latexClipboardContent,
+  latexExactPasteEdit,
+  latexMathClipboardSource,
+  latexMathNodeSource,
+  latexPastedSliceWithSpaces,
+  latexSelectedBlocksSource,
+  latexSelectionClipboard,
+  latexSelectionHoldsProtectedSource,
+} from "./latexClipboard";
+import { LatexEnterSpaces } from "./latexEnterSpaces";
+import { LatexExamItemEnter } from "./latexExamItemKeys";
 import { catalogueFont } from "@scientfactory/scient-markdown/fonts";
 import { FontControls } from "../writing/FontControls";
+import { latexCaretBlockPlugin } from "./latexCaretBlock";
+import {
+  isTextTarget,
+  moveFocus,
+  openFieldNow,
+  selectingField,
+  WRITING_COMMAND_RAN,
+  WRITING_COMMAND_STARTS,
+} from "../writing/menuCommand";
 import { TextMenu, TextMenuItems } from "../writing/TextMenu";
 import {
   latexFontAvailable,
@@ -65,6 +89,7 @@ import {
 } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Code from "@tiptap/extension-code";
+import Blockquote from "@tiptap/extension-blockquote";
 import { LATEX_CANVAS_TEXT_MARKS, latexConflictingTextMarks } from "./latexTextFormatting";
 import {
   LATEX_DIRECTION_MARKS,
@@ -73,10 +98,13 @@ import {
   latexLanguageLabels,
 } from "./latexLanguage";
 import { LatexLanguageContext } from "./LatexLanguageContext";
+import { LatexFieldPiecesView } from "./LatexFieldPiecesView";
+import { LATEX_RUNNING_FRONT_MATTER } from "./latexDocumentStructure";
 import "./latexDirection.css";
 import type { NodeViewProps } from "@tiptap/react";
 import {
   scientificStatementNodeView,
+  statementReferenceLabels,
   type ScientificStatementViewProps,
 } from "./scientificStatementNodeView";
 import { LatexDocumentPreparation } from "./latexOpeningPresentation";
@@ -90,9 +118,15 @@ import {
   setLatexPageMarkers,
   type LatexSourcePageAnchors,
 } from "./latexPageMarkers";
-import { LatexReadingAnchor } from "./latexReadingAnchor";
+import { anchorLatexReadingLine, LatexReadingAnchor } from "./latexReadingAnchor";
+import { latexDocumentBoundaryKey, moveToLatexDocumentBoundary } from "./latexDocumentBoundary";
 import { LatexColumnBreaks } from "./latexColumnBreaks";
-import { LatexPagedPresentation, latexPagedKey, visualPageAt } from "./latexPagedPresentation";
+import {
+  LatexPagedPresentation,
+  latexPagedKey,
+  visualPageAt,
+  type LatexScreenPage,
+} from "./latexPagedPresentation";
 import { latexBlockNeighbours } from "./latexBlockNeighbours";
 import { LatexFootnotes } from "./latexFootnotes";
 import { latexLayoutLength } from "./latexPageLayouts";
@@ -128,8 +162,9 @@ import {
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { refreshProjectEntriesQuery } from "~/components/files/projectFilesQueryState";
@@ -144,8 +179,12 @@ import {
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
-import { Slice, type Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { closeHistory, undoDepth } from "@tiptap/pm/history";
+import {
+  Fragment as ProseMirrorFragment,
+  Slice,
+  type Node as ProseMirrorNode,
+} from "@tiptap/pm/model";
+import { closeHistory, isHistoryTransaction, undoDepth } from "@tiptap/pm/history";
 import {
   LatexSourceStep,
   composeLatexSourceEdits,
@@ -160,12 +199,21 @@ import type {
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
 import { Dialog, DialogPopup, DialogTitle, DialogDescription } from "~/components/ui/dialog";
 import { Button } from "~/components/ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { Switch } from "~/components/ui/switch";
 import { LatexReferenceLabelControl } from "./LatexReferenceLabelControl";
 import { LatexSourceResizeHandle } from "./LatexSourceResizeHandle";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp, CodeXml, XIcon } from "lucide-react";
 import type { EditorView } from "@tiptap/pm/view";
 import { LatexInsertMenu, LatexInsertMenuContent, type LatexInsertAction } from "./LatexInsertMenu";
+import {
+  LatexBeamerAtomView,
+  LatexBeamerMark,
+  LatexBeamerPieceView,
+  LatexSlideCaret,
+  LatexSlideView,
+} from "./LatexSlideView";
+import { LATEX_BEAMER_ATOM, isLatexSlideLayout } from "./latexBeamer";
 import { LatexDocumentSettings, type LatexDocumentSettingsSection } from "./LatexDocumentSettings";
 import { updateLatexDocumentSettingsSource } from "./latexDocumentSettingsSource";
 import { LatexContextTools } from "./LatexContextTools";
@@ -197,6 +245,7 @@ import {
   MenuRadioGroup,
   MenuCheckboxItem,
   MenuSeparator,
+  MenuShortcut,
 } from "~/components/ui/menu";
 import "../markdownEditor/scient-markdown-editor.css";
 import { LatexReferenceDialog } from "./LatexReferenceDialog";
@@ -220,6 +269,10 @@ import {
   LatexAlgorithmLine,
   LatexAlgorithmComment,
 } from "./LatexAlgorithmView";
+import {
+  LatexBlockSwitchView,
+  LatexEnvironmentContainerView,
+} from "./LatexEnvironmentContainerView";
 import { latexColorCss, latexDocumentColors, latexColorBoxOpening } from "./latexColorBoxes";
 import { LatexInlineField } from "./LatexInlineField";
 import {
@@ -228,6 +281,8 @@ import {
   useLatexEditingPresentation,
 } from "./latexEditingTarget";
 import { LatexWritingKeys } from "./latexWritingKeys";
+import { LatexSourcePieceKeys, registerLatexSourcePieceApply } from "./latexSourcePieces";
+import { LatexSourcePieceContext, LatexSourcePieceView } from "./LatexSourcePiece";
 import { LatexProseCompletion } from "./latexProseCompletion";
 import { LatexCommandContext } from "./LatexCompletionContext";
 import { LatexProsePreview } from "./LatexProsePreview";
@@ -242,6 +297,7 @@ import {
 import { hasLatexGuidance, latexGuidancePlaceholders } from "./latexGuidance";
 import { LatexMathField, type LatexMathFieldHandle } from "./LatexMathField";
 import {
+  LATEX_OPEN_MATH,
   mathReadingNodeView,
   refreshMathReadingContext,
   type MathReadingNodeOptions,
@@ -250,13 +306,18 @@ import { LatexMathPalette } from "./LatexMathPalette";
 import { LatexMatrixDialog } from "./LatexMatrixDialog";
 import type { MathSymbol } from "./mathSymbols";
 import { LatexTextField, LatexDraftContext, replaceLatexFieldDraft } from "./LatexTextField";
-import { LatexLiteralCodeView } from "./LatexLiteralCodeView";
+import { LatexLiteralCodeView, LatexLiteralFileView } from "./LatexLiteralCodeView";
 import {
+  inlineLatexLiteralOutsideArguments as inlineLiteralOutsideArguments,
   inlineLatexLiteralSource,
   latexListingDefaults,
   type LatexListingPresentation,
 } from "./latexLiteral";
-import { useLatexTableSelection, tableSelectionContains } from "./useLatexTableSelection";
+import {
+  useLatexTableSelection,
+  tableSelectionContains,
+  type LatexTableSelection,
+} from "./useLatexTableSelection";
 import { installLatexTableEditingGuides } from "./latexTableEditingGuides";
 import { latexDocumentObjectSelection } from "./latexDocumentObjectSelection";
 import {
@@ -271,9 +332,33 @@ import { observeLatexWidth } from "./observeLatexWidth";
 import { createEditorBackgroundTask } from "./editorBackgroundTask";
 import { processVisualDocument } from "./visualProcessing";
 import { LatexInputPriority } from "./latexInputPriority";
-import { createVisualTypingJournal, prepareVisualTypingRecovery } from "./visualTypingJournal";
+import { LatexFocusNow } from "./latexFocusNow";
+import {
+  createVisualTypingJournal,
+  prepareVisualTypingRecovery,
+  type JournalOffer,
+} from "./visualTypingJournal";
 import { visualDocumentJson } from "./visualDocumentJson";
-import { visualProjectionCache } from "./visualProjectionCache";
+import {
+  finishLatexWrapperTyping,
+  latexWrapperTypingPlugin,
+  pasteInsideLatexWrapper,
+} from "./latexWrapperTyping";
+import type { LatexFieldChange } from "./latexEditRanges";
+import {
+  LATEX_FIELD_EDIT,
+  latexUpdateFieldAttributes,
+  trackLatexFieldHistory,
+  type LatexFieldHistory,
+  latexEditedContent,
+  latexEditsAccepted,
+  latexEditsAfter,
+  latexEditsQueued,
+  latexQueuedEditsAfter,
+  type LatexEditTracker,
+  type LatexQueuedEdits,
+} from "./latexEditTracker";
+import { createVisualProjectionCache, visualProjectionCache } from "./visualProjectionCache";
 import { latexNavigationEntries } from "./latexNavigationEntries";
 import {
   enterLatexObjectBody,
@@ -286,7 +371,13 @@ import {
   withMathReferenceLabel,
   withMathNumbering,
 } from "./latexMathNumbering";
-import { alignedMathBody, isAlignedMath } from "./latexMathLayout";
+import {
+  alignedMathBody,
+  isAlignedMath,
+  mathEnvironmentBody,
+  mathFieldSource,
+  mathPlacementAttributes,
+} from "./latexMathLayout";
 import { LatexVisualRecoveryBar } from "./LatexVisualRecovery";
 import {
   canApplyRecovery,
@@ -295,18 +386,23 @@ import {
   parkUninstalledTypingDraft,
   parkUnpublishedSource,
   parkUnappliedInput,
+  parkUnconvertedInput,
+  readableSnapshotText,
   parkVisualFieldDrafts,
   readStartupRecovery,
   readStoredRecovery,
   removeRecovery,
   type LatexVisualRecovery,
+  type ProjectRecovery,
 } from "./visualRecovery";
 import {
   discardTypingDraft,
   isSourceOwnedTyping,
   retainTypingDraft,
+  typingSnapshot,
   rebindVisualTypingContent,
   reconcileVisualPendingContent,
+  reinstalledTypingContent,
 } from "./visualTyping";
 import { latexProjectionSelection } from "./latexProjectionSelection";
 import { LatexObjectToolbar } from "./LatexObjectToolbar";
@@ -323,7 +419,37 @@ import { mathStructureCommandReason, type MathArrayContext } from "./mathLiveSel
 import { LatexHeadingToolbar } from "./LatexHeadingToolbar";
 import { LatexHeadingNumberButton } from "./LatexHeadingNumberButton";
 import { changeLatexList, selectedLatexListType, type LatexListType } from "./latexListEditing";
-import { latexListLabelPresentation, parseLatexListOptions } from "./latexListOptions";
+import {
+  latexDocumentHeadingStyles,
+  latexTypingShortcutFormat,
+  latexTypingShortcutKey,
+  latexTypingShortcutPlugin,
+  type LatexTypingShortcutHost,
+} from "./latexTypingShortcuts";
+import {
+  latexBlockTarget,
+  latexBlockUnwrapEdit,
+  latexBlockUnwrapPlan,
+  latexParagraphFormatChoices,
+  latexParagraphFormatEdit,
+  latexFormattedSelection,
+  latexParagraphSelection,
+  type LatexBlockSource,
+  type LatexBlockTarget,
+  type LatexParagraphFormat,
+} from "./latexBlockConversion";
+import {
+  latexTextBlockChoices,
+  latexTextBlockEnvironmentEdit,
+  latexTextBlockSelection,
+  type LatexTextBlockEnvironment,
+} from "./latexTextBlockEnvironments";
+import {
+  latexListBullet,
+  latexListLabelPresentation,
+  latexListLead,
+  parseLatexListOptions,
+} from "./latexListOptions";
 import {
   latexEquationReferences,
   latexEquationReferencesKey,
@@ -333,8 +459,17 @@ import {
 import { positionEquationNumbers } from "./mathEquationNumbers";
 import { latexDocumentMathSetup } from "./latexDocumentMacros";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
+import {
+  latexExamItemAttributes,
+  latexExamItemFromElement,
+  latexExamListAttributes,
+  latexExamHereAttributes,
+} from "./latexExamLists";
+import { latexCounterStepAttributes } from "./latexListCounters";
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
-import { latexPreambleEnd } from "./latexSourceSyntax";
+import { latexDisplayMathKind } from "./latexDisplayMathKinds";
+import { mathFieldKeptInside, narrowMathFieldEdit } from "./latexMathFieldEdit";
+import { latexPreambleEnd, latexWithoutComments } from "./latexSourceSyntax";
 import { LatexTitleView } from "./LatexTitleView";
 import { LatexTableToolbar } from "./LatexTableToolbar";
 import { LatexFigureToolbar } from "./LatexFigureToolbar";
@@ -342,14 +477,53 @@ import { LatexLayoutControls } from "./LatexLayoutControls";
 import { LatexCodeControls } from "./LatexCodeControls";
 import { LatexListControls } from "./LatexListControls";
 import { renameLatexLabel } from "./latexLabelAuthoring";
-import { editLatexTable, latexTableRulePresentation } from "./latexTableAuthoring";
+import { latexDisplayWithoutComments } from "./latexFrontMatter";
+import {
+  editLatexTable,
+  type LatexTableAction,
+  latexTableColumnTypes,
+  latexTableRulePresentation,
+} from "./latexTableAuthoring";
 import {
   LatexAuthoringContext,
   LatexDocumentAuthoring,
   editLatexObjectSource,
   useLatexActionNotice,
 } from "./latexObjectAuthoring";
-import { insertLatexBlock } from "./latexInsertion";
+import { insertLatexBlock, latexHrefNode } from "./latexInsertion";
+import {
+  latexAdmittedHtml,
+  latexPastedTables,
+  latexVisualCopyHtml,
+  latexWriteVisualCopy,
+} from "./latexPasteAdmission";
+import { latexRecoveryEdit } from "./latexRecoveryEdit";
+import {
+  latexContinuedNumbering,
+  latexKeyboardLiftChange,
+  latexNestedLiftContent,
+} from "./latexKeyboardLift";
+import { latexItemOpenersKept } from "./latexItemOwners";
+import { latexMovesReferencedLabel } from "./latexLabelOwners";
+import { latexKeyWithoutComments, latexRepeatsLabel } from "./latexLabelAuthoring";
+import {
+  LATEX_ITEMS_CLIPBOARD,
+  latexCarriedItemsEdit,
+  latexCutMovesOpener,
+  latexItemEdgesAsText,
+  latexItemPlace,
+  latexSelectedItems,
+  latexWriteItems,
+  type LatexCarriedItems,
+  type LatexItemsPut,
+} from "./latexCarriedItems";
+import {
+  LATEX_PIECE_MARKERS,
+  latexCarriedPiece,
+  latexCarriedPieceEdit,
+  latexPasteAtCut,
+  type LatexCutPlace,
+} from "./latexCarriedPieces";
 import { LatexBibliographyDialog } from "./LatexBibliographyDialog";
 import { LatexLinkDialog } from "./LatexLinkDialog";
 import { bibliographyPaths, withoutComments } from "./latexAuthoringModel";
@@ -365,6 +539,21 @@ import {
   PDF_FIT_WIDTH_PADDING,
 } from "../pdf/pdfReaderModel";
 import { useLatexPinchZoom } from "./useLatexPinchZoom";
+import { isLatexSmallPiece } from "./latexLockedPieces";
+import { latexUrlAddressFits } from "./latexUrlAddress";
+import { latexListLabelStyle } from "./latexListLabels";
+import {
+  latexProjectionBlockIndex,
+  latexShownBlocks,
+  withLatexPendingParagraphs,
+  withoutLatexPendingParagraphs,
+  keepLatexPendingShown,
+} from "./latexPendingParagraphs";
+import { LatexPendingMarks, latexPendingMarksAfter } from "./latexPendingMarks";
+import { createLatexRestoredBytes } from "./latexRestoredBytes";
+import { latexBlockOrigins } from "./latexBlockOrigins";
+import { latexProseField } from "./latexProseInput";
+import { isLatexEmptyBlockRemark } from "./latexEmptyBlockRemark";
 import { Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, FileText } from "lucide-react";
 import type { LatexSourceChoice } from "./latexCommandCompletion";
 import { installLatexTextareaCompletion } from "./latexTextCompletion";
@@ -380,7 +569,12 @@ import { latexDocumentLinkColors } from "./latexDocumentLinks";
 import { pagedSheetAt, pagedSheetTop } from "./latexPagedSheets";
 import { readLatexGraphicsPhysicalSize } from "./latexGraphicsImage";
 import { useAssetUrlState } from "~/assets/assetUrls";
-import { checkpointVisualDraft, flushVisualDraft, readVisualDraftForSource } from "./visualDrafts";
+import {
+  checkpointVisualDraft,
+  flushVisualDraft,
+  readVisualDraftForSource,
+  type VisualCheckpoint,
+} from "./visualDrafts";
 import type { LatexInputState } from "./latexDocumentInputs";
 
 import {
@@ -388,6 +582,10 @@ import {
   escapeText,
   latexInlineCommandSource,
   latexCitationParts,
+  latexCitationSource,
+  latexFootnoteSource,
+  latexReferenceRetargetable,
+  LATEX_REFERENCE_COMMANDS,
   metadataText,
   latexTableInlineContent,
   latexVisualLayoutProfile,
@@ -406,6 +604,11 @@ import {
   prepareLatexDocumentTitle,
   projectLatexSourceEdit,
   latexVisualBlockSourceEdit,
+  latexSourceEditKeepsLocks,
+  latexSourcePieceEdit,
+  isLatexGuardedAtom,
+  LATEX_SOURCE_PIECE,
+  LATEX_LOCKED_LITERAL,
   latexRomanNumber,
   LATEX_HEADING_STYLES,
   type LatexTableCellLayout,
@@ -428,6 +631,11 @@ const LatexSourceAttributes = Extension.create({
             renderHTML: (attrs) => (attrs.latexNoIndent ? { "data-latex-noindent": "true" } : {}),
           },
         },
+      },
+      {
+        types: ["heading"],
+        // A heading's authored source for copy and paste; a split part cannot claim it.
+        attributes: { latexSource: { default: null, rendered: false, keepOnSplit: false } },
       },
       {
         types: ["paragraph", "heading", "bulletList", "orderedList", "blockquote"],
@@ -454,8 +662,74 @@ const LatexSourceAttributes = Extension.create({
         },
       },
       {
-        types: ["bulletList", "orderedList", "listItem"],
+        types: ["bulletList", "orderedList"],
         attributes: { sourceMeta: { default: null, rendered: false } },
+      },
+      {
+        types: ["listItem"],
+        attributes: {
+          sourceMeta: {
+            default: null,
+            // \item[label] shows its authored marker instead of a bullet or number.
+            renderHTML: (attributes: Record<string, unknown>) => {
+              const label = (attributes.sourceMeta as { itemLabel?: unknown } | null)?.itemLabel;
+              return typeof label === "string" ? { "data-latex-item-label": label } : {};
+            },
+          },
+        },
+      },
+      {
+        // The exam class's questions, parts and choices: their labels and points.
+        types: ["orderedList"],
+        attributes: {
+          latexExamList: {
+            default: null,
+            renderHTML: (attributes: Record<string, unknown>) =>
+              latexExamListAttributes(attributes.latexExamList),
+          },
+          // Numbers that are not proved (an unread counter value, a resumed list) are left out.
+          latexListNumbers: {
+            default: null,
+            renderHTML: (attributes: Record<string, unknown>) =>
+              typeof attributes.latexListNumbers === "string"
+                ? { "data-latex-list-numbers": attributes.latexListNumbers }
+                : {},
+          },
+        },
+      },
+      {
+        types: ["listItem"],
+        attributes: {
+          latexExamItem: {
+            default: null,
+            // A new item made by splitting one has no points or correct answer of its own.
+            keepOnSplit: false,
+            parseHTML: latexExamItemFromElement,
+            renderHTML: (attributes: Record<string, unknown>) =>
+              latexExamItemAttributes(attributes.latexExamItem),
+          },
+          // A counter command before the item numbers it as TeX does.
+          latexCounterStep: {
+            default: null,
+            keepOnSplit: false,
+            renderHTML: (attributes: Record<string, unknown>) =>
+              latexCounterStepAttributes(attributes.latexCounterStep),
+          },
+          // Labels and answers that hold at this item's opener but not where its list opens,
+          // and numbers not proved from this item on.
+          latexExamHere: {
+            default: null,
+            keepOnSplit: false,
+            renderHTML: (attributes: Record<string, unknown>) =>
+              latexExamHereAttributes(attributes.latexExamHere),
+          },
+          latexItemNumbers: {
+            default: null,
+            keepOnSplit: false,
+            renderHTML: (attributes: Record<string, unknown>) =>
+              attributes.latexItemNumbers ? { "data-latex-item-numbers": "unknown" } : {},
+          },
+        },
       },
       {
         types: ["orderedList", "bulletList"],
@@ -466,18 +740,50 @@ const LatexSourceAttributes = Extension.create({
             renderHTML: (attributes: Record<string, unknown>) => {
               const options = parseLatexListOptions(String(attributes.latexListOptions ?? ""));
               const label = options?.label ? latexListLabelPresentation(options.label) : null;
+              const bullet = options?.label && !label ? latexListBullet(options.label) : null;
               const spacing = Object.entries(options?.layout ?? {})
                 .map(([key, value]) => `--scient-latex-local-${key}: ${latexLayoutLength(value)}`)
                 .join("; ");
               return {
                 ...(label ? { "data-latex-list-style": label.style } : {}),
+                ...(label?.font ? { "data-latex-list-font": label.font } : {}),
+                ...(bullet === null ? {} : { "data-latex-list-marker": "" }),
                 style: [
                   spacing,
                   label
                     ? `--scient-latex-list-prefix: ${JSON.stringify(label.prefix)}; --scient-latex-list-suffix: ${JSON.stringify(label.suffix)}`
                     : "",
+                  bullet === null ? "" : `--scient-latex-list-marker: ${JSON.stringify(bullet)}`,
                 ]
                   .filter(Boolean)
+                  .join("; "),
+              };
+            },
+          },
+          // A conditional before the first item, drawn as its own source above the items.
+          latexListLeadPieces: {
+            default: null,
+            renderHTML: (attributes: Record<string, unknown>) =>
+              Array.isArray(attributes.latexListLeadPieces)
+                ? { "data-latex-list-lead-source": attributes.latexListLeadPieces.join("\n") }
+                : {},
+          },
+          // Setup before the first item runs after the options: its spacing wins. Its counter
+          // commands number the first item (`latexCounterStep`).
+          latexListLead: {
+            default: null,
+            renderHTML: (attributes: Record<string, unknown>) => {
+              const pieces = (attributes.latexListLeadPieces as string[] | null) ?? [];
+              const lead = latexListLead(
+                pieces.reduce(
+                  (rest, piece) => rest.replace(piece, ""),
+                  String(attributes.latexListLead ?? ""),
+                ),
+              );
+              if (!lead) return {};
+              return {
+                style: Object.entries(lead.layout)
+                  .map(([key, value]) => `--scient-latex-local-${key}: ${latexLayoutLength(value)}`)
                   .join("; "),
               };
             },
@@ -487,6 +793,9 @@ const LatexSourceAttributes = Extension.create({
     ];
   },
 });
+
+/** The letter class's lines in a letter, drawn where they stand. */
+const LATEX_LETTER_LINES = new Set(["opening", "closing", "cc", "encl", "ps"]);
 
 function useEditorEditable(editor: Editor): boolean {
   const subscribe = (changed: () => void) => {
@@ -531,51 +840,6 @@ const LatexMathEditingContext = createContext<{
   deactivate: (id: string) => void;
 } | null>(null);
 
-function mathFieldSource(tex: string, environment: string | null): string {
-  const inner = environment?.startsWith("align")
-    ? "aligned"
-    : environment?.startsWith("gather")
-      ? "gathered"
-      : null;
-  return inner ? `\\begin{${inner}}${tex}\\end{${inner}}` : tex;
-}
-
-function mathEnvironmentBody(tex: string, environment: string | null): string {
-  const inner = environment?.startsWith("align")
-    ? "aligned"
-    : environment?.startsWith("gather")
-      ? "gathered"
-      : null;
-  const opening = `\\begin{${inner}}`;
-  const closing = `\\end{${inner}}`;
-  return inner && tex.startsWith(opening) && tex.endsWith(closing)
-    ? tex.slice(opening.length, -closing.length).trim()
-    : tex;
-}
-
-function mathClipboardSource(
-  source: string,
-): { readonly display: boolean; readonly attributes: LatexVisualMathAttributes } | null {
-  const inline = parseLatexVisualMathSource(source, false);
-  if (inline) return { display: false, attributes: inline };
-  const display = parseLatexVisualMathSource(source, true);
-  if (display) return { display: true, attributes: display };
-  const structured = parseStructuredMathEnvironment(source);
-  return structured ? { display: true, attributes: { tex: structured, wrapper: "bracket" } } : null;
-}
-
-function latexClipboardBlocks(source: string): JSONContent[] | null {
-  if (!/[\\$]/u.test(source)) return null;
-  const parsed = projectLatexVisualDocument(source);
-  if (parsed.rawBlocks > 0) return null;
-  return (
-    parsed.content.content?.map((node) => ({
-      ...node,
-      attrs: { ...node.attrs, sourceId: null },
-    })) ?? null
-  );
-}
-
 function insertVisualMath(
   editor: Editor,
   display: boolean,
@@ -614,6 +878,18 @@ function insertVisualMath(
     .run();
 }
 
+/** Inserts a formula and opens its field in this task, so the next keys type into it. */
+function insertOpenedMath(
+  editor: Editor,
+  display: boolean,
+  tex = "",
+  attributes?: LatexVisualMathAttributes,
+): boolean {
+  if (!insertVisualMath(editor, display, tex, attributes)) return false;
+  withSelectedNodeView(editor, MATH_VIEW, (math) => math.dispatchEvent(new Event(LATEX_OPEN_MATH)));
+  return true;
+}
+
 function LatexMathView({
   node,
   updateAttributes,
@@ -631,7 +907,8 @@ function LatexMathView({
   );
   const controls = useRef<ActiveMathEditor | null>(null);
   const display = node.type.name === "latexDisplayMath";
-  const editable = useEditorEditable(editor);
+  // A locked formula is drawn like any other but only Source can change it.
+  const editable = useEditorEditable(editor) && !node.attrs.lockedSource && !node.attrs.locked;
   const mathField = useRef<LatexMathFieldHandle>(null);
   const sourceEditor = useRef<HTMLTextAreaElement>(null);
   const activationId = useId();
@@ -708,6 +985,7 @@ function LatexMathView({
     return () => scope.removeEventListener("scient-latex-context-activate", deactivate);
   }, [editor, activationId, dismiss]);
 
+  const focusOnOpen = useRef(false);
   const activate = (focus = true) => {
     if (!editable) return;
     const position = getPos();
@@ -727,7 +1005,9 @@ function LatexMathView({
     sourceDraftEdited.current = false;
     setEditing(true);
     if (controls.current) activeMath.activate(controls.current);
-    if (focus) requestAnimationFrame(() => mathField.current?.focus());
+    if (!focus) return;
+    if (editing) mathField.current?.focus();
+    else focusOnOpen.current = true;
   };
 
   const activateRef = useRef(activate);
@@ -735,6 +1015,22 @@ function LatexMathView({
   useLayoutEffect(() => {
     activateRef.current = activate;
   });
+  // The field takes focus as the open state commits, not a frame later, when a key
+  // or an Escape may already have moved on.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the math field in the commit that opened it
+  useLayoutEffect(() => {
+    if (!focusOnOpen.current || !editing) return;
+    focusOnOpen.current = false;
+    mathField.current?.focus();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for a math insert asking the new formula to open its field
+  useLayoutEffect(() => {
+    const element = mathRoot.current;
+    if (!element) return;
+    const open = () => flushSync(() => activateRef.current());
+    element.addEventListener(LATEX_OPEN_MATH, open);
+    return () => element.removeEventListener(LATEX_OPEN_MATH, open);
+  }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- activates the math field when the node becomes selected and editable
   useEffect(() => {
     if (suppressSelectedActivation.current) {
@@ -825,9 +1121,14 @@ function LatexMathView({
       transaction.setSelection(Selection.near(transaction.doc.resolve(boundary), direction));
     }
     editor.view.dispatch(transaction.scrollIntoView());
-    editor.view.focus();
+    moveFocus(() => (editor.isDestroyed ? null : editor.view));
   };
 
+  const releaseToDocumentSelection = () => {
+    activeMath.deactivate(activationId);
+    setEditing(false);
+    setPaletteRequest(0);
+  };
   const extendOutside = (direction: -1 | 1) => {
     const position = getPos();
     if (position === undefined || editor.isDestroyed) return false;
@@ -841,10 +1142,8 @@ function LatexMathView({
     suppressSelectedActivation.current = nextSelection instanceof NodeSelection;
     mathField.current?.clearSelection();
     editor.view.dispatch(editor.state.tr.setSelection(nextSelection));
-    activeMath.deactivate(activationId);
-    setEditing(false);
-    setPaletteRequest(0);
-    editor.view.focus();
+    releaseToDocumentSelection();
+    moveFocus(() => (editor.isDestroyed ? null : editor.view));
     return true;
   };
 
@@ -902,9 +1201,7 @@ function LatexMathView({
         mathField.current?.cancelPointerSelection();
         mathField.current?.clearSelection();
         setDragOutside(false);
-        activeMath.deactivate(activationId);
-        setEditing(false);
-        setPaletteRequest(0);
+        releaseToDocumentSelection();
         editor.view.focus();
       }
     };
@@ -975,9 +1272,7 @@ function LatexMathView({
     }
     if (!externalSelection.current) {
       mathField.current?.clearSelection();
-      activeMath.deactivate(activationId);
-      setEditing(false);
-      setPaletteRequest(0);
+      releaseToDocumentSelection();
       editor.view.focus();
     }
     externalSelection.current = { id: event.pointerId, anchor };
@@ -994,11 +1289,8 @@ function LatexMathView({
       commandContext.macros,
       commandContext.source,
     );
-    const parsed = parseLatexVisualMathSource(
-      latexVisualMathSource({ ...attributes, tex }, display),
-      display,
-    );
-    if (!parsed) {
+    const source = latexVisualMathSource({ ...attributes, tex }, display);
+    if (!parseLatexVisualMathSource(source, display)) {
       setSourceError(
         gt`Not saved: numbering, labels and command definitions belong in the document source.`,
       );
@@ -1006,9 +1298,7 @@ function LatexMathView({
     }
     // Keep half-typed delimiters local instead of sending a rejected edit to
     // the document and showing a document-wide warning on every keystroke.
-    const projected = projectLatexVisualDocument(
-      latexVisualMathSource({ ...attributes, tex }, display),
-    ).content.content;
+    const projected = projectLatexVisualDocument(source).content.content;
     const formula = display ? projected?.[0] : projected?.[0]?.content?.[0];
     if (
       projected?.length !== 1 ||
@@ -1041,10 +1331,10 @@ function LatexMathView({
       sourceEditor.current.setSelectionRange(nextCaret, nextCaret);
     }
     publishSource(next);
-    requestAnimationFrame(() => {
-      sourceEditor.current?.focus();
-      sourceEditor.current?.setSelectionRange(nextCaret, nextCaret);
-    });
+    moveFocus(
+      () => sourceEditor.current && selectingField(sourceEditor.current, nextCaret, nextCaret),
+      { afterRender: true },
+    );
   };
   const completionApply = useRef(applyCompletion);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the completion apply callback for the textarea completion to call
@@ -1081,28 +1371,12 @@ function LatexMathView({
     const inline = value.startsWith("inline-");
     const align = value === "aligned-equations";
     if (align && isAlignedMath(String(current.attrs.tex ?? ""), attributes.environment)) return;
-    const environment = align
-      ? "align*"
-      : value.startsWith("environment:")
-        ? value.slice("environment:".length)
-        : null;
-    const nextAttributes = {
-      tex: align
-        ? alignedMathBody(mathFieldSource(String(current.attrs.tex ?? ""), attributes.environment))
-        : mathEnvironmentBody(
-            mathFieldSource(String(current.attrs.tex ?? ""), attributes.environment),
-            environment,
-          ),
-      environment,
-      wrapper:
-        value === "inline-dollar"
-          ? "dollar"
-          : value === "display-dollar"
-            ? "double-dollar"
-            : inline
-              ? "paren"
-              : "bracket",
-    } as const;
+    const nextAttributes = mathPlacementAttributes(
+      String(current.attrs.tex ?? ""),
+      attributes.environment,
+      value,
+    );
+    if (!nextAttributes) return;
     if (inline === !display) {
       updateAttributes(nextAttributes);
       setDraft(nextAttributes.tex);
@@ -1148,6 +1422,18 @@ function LatexMathView({
     }
   };
 
+  const openSymbols = () => {
+    setSourceOpen(false);
+    setPaletteRequest((value) => value + 1);
+  };
+  const runMathShortcut = (id: string) => {
+    if (id === "math.palette") openSymbols();
+    else if (id === "math.inline" || id === "math.display")
+      changeType(id === "math.inline" ? "inline-paren" : "display-bracket");
+    else return false;
+    return true;
+  };
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this active-math editor record into the active-math registry
   useLayoutEffect(() => {
     const next: ActiveMathEditor = {
@@ -1168,10 +1454,7 @@ function LatexMathView({
       undo: (redo) => {
         mathField.current?.command(redo ? "redo" : "undo");
       },
-      symbols: () => {
-        setSourceOpen(false);
-        setPaletteRequest((value) => value + 1);
-      },
+      symbols: openSymbols,
     };
     controls.current = next;
     activeMath.update(next);
@@ -1181,15 +1464,7 @@ function LatexMathView({
   const runSourceShortcut = (id: string) => {
     const field = sourceEditor.current;
     if (!field || !editor.isEditable) return false;
-    if (id === "math.palette") {
-      setSourceOpen(false);
-      setPaletteRequest((value) => value + 1);
-      return true;
-    }
-    if (id === "math.inline" || id === "math.display") {
-      changeType(id === "math.inline" ? "inline-paren" : "display-bracket");
-      return true;
-    }
+    if (runMathShortcut(id)) return true;
     const source = field.value;
     const selection = { from: field.selectionStart, to: field.selectionEnd };
     const custom = getKeyboardPreferences().preferences.customMath?.find(
@@ -1207,11 +1482,13 @@ function LatexMathView({
     const next = source.slice(0, edit.from) + edit.insert + source.slice(edit.to);
     setDraft(next);
     publishSource(next);
-    requestAnimationFrame(() => {
-      if (sourceEditor.current !== field || field.value !== next) return;
-      field.focus({ preventScroll: true });
-      field.setSelectionRange(edit.selection.from, edit.selection.to);
-    });
+    moveFocus(
+      () =>
+        sourceEditor.current === field && field.value === next
+          ? selectingField(field, edit.selection.from, edit.selection.to)
+          : null,
+      { afterRender: true },
+    );
     return true;
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the source shortcut callback for the shortcut host to call
@@ -1230,7 +1507,7 @@ function LatexMathView({
     });
   }, [sourceOpen, editing, editor, setShortcutHint]);
 
-  const numbered = Boolean(attributes.environment && !attributes.environment.endsWith("*"));
+  const numbered = latexDisplayMathKind(attributes.environment)?.numbered === true;
   const equationSource = latexVisualMathSource(attributes, display);
   const referenceLabel = display ? singleMathReferenceLabel(equationSource) : null;
   const structureRestriction =
@@ -1240,15 +1517,18 @@ function LatexMathView({
   const numberingProtected = Boolean(
     attributes.numberingSource && withMathNumbering(equationSource, !numbered) === null,
   );
-  const changeNumbering = () => {
-    if (sourceError || numberingProtected || !mathField.current?.flush()) return;
+  // Numbering and labels must edit the live equation, including the field's last keystroke.
+  const flushEquationSource = () => {
+    if (!mathField.current?.flush()) return null;
     const position = getPos();
     const current = position === undefined ? null : editor.state.doc.nodeAt(position);
-    if (!current) return;
-    const source = latexVisualMathSource(
-      { ...current.attrs, tex: String(current.attrs.tex ?? "") },
-      true,
-    );
+    if (!current) return null;
+    return latexVisualMathSource({ ...current.attrs, tex: String(current.attrs.tex ?? "") }, true);
+  };
+  const changeNumbering = () => {
+    if (sourceError || numberingProtected) return;
+    const source = flushEquationSource();
+    if (source === null) return;
     const next = withMathNumbering(source, !numbered);
     const parsed = next === null ? null : parseLatexVisualMathSource(next, true);
     if (parsed) {
@@ -1259,9 +1539,9 @@ function LatexMathView({
       // Existing align/gather blocks retain their row structure and numbering scope.
       const environment = attributes.environment;
       changeType(
-        environment === "align" || environment === "gather"
+        environment && /^(?:align|gather|multline|flalign)$/u.test(environment)
           ? `environment:${environment}*`
-          : environment === "align*" || environment === "gather*"
+          : environment && /^(?:align|gather|multline|flalign)\*$/u.test(environment)
             ? `environment:${environment.slice(0, -1)}`
             : numbered
               ? "display-bracket"
@@ -1271,14 +1551,8 @@ function LatexMathView({
   };
   const changeReferenceLabel = (label: string) => {
     if (sourceError || label === referenceLabel) return;
-    if (!mathField.current?.flush()) return;
-    const position = getPos();
-    const current = position === undefined ? null : editor.state.doc.nodeAt(position);
-    if (!current) return;
-    const source = latexVisualMathSource(
-      { ...current.attrs, tex: String(current.attrs.tex ?? "") },
-      true,
-    );
+    const source = flushEquationSource();
+    if (source === null) return;
     const next = withMathReferenceLabel(source, label);
     const parsed = next === null ? null : parseLatexVisualMathSource(next, true);
     if (parsed) updateAttributes({ numbering: null, numberingSource: null, ...parsed });
@@ -1327,7 +1601,8 @@ function LatexMathView({
             type="button"
             onClick={() => {
               if (sourceOpen) {
-                setSourceOpen(false);
+                // The formula's field mounts in this commit and takes focus in this task.
+                flushSync(() => setSourceOpen(false));
                 if (!sourceError) mathField.current?.focus();
               } else {
                 if (!sourceError || !sourceDraftEdited.current) {
@@ -1341,8 +1616,11 @@ function LatexMathView({
                     ),
                   );
                 }
-                setSourceOpen(true);
-                requestAnimationFrame(() => sourceEditor.current?.focus());
+                // The source field opens and takes focus in this task, so the next keys edit it.
+                openFieldNow(
+                  () => setSourceOpen(true),
+                  () => sourceEditor.current,
+                );
               }
             }}
           >
@@ -1462,7 +1740,8 @@ function LatexMathView({
                 ) {
                   event.preventDefault();
                   if (!sourceError) {
-                    setSourceOpen(false);
+                    // The formula's field mounts in this commit and takes focus in this task.
+                    flushSync(() => setSourceOpen(false));
                     mathField.current?.focus();
                   }
                 }
@@ -1581,24 +1860,13 @@ function LatexMathView({
           )
         }
         parsePastedMath={(source) => {
-          const parsed = mathClipboardSource(source);
+          const parsed = latexMathClipboardSource(source);
           return parsed
             ? mathFieldSource(parsed.attributes.tex, parsed.attributes.environment ?? null)
             : null;
         }}
         onShortcutHint={setShortcutHint}
-        onShortcut={(command) => {
-          if (command === "math.palette") {
-            setSourceOpen(false);
-            setPaletteRequest((value) => value + 1);
-            return true;
-          }
-          if (command === "math.inline" || command === "math.display") {
-            changeType(command === "math.inline" ? "inline-paren" : "display-bracket");
-            return true;
-          }
-          return false;
-        }}
+        onShortcut={runMathShortcut}
         onFocus={() => activate(false)}
         onExit={finish}
         onExtendOutside={extendOutside}
@@ -1625,27 +1893,42 @@ function LatexMathView({
           editor.view.dispatch(transaction.scrollIntoView());
           if (!editor.state.doc.eq(transaction.doc)) return false;
           activeMath.deactivate(activationId);
-          editor.view.focus();
+          moveFocus(() => (editor.isDestroyed ? null : editor.view));
           return true;
         }}
-        onChange={(tex) => {
-          const body = mathEnvironmentBody(tex, attributes.environment);
+        onChange={(tex, baseline, kept) => {
+          const published = mathEnvironmentBody(tex, attributes.environment);
+          // The field wraps an environment's body: what the user kept of the body.
+          const wrapper = latexDisplayMathKind(attributes.environment)?.field;
+          const keptBody =
+            kept === null || published === tex
+              ? kept
+              : wrapper
+                ? mathFieldKeptInside(kept, wrapper.opening, wrapper.closing, baseline, tex)
+                : null;
           const position = getPos();
           // A late publication from a view the document has since replaced
           // must not write through its stale position.
           const live = position === undefined ? null : editor.state.doc.nodeAt(position);
-          if (editor.isEditable && live?.type === node.type) {
-            if (body !== attributes.tex) updateAttributes({ tex: body });
+          // Only the bytes the user changed are written; the rest keeps its authored spelling.
+          const body = narrowMathFieldEdit(
+            String((live?.type === node.type ? live : node).attrs.tex ?? ""),
+            mathEnvironmentBody(baseline, attributes.environment),
+            published,
+            keptBody,
+          );
+          if (body !== null && editor.isEditable && live?.type === node.type) {
+            if (body !== live.attrs.tex) updateAttributes({ tex: body });
           }
           const accepted = String(
             (position === undefined ? node : editor.state.doc.nodeAt(position))?.attrs.tex ??
               node.attrs.tex ??
               "",
           );
-          const saved = accepted.trim() === body.trim();
+          const saved = body !== null && accepted.trim() === body.trim();
           sourceDraftEdited.current = false;
           setSourceError(saved ? null : mathSaveRefusal);
-          setDraft(saved ? accepted : body);
+          setDraft(saved ? accepted : published);
           return {
             accepted: saved,
             value: mathFieldSource(accepted, attributes.environment),
@@ -1671,15 +1954,177 @@ function LatexMathView({
   );
 }
 
+/** Sent by Insert › Footnote to the new note's view, which opens its text field. */
+const LATEX_EDIT_FOOTNOTE_TEXT = "scient-latex-edit-footnote-text";
+
+/** A formula's reading view, or its editor view where it has no reading view. */
+const MATH_VIEW =
+  "[data-math-reading-view], .scient-latex-visual-inline-math, .scient-latex-visual-display-math";
+
+/**
+ * Opens the node view at the selection of `editor` once the views this task's
+ * transactions made have rendered (Tiptap renders them a microtask late), through
+ * `moveFocus`, so focus is inside it before the next input event.
+ */
+function withSelectedNodeView(
+  editor: Editor,
+  selector: string,
+  open: (view: HTMLElement) => void,
+  orElse?: () => void,
+) {
+  let opened: HTMLElement | null = null;
+  moveFocus(
+    () => {
+      if (editor.isDestroyed) return null;
+      const dom = editor.view.nodeDOM(editor.state.selection.from);
+      const view =
+        dom instanceof HTMLElement
+          ? dom.matches(selector)
+            ? dom
+            : dom.querySelector<HTMLElement>(selector)
+          : null;
+      if (!view) return null;
+      if (opened !== view) {
+        opened = view;
+        open(view);
+      }
+      const active = view.ownerDocument.activeElement;
+      return active instanceof HTMLElement && view.contains(active) ? active : null;
+    },
+    { afterRender: true, preventScroll: true, ...(orElse ? { orElse } : {}) },
+  );
+}
+
+const INSERTED_FIELD =
+  'textarea:not(:disabled), input:not([type="hidden"]):not(:disabled), [contenteditable="true"], math-field';
+
+/**
+ * After an insert left an object selected: its first text field takes focus, or, when it
+ * has none, a caret after it does, in this task, so the next key never replaces it.
+ */
+function openInsertedObject(editor: Editor, at: "start" | number = "start") {
+  const inserted = editor.state.selection;
+  if (!(inserted instanceof NodeSelection)) return;
+  withSelectedNodeView(
+    editor,
+    INSERTED_FIELD,
+    (field) => {
+      if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) {
+        field.focus({ preventScroll: true });
+        const caret = at === "start" ? 0 : Math.min(at, field.value.length);
+        field.setSelectionRange(caret, caret);
+      } else if (field.tagName === "MATH-FIELD" || !(field as { editor?: Editor }).editor)
+        field.focus({ preventScroll: true });
+      else focusInlineField(field, at);
+    },
+    () => {
+      if (editor.isDestroyed || !editor.state.selection.eq(inserted)) return;
+      const after = Selection.findFrom(editor.state.doc.resolve(inserted.to), 1, true);
+      editor.view.dispatch(
+        editor.state.tr.setSelection(after ?? new GapCursor(editor.state.doc.resolve(inserted.to))),
+      );
+      editor.view.focus();
+    },
+  );
+}
+
+/**
+ * Ends the current undo step, so a command's transaction and the typing after it are
+ * steps of their own however fast the typing follows.
+ */
+function closeUndoStep(editor: Editor) {
+  if (!editor.isDestroyed) editor.view.dispatch(closeHistory(editor.state.tr));
+}
+
+/** Focuses a table cell or note field now, caret at `at`; Tiptap's own focus waits a frame. */
+function focusInlineField(field: HTMLElement | null | undefined, at: "start" | "end" | number) {
+  const inner = (field as (HTMLElement & { editor?: Editor }) | null | undefined)?.editor;
+  if (inner && !inner.isDestroyed) {
+    const { doc } = inner.state;
+    inner.view.dispatch(
+      inner.state.tr.setSelection(
+        at === "start"
+          ? Selection.atStart(doc)
+          : at === "end"
+            ? Selection.atEnd(doc)
+            : Selection.near(doc.resolve(Math.min(1 + at, doc.content.size))),
+      ),
+    );
+    inner.view.focus();
+  } else field?.focus({ preventScroll: true });
+}
+
+/**
+ * Focuses a table cell reached by Up or Down: the caret goes on its last line or first,
+ * nearest `left`, so the next press keeps moving line by line.
+ */
+function focusInlineFieldVertically(
+  field: HTMLElement | null | undefined,
+  direction: -1 | 1,
+  left: number,
+) {
+  const inner = (field as (HTMLElement & { editor?: Editor }) | null | undefined)?.editor;
+  if (!inner || inner.isDestroyed) return focusInlineField(field, direction < 0 ? "end" : "start");
+  const { view } = inner;
+  const near = () => {
+    const { doc } = view.state;
+    const edge = direction < 0 ? Selection.atEnd(doc) : Selection.atStart(doc);
+    const line = view.coordsAtPos(edge.head);
+    const box = view.dom.getBoundingClientRect();
+    const found = view.posAtCoords({
+      left: Math.min(Math.max(left, box.left + 1), box.right - 1),
+      top: (line.top + line.bottom) / 2,
+    });
+    return found ? Selection.near(doc.resolve(found.pos)) : null;
+  };
+  // A cell outside the view has no position under a point until it is scrolled in,
+  // and the view scrolls to its caret only once it has focus.
+  let target = near();
+  if (!target) {
+    const { doc } = view.state;
+    view.dispatch(
+      view.state.tr.setSelection(direction < 0 ? Selection.atEnd(doc) : Selection.atStart(doc)),
+    );
+    view.focus();
+    view.dispatch(view.state.tr.scrollIntoView());
+    target = near();
+  }
+  if (target) view.dispatch(view.state.tr.setSelection(target).scrollIntoView());
+  view.focus();
+}
+
+// Read the current root after openFieldNow has mounted the field.
+function fieldByLabel<T extends HTMLElement = HTMLElement>(
+  root: RefObject<HTMLElement | null>,
+  label: string,
+) {
+  return () => root.current?.querySelector<T>(`[aria-label=${JSON.stringify(label)}]`);
+}
+
+function openStatementTitle(
+  root: RefObject<HTMLElement | null>,
+  setEditing: (editing: boolean) => void,
+) {
+  const field = () =>
+    root.current?.querySelector<HTMLTextAreaElement>(".scient-latex-statement-title textarea");
+  if (openFieldNow(() => setEditing(true), field, { preventScroll: true }))
+    field()?.setSelectionRange(0, 0);
+}
+
 function inlineReferenceTarget(state: EditorState, name: string, argument: string) {
-  if (!["eqref", "ref", "subref", "pageref", "autoref", "hyperref", "hyperlink"].includes(name))
-    return null;
+  if (!LATEX_REFERENCE_COMMANDS.has(name)) return null;
   const references = latexEquationReferencesKey.getState(state);
   const target =
     (name === "hyperlink"
       ? references?.anchors?.get(argument)
       : references?.labels.get(argument)) ?? null;
   return name === "subref" && target?.panelIndex === undefined ? null : target;
+}
+
+// Reading editor.commands constructs the full command table. Keep it out of render dependencies.
+function focusBesideCommand(editor: Editor, position: number | undefined, offset: number) {
+  if (typeof position === "number") editor.commands.setTextSelection(position + offset);
+  editor.commands.focus(undefined, { scrollIntoView: false });
 }
 
 function LatexInlineCommandView({
@@ -1698,7 +2143,8 @@ function LatexInlineCommandView({
   const [textEditing, setTextEditing] = useState(false);
   const [editingText, setEditingText] = useState<string | null>(null);
   const argument = String(node.attrs.argument ?? "");
-  const citation = latexCitationParts(String(node.attrs.raw ?? ""));
+  const originalSource = String(node.attrs.raw ?? "");
+  const citation = latexCitationParts(originalSource);
   const referenceManager = useContext(LatexReferencesContext);
   const citationOpener = citation ? (referenceManager?.citationOpener ?? null) : null;
   const pendingCitation = useRef<ReadonlyArray<CitationItem> | null>(null);
@@ -1716,9 +2162,7 @@ function LatexInlineCommandView({
     },
   );
   const equationReference = useLatexReferenceState(
-    ["eqref", "ref", "subref", "autoref", "hyperref", "hyperlink", "pageref"].includes(name)
-      ? referenceEditor
-      : null,
+    LATEX_REFERENCE_COMMANDS.has(name) ? referenceEditor : null,
     (current) => {
       const target = current && inlineReferenceTarget(current.state, name, argument);
       // Moving a target while typing does not change its printed reference.
@@ -1747,6 +2191,12 @@ function LatexInlineCommandView({
       return page === null ? null : String(page);
     },
   });
+  const referenceValue =
+    name === "pageref"
+      ? referencePage
+      : name === "subref"
+        ? equationReference?.panelNumber
+        : equationReference?.number;
   const footnoteNumber = useLatexReferenceState(name === "footnote" ? editor : null, (current) => {
     const position = getPos();
     return current && typeof position === "number"
@@ -1778,15 +2228,7 @@ function LatexInlineCommandView({
   const linkPlain = metadataText(linkText);
   const isLink = ["href", "url", "hyperref", "hyperlink"].includes(name);
   const isExternalLink = name === "href" || name === "url";
-  const isCrossReference = [
-    "eqref",
-    "ref",
-    "subref",
-    "pageref",
-    "autoref",
-    "hyperref",
-    "hyperlink",
-  ].includes(name);
+  const isCrossReference = LATEX_REFERENCE_COMMANDS.has(name);
   const hasLinkText = ["href", "hyperref", "hyperlink", "hypertarget"].includes(name);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for outside pointerdown on the owner document while footnote text editing is open
   useEffect(() => {
@@ -1846,13 +2288,29 @@ function LatexInlineCommandView({
       window.removeEventListener("resize", schedule);
     };
   }, [name, textEditing]);
-  const leaveFootnote = (direction: -1 | 1) => {
-    setTextEditing(false);
+  const editFootnoteText = () => {
     const position = getPos();
-    if (typeof position === "number")
-      editor.commands.setTextSelection(position + (direction > 0 ? node.nodeSize : 0));
-    editor.commands.focus(undefined, { scrollIntoView: false });
+    if (typeof position === "number") navigateToFootnote(editor.view, position, false);
+    openFieldNow(() => setTextEditing(true), fieldByLabel(root, gt`Footnote text`), {
+      preventScroll: true,
+    });
   };
+  const openFootnoteText = useEffectEvent(editFootnoteText);
+  // Listening from layout, the note hears Insert › Footnote in the task that mounted it.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Insert › Footnote asking the new note to open its text field
+  useLayoutEffect(() => {
+    const element = root.current;
+    if (name !== "footnote" || !element) return;
+    const open = () => openFootnoteText();
+    element.addEventListener(LATEX_EDIT_FOOTNOTE_TEXT, open);
+    return () => element.removeEventListener(LATEX_EDIT_FOOTNOTE_TEXT, open);
+  }, [name]);
+  const leaveInlineText = (direction: -1 | 1) => {
+    setTextEditing(false);
+    focusBesideCommand(editor, getPos(), direction > 0 ? node.nodeSize : 0);
+  };
+  if (name === LATEX_SOURCE_PIECE)
+    return <LatexSourcePieceView node={node} editor={editor} getPos={getPos} selected={selected} />;
   if (name === "proseMacro") {
     return (
       <NodeViewWrapper as="span" data-paged-passive-root="macro" contentEditable={false}>
@@ -1896,26 +2354,65 @@ function LatexInlineCommandView({
           rows={1}
           wrap="off"
           spellCheck={false}
-          disabled={!editable}
+          disabled={!editable || linkText === LATEX_LOCKED_LITERAL}
           value={argument}
           onFocus={() => preserveLatexCaret(editor.view)}
           onValueChange={(value) => {
-            const raw = inlineLatexLiteralSource(value, String(node.attrs.raw ?? ""));
+            const position = getPos();
+            const raw = inlineLatexLiteralSource(
+              value,
+              originalSource,
+              typeof position === "number" &&
+                inlineLiteralOutsideArguments(editor.state.doc.resolve(position), node),
+            );
             if (raw !== null) updateAttributes({ argument: value, raw });
           }}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === "Escape") {
               event.preventDefault();
-              const position = getPos();
-              if (typeof position === "number")
-                editor.commands.setTextSelection(position + node.nodeSize);
-              editor.commands.focus(undefined, { scrollIntoView: false });
+              focusBesideCommand(editor, getPos(), node.nodeSize);
             }
           }}
         />
       </NodeViewWrapper>
     );
   }
+  const editLinkText = (offset?: number) => {
+    const field = fieldByLabel<HTMLTextAreaElement>(root, gt`Link text`);
+    openFieldNow(
+      () => {
+        if (offset !== undefined) setEditingText(null);
+        setTextEditing(true);
+      },
+      field,
+      { preventScroll: true },
+    );
+    if (offset !== undefined) field()?.setSelectionRange(offset, offset);
+  };
+  const setArgument = (argument: string) =>
+    updateAttributes({
+      argument,
+      raw: latexInlineCommandSource(name, argument, linkText, originalSource),
+    });
+  const citationKey = (target: EventTarget) =>
+    target instanceof Element ? target.closest<HTMLElement>("[data-citation-key]") : null;
+  const toolbar = isLink
+    ? { position: gt({ context: "LaTeX object" })`Link`, label: gt`Link options` }
+    : citation
+      ? { position: gt({ context: "LaTeX object" })`Citation`, label: gt`Citation options` }
+      : name === "footnote"
+        ? { position: gt({ context: "LaTeX object" })`Footnote`, label: gt`Footnote options` }
+        : name === "label"
+          ? {
+              position: gt({ context: "LaTeX object" })`Label`,
+              name: gt`Reference label`,
+              label: gt`Reference label options`,
+            }
+          : {
+              position: gt({ context: "LaTeX object" })`Reference`,
+              name: gt`Cross-reference`,
+              label: gt`Cross-reference options`,
+            };
   return (
     <NodeViewWrapper
       as="span"
@@ -1925,6 +2422,7 @@ function LatexInlineCommandView({
       data-equation-reference={!!equationReference || undefined}
       data-statement-label={statementLabel || undefined}
       data-prose-command={isLink || name === "footnote" || name === "hypertarget" || undefined}
+      data-link={isExternalLink ? "url" : isLink ? "internal" : undefined}
       data-footnote-editor={(name === "footnote" && textEditing) || undefined}
       data-anchor={name === "hypertarget" || undefined}
       data-citation={!!citationTargets || undefined}
@@ -1932,10 +2430,7 @@ function LatexInlineCommandView({
       onMouseDownCapture={(event: MouseEvent<HTMLElement>) => {
         pendingCitation.current = null;
         if (!citation || !citationOpener) return;
-        const key =
-          event.target instanceof Element
-            ? event.target.closest<HTMLElement>("[data-citation-key]")
-            : null;
+        const key = citationKey(event.target);
         // Read-only, a plain click opens the source unless it already goes to a reference.
         const reading =
           !editable &&
@@ -1957,10 +2452,7 @@ function LatexInlineCommandView({
       onClickCapture={(event: MouseEvent<HTMLElement>) => {
         let items = pendingCitation.current;
         pendingCitation.current = null;
-        const key =
-          event.target instanceof Element
-            ? event.target.closest<HTMLElement>("[data-citation-key]")
-            : null;
+        const key = citationKey(event.target);
         // Enter or Space on a citation while reading: a click with no press before it.
         if (!items && event.detail === 0 && !editable && citation && citationOpener) {
           const keyed = latexCitationOpenItems(
@@ -2009,28 +2501,31 @@ function LatexInlineCommandView({
                 extensions={inlineFieldExtensions}
                 disabled={!editable || !footnoteEditable}
                 onFocus={() => setTextEditing(true)}
-                onChange={(value) => {
+                onChange={(value, edit, history) => {
                   const position = getPos();
                   if (!editable || typeof position !== "number") return false;
                   const current = editor.state.doc.nodeAt(position);
                   if (current?.type !== node.type || current.attrs.name !== "footnote")
                     return false;
-                  updateAttributes({
-                    argument: value,
-                    raw: latexInlineCommandSource(
-                      name,
-                      value,
-                      linkText,
-                      String(current.attrs.raw ?? ""),
-                    ),
-                  });
-                  return editor.state.doc.nodeAt(position)?.attrs.argument === value;
+                  // Refused when the note's text cannot change exactly; the field keeps its value.
+                  const raw = latexFootnoteSource(String(current.attrs.raw ?? ""), value, edit);
+                  if (raw === null) return "refused";
+                  return latexUpdateFieldAttributes(
+                    editor,
+                    position,
+                    { argument: value, raw },
+                    ["argument"],
+                    value,
+                    edit,
+                    history,
+                  );
                 }}
-                onTab={leaveFootnote}
-                onExit={leaveFootnote}
+                onTab={leaveInlineText}
+                onExit={leaveInlineText}
               />
             ) : (
               <LatexTextField
+                prose
                 onInput={(event) => setEditingText(event.currentTarget.value)}
                 aria-label={gt`Link text`}
                 rows={1}
@@ -2052,12 +2547,7 @@ function LatexInlineCommandView({
                   const next = escapeText(value);
                   updateAttributes({
                     linkText: next,
-                    raw: latexInlineCommandSource(
-                      name,
-                      argument,
-                      next,
-                      String(node.attrs.raw ?? ""),
-                    ),
+                    raw: latexInlineCommandSource(name, argument, next, originalSource),
                   });
                 }}
                 onKeyDown={(event) => {
@@ -2066,11 +2556,7 @@ function LatexInlineCommandView({
                     event.preventDefault();
                     event.stopPropagation();
                     event.currentTarget.blur();
-                    setTextEditing(false);
-                    const position = getPos();
-                    if (typeof position === "number")
-                      editor.commands.setTextSelection(position + node.nodeSize);
-                    editor.commands.focus(undefined, { scrollIntoView: false });
+                    leaveInlineText(1);
                   }
                 }}
               />
@@ -2140,15 +2626,7 @@ function LatexInlineCommandView({
                 event.clientY,
               );
               preserveLatexCaret(editor.view);
-              setEditingText(null);
-              setTextEditing(true);
-              requestAnimationFrame(() => {
-                const field = root.current?.querySelector<HTMLTextAreaElement>(
-                  `[aria-label=${JSON.stringify(gt`Link text`)}]`,
-                );
-                field?.focus({ preventScroll: true });
-                field?.setSelectionRange(offset, offset);
-              });
+              editLinkText(offset);
               return;
             }
             const position = getPos();
@@ -2160,17 +2638,6 @@ function LatexInlineCommandView({
             if (equationReference) {
               const liveTarget = inlineReferenceTarget(referenceEditor.state, name, argument);
               if (liveTarget) navigateToEquation(referenceEditor.view, liveTarget);
-              return;
-            }
-            if (hasLinkText && linkPlain !== null && editable) {
-              setTextEditing(true);
-              requestAnimationFrame(() =>
-                root.current
-                  ?.querySelector<HTMLTextAreaElement>(
-                    `[aria-label=${JSON.stringify(gt`Link text`)}]`,
-                  )
-                  ?.focus({ preventScroll: true }),
-              );
             }
           }}
         >
@@ -2184,26 +2651,37 @@ function LatexInlineCommandView({
             <span>{argument.replace(/\\([%#&])/gu, "$1")}</span>
           ) : equationReference ? (
             <ScientTooltip content={gt`${{ target: referenceGoTo }} (${{ key: argument }})`}>
-              <span className="scient-latex-equation-reference">
-                {(name === "pageref"
-                  ? referencePage
-                  : name === "subref"
-                    ? equationReference.panelNumber
-                    : equationReference.number) == null
+              <span
+                className="scient-latex-equation-reference"
+                // hyperref links, and frames, only a reference that resolves.
+                data-resolved={referenceValue != null || undefined}
+              >
+                {referenceValue == null
                   ? `[${argument}]`
-                  : name === "pageref"
-                    ? referencePage
-                    : name === "autoref"
-                      ? `${equationReference.title ?? "Equation"} ${equationReference.number}`
-                      : name === "subref"
-                        ? equationReference.panelNumber
-                        : name === "eqref"
-                          ? `(${equationReference.number})`
-                          : equationReference.number}
+                  : name === "autoref" || name === "Cref"
+                    ? `${equationReference.title ?? "Equation"} ${referenceValue}`
+                    : name === "cref"
+                      ? `${(equationReference.title ?? "Equation").toLowerCase()} ${referenceValue}`
+                      : name === "eqref"
+                        ? `(${referenceValue})`
+                        : referenceValue}
               </span>
             </ScientTooltip>
           ) : (
-            <span>{name === "label" ? `(${argument || "label"})` : `[${argument || name}]`}</span>
+            <span>
+              {name === "label" ? (
+                `(${latexKeyWithoutComments(argument) || "label"})`
+              ) : name === "footnotemark" ? (
+                // The mark of a note whose text is given separately; only a
+                // plain integer is shown as the printed number.
+                <sup>{/^[\t ]*\d+[\t ]*$/u.test(argument) ? String(Number(argument)) : "*"}</sup>
+              ) : name === "footnotetext" || name === "marginpar" ? (
+                // Commented text does not print.
+                `[${latexDisplayWithoutComments(argument).replace(/\s+/gu, " ").trim() || name}]`
+              ) : (
+                `[${argument || name}]`
+              )}
+            </span>
           )}
         </button>
       )}
@@ -2212,55 +2690,16 @@ function LatexInlineCommandView({
         root={root}
         selected={selected}
         inline
-        position={
-          isLink
-            ? gt({ context: "LaTeX object" })`Link`
-            : citation
-              ? gt({ context: "LaTeX object" })`Citation`
-              : name === "footnote"
-                ? gt({ context: "LaTeX object" })`Footnote`
-                : name === "label"
-                  ? gt({ context: "LaTeX object" })`Label`
-                  : gt({ context: "LaTeX object" })`Reference`
-        }
-        name={
-          isLink
-            ? gt({ context: "LaTeX object" })`Link`
-            : citation
-              ? gt({ context: "LaTeX object" })`Citation`
-              : name === "footnote"
-                ? gt({ context: "LaTeX object" })`Footnote`
-                : name === "label"
-                  ? gt`Reference label`
-                  : gt`Cross-reference`
-        }
-        label={
-          isLink
-            ? gt`Link options`
-            : citation
-              ? gt`Citation options`
-              : name === "footnote"
-                ? gt`Footnote options`
-                : name === "label"
-                  ? gt`Reference label options`
-                  : gt`Cross-reference options`
-        }
+        position={toolbar.position}
+        name={toolbar.name ?? toolbar.position}
+        label={toolbar.label}
       >
         {hasLinkText && (
           <button
             type="button"
             className={dockButtonClass()}
             disabled={!editable || linkPlain === null}
-            onClick={() => {
-              setTextEditing(true);
-              requestAnimationFrame(() =>
-                root.current
-                  ?.querySelector<HTMLTextAreaElement>(
-                    `[aria-label=${JSON.stringify(gt`Link text`)}]`,
-                  )
-                  ?.focus({ preventScroll: true }),
-              );
-            }}
+            onClick={() => editLinkText()}
           >
             <T>Link text</T>
           </button>
@@ -2275,16 +2714,7 @@ function LatexInlineCommandView({
                 ? undefined
                 : gt`This footnote contains source-only content. Edit it in Source.`
             }
-            onClick={() => {
-              const position = getPos();
-              if (typeof position === "number") navigateToFootnote(editor.view, position, false);
-              setTextEditing(true);
-              requestAnimationFrame(() =>
-                root.current
-                  ?.querySelector<HTMLElement>(`[aria-label=${JSON.stringify(gt`Footnote text`)}]`)
-                  ?.focus({ preventScroll: true }),
-              );
-            }}
+            onClick={editFootnoteText}
           >
             <T>Edit text</T>
           </button>
@@ -2293,12 +2723,14 @@ function LatexInlineCommandView({
           <LatexCitationControls
             command={name}
             notes={citation.notes}
-            onPresentation={(command, notes) =>
-              updateAttributes({
+            onPresentation={(command, notes) => {
+              // Only the changed form or note is written; the rest stays as typed.
+              const raw = latexCitationSource(originalSource, {
                 name: command,
-                raw: `\\${command}${notes.map((note) => `[${note}]`).join("")}{${argument}}`,
-              })
-            }
+                notes,
+              });
+              if (raw !== null) updateAttributes({ name: command, raw });
+            }}
             keys={argument
               .split(",")
               .map((key) => key.trim())
@@ -2307,15 +2739,11 @@ function LatexInlineCommandView({
             disabled={!editable}
             onOpen={referenceManager?.open}
             onKeys={(keys) => {
-              const argument = keys.join(",");
+              const raw = latexInlineCommandSource(name, keys.join(","), linkText, originalSource);
+              // The argument keeps the source's separators, as the source does.
               updateAttributes({
-                argument,
-                raw: latexInlineCommandSource(
-                  name,
-                  argument,
-                  linkText,
-                  String(node.attrs.raw ?? ""),
-                ),
+                argument: latexCitationParts(raw)?.argument ?? keys.join(","),
+                raw,
               });
             }}
           />
@@ -2325,18 +2753,8 @@ function LatexInlineCommandView({
             editor={referenceEditor}
             command={name}
             value={argument}
-            disabled={!editable}
-            onChange={(argument) =>
-              updateAttributes({
-                argument,
-                raw: latexInlineCommandSource(
-                  name,
-                  argument,
-                  linkText,
-                  String(node.attrs.raw ?? ""),
-                ),
-              })
-            }
+            disabled={!editable || !latexReferenceRetargetable(originalSource)}
+            onChange={setArgument}
           />
         )}
         {isExternalLink && (
@@ -2358,12 +2776,7 @@ function LatexInlineCommandView({
             allowEmpty={false}
             disabled={!editable}
             rename={name !== "hypertarget"}
-            onCommit={(value) =>
-              updateAttributes({
-                argument: value,
-                raw: latexInlineCommandSource(name, value, linkText, String(node.attrs.raw ?? "")),
-              })
-            }
+            onCommit={setArgument}
           />
         )}
       </LatexObjectToolbar>
@@ -2425,6 +2838,20 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
     const field = sourceField.current;
     if (field && active) return installLatexTextSelectionSession(field);
   }, [active]);
+  // Opening, dragging or closing the field changes no document node, so pagination would keep
+  // the height it measured before and lay the next blocks over the card.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports the open card's DOM size to pagination with a ResizeObserver, and once more when it closes
+  useLayoutEffect(() => {
+    const card = sourceField.current?.parentElement;
+    if (!card || !active) return;
+    const report = () =>
+      card.dispatchEvent(new Event("scient-latex-content-resized", { bubbles: true }));
+    const stopResize = observeResize(card, report);
+    return () => {
+      stopResize();
+      report();
+    };
+  }, [active]);
   const open = () => {
     const position = getPos();
     if (typeof position === "number" && source && editor.isEditable) {
@@ -2442,6 +2869,25 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
       editor.view.dispatch(editor.state.tr.setSelection(selection));
   };
   const disabled = !editor.isEditable || !source || source.disabled;
+  const reason = node.attrs.reason
+    ? messages(node.attrs.reason as string | Msg)
+    : gt`This block needs LaTeX source editing.`;
+  if (node.attrs.examAnswerSetting && !active)
+    return (
+      <NodeViewWrapper data-latex-answer-setting="" contentEditable={false}>
+        <ScientTooltip content={raw}>
+          <button
+            type="button"
+            aria-label={gt`Edit this block’s LaTeX`}
+            disabled={disabled}
+            onClick={open}
+            onFocus={selectBlock}
+          >
+            <CodeXml size={14} aria-hidden="true" />
+          </button>
+        </ScientTooltip>
+      </NodeViewWrapper>
+    );
   return (
     <NodeViewWrapper className="scient-latex-visual-raw" contentEditable={false}>
       <div className="scient-latex-visual-raw-label">
@@ -2478,16 +2924,12 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
           </Button>
         </span>
       </div>
-      <p className="scient-latex-visual-raw-reason">
-        {node.attrs.reason
-          ? messages(node.attrs.reason as string | Msg)
-          : gt`This block needs LaTeX source editing.`}
-      </p>
       {active ? (
         <textarea
           ref={sourceField}
           autoFocus
           aria-label={gt`Block LaTeX source`}
+          aria-description={reason}
           rows={Math.min(12, Math.max(1, raw.split(/\r?\n/u).length))}
           value={source?.active?.draft ?? raw}
           disabled={source?.disabled}
@@ -2506,21 +2948,25 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
           }}
         />
       ) : (
-        <pre
-          role="button"
-          tabIndex={0}
-          aria-label={gt`Edit this block’s LaTeX`}
-          onClick={open}
-          onFocus={selectBlock}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              open();
-            }
-          }}
-        >
-          {raw}
-        </pre>
+        // The reason shows on hover and on keyboard focus, and is read as the control's description.
+        <ScientTooltip content={reason}>
+          <pre
+            role="button"
+            tabIndex={0}
+            aria-label={gt`Edit this block’s LaTeX`}
+            aria-description={reason}
+            onClick={open}
+            onFocus={selectBlock}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                open();
+              }
+            }}
+          >
+            {raw}
+          </pre>
+        </ScientTooltip>
       )}
     </NodeViewWrapper>
   );
@@ -2824,9 +3270,9 @@ function LatexRichPreviewInWorkspace({
 }: Omit<Parameters<typeof LatexRichPreviewView>[0], "workspace"> & {
   readonly created: LatexVisualWorkspace;
 }) {
-  return (
-    <LatexRichPreviewView {...props} workspace={useContext(LatexWorkspaceContext) ?? created} />
-  );
+  const workspace = useContext(LatexWorkspaceContext) ?? created;
+  if (props.node.attrs.kind === "beamer") return <LatexBeamerPieceView {...props} />;
+  return <LatexRichPreviewView {...props} workspace={workspace} />;
 }
 
 function LatexRichPreviewView({
@@ -2844,6 +3290,8 @@ function LatexRichPreviewView({
   const editorEditable = useEditorEditable(editor);
   const generatedId = useRef(0);
   const tableRoot = useRef<HTMLElement | null>(null);
+  /** Where a source-level table edit put its replacement, for the cell it focuses next. */
+  const replacedTableAt = useRef<number | undefined>(undefined);
   const objectRoot = useRef<HTMLElement | null>(null);
   const [descriptionItem, setDescriptionItem] = useState(0);
   const [captionEditing, setCaptionEditing] = useState(false);
@@ -2858,16 +3306,28 @@ function LatexRichPreviewView({
       tableRoot.current?.hasAttribute("data-table-selection")
     )
       return;
+    // Formatting selects the quotation as the next style command's target.
+    if (
+      node.attrs.environment === "quotation" &&
+      editor.state.selection instanceof NodeSelection &&
+      editor.state.selection.from === getPos()
+    )
+      return;
     preserveLatexCaret(editor.view);
   };
   const leaveObject = (direction: -1 | 1) => {
     const position = getPos();
     if (typeof position !== "number") return;
     const boundary = direction < 0 ? position : position + node.nodeSize;
+    // An end-of-document object has no following paragraph. Selecting it would let
+    // the next key replace the object the user just finished editing.
+    const edge = editor.state.doc.resolve(boundary);
     editor.view.dispatch(
-      editor.state.tr.setSelection(Selection.near(editor.state.doc.resolve(boundary), direction)),
+      editor.state.tr.setSelection(
+        Selection.findFrom(edge, direction, true) ?? new GapCursor(edge),
+      ),
     );
-    editor.commands.focus(undefined, { scrollIntoView: false });
+    moveFocus(() => (editor.isDestroyed ? null : editor.view));
   };
   const [selectedCell, setSelectedCell] = useState({ row: 0, column: 0 });
   const [objectActive, setObjectActive] = useState(false);
@@ -2929,9 +3389,10 @@ function LatexRichPreviewView({
     );
     editor.view.focus();
   };
-  const tableHasCaption = latexVisualFloatHasCaption({ attrs: node.attrs });
+  const hasCaption = latexVisualFloatHasCaption({ attrs: node.attrs });
   const tableLabel = String(node.attrs.label ?? "");
   const structureEditable = node.attrs.editable === true;
+  const editable = editorEditable && structureEditable;
   const controlsVisible = kind === "table" ? objectActive : selected || objectActive;
   const tableEditable = kind === "table" && structureEditable;
   const tablePresentation = latexVisualTablePresentation(
@@ -2963,17 +3424,22 @@ function LatexRichPreviewView({
     node.attrs.sourceMeta && typeof node.attrs.sourceMeta === "object"
       ? (node.attrs.sourceMeta as Record<string, unknown>)
       : null;
-  const listingOrdinal = useLatexReferenceState(
-    kind === "simple" && node.attrs.environment === "lstlisting" ? editor : null,
-    (current) => {
-      if (!current || kind !== "simple" || node.attrs.environment !== "lstlisting") return "";
-      const position = getPos();
-      return typeof position === "number"
-        ? (latexEquationReferencesKey.getState(current.state)?.listings.get(position)?.number ?? "")
-        : "";
-    },
-  );
+  const numberedListing =
+    kind === "simple" &&
+    (node.attrs.environment === "lstlisting" ||
+      node.attrs.environment === "lstinputlisting" ||
+      (node.attrs.environment === "minted" && node.attrs.sourceMeta?.float === true));
+  const listingOrdinal = useLatexReferenceState(numberedListing ? editor : null, (current) => {
+    if (!current || !numberedListing) return "";
+    const position = getPos();
+    return typeof position === "number"
+      ? (latexEquationReferencesKey.getState(current.state)?.listings.get(position)?.number ?? "")
+      : "";
+  });
   const tableStructureEditable = tableEditable && sourceMeta?.preserveStructure !== true;
+  // Only a grid Visual already rewrote may be rebuilt from its cells; any
+  // other table changes through source patches or not at all.
+  const tableRebuildable = tableStructureEditable && node.attrs.tableCanonical === true;
   const drawingRootPath = useContext(LatexRootContext);
   const longtable = sourceMeta?.longtable as
     | { head: LongTableBand; foot: LongTableBand; lastFoot: LongTableBand }
@@ -2995,10 +3461,16 @@ function LatexRichPreviewView({
     return () => element.removeEventListener("scient-latex-pagination-table", paginate);
   }, [longtable]);
   const tableLayout = (sourceMeta?.tableLayout ?? []) as (LatexTableCellLayout | null)[][];
+  // Cells whose source the field cannot hold render read-only; the rest of the table stays editable.
+  const lockedTableCells = (sourceMeta?.lockedCells ?? null) as (string | null)[][] | null;
+  const tableCellLocked = (row: number, column: number) =>
+    typeof lockedTableCells?.[row]?.[column] === "string";
   const tableCells = rows.flatMap((row, r) =>
     row.flatMap((_cell, c) => {
       const layout = tableLayout[r]?.[c];
-      return !layout || (layout.row === r && layout.column === c) ? [{ row: r, column: c }] : [];
+      return (!layout || (layout.row === r && layout.column === c)) && !tableCellLocked(r, c)
+        ? [{ row: r, column: c }]
+        : [];
     }),
   );
   const tableNumber = useLatexReferenceState(kind === "table" ? editor : null, (current) => {
@@ -3084,6 +3556,13 @@ function LatexRichPreviewView({
     tableEditable &&
     sourceMeta !== null &&
     (sourceMeta.labelRange !== null || (canAddTableMetadata && captionEditable));
+  const selectionEdges = ({ anchor, head }: LatexTableSelection) =>
+    [
+      Math.min(anchor.row, head.row),
+      Math.max(anchor.row, head.row),
+      Math.min(anchor.column, head.column),
+      Math.max(anchor.column, head.column),
+    ] as const;
   const tableSelection = useLatexTableSelection({
     root: tableRoot,
     editor,
@@ -3099,13 +3578,7 @@ function LatexRichPreviewView({
     },
     normalizeSelection: (selection) => {
       if (!tableLayout.length || selection.whole) return selection;
-      const bounds = latexTableSelectionBounds(
-        tableLayout,
-        Math.min(selection.anchor.row, selection.head.row),
-        Math.max(selection.anchor.row, selection.head.row),
-        Math.min(selection.anchor.column, selection.head.column),
-        Math.max(selection.anchor.column, selection.head.column),
-      );
+      const bounds = latexTableSelectionBounds(tableLayout, ...selectionEdges(selection));
       return {
         ...selection,
         anchor: { row: bounds.firstRow, column: bounds.firstColumn },
@@ -3125,7 +3598,10 @@ function LatexRichPreviewView({
       if (!current || !Array.isArray(current.attrs.rows)) return;
       const nextRows = (current.attrs.rows as string[][]).map((row, rowIndex) =>
         row.map((value, columnIndex) =>
-          tableSelectionContains(selection, rowIndex, columnIndex) ? "" : value,
+          tableSelectionContains(selection, rowIndex, columnIndex) &&
+          !tableCellLocked(rowIndex, columnIndex)
+            ? ""
+            : value,
         ),
       );
       const before = editor.state.doc;
@@ -3151,13 +3627,7 @@ function LatexRichPreviewView({
       const current = typeof position === "number" ? editor.state.doc.nodeAt(position) : null;
       if (!current) return null;
       if (selection.whole) return serializeLatexVisualBlock(current.toJSON());
-      return latexVisualTableCellsClipboard(
-        current.toJSON(),
-        Math.min(selection.anchor.row, selection.head.row),
-        Math.max(selection.anchor.row, selection.head.row),
-        Math.min(selection.anchor.column, selection.head.column),
-        Math.max(selection.anchor.column, selection.head.column),
-      );
+      return latexVisualTableCellsClipboard(current.toJSON(), ...selectionEdges(selection));
     },
   });
   const firstSelectedTableCell = tableSelection.selection
@@ -3194,6 +3664,27 @@ function LatexRichPreviewView({
     nextItems[index] = { ...nextItems[index], [field]: value };
     updateAttributes({ items: nextItems });
   };
+  // Tiptap publishes node attributes a microtask later. Restoring the old controlled
+  // value meanwhile ends the browser's composition, so its commit inserts the text twice.
+  const [composingItem, setComposingItem] = useState<{
+    index: number;
+    field: "label" | "body";
+    value: string;
+  } | null>(null);
+  const descriptionInput = (index: number, field: "label" | "body", value: string) => ({
+    value:
+      composingItem?.index === index && composingItem.field === field ? composingItem.value : value,
+    onChange(event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) {
+      const next = event.currentTarget.value;
+      if ((event.nativeEvent as InputEvent).isComposing)
+        setComposingItem({ index, field, value: next });
+      else updateDescriptionItem(index, field, next);
+    },
+    onCompositionEnd(event: React.CompositionEvent<HTMLInputElement | HTMLTextAreaElement>) {
+      setComposingItem(null);
+      updateDescriptionItem(index, field, event.currentTarget.value);
+    },
+  });
   const addDescriptionItem = () => {
     if (!editorEditable || !descriptionEditable) return;
     updateAttributes({
@@ -3213,19 +3704,25 @@ function LatexRichPreviewView({
     index: number,
     field: "label" | "body",
   ) => {
-    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-    if (!editorEditable || !descriptionEditable) return;
+    if (event.nativeEvent.isComposing || !editorEditable || !descriptionEditable) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      leaveObject(1);
+      return;
+    }
+    if (fieldNavigation("description", event) !== "split" || event.shiftKey) return;
     event.preventDefault();
     event.stopPropagation();
-    const focusField = (item: number, name: "label" | "body") => {
-      requestAnimationFrame(() => {
-        objectRoot.current
-          ?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    const focusField = (item: number, name: "label" | "body") =>
+      moveFocus(
+        () => {
+          const target = objectRoot.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
             `[aria-label="Description item ${item + 1} ${name}"]`,
-          )
-          ?.focus();
-      });
-    };
+          );
+          return target && selectingField(target, target.value.length);
+        },
+        { afterRender: true },
+      );
     if (field === "label") {
       focusField(index, "body");
       return;
@@ -3280,15 +3777,29 @@ function LatexRichPreviewView({
     });
     focusField(index + 1, "label");
   };
-  const updateCell = (rowIndex: number, cellIndex: number, value: string) => {
-    if (!editorEditable || !tableEditable) return;
+  const updateCell = (
+    rowIndex: number,
+    cellIndex: number,
+    value: string,
+    edit: LatexFieldChange | null = null,
+    history?: LatexFieldHistory,
+  ) => {
+    if (!editorEditable || !tableEditable) return false;
     const position = getPos();
     const currentNode = typeof position === "number" ? editor.state.doc.nodeAt(position) : null;
-    if (!currentNode || currentNode.type !== node.type) return;
+    if (!currentNode || currentNode.type !== node.type) return false;
     const nextRows = (currentNode.attrs.rows as string[][]).map((row) => [...row]);
-    if (!nextRows[rowIndex] || cellIndex >= nextRows[rowIndex]!.length) return;
+    if (!nextRows[rowIndex] || cellIndex >= nextRows[rowIndex]!.length) return false;
     nextRows[rowIndex]![cellIndex] = value;
-    updateAttributes({ rows: nextRows });
+    return latexUpdateFieldAttributes(
+      editor,
+      position,
+      { rows: nextRows },
+      ["rows", rowIndex, cellIndex],
+      value,
+      edit,
+      history,
+    );
   };
   const updateTableStructure = (attributes: Record<string, unknown>) => {
     if (!editorEditable || !tableStructureEditable) return false;
@@ -3308,20 +3819,41 @@ function LatexRichPreviewView({
     );
     return applied;
   };
-  const focusTableCell = (row: number, column: number) => {
+  const focusTableCell = (row: number, column: number, place?: (field: HTMLElement) => void) => {
     const owner = tableLayout[row]?.[column];
     if (owner) {
       row = owner.row;
       column = owner.column;
     }
-    requestAnimationFrame(() => {
-      const field = tableRoot.current?.querySelector<HTMLElement>(
-        `[data-table-cell="${row}-${column}"]`,
-      );
-      const inner = (field as (HTMLElement & { editor?: Editor }) | null)?.editor;
-      if (inner) inner.commands.focus("end");
-      else field?.focus();
-    });
+    // A source-level edit replaces this table, and the cell is in the replacement's view.
+    const at = replacedTableAt.current;
+    replacedTableAt.current = undefined;
+    const find = () => {
+      const view = tableRoot.current?.isConnected
+        ? tableRoot.current
+        : at === undefined
+          ? null
+          : editor.view.nodeDOM(at);
+      return view instanceof HTMLElement
+        ? view.querySelector<HTMLElement>(`[data-table-cell="${row}-${column}"]`)
+        : null;
+    };
+    // Look up the cell in the final view, including a row this key just added.
+    moveFocus(
+      () => {
+        const field = find();
+        return (
+          field && {
+            dom: field,
+            focus: () => {
+              if (place) place(field);
+              else focusInlineField(field, "end");
+            },
+          }
+        );
+      },
+      { afterRender: true },
+    );
   };
   const focusCellWhitespace = (event: MouseEvent<HTMLTableCellElement>) => {
     if (!editorEditable || !tableEditable || event.button !== 0) return;
@@ -3330,132 +3862,89 @@ function LatexRichPreviewView({
     if (!field || (event.target instanceof globalThis.Node && field.contains(event.target))) return;
     event.preventDefault();
     event.stopPropagation();
-    const inner = (field as HTMLElement & { editor?: Editor }).editor;
-    if (inner) {
-      const bounds = field.getBoundingClientRect();
-      inner.commands.focus(
-        event.clientX < bounds.left || event.clientY < bounds.top ? "start" : "end",
-      );
-    } else field.focus({ preventScroll: true });
-  };
-  const addTableRow = (afterRow?: number) => {
-    const after = afterRow ?? selectedCell.row;
-    if (!editorEditable || !tableStructureEditable || rows.length === 0) return;
-    const insertion = Math.min(rows.length, Math.max(0, after + 1));
-    const nextRows = rows.map((row) => [...row]);
-    const nextRowIds = [...rowIds];
-    nextRows.splice(
-      insertion,
-      0,
-      Array.from({ length: rows[0]!.length }, () => ""),
+    const bounds = field.getBoundingClientRect();
+    focusInlineField(
+      field,
+      event.clientX < bounds.left || event.clientY < bounds.top ? "start" : "end",
     );
-    nextRowIds.splice(insertion, 0, nextGeneratedId("table-row-new"));
-    if (!updateTableStructure({ rows: nextRows, rowIds: nextRowIds })) return;
-    setSelectedCell({ row: insertion, column: 0 });
-    focusTableCell(insertion, 0);
   };
-  const removeTableRow = () => {
-    if (!tableStructureEditable || rows.length <= 1) return;
-    const row = Math.min(selectedCell.row, rows.length - 1);
-    const nextRows = rows.filter((_, index) => index !== row);
-    const nextRowIds = rowIds.filter((_, index) => index !== row);
-    const nextSelection = { row: Math.min(row, nextRows.length - 1), column: selectedCell.column };
-    if (!updateTableStructure({ rows: nextRows, rowIds: nextRowIds })) return;
-    setSelectedCell(nextSelection);
-    focusTableCell(nextSelection.row, nextSelection.column);
+  // Structural and formatting edits count the document's defined columns and
+  // never rewrite a cell the table shows as source.
+  const tableEditOptions = {
+    types: latexTableColumnTypes(tablePreamble),
+    locked: (_cell: string, row: number, column: number) => tableCellLocked(row, column),
   };
-  const addTableColumn = (afterColumn?: number) => {
-    const after = afterColumn ?? selectedCell.column;
-    if (!tableStructureEditable || rows.length === 0) return;
-    const insertion = Math.min(rows[0]!.length, Math.max(0, after + 1));
-    const nextRows = rows.map((row) => {
-      const next = [...row];
-      next.splice(insertion, 0, "");
-      return next;
-    });
-    const nextColumnIds = [...columnIds];
-    const nextAlignments = [...columnAlignments];
-    nextColumnIds.splice(insertion, 0, nextGeneratedId("table-column-new"));
-    nextAlignments.splice(insertion, 0, "left");
-    if (
-      !updateTableStructure({
-        rows: nextRows,
-        columnIds: nextColumnIds,
-        columnAlignments: nextAlignments,
-      })
-    )
-      return;
-    setSelectedCell({ row: selectedCell.row, column: insertion });
-    focusTableCell(selectedCell.row, insertion);
-  };
-  const removeTableColumn = () => {
-    if (!tableStructureEditable) return;
-    const width = rows[0]?.length ?? 0;
-    if (width <= 1) return;
-    const column = Math.min(selectedCell.column, width - 1);
-    const nextRows = rows.map((row) => row.filter((_, index) => index !== column));
-    const nextColumnIds = columnIds.filter((_, index) => index !== column);
-    const nextAlignments = columnAlignments.filter((_, index) => index !== column);
-    const nextSelection = { row: selectedCell.row, column: Math.min(column, width - 2) };
-    if (
-      !updateTableStructure({
-        rows: nextRows,
-        columnIds: nextColumnIds,
-        columnAlignments: nextAlignments,
-      })
-    )
-      return;
-    setSelectedCell(nextSelection);
-    focusTableCell(nextSelection.row, nextSelection.column);
-  };
-  const moveTableRow = (direction: -1 | 1) => {
-    if (!tableStructureEditable) return;
-    const from = selectedCell.row;
-    const to = from + direction;
-    if (to < 0 || to >= rows.length) return;
-    const nextRows = rows.map((row) => [...row]);
-    const nextRowIds = [...rowIds];
-    [nextRows[from], nextRows[to]] = [nextRows[to]!, nextRows[from]!];
-    [nextRowIds[from], nextRowIds[to]] = [nextRowIds[to]!, nextRowIds[from]!];
-    if (!updateTableStructure({ rows: nextRows, rowIds: nextRowIds })) return;
-    setSelectedCell({ row: to, column: selectedCell.column });
-    focusTableCell(to, selectedCell.column);
-  };
-  const moveTableColumn = (direction: -1 | 1) => {
-    if (!tableStructureEditable) return;
-    const from = selectedCell.column;
-    const to = from + direction;
-    const width = rows[0]?.length ?? 0;
-    if (to < 0 || to >= width) return;
-    const nextRows = rows.map((row) => {
-      const next = [...row];
-      [next[from], next[to]] = [next[to]!, next[from]!];
-      return next;
-    });
-    const nextColumnIds = [...columnIds];
-    const nextAlignments = [...columnAlignments];
-    [nextColumnIds[from], nextColumnIds[to]] = [nextColumnIds[to]!, nextColumnIds[from]!];
-    const movedAlignment = nextAlignments[from]!;
-    nextAlignments[from] = nextAlignments[to]!;
-    nextAlignments[to] = movedAlignment;
-    if (
-      !updateTableStructure({
-        rows: nextRows,
-        columnIds: nextColumnIds,
-        columnAlignments: nextAlignments,
-      })
-    )
-      return;
-    setSelectedCell({ row: selectedCell.row, column: to });
-    focusTableCell(selectedCell.row, to);
+  const changeTableAxis = (
+    axis: "row" | "column",
+    operation: Extract<LatexTableAction, { kind: "row" | "column-structure" }>["operation"],
+    at?: number,
+  ) => {
+    let index = at ?? selectedCell[axis];
+    const isRow = axis === "row";
+    const size = isRow ? rows.length : (rows[0]?.length ?? 0);
+    const inserting = operation === "insert-before" || operation === "insert-after";
+    let target: number;
+    if (inserting) {
+      target = operation === "insert-before" ? index : index + 1;
+    } else if (operation === "delete") {
+      if (size <= 1) return;
+      index = Math.min(index, size - 1);
+      target = Math.min(index, size - 2);
+    } else {
+      target = index + (operation === "previous" ? -1 : 1);
+      if (target < 0 || target >= size) return;
+    }
+
+    if (!tableRebuildable) {
+      // A refused source patch must never fall back to rewriting the grid.
+      if (!editorEditable || !tableEditable || !authoring.prepare()) return;
+      replacedTableAt.current = getPos();
+      const row = isRow ? index : selectedCell.row;
+      const column = isRow ? selectedCell.column : index;
+      const bounds = { firstRow: row, lastRow: row, firstColumn: column, lastColumn: column };
+      const kind = isRow ? "row" : "column-structure";
+      const error = editLatexObjectSource(editor, getPos(), authoring.source, (value) =>
+        editLatexTable(value, bounds, { kind, operation }, tableEditOptions),
+      );
+      authoring.reportError?.(error);
+      if (error !== null) return;
+    } else {
+      if (inserting && (rows.length === 0 || (isRow && !editorEditable))) return;
+      const insertion = Math.min(size, Math.max(0, target));
+      // Apply the same operation to the cells, their stable IDs and their formatting.
+      function change<T>(values: T[], create: () => T): T[] {
+        if (operation === "delete") return values.filter((_, at) => at !== index);
+        const next = [...values];
+        if (inserting) next.splice(insertion, 0, create());
+        else [next[index], next[target]] = [next[target]!, next[index]!];
+        return next;
+      }
+      const attributes = isRow
+        ? {
+            rows: change(rows, () => Array.from({ length: rows[0]!.length }, () => "")),
+            rowIds: change(rowIds, () => nextGeneratedId("table-row-new")),
+          }
+        : {
+            rows: rows.map((row) => change(row, () => "")),
+            columnIds: change(columnIds, () => nextGeneratedId("table-column-new")),
+            columnAlignments: change(columnAlignments, () => "left"),
+          };
+      if (!updateTableStructure(attributes)) return;
+      if (!isRow && inserting) target = insertion;
+    }
+    const row = isRow ? target : selectedCell.row;
+    const column = isRow ? (inserting ? 0 : selectedCell.column) : target;
+    setSelectedCell({ row, column });
+    focusTableCell(row, column);
   };
   const tableShortcut = useRef<(id: string) => boolean>(() => false);
   const runTableShortcut = (id: string) => {
     if (!editorEditable || !tableStructureEditable) return false;
-    if (id === "table.addRow") addTableRow();
-    else if (id === "table.deleteRow" && rows.length > 1) removeTableRow();
-    else if (id === "table.addColumn") addTableColumn();
-    else if (id === "table.deleteColumn" && (rows[0]?.length ?? 0) > 1) removeTableColumn();
+    if (id === "table.addRow") changeTableAxis("row", "insert-after");
+    else if (id === "table.deleteRow" && rows.length > 1) changeTableAxis("row", "delete");
+    else if (id === "table.addColumn") changeTableAxis("column", "insert-after");
+    else if (id === "table.deleteColumn" && (rows[0]?.length ?? 0) > 1)
+      changeTableAxis("column", "delete");
     else return false;
     return true;
   };
@@ -3476,6 +3965,23 @@ function LatexRichPreviewView({
       execute: (id) => tableShortcut.current(id),
     });
   }, [tableEditable, editor, tableShortcut]);
+  const bodyField = () => ({
+    draftKey: fieldDraft("body"),
+    rows: 1,
+    disabled: !editable,
+    value: String(node.attrs.body ?? ""),
+    onValueChange: (body: string) => updateAttributes({ body }),
+  });
+  const openCaption = (
+    root: RefObject<HTMLElement | null>,
+    label: string,
+    options?: FocusOptions,
+  ) => {
+    openFieldNow(() => setCaptionEditing(true), fieldByLabel(root, label), options);
+  };
+  const leaveOnEscape = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Escape" && !event.nativeEvent.isComposing) leaveObject(1);
+  };
   if (kind === "title") {
     return (
       <LatexTitleView
@@ -3497,14 +4003,7 @@ function LatexRichPreviewView({
         contentEditable={false}
       >
         <h2>{languageLabels.abstract}</h2>
-        <LatexTextField
-          aria-label={gt`Abstract`}
-          draftKey={fieldDraft("body")}
-          disabled={!editorEditable || !structureEditable}
-          rows={1}
-          value={String(node.attrs.body ?? "")}
-          onValueChange={(body) => updateAttributes({ body })}
-        />
+        <LatexTextField aria-label={gt`Abstract`} prose {...bodyField()} />
       </NodeViewWrapper>
     );
   }
@@ -3540,13 +4039,13 @@ function LatexRichPreviewView({
             editor={editor}
             getPos={getPos}
             fallback={node.attrs.unnumbered !== true}
-            disabled={!editorEditable || !structureEditable}
+            disabled={!editable}
             updateAttributes={updateAttributes}
           />
           <LatexFooterLabel
             label={gt`Part reference label`}
             value={String(node.attrs.label ?? "")}
-            disabled={!editorEditable || !structureEditable}
+            disabled={!editable}
             draftKey={fieldDraft("label")}
             onCommit={(label) => updateAttributes({ label })}
           />
@@ -3559,9 +4058,11 @@ function LatexRichPreviewView({
         )}
         <LatexTextField
           aria-label={gt`Part title`}
+          prose
+          onKeyDown={leaveOnEscape}
           rows={1}
           draftKey={fieldDraft("title")}
-          disabled={!editorEditable || !structureEditable}
+          disabled={!editable}
           value={String(node.attrs.title ?? "")}
           onValueChange={(title) => updateAttributes({ title })}
         />
@@ -3570,6 +4071,23 @@ function LatexRichPreviewView({
   }
   if (kind === "simple") {
     const environment = String(node.attrs.environment ?? "quotation");
+    const codeFile = sourceMeta?.file as { path: string } | undefined;
+    if (sourceMeta?.literal === true && codeFile)
+      return (
+        <NodeViewWrapper
+          ref={objectRoot}
+          className="scient-latex-simple-preview"
+          data-environment={environment}
+          contentEditable={false}
+          onFocusCapture={focusObject}
+        >
+          <LatexLiteralFileView
+            path={codeFile.path}
+            caption={typeof node.attrs.caption === "string" ? node.attrs.caption : null}
+            ordinal={listingOrdinal ?? ""}
+          />
+        </NodeViewWrapper>
+      );
     if (sourceMeta?.literal === true) {
       const boxLayout = sourceMeta.boxLayout as
         | NonNullable<ReturnType<typeof latexColorBoxOpening>>["layout"]
@@ -3606,16 +4124,12 @@ function LatexRichPreviewView({
                 value={String(node.attrs.title)}
                 source={escapeText(String(node.attrs.title))}
                 editing={statementTitleEditing}
-                editable={editorEditable && structureEditable}
+                editable={editable}
                 draftKey={fieldDraft("title")}
                 onEditing={setStatementTitleEditing}
                 onChange={(title) => updateAttributes({ title })}
                 onExit={() =>
-                  objectRoot.current
-                    ?.querySelector<HTMLTextAreaElement>(
-                      `[aria-label=${JSON.stringify(gt`Code listing`)}]`,
-                    )
-                    ?.focus({ preventScroll: true })
+                  moveFocus(fieldByLabel(objectRoot, gt`Code listing`), { preventScroll: true })
                 }
               />
             </div>
@@ -3624,15 +4138,26 @@ function LatexRichPreviewView({
             environment={environment}
             body={String(node.attrs.body ?? "")}
             caption={typeof node.attrs.caption === "string" ? node.attrs.caption : null}
+            captionLocked={sourceMeta.captionLocked === true}
+            bodyLocked={sourceMeta.codeLocked === true}
             captionEditing={environment === "lstlisting" && captionEditing}
             ordinal={listingOrdinal ?? ""}
             presentation={
               (sourceMeta.listingPresentation ?? null) as LatexListingPresentation | null
             }
-            disabled={!editorEditable || !structureEditable}
+            disabled={!editable}
             bodyDraftKey={fieldDraft("body")}
             captionDraftKey={fieldDraft("caption")}
-            onBodyChange={(body) => updateAttributes({ body })}
+            onBodyChange={(body, kept) =>
+              editor.commands.command(({ tr }) => {
+                const pos = getPos();
+                if (typeof pos !== "number") return false;
+                const base = String(node.attrs.body ?? "");
+                tr.setNodeMarkup(pos, undefined, { ...node.attrs, body });
+                if (kept) tr.setMeta(LATEX_FIELD_EDIT, { pos, base, text: body, same: kept });
+                return true;
+              })
+            }
             onCaptionEditing={setCaptionEditing}
             onCaptionChange={(caption) =>
               updateAttributes({ caption: caption || null, ...(caption ? {} : { label: null }) })
@@ -3654,18 +4179,11 @@ function LatexRichPreviewView({
                 editor={editor}
                 getPos={getPos}
                 updateAttributes={updateAttributes}
-                editable={editorEditable && structureEditable}
+                editable={editable}
                 draftKey={fieldDraft("label")}
-                onCaption={() => {
-                  setCaptionEditing(true);
-                  requestAnimationFrame(() =>
-                    objectRoot.current
-                      ?.querySelector<HTMLTextAreaElement>(
-                        `[aria-label=${JSON.stringify(gt`Listing caption`)}]`,
-                      )
-                      ?.focus({ preventScroll: true }),
-                  );
-                }}
+                onCaption={() =>
+                  openCaption(objectRoot, gt`Listing caption`, { preventScroll: true })
+                }
               />
             </LatexObjectToolbar>
           )}
@@ -3695,11 +4213,13 @@ function LatexRichPreviewView({
       >
         <LatexTextField
           aria-label={label}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            leaveObject(1);
+          }}
+          {...bodyField()}
           rows={environment === "quotation" ? 2 : 1}
-          draftKey={fieldDraft("body")}
-          disabled={!editorEditable || !structureEditable}
-          value={String(node.attrs.body ?? "")}
-          onValueChange={(body) => updateAttributes({ body })}
         />
       </NodeViewWrapper>
     );
@@ -3730,6 +4250,9 @@ function LatexRichPreviewView({
   if (kind === "bibliography") {
     const external = sourceMeta?.externalBibliography === true;
     const bibliographyItems = external ? (bibliographyPresentation?.items ?? []) : items;
+    const bibliographyEntries = external
+      ? null
+      : (sourceMeta?.entries as { editable?: boolean }[] | undefined);
     return (
       <NodeViewWrapper
         ref={objectRoot}
@@ -3739,11 +4262,13 @@ function LatexRichPreviewView({
       >
         <h2>
           {
-            // oxlint-disable-next-line t3code/no-untranslated-copy -- LaTeX's printed \\refname, which follows the document like the PDF
-            bibliographyPresentation?.title ?? "References"
+            // \bibname in book and report, \refname otherwise, in the document's language.
+            bibliographyPresentation?.title === "Bibliography"
+              ? languageLabels.bibliography
+              : languageLabels.references
           }
         </h2>
-        {external && !bibliographyPresentation?.items && (
+        {external && sourceMeta?.biblatex !== true && !bibliographyPresentation?.items && (
           <p>
             <T>
               Rebuild the PDF to display the bibliography. Manage entries in Document → References.
@@ -3761,13 +4286,58 @@ function LatexRichPreviewView({
                   <span className="scient-latex-bibliography-label">
                     [{bibliographyPresentation?.labels[index] ?? "?"}]
                   </span>
-                  <LatexProsePreview
-                    source={
-                      sourceMeta?.bibliographySource === true || external
-                        ? String(item.body ?? "")
-                        : escapeText(String(item.body ?? ""))
-                    }
-                  />
+                  {bibliographyEntries?.[index]?.editable === true &&
+                  node.attrs.editable === true ? (
+                    <LatexInlineField
+                      owner={editor}
+                      source={String(item.body ?? "")}
+                      // The entry's citation key names it, as its \bibitem does.
+                      label={String(item.label ?? "")}
+                      cell={`bibitem-${index}`}
+                      width="paragraph"
+                      extensions={inlineFieldExtensions}
+                      disabled={!editorEditable}
+                      draftKey={fieldDraft(`bibitem:${key}`)}
+                      onFocus={() => setDescriptionItem(index)}
+                      onChange={(value, edit, history) => {
+                        const position = getPos();
+                        if (!editorEditable || typeof position !== "number") return false;
+                        return latexUpdateFieldAttributes(
+                          editor,
+                          position,
+                          {
+                            items: items.map((entry, at) =>
+                              at === index ? { ...entry, body: value } : entry,
+                            ),
+                          },
+                          ["items", index, "body"],
+                          value,
+                          edit,
+                          history,
+                        );
+                      }}
+                      onTab={(direction) => {
+                        const next = objectRoot.current?.querySelector<
+                          HTMLElement & { editor?: Editor }
+                        >(`[data-table-cell="bibitem-${index + direction}"]`);
+                        if (next?.editor)
+                          moveFocus(() => ({
+                            dom: next,
+                            focus: () => focusInlineField(next, "end"),
+                          }));
+                        else leaveObject(direction);
+                      }}
+                      onExit={leaveObject}
+                    />
+                  ) : (
+                    <LatexProsePreview
+                      source={
+                        sourceMeta?.bibliographySource === true || external
+                          ? String(item.body ?? "")
+                          : escapeText(String(item.body ?? ""))
+                      }
+                    />
+                  )}
                 </li>
               </Fragment>
             ),
@@ -3843,15 +4413,77 @@ function LatexRichPreviewView({
       </NodeViewWrapper>
     );
   }
+  // A running head or footer line prints away from here: a small locked piece.
+  if (kind === "documentCommand" && LATEX_RUNNING_FRONT_MATTER.has(String(node.attrs.environment)))
+    return <LatexBlockSwitchView source={String(node.attrs.raw ?? "")} />;
+  if (kind === "documentCommand" && LATEX_LETTER_LINES.has(String(node.attrs.environment))) {
+    const line = String(node.attrs.environment);
+    const printedName =
+      line === "cc" ? languageLabels.cc : line === "encl" ? languageLabels.encl : null;
+    // The closing prints the signer current in its letter.
+    const position = line === "closing" ? getPos() : undefined;
+    const $position = typeof position === "number" ? editor.state.doc.resolve(position) : null;
+    const letter = $position
+      ? Array.from({ length: $position.depth + 1 }, (_, depth) => $position.node(depth))
+          .reverse()
+          .find((ancestor) => ancestor.attrs.layout?.letter)?.attrs.layout.letter
+      : null;
+    const signature = typeof letter?.signature === "string" ? letter.signature : null;
+    return (
+      <NodeViewWrapper
+        className="scient-latex-letter-line"
+        data-letter-line={line}
+        contentEditable={false}
+      >
+        {printedName ? <span>{printedName}: </span> : null}
+        <LatexTextField
+          aria-label={printedName ?? line}
+          {...bodyField()}
+          disabled={!editable || sourceMeta?.bodyEditable !== true}
+        />
+        {signature ? <div className="scient-latex-letter-signature">{signature}</div> : null}
+      </NodeViewWrapper>
+    );
+  }
+  if (
+    kind === "documentCommand" &&
+    (node.attrs.environment === "keywords" || node.attrs.environment === "ccsdesc")
+  ) {
+    const keywords = node.attrs.environment === "keywords";
+    const position = getPos();
+    // acmart prints one "CCS Concepts" heading before a run of concepts.
+    const continued =
+      !keywords &&
+      typeof position === "number" &&
+      editor.state.doc.resolve(position).nodeBefore?.attrs.environment === "ccsdesc";
+    const label = keywords ? languageLabels.keywords : languageLabels.concepts;
+    return (
+      <NodeViewWrapper className="scient-latex-keywords" contentEditable={false}>
+        {continued ? null : <strong>{label}</strong>}
+        <LatexFieldPiecesView
+          aria-label={label}
+          draftKey={fieldDraft("body")}
+          disabled={!editable}
+          pieces={Array.isArray(node.attrs.pieces) ? node.attrs.pieces : []}
+          onPiecesChange={(pieces) =>
+            updateAttributes({ pieces, body: pieces.map((piece) => piece.text).join("") })
+          }
+        />
+      </NodeViewWrapper>
+    );
+  }
   if (kind === "documentCommand") {
     return (
       <NodeViewWrapper
         className="scient-latex-document-command"
         contentEditable={false}
-        aria-hidden="true"
+        {...(node.attrs.environment === "definition"
+          ? { "data-definition": "", role: "note", "aria-label": gt`LaTeX definition` }
+          : { "aria-hidden": true })}
       />
     );
   }
+  if (kind === "switch") return <LatexBlockSwitchView source={String(node.attrs.raw ?? "")} />;
   if (kind === "spacing") {
     return (
       <NodeViewWrapper
@@ -3903,7 +4535,6 @@ function LatexRichPreviewView({
       caption: string;
       label: string;
     }[];
-    const editable = editorEditable && structureEditable;
     const changeItem = (
       index: number,
       field: "body" | "caption" | "label" | "path",
@@ -3922,15 +4553,15 @@ function LatexRichPreviewView({
     const activePanel = Math.min(descriptionItem, panels.length - 1);
     const panel = panels[activePanel];
     const item = figureItems[activePanel];
+    // A caption the command just added renders now and takes focus in its task.
     const focusCaption = (index?: number) =>
-      requestAnimationFrame(() =>
-        objectRoot.current
-          ?.querySelector<HTMLTextAreaElement>(
-            index === undefined
-              ? `[aria-label=${JSON.stringify(gt`Figure caption`)}]`
-              : `[aria-label=${JSON.stringify(gt`Panel ${{ number: index + 1 }} caption`)}]`,
-          )
-          ?.focus({ preventScroll: true }),
+      openFieldNow(
+        () => {},
+        fieldByLabel(
+          objectRoot,
+          index === undefined ? gt`Figure caption` : gt`Panel ${{ number: index + 1 }} caption`,
+        ),
+        { preventScroll: true },
       );
     return (
       <NodeViewWrapper
@@ -4096,6 +4727,7 @@ function LatexRichPreviewView({
                         {letter ? <span>({letter})</span> : null}
                         <LatexTextField
                           aria-label={gt`Panel ${{ number: index + 1 }} caption`}
+                          prose
                           draftKey={fieldDraft(`panel:${index}:caption`)}
                           disabled={!editable}
                           rows={1}
@@ -4118,6 +4750,7 @@ function LatexRichPreviewView({
               ) : null}
               <LatexTextField
                 aria-label={gt`Figure caption`}
+                prose
                 draftKey={fieldDraft("caption")}
                 disabled={!editable}
                 rows={1}
@@ -4130,9 +4763,30 @@ function LatexRichPreviewView({
       </NodeViewWrapper>
     );
   }
+  // Clearing the text keeps the caption command and its label. Removing it is separate.
+  const textCaption = (label: string, disabled: boolean) => (
+    <LatexTextField
+      aria-label={label}
+      prose
+      onKeyDown={leaveOnEscape}
+      rows={1}
+      disabled={disabled}
+      onRemoveEmpty={removeEmptyCaption}
+      draftKey={fieldDraft("caption")}
+      value={caption}
+      onFocus={() => setCaptionEditing(true)}
+      onBlur={(event) => {
+        // A first figure caption the source refused stays shown with its text.
+        if (kind !== "figure" || hasCaption || !event.currentTarget.value) setCaptionEditing(false);
+      }}
+      onValueChange={(caption) => updateAttributes({ caption })}
+    />
+  );
   if (kind === "figure") {
-    const figureEditable = structureEditable && editorEditable;
-    const hasCaption = latexVisualFloatHasCaption({ attrs: node.attrs });
+    const leaveCaption = (direction: -1 | 1) => {
+      setCaptionEditing(false);
+      leaveObject(direction);
+    };
     const captionPosition = String(node.attrs.figureCaptionPosition ?? "below");
     const figureCaption =
       hasCaption || captionEditing ? (
@@ -4142,23 +4796,43 @@ function LatexRichPreviewView({
               {languageLabels.figure} {figurePresentation.number}:
             </span>
           ) : null}
-          <LatexTextField
-            aria-label={gt`Figure caption`}
-            rows={1}
-            disabled={!figureEditable}
-            onRemoveEmpty={removeEmptyCaption}
-            draftKey={fieldDraft("caption")}
-            value={caption}
-            onFocus={() => setCaptionEditing(true)}
-            onBlur={() => setCaptionEditing(false)}
-            onValueChange={(caption) =>
-              updateAttributes({
-                caption,
-                captionRemoved: caption === "",
-                ...(caption === "" ? { label: "" } : {}),
-              })
-            }
-          />
+          {node.attrs.sourceMeta?.captionLocked === true ? (
+            // A label written in the caption prints nothing there.
+            <LatexProsePreview
+              source={caption.replace(/\\label\s*\{[^{}]*\}/gu, "")}
+              editor={editor}
+              rootSource={authoring?.source}
+            />
+          ) : node.attrs.sourceMeta?.captionRich === true ? (
+            <LatexInlineField
+              owner={editor}
+              source={caption}
+              label={gt`Figure caption`}
+              cell="caption"
+              width="paragraph"
+              extensions={inlineFieldExtensions}
+              disabled={!editable}
+              draftKey={fieldDraft("caption")}
+              onFocus={() => setCaptionEditing(true)}
+              onChange={(value, edit, history) => {
+                const position = getPos();
+                return latexUpdateFieldAttributes(
+                  editor,
+                  position,
+                  { caption: value },
+                  ["caption"],
+                  value,
+                  edit,
+                  history,
+                );
+              }}
+              onRemoveEmpty={removeEmptyCaption}
+              onTab={leaveCaption}
+              onExit={leaveCaption}
+            />
+          ) : (
+            textCaption(gt`Figure caption`, !editable)
+          )}
         </figcaption>
       ) : null;
     return (
@@ -4172,28 +4846,20 @@ function LatexRichPreviewView({
           editor={editor}
           root={objectRoot}
           selected={selected}
-          editable={figureEditable}
+          editable={editable}
           workspace={workspace}
           width={String(node.attrs.figureWidth ?? "")}
           alignment={String(node.attrs.figureAlignment ?? "center")}
           placement={String(node.attrs.figurePlacement ?? "")}
           captionPosition={captionPosition}
           hasCaption={hasCaption}
+          captionLocked={node.attrs.sourceMeta?.captionLocked === true}
           label={String(node.attrs.label ?? "")}
           draftKey={fieldDraft("label")}
           onReplace={(path) => updateAttributes({ path })}
           onAppearance={(attrs) => updateAttributes(attrs)}
           onLabel={(label) => updateAttributes({ label })}
-          onCaption={() => {
-            setCaptionEditing(true);
-            requestAnimationFrame(() =>
-              objectRoot.current
-                ?.querySelector<HTMLTextAreaElement>(
-                  `[aria-label=${JSON.stringify(gt`Figure caption`)}]`,
-                )
-                ?.focus(),
-            );
-          }}
+          onCaption={() => openCaption(objectRoot, gt`Figure caption`)}
           onDelete={deleteNode}
         />
         <figure data-align={String(node.attrs.figureAlignment ?? "center")}>
@@ -4211,16 +4877,15 @@ function LatexRichPreviewView({
     );
   }
   if (kind === "scientific") {
-    const scientificEditable = structureEditable && editorEditable;
     const environment = String(node.attrs.environment ?? "theorem");
     const title = String(node.attrs.title ?? "");
     const proof = environment === "proof";
     const exitTitle = () => {
-      objectRoot.current
-        ?.querySelector<HTMLTextAreaElement>(
+      moveFocus(() =>
+        objectRoot.current?.querySelector<HTMLTextAreaElement>(
           `textarea[aria-label=${JSON.stringify(gt`Scientific statement body`)}]`,
-        )
-        ?.focus();
+        ),
+      );
     };
     const titleField = (
       <LatexStatementTitle
@@ -4228,7 +4893,7 @@ function LatexRichPreviewView({
         value={title}
         source={escapeText(title)}
         editing={statementTitleEditing}
-        editable={scientificEditable}
+        editable={editable}
         draftKey={fieldDraft("title")}
         onEditing={setStatementTitleEditing}
         onChange={(title) => updateAttributes({ title, titleRemoved: title === "" })}
@@ -4247,7 +4912,7 @@ function LatexRichPreviewView({
           editor={editor}
           root={objectRoot}
           selected={selected}
-          editable={scientificEditable}
+          editable={editable}
           environment={environment}
           proof={proof}
           hasTitle={Boolean(title)}
@@ -4255,16 +4920,7 @@ function LatexRichPreviewView({
             { id: "label", value: String(node.attrs.label ?? ""), draftKey: fieldDraft("label") },
           ]}
           onType={(environment) => updateAttributes({ environment })}
-          onTitle={() => {
-            setStatementTitleEditing(true);
-            requestAnimationFrame(() => {
-              const field = objectRoot.current?.querySelector<HTMLTextAreaElement>(
-                ".scient-latex-statement-title textarea",
-              );
-              field?.focus({ preventScroll: true });
-              field?.setSelectionRange(0, 0);
-            });
-          }}
+          onTitle={() => openStatementTitle(objectRoot, setStatementTitleEditing)}
           onLabel={(_id, label) => updateAttributes({ label })}
         />
         <div className="scient-latex-scientific-heading">
@@ -4275,50 +4931,30 @@ function LatexRichPreviewView({
             {!proof && (title || statementTitleEditing) ? <> ({titleField})</> : null}.
           </strong>
         </div>
-        <LatexTextField
-          aria-label={gt`Scientific statement body`}
-          disabled={!scientificEditable}
-          rows={1}
-          draftKey={fieldDraft("body")}
-          value={String(node.attrs.body ?? "")}
-          onValueChange={(body) => updateAttributes({ body })}
-        />
+        <LatexTextField aria-label={gt`Scientific statement body`} {...bodyField()} />
       </NodeViewWrapper>
     );
   }
+  const bandProps = {
+    editor,
+    rootSource: tablePreamble,
+    columns: Math.max(1, rows[0]?.length ?? 1),
+    alignments: columnAlignments,
+    number: tableNumber ?? null,
+  };
   const tableCaption =
     kind === "table" &&
-    (tableHasCaption || captionEditing ? (
+    (hasCaption || captionEditing ? (
       <figcaption
         data-placement={tablePresentation.captionAfter ? "below" : "above"}
         data-numbered={tableNumber !== null || undefined}
       >
-        {tableHasCaption && tableNumber !== null ? (
+        {hasCaption && tableNumber !== null ? (
           <span className="scient-latex-table-caption-number">
             {languageLabels.table} {tableNumber}:{" "}
           </span>
         ) : null}
-        {captionEditable ? (
-          <LatexTextField
-            aria-label={gt`Table caption`}
-            draftKey={fieldDraft("caption")}
-            onRemoveEmpty={removeEmptyCaption}
-            onFocus={() => setCaptionEditing(true)}
-            onBlur={() => setCaptionEditing(false)}
-            rows={1}
-            disabled={!editorEditable}
-            value={caption}
-            onValueChange={(nextCaption) => {
-              updateAttributes({
-                caption: nextCaption,
-                captionRemoved: nextCaption === "",
-                ...(nextCaption === "" ? { label: "" } : {}),
-              });
-            }}
-          />
-        ) : (
-          caption
-        )}
+        {captionEditable ? textCaption(gt`Table caption`, !editorEditable) : caption}
       </figcaption>
     ) : null);
   return (
@@ -4394,16 +5030,14 @@ function LatexRichPreviewView({
                   <dt>
                     {descriptionEditable ? (
                       <input
+                        ref={latexProseField}
                         data-description-item-label=""
                         // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field: latexVisualObjectSourceRange.ts matches this English label
                         aria-label={`Description item ${index + 1} label`}
                         onKeyDown={(event) => descriptionKeyDown(event, index, "label")}
                         disabled={!editorEditable}
                         data-empty={!String(item.label ?? "").trim() || undefined}
-                        value={String(item.label ?? "")}
-                        onChange={(event) =>
-                          updateDescriptionItem(index, "label", event.currentTarget.value)
-                        }
+                        {...descriptionInput(index, "label", String(item.label ?? ""))}
                       />
                     ) : (
                       String(item.label ?? "")
@@ -4418,10 +5052,7 @@ function LatexRichPreviewView({
                         disabled={!editorEditable}
                         rows={1}
                         data-empty={!String(item.body ?? "").trim() || undefined}
-                        value={String(item.body ?? "")}
-                        onChange={(event) =>
-                          updateDescriptionItem(index, "body", event.currentTarget.value)
-                        }
+                        {...descriptionInput(index, "body", String(item.body ?? ""))}
                       />
                     ) : (
                       String(item.body ?? "")
@@ -4447,13 +5078,7 @@ function LatexRichPreviewView({
               if (!authoring.prepare()) return;
               const selection = tableSelection.selection;
               const bounds = selection
-                ? latexTableSelectionBounds(
-                    tableLayout,
-                    Math.min(selection.anchor.row, selection.head.row),
-                    Math.max(selection.anchor.row, selection.head.row),
-                    Math.min(selection.anchor.column, selection.head.column),
-                    Math.max(selection.anchor.column, selection.head.column),
-                  )
+                ? latexTableSelectionBounds(tableLayout, ...selectionEdges(selection))
                 : {
                     firstRow: selectedCell.row,
                     lastRow: selectedCell.row,
@@ -4461,7 +5086,7 @@ function LatexRichPreviewView({
                     lastColumn: selectedCell.column,
                   };
               const error = editLatexObjectSource(editor, getPos(), authoring.source, (source) =>
-                editLatexTable(source, bounds, action),
+                editLatexTable(source, bounds, action, tableEditOptions),
               );
               authoring.reportError?.(error);
             }}
@@ -4486,31 +5111,24 @@ function LatexRichPreviewView({
             style={String(node.attrs.tableStyle ?? "plain")}
             width={String(node.attrs.tableKind ?? "fixed")}
             header={node.attrs.hasHeader === true}
-            hasCaption={tableHasCaption}
+            hasCaption={hasCaption}
             label={tableLabel}
             draftKey={fieldDraft("label")}
             captionEditable={captionEditable}
             labelEditable={labelEditable}
             onActiveChange={setObjectActive}
-            onAddRow={addTableRow}
-            onRemoveRow={removeTableRow}
-            onMoveRow={moveTableRow}
-            onAddColumn={addTableColumn}
-            onRemoveColumn={removeTableColumn}
-            onMoveColumn={moveTableColumn}
+            onAddRow={(index, operation) => changeTableAxis("row", operation, index)}
+            onRemoveRow={() => changeTableAxis("row", "delete")}
+            onMoveRow={(direction) => changeTableAxis("row", direction < 0 ? "previous" : "next")}
+            onAddColumn={(index, operation) => changeTableAxis("column", operation, index)}
+            onRemoveColumn={() => changeTableAxis("column", "delete")}
+            onMoveColumn={(direction) =>
+              changeTableAxis("column", direction < 0 ? "previous" : "next")
+            }
             onStyle={(tableStyle) => updateTableStructure({ tableStyle })}
             onWidth={(tableKind) => updateTableStructure({ tableKind })}
             onHeader={() => updateTableStructure({ hasHeader: node.attrs.hasHeader !== true })}
-            onEditCaption={() => {
-              setCaptionEditing(true);
-              requestAnimationFrame(() =>
-                tableRoot.current
-                  ?.querySelector<HTMLTextAreaElement>(
-                    `[aria-label=${JSON.stringify(gt`Table caption`)}]`,
-                  )
-                  ?.focus(),
-              );
-            }}
+            onEditCaption={() => openCaption(tableRoot, gt`Table caption`)}
             onLabel={(label) => {
               updateAttributes({ label });
             }}
@@ -4569,24 +5187,8 @@ function LatexRichPreviewView({
                   data-paged-measurement="true"
                   className="scient-latex-longtable-measurements"
                 >
-                  <LatexLongTableBand
-                    band={longtable.head}
-                    editor={editor}
-                    rootSource={tablePreamble}
-                    kind="head"
-                    columns={Math.max(1, rows[0]?.length ?? 1)}
-                    alignments={columnAlignments}
-                    number={tableNumber ?? null}
-                  />
-                  <LatexLongTableBand
-                    band={longtable.foot}
-                    editor={editor}
-                    rootSource={tablePreamble}
-                    kind="foot"
-                    columns={Math.max(1, rows[0]?.length ?? 1)}
-                    alignments={columnAlignments}
-                    number={tableNumber ?? null}
-                  />
+                  <LatexLongTableBand {...bandProps} band={longtable.head} kind="head" />
+                  <LatexLongTableBand {...bandProps} band={longtable.foot} kind="foot" />
                 </tbody>
               ) : null}
               <tbody>
@@ -4595,22 +5197,18 @@ function LatexRichPreviewView({
                     {longtable && pageBreaks.some((part) => part.row === rowIndex) ? (
                       <>
                         <LatexLongTableBand
+                          {...bandProps}
                           repeat
-                          editor={editor}
-                          rootSource={tablePreamble}
                           left={pageLeft.get(rowIndex - 1) ?? 0}
                           band={longtable.foot}
                           kind="foot"
-                          columns={Math.max(1, rows[0]?.length ?? 1)}
-                          alignments={columnAlignments}
-                          number={tableNumber ?? null}
                         />
                         <tr
                           className="scient-latex-table-page-gap"
                           data-paged-repeat="true"
                           aria-hidden="true"
                         >
-                          <td colSpan={Math.max(1, rows[0]?.length ?? 1)}>
+                          <td colSpan={bandProps.columns}>
                             <div
                               style={{
                                 height: pageBreaks.find((part) => part.row === rowIndex)!.height,
@@ -4619,15 +5217,11 @@ function LatexRichPreviewView({
                           </td>
                         </tr>
                         <LatexLongTableBand
+                          {...bandProps}
                           repeat
-                          editor={editor}
-                          rootSource={tablePreamble}
                           left={pageLeft.get(rowIndex) ?? 0}
                           band={longtable.head}
                           kind="head"
-                          columns={Math.max(1, rows[0]?.length ?? 1)}
-                          alignments={columnAlignments}
-                          number={tableNumber ?? null}
                         />
                       </>
                     ) : null}
@@ -4653,8 +5247,14 @@ function LatexRichPreviewView({
                           return null;
                         const format = tableFormatting[rowIndex]?.[cellIndex];
                         const columnKind = tableColumnKinds[cellIndex] ?? "natural";
-                        const topRule = latexTableRulePresentation(layout?.topRule);
-                        const bottomRule = latexTableRulePresentation(layout?.bottomRule);
+                        const topRule = latexTableRulePresentation(
+                          layout?.topRule,
+                          layout?.topWidth,
+                        );
+                        const bottomRule = latexTableRulePresentation(
+                          layout?.bottomRule,
+                          layout?.bottomWidth,
+                        );
                         const justified =
                           !node.attrs.tableCanonical &&
                           (layout
@@ -4695,7 +5295,17 @@ function LatexRichPreviewView({
                               }
                             : {}),
                         };
-                        const content = tableEditable ? (
+                        const content = tableCellLocked(rowIndex, cellIndex) ? (
+                          <LatexProsePreview
+                            // A threeparttable note marker prints as a superscript label.
+                            source={latexWithoutComments(cell).replace(
+                              /\\tnote\s*\{([^{}]*)\}/gu,
+                              "\\textsuperscript{$1}",
+                            )}
+                            editor={editor}
+                            rootSource={tablePreamble}
+                          />
+                        ) : tableEditable ? (
                           <LatexInlineField
                             owner={editor}
                             extensions={inlineFieldExtensions}
@@ -4720,15 +5330,8 @@ function LatexRichPreviewView({
                             disabled={!editorEditable}
                             draftKey={fieldDraft(`cell:${key}:${cellKey}`)}
                             onFocus={() => setSelectedCell({ row: rowIndex, column: cellIndex })}
-                            onChange={(value) => {
-                              updateCell(rowIndex, cellIndex, value);
-                              const position = getPos();
-                              return (
-                                typeof position === "number" &&
-                                editor.state.doc.nodeAt(position)?.attrs.rows?.[rowIndex]?.[
-                                  cellIndex
-                                ] === value
-                              );
+                            onChange={(value, edit, history) => {
+                              return updateCell(rowIndex, cellIndex, value, edit, history);
                             }}
                             onTab={(direction) => {
                               const current = tableCells.findIndex(
@@ -4736,8 +5339,23 @@ function LatexRichPreviewView({
                               );
                               const next = tableCells[current + direction];
                               if (next) focusTableCell(next.row, next.column);
-                              else if (direction > 0 && tableStructureEditable)
-                                addTableRow(rows.length - 1);
+                              else if (direction > 0 && tableEditable)
+                                changeTableAxis("row", "insert-after", rows.length - 1);
+                              else leaveObject(direction);
+                            }}
+                            // Same column, never a new row: past the first or last row it leaves.
+                            onVertical={(direction, left) => {
+                              const next = latexTableCellVertically(
+                                tableCells,
+                                tableLayout,
+                                rows.length,
+                                { row: rowIndex, column: cellIndex },
+                                direction,
+                              );
+                              if (next)
+                                focusTableCell(next.row, next.column, (field) =>
+                                  focusInlineFieldVertically(field, direction, left),
+                                );
                               else leaveObject(direction);
                             }}
                             onExit={leaveObject}
@@ -4745,8 +5363,9 @@ function LatexRichPreviewView({
                         ) : (
                           cell
                         );
-                        return node.attrs.hasHeader === true && rowIndex === 0 ? (
-                          <th
+                        const Cell = node.attrs.hasHeader === true && rowIndex === 0 ? "th" : "td";
+                        return (
+                          <Cell
                             data-paragraph-column={justified || undefined}
                             colSpan={layout?.colSpan}
                             rowSpan={layout?.rowSpan}
@@ -4768,36 +5387,10 @@ function LatexRichPreviewView({
                                 : undefined
                             }
                             key={cellKey}
-                            scope="col"
+                            scope={Cell === "th" ? "col" : undefined}
                           >
                             {content}
-                          </th>
-                        ) : (
-                          <td
-                            data-paragraph-column={justified || undefined}
-                            colSpan={layout?.colSpan}
-                            rowSpan={layout?.rowSpan}
-                            style={cellStyle}
-                            data-cell-selection={
-                              tableSelectionContains(
-                                tableSelection.selection,
-                                rowIndex,
-                                cellIndex,
-                              ) || undefined
-                            }
-                            onMouseDownCapture={focusCellWhitespace}
-                            data-align={layout?.alignment ?? columnAlignments[cellIndex] ?? "left"}
-                            data-selected={
-                              controlsVisible &&
-                              selectedCell.row === rowIndex &&
-                              selectedCell.column === cellIndex
-                                ? true
-                                : undefined
-                            }
-                            key={cellKey}
-                          >
-                            {content}
-                          </td>
+                          </Cell>
                         );
                       })}
                     </tr>
@@ -4805,19 +5398,34 @@ function LatexRichPreviewView({
                 ))}
                 {longtable ? (
                   <LatexLongTableBand
+                    {...bandProps}
                     left={pageLeft.get(rows.length - 1) ?? 0}
-                    editor={editor}
-                    rootSource={tablePreamble}
                     band={longtable.lastFoot}
                     kind="lastfoot"
-                    columns={Math.max(1, rows[0]?.length ?? 1)}
-                    alignments={columnAlignments}
-                    number={tableNumber ?? null}
                   />
                 ) : null}
               </tbody>
             </table>
           </div>
+          {tablePresentation.notes.length ? (
+            <div className="scient-latex-table-notes">
+              {tablePresentation.notes.map((note, index) => (
+                // oxlint-disable-next-line react/no-array-index-key -- notes are read-only source order; equal text is not an identity.
+                <p key={index}>
+                  {note.label ? (
+                    <sup>
+                      <LatexProsePreview source={note.label} rootSource={tablePreamble} />
+                    </sup>
+                  ) : null}
+                  <LatexProsePreview
+                    source={note.text}
+                    editor={editor}
+                    rootSource={tablePreamble}
+                  />
+                </p>
+              ))}
+            </div>
+          ) : null}
           {tablePresentation.captionAfter && tableCaption}
         </figure>
       )}
@@ -4838,6 +5446,16 @@ function stopMathControlEvent({ event }: { event: Event }): boolean {
     );
 }
 
+function mathNodeView(
+  { readingContext }: MathReadingNodeOptions,
+  sourceFor: (node: ProseMirrorNode) => string,
+): NodeViewRenderer {
+  const interactive = ReactNodeViewRenderer(LatexMathView, { stopEvent: stopMathControlEvent });
+  return readingContext
+    ? (props) => mathReadingNodeView(props, interactive, readingContext, sourceFor)
+    : interactive;
+}
+
 const LatexInlineMath = Node.create<MathReadingNodeOptions>({
   name: "latexInlineMath",
   group: "inline",
@@ -4849,7 +5467,11 @@ const LatexInlineMath = Node.create<MathReadingNodeOptions>({
     return { readingContext: null };
   },
   addAttributes() {
-    return { tex: { default: "" }, wrapper: { default: "paren" } };
+    return {
+      tex: { default: "" },
+      wrapper: { default: "paren" },
+      locked: { default: null, rendered: false },
+    };
   },
   parseHTML() {
     return [{ tag: "span[data-latex-inline-math]" }];
@@ -4858,12 +5480,7 @@ const LatexInlineMath = Node.create<MathReadingNodeOptions>({
     return ["span", { ...HTMLAttributes, "data-latex-inline-math": "" }];
   },
   addNodeView() {
-    const interactive = ReactNodeViewRenderer(LatexMathView, { stopEvent: stopMathControlEvent });
-    const context = this.options.readingContext;
-    return context
-      ? (props) =>
-          mathReadingNodeView(props, interactive, context, (node) => String(node.attrs.tex ?? ""))
-      : interactive;
+    return mathNodeView(this.options, (node) => String(node.attrs.tex ?? ""));
   },
 });
 
@@ -4883,6 +5500,9 @@ const LatexDisplayMath = Node.create<MathReadingNodeOptions>({
       sourceId: { default: null, rendered: false },
       numbering: { default: null, rendered: false },
       numberingSource: { default: null, rendered: false },
+      lockedSource: { default: null, rendered: false },
+      groupLabel: { default: null, rendered: false },
+      locked: { default: null, rendered: false },
     };
   },
   parseHTML() {
@@ -4892,18 +5512,12 @@ const LatexDisplayMath = Node.create<MathReadingNodeOptions>({
     return ["div", { ...HTMLAttributes, "data-latex-display-math": "" }];
   },
   addNodeView() {
-    const interactive = ReactNodeViewRenderer(LatexMathView, { stopEvent: stopMathControlEvent });
-    const context = this.options.readingContext;
-    const reading: NodeViewRenderer = context
-      ? (props) =>
-          mathReadingNodeView(props, interactive, context, (node) =>
-            mathFieldSource(
-              String(node.attrs.tex ?? ""),
-              node.attrs.environment ? String(node.attrs.environment) : null,
-            ),
-          )
-      : interactive;
-    return reading;
+    return mathNodeView(this.options, (node) =>
+      mathFieldSource(
+        String(node.attrs.tex ?? ""),
+        node.attrs.environment ? String(node.attrs.environment) : null,
+      ),
+    );
   },
 });
 
@@ -4929,11 +5543,19 @@ const LatexInlineCommand = Node.create({
     return ["span", { ...HTMLAttributes, "data-latex-command": "" }];
   },
   addNodeView() {
-    return ReactNodeViewRenderer(LatexInlineCommandView, {
-      stopEvent: ({ event }) =>
-        event.target instanceof Element &&
-        Boolean(event.target.closest("input,textarea,.scient-latex-inline-field")),
-    });
+    return ReactNodeViewRenderer(
+      (props: NodeViewProps) =>
+        props.node.attrs.name === LATEX_BEAMER_ATOM ? (
+          <LatexBeamerAtomView {...props} />
+        ) : (
+          <LatexInlineCommandView {...props} />
+        ),
+      {
+        stopEvent: ({ event }) =>
+          event.target instanceof Element &&
+          Boolean(event.target.closest("input,textarea,.scient-latex-inline-field")),
+      },
+    );
   },
 });
 
@@ -4944,6 +5566,7 @@ const LatexRawBlock = Node.create({
   selectable: true,
   addAttributes() {
     return {
+      examAnswerSetting: { default: false, rendered: false },
       raw: { default: "" },
       label: { default: "Raw LaTeX" },
       reason: { default: msg("This block needs LaTeX source editing."), rendered: false },
@@ -4953,8 +5576,9 @@ const LatexRawBlock = Node.create({
   parseHTML() {
     return [{ tag: "div[data-latex-raw]" }];
   },
-  renderHTML({ HTMLAttributes }) {
-    return ["div", { ...HTMLAttributes, "data-latex-raw": "" }];
+  // The source is also the element's text, so a copy pastes it where HTML is preferred.
+  renderHTML({ node, HTMLAttributes }) {
+    return ["div", { ...HTMLAttributes, "data-latex-raw": "" }, ["pre", String(node.attrs.raw)]];
   },
   addNodeView() {
     return ReactNodeViewRenderer(LatexRawBlockView);
@@ -5001,9 +5625,8 @@ const LatexRichPreview = Node.create<LatexVisualWorkspace>({
       widestLabel: { default: null },
       author: { default: null },
       date: { default: null },
-      authorEnabled: { default: false },
-      dateEnabled: { default: true },
-      dateMode: { default: "default" },
+      frontMatter: { default: null },
+      pieces: { default: null },
       tocEntries: { default: null, rendered: false },
       descriptionStyle: { default: "standard" },
       descriptionLeftMargin: { default: null },
@@ -5021,8 +5644,12 @@ const LatexRichPreview = Node.create<LatexVisualWorkspace>({
   parseHTML() {
     return [{ tag: "div[data-latex-rich-preview]" }];
   },
-  renderHTML({ HTMLAttributes }) {
-    return ["div", { ...HTMLAttributes, "data-latex-rich-preview": "" }];
+  renderHTML({ node, HTMLAttributes }) {
+    const attributes = { ...HTMLAttributes, "data-latex-rich-preview": "" };
+    // A small piece copies as its source, as a source box does, where HTML is preferred.
+    return isLatexSmallPiece(node)
+      ? ["div", attributes, ["pre", String(node.attrs.raw).trim()]]
+      : ["div", attributes];
   },
   addNodeView() {
     const workspace = this.options;
@@ -5054,8 +5681,10 @@ function fieldSourceId(
   position: number | undefined,
 ): string {
   const ancestors: string[] = [];
-  if (typeof position === "number") {
-    const resolved = editor.state.doc.resolve(position);
+  // A node view can render once more after a paste has shortened the document.
+  const doc = editor.state.doc;
+  if (typeof position === "number" && position >= 0 && position <= doc.content.size) {
+    const resolved = doc.resolve(position);
     for (let depth = 1; depth <= resolved.depth; depth++) {
       const parent = resolved.node(depth);
       if (parent.attrs.sourceId != null) ancestors.push(String(parent.attrs.sourceId));
@@ -5084,6 +5713,9 @@ function LatexScientificView(props: NodeViewProps) {
   const documentEditing = useContext(LatexMathEditingContext);
   const editable = useEditorEditable(editor);
   const environment = String(node.attrs.environment);
+  if (node.attrs.layout?.kind === "environment")
+    return <LatexEnvironmentContainerView node={node} />;
+  if (isLatexSlideLayout(node.attrs.layout?.kind)) return <LatexSlideView node={node} />;
   if (environment === "abstract")
     return (
       <NodeViewWrapper className="scient-latex-abstract-preview">
@@ -5091,39 +5723,25 @@ function LatexScientificView(props: NodeViewProps) {
         <NodeViewContent className="scient-latex-abstract-body" aria-label={gt`Abstract`} />
       </NodeViewWrapper>
     );
-  if (node.attrs.layout?.kind === "algorithm")
-    return (
-      <LatexAlgorithmView
-        node={node}
-        editor={editor}
-        selected={selected}
-        getPos={getPos}
-        updateAttributes={updateAttributes}
-        deleteNode={deleteNode}
-        editable={editable}
-        draftKey={
-          documentEditing
-            ? `${documentEditing.draftKey}:algorithm:${fieldSourceId(editor, node, getPos())}`
-            : undefined
-        }
-      />
+  if (node.attrs.layout?.kind === "algorithm" || node.attrs.layout?.kind === "colorBox") {
+    const algorithm = node.attrs.layout.kind === "algorithm";
+    const fields = {
+      node,
+      editor,
+      selected,
+      getPos,
+      updateAttributes,
+      editable,
+      draftKey: documentEditing
+        ? `${documentEditing.draftKey}:${algorithm ? "algorithm" : "box"}:${fieldSourceId(editor, node, getPos())}`
+        : undefined,
+    };
+    return algorithm ? (
+      <LatexAlgorithmView {...fields} deleteNode={deleteNode} />
+    ) : (
+      <LatexColorBoxView {...fields} />
     );
-  if (node.attrs.layout?.kind === "colorBox")
-    return (
-      <LatexColorBoxView
-        node={node}
-        editor={editor}
-        selected={selected}
-        getPos={getPos}
-        updateAttributes={updateAttributes}
-        editable={editable}
-        draftKey={
-          documentEditing
-            ? `${documentEditing.draftKey}:box:${fieldSourceId(editor, node, getPos())}`
-            : undefined
-        }
-      />
-    );
+  }
   if (node.attrs.layout?.kind === "boxRegion")
     return (
       <NodeViewWrapper
@@ -5251,6 +5869,7 @@ function LatexScientificView(props: NodeViewProps) {
             </span>
             <LatexTextField
               aria-label={table ? gt`Table caption` : gt`Figure caption`}
+              prose
               disabled={!editable}
               rows={1}
               value={String(node.attrs.caption ?? "")}
@@ -5303,6 +5922,7 @@ function LatexScientificView(props: NodeViewProps) {
               )}
               <LatexTextField
                 aria-label={gt`Figure caption`}
+                prose
                 disabled={!editable}
                 rows={1}
                 value={String(node.attrs.caption ?? "")}
@@ -5325,13 +5945,7 @@ function LatexScientificView(props: NodeViewProps) {
               type="button"
               className={dockButtonClass()}
               disabled={!editable}
-              onClick={() =>
-                root.current
-                  ?.querySelector<HTMLTextAreaElement>(
-                    `[aria-label=${JSON.stringify(gt`Figure caption`)}]`,
-                  )
-                  ?.focus()
-              }
+              onClick={() => moveFocus(fieldByLabel(root, gt`Figure caption`))}
             >
               <T>Caption</T>
             </button>
@@ -5436,22 +6050,25 @@ function LatexScientificStatementView({
   const statement = presentation?.statement;
   const quoted = statement?.kind === "quote";
   const displayTitle = statement?.title ?? environment[0]!.toUpperCase() + environment.slice(1);
-  const referenceLabels: { position: number; argument: string }[] = [];
-  const position = getPos();
-  if (typeof position === "number")
-    node.descendants((child, offset) => {
-      if (["latexScientific", "latexDisplayMath"].includes(child.type.name)) return false;
-      if (child.type.name === "latexInlineCommand" && child.attrs.name === "label")
-        referenceLabels.push({
-          position: position + 1 + offset,
-          argument: String(child.attrs.argument),
-        });
-    });
+  // A label's id is its offset in the statement, which edits elsewhere do not
+  // move; the view does not render again for them.
+  const referenceLabels = statementReferenceLabels(node).map(({ offset, argument }) => ({
+    id: String(offset),
+    argument,
+  }));
   const title = String(node.attrs.title ?? "");
   const enterStatementBody = () => {
     const position = getPos();
     if (typeof position === "number") enterLatexObjectBody(editor.view, position);
   };
+  const enterBody = (event: MouseEvent<HTMLElement> | globalThis.MouseEvent) => {
+    if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+    enterStatementBody();
+  };
+  const fieldDraft = (field: string) =>
+    documentEditing
+      ? `${documentEditing.draftKey}:scientific:${fieldSourceId(editor, node, getPos())}:${field}`
+      : undefined;
   const titleField = (
     <LatexStatementTitle
       editor={editor}
@@ -5459,11 +6076,7 @@ function LatexScientificStatementView({
       source={node.attrs.titleSource ?? escapeText(title)}
       editing={titleEditing}
       editable={editable}
-      draftKey={
-        documentEditing
-          ? `${documentEditing.draftKey}:scientific:${fieldSourceId(editor, node, getPos())}:title`
-          : undefined
-      }
+      draftKey={fieldDraft("title")}
       onEditing={setTitleEditing}
       onChange={(title) =>
         updateAttributes({ title, titleSource: null, titleRemoved: title === "" })
@@ -5478,15 +6091,17 @@ function LatexScientificStatementView({
     const current = editor.state.doc.nodeAt(position);
     if (current?.type.name !== "latexScientific") return;
     const tr = editor.state.tr;
-    const existing = referenceLabels.find(
-      (label) => String(label.position - (position + 1)) === id,
-    );
-    if (existing) {
-      const labelNode = editor.state.doc.nodeAt(existing.position);
+    const shown = referenceLabels.find((label) => label.id === id);
+    const live = statementReferenceLabels(current).find((label) => String(label.offset) === id);
+    if (shown) {
+      // The field edits the label it showed, found in the live statement.
+      if (live?.argument !== shown.argument) return;
+      const at = position + 1 + live.offset;
+      const labelNode = editor.state.doc.nodeAt(at);
       if (labelNode?.type.name !== "latexInlineCommand" || labelNode.attrs.name !== "label") return;
-      if (!value) tr.delete(existing.position, existing.position + labelNode.nodeSize);
+      if (!value) tr.delete(at, at + labelNode.nodeSize);
       else
-        tr.setNodeMarkup(existing.position, undefined, {
+        tr.setNodeMarkup(at, undefined, {
           ...labelNode.attrs,
           argument: value,
           raw: `\\label{${value}}`,
@@ -5502,38 +6117,26 @@ function LatexScientificStatementView({
     } else return;
     editor.view.dispatch(tr);
   };
-  const enterBody = (event: MouseEvent<HTMLElement>) => {
-    if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
-    const position = getPos();
-    if (typeof position === "number") enterLatexObjectBody(editor.view, position);
+  const headingVisible = Boolean(!quoted || displayTitle);
+  const attributes = {
+    "data-environment": environment,
+    "data-theorem-style": statement?.style,
+    "data-quote-wrapper": quoted || undefined,
+    "data-bold-prefix": statement?.boldPrefix || undefined,
+    "data-proof": statement?.proof || undefined,
+    "data-proof-end": statement?.proofEnd ? "square" : undefined,
+    "data-run-in": node.firstChild?.type.name === "paragraph" || undefined,
   };
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs presentation data attributes onto the node view DOM wrapper
   useLayoutEffect(() => {
-    if (!updatePresentation) return;
-    const attributes = {
-      "data-environment": environment,
-      "data-theorem-style": statement?.style,
-      "data-quote-wrapper": quoted || undefined,
-      "data-bold-prefix": statement?.boldPrefix || undefined,
-      "data-proof": statement?.proof || undefined,
-      "data-proof-end": statement?.proofEnd ? "square" : undefined,
-      "data-run-in": node.firstChild?.type.name === "paragraph" || undefined,
-    };
-    updatePresentation(attributes, Boolean(!quoted || displayTitle));
-  }, [updatePresentation, environment, statement, quoted, displayTitle, node]);
+    updatePresentation?.(attributes, headingVisible);
+  }, [updatePresentation, attributes, headingVisible]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for clicks on the statement heading DOM node to enter the object body
   useEffect(() => {
     if (!statementHeading) return;
-    const enter = (event: globalThis.MouseEvent) => {
-      if (!event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        const position = getPos();
-        if (typeof position === "number") enterLatexObjectBody(editor.view, position);
-      }
-    };
-    statementHeading.addEventListener("click", enter);
-    return () => statementHeading.removeEventListener("click", enter);
-  }, [statementHeading, editor, getPos]);
+    statementHeading.addEventListener("click", enterBody);
+    return () => statementHeading.removeEventListener("click", enterBody);
+  }, [statementHeading, enterBody]);
   const heading = (
     <span>
       {statement?.proof && (title || titleEditing) ? titleField : displayTitle}
@@ -5557,29 +6160,15 @@ function LatexScientificStatementView({
       environment={environment}
       proof={statement?.proof === true}
       hasTitle={Boolean(title)}
-      labels={(referenceLabels.length ? referenceLabels : [{ position: -1, argument: "" }]).map(
-        (label) => {
-          const id = label.position < 0 ? "new" : String(label.position - ((position ?? 0) + 1));
-          return {
-            id,
-            value: label.argument,
-            draftKey: documentEditing
-              ? `${documentEditing.draftKey}:scientific:${fieldSourceId(editor, node, getPos())}:label:${id}`
-              : undefined,
-          };
-        },
+      labels={(referenceLabels.length ? referenceLabels : [{ id: "new", argument: "" }]).map(
+        ({ id, argument }) => ({
+          id,
+          value: argument,
+          draftKey: fieldDraft(`label:${id}`),
+        }),
       )}
       onType={(environment) => updateAttributes({ environment })}
-      onTitle={() => {
-        setTitleEditing(true);
-        requestAnimationFrame(() => {
-          const field = root.current?.querySelector<HTMLTextAreaElement>(
-            ".scient-latex-statement-title textarea",
-          );
-          field?.focus({ preventScroll: true });
-          field?.setSelectionRange(0, 0);
-        });
-      }}
+      onTitle={() => openStatementTitle(root, setTitleEditing)}
       onLabel={setLabel}
     />
   ) : (
@@ -5595,11 +6184,11 @@ function LatexScientificStatementView({
       >
         {referenceLabels.map((label) => (
           <LatexFooterLabel
-            key={label.position}
+            key={label.id}
             label={gt`Statement reference label`}
             value={label.argument}
             disabled={!editable}
-            onCommit={(value) => setLabel(String(label.position - ((position ?? 0) + 1)), value)}
+            onCommit={(value) => setLabel(label.id, value)}
           />
         ))}
       </LatexObjectToolbar>
@@ -5613,18 +6202,8 @@ function LatexScientificStatementView({
       </>
     );
   return (
-    <NodeViewWrapper
-      ref={root}
-      className="scient-latex-scientific-structure"
-      data-environment={environment}
-      data-theorem-style={statement?.style}
-      data-quote-wrapper={quoted || undefined}
-      data-bold-prefix={statement?.boldPrefix || undefined}
-      data-proof={statement?.proof || undefined}
-      data-proof-end={statement?.proofEnd ? "square" : undefined}
-      data-run-in={node.firstChild?.type.name === "paragraph" || undefined}
-    >
-      {(!quoted || displayTitle) && (
+    <NodeViewWrapper ref={root} className="scient-latex-scientific-structure" {...attributes}>
+      {headingVisible && (
         <div
           className="scient-latex-scientific-heading"
           contentEditable={false}
@@ -5671,13 +6250,14 @@ const LatexScientific = Node.create({
   addNodeView() {
     const fallback: NodeViewRenderer = (props) =>
       ReactNodeViewRenderer(LatexScientificView, {
-        update({ oldNode, newNode, oldDecorations, newDecorations, updateProps }) {
+        update({ oldNode, newNode, updateProps }) {
           // ProseMirror owns these bodies. React owns only their wrapper and
           // attributes, so editing a child need not refresh the enclosing portal.
           const wrapperOnly =
             oldNode.attrs.environment === "abstract" ||
             [
               "direction",
+              "environment",
               "basicBox",
               "boxRegion",
               "minipage",
@@ -5685,9 +6265,10 @@ const LatexScientific = Node.create({
               "contentGroup",
               "fullWidthTitle",
               "macroHeading",
-            ].includes(String(oldNode.attrs.layout?.kind));
-          if (!wrapperOnly || oldNode.attrs !== newNode.attrs || oldDecorations !== newDecorations)
-            updateProps();
+            ].includes(String(oldNode.attrs.layout?.kind)) ||
+            isLatexSlideLayout(oldNode.attrs.layout?.kind);
+          // Their views read no decorations; each transaction brings a new array.
+          if (!wrapperOnly || oldNode.attrs !== newNode.attrs) updateProps();
           return true;
         },
         stopEvent: ({ event }) =>
@@ -5702,6 +6283,7 @@ const LatexScientific = Node.create({
               layout?.kind === "minipage"
                 ? `width: ${layout.width}; min-width: 0; flex-shrink: 0; margin-inline-start: ${node.attrs.layoutGap ?? "0px"};`
                 : "",
+              layout?.kind === "slideColumn" && layout.width ? `flex: 0 1 ${layout.width}` : "",
             ]
               .filter(Boolean)
               .join(";"),
@@ -5722,6 +6304,29 @@ interface LatexFormatAction {
   readonly active: boolean;
   readonly preserveIconWeight: boolean;
   readonly disabled: boolean;
+}
+
+/**
+ * The top-level heading, quote or list of `types` the selection lifts, and its selected children
+ * (a caret in a list lifts the whole list). Null when the selection is not in one such block, or
+ * is in a nested one.
+ */
+function latexUnwrapSelection(state: EditorState, types: readonly string[]) {
+  const { selection, doc } = state;
+  const { $from, $to } = selection;
+  const index = $from.index(0);
+  const block = doc.maybeChild(index);
+  const last = selection instanceof NodeSelection ? index : $to.index(0);
+  if (!block || !types.includes(block.type.name) || last !== index) return null;
+  for (const $position of [$from, $to])
+    for (let depth = 2; depth <= $position.depth; depth++)
+      if (types.includes($position.node(depth).type.name)) return null;
+  const list = block.type.name === "bulletList" || block.type.name === "orderedList";
+  const children =
+    $from.depth >= 2 && $to.depth >= 2 && !(list && selection.empty)
+      ? { first: $from.index(1), last: $to.index(1) + 1 }
+      : undefined;
+  return { index, children };
 }
 
 type LatexProseMark =
@@ -5869,10 +6474,13 @@ const LatexColor = Mark.create({
       command: { default: "textcolor" },
       color: { default: "black" },
       background: { default: "" },
+      // Parts a wrapper from an equal one right before it; see `latexInlineWrapper`.
+      run: { default: null, rendered: false },
     };
   },
+  // A box is the background mark's: read as this one, text typed in it through the page loses it.
   parseHTML() {
-    return [{ tag: "span[data-latex-color]" }];
+    return [{ tag: 'span[data-latex-color]:not([data-latex-color$="box"])' }];
   },
   renderHTML({ mark }) {
     const command = String(mark.attrs.command);
@@ -5903,6 +6511,16 @@ const LatexColor = Mark.create({
   },
 });
 
+/**
+ * Typing over text wholly inside a colour or overlay wrapper keeps it inside: the wrappers do not
+ * extend to typing at their end, so the replacement of their last letter would fall out.
+ */
+const LatexWrapperTyping = Extension.create({
+  name: "latexWrapperTyping",
+  priority: 1001,
+  addProseMirrorPlugins: () => [latexWrapperTypingPlugin()],
+});
+
 // TeX's typewriter family can contain bold, accents and other text styling.
 const LatexMonospace = Code.extend({ excludes: "" });
 
@@ -5924,6 +6542,8 @@ const inlineFieldExtensions = [
   LatexMonospace,
   LatexInlineMath,
   LatexInlineCommand,
+  LatexBeamerMark,
+  LatexWrapperTyping,
 ];
 
 const baseExtensions = [
@@ -5934,6 +6554,7 @@ const baseExtensions = [
     },
   }),
   LatexWritingKeys,
+  LatexSourcePieceKeys,
   StarterKit.configure({
     heading: { levels: [1, 2, 3, 4, 5, 6] },
     codeBlock: false,
@@ -5942,6 +6563,14 @@ const baseExtensions = [
     strike: false,
     code: false,
     trailingNode: false,
+    blockquote: false,
+  }),
+  // Tiptap lifts a quote's later paragraph out on Backspace; ProseMirror's join puts back the
+  // paragraph Enter split off, as in the Markdown editor.
+  Blockquote.extend({
+    addKeyboardShortcuts() {
+      return { "Mod-Shift-b": () => this.editor.commands.toggleBlockquote() };
+    },
   }),
   ...LatexTextMarks,
   LatexFontSize,
@@ -5961,9 +6590,15 @@ const baseExtensions = [
   LatexAlgorithmComment,
   LatexMonospace,
   LatexSourceAttributes,
+  LatexPendingMarks,
   LatexInlineMath,
   LatexDisplayMath,
   LatexInlineCommand,
+  LatexBeamerMark,
+  LatexWrapperTyping,
+  LatexExamItemEnter,
+  LatexEnterSpaces,
+  LatexSlideCaret,
   LatexRawBlock,
   LatexScientific,
 ];
@@ -6048,7 +6683,12 @@ function latexProjectionTransaction(
     .replace(from, oldEnd, document.slice(from, newEnd))
     .setMeta("preventUpdate", true)
     .setMeta("addToHistory", false);
-  const selection = latexProjectionSelection(state.doc, transaction.doc, state.selection);
+  const selection = latexProjectionSelection(
+    state.doc,
+    transaction.doc,
+    state.selection,
+    latexShownBlocks(next.content, state.doc),
+  );
   return transaction
     .setSelection(selection)
     .setStoredMarks(selection.empty ? state.storedMarks : null);
@@ -6089,6 +6729,8 @@ export interface LatexVisualEditorProps {
   readonly source: string;
   readonly sourceSnapshot: LatexEditorSourceSnapshot;
   readonly compiledBibliography?: string | null;
+  /** The project's assembly is incomplete: a reference shows its key until it is not. */
+  readonly projectIncomplete?: boolean;
   /** Where the pages of the last build that compiled this exact source begin. */
   readonly pageAnchors?: LatexSourcePageAnchors | null;
   readonly rootRelativePath?: string | null;
@@ -6102,6 +6744,7 @@ export interface LatexVisualEditorProps {
   readonly canEditRoot?: boolean;
   /** False when the document is assembled from several files; recovery is then offered to read and copy only. */
   readonly singleFileDocument?: boolean;
+  readonly projectRecovery?: ProjectRecovery;
   readonly onEditingChange: (editing: boolean) => void;
   readonly onOpenSource: () => void;
   readonly onOpenSourceAt?: (offset: number) => void;
@@ -6117,14 +6760,49 @@ export interface LatexVisualEditorProps {
   readonly environmentId?: EnvironmentId | undefined;
   readonly cwd?: string | undefined;
   readonly relativePath?: string | undefined;
-  readonly registerFinishEditing?: (finish: (() => boolean) | null) => void;
+  readonly registerFinishEditing?: (finish: FinishLatexEditing | null) => void;
   /** Background saving: commit or inspect pending input without moving focus. */
   readonly registerBackgroundCommit?: (input: LatexBackgroundCommit | null) => void;
 }
 
+export type FinishLatexEditing = (reason?: "save") => boolean;
+
 export interface LatexBackgroundCommit {
   readonly inspect: () => LatexInputState;
   readonly commit: () => LatexInputState;
+}
+
+/** Only full parses of consecutive, owner-approved physical history steps are reusable.
+ * Never retain a live editor projection, its pending paragraphs or its adopted nodes. */
+function createHistoryProjector() {
+  let previous: {
+    snapshotId: string;
+    documentId: string;
+    parse: typeof projectLatexVisualDocument;
+    cache: ReturnType<typeof createVisualProjectionCache>;
+  } | null = null;
+  return (
+    before: LatexEditorSourceSnapshot,
+    after: LatexEditorSourceSnapshot,
+    documentId: string,
+    parse: typeof projectLatexVisualDocument,
+  ) => {
+    const cache =
+      previous?.snapshotId === before.id &&
+      previous.documentId === documentId &&
+      previous.parse === parse
+        ? previous.cache
+        : createVisualProjectionCache(2);
+    previous = { snapshotId: after.id, documentId, parse, cache };
+    const { source, setupSource } = after;
+    const cached = cache.get(source, setupSource);
+    if (cached) return structuredClone(cached);
+    const parsed = parse(source, 0, setupSource);
+    // A future parser could return non-cloneable metadata. A cache miss must
+    // never interrupt publication after the owner has accepted the edit.
+    completes(() => cache.put(source, setupSource, structuredClone(parsed)));
+    return parsed;
+  };
 }
 
 /** Projects in this thread when no worker is available; null when the source cannot be projected. */
@@ -6138,41 +6816,73 @@ function projectWithoutWorker(source: string, setup: string): LatexVisualDocumen
   }
 }
 
+/**
+ * One row of a fixed height, which the reading area takes out of its end space, so the paper never
+ * moves when a notice appears, changes or closes. The message truncates, and it is a button that
+ * shows the whole message with every action, including those a narrow row leaves out.
+ */
+function LatexVisualNotice(props: { message: ReactNode; children: ReactNode }) {
+  return (
+    <div className="scient-latex-visual-notice" role="status" aria-live="polite">
+      <Popover modal={false}>
+        <PopoverTrigger
+          render={<button type="button" className="scient-latex-visual-notice-text" />}
+        >
+          <span>{props.message}</span>
+          <ChevronUp aria-hidden />
+        </PopoverTrigger>
+        <PopoverPopup side="top" align="start" width="md" padding="comfortable">
+          <p className="text-xs">{props.message}</p>
+          <div className="mt-2 flex flex-wrap gap-1">{props.children}</div>
+        </PopoverPopup>
+      </Popover>
+      {props.children}
+    </div>
+  );
+}
+
 export function LatexVisualEditor(props: LatexVisualEditorProps) {
   const gt = useGT();
   const identity = props.editorInstanceKey ?? props.draftKey;
-  const requestIdentity = useRef(props);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring request props for async projection callbacks to read
-  useLayoutEffect(() => {
-    requestIdentity.current = props;
-  }, [props]);
+  const {
+    source,
+    sourceSnapshot: { setupSource },
+  } = props;
   const [prepared, setPrepared] = useState(() => {
-    const setup = props.sourceSnapshot.setupSource;
-    const cached = visualProjectionCache.get(props.source, setup);
+    const cached = visualProjectionCache.get(source, setupSource);
     if (cached) return { key: identity, projection: cached };
-    if (props.source.length >= 12_000 && typeof Worker !== "undefined") return null;
-    const projection = projectLatexVisualDocument(props.source, 0, setup);
-    visualProjectionCache.put(props.source, setup, projection);
+    if (source.length >= 12_000 && typeof Worker !== "undefined") return null;
+    const projection = projectLatexVisualDocument(source, 0, setupSource);
+    visualProjectionCache.put(source, setupSource, projection);
     return { key: identity, projection };
   });
-  const [failure, setFailure] = useState(false);
+  const [failed, setFailed] = useState<{
+    identity: string;
+    source: string;
+    setupSource: string;
+  } | null>(null);
+  const failure =
+    failed?.identity === identity && failed.source === source && failed.setupSource === setupSource;
   const [retry, setRetry] = useState(0);
-  const [recoveryPrepared, setRecoveryPrepared] = useState<string | null>(null);
+  const [recoveryPrepared, setRecoveryPrepared] = useState<{
+    identity: string;
+    offer: JournalOffer | undefined;
+  } | null>(null);
   const [recoveryFailure, setRecoveryFailure] = useState(false);
   // A new document, or Retry, starts recovery preparation again from a clean state.
   const recoveryRequest = JSON.stringify([identity, props.draftKey, retry]);
   const [startedRecoveryRequest, setStartedRecoveryRequest] = useState(recoveryRequest);
   if (startedRecoveryRequest !== recoveryRequest) {
     setStartedRecoveryRequest(recoveryRequest);
-    if (recoveryPrepared !== identity) setRecoveryFailure(false);
+    if (recoveryPrepared?.identity !== identity) setRecoveryFailure(false);
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prepares typing recovery storage asynchronously, ignoring replies after unmount
   useEffect(() => {
-    if (recoveryPrepared === identity || recoveryFailure) return;
+    if (recoveryPrepared?.identity === identity || recoveryFailure) return;
     let active = true;
     void prepareVisualTypingRecovery(props.draftKey)
-      .then(() => {
-        if (active) setRecoveryPrepared(identity);
+      .then((offer) => {
+        if (active) setRecoveryPrepared({ identity, offer });
       })
       .catch(() => {
         if (active) setRecoveryFailure(true);
@@ -6181,54 +6891,40 @@ export function LatexVisualEditor(props: LatexVisualEditorProps) {
       active = false;
     };
   }, [identity, props.draftKey, recoveryPrepared, recoveryFailure]);
-  // A cached projection, or one made here without a worker, is adopted while rendering;
-  // a worker prepares the rest.
-  const preparationRequest = JSON.stringify([
-    identity,
-    props.source,
-    props.sourceSnapshot.id,
-    retry,
-  ]);
-  const [startedPreparation, setStartedPreparation] = useState<string | null>(null);
-  if (prepared?.key !== identity && startedPreparation !== preparationRequest) {
-    setStartedPreparation(preparationRequest);
-    setFailure(false);
-    const setup = props.sourceSnapshot.setupSource;
-    const cached = visualProjectionCache.get(props.source, setup);
+  // Parsing depends only on the source and declarations. While chapters
+  // acquire owners the edit snapshot can change without changing either.
+  // The mounted editor still binds every edit to the latest owner snapshot.
+  const ready = prepared?.key === identity;
+  if (!ready && !failure) {
+    const cached = visualProjectionCache.get(source, setupSource);
     if (cached) setPrepared({ key: identity, projection: cached });
     else if (typeof Worker === "undefined") {
-      const projection = projectWithoutWorker(props.source, setup);
+      const projection = projectWithoutWorker(source, setupSource);
       if (projection) setPrepared({ key: identity, projection });
-      else setFailure(true);
+      else setFailed({ identity, source, setupSource });
     }
   }
-  const setupSource = props.sourceSnapshot.setupSource;
-  const sourceSnapshotId = props.sourceSnapshot.id;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projects the document in the background worker when the source identity changes
+  const accept = useEffectEvent(
+    (key: string, text: string, setup: string, projection: LatexVisualDocument | null) => {
+      if (identity !== key || text !== source || setup !== setupSource) return;
+      if (projection) setPrepared({ key, projection });
+      else setFailed({ identity, source, setupSource });
+    },
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prepares the projection for a new editor, cancelling obsolete reads
   useEffect(() => {
-    if (prepared?.key === identity || failure || typeof Worker === "undefined") return;
-    if (visualProjectionCache.get(props.source, setupSource)) return;
-    return processVisualDocument(
-      { kind: "project", source: props.source, setupSource },
-      (result) => {
-        const current = requestIdentity.current;
-        if (
-          (current.editorInstanceKey ?? current.draftKey) !== identity ||
-          current.sourceSnapshot.id !== sourceSnapshotId
-        )
-          return;
-        if (result?.kind === "project") {
-          visualProjectionCache.put(props.source, setupSource, result.projection);
-          setPrepared({ key: identity, projection: result.projection });
-        } else setFailure(true);
-      },
-    );
-  }, [prepared, failure, identity, props.source, setupSource, sourceSnapshotId]);
+    if (ready || failure || typeof Worker === "undefined") return;
+    return processVisualDocument({ kind: "project", source, setupSource }, (result) => {
+      const projection = result?.kind === "project" ? result.projection : null;
+      if (projection) visualProjectionCache.put(source, setupSource, projection);
+      accept(identity, source, setupSource, projection);
+    });
+  }, [ready, failure, identity, source, setupSource]);
   const reportOpenFailure = useEffectEvent((reason: "recovery" | "projection") => {
     props.onOpenResult?.({ outcome: "open-error", reason });
   });
   const observingOpen = props.onOpenResult !== undefined;
-  const projectionFailed = prepared?.key !== identity && failure && recoveryPrepared === identity;
+  const projectionFailed = !ready && failure && recoveryPrepared?.identity === identity;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports the terminal preparation error for the visible opening
   useEffect(() => {
     if (observingOpen && (recoveryFailure || projectionFailed))
@@ -6246,23 +6942,27 @@ export function LatexVisualEditor(props: LatexVisualEditorProps) {
         </button>
       </div>
     );
-  if ((prepared?.key !== identity && !failure) || recoveryPrepared !== identity)
+  if ((!ready && !failure) || recoveryPrepared?.identity !== identity)
     return <LatexDocumentPreparation />;
-  if (prepared?.key !== identity)
+  if (!ready)
     return (
-      <div className="scient-latex-placeholder" role="status" aria-busy={!failure}>
-        {failure
-          ? gt`Visual could not prepare this document. Your source is unchanged and remains available in Source.`
-          : gt`Preparing Visual…`}
-        {failure && (
-          <button type="button" onClick={() => setRetry((value) => value + 1)}>
-            <T>Retry Visual</T>
-          </button>
-        )}
+      <div className="scient-latex-placeholder" role="status">
+        {gt`Visual could not prepare this document. Your source is unchanged and remains available in Source.`}
+        <button type="button" onClick={() => setFailed(null)}>
+          <T>Retry Visual</T>
+        </button>
       </div>
     );
   return (
-    <LatexVisualEditorReady key={identity} {...props} initialProjection={prepared.projection} />
+    <LatexVisualEditorReady
+      key={identity}
+      {...props}
+      initialProjection={prepared.projection}
+      journalOffer={recoveryPrepared.offer}
+      onJournalResolved={() =>
+        setRecoveryPrepared((current) => (current === recoveryPrepared ? null : current))
+      }
+    />
   );
 }
 
@@ -6369,7 +7069,11 @@ function ownerSourceNotice(pendingFields: ReadonlySet<string>) {
 }
 
 function LatexVisualEditorReady(
-  props: LatexVisualEditorProps & { initialProjection: LatexVisualDocument },
+  props: LatexVisualEditorProps & {
+    initialProjection: LatexVisualDocument;
+    journalOffer: JournalOffer | undefined;
+    onJournalResolved: () => void;
+  },
 ) {
   const gt = useGT();
   const messages = useMessages();
@@ -6382,13 +7086,16 @@ function LatexVisualEditorReady(
   const currentSetupSource = useRef(props.sourceSnapshot.setupSource);
   // Plugins and fields live as long as the editor and read the newest setup through this.
   const readSetupSource = useStableCallback(() => currentSetupSource.current);
+  // Project renders can supply a fresh object for the same thread. Only its IDs affect citations.
+  const citationEnvironment = props.citationSource?.environmentId;
+  const citationThread = props.citationSource?.threadId;
   const citationOpener = useLatexCitationOpener({
     environmentId: props.environmentId ?? null,
     root: props.citationSource?.cwd ?? null,
-    threadRef: props.citationSource && {
-      environmentId: props.citationSource.environmentId,
-      threadId: props.citationSource.threadId,
-    },
+    threadRef:
+      citationEnvironment !== undefined && citationThread !== undefined
+        ? { environmentId: citationEnvironment, threadId: citationThread }
+        : undefined,
     documentPath: props.relativePath ?? null,
   });
   const citationSuggestions = useLatexCitationSuggestions(
@@ -6510,7 +7217,14 @@ function LatexVisualEditorReady(
   // A typing snapshot is reinstalled only over the source it was typed on.
   // Other unsaved work is parked apart from the live draft slots and waits for
   // the user's choice, so writing continues meanwhile.
-  const [startup] = useState(() => readStartupRecovery(props.draftKey, { source: props.source }));
+  const [startup] = useState(() =>
+    props.journalOffer
+      ? { typing: null, typingIdentity: null, recovery: null }
+      : readStartupRecovery(props.draftKey, {
+          source: props.source,
+          project: props.projectRecovery,
+        }),
+  );
   // A snapshot to put back, with the stored version it was read from, so this
   // editor later removes exactly that version and no other.
   const typingToReinstall = (next: typeof startup) =>
@@ -6518,7 +7232,11 @@ function LatexVisualEditorReady(
       ? { draft: next.typing, identity: next.typingIdentity }
       : null;
   const [typingRecovery, setTypingRecovery] = useState(() => typingToReinstall(startup));
-  const [recovery, setRecovery] = useState(startup.recovery);
+  const [storedRecovery, setRecovery] = useState(startup.recovery);
+  // A retained journal the synchronous store could not take exists only in
+  // IndexedDB. It stays offered, and editing paused, over any later recovery
+  // until it is discarded or imported; the editor then opens again.
+  const recovery = props.journalOffer?.recovery ?? storedRecovery;
   // Set once work has been resolved from a live draft slot: whatever else waits
   // in those slots is then read again, as on opening.
   const [rereadStartup, setRereadStartup] = useState(false);
@@ -6550,11 +7268,15 @@ function LatexVisualEditorReady(
     props.disabled || unsynced || rereadStartup || (recovery !== null && !recovery.parked);
   const readOnly = surfaceReadOnly || loading;
   const editBlocked = useRef(readOnly);
+  const surfaceBlocked = useRef(surfaceReadOnly);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring read-only state for editor plugins to read
   useLayoutEffect(() => {
     editBlocked.current = readOnly;
+    surfaceBlocked.current = surfaceReadOnly;
   });
   const refusedChanges = useRef(0);
+  /** While set, an edit the owner refuses is not reported: it was the editor's own suggestion. */
+  const quietAdmission = useRef(false);
   const ordinaryDocuments = useRef(new WeakSet<ProseMirrorNode>());
   const textReadOnly = readOnly || mathActive;
   const mathFormattingUnavailable =
@@ -6580,11 +7302,14 @@ function LatexVisualEditorReady(
   } | null>(null);
   const queuedSourceHistory = useRef<LatexSourceHistory[]>([]);
   const compiledBibliographySource = useRef(props.compiledBibliography ?? null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the compiled bibliography for the citation reader to read
+  const projectIncomplete = useRef(props.projectIncomplete === true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps refs mirroring the compiled bibliography and the project's completeness for the reference readers to read
   useLayoutEffect(() => {
     compiledBibliographySource.current = props.compiledBibliography ?? null;
+    projectIncomplete.current = props.projectIncomplete === true;
   });
   const readCompiledBibliography = useStableCallback(() => compiledBibliographySource.current);
+  const readProjectIncomplete = useStableCallback(() => projectIncomplete.current);
   const readProjection = useStableCallback(() => projection.current);
   // The file revision that `currentSource` descends from. It moves only when
   // the editor adopts a source, so a draft kept over an older source is never
@@ -6633,18 +7358,28 @@ function LatexVisualEditorReady(
   // The ProseMirror plugins live for the editor's lifetime. Keep their source
   // adapter current across renderer hot updates without resetting user edits.
   const applyDocumentChange = useRef(applyLatexVisualDocumentChange);
+  // An edit undone by hand writes back the bytes this editor's own writes had there.
+  const [restoredBytes] = useState(createLatexRestoredBytes);
+  const projectAccepted = (source: string) =>
+    projectLatexVisualDocument(source, 0, currentSnapshot.current.setupSource);
+  // What the edits since the source was accepted changed: the writer keeps everything else.
+  const editRanges = useRef<LatexEditTracker | null>(null);
   const explicitSourceChange = useRef(projectLatexSourceEdit);
-  const accepted = useRef<{
-    doc: ProseMirrorNode;
-    expected: string;
-    snapshot: LatexEditorSourceSnapshot;
-    change: LatexVisualDocumentChange;
-    published?: boolean;
-  } | null>(null);
+  const [projectHistory] = useState(createHistoryProjector);
+  const accepted = useRef<
+    | { doc: ProseMirrorNode; published: true }
+    | {
+        doc: ProseMirrorNode;
+        expected: string;
+        snapshot: LatexEditorSourceSnapshot;
+        change: LatexVisualDocumentChange;
+        published?: false;
+      }
+    | null
+  >(null);
   const pendingTyping = useRef<ProseMirrorNode | null>(null);
-  // Documents awaiting publication when IME prevents settling an earlier PM
-  // undo event. Undo itself remains exclusively in ProseMirror history.
-  const pendingTypingEvents = useRef<ProseMirrorNode[]>([]);
+  // Immutable documents at undo boundaries within a typing burst. ProseMirror owns Undo.
+  const pendingTypingEvents = useRef<LatexQueuedEdits[]>([]);
   const cancelTyping = useRef<(() => void) | null>(null);
   const cancelConversion = useRef<(() => void) | null>(null);
   const processingContext = useRef({
@@ -6673,7 +7408,6 @@ function LatexVisualEditorReady(
     updateProcessingContext(props.sourceSnapshot.id, props.canEditRoot);
   }, [props.sourceSnapshot.id, props.canEditRoot]);
   const [typingTask] = useState(createEditorBackgroundTask);
-  const flushTypingRef = useRef<() => boolean>(() => true);
   const pendingSourceEdit = useRef<{
     expected: string;
     snapshot: LatexEditorSourceSnapshot;
@@ -6714,13 +7448,39 @@ function LatexVisualEditorReady(
   useLayoutEffect(() => {
     explicitSourceChange.current = (edit, content) =>
       projectLatexSourceEdit(edit, content, currentSetupSource.current, projection.current);
-    applyDocumentChange.current = (source, document, content) =>
-      applyLatexVisualDocumentChange(source, document, content, {
-        rootSource: currentSnapshot.current.rootSource ?? null,
-        setupSource: currentSetupSource.current,
-        allowRootUpdates: canEditRoot,
-        onMissingRequirement: (message) => setNotice(message),
-      });
+    applyDocumentChange.current = restoredBytes.around((source, document, content, hint) => {
+      // Backspace lifting a quote writes what Paragraph writes.
+      const resolveOwner = props.resolveSourceOwner;
+      const lift =
+        document.source === source
+          ? latexKeyboardLiftChange(
+              {
+                projection: document,
+                setup: document.setup ?? currentSetupSource.current,
+                ...(resolveOwner
+                  ? { owns: (from: number, to: number) => resolveOwner(source, from, to) !== null }
+                  : {}),
+              },
+              content,
+            )
+          : undefined;
+      if (lift !== undefined) return lift;
+      // Shift-Tab on a middle item keeps the numbers of the items after it.
+      return applyLatexVisualDocumentChange(
+        source,
+        document,
+        latexContinuedNumbering(document, content),
+        {
+          rootSource: currentSnapshot.current.rootSource ?? null,
+          setupSource: currentSetupSource.current,
+          allowRootUpdates: canEditRoot,
+          onMissingRequirement: (message) => setNotice(message),
+          ...(hint?.pasted ? { pasted: true } : {}),
+          ...(hint?.items ? { items: hint.items } : {}),
+          ...(hint?.origins ? { origins: hint.origins } : {}),
+        },
+      );
+    }, projectAccepted);
   });
   const rawInputRecovery = useRef<LatexVisualRecovery | null>(null);
   const rawInputPersistedRecovery = useRef<LatexVisualRecovery | null>(null);
@@ -6728,6 +7488,8 @@ function LatexVisualEditorReady(
   const rawInputAccepted = useRef(false);
   const [rawCheckpointPending, setRawCheckpointPending] = useState(false);
   const finishRawCheckpoint = useRef<() => boolean>(() => true);
+  const removeRawBlock = useRef<(position: number, original: string) => void>(() => {});
+  const closeRawDraft = useRef<(() => void) | null>(null);
   const [blockSource, setBlockSource] = useState<{
     id: string;
     position: number;
@@ -6744,13 +7506,7 @@ function LatexVisualEditorReady(
         typeof key === "string" &&
         (key === props.draftKey || key.startsWith(`${props.draftKey}:`))
       )
-        setNotice(
-          m(
-            msg(
-              "Your writing remains in the editor, but its recovery copy could not be updated. Another window may have newer recovery data, or storage may be unavailable. Keep this document open until its workspace save succeeds.",
-            ),
-          ),
-        );
+        setNotice(m(msg("Recovery copy unavailable. Keep this document open until it saves.")));
     };
     window.addEventListener("scient-latex-recovery-error", failed);
     return () => window.removeEventListener("scient-latex-recovery-error", failed);
@@ -6789,8 +7545,10 @@ function LatexVisualEditorReady(
     source: string;
   } | null>(null);
   const linkAnchor = useRef<HTMLDivElement>(null);
+  // With formatting collapsed, anchoring a link to the whole page can
+  // place the inputs beyond the bottom of the window.
+  const writingToolbar = useRef<HTMLDivElement>(null);
   const settingsSourceAfterClose = useRef(false);
-  const pendingLink = useRef<{ text: string; url: string } | null>(null);
   const insertionTarget = useRef<{ doc: ProseMirrorNode; selection: Selection } | null>(null);
   const [figureOpen, setFigureOpen] = useState(false);
   const [resultOpen, setResultOpen] = useState(false);
@@ -6854,6 +7612,8 @@ function LatexVisualEditorReady(
   const [currentPage, setCurrentPage] = useState(1);
   const [zoomMode, setZoomMode] = useState<"fit" | number>("fit");
   const [fitZoom, setFitZoom] = useState(1);
+  const shownPage = useRef<LatexScreenPage>(null);
+  const readScreenPage = useStableCallback(() => shownPage.current);
   const visualScroll = useRef<HTMLDivElement | null>(null);
   const paperStage = useRef<HTMLDivElement | null>(null);
   // The zoom frame's height, brought up to date before the reading anchor reads layout.
@@ -6867,6 +7627,7 @@ function LatexVisualEditorReady(
 
   const installProjection = useStableCallback(
     (next: LatexVisualDocument, resetEditor: boolean, acceptedRepair: boolean = false) => {
+      const previous = projection.current;
       projection.current = next;
       setDisplayedTitle(next.blocks.some((block) => block.node.attrs?.kind === "title"));
       const editor = editorRef.current;
@@ -6874,8 +7635,18 @@ function LatexVisualEditorReady(
       // A projection replaces the partial document; loading and its opening
       // plan end here, so nothing derived later reads the old document.
       endLoading();
-      const transaction = latexProjectionTransaction(editor.state, next, acceptedRepair);
-      if (!transaction) return;
+      // A pending empty paragraph stays where it was, outside the source.
+      const shown = withLatexPendingParagraphs(next, editor.state.doc, previous);
+      const projected = latexProjectionTransaction(
+        editor.state,
+        shown === next.content ? next : { ...next, content: shown },
+        acceptedRepair,
+      );
+      const transaction = projected && keepLatexPendingShown(projected, shown);
+      if (!transaction) {
+        editRanges.current = latexEditsAccepted(editor.state.doc);
+        return;
+      }
       const scroll = editor.view.dom.closest(".scient-latex-visual-scroll");
       const scrollTop = scroll?.scrollTop ?? 0;
       const scrollLeft = scroll?.scrollLeft ?? 0;
@@ -6889,6 +7660,8 @@ function LatexVisualEditorReady(
         },
         () => {
           applying.current = false;
+          // The editor now shows `next`'s source.
+          editRanges.current = latexEditsAccepted(editor.state.doc);
         },
       );
     },
@@ -6909,7 +7682,11 @@ function LatexVisualEditorReady(
           accepted: false,
           reason: gt`The source snapshot is no longer current.`,
         };
-      const outcome = onEdit.current({ snapshot, edit });
+      const outcome = onEdit.current({
+        snapshot,
+        edit,
+        ...(quietAdmission.current ? { quiet: true } : {}),
+      });
       if (outcome.accepted) {
         ownedSnapshots.current.add(outcome.snapshot.id);
         currentSnapshot.current = outcome.snapshot;
@@ -6926,18 +7703,24 @@ function LatexVisualEditorReady(
   );
   const adoptAcceptedProjection = useStableCallback(
     (
-      change: LatexVisualDocumentChange,
+      change: LatexVisualDocumentChange | null,
       outcome: Extract<LatexVisualEditOutcome, { accepted: true }>,
       document: ProseMirrorNode,
+      before: LatexEditorSourceSnapshot,
+      physicalOwner?: string,
     ) => {
       const rebound =
+        !change ||
         outcome.snapshot.source !== change.source ||
         !!change.edit.root?.patches.length ||
         !!change.edit.physical?.length;
-      const next = rebound
-        ? projectLatexVisualDocument(outcome.snapshot.source, 0, outcome.snapshot.setupSource)
-        : change.projection;
+      const next = !rebound
+        ? change.projection
+        : physicalOwner !== undefined
+          ? projectHistory(before, outcome.snapshot, physicalOwner, projectLatexVisualDocument)
+          : projectLatexVisualDocument(outcome.snapshot.source, 0, outcome.snapshot.setupSource);
       installProjection(next, false);
+      editRanges.current = latexEditsAccepted(document);
       const authored = visualDocumentJson(document).content ?? [];
       const projected = next.content.content ?? [];
       if (
@@ -6968,6 +7751,13 @@ function LatexVisualEditorReady(
     },
   );
 
+  const projectCheckpoint = useRef<VisualCheckpoint | null>(null);
+  const checkpointSource = useStableCallback((snapshot: LatexEditorSourceSnapshot) => {
+    projectCheckpoint.current = props.projectRecovery
+      ? props.projectRecovery.checkpoint(snapshot)
+      : checkpointVisualDraft(draftKeyRef.current, snapshot.source, sourceRevision.current);
+  });
+
   const flushSourceEdit = useStableCallback(() => {
     cancelSourcePublish.current?.();
     cancelSourcePublish.current = null;
@@ -6988,8 +7778,8 @@ function LatexVisualEditorReady(
         history.inverse = outcome.inverseEdit;
       }
       queuedSourceHistory.current = [];
-      adoptAcceptedProjection(change, outcome, pending.document);
-      checkpointVisualDraft(props.draftKey, outcome.snapshot.source, sourceRevision.current);
+      adoptAcceptedProjection(change, outcome, pending.document, snapshot);
+      checkpointSource(outcome.snapshot);
       setUnsynced(false);
       return true;
     }
@@ -7009,7 +7799,213 @@ function LatexVisualEditorReady(
     );
     return false;
   });
-  const flushSourceEditRef = useRef(flushSourceEdit);
+  /** The projection block of a live top-level index; none for a pending paragraph. */
+  const projectedBlockAt = useStableCallback((doc: ProseMirrorNode, index: number) => {
+    const at = latexProjectionBlockIndex(doc, index);
+    return at < 0 ? undefined : projection.current.blocks[at];
+  });
+  const pendingVisualContent = useStableCallback(
+    (document: ProseMirrorNode, before?: ProseMirrorNode): JSONContent | null => {
+      const repair = acceptedProjectionRepair.current;
+      const canvas =
+        before ?? (repair?.snapshotId === currentSnapshot.current.id ? repair.document : undefined);
+      // A pending empty paragraph is not written, so neither side carries it.
+      const written = (node: ProseMirrorNode) =>
+        withoutLatexPendingParagraphs(visualDocumentJson(node), node);
+      const baseline = canvas ? written(canvas) : undefined;
+      const proposed = written(document);
+      const content = before && baseline ? latexNestedLiftContent(baseline, proposed) : proposed;
+      // Typing flushed just before a structural key leaves the canvas behind its repair.
+      const lagging =
+        repair?.snapshotId === currentSnapshot.current.id &&
+        repair.document === canvas &&
+        repair.projection === projection.current;
+      const reconciled = baseline
+        ? reconcileVisualPendingContent(content, baseline, projection.current.content, lagging)
+        : content;
+      return reconciled
+        ? rebindVisualTypingContent(reconciled, projection.current.content, baseline)
+        : null;
+    },
+  );
+
+  // Recovered typing not yet written: a refusal parks it rather than dropping it.
+  const recoveryUnpublished = useRef(false);
+  const journalBackedCopy = useRef<LatexVisualRecovery | null>(null);
+  /**
+   * Typing the writer refused is taken back: the view returns to what the source holds, after
+   * the transaction being filtered or applied, in the same task. Nothing stays unsaved on screen.
+   */
+  const refuseTyping = useStableCallback(() => {
+    cancelTyping.current?.();
+    cancelConversion.current?.();
+    cancelTyping.current = cancelConversion.current = null;
+    const latest = pendingTyping.current;
+    if (latest && pendingTypingEvents.current.length) {
+      // Later steps include the refused one. Keep the complete burst for copying without
+      // reapplying it to source or replacing another window's live draft.
+      const copy = parkUnconvertedInput(
+        props.draftKey,
+        readableSnapshotText(visualDocumentJson(latest)),
+        typingSnapshot(currentSource.current, latest, "parked"),
+      );
+      if (!copy.parked) {
+        journalBackedCopy.current = copy;
+        void typingJournal.checkpoint(currentSource.current, latest, "copy");
+      }
+      setRecovery(copy);
+    } else if (recoveryUnpublished.current)
+      setRecovery(parkUninstalledTypingDraft(props.draftKey, undefined, props.projectRecovery));
+    recoveryUnpublished.current = false;
+    const revert = () => {
+      pendingTyping.current = null;
+      pendingTypingEvents.current = [];
+      queuedSourceHistory.current = [];
+      accepted.current = null;
+    };
+    revert();
+    if (!journalBackedCopy.current) discardOwnTyping();
+    reportDraft("ordinary-text", false);
+    setUnsynced(false);
+    setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+    queueMicrotask(() => {
+      const editor = editorRef.current;
+      if (!editor || editor.isDestroyed || editor.view.composing) return;
+      revert();
+      installProjection(projection.current, true);
+    });
+  });
+  const handleUpdate = useStableCallback(
+    (
+      doc: ProseMirrorNode,
+      retainLiveText: boolean = false,
+      queued?: LatexEditTracker | null,
+    ): boolean => {
+      if (applying.current) return true;
+      const ranges = queued === undefined ? editRanges.current : queued;
+      const expected = currentSource.current;
+      const previousProjection = projection.current;
+      const cached = accepted.current;
+      if (cached?.doc === doc && cached.published) {
+        accepted.current = null;
+        return true;
+      }
+      let changed: LatexVisualDocumentChange | null;
+      if (
+        cached?.doc === doc &&
+        !cached.published &&
+        cached.expected === expected &&
+        cached.snapshot.id === currentSnapshot.current.id
+      )
+        changed = cached.change;
+      else {
+        // What the editor changed is read on the whole document, before a pending empty
+        // paragraph is left out of what is written.
+        const content = retainLiveText
+          ? pendingVisualContent(doc)
+          : withoutLatexPendingParagraphs(
+              latexEditedContent(ranges, doc, visualDocumentJson(doc)),
+              doc,
+            );
+        changed = content
+          ? applyDocumentChange.current(
+              expected,
+              projection.current,
+              retainLiveText ? latexEditedContent(ranges, doc, content) : content,
+              { origins: latexBlockOrigins(ranges, doc, projection.current.blocks.length) },
+            )
+          : null;
+      }
+      accepted.current = null;
+      if (changed === null) {
+        if (retainLiveText) {
+          refuseTyping();
+          return false;
+        }
+        setNotice(gt`That structure is source-only. Your LaTeX was not changed.`);
+        installProjection(projection.current, true);
+        return false;
+      }
+      if (!changed.edit.patches.length && !changed.edit.root?.patches.length) {
+        installProjection(changed.projection, false);
+        editRanges.current = latexEditsAccepted(doc);
+        return true;
+      }
+      currentSource.current = changed.source;
+      installProjection(changed.projection, false);
+      // Recovery becomes a source checkpoint only after the file owner accepts it.
+      pendingSourceEdit.current = {
+        expected,
+        snapshot: currentSnapshot.current,
+        document: doc,
+        previousProjection,
+        change: changed,
+      };
+      reportDraft("source-publication", true);
+      cancelSourcePublish.current?.();
+      cancelSourcePublish.current = afterEditorPaint(() => flushSourceEdit());
+      setNotice(
+        changed.materializedGenerator
+          ? gt`The edited loop is now ordinary LaTeX. Its generated content can be edited independently.`
+          : null,
+      );
+      return true;
+    },
+  );
+
+  const flushTyping = useStableCallback(() => {
+    cancelConversion.current?.();
+    cancelConversion.current = null;
+    cancelTyping.current?.();
+    cancelTyping.current = null;
+    const doc = pendingTyping.current;
+    if (!doc) return true;
+    // Persistence and conversion are called after paint, or explicitly on exit.
+    // Keep the immutable live document even if source conversion is rejected.
+    const activeEditor = editorRef.current;
+    if (activeEditor && !activeEditor.isDestroyed && activeEditor.view.composing) {
+      retainOwnTyping(currentSource.current, doc);
+      return false;
+    }
+    const base = pendingSourceEdit.current?.expected ?? currentSource.current;
+    if (!flushSourceEdit()) {
+      retainOwnTyping(base, doc);
+      reportDraft("ordinary-text", true);
+      return false;
+    }
+    while (pendingTypingEvents.current.length) {
+      const previous = pendingTypingEvents.current[0]!;
+      if (!handleUpdate(previous.doc, true, previous.ranges) || !flushSourceEdit()) {
+        if (pendingTyping.current) {
+          retainOwnTyping(base, doc);
+          reportDraft("ordinary-text", true);
+        }
+        return false;
+      }
+      pendingTypingEvents.current.shift();
+      // The source is now this document's: the later edits count from it.
+      if (editRanges.current?.base === previous.doc && editRanges.current.doc === previous.doc)
+        editRanges.current = previous.since;
+    }
+    if (!handleUpdate(doc, true) || !flushSourceEdit()) {
+      if (pendingTyping.current) {
+        retainOwnTyping(base, doc);
+        reportDraft("ordinary-text", true);
+      }
+      return false;
+    }
+    pendingTyping.current = null;
+    recoveryUnpublished.current = false;
+    reportDraft("ordinary-text", false);
+    // Transfer recovery to the validated source before removing the raw draft.
+    if (flushVisualDraft(props.draftKey)) discardOwnTyping(doc);
+    else retainOwnTyping(base, doc);
+    return true;
+  });
+
+  // Commands need both the typed text and any resulting source edit published.
+  const commitTyping = useStableCallback(() => flushTyping() && flushSourceEdit());
+
   const revealSourceAtPoint = useStableCallback(
     (target: HTMLElement, point: { left: number; top: number }) => {
       if (!selectionProps.current.onRevealSource) return;
@@ -7021,8 +8017,7 @@ function LatexVisualEditorReady(
         if (sourceNavigationRequest.current !== request || !selectionProps.current.onRevealSource)
           return;
         const math = activeMath.get();
-        if (!flushTypingRef.current() || (math && !math.flush()) || !flushSourceEditRef.current())
-          return;
+        if (!flushTyping() || (math && !math.flush()) || !flushSourceEdit()) return;
         // Read project ownership after React commits the published source.
         sourceNavigationFrame.current = requestAnimationFrame(() => {
           sourceNavigationFrame.current = null;
@@ -7078,15 +8073,11 @@ function LatexVisualEditorReady(
       split?.removeEventListener("scient-latex-source-interaction", cancel);
     };
   }, [revealSourceAtPoint]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the source-edit flush callback for the pagehide flush to call
-  useLayoutEffect(() => {
-    flushSourceEditRef.current = flushSourceEdit;
-  }, [flushSourceEdit]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flushes pending typing and drafts on pagehide and on unmount
   useEffect(() => {
     const flush = () => {
-      flushTypingRef.current();
-      flushSourceEditRef.current();
+      flushTyping();
+      flushSourceEdit();
       flushVisualDraft(props.draftKey);
     };
     window.addEventListener("pagehide", flush);
@@ -7095,134 +8086,7 @@ function LatexVisualEditorReady(
       flush();
       cancelTyping.current?.();
     };
-  }, [props.draftKey]);
-
-  const pendingVisualContent = useStableCallback(
-    (document: ProseMirrorNode, before?: ProseMirrorNode): JSONContent | null => {
-      const repair = acceptedProjectionRepair.current;
-      const canvas =
-        before ?? (repair?.snapshotId === currentSnapshot.current.id ? repair.document : undefined);
-      const content = visualDocumentJson(document);
-      const baseline = canvas ? visualDocumentJson(canvas) : undefined;
-      const reconciled = baseline
-        ? reconcileVisualPendingContent(content, baseline, projection.current.content)
-        : content;
-      return reconciled
-        ? rebindVisualTypingContent(reconciled, projection.current.content, baseline)
-        : null;
-    },
-  );
-
-  const handleUpdate = useStableCallback(
-    (doc: ProseMirrorNode, retainLiveText: boolean = false): boolean => {
-      if (applying.current) return true;
-      const expected = currentSource.current;
-      const previousProjection = projection.current;
-      const cached = accepted.current;
-      if (cached?.doc === doc && cached.published) {
-        accepted.current = null;
-        return true;
-      }
-      let changed: LatexVisualDocumentChange | null;
-      if (
-        cached?.doc === doc &&
-        cached.expected === expected &&
-        cached.snapshot.id === currentSnapshot.current.id
-      )
-        changed = cached.change;
-      else {
-        const content = retainLiveText ? pendingVisualContent(doc) : visualDocumentJson(doc);
-        changed = content
-          ? applyDocumentChange.current(expected, projection.current, content)
-          : null;
-      }
-      accepted.current = null;
-      if (changed === null) {
-        if (retainLiveText) setUnsynced(true);
-        setNotice(
-          retainLiveText
-            ? gt`Your writing is retained in the editor. It could not yet be synchronized to LaTeX.`
-            : gt`That structure is source-only. Your LaTeX was not changed.`,
-        );
-        if (!retainLiveText) installProjection(projection.current, true);
-        return false;
-      }
-      if (!changed.edit.patches.length && !changed.edit.root?.patches.length) {
-        installProjection(changed.projection, false);
-        return true;
-      }
-      currentSource.current = changed.source;
-      installProjection(changed.projection, false);
-      // Recovery becomes a source checkpoint only after the file owner accepts it.
-      pendingSourceEdit.current = {
-        expected,
-        snapshot: currentSnapshot.current,
-        document: doc,
-        previousProjection,
-        change: changed,
-      };
-      reportDraft("source-publication", true);
-      cancelSourcePublish.current?.();
-      cancelSourcePublish.current = afterEditorPaint(() => flushSourceEditRef.current());
-      setNotice(
-        changed.materializedGenerator
-          ? gt`The edited loop is now ordinary LaTeX. Its generated content can be edited independently.`
-          : null,
-      );
-      return true;
-    },
-  );
-  const handleUpdateRef = useRef(handleUpdate);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the editor update handler for plugins to call
-  useLayoutEffect(() => {
-    handleUpdateRef.current = handleUpdate;
-  }, [handleUpdate]);
-
-  const flushTyping = useStableCallback(() => {
-    cancelConversion.current?.();
-    cancelConversion.current = null;
-    cancelTyping.current?.();
-    cancelTyping.current = null;
-    const doc = pendingTyping.current;
-    if (!doc) return true;
-    // Persistence and conversion are called after paint, or explicitly on exit.
-    // Keep the immutable live document even if source conversion is rejected.
-    const activeEditor = editorRef.current;
-    if (activeEditor && !activeEditor.isDestroyed && activeEditor.view.composing) {
-      retainOwnTyping(currentSource.current, doc);
-      return false;
-    }
-    const base = pendingSourceEdit.current?.expected ?? currentSource.current;
-    if (!flushSourceEditRef.current()) {
-      retainOwnTyping(base, doc);
-      reportDraft("ordinary-text", true);
-      return false;
-    }
-    while (pendingTypingEvents.current.length) {
-      const previous = pendingTypingEvents.current[0]!;
-      if (!handleUpdateRef.current(previous, true) || !flushSourceEditRef.current()) {
-        retainOwnTyping(base, doc);
-        reportDraft("ordinary-text", true);
-        return false;
-      }
-      pendingTypingEvents.current.shift();
-    }
-    if (!handleUpdateRef.current(doc, true) || !flushSourceEditRef.current()) {
-      retainOwnTyping(base, doc);
-      reportDraft("ordinary-text", true);
-      return false;
-    }
-    pendingTyping.current = null;
-    reportDraft("ordinary-text", false);
-    // Transfer recovery to the validated source before removing the raw draft.
-    if (flushVisualDraft(props.draftKey)) discardOwnTyping(doc);
-    else retainOwnTyping(base, doc);
-    return true;
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the typing flush callback for scheduled flushes to call
-  useLayoutEffect(() => {
-    flushTypingRef.current = flushTyping;
-  }, [flushTyping]);
+  }, [props.draftKey, flushTyping, flushSourceEdit]);
 
   const queueTyping = useStableCallback((doc: ProseMirrorNode) => {
     cancelConversion.current?.();
@@ -7234,7 +8098,7 @@ function LatexVisualEditorReady(
     typingTask.schedule(() => {
       cancelTyping.current = null;
       const finish = () => {
-        if (!flushTypingRef.current()) return;
+        if (!flushTyping()) return;
         const editor = editorRef.current;
         if (!editor || editor.isDestroyed || editor.view.composing || editor.state.doc !== doc)
           return;
@@ -7263,8 +8127,7 @@ function LatexVisualEditorReady(
         return;
       }
       const editor = editorRef.current;
-      if (!editor || editor.isDestroyed || editor.view.composing || !flushSourceEditRef.current())
-        return;
+      if (!editor || editor.isDestroyed || editor.view.composing || !flushSourceEdit()) return;
       const expected = currentSource.current;
       const snapshot = currentSnapshot.current;
       const document = projection.current;
@@ -7302,7 +8165,8 @@ function LatexVisualEditorReady(
             source: expected,
             snapshotId: snapshot.id,
             projection: document,
-            content,
+            content: latexEditedContent(editRanges.current, doc, content),
+            origins: latexBlockOrigins(editRanges.current, doc, document.blocks.length),
             ...context,
           },
           (result) => {
@@ -7320,6 +8184,12 @@ function LatexVisualEditorReady(
               editBlocked.current
             )
               return;
+            // The writer refused it: the main thread's check takes it back, as for every edit.
+            if (result?.kind === "change" && result.snapshotId === snapshot.id && !result.change) {
+              finish();
+              if (result.notices.length) setNotice(result.notices.join(" "));
+              return;
+            }
             if (
               result?.kind !== "change" ||
               result.snapshotId !== snapshot.id ||
@@ -7332,7 +8202,12 @@ function LatexVisualEditorReady(
               );
               return;
             }
-            accepted.current = { doc, expected, snapshot, change: result.change };
+            accepted.current = {
+              doc,
+              expected,
+              snapshot,
+              change: restoredBytes.restore(document, result.change, projectAccepted)!,
+            };
             finish();
           },
           // Superseded typing cannot publish, but its bounded worker job can
@@ -7369,6 +8244,17 @@ function LatexVisualEditorReady(
       ? block.source
       : null;
   });
+  // Whole blocks copy as the exact source they were read from; anything else is serialized.
+  const copiedSource = useStableCallback(
+    (content: Slice, view: EditorView) =>
+      latexSelectedBlocksSource(
+        view.state.doc,
+        view.state.selection.from,
+        view.state.selection.to,
+        projection.current,
+        currentSource.current,
+      ) ?? latexSelectionClipboard(content),
+  );
   const syncZoomLayout = useStableCallback(() => syncZoomFrameRef.current());
   const guardSourceAppend = useStableCallback(
     (transactions: readonly Transaction[], previousState: EditorState, nextState: EditorState) => {
@@ -7381,21 +8267,37 @@ function LatexVisualEditorReady(
         !editorRef.current?.view.composing
       ) {
         acceptedProjectionRepair.current = null;
-        const transaction = latexProjectionTransaction(nextState, repair.projection, true);
+        const shown = withLatexPendingParagraphs(
+          repair.projection,
+          nextState.doc,
+          repair.projection,
+        );
+        const transaction = latexProjectionTransaction(
+          nextState,
+          shown === repair.projection.content
+            ? repair.projection
+            : { ...repair.projection, content: shown },
+          true,
+        );
         if (transaction)
-          return transaction.setMeta("scientLatexAcceptedProjection", repair.snapshotId);
+          return keepLatexPendingShown(transaction, shown).setMeta(
+            "scientLatexAcceptedProjection",
+            repair.snapshotId,
+          );
       }
       if (ordinaryDocuments.current.has(nextState.doc)) {
-        // Conversion may coalesce typing, never separate native PM
-        // undo events. Settle the previous event before this one is queued.
+        // Conversion may coalesce typing, never separate native PM undo events. The previous
+        // event is queued with its ranges and published after the keys, not between them.
         if (
           pendingTyping.current &&
           pendingTyping.current !== nextState.doc &&
           undoDepth(previousState) !== undoDepth(nextState)
         ) {
           const previous = pendingTyping.current;
-          if (!flushTypingRef.current() && pendingTypingEvents.current.at(-1) !== previous)
-            pendingTypingEvents.current.push(previous);
+          if (pendingTypingEvents.current.at(-1)?.doc !== previous)
+            pendingTypingEvents.current.push(
+              latexEditsQueued(pendingTypingEvents.current, editRanges.current, previous),
+            );
         }
         return null;
       }
@@ -7413,7 +8315,72 @@ function LatexVisualEditorReady(
       return math ? nextState.tr.replaceWith(from, to, math) : null;
     },
   );
-  const guardSourceFilter = useStableCallback((transaction: Transaction) => {
+  // A piece cut, deleted or dragged whole moves its own source bytes and nothing else. Typing
+  // at its two ends, and at the drop, tells where those are in the source.
+  const lastCut = useRef<LatexCutPlace | null>(null);
+  // Whole list items travel as their own bytes; set below, where source commits are defined.
+  const carryItems = useRef<
+    (removed: LatexCarriedItems | null, put: LatexItemsPut | null) => boolean | null
+  >(() => null);
+  const selectedItems = (state: EditorState) =>
+    latexSelectedItems(state.doc, state.selection, projection.current, currentSource.current);
+  // Across an item's edge, what is not whole items or whole blocks copies and drags as text.
+  const copiedSlice = useStableCallback((content: Slice, view: EditorView) =>
+    selectedItems(view.state) ||
+    latexSelectedBlocksSource(
+      view.state.doc,
+      view.state.selection.from,
+      view.state.selection.to,
+      projection.current,
+      currentSource.current,
+    ) !== null
+      ? content
+      : latexItemEdgesAsText(content, view.state.selection),
+  );
+  const carryPiece = useStableCallback((transaction: Transaction, state: EditorState) => {
+    const piece = latexCarriedPiece(transaction);
+    if (!piece) return undefined;
+    const { from, to, at } = LATEX_PIECE_MARKERS;
+    const places = [
+      { position: piece.from, marker: from },
+      { position: piece.to, marker: to },
+      ...(piece.at === null ? [] : [{ position: piece.at, marker: at }]),
+    ];
+    // The piece's two ends are typed inside its own marks; the drop takes the marks there.
+    const { marks } = state.doc.nodeAt(piece.from)!;
+    const typed = places.map(({ position, marker }) => {
+      const tr = state.tr;
+      if (marker === at) tr.insertText(marker, position);
+      else tr.insert(position, state.schema.text(marker, marks));
+      const content = pendingVisualContent(tr.doc, state.doc);
+      const tracked = latexEditsAfter(editRanges.current, [tr]);
+      const change =
+        content &&
+        applyDocumentChange.current(currentSource.current, projection.current, content, {
+          origins: latexBlockOrigins(tracked, tr.doc, projection.current.blocks.length),
+        });
+      return change ? change.edit : null;
+    });
+    const raw = String(state.doc.nodeAt(piece.from)!.attrs.raw ?? "");
+    const edit = latexCarriedPieceEdit(
+      currentSource.current,
+      raw,
+      typed,
+      currentSetupSource.current,
+    );
+    lastCut.current =
+      edit && transaction.getMeta("uiEvent") === "cut"
+        ? {
+            source: applyDocumentSourcePatches(edit.source, edit.patches),
+            offset: edit.patches[0]!.start,
+            removed: edit.patches[0]!.expected ?? "",
+          }
+        : null;
+    return edit;
+  });
+  const guardSourceFilter = useStableCallback((transaction: Transaction, state: EditorState) => {
+    latexPendingMarksAfter(transaction);
+    if (transaction.docChanged && isHistoryTransaction(transaction)) restoredBytes.forget();
     if (isLatexVisualLoading(transaction)) return true;
     if (transaction.getMeta("scientLatexAcceptedProjection") === currentSnapshot.current.id)
       return true;
@@ -7435,7 +8402,7 @@ function LatexVisualEditorReady(
       !deferredSource.current &&
       isSourceOwnedTyping(
         transaction,
-        (index) => projection.current.blocks[index]?.editable === true,
+        (index) => projectedBlockAt(transaction.before, index)?.editable === true,
       )
     ) {
       const history: LatexSourceHistory = { edit: null, inverse: null };
@@ -7445,8 +8412,19 @@ function LatexVisualEditorReady(
       ordinaryDocuments.current.add(transaction.doc);
       return true;
     }
+    // Resetting an emptied block after unpublished typing (Tiptap clearing a selected document) is published with it.
+    const typing = sourceHistory.current.get(transaction.before);
+    if (
+      typing &&
+      ordinaryDocuments.current.has(transaction.before) &&
+      isLatexEmptyBlockRemark(transaction)
+    ) {
+      sourceHistory.current.set(transaction.doc, typing);
+      ordinaryDocuments.current.add(transaction.doc);
+      return true;
+    }
     // Settle pending typing before validating a structural command.
-    if (!flushTypingRef.current() || !flushSourceEditRef.current()) {
+    if (!commitTyping()) {
       refusedChanges.current++;
       setNotice(
         (previous) =>
@@ -7459,16 +8437,52 @@ function LatexVisualEditorReady(
     const snapshot = currentSnapshot.current;
     const edits = sourceSteps.flatMap((step) => (step.edit ? [step.edit] : []));
     const nativeEdit = edits.length ? composeLatexSourceEdits(expected, edits) : null;
-    const content = edits.length ? null : pendingVisualContent(transaction.doc, transaction.before);
-    let change =
+    // History and whole-source edits already carry checked source patches.
+    const items = edits.length
+      ? undefined
+      : latexItemOpenersKept({
+          projection: projection.current,
+          transaction,
+          pendingRepair: acceptedProjectionRepair.current?.document === transaction.before,
+        });
+    if (items === false) {
+      refusedChanges.current++;
+      if (!quietAdmission.current)
+        setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+      return false;
+    }
+    const carried = edits.length ? undefined : carryPiece(transaction, state);
+    const content =
+      edits.length || carried !== undefined
+        ? null
+        : pendingVisualContent(transaction.doc, transaction.before);
+    // Counted from the accepted document, so its blocks are the projection's.
+    const tracked = content ? latexEditsAfter(editRanges.current, [transaction]) : null;
+    const change =
       sourceSteps.length && edits.length
         ? nativeEdit && !nativeEdit.physical?.length
-          ? explicitSourceChange.current(nativeEdit, visualDocumentJson(transaction.doc))
+          ? explicitSourceChange.current(
+              nativeEdit,
+              withoutLatexPendingParagraphs(visualDocumentJson(transaction.doc), transaction.doc),
+            )
           : null
         : content
-          ? applyDocumentChange.current(expected, projection.current, content)
+          ? applyDocumentChange.current(
+              expected,
+              projection.current,
+              latexEditedContent(tracked, transaction.doc, content),
+              {
+                pasted: ["paste", "drop"].includes(transaction.getMeta("uiEvent")),
+                origins: latexBlockOrigins(
+                  tracked,
+                  transaction.doc,
+                  projection.current.blocks.length,
+                ),
+                ...(items ? { items } : {}),
+              },
+            )
           : null;
-    const edit = nativeEdit ?? change?.edit;
+    const edit = nativeEdit ?? carried ?? change?.edit;
     if (
       edit &&
       !edit.patches.length &&
@@ -7476,30 +8490,16 @@ function LatexVisualEditorReady(
       !edit.physical?.length &&
       change
     ) {
-      accepted.current = {
-        doc: transaction.doc,
-        expected,
-        snapshot,
-        change,
-        published: true,
-      };
+      accepted.current = { doc: transaction.doc, published: true };
       installProjection(change.projection, false);
+      editRanges.current = latexEditsAccepted(transaction.doc);
       return true;
     }
+    // Distinguish a conversion refusal from a valid edit the source owner cannot yet accept.
+    if (!edit) transaction.setMeta("latexWriterRefused", true);
     const outcome = edit ? acceptSourceEdit(edit, snapshot) : null;
     const supported = outcome?.accepted === true;
     if (outcome?.accepted && edit) {
-      if (!change)
-        change = {
-          source: outcome.snapshot.source,
-          edit,
-          structural: true,
-          projection: projectLatexVisualDocument(
-            outcome.snapshot.source,
-            0,
-            outcome.snapshot.setupSource,
-          ),
-        };
       let history = sourceSteps[0]?.history;
       if (history) {
         for (const step of sourceSteps) {
@@ -7517,19 +8517,19 @@ function LatexVisualEditorReady(
         history = { edit, inverse: outcome.inverseEdit };
         transaction.step(new LatexSourceStep(0, 0, Slice.empty, history));
       }
-      accepted.current = {
-        doc: transaction.doc,
-        expected,
-        snapshot,
+      accepted.current = { doc: transaction.doc, published: true };
+      adoptAcceptedProjection(
         change,
-        published: true,
-      };
-      adoptAcceptedProjection(change, outcome, transaction.doc);
-      checkpointVisualDraft(draftKeyRef.current, outcome.snapshot.source, sourceRevision.current);
+        outcome,
+        transaction.doc,
+        snapshot,
+        nativeEdit?.physical?.[0]?.documentId,
+      );
+      checkpointSource(outcome.snapshot);
       setUnsynced(false);
-      setNotice(change.materializedGenerator ? gt`The edited loop is now ordinary LaTeX.` : null);
+      setNotice(change?.materializedGenerator ? gt`The edited loop is now ordinary LaTeX.` : null);
     } else refusedChanges.current++;
-    if (!supported)
+    if (!supported && !quietAdmission.current)
       setNotice(
         (previous) =>
           previous ??
@@ -7539,6 +8539,10 @@ function LatexVisualEditorReady(
       );
     return supported;
   });
+
+  // Set once the block formatting it uses is defined, below.
+  const typingShortcutHost = useRef<LatexTypingShortcutHost | null>(null);
+  const readTypingShortcutHost = useStableCallback(() => typingShortcutHost.current);
 
   const guardedExtensions = [
     ...baseExtensions.map((extension) =>
@@ -7550,8 +8554,9 @@ function LatexVisualEditorReady(
     LatexStructuredSelection.configure({ source: structuredSelectionSource }),
     LatexVisualSearch,
     LatexInputPriority,
+    LatexFocusNow,
     LatexPageMarkers,
-    LatexPagedPresentation.configure({ source: readSetupSource }),
+    LatexPagedPresentation.configure({ source: readSetupSource, screenPage: readScreenPage }),
     Extension.create({
       name: "latexBlockNeighbours",
       addProseMirrorPlugins: () => [latexBlockNeighbours()],
@@ -7561,7 +8566,12 @@ function LatexVisualEditorReady(
     Extension.create({
       name: "latexEquationReferences",
       addProseMirrorPlugins: () => [
-        latexEquationReferences(readSetupSource, readCompiledBibliography, loadingReferences),
+        latexEquationReferences(
+          readSetupSource,
+          readCompiledBibliography,
+          loadingReferences,
+          readProjectIncomplete,
+        ),
       ],
     }),
     LatexFootnotes,
@@ -7573,6 +8583,14 @@ function LatexVisualEditorReady(
     Extension.create({
       name: "latexGuidance",
       addProseMirrorPlugins: () => [latexGuidancePlaceholders(readProjection)],
+    }),
+    Extension.create({
+      name: "latexTypingShortcuts",
+      addProseMirrorPlugins: () => [latexTypingShortcutPlugin(readTypingShortcutHost)],
+    }),
+    Extension.create({
+      name: "latexCaretBlock",
+      addProseMirrorPlugins: () => [latexCaretBlockPlugin()],
     }),
     Extension.create({
       name: "latexSourceGuard",
@@ -7677,7 +8695,19 @@ function LatexVisualEditorReady(
     editable: !surfaceReadOnly,
     editorProps: {
       handleClickOn: handleLatexObjectClick,
-      clipboardTextSerializer: latexSelectionClipboard,
+      handleKeyPress: (view, event) => {
+        // At a gap ProseMirror uses fromCharCode(charCode), which keeps only the
+        // high surrogate. Use the complete character the browser supplied.
+        if (
+          !(view.state.selection instanceof GapCursor) ||
+          !/^[\u{10000}-\u{10ffff}]$/u.test(event.key)
+        )
+          return false;
+        view.dispatch(view.state.tr.insertText(event.key).scrollIntoView());
+        return true;
+      },
+      clipboardTextSerializer: copiedSource,
+      transformCopied: copiedSlice,
       handleDOMEvents: {
         beforeinput: (_view, event) => {
           if (!loadingPlan.current) return false;
@@ -7685,24 +8715,53 @@ function LatexVisualEditorReady(
           return true;
         },
         copy: (view, event) => {
+          const items = selectedItems(view.state);
+          if (items && event instanceof ClipboardEvent && event.clipboardData) {
+            latexWriteItems(event.clipboardData, currentSource.current, items);
+            event.preventDefault();
+            return true;
+          }
           const selection = view.state.selection;
-          if (!(selection instanceof NodeSelection) || !(event instanceof ClipboardEvent))
-            return false;
-          const node = selection.node;
-          const display = node.type.name === "latexDisplayMath";
-          if (!display && node.type.name !== "latexInlineMath") return false;
+          if (!(event instanceof ClipboardEvent)) return false;
+          // Visual's own copy is marked as such; HTML without the mark is another editor's.
+          const copyOwn = (copy: ClipboardEvent) => {
+            if (!copy.clipboardData || !latexWriteVisualCopy(view, copy.clipboardData))
+              return false;
+            copy.preventDefault();
+            return true;
+          };
+          const node = selection instanceof NodeSelection ? selection.node : null;
+          const display = node?.type.name === "latexDisplayMath";
+          if (!node || (!display && node.type.name !== "latexInlineMath")) return copyOwn(event);
           if (!event.clipboardData) return false;
-          const source = latexVisualMathSource(
-            {
-              tex: String(node.attrs.tex ?? ""),
-              environment: node.attrs.environment ? String(node.attrs.environment) : null,
-              wrapper: node.attrs.wrapper,
-            },
-            display,
-          );
+          const source = latexMathNodeSource(node.attrs, display);
           event.clipboardData.setData("text/plain", source);
           event.clipboardData.setData("application/x-latex", source);
           event.preventDefault();
+          return true;
+        },
+        cut: (view, event) => {
+          const items = selectedItems(view.state);
+          if (items && event instanceof ClipboardEvent && event.clipboardData) {
+            latexWriteItems(event.clipboardData, currentSource.current, items);
+            event.preventDefault();
+            carryItems.current(items, null);
+            return true;
+          }
+          const { selection } = view.state;
+          if (latexSelectionHoldsProtectedSource(selection.content())) {
+            event.preventDefault();
+            setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+            return true;
+          }
+          if (!(event instanceof ClipboardEvent) || !event.clipboardData) return false;
+          if (!view.editable || !latexWriteVisualCopy(view, event.clipboardData)) return false;
+          event.preventDefault();
+          if (latexCutMovesOpener(selection)) {
+            setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+            return true;
+          }
+          view.dispatch(view.state.tr.deleteSelection().scrollIntoView().setMeta("uiEvent", "cut"));
           return true;
         },
         compositionend: () => {
@@ -7718,30 +8777,144 @@ function LatexVisualEditorReady(
           return true;
         },
       },
-      handlePaste(view, event) {
+      // A link from another app keeps its address.
+      transformPastedHTML: latexAdmittedHtml,
+      handlePaste(view, event, slice) {
         if (!view.editable) return false;
+        // Whole items go between items of a list of their kind.
+        const opener = event.clipboardData?.getData(LATEX_ITEMS_CLIPBOARD);
+        const bytes = event.clipboardData?.getData("application/x-latex");
+        const position = view.state.selection.from;
+        if (opener && bytes && carryItems.current(null, { position, bytes, opener }) !== null) {
+          event.preventDefault();
+          return true;
+        }
+        if (latexCutMovesOpener(view.state.selection)) {
+          event.preventDefault();
+          setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+          return true;
+        }
+        const html = event.clipboardData?.getData("text/html") ?? "";
+        // A table goes where Insert › Table puts one, with the text around it; it wins over an
+        // image of itself. Another editor's copy of a table is a table too.
+        const { $from } = view.state.selection;
+        const tables = latexPastedTables(
+          view,
+          event.clipboardData,
+          $from.parent.type.name === "paragraph" &&
+            ["doc", "listItem"].includes($from.node(-1).type.name),
+        );
+        if (tables === "refused") {
+          event.preventDefault();
+          setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+          return true;
+        }
+        if (tables) {
+          event.preventDefault();
+          view.dispatch(
+            view.state.tr
+              .replaceSelection(tables)
+              .scrollIntoView()
+              .setMeta("paste", true)
+              .setMeta("uiEvent", "paste"),
+          );
+          return true;
+        }
         if (handleImageTransfer(view, event.clipboardData)) {
           event.preventDefault();
           return true;
         }
-        const source = (
-          event.clipboardData?.getData("text/plain") ||
-          event.clipboardData?.getData("application/x-latex")
-        )?.trim();
-        if (!source) return false;
+        // Over a wrapper's text, a paste is typing; what would split the wrapper is refused.
+        const entered = pasteInsideLatexWrapper(view, event, slice);
+        if (entered === "refused")
+          setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+        if (entered !== "none") return true;
         const editor = editorRef.current;
+        const payload =
+          event.clipboardData?.getData("text/plain") ||
+          event.clipboardData?.getData("application/x-latex");
+        const source = payload?.trim();
+        if (!payload || !source) return false;
+        // Spaces around the pasted text are text: joining the caret's text, they stay.
+        const spaces = [/^[\t ]*/u.exec(payload)![0], /[\t ]*$/u.exec(payload)![0]] as const;
+        const edges = spaces.map((space) => (space ? [{ type: "text", text: space }] : []));
         if (!editor) return false;
-        const pasted = mathClipboardSource(source);
+        // Neither LaTeX nor a copy from Visual: text from elsewhere.
+        const plainText =
+          !event.clipboardData?.getData("application/x-latex") && !latexVisualCopyHtml(html);
+        const pasted = latexMathClipboardSource(source);
         if (!pasted) {
-          const blocks = latexClipboardBlocks(source);
-          if (!blocks?.length) return false;
+          const blocks = latexClipboardContent(source, currentSetupSource.current, plainText);
+          // One pasted paragraph joins the text at the caret instead of splitting it.
+          const inserted = (pastedBlocks: JSONContent[]) => {
+            const paragraph = pastedBlocks.length === 1 ? pastedBlocks[0]! : null;
+            return paragraph?.type === "paragraph" &&
+              Object.values(paragraph.attrs ?? {}).every((value) => value == null) &&
+              view.state.selection.$from.parent.isTextblock
+              ? [...edges[0]!, ...(paragraph.content ?? []), ...edges[1]!]
+              : pastedBlocks;
+          };
+          if (blocks === "source") {
+            event.preventDefault();
+            // Supported LaTeX Visual would respell keeps the bytes that were copied.
+            const exact = latexClipboardBlocks(source, currentSetupSource.current);
+            const nodes = Array.isArray(exact) ? inserted(exact) : null;
+            const bytes = nodes === exact ? source : `${spaces[0]}${source}${spaces[1]}`;
+            if (!nodes || !pasteExactRef.current(bytes, nodes))
+              setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+            return true;
+          }
+          if (!blocks?.length) {
+            // Parsing another app's HTML drops the spaces at either end.
+            if (!plainText || !html || !edges.some((edge) => edge.length)) return false;
+            event.preventDefault();
+            view.dispatch(
+              view.state.tr
+                .replaceSelection(latexPastedSliceWithSpaces(slice, spaces[0], spaces[1]))
+                .scrollIntoView()
+                .setMeta("paste", true)
+                .setMeta("uiEvent", "paste"),
+            );
+            return true;
+          }
           event.preventDefault();
-          return editor.chain().focus().insertContent(blocks).run();
+          return editor.chain().focus().insertContent(inserted(blocks)).run();
         }
         event.preventDefault();
+        if (!pasted.display && edges.some((edge) => edge.length))
+          return editor
+            .chain()
+            .focus()
+            .insertContent([
+              ...edges[0]!,
+              { type: "latexInlineMath", attrs: pasted.attributes },
+              ...edges[1]!,
+            ])
+            .run();
         return insertVisualMath(editor, pasted.display, pasted.attributes.tex, pasted.attributes);
       },
-      handleDrop(view, event) {
+      handleDrop(view, event, slice, moved) {
+        const items = view.dragging && view.editable ? selectedItems(view.state) : null;
+        const dropAt = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
+        if (items && dropAt !== undefined) {
+          const bytes = currentSource.current.slice(items.from, items.to);
+          const put = { position: dropAt, bytes, opener: items.opener };
+          if (carryItems.current(moved ? items : null, put) !== null) {
+            event.preventDefault();
+            return true;
+          }
+        }
+        if (moved && view.dragging && latexCutMovesOpener(view.state.selection)) {
+          event.preventDefault();
+          setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+          return true;
+        }
+        if (!moved && view.editable && !view.dragging) {
+          const entered = pasteInsideLatexWrapper(view, event, slice);
+          if (entered === "refused")
+            setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+          if (entered !== "none") return true;
+        }
         if (!view.editable || !event.dataTransfer?.types.includes("Files")) return false;
         const position = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
         const handled = handleImageTransfer(view, event.dataTransfer, position);
@@ -7751,6 +8924,55 @@ function LatexVisualEditorReady(
       },
       handleKeyDown(view, event) {
         if (event.isComposing || view.composing || !view.editable) return false;
+        // Keys in a nested field keep that field's own meaning.
+        if (event.target === view.dom && (event.ctrlKey || event.metaKey)) {
+          const boundary = latexDocumentBoundaryKey(event);
+          if (boundary) return moveToLatexDocumentBoundary(view, boundary, event.shiftKey);
+        }
+        // Escape anywhere in the document cancels an open source box, as it does in its field.
+        if (event.key === "Escape" && closeRawDraft.current) {
+          event.preventDefault();
+          closeRawDraft.current();
+          return true;
+        }
+        // Whole selected items go with their openers.
+        const items =
+          (event.key === "Backspace" || event.key === "Delete") && selectedItems(view.state);
+        if (items && carryItems.current(items, null) !== null) {
+          event.preventDefault();
+          return true;
+        }
+        // A selected source box: the keys do what its Delete button does. A held key does not.
+        const { selection } = view.state;
+        if (
+          (event.key === "Backspace" || event.key === "Delete") &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !selection.empty &&
+          selection.$from.nodeAfter?.type.name === "latexInlineCommand" &&
+          selection.to === selection.from + selection.$from.nodeAfter.nodeSize
+        ) {
+          event.preventDefault();
+          if (!event.repeat)
+            view.dispatch(
+              view.state.tr.deleteSelection().scrollIntoView().setMeta("uiEvent", "delete"),
+            );
+          return true;
+        }
+        if (
+          (event.key === "Backspace" || event.key === "Delete") &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          selection instanceof NodeSelection &&
+          (selection.node.type.name === "latexRawBlock" || isLatexSmallPiece(selection.node))
+        ) {
+          event.preventDefault();
+          if (!event.repeat)
+            removeRawBlock.current(selection.from, String(selection.node.attrs.raw));
+          return true;
+        }
         if (
           event.key === "/" &&
           !event.altKey &&
@@ -7793,9 +9015,34 @@ function LatexVisualEditorReady(
     onUpdate: ({ editor: updated }) => {
       const doc = updated.state.doc;
       if (ordinaryDocuments.current.has(doc)) queueTyping(doc);
-      else handleUpdateRef.current(doc);
+      else handleUpdate(doc);
     },
-    onTransaction: ({ transaction, editor: updated }) => {
+    onSelectionUpdate: ({ transaction }) => {
+      if (transaction.getMeta("uiEvent") !== "cut") lastCut.current = null;
+    },
+    onTransaction: ({ transaction, appendedTransactions, editor: updated }) => {
+      trackLatexFieldHistory(transaction, updated.state.doc);
+      // The accepted source's own metadata repair is part of the published edit.
+      // Replaying the repaired caption can insert its surviving whitespace twice.
+      const repair = appendedTransactions.at(-1);
+      if (
+        accepted.current?.published &&
+        repair?.before === accepted.current.doc &&
+        repair.getMeta("scientLatexAcceptedProjection") === currentSnapshot.current.id
+      ) {
+        accepted.current.doc = repair.doc;
+        editRanges.current = latexEditsAccepted(repair.doc);
+      } else {
+        // Loading builds the accepted projection.
+        editRanges.current = isLatexVisualLoading(transaction)
+          ? latexEditsAccepted(updated.state.doc)
+          : latexEditsAfter(editRanges.current, [transaction, ...appendedTransactions]);
+      }
+      if (pendingTypingEvents.current.length)
+        pendingTypingEvents.current = latexQueuedEditsAfter(pendingTypingEvents.current, [
+          transaction,
+          ...appendedTransactions,
+        ]);
       if (isLatexVisualLoading(transaction)) return;
       // Setup-only steps can leave the projected body equal. Tiptap omits
       // onUpdate for those transactions, but their source and undo still belong
@@ -7804,7 +9051,7 @@ function LatexVisualEditorReady(
         transaction.steps.some((step) => step instanceof LatexSourceStep) &&
         transaction.doc.eq(transaction.before)
       )
-        handleUpdateRef.current(updated.state.doc);
+        handleUpdate(updated.state.doc);
       if (
         (transaction.docChanged || transaction.selectionSet || transaction.storedMarksSet) &&
         !ordinaryDocuments.current.has(updated.state.doc) &&
@@ -7885,10 +9132,6 @@ function LatexVisualEditorReady(
       ),
     [editor, props.sourceSnapshot.setupSource, props.compiledBibliography],
   );
-  // Replace all writes each text block to the source before it edits the next.
-  const commitTyping = useStableCallback(
-    () => flushTypingRef.current() && flushSourceEditRef.current(),
-  );
   const find = useLatexVisualSearch(editor, !readOnly, commitTyping);
   // Search is a field in the reader controls; the full find and replace bar
   // opens from their More menu.
@@ -7912,7 +9155,21 @@ function LatexVisualEditorReady(
       find.open
         ? find.close()
         : findController.configureFind({ query: "", caseSensitive: false, wholeWord: false }),
+    onLeave: () => editor?.commands.focus(undefined, { scrollIntoView: false }),
   };
+  // Whether Visual would write `doc` as an edit of the document: its plan, without writing it.
+  const plans = (doc: ProseMirrorNode) =>
+    applyLatexVisualDocumentChange(
+      currentSource.current,
+      projection.current,
+      visualDocumentJson(doc),
+      {
+        rootSource: currentSnapshot.current.rootSource ?? null,
+        setupSource: currentSetupSource.current,
+        allowRootUpdates: props.canEditRoot === true,
+      },
+    ) !== null;
+  const headingPlan = useRef<{ inputs: readonly unknown[]; switchable: boolean } | null>(null);
   const textStyle = useEditorState({
     editor,
     selector: ({ editor: current }) => ({
@@ -7924,23 +9181,76 @@ function LatexVisualEditorReady(
       numbered: current?.isActive("heading")
         ? current.getAttributes("heading").unnumbered !== true
         : null,
+      // The numbering switch for the selected heading, as its plan allows.
+      switchable: (() => {
+        // The switch is disabled during opening. Plan against the whole document
+        // when loading ends, even if the caret hasn't moved since the last slice.
+        if (loading || !current) return true;
+        const { $from } = current.state.selection;
+        const heading = $from.parent;
+        if (heading.type.name !== "heading") {
+          headingPlan.current = null;
+          return true;
+        }
+        // Toolbar transactions and caret moves within this heading leave the plan unchanged.
+        const position = $from.before();
+        const inputs = [
+          current.state.doc,
+          position,
+          currentSource.current,
+          projection.current,
+          currentSnapshot.current.rootSource,
+          currentSetupSource.current,
+          canEditRoot,
+          applyLatexVisualDocumentChange,
+        ];
+        const cached = headingPlan.current;
+        if (cached?.inputs.every((value, index) => value === inputs[index]))
+          return cached.switchable;
+        const switchable =
+          !currentSource.current.includes("\\label") ||
+          plans(
+            current.state.tr.setNodeMarkup(position, undefined, {
+              ...heading.attrs,
+              unnumbered: heading.attrs.unnumbered !== true,
+            }).doc,
+          );
+        headingPlan.current = { inputs, switchable };
+        return switchable;
+      })(),
     }),
   });
 
+  // Read on every transaction: typing changes what Undo can do without rendering the toolbar.
+  const historyState = useEditorState({
+    editor,
+    selector: ({ editor: current }) => ({
+      undo: current?.can().undo() ?? false,
+      redo: current?.can().redo() ?? false,
+    }),
+  });
   const listState = useEditorState({
     editor,
-    selector: ({ editor: current }) =>
-      current && {
+    selector: ({ editor: current }) => {
+      if (!current) return current;
+      // A list change can move a label only in a list that holds one: there its plan decides.
+      const block = current.state.doc.maybeChild(current.state.selection.$from.index(0));
+      const labelled = projection.current.blocks
+        .find((entry) => entry.id === block?.attrs.sourceId)
+        ?.source.includes("\\label");
+      const check = labelled ? plans : false;
+      return {
         type: selectedLatexListType(current.state),
         available: {
-          bulletList: changeLatexList(current, "bulletList", false),
-          orderedList: changeLatexList(current, "orderedList", false),
-          description: changeLatexList(current, "description", false),
+          bulletList: changeLatexList(current, "bulletList", check),
+          orderedList: changeLatexList(current, "orderedList", check),
+          description: changeLatexList(current, "description", check),
         },
-        canRemove: changeLatexList(current, null, false),
+        canRemove: changeLatexList(current, null, check),
         canIndent: current.can().sinkListItem("listItem"),
         canOutdent: current.can().liftListItem("listItem"),
-      },
+      };
+    },
   });
 
   const mathMenu = useEditorState({
@@ -7966,9 +9276,10 @@ function LatexVisualEditorReady(
     if (!editor || !typingRecovery || restoredTyping.current === typingRecovery) return;
     restoredTyping.current = typingRecovery;
     const installed = completes(() => {
-      const rebound = rebindVisualTypingContent(
+      const rebound = reinstalledTypingContent(
         typingRecovery.draft.content,
-        projection.current.content,
+        projection.current,
+        (content) => editor.schema.nodeFromJSON(content).toJSON(),
       );
       if (!rebound) throw new Error("The retained typing has no unambiguous native origin.");
       const doc = editor.schema.nodeFromJSON(rebound);
@@ -7991,13 +9302,17 @@ function LatexVisualEditorReady(
       applying.current = true;
       editor.view.dispatch(transaction);
       ownTyping.current = typingRecovery.identity;
+      recoveryUnpublished.current = true;
       queueTyping(editor.state.doc);
     });
     applying.current = false;
     // Not loadable into this editor: keep it as readable text in the
     // recovery line, where ordinary editing cannot clear it.
-    if (!installed) setRecovery(parkUninstalledTypingDraft(props.draftKey, typingRecovery));
-  }, [editor, endLoading, props.draftKey, queueTyping, typingRecovery]);
+    if (!installed)
+      setRecovery(
+        parkUninstalledTypingDraft(props.draftKey, typingRecovery, props.projectRecovery),
+      );
+  }, [editor, endLoading, props.draftKey, props.projectRecovery, queueTyping, typingRecovery]);
 
   const fieldContext = {
     reportDraft,
@@ -8013,6 +9328,9 @@ function LatexVisualEditorReady(
     },
   };
   const renameLabelRef = useRef<(before: string, after: string, fieldId?: string) => boolean>(
+    () => false,
+  );
+  const pasteExactRef = useRef<(bytes: string, nodes: readonly JSONContent[]) => boolean>(
     () => false,
   );
   const renameLabel = useStableCallback((before: string, after: string, fieldId?: string) =>
@@ -8062,27 +9380,19 @@ function LatexVisualEditorReady(
         editor.commands.focus(undefined, { scrollIntoView: false });
         return;
       }
-      // The field's node view re-enables it in its own render: try for a few
-      // frames, and only while focus is still nowhere else.
+      // The field's node view re-enables it in its own render, in this task.
       const field = locked.element;
-      let frames = 0;
-      const restore = () => {
-        const active = document.activeElement;
-        if (active !== null && active !== document.body && active !== field) return;
-        const disabled = "disabled" in field && (field as { disabled?: boolean }).disabled === true;
-        if (disabled) {
-          frames += 1;
-          if (frames < 10) requestAnimationFrame(restore);
-          return;
-        }
-        field.focus({ preventScroll: true });
-        if (
-          locked.selection &&
-          (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement)
-        )
-          field.setSelectionRange(locked.selection[0], locked.selection[1]);
-      };
-      restore();
+      moveFocus(
+        () => {
+          if ("disabled" in field && (field as { disabled?: boolean }).disabled === true)
+            return null;
+          return locked.selection &&
+            (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement)
+            ? selectingField(field, locked.selection[0], locked.selection[1])
+            : field;
+        },
+        { afterRender: true, preventScroll: true },
+      );
     }
   }, [editor, surfaceReadOnly]);
 
@@ -8110,6 +9420,7 @@ function LatexVisualEditorReady(
       }
       return;
     }
+    restoredBytes.forget();
     cancelConversion.current?.();
     cancelConversion.current = null;
     accepted.current = null;
@@ -8123,7 +9434,7 @@ function LatexVisualEditorReady(
       window.dispatchEvent(
         new CustomEvent("scient-latex-checkpoint-fields", { detail: props.draftKey }),
       );
-      const fields = parkVisualFieldDrafts(draftKeyRef.current);
+      const fields = parkVisualFieldDrafts(draftKeyRef.current, false, props.projectRecovery);
       if (fields) setRecovery(fields);
 
       setNotice(sourceNotice);
@@ -8137,16 +9448,30 @@ function LatexVisualEditorReady(
     const unpublished = pendingSourceEdit.current;
     if (unpublished && unpublished.change.source !== props.source)
       setRecovery(
-        parkUnpublishedSource(props.draftKey, unpublished.change.source, sourceRevision.current),
+        parkUnpublishedSource(
+          props.draftKey,
+          unpublished.change.source,
+          sourceRevision.current,
+          props.projectRecovery,
+        ),
       );
     else {
       // Structural edits are admitted synchronously, but their checkpoint may
       // still be queued or waiting for a disk acknowledgement. Preserve that
       // buffer before installing an unrelated outside revision.
-      const checkpoint = readVisualDraftForSource(props.draftKey, currentSource.current);
+      const checkpoint = readVisualDraftForSource(
+        props.draftKey,
+        currentSource.current,
+        projectCheckpoint.current,
+      );
       if (checkpoint && checkpoint.source !== props.source)
         setRecovery(
-          parkUnpublishedSource(props.draftKey, checkpoint.source, checkpoint.baseRevision),
+          parkUnpublishedSource(
+            props.draftKey,
+            checkpoint.source,
+            checkpoint.baseRevision,
+            props.projectRecovery,
+          ),
         );
     }
     pendingSourceEdit.current = null;
@@ -8214,7 +9539,10 @@ function LatexVisualEditorReady(
   // stored work is judged against.
   const rereadStartupRecovery = useEffectEvent((..._changes: readonly unknown[]) => {
     if (!rereadStartup || props.source !== currentSource.current) return;
-    const next = readStartupRecovery(props.draftKey, { source: props.source });
+    const next = readStartupRecovery(props.draftKey, {
+      source: props.source,
+      project: props.projectRecovery,
+    });
     setRereadStartup(false);
     setTypingRecovery(typingToReinstall(next));
     setRecovery(next.recovery);
@@ -8315,63 +9643,115 @@ function LatexVisualEditorReady(
       composingFields.current.clear();
     };
   }, [editor, installProjection]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the finish-editing callback with the parent registry until unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- gives the editor focus a menu command left with nobody, in the command's task
   useLayoutEffect(() => {
-    registerFinishEditing?.(() => {
-      if (editor?.view.composing) return false;
-      const scope = editor?.view.dom.closest(".scient-latex-visual-workspace") ?? editor?.view.dom;
-      for (const field of composingFields.current) {
-        if (field instanceof globalThis.Node && scope?.contains(field)) return false;
-        composingFields.current.delete(field);
-      }
-      editor?.view.dom
-        .querySelectorAll("[data-table-cell]")
-        .forEach((field) => field.dispatchEvent(new Event("scient-latex-flush-field")));
-      const field = document.activeElement;
+    if (!editor) return;
+    const scope = editor.view.dom.closest(".scient-latex-visual-workspace") ?? editor.view.dom;
+    // A menu command is one undo step, apart from typing before and after it.
+    const starts = () => closeUndoStep(editor);
+    const ran = () => {
+      closeUndoStep(editor);
+      if (editor.isDestroyed || !editor.isEditable) return;
+      const active = document.activeElement;
       if (
-        field instanceof HTMLElement &&
-        editor?.view.dom.closest(".scient-latex-visual-workspace")?.contains(field)
+        isTextTarget(active) ||
+        (active && active !== document.body && !active.closest("[role=menu]"))
       )
-        field.blur();
-      editor?.commands.blur();
-      activeMath.get()?.dismiss();
-      const typingFinished = flushTypingRef.current();
-      const sourceFinished = flushSourceEditRef.current();
-      const rawFinished = finishRawCheckpoint.current();
-      return typingFinished && sourceFinished && rawFinished && pendingFields.current.size === 0;
-    });
-    return () => registerFinishEditing?.(null);
-  }, [editor, registerFinishEditing, activeMath]);
-
+        return;
+      // Let a command that opened a field take focus before falling back to prose.
+      moveFocus(
+        () => {
+          if (editor.isDestroyed) return null;
+          return {
+            dom: editor.view.dom,
+            focus() {
+              const selection = editor.state.selection;
+              if (selection instanceof NodeSelection && selection.node.isBlock) {
+                const edge = selection.$to;
+                editor.view.dispatch(
+                  editor.state.tr.setSelection(
+                    Selection.findFrom(edge, 1, true) ?? new GapCursor(edge),
+                  ),
+                );
+              }
+              editor.view.focus();
+            },
+          };
+        },
+        { afterRender: true },
+      );
+    };
+    scope.addEventListener(WRITING_COMMAND_STARTS, starts);
+    scope.addEventListener(WRITING_COMMAND_RAN, ran);
+    return () => {
+      scope.removeEventListener(WRITING_COMMAND_STARTS, starts);
+      scope.removeEventListener(WRITING_COMMAND_RAN, ran);
+    };
+  }, [editor]);
   const registerBackgroundCommit = props.registerBackgroundCommit;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the background-commit inspector with the parent registry until unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register both ways of publishing pending editor input until unmount
   useLayoutEffect(() => {
     const composing = () => {
       if (editor?.view.composing) return true;
       const scope = editor?.view.dom.closest(".scient-latex-visual-workspace") ?? editor?.view.dom;
-      return [...composingFields.current].some(
-        (field) => field instanceof globalThis.Node && scope?.contains(field) === true,
-      );
+      for (const field of composingFields.current) {
+        if (field instanceof globalThis.Node && scope?.contains(field)) return true;
+        composingFields.current.delete(field);
+      }
+      return false;
     };
+    const flushCells = () =>
+      editor?.view.dom
+        .querySelectorAll("[data-table-cell]")
+        .forEach((field) => field.dispatchEvent(new Event("scient-latex-flush-field")));
     const state = (): LatexInputState =>
       composing() ? "composing" : pendingFields.current.size > 0 ? "unconverted" : "clean";
+    registerFinishEditing?.((reason) => {
+      if (composing()) return false;
+      flushCells();
+      // Save and the following build can both finish input. Blurring prose
+      // schedules a selection clear that swallows the next key after Save.
+      const field = document.activeElement;
+      if (reason !== "save" || field !== editor?.view.dom) {
+        if (
+          field instanceof HTMLElement &&
+          editor?.view.dom.closest(".scient-latex-visual-workspace")?.contains(field)
+        )
+          field.blur();
+        editor?.commands.blur();
+      } else if (editor) {
+        // Prose keeps focus: drop a wrapper emptied by deletion as its blur would.
+        finishLatexWrapperTyping(editor.view);
+      }
+      activeMath.get()?.dismiss();
+      const typingFinished = flushTyping();
+      const sourceFinished = flushSourceEdit();
+      const rawFinished = finishRawCheckpoint.current();
+      return typingFinished && sourceFinished && rawFinished && pendingFields.current.size === 0;
+    });
     registerBackgroundCommit?.({
       inspect: state,
       commit: () => {
         if (composing()) return "composing";
-        // The publications each field and the typing task make on their own
-        // when idle: nothing is blurred, dismissed or closed.
-        editor?.view.dom
-          .querySelectorAll("[data-table-cell]")
-          .forEach((field) => field.dispatchEvent(new Event("scient-latex-flush-field")));
+        flushCells();
         activeMath.get()?.flush();
-        flushTypingRef.current();
-        flushSourceEditRef.current();
+        flushTyping();
+        flushSourceEdit();
         return state();
       },
     });
-    return () => registerBackgroundCommit?.(null);
-  }, [editor, registerBackgroundCommit, activeMath]);
+    return () => {
+      registerFinishEditing?.(null);
+      registerBackgroundCommit?.(null);
+    };
+  }, [
+    editor,
+    registerFinishEditing,
+    registerBackgroundCommit,
+    activeMath,
+    flushTyping,
+    flushSourceEdit,
+  ]);
 
   const onEditingChange = props.onEditingChange;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports editing ended to the parent through its imperative callback on unmount
@@ -8389,7 +9769,7 @@ function LatexVisualEditorReady(
         setNotice(gt`Use inline math inside a table cell.`);
         return;
       }
-      insertVisualMath(target, display && target === editor, tex);
+      insertOpenedMath(target, display && target === editor, tex);
     }
   };
   const openMathPicker = (kind: "matrix" | "symbols") => {
@@ -8447,8 +9827,9 @@ function LatexVisualEditorReady(
           : insertion.action === "moveToSubscript"
             ? "{}_{}"
             : insertion.tex.replace(/#[0-9?]/gu, "{}");
-      insertVisualMath(target.editor, insertion.display && target.editor === editor, source);
-    } else target.editor.view.focus();
+      insertOpenedMath(target.editor, insertion.display && target.editor === editor, source);
+      closeUndoStep(target.editor);
+    } else moveFocus(() => (target.editor.isDestroyed ? null : target.editor.view));
   };
   const alignedEquations = () => {
     if (readOnly) return;
@@ -8457,7 +9838,7 @@ function LatexVisualEditorReady(
     else if (editor) {
       const tex = alignedMathBody("{}");
       const target = latexEditingTarget(editor);
-      insertVisualMath(
+      insertOpenedMath(
         target,
         target === editor,
         tex,
@@ -8480,12 +9861,28 @@ function LatexVisualEditorReady(
       );
       return false;
     }
+    if (nodes.length) {
+      closeUndoStep(editor);
+      openInsertedObject(editor);
+    }
     return nodes.length > 0;
   };
   const captureInsertion = () => {
-    if (!editor || textReadOnly || !flushTypingRef.current()) return false;
+    if (!editor || textReadOnly || !flushTyping()) return false;
     insertionTarget.current = { doc: editor.state.doc, selection: editor.state.selection };
     return true;
+  };
+  /**
+   * Leaving a dialog or popup: the editor takes focus back, at the insertion point the
+   * command saved, in the task of the key that left; a press elsewhere keeps its focus.
+   */
+  const returnToEditor = (outside: boolean) => {
+    if (outside) {
+      insertionTarget.current = null;
+      return;
+    }
+    if (restoreInsertion() || !editor || editor.isDestroyed) return;
+    moveFocus(() => (editor.isDestroyed ? null : editor.view));
   };
   const restoreInsertion = () => {
     const target = insertionTarget.current;
@@ -8498,7 +9895,7 @@ function LatexVisualEditorReady(
       return false;
     }
     editor.view.dispatch(editor.state.tr.setSelection(target.selection));
-    editor.view.focus();
+    moveFocus(() => (editor.isDestroyed ? null : editor.view));
     return true;
   };
   const openReferences = (mode: "reference" | "citation") => {
@@ -8552,6 +9949,197 @@ function LatexVisualEditorReady(
     if (captureInsertion()) setBibliographyDialog({ open: true });
   };
 
+  // `caret`: a position in the new document, or its selection. Set in the edit's own transaction,
+  // since an object selected even for a moment opens its field and takes the next keys.
+  // `quiet`: a refusal is not reported, because the writer asked for no source change.
+  const commitDocumentSource = (
+    edit: LatexSourceEdit,
+    owner?: string,
+    caret?: number | ((doc: ProseMirrorNode) => Selection),
+    quiet = false,
+  ) => {
+    if (!editor || readOnly || !commitTyping() || currentSource.current !== edit.source)
+      return false;
+    if (
+      [...pendingFields.current].some(
+        (key) => ![owner, "ordinary-text", "source-publication"].includes(key),
+      )
+    ) {
+      if (!quiet)
+        setNotice(gt`Finish or cancel the other open field draft before changing document setup.`);
+      return false;
+    }
+    if (!edit.patches.length && !edit.root?.patches.length) return true;
+    const source = applyDocumentSourcePatches(edit.source, edit.patches);
+    // A referenced label that stays keeps what numbers it, and no key is defined twice.
+    if (
+      latexMovesReferencedLabel(edit.source, source, edit.patches) ||
+      latexRepeatsLabel(edit.source, source)
+    ) {
+      if (!quiet) setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+      return false;
+    }
+    const setup = currentSetupSource.current === edit.source ? source : currentSetupSource.current;
+    const projected = projectLatexVisualDocument(source, 0, setup);
+    const content = editor.schema.nodeFromJSON(projected.content).content;
+    const before = editor.state.doc;
+    const history: LatexSourceHistory = { edit, inverse: null };
+    const tr = closeHistory(editor.state.tr).step(
+      new LatexSourceStep(0, before.content.size, new Slice(content, 0, 0), history),
+    );
+    const selection =
+      caret === undefined
+        ? latexProjectionSelection(before, tr.doc, editor.state.selection)
+        : typeof caret === "function"
+          ? caret(tr.doc)
+          : Selection.near(tr.doc.resolve(Math.min(caret, tr.doc.content.size)));
+    tr.setSelection(selection);
+    const refused = refusedChanges.current;
+    quietAdmission.current = quiet;
+    try {
+      editor.view.dispatch(tr);
+    } catch (error) {
+      quietAdmission.current = false;
+      throw error;
+    }
+    quietAdmission.current = false;
+    editor.view.dispatch(closeHistory(editor.state.tr));
+    return refusedChanges.current === refused && history.inverse !== null && flushSourceEdit();
+  };
+  /** The current source blocks, for formatting written around their exact bytes. */
+  const formattingSource = (): LatexBlockSource | null => {
+    const document = projection.current;
+    if (document.source !== currentSource.current) return null;
+    const resolveOwner = props.resolveSourceOwner;
+    return {
+      projection: document,
+      setup: document.setup ?? currentSetupSource.current,
+      ...(resolveOwner
+        ? { owns: (from: number, to: number) => resolveOwner(document.source, from, to) !== null }
+        : {}),
+    };
+  };
+  /**
+   * Commits a block format for top-level children `first` to `last`, if it can be written exactly,
+   * keeping the selection in their text. `prefix`: typed characters the format removes, quietly.
+   */
+  const formatBlocks = (
+    first: number,
+    last: number,
+    plan: (context: LatexBlockSource, target: LatexBlockTarget) => LatexSourceEdit | null,
+    prefix?: string,
+  ) => {
+    if (!editor || textReadOnly || !commitTyping()) return false;
+    const context = formattingSource();
+    const { doc, selection } = editor.state;
+    const target = context && latexBlockTarget(doc, context.projection, first, last);
+    const edit = target && plan(context, target);
+    if (!edit) return false;
+    // Counted in source blocks: an empty paragraph Enter made is not in the new document.
+    const from = target.index;
+    const below = context.projection.blocks.length - from - target.count;
+    return commitDocumentSource(
+      edit,
+      undefined,
+      (after) =>
+        latexFormattedSelection(
+          doc,
+          after,
+          selection,
+          { first, last, from, to: after.childCount - below },
+          prefix?.length,
+        ),
+      prefix !== undefined,
+    );
+  };
+  /** Top-level paragraphs as a heading, list or quote, written around their exact source. */
+  const formatParagraphs = (format: LatexParagraphFormat) => {
+    const paragraphs = editor ? latexParagraphSelection(editor.state) : null;
+    if (!editor || !paragraphs) return null;
+    const changed = formatBlocks(paragraphs.first, paragraphs.last, (context, target) =>
+      latexParagraphFormatEdit(context, target, format),
+    );
+    if (changed) editor.view.focus();
+    return changed;
+  };
+  /**
+   * The selected paragraphs or items of one top-level heading, quote or list as plain
+   * paragraphs, written by removing only the wrapper. Null when the selection lifts none.
+   */
+  const unwrapBlock = (types: readonly string[]) => {
+    const lift = editor && latexUnwrapSelection(editor.state, types);
+    if (!editor || !lift) return null;
+    const changed = formatBlocks(lift.index, lift.index, (context, target) =>
+      latexBlockUnwrapEdit(context, target, lift.children),
+    );
+    if (changed) editor.view.focus();
+    return changed;
+  };
+  // Whether Paragraph and No list can lift the selection: null when they would not lift it or the
+  // list command does, false only when the lift's own plan fails.
+  const unwrapChoices = useEditorState({
+    editor,
+    selector: ({ editor: current }) => {
+      const lifts = (types: readonly string[]) => {
+        const lift = current && latexUnwrapSelection(current.state, types);
+        if (!current || !lift) return null;
+        const context = formattingSource();
+        if (!context) return true;
+        const target = latexBlockTarget(
+          current.state.doc,
+          context.projection,
+          lift.index,
+          lift.index,
+        );
+        const plan = target && latexBlockUnwrapPlan(context, target, lift.children);
+        // The numbered items after the lift need a start only the list command writes.
+        return plan === "numbering" ? null : Boolean(plan);
+      };
+      return { text: lifts(["heading", "blockquote"]), list: lifts(["bulletList", "orderedList"]) };
+    },
+  });
+  // The menus' choices for the selection; null while there is no editor.
+  const textBlock = useEditorState({
+    editor,
+    selector: ({ editor: current }) =>
+      current ? latexTextBlockChoices(current.state, formattingSource) : null,
+  });
+  const paragraphFormats = useEditorState({
+    editor,
+    selector: ({ editor: current }) =>
+      current
+        ? latexParagraphFormatChoices(current.state, formattingSource, !newHeadingNumbered)
+        : null,
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the typing shortcut plugin's host on this render's callbacks
+  useLayoutEffect(() => {
+    typingShortcutHost.current = {
+      documentClass: () =>
+        editBlocked.current || textReadOnly
+          ? null
+          : latexVisualLayoutProfile(currentSetupSource.current).documentClass,
+      convert: (index, shortcut, prefix) => {
+        const format = latexTypingShortcutFormat(shortcut, !newHeadingNumbered);
+        const current = editorRef.current;
+        if (
+          !current ||
+          !formatBlocks(
+            index,
+            index,
+            (context, target) => latexParagraphFormatEdit(context, target, format, prefix),
+            prefix,
+          )
+        )
+          return false;
+        // Backspace can give the prefix back.
+        current.view.dispatch(
+          current.state.tr.setMeta(latexTypingShortcutKey, true).setMeta("addToHistory", false),
+        );
+        return true;
+      },
+      undo: () => editorRef.current?.commands.undo() ?? false,
+    };
+  });
   const selectedRichText = () => {
     if (!editor || !(editor.state.selection instanceof NodeSelection)) return null;
     const selection = editor.state.selection;
@@ -8594,6 +10182,7 @@ function LatexVisualEditorReady(
         .run();
       return;
     }
+    if (formatParagraphs({ kind: "heading", level, unnumbered }) !== null) return;
     const referenceLabel = editor?.isActive("heading")
       ? (editor.getAttributes("heading").referenceLabel ?? null)
       : null;
@@ -8602,14 +10191,26 @@ function LatexVisualEditorReady(
 
   const setListStyle = (target: LatexListType | null) => {
     if (!editor || textReadOnly) return false;
-    const changed = changeLatexList(editor, target);
-    if (changed && target === "description") {
-      requestAnimationFrame(() => {
-        if (!(editor.state.selection instanceof NodeSelection)) return;
-        const element = editor.view.nodeDOM(editor.state.selection.from);
-        if (element instanceof HTMLElement)
-          element.querySelector<HTMLInputElement>("input[data-description-item-label]")?.focus();
-      });
+    const changed =
+      (target === "bulletList" || target === "orderedList"
+        ? formatParagraphs({ kind: "list", list: target })
+        : target === null
+          ? unwrapChoices?.list === null
+            ? null
+            : unwrapBlock(["bulletList", "orderedList"])
+          : null) ?? changeLatexList(editor, target);
+    // The new list's first label takes focus in this task, so the next keys reach it.
+    if (changed && target === "description" && editor.state.selection instanceof NodeSelection) {
+      const position = editor.state.selection.from;
+      openFieldNow(
+        () => {},
+        () => {
+          const element = editor.view.nodeDOM(position);
+          return element instanceof HTMLElement
+            ? element.querySelector<HTMLInputElement>("input[data-description-item-label]")
+            : null;
+        },
+      );
     }
     if (!changed)
       setNotice(
@@ -8630,12 +10231,37 @@ function LatexVisualEditorReady(
           { type: "blockquote", content: [paragraphContent(rich.text)] },
         )
         .run();
-    } else if (!editor.isActive("blockquote")) editor.chain().focus().toggleBlockquote().run();
+    } else if (formatParagraphs({ kind: "quote" }) !== null) return;
+    else if (!editor.isActive("blockquote")) editor.chain().focus().toggleBlockquote().run();
+  };
+
+  /** Wraps the selected paragraphs in `environment`, or removes their wrapper for null. */
+  const setTextBlockEnvironment = (environment: LatexTextBlockEnvironment | null) => {
+    if (!editor || !flushTyping()) return;
+    const target = latexTextBlockSelection(editor.state);
+    // Where the caret is in the first block, kept when that block becomes a field.
+    const caret = editor.state.selection.$head;
+    const offset = caret.depth === 1 ? caret.parentOffset : 0;
+    if (
+      !target ||
+      target.environment === environment ||
+      !formatBlocks(target.first, target.last, (context, blocks) =>
+        latexTextBlockEnvironmentEdit(context, blocks, environment),
+      )
+    )
+      return;
+    // A block that became an object (a quotation) is typed in through its field.
+    if (editor.state.selection instanceof NodeSelection) openInsertedObject(editor, offset);
+    else editor.view.focus();
   };
 
   const setStandardStyle = () => {
     if (!editor) return;
     const selection = editor.state.selection;
+    if (textBlock?.environment) {
+      setTextBlockEnvironment(null);
+      return;
+    }
     if (selection instanceof NodeSelection && selection.node.type.name === "latexRichPreview") {
       const attrs = selection.node.attrs;
       if (
@@ -8657,6 +10283,8 @@ function LatexVisualEditorReady(
         .run();
       return;
     }
+    // A heading or quote keeps its content's bytes; the wrapper alone goes, or nothing changes.
+    if (unwrapBlock(["heading", "blockquote"]) !== null) return;
     editor.chain().focus().clearNodes().setParagraph().run();
   };
 
@@ -8664,34 +10292,17 @@ function LatexVisualEditorReady(
     const source = latexVisualTableSource(rows, columns, "grid");
     const table = projectLatexVisualDocument(source).content.content?.[0];
     if (!table) return;
-    if (!editor || textReadOnly || !insertLatexBlock(editor, table)) return;
+    if (!editor || textReadOnly) return;
+    // Focused now, the insert's own focus has no frame-late focus to take from the cell.
+    editor.view.focus();
+    if (!insertLatexBlock(editor, table)) return;
     const inserted = editor.state.selection;
     if (!(inserted instanceof NodeSelection)) return;
-    const position = inserted.from;
-    // The atom remains the source-edit anchor. Move actual focus into its first
-    // cell once React has mounted the inline editor, clearing whole-table paint.
-    let attempts = 0;
-    const focusFirstCell = () => {
-      if (
-        editor.isDestroyed ||
-        editor.state.selection.from !== position ||
-        editor.state.doc.nodeAt(position)?.attrs.kind !== "table"
-      )
-        return;
-      const dom = editor.view.nodeDOM(position);
-      const field =
-        dom instanceof HTMLElement
-          ? dom.querySelector<HTMLElement>('[data-table-cell="0-0"]')
-          : null;
-      const inner = (field as (HTMLElement & { editor?: Editor }) | null)?.editor;
-      if (inner) inner.commands.focus("start");
-      else if (field) field.focus({ preventScroll: true });
-      else {
-        attempts += 1;
-        if (attempts < 10) requestAnimationFrame(focusFirstCell);
-      }
-    };
-    requestAnimationFrame(focusFirstCell);
+    // The atom remains the source-edit anchor. Its first cell takes focus in this task,
+    // so the next keys type into it instead of replacing the table.
+    withSelectedNodeView(editor, '[data-table-cell="0-0"]', (cell) =>
+      focusInlineField(cell, "start"),
+    );
   };
   useDocumentQuoteTarget(
     props.environmentId && props.cwd && props.relativePath && editor
@@ -8741,6 +10352,7 @@ function LatexVisualEditorReady(
         },
       })
       .run();
+    if (editor) closeUndoStep(editor);
   };
   const inlineInsertReason =
     editor &&
@@ -8886,7 +10498,6 @@ function LatexVisualEditorReady(
       run: () => {
         const source = selectionInlineSource();
         if (source === null || !captureInsertion()) return;
-        pendingLink.current = null;
         setLinkDialog({
           open: true,
           text: editor!.state.doc.textBetween(
@@ -8899,7 +10510,12 @@ function LatexVisualEditorReady(
     },
     {
       id: "footnote",
-      disabledReason: inlineInsertReason,
+      // Like Link, Footnote is offered only where its note can open.
+      disabledReason:
+        inlineInsertReason ??
+        (editor && !editor.state.selection.$from.sameParent(editor.state.selection.$to)
+          ? gt`Select text within one paragraph, or place the cursor in text, to add a footnote.`
+          : undefined),
       label: gt`Footnote`,
       description: gt`Add a note to this text`,
       group: "References",
@@ -8913,7 +10529,9 @@ function LatexVisualEditorReady(
           return;
         }
         const argument = source === "\\par" ? "" : source;
-        editor
+        // Restore the document selection before inserting the note.
+        moveFocus(() => (editor.isDestroyed ? null : editor.view));
+        const inserted = editor
           .chain()
           .focus()
           .command(({ tr }) => {
@@ -8929,6 +10547,12 @@ function LatexVisualEditorReady(
             return true;
           })
           .run();
+        if (!inserted) return;
+        // The note's text field opens and takes focus in this task, so the next keys
+        // type into the note instead of replacing it.
+        withSelectedNodeView(editor, "[data-prose-command]", (note) =>
+          note.dispatchEvent(new Event(LATEX_EDIT_FOOTNOTE_TEXT)),
+        );
       },
     },
     ...(
@@ -9111,51 +10735,17 @@ function LatexVisualEditorReady(
       execute: (id) => shortcutAction(id),
     });
   }, [editor, shortcutAction]);
-  const commitDocumentSource = (edit: LatexSourceEdit, owner?: string, caret?: number) => {
-    if (
-      !editor ||
-      readOnly ||
-      !flushTypingRef.current() ||
-      !flushSourceEditRef.current() ||
-      currentSource.current !== edit.source
-    )
-      return false;
-    if (
-      [...pendingFields.current].some(
-        (key) => ![owner, "ordinary-text", "source-publication"].includes(key),
-      )
-    ) {
-      setNotice(gt`Finish or cancel the other open field draft before changing document setup.`);
-      return false;
-    }
-    if (!edit.patches.length && !edit.root?.patches.length) return true;
-    const source = applyDocumentSourcePatches(edit.source, edit.patches);
-    const setup = currentSetupSource.current === edit.source ? source : currentSetupSource.current;
-    const projected = projectLatexVisualDocument(source, 0, setup);
-    const content = editor.schema.nodeFromJSON(projected.content).content;
-    const before = editor.state.doc;
-    const history: LatexSourceHistory = { edit, inverse: null };
-    const tr = closeHistory(editor.state.tr).step(
-      new LatexSourceStep(0, before.content.size, new Slice(content, 0, 0), history),
-    );
-    const selection =
-      caret === undefined
-        ? latexProjectionSelection(before, tr.doc, editor.state.selection)
-        : Selection.near(tr.doc.resolve(Math.min(caret, tr.doc.content.size)));
-    tr.setSelection(selection);
-    const refused = refusedChanges.current;
-    editor.view.dispatch(tr);
-    editor.view.dispatch(closeHistory(editor.state.tr));
-    return (
-      refusedChanges.current === refused && history.inverse !== null && flushSourceEditRef.current()
-    );
-  };
   const renameDocumentLabel = (before: string, after: string, fieldId?: string) => {
-    if (!editor || !flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+    if (!editor || !commitTyping()) return false;
     const expected = currentSource.current;
     const result = renameLatexLabel(expected, before, after);
     if ("error" in result) {
       setNotice(result.error);
+      return false;
+    }
+    // A reference inside source Visual cannot edit is renamed in Source, or not at all.
+    if (!latexSourceEditKeepsLocks(projection.current, result.edit)) {
+      setNotice(gt`This label is also used in LaTeX source. Rename it in Source.`);
       return false;
     }
     const { from, to } = editor.state.selection;
@@ -9167,12 +10757,67 @@ function LatexVisualEditorReady(
     setNotice(null);
     return true;
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the rename label callback for the title block to call
+  /** Pasted bytes written where typing at the caret goes, when the result reads as `nodes` there. */
+  const pasteExactSource = (bytes: string, nodes: readonly JSONContent[]) => {
+    if (!editor || !commitTyping()) return false;
+    const { state } = editor;
+    const fragment = ProseMirrorFragment.fromArray(
+      nodes.map((node) => editor.schema.nodeFromJSON(node)),
+    );
+    const expected = state.tr.replaceSelection(new Slice(fragment, 0, 0));
+    const marked = state.tr.insertText(LATEX_PASTE_MARKER);
+    const content = pendingVisualContent(marked.doc, state.doc);
+    const typed =
+      content &&
+      applyDocumentChange.current(currentSource.current, projection.current, content, {
+        origins: latexBlockOrigins(
+          latexEditsAfter(editRanges.current, [marked]),
+          marked.doc,
+          projection.current.blocks.length,
+        ),
+      });
+    const pasted = latexPasteAtCut(
+      { bytes, typed: typed?.edit ?? null, nodes },
+      lastCut.current,
+      LATEX_PASTE_MARKER,
+    );
+    const edit = latexExactPasteEdit(
+      pasted.bytes,
+      currentSetupSource.current,
+      pasted.typed,
+      pasted.nodes,
+      props.canEditRoot === true ? (currentSnapshot.current.rootSource ?? null) : null,
+    );
+    return !!edit && commitDocumentSource(edit, undefined, expected.selection.from);
+  };
+  /** Whole items taken out, put between items at a position, or both; refused outside a list. */
+  const carryListItems = (removed: LatexCarriedItems | null, put: LatexItemsPut | null) => {
+    if (!editor || !commitTyping()) return false;
+    const source = currentSource.current;
+    const place = put
+      ? latexItemPlace(editor.state.doc, put.position, projection.current, source, put.opener)
+      : null;
+    const edit =
+      place === "other" || (put && place === null)
+        ? null
+        : latexCarriedItemsEdit(
+            source,
+            put?.bytes ?? "",
+            removed,
+            place,
+            currentSetupSource.current,
+          );
+    if (!edit) setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+    return !!edit && commitDocumentSource(edit);
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps refs mirroring the rename label and exact paste callbacks for the title block and paste to call
   useLayoutEffect(() => {
     renameLabelRef.current = renameDocumentLabel;
+    pasteExactRef.current = pasteExactSource;
+    carryItems.current = carryListItems;
   });
   const addTitleBlock = () => {
-    if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
+    if (!commitTyping()) return;
     const expected = currentSource.current;
     const prepared = prepareLatexDocumentTitle(expected);
     if (!prepared) {
@@ -9181,10 +10826,10 @@ function LatexVisualEditorReady(
       );
       return;
     }
-    if (commitDocumentSource(prepared.edit)) openTitleField("title");
+    if (commitDocumentSource(prepared.edit)) focusTitleField("title");
   };
   const openTitleField = (field: "title" | "author" | "date") => {
-    if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
+    if (!commitTyping()) return;
     const title = projection.current.blocks.find((block) => block.node.attrs?.kind === "title");
     if (!title) {
       if (!props.source.includes("\\begin{document}") && props.onOpenRoot) {
@@ -9196,20 +10841,35 @@ function LatexVisualEditorReady(
       );
       return;
     }
-    requestAnimationFrame(() => {
-      const root = editor?.view.dom.querySelector<HTMLElement>(".scient-latex-title-preview");
-      const target = root?.querySelector<HTMLTextAreaElement>(`[aria-label="Document ${field}"]`);
-      if (target?.disabled) {
-        setTitleHelp(
-          `This ${field} contains custom formatting. Edit its LaTeX to preserve that formatting.`,
-        );
-        return;
-      }
-      root?.dispatchEvent(new CustomEvent("scient-latex-edit-title", { detail: field }));
-    });
+    focusTitleField(field);
+  };
+  // A title block just added renders a microtask late; its field opens and takes focus
+  // once it has, still in this task.
+  const focusTitleField = (field: "title" | "author" | "date") => {
+    let asked: HTMLElement | null = null;
+    moveFocus(
+      () => {
+        const root = editor?.view.dom.querySelector<HTMLElement>(".scient-latex-title-preview");
+        if (!root) return null;
+        const target = root.querySelector<HTMLTextAreaElement>(`[aria-label="Document ${field}"]`);
+        if (asked !== root) {
+          asked = root;
+          if (target?.disabled) {
+            setTitleHelp(
+              `This ${field} contains custom formatting. Edit its LaTeX to preserve that formatting.`,
+            );
+            return null;
+          }
+          root.dispatchEvent(new CustomEvent("scient-latex-edit-title", { detail: field }));
+        }
+        const active = root.ownerDocument.activeElement;
+        return active instanceof HTMLElement && root.contains(active) ? active : null;
+      },
+      { afterRender: true, preventScroll: true },
+    );
   };
   const openReferenceManager = useStableCallback((key?: string) => {
-    if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
+    if (!commitTyping()) return;
     setReferencesRequest((previous) => ({
       ...(key ? { key } : {}),
       sequence: previous.sequence + 1,
@@ -9218,7 +10878,7 @@ function LatexVisualEditorReady(
   });
   const applyBibliographyDocument = useStableCallback(
     async (id: string, expected: string, next: string) => {
-      if (readOnly || !flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+      if (readOnly || !commitTyping()) return false;
       if ([...pendingFields.current].some((field) => field !== "references")) {
         setNotice(gt`Finish the current document field before saving a reference.`);
         return false;
@@ -9274,13 +10934,8 @@ function LatexVisualEditorReady(
       apply: (expected, next) => applyBibliographyDocument("root", expected, next),
     });
   }
-  const openReferenceManagerRef = useRef(openReferenceManager);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the reference-manager opener for the references context to call
-  useLayoutEffect(() => {
-    openReferenceManagerRef.current = openReferenceManager;
-  }, [openReferenceManager]);
   const referencesContext = {
-    open: (key?: string) => openReferenceManagerRef.current(key),
+    open: openReferenceManager,
     entries: referenceCatalog,
     citationOpener,
   };
@@ -9291,9 +10946,7 @@ function LatexVisualEditorReady(
       return (
         selection instanceof NodeSelection &&
         selection.node.type.name === "latexInlineCommand" &&
-        ["cite", "citep", "citet", "parencite", "textcite", "citeauthor", "citeyear"].includes(
-          String(selection.node.attrs.name),
-        )
+        latexCitationParts(String(selection.node.attrs.raw ?? "")) !== null
       );
     },
   });
@@ -9305,7 +10958,7 @@ function LatexVisualEditorReady(
    */
   const ensureResultPreambleLine = (line: string, present: RegExp) => {
     if (!editor || readOnly || !resultSelectionReady()) return false;
-    if (!flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+    if (!commitTyping()) return false;
     if (present.test(currentSetupSource.current ?? "")) return true;
     const expected = currentSource.current;
     const root = currentSnapshot.current.rootSource;
@@ -9365,7 +11018,7 @@ function LatexVisualEditorReady(
         settingsSourceAfterClose.current = true;
       }}
       onApply={(draft, original) => {
-        if (!flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+        if (!commitTyping()) return false;
         const expected = currentSource.current;
         const root = currentSnapshot.current.rootSource;
         const ownRoot = root == null || root === expected;
@@ -9389,11 +11042,7 @@ function LatexVisualEditorReady(
     selector: ({ editor: current }) =>
       current ? latexEquationReferencesKey.getState(current.state)?.titlePage === true : false,
   });
-  const headingStyles = LATEX_HEADING_STYLES.filter(
-    (style) =>
-      style.command !== "chapter" ||
-      /^(?:report|book|memoir|scrreprt|scrbook)$/u.test(layout.documentClass),
-  );
+  const headingStyles = latexDocumentHeadingStyles(layout.documentClass);
   void editorRevision;
   const outline = editor ? latexNavigationEntries(editor.state.doc) : [];
   // `key` identifies where the caret is; `label` is what the footer and screen readers say.
@@ -9409,6 +11058,8 @@ function LatexVisualEditorReady(
       return at("Equation", caretGt`Equation`);
     const contentLabel = (item: ProseMirrorNode) => {
       const kind = item.attrs.layout?.kind;
+      if (kind === "slideTitle") return at("Slide title", caretGt`Slide title`);
+      if (kind === "slide") return at("Slide", caretGt`Slide`);
       return kind === "sourceColumns"
         ? at("Columns", caretGt`Columns`)
         : kind === "macroHeading"
@@ -9447,13 +11098,6 @@ function LatexVisualEditorReady(
       return at("List", caretGt`List`);
     return at("Body text", gt`Body text`);
   })();
-  const notifyLayoutConfig = useEffectEvent((..._changes: readonly unknown[]) => {
-    editor?.view.dom.dispatchEvent(new Event("scient-latex-layout-config"));
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes the layout configuration into the editor plugin state
-  useLayoutEffect(() => {
-    notifyLayoutConfig(editor, layout);
-  }, [editor, layout]);
   const pageHeight = layout.paperHeightIn * CSS_PIXELS_PER_INCH;
   const paperWidth = layout.paperWidthIn * CSS_PIXELS_PER_INCH;
   const landscapePages = (() => {
@@ -9462,6 +11106,38 @@ function LatexVisualEditorReady(
     return contains(initial.content);
   })();
   const canvasWidth = landscapePages ? Math.max(paperWidth, pageHeight) : paperWidth;
+  // Fit width never shows body text under 12 px. A narrower panel gets a page of its own
+  // width: the side margins shrink first, to 1 em, and then the text column.
+  const bodyPixels = (layout.fontSizePt * CSS_PIXELS_PER_INCH) / TEX_POINTS_PER_INCH;
+  const readableZoom = 12 / bodyPixels;
+  // A rotated sheet stays only where it fits readably; otherwise portrait pages keep
+  // the floor and a landscape region takes its own page at their width.
+  const rotate = landscapePages && fitZoom >= readableZoom;
+  const portraitZoom = rotate ? fitZoom : (fitZoom * canvasWidth) / paperWidth;
+  const screenPage: LatexScreenPage = (() => {
+    if (zoomMode !== "fit" || rotate || (!landscapePages && fitZoom >= readableZoom)) return null;
+    const { paperWidthIn, marginLeftIn, marginRightIn } = layout;
+    if (portraitZoom >= readableZoom) return { paperWidthIn, marginLeftIn, marginRightIn };
+    const width = (portraitZoom * paperWidth) / readableZoom;
+    const margins = (layout.marginLeftIn + layout.marginRightIn) * CSS_PIXELS_PER_INCH;
+    const kept = Math.min(margins, Math.max(2 * bodyPixels, width - (paperWidth - margins)));
+    const left = margins > 0 ? (layout.marginLeftIn * CSS_PIXELS_PER_INCH) / margins : 0.5;
+    return {
+      paperWidthIn: width / CSS_PIXELS_PER_INCH,
+      marginLeftIn: (kept * left) / CSS_PIXELS_PER_INCH,
+      marginRightIn: (kept * (1 - left)) / CSS_PIXELS_PER_INCH,
+    };
+  })();
+  const shownWidth = screenPage ? screenPage.paperWidthIn * CSS_PIXELS_PER_INCH : canvasWidth;
+  const notifyLayoutConfig = useEffectEvent((..._changes: readonly unknown[]) => {
+    shownPage.current = screenPage;
+    editor?.view.dom.dispatchEvent(new Event("scient-latex-layout-config"));
+  });
+  const screenPageKey = JSON.stringify(screenPage);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes the layout configuration into the editor plugin state
+  useLayoutEffect(() => {
+    notifyLayoutConfig(editor, layout, screenPageKey);
+  }, [editor, layout, screenPageKey]);
   const texPixels = (points: number) => `${(points * CSS_PIXELS_PER_INCH) / TEX_POINTS_PER_INCH}px`;
   const paperColors = Object.fromEntries(
     Object.entries(latexDocumentColors(mathSetupSource)).map(([name, value]) => [
@@ -9476,6 +11152,15 @@ function LatexVisualEditorReady(
     "--scient-latex-link-color": documentLinks.link,
     "--scient-latex-citation-color": documentLinks.citation,
     "--scient-latex-url-color": documentLinks.url,
+    "--scient-latex-link-frame": documentLinks.linkFrame,
+    "--scient-latex-url-frame": documentLinks.urlFrame,
+    "--scient-latex-citation-frame": documentLinks.citationFrame,
+    "--scient-latex-link-frame-width": documentLinks.frameWidth,
+    // A list in another file cannot be ordered against the main file's body.
+    ...latexListLabelStyle(
+      props.sourceSnapshot.setupSource,
+      props.sourceSnapshot.setupSource === props.sourceSnapshot.source,
+    ),
     ...Object.fromEntries(
       Object.entries(latexVisualFontMetrics(layout.baseFontPt)).flatMap(
         ([name, [size, baseline]]) => [
@@ -9499,14 +11184,15 @@ function LatexVisualEditorReady(
         [`--scient-latex-${kind}-nested-leftmargin`, `${(list.nested ?? list).leftMarginEm}em`],
       ]),
     ),
-    "--scient-latex-paper-width": `${paperWidth}px`,
-    "--scient-latex-canvas-width": `${canvasWidth}px`,
+    "--scient-latex-paper-width": `${screenPage ? shownWidth : paperWidth}px`,
+    "--scient-latex-canvas-width": `${shownWidth}px`,
+    ...(screenPage ? { "--scient-latex-landscape-width": "auto" } : {}),
     "--scient-latex-paper-height": `${pageHeight}px`,
     "--scient-latex-text-height": `calc(${pageHeight}px - ${layout.marginTopIn + layout.marginBottomIn}in)`,
     "--scient-latex-margin-top": `${layout.marginTopIn}in`,
-    "--scient-latex-margin-right": `${layout.marginRightIn}in`,
+    "--scient-latex-margin-right": `${screenPage?.marginRightIn ?? layout.marginRightIn}in`,
     "--scient-latex-margin-bottom": `${layout.marginBottomIn}in`,
-    "--scient-latex-margin-left": `${layout.marginLeftIn}in`,
+    "--scient-latex-margin-left": `${screenPage?.marginLeftIn ?? layout.marginLeftIn}in`,
     "--scient-latex-font-size": texPixels(layout.fontSizePt),
     "--scient-latex-normal-ex": texPixels(layout.fontSizePt * 0.43056),
     "--scient-latex-font-family": layout.fontFamily,
@@ -9520,8 +11206,10 @@ function LatexVisualEditorReady(
       documentLanguage.englishFont,
       '"KaTeX_Main", "Cambria", serif',
     ),
-    "--scient-latex-text-direction": documentLanguage.resolved ? documentLanguage.direction : "ltr",
-    "--scient-latex-paragraph-direction": documentLanguage.resolved
+    "--scient-latex-text-direction": documentLanguage.directionKnown
+      ? documentLanguage.direction
+      : "ltr",
+    "--scient-latex-paragraph-direction": documentLanguage.directionKnown
       ? documentLanguage.direction
       : "ltr",
     "--scient-latex-math-text-font":
@@ -9570,7 +11258,8 @@ function LatexVisualEditorReady(
     });
   }, [canvasWidth]);
 
-  const zoom = zoomMode === "fit" ? fitZoom : zoomMode;
+  const zoom =
+    zoomMode === "fit" ? (screenPage ? Math.max(readableZoom, portraitZoom) : fitZoom) : zoomMode;
   const readingNavigation = useStableCallback(() => {
     if (editor && !editor.isDestroyed) cancelLatexReadingPosition(editor.view);
   });
@@ -9638,21 +11327,83 @@ function LatexVisualEditorReady(
       return () => cancelLatexReadingPosition(view);
     }
     view.dom.setAttribute("data-latex-loading", "true");
-    // Nested fields cannot be entered while blocks are still arriving.
-    const refuseFocus = (event: Event) => {
-      if (event.target !== view.dom && event.target instanceof HTMLElement) event.target.blur();
+    // Typing, pasting or entering a nested field loads the rest at once, so
+    // the input lands; a key never waits for slices or is dropped. Blocks added
+    // above would move the content the input points at: the scroll keeps it in
+    // place, and a drop whose target cannot be kept under the pointer is refused.
+    const topOf = (position: number) => {
+      try {
+        return view.coordsAtPos(position).top;
+      } catch {
+        return null;
+      }
     };
-    view.dom.addEventListener("focusin", refuseFocus);
+    // A click in the same batch as the keys has moved the browser's caret, but
+    // the editor reads it only after this listener; loading maps the old one.
+    const readLiveSelection = () => {
+      const live = (view.root as Document).getSelection?.();
+      const { anchorNode, focusNode } = live ?? {};
+      if (!live || !anchorNode || !focusNode) return;
+      const inside = (node: globalThis.Node) => {
+        const element = node instanceof HTMLElement ? node : node.parentElement;
+        return element?.closest("[contenteditable]") === view.dom;
+      };
+      if (!inside(anchorNode) || !inside(focusNode)) return;
+      try {
+        const anchor = view.posAtDOM(anchorNode, live.anchorOffset);
+        const head = view.posAtDOM(focusNode, live.focusOffset);
+        const { selection, doc } = view.state;
+        if (selection.anchor === anchor && selection.head === head) return;
+        view.dispatch(
+          view.state.tr.setSelection(TextSelection.between(doc.resolve(anchor), doc.resolve(head))),
+        );
+      } catch {
+        // A point the editor does not draw keeps the editor's own selection.
+      }
+    };
+    const completeForInput = (event: Event) => {
+      const pointer =
+        event instanceof DragEvent ? { left: event.clientX, top: event.clientY } : null;
+      if (!pointer) readLiveSelection();
+      const target = pointer ? view.posAtCoords(pointer)?.pos : view.state.selection.head;
+      const top = target === undefined ? null : topOf(target);
+      const mapping = loader.complete();
+      const scroll = view.dom.closest<HTMLElement>(".scient-latex-visual-scroll");
+      const mapped = target === undefined || !mapping ? null : mapping.map(target);
+      const now = mapped === null ? null : topOf(mapped);
+      if (scroll && top !== null && now !== null) scroll.scrollTop += now - top;
+      if (mapped !== null) anchorLatexReadingLine(view, mapped, top);
+      if (pointer && (mapped === null || view.posAtCoords(pointer)?.pos !== mapped)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    };
+    const completeForField = (event: Event) => {
+      if (event.target === view.dom || !(event.target instanceof HTMLElement)) return;
+      loader.complete();
+      if (loadingPlan.current) event.target.blur();
+    };
+    const inputEvents = ["keydown", "beforeinput", "paste", "drop"] as const;
+    for (const type of inputEvents)
+      view.dom.addEventListener(type, completeForInput, { capture: true });
+    view.dom.addEventListener("focusin", completeForField);
+    const stopListening = () => {
+      for (const type of inputEvents)
+        view.dom.removeEventListener(type, completeForInput, { capture: true });
+      view.dom.removeEventListener("focusin", completeForField);
+    };
     syncZoomFrameRef.current();
     restoreLatexReadingPosition(readingKey, view, plan.start);
     const finish = () => {
       loadingPlan.current = null;
       stopLoading.current = null;
-      view.dom.removeEventListener("focusin", refuseFocus);
+      // The input that ended loading is applied before React renders again.
+      editBlocked.current = surfaceBlocked.current;
+      stopListening();
       view.dom.removeAttribute("data-latex-loading");
       setLoading(false);
     };
-    const cancel = loadLatexVisualDocument(editor, plan, {
+    const loader = loadLatexVisualDocument(editor, plan, {
       onDone: (complete) => {
         if (editor.isDestroyed) {
           loadingPlan.current = null;
@@ -9665,14 +11416,14 @@ function LatexVisualEditorReady(
       },
     });
     stopLoading.current = () => {
-      cancel();
+      loader.cancel();
       finish();
     };
     return () => {
       cancelLatexReadingPosition(view);
-      cancel();
+      loader.cancel();
       stopLoading.current = null;
-      view.dom.removeEventListener("focusin", refuseFocus);
+      stopListening();
     };
   }, [editor, readingKey, installProjection]);
   // Page markers from the last build, placed while the source is exactly the
@@ -9719,21 +11470,15 @@ function LatexVisualEditorReady(
           ? (latexPagedKey.getState(current.state)?.plan?.pages ?? latexPageCount(current.state))
           : 0,
     }) ?? 0;
-  // A new build's markers can move pages without changing their count.
-  const pageBuild =
-    useEditorState({
-      editor,
-      selector: ({ editor: current }) =>
-        current ? (latexPagedKey.getState(current.state)?.revision ?? null) : null,
-    }) ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks the visible page from scroll position against the editor DOM until unmount
   useEffect(() => {
     const scroll = visualScroll.current;
-    if (!scroll || !editor || pageCount === 0 || pageBuild === null) return;
+    if (!scroll || !editor || pageCount === 0) return;
     let frame = 0;
+    let pageBuild = latexPagedKey.getState(editor.state)?.revision ?? null;
     const update = () => {
       frame = 0;
-      if (editor.isDestroyed) return;
+      if (editor.isDestroyed || pageBuild === null) return;
       const box = scroll.getBoundingClientRect();
       const paper = editor.view.dom.getBoundingClientRect();
       const hit = editor.view.posAtCoords({
@@ -9759,13 +11504,24 @@ function LatexVisualEditorReady(
     const scrolled = () => {
       if (!frame) frame = requestAnimationFrame(update);
     };
+    // A new build's markers can move pages without changing their count. The
+    // plan's revision changes as paragraphs are typed; following it here keeps
+    // typing from rendering the whole editor.
+    const rebuilt = () => {
+      const revision = latexPagedKey.getState(editor.state)?.revision ?? null;
+      if (revision === pageBuild) return;
+      pageBuild = revision;
+      scrolled();
+    };
     scroll.addEventListener("scroll", scrolled, { passive: true });
+    editor.on("transaction", rebuilt);
     update();
     return () => {
       scroll.removeEventListener("scroll", scrolled);
+      editor.off("transaction", rebuilt);
       cancelAnimationFrame(frame);
     };
-  }, [editor, pageCount, pageBuild]);
+  }, [editor, pageCount]);
 
   // The same character styles, in the same order, as the Markdown Formatting card. Bold, italic
   // and code also act inside math; the others apply to prose only.
@@ -9828,7 +11584,7 @@ function LatexVisualEditorReady(
   // Show what storage holds after a choice.
   const settleRecovery = (shown: LatexVisualRecovery, resolved: boolean) => {
     if (shown.parked) {
-      setRecovery(readStoredRecovery(props.draftKey));
+      setRecovery(readStoredRecovery(props.draftKey, props.projectRecovery));
       return;
     }
     // Still waiting in its live slot: the editor stays read-only.
@@ -9847,19 +11603,27 @@ function LatexVisualEditorReady(
       return false;
     // Writing done since must be part of the source the user compared. If any
     // of it was still unconverted or unpublished, the comparison is out of date.
-    if (!flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+    if (!commitTyping()) return false;
     if (currentSource.current !== comparedSource) return false;
     // Saved against the exact source the user compared. If the file moved
     // since, the revision-checked save refuses and the bar shows the new state.
-    const patch = latexOwnedSourcePatch(comparedSource, 0, comparedSource.length, recovery.source);
-    const edit: LatexSourceEdit = { source: comparedSource, patches: patch ? [patch] : [] };
+    // Separate edits around the notes and pieces between them, when that is unambiguous.
+    const edit = latexRecoveryEdit(projection.current, comparedSource, recovery.source);
+    // Recovered work never writes over a locked piece, a definition or a source block; the
+    // record stays for Compare and Copy.
+    if (!latexSourceEditKeepsLocks(projection.current, edit)) {
+      setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+      return false;
+    }
     const outcome = acceptSourceEdit(edit);
     if (!outcome.accepted) return false;
+    const recovered = projectLatexVisualDocument(
+      outcome.snapshot.source,
+      0,
+      outcome.snapshot.setupSource,
+    );
     if (editor) {
-      const next = editor.schema.nodeFromJSON(
-        projectLatexVisualDocument(outcome.snapshot.source, 0, outcome.snapshot.setupSource)
-          .content,
-      );
+      const next = editor.schema.nodeFromJSON(recovered.content);
       applying.current = true;
       runThenCleanUp(
         () => {
@@ -9882,10 +11646,7 @@ function LatexVisualEditorReady(
         },
       );
     }
-    installProjection(
-      projectLatexVisualDocument(outcome.snapshot.source, 0, outcome.snapshot.setupSource),
-      false,
-    );
+    installProjection(recovered, false);
     // The recovered work stays recoverable until its save is acknowledged.
     const resolved = journalAppliedRecovery(
       props.draftKey,
@@ -9895,11 +11656,37 @@ function LatexVisualEditorReady(
     settleRecovery(recovery, resolved);
     return true;
   };
+  // One choice per retained journal: a second Discard or a Retry while one is
+  // in flight would act on a record that may already be gone or replaced.
+  const journalSettling = useRef(false);
+  // Run the opening import again. Nothing is removed unless its exact copy is
+  // installed or parked. While the same record stays pending (storage still
+  // full), this paused editor stays mounted with its scroll, focus and offer;
+  // any other outcome opens the editor again to read what now waits.
+  const retryJournalImport = () => {
+    if (journalSettling.current) return;
+    journalSettling.current = true;
+    const offered = props.journalOffer?.recovery.identity;
+    void prepareVisualTypingRecovery(props.draftKey).then((next) => {
+      if (next?.recovery.identity === offered) journalSettling.current = false;
+      else props.onJournalResolved();
+    }, props.onJournalResolved);
+  };
   const discardRecovery = () => {
     if (!recovery) return;
+    if (props.journalOffer?.recovery === recovery) {
+      if (journalSettling.current) return;
+      journalSettling.current = true;
+      // Read again on a token mismatch too, so a newer owner gets its own review.
+      void props.journalOffer.discard().then(props.onJournalResolved, props.onJournalResolved);
+      return;
+    }
     // Remove only the record this bar shows; any other waiting work is shown next.
-
     const removed = removeRecovery(props.draftKey, recovery);
+    if (removed && recovery === journalBackedCopy.current) {
+      journalBackedCopy.current = null;
+      discardOwnTyping();
+    }
     if (removed && rawInputRecovery.current?.identity === recovery.identity) {
       if (rawInputPersistedRecovery.current !== null)
         removeRecovery(props.draftKey, rawInputPersistedRecovery.current);
@@ -9924,13 +11711,11 @@ function LatexVisualEditorReady(
       setNotice(gt`Apply or cancel this LaTeX draft before opening another block.`);
       return;
     }
-    if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
+    if (!commitTyping()) return;
     if (!editor) return;
-    const blocks = projection.current.blocks;
     // Source IDs reflect the previous projection until the next renderer install.
     // The node view's live position follows insertions and deletions immediately.
-    const index = editor.state.doc.resolve(position).index(0);
-    const block = blocks[index];
+    const block = projectedBlockAt(editor.state.doc, editor.state.doc.resolve(position).index(0));
     const node = editor.state.doc.nodeAt(position);
     if (
       !block ||
@@ -9944,20 +11729,25 @@ function LatexVisualEditorReady(
     rawInputPersistedRecovery.current = null;
     rawInputAccepted.current = false;
     setRawCheckpointPending(false);
-    setBlockSource({
-      id: block.id,
-      position,
-      baseSource: currentSource.current,
-      snapshotId: currentSnapshot.current.id,
-      original: block.source,
-      draft: block.source,
-    });
+    // The source field opens and takes focus in this task, so the next keys reach it.
+    flushSync(() =>
+      setBlockSource({
+        id: block.id,
+        position,
+        baseSource: currentSource.current,
+        snapshotId: currentSnapshot.current.id,
+        original: block.source,
+        draft: block.source,
+      }),
+    );
     editor.commands.setNodeSelection(position);
-    requestAnimationFrame(() => {
-      editor.view.dom
-        .querySelector<HTMLElement>(`[aria-label=${JSON.stringify(gt`Block LaTeX source`)}]`)
-        ?.focus();
-    });
+    moveFocus(() =>
+      editor.isDestroyed
+        ? null
+        : editor.view.dom.querySelector<HTMLElement>(
+            `[aria-label=${JSON.stringify(gt`Block LaTeX source`)}]`,
+          ),
+    );
   };
   const retireRawInput = () => {
     rawInputAccepted.current = false;
@@ -9972,7 +11762,9 @@ function LatexVisualEditorReady(
     // A quota failure exposes the in-memory copy in the recovery bar.
     // Cancelling that exact draft must also release its read-only fallback.
     setRecovery((shown) =>
-      shown?.identity === retained.identity ? readStoredRecovery(props.draftKey) : shown,
+      shown?.identity === retained.identity
+        ? readStoredRecovery(props.draftKey, props.projectRecovery)
+        : shown,
     );
   };
   const finishRawInputCheckpoint = () => {
@@ -9995,7 +11787,7 @@ function LatexVisualEditorReady(
     remove: (position: number, original: string) => {
       if (!editor || readOnly || !editor.isEditable || editor.isDestroyed) return;
       if (rawInputAccepted.current) return;
-      if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
+      if (!commitTyping()) return;
       const ownDraft = blockSource?.position === position;
       if (
         deferredSource.current ||
@@ -10011,13 +11803,12 @@ function LatexVisualEditorReady(
       }
       if (position < 0 || position >= editor.state.doc.content.size) return;
       const current = editor.state.doc.nodeAt(position);
-      const block = projection.current.blocks[editor.state.doc.resolve(position).index(0)];
+      const block = projectedBlockAt(editor.state.doc, editor.state.doc.resolve(position).index(0));
       const expected = currentSource.current;
       if (
         !block ||
-        block.editable ||
-        current?.type.name !== "latexRawBlock" ||
-        current.attrs.raw !== original ||
+        (current?.type.name === "latexRawBlock" ? block.editable : !isLatexSmallPiece(current)) ||
+        current?.attrs.raw !== original ||
         block.source !== original ||
         (ownDraft &&
           (blockSource.baseSource !== expected ||
@@ -10088,8 +11879,7 @@ function LatexVisualEditorReady(
         return;
       }
       // Do not retire unapplied input until the accepted source has a durable copy.
-      const saved = currentSnapshot.current.source;
-      checkpointVisualDraft(props.draftKey, saved, sourceRevision.current);
+      checkpointSource(currentSnapshot.current);
       rawInputAccepted.current = true;
       setRawCheckpointPending(true);
       if (!finishRawCheckpoint.current())
@@ -10098,7 +11888,182 @@ function LatexVisualEditorReady(
         );
     },
   };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps refs mirroring the source box Delete and Cancel for the editor's keys
+  useLayoutEffect(() => {
+    removeRawBlock.current = blockSourceContext.remove;
+    closeRawDraft.current = blockSource ? blockSourceContext.close : null;
+  });
+  // Only an explicit Apply or a selected-piece Delete writes a locked atom's bytes.
+  const applySourcePiece = useStableCallback(
+    (position: number, original: string, draft: string, owner?: string): boolean => {
+      if (!editor || readOnly || !editor.isEditable || editor.isDestroyed) return false;
+      if (!commitTyping()) return false;
+      const doc = editor.state.doc;
+      if (position < 0 || position >= doc.content.size) return false;
+      const node = doc.nodeAt(position);
+      const index = doc.resolve(position).index(0);
+      let start = 1;
+      for (let at = 0; at < index; at++) start += doc.child(at).nodeSize;
+      let occurrence = -1;
+      let seen = 0;
+      doc.maybeChild(index)?.descendants((child, offset) => {
+        if (occurrence >= 0) return false;
+        if (start + offset === position) occurrence = seen;
+        else if (isLatexGuardedAtom(child)) seen += 1;
+        return occurrence < 0;
+      });
+      const edit =
+        node && isLatexGuardedAtom(node) && node.attrs.raw === original && occurrence >= 0
+          ? latexSourcePieceEdit(
+              currentSource.current,
+              projection.current,
+              index,
+              occurrence,
+              original,
+              draft,
+            )
+          : null;
+      if (!edit) {
+        // The piece is still where it was: the draft itself cannot be written there.
+        const located =
+          occurrence >= 0 &&
+          latexSourcePieceEdit(
+            currentSource.current,
+            projection.current,
+            index,
+            occurrence,
+            original,
+            original,
+          ) !== null;
+        setNotice(
+          located
+            ? gt`This edit is unavailable in Visual. Edit this part in Source.`
+            : gt`This LaTeX changed. Copy your draft, then open it again.`,
+        );
+        return false;
+      }
+      if (!commitDocumentSource(edit, owner, position)) return false;
+      setNotice(null);
+      return true;
+    },
+  );
+  // An open piece draft, captured with the source it was opened on. Unapplied text is
+  // parked like a raw block's, so a redraw or a refusal never loses it.
+  const [pieceSource, setPieceSource] = useState<{
+    readonly position: number;
+    readonly original: string;
+    readonly baseSource: string;
+    readonly snapshotId: string;
+    readonly draft: string;
+  } | null>(null);
+  const pieceInput = useRef<{
+    interaction: string;
+    recovery: LatexVisualRecovery | null;
+    persisted: LatexVisualRecovery | null;
+  }>({ interaction: "", recovery: null, persisted: null });
+  const releasePieceInput = (keep: boolean) => {
+    const { recovery: retained, persisted } = pieceInput.current;
+    pieceInput.current = { interaction: "", recovery: null, persisted: null };
+    reportDraft("piece-source", false);
+    setPieceSource(null);
+    if (keep) {
+      // Shown in the recovery bar for View and Copy.
+      if (retained) setRecovery((shown) => shown ?? retained);
+      return;
+    }
+    if (retained) removeRecovery(props.draftKey, retained);
+    if (persisted && persisted !== retained) removeRecovery(props.draftKey, persisted);
+    if (retained)
+      setRecovery((shown) =>
+        shown?.identity === retained.identity
+          ? readStoredRecovery(props.draftKey, props.projectRecovery)
+          : shown,
+      );
+  };
+  const pieceShown = (draft: { position: number }) => {
+    const node = editor?.state.doc.nodeAt(draft.position);
+    return !!node && isLatexGuardedAtom(node);
+  };
+  const sourcePieceContext = {
+    active: pieceSource,
+    open: (position: number, original: string) => {
+      if (!editor || readOnly || !editor.isEditable || editor.isDestroyed) return false;
+      if (pieceSource?.position === position && pieceSource.original === original) return true;
+      if (pieceSource && pieceSource.draft !== pieceSource.original) {
+        if (pieceShown(pieceSource)) {
+          setNotice(gt`Apply or cancel this LaTeX draft before opening another block.`);
+          return false;
+        }
+        releasePieceInput(true);
+      }
+      if (!commitTyping()) return false;
+      const node = editor.state.doc.nodeAt(position);
+      if (!node || !isLatexGuardedAtom(node) || node.attrs.raw !== original) return false;
+      pieceInput.current = { interaction: randomUUID(), recovery: null, persisted: null };
+      setPieceSource({
+        position,
+        original,
+        baseSource: currentSource.current,
+        snapshotId: currentSnapshot.current.id,
+        draft: original,
+      });
+      return true;
+    },
+    change: (draft: string) => {
+      if (!pieceSource) return;
+      const changed = draft !== pieceSource.original;
+      if (changed) {
+        const retained = parkUnappliedInput(
+          props.draftKey,
+          draft,
+          pieceInput.current.interaction,
+          pieceInput.current.persisted,
+        );
+        pieceInput.current.recovery = retained;
+        if (retained.parked) pieceInput.current.persisted = retained;
+        else setRecovery(retained);
+      }
+      reportDraft("piece-source", changed);
+      setPieceSource({ ...pieceSource, draft });
+    },
+    cancel: () => releasePieceInput(false),
+    apply: () => {
+      const active = pieceSource;
+      if (!active || readOnly) return false;
+      if (active.draft === active.original) {
+        releasePieceInput(false);
+        return true;
+      }
+      if (!commitTyping()) return false;
+      // Apply writes over the bytes it was opened on, or nothing.
+      if (
+        deferredSource.current ||
+        currentSource.current !== active.baseSource ||
+        currentSnapshot.current.id !== active.snapshotId
+      ) {
+        setNotice(gt`This LaTeX changed. Copy your draft, then open it again.`);
+        return false;
+      }
+      if (!applySourcePiece(active.position, active.original, active.draft, "piece-source"))
+        return false;
+      // A failed transfer must leave the exact input available for View/Copy.
+      checkpointSource(currentSnapshot.current);
+      releasePieceInput(!flushVisualDraft(props.draftKey));
+      return true;
+    },
+    remove: (position: number, original: string) => {
+      const own = pieceSource?.position === position;
+      if (!applySourcePiece(position, original, "", own ? "piece-source" : undefined)) return false;
+      if (own) releasePieceInput(false);
+      return true;
+    },
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the explicit piece edit to the keyboard extension's storage
+  useEffect(() => {
+    if (editor) return registerLatexSourcePieceApply(editor, applySourcePiece);
+  }, [editor, applySourcePiece]);
   const headingNumbered = textStyle?.numbered ?? newHeadingNumbered;
+  const headingSwitchable = textStyle?.switchable ?? true;
   // Icons follow the depth of the heading in this document class, as in the Markdown bar.
   const headingIcons = [Heading1, Heading2, Heading3, Heading4, Heading5, Heading6];
   const headingIcon = (level: number) => {
@@ -10106,13 +12071,21 @@ function LatexVisualEditorReady(
       headingIcons[headingStyles.findIndex((style) => style.level === level)] ?? Heading1;
     return <Icon className="size-4" />;
   };
-  const activeStyle = textStyle?.value ?? "paragraph";
+  const activeStyle =
+    textBlock?.environment === "quotation" ? "quotation" : (textStyle?.value ?? "paragraph");
   // Inside a list item the LaTeX source cannot hold a quote.
   const quoteUnavailable = !textReadOnly && Boolean(listState?.type);
   const writingStyleItems = (
     <>
       <MenuRadioGroup value={activeStyle}>
-        <DockCommandRadioItem value="paragraph" disabled={textReadOnly} onClick={setStandardStyle}>
+        <DockCommandRadioItem
+          value="paragraph"
+          disabled={
+            textReadOnly ||
+            (textBlock?.environment != null ? !textBlock.remove : unwrapChoices?.text === false)
+          }
+          onClick={setStandardStyle}
+        >
           <MenuRow
             icon={<WritingCommandIcon command="text" />}
             label={gt`Paragraph`}
@@ -10126,7 +12099,10 @@ function LatexVisualEditorReady(
           <DockCommandRadioItem
             key={level}
             value={String(level)}
-            disabled={textReadOnly}
+            disabled={
+              textReadOnly ||
+              (paragraphFormats != null && !paragraphFormats.headings.includes(level))
+            }
             onClick={() => setHeadingStyle(level, !headingNumbered)}
           >
             <MenuRow
@@ -10147,7 +12123,7 @@ function LatexVisualEditorReady(
       <MenuCheckboxItem
         variant="switch"
         checked={headingNumbered}
-        disabled={textReadOnly}
+        disabled={textReadOnly || !headingSwitchable}
         closeOnClick={false}
         onCheckedChange={(numbered) => {
           if (textReadOnly) return;
@@ -10160,10 +12136,14 @@ function LatexVisualEditorReady(
         <T>Numbered headings</T>
       </MenuCheckboxItem>
       <MenuSeparator />
-      <MenuRadioGroup value={textStyle?.value ?? "paragraph"}>
+      <MenuRadioGroup value={activeStyle}>
         <DockCommandRadioItem
           value="quote"
-          disabled={textReadOnly || quoteUnavailable}
+          disabled={
+            textReadOnly ||
+            quoteUnavailable ||
+            (paragraphFormats != null && !paragraphFormats.quote)
+          }
           onClick={setQuoteStyle}
         >
           <MenuRow
@@ -10171,8 +12151,19 @@ function LatexVisualEditorReady(
             label={messages(WRITING_COMMAND_LABELS.quote)}
           />
         </DockCommandRadioItem>
+        <DockCommandRadioItem
+          value="quotation"
+          disabled={
+            textReadOnly ||
+            !(textBlock?.environment === "quotation" ? textBlock.remove : textBlock?.quotation)
+          }
+          onClick={() =>
+            setTextBlockEnvironment(textBlock?.environment === "quotation" ? null : "quotation")
+          }
+        >
+          <MenuRow label={gt`Long quotation`} />
+        </DockCommandRadioItem>
       </MenuRadioGroup>
-      <LatexTextBlockItems ids={["quotation"]} actions={insertActions} disabled={textReadOnly} />
     </>
   );
   const writingFormattingItems = (
@@ -10252,11 +12243,31 @@ function LatexVisualEditorReady(
       />
     ),
     alignment: (
-      <LatexTextBlockItems
-        ids={["left-text", "right-text"]}
-        actions={insertActions}
-        disabled={textReadOnly}
-      />
+      <MenuRadioGroup value={textBlock?.environment ?? "justified"}>
+        {(
+          [
+            ["flushleft", gt`Left-aligned text`],
+            ["flushright", gt`Right-aligned text`],
+          ] as const
+        ).map(([environment, label]) => (
+          <DockCommandRadioItem
+            key={environment}
+            value={environment}
+            disabled={
+              textReadOnly ||
+              !(textBlock?.environment === environment
+                ? textBlock.remove
+                : textBlock?.[environment])
+            }
+            // Choosing the current alignment again returns to justified text.
+            onClick={() =>
+              setTextBlockEnvironment(textBlock?.environment === environment ? null : environment)
+            }
+          >
+            <MenuRow label={label} />
+          </DockCommandRadioItem>
+        ))}
+      </MenuRadioGroup>
     ),
     commandScope: "latex",
   };
@@ -10283,7 +12294,11 @@ function LatexVisualEditorReady(
           <DockCommandRadioItem
             key={value}
             value={value}
-            disabled={textReadOnly || !listState?.available[value]}
+            disabled={
+              textReadOnly ||
+              !listState?.available[value] ||
+              (paragraphFormats != null && !paragraphFormats[value])
+            }
             aria-keyshortcuts={shortcut?.ariaKeyShortcuts}
             onClick={() => setListStyle(value)}
           >
@@ -10293,7 +12308,10 @@ function LatexVisualEditorReady(
         <MenuSeparator />
         <DockCommandRadioItem
           value="none"
-          disabled={textReadOnly || (Boolean(listState?.type) && !listState?.canRemove)}
+          disabled={
+            textReadOnly ||
+            (Boolean(listState?.type) && !(unwrapChoices?.list ?? listState?.canRemove))
+          }
           onClick={() => {
             // Outside a list this is the current state, not a change.
             if (listState?.type) setListStyle(null);
@@ -10412,14 +12430,14 @@ function LatexVisualEditorReady(
         label={messages(WRITING_COMMAND_LABELS.undo)}
         shortcut={scientMarkdownShortcut("undo")}
         icon={<WritingCommandIcon command="undo" />}
-        disabled={readOnly || (!mathActive && !editor?.can().undo())}
+        disabled={readOnly || (!mathActive && !historyState?.undo)}
         onClick={undo}
       />
       <DockButton
         label={messages(WRITING_COMMAND_LABELS.redo)}
         shortcut={scientMarkdownShortcut("redo")}
         icon={<WritingCommandIcon command="redo" />}
-        disabled={readOnly || (!mathActive && !editor?.can().redo())}
+        disabled={readOnly || (!mathActive && !historyState?.redo)}
         onClick={redo}
       />
       <DockDivider />
@@ -10458,7 +12476,7 @@ function LatexVisualEditorReady(
   };
   const canAddTitle = !displayedTitle && prepareLatexDocumentTitle(props.source) !== null;
   const openDocumentSettings = (section: LatexDocumentSettingsSection) => {
-    if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
+    if (!commitTyping()) return;
     setSettingsSection(section);
     setSettingsOpen(true);
   };
@@ -10527,8 +12545,16 @@ function LatexVisualEditorReady(
         <T>References</T>
       </DockCommandItem>
       {readOnly ? null : (
-        <DockCommandItem onClick={find.show}>
-          <T>Find and replace</T>
+        <DockCommandItem
+          aria-keyshortcuts={menuShortcut("pdf.find")?.ariaKeyShortcuts}
+          onClick={find.show}
+        >
+          <span>
+            <T>Find & Replace</T>
+          </span>
+          <MenuShortcut aria-hidden="true" dir="ltr">
+            {menuShortcut("pdf.find")?.display}
+          </MenuShortcut>
         </DockCommandItem>
       )}
       {readerHost?.documentActions}
@@ -10588,808 +12614,763 @@ function LatexVisualEditorReady(
       {editor && !readOnly ? <LatexListControls editor={editor} /> : null}
     </LatexContextTools>
   );
+  const readerControls = (
+    <>
+      {recovery === null ? null : (
+        <LatexVisualRecoveryBar
+          key={recovery.identity}
+          recovery={recovery}
+          currentSource={props.source}
+          applicable={singleFile && !recovery.project}
+          disabled={props.disabled}
+          onApply={applyRecovery}
+          onDiscard={discardRecovery}
+          onRetry={props.journalOffer?.recovery === recovery ? retryJournalImport : undefined}
+        />
+      )}
+      {mathPicker === "symbols" && !readOnly && (
+        <LatexMathPalette
+          picker
+          sourceOpen={false}
+          onOpen={() => {}}
+          onDismiss={() => {
+            setMathPicker(null);
+            mathPickerTarget.current = null;
+            pendingMathInsert.current = null;
+          }}
+          onReturnToMath={() => {
+            setMathPicker(null);
+            mathPickerClosed(false);
+          }}
+          onInsert={(symbol) => {
+            finishMathPicker(symbol.latex, false, symbol.action);
+            mathPickerClosed(false);
+          }}
+        />
+      )}
+      {hasLocalDraft ? (
+        <ScientTooltip content={gt`Editing draft: complete the field to update the LaTeX source.`}>
+          <span className="scient-latex-footer-draft" aria-label={gt`Editing draft`}>
+            •
+          </span>
+        </ScientTooltip>
+      ) : null}
+      <DocumentReaderControls
+        // Hosted in the surface header, the bar leaves the footer to the object options.
+        {...(readerHost ? {} : { contextControls: contextTools })}
+        label={gt`Document`}
+        ready={Boolean(editor)}
+        page={Math.min(currentPage, pageCount)}
+        pageCount={pageCount}
+        pages={pageCount > 0}
+        sidebarContents="outline"
+        scale={zoom}
+        sidebarOpen={navigationOpen}
+        searchOpen={find.open}
+        onPage={goToPage}
+        focusDocument={() => visualScroll.current?.focus({ preventScroll: true })}
+        onZoom={changeZoom}
+        onActualSize={() => changeZoom(1)}
+        onFitWidth={fitWidth}
+        onToggleSidebar={() => setNavigationOpen(!navigationOpen)}
+        onToggleSearch={() => (find.open ? find.close() : find.show())}
+        onShowSearch={() => setSearchFocus((request) => request + 1)}
+        search={headerSearch}
+        shortcutLabel={shortcutLabel}
+      />
+    </>
+  );
   return (
     <LatexCommandContext value={commandContext}>
-      <LatexBlockSourceContext value={blockSourceContext}>
-        <LatexGraphicsPathsContext value={graphicSearchPaths}>
-          <LatexRootContext value={props.rootRelativePath ?? props.relativePath ?? null}>
-            <LatexWorkspaceContext value={workspaceContext}>
-              <LatexReferencesContext value={referencesContext}>
-                <LatexDocumentAuthoring value={authoringContext}>
-                  <LatexFooterPositionContext value={setObjectPosition}>
-                    <LatexMathEditingContext value={activeMath}>
-                      <LatexDraftContext value={fieldContext}>
-                        <div
-                          ref={workspaceRef}
-                          id={selectionActionOwnerId}
-                          data-latex-selection-actions-owner=""
-                          className="scient-latex-visual-workspace"
-                          onDoubleClickCapture={(event) => {
-                            if (!props.onRevealSource) return;
-                            const target = event.nativeEvent
-                              .composedPath()
-                              .find(
-                                (candidate): candidate is HTMLElement =>
-                                  candidate instanceof HTMLElement &&
-                                  editorRef.current?.view.dom.contains(candidate) === true,
-                              );
-                            if (
-                              !(target instanceof HTMLElement) ||
-                              target.closest(
-                                "button,[role=button],.scient-latex-writing-toolbar,.scient-latex-reader-footer",
+      <LatexSourcePieceContext value={sourcePieceContext}>
+        <LatexBlockSourceContext value={blockSourceContext}>
+          <LatexGraphicsPathsContext value={graphicSearchPaths}>
+            <LatexRootContext value={props.rootRelativePath ?? props.relativePath ?? null}>
+              <LatexWorkspaceContext value={workspaceContext}>
+                <LatexReferencesContext value={referencesContext}>
+                  <LatexDocumentAuthoring value={authoringContext}>
+                    <LatexFooterPositionContext value={setObjectPosition}>
+                      <LatexMathEditingContext value={activeMath}>
+                        <LatexDraftContext value={fieldContext}>
+                          <div
+                            ref={workspaceRef}
+                            id={selectionActionOwnerId}
+                            data-latex-selection-actions-owner=""
+                            className="scient-latex-visual-workspace"
+                            onDoubleClickCapture={(event) => {
+                              if (!props.onRevealSource) return;
+                              const target = event.nativeEvent
+                                .composedPath()
+                                .find(
+                                  (candidate): candidate is HTMLElement =>
+                                    candidate instanceof HTMLElement &&
+                                    editorRef.current?.view.dom.contains(candidate) === true,
+                                );
+                              if (
+                                !(target instanceof HTMLElement) ||
+                                target.closest(
+                                  "button,[role=button],.scient-latex-writing-toolbar,.scient-latex-reader-footer",
+                                )
                               )
-                            )
-                              return;
-                            revealSourceAtPoint(target, {
-                              left: event.clientX,
-                              top: event.clientY,
-                            });
-                          }}
-                          onKeyDown={(event) => {
-                            if (
-                              find.open &&
-                              event.key === "Escape" &&
-                              !event.defaultPrevented &&
-                              !event.nativeEvent.isComposing
-                            ) {
-                              event.preventDefault();
-                              find.close();
-                            }
-                          }}
-                          onFocusCapture={() => props.onEditingChange(true)}
-                          onBlurCapture={(event) => {
-                            if (!event.currentTarget.contains(event.relatedTarget))
-                              props.onEditingChange(false);
-                          }}
-                        >
-                          {props.citationSource && props.onCite ? (
-                            <LatexCitationActions
-                              viewport={selectionViewport}
-                              ownerId={selectionActionOwnerId}
-                              source={props.citationSource}
-                              capture={captureSelection}
-                              onCite={props.onCite}
-                            />
-                          ) : null}
-                          <WritingShortcutsDialog
-                            open={shortcutsOpen}
-                            onOpenChange={setShortcutsOpen}
-                            environmentId={props.environmentId}
-                          />
-                          <Dialog
-                            open={titleHelp !== null}
-                            onOpenChange={(open) => {
-                              if (!open) setTitleHelp(null);
+                                return;
+                              revealSourceAtPoint(target, {
+                                left: event.clientX,
+                                top: event.clientY,
+                              });
                             }}
-                            onOpenChangeComplete={(open) => {
-                              if (!open) {
-                                const action = titleHelpAction.current;
-                                titleHelpAction.current = null;
-                                action?.();
+                            onKeyDown={(event) => {
+                              if (
+                                find.open &&
+                                event.key === "Escape" &&
+                                !event.defaultPrevented &&
+                                !event.nativeEvent.isComposing
+                              ) {
+                                event.preventDefault();
+                                find.close();
                               }
                             }}
+                            onFocusCapture={() => props.onEditingChange(true)}
+                            onBlurCapture={(event) => {
+                              if (!event.currentTarget.contains(event.relatedTarget))
+                                props.onEditingChange(false);
+                            }}
                           >
-                            <DialogPopup finalFocus={() => titleHelpAction.current === null}>
-                              <DialogTitle>
-                                <T>Document title</T>
-                              </DialogTitle>
-                              <DialogDescription>{titleHelp}</DialogDescription>
-                              <div className="flex flex-wrap justify-end gap-2">
-                                <Button variant="outline" onClick={() => setTitleHelp(null)}>
-                                  <T>Cancel</T>
-                                </Button>
-                                <Button
-                                  variant="outline"
-                                  onClick={() => {
-                                    titleHelpAction.current = () =>
-                                      (props.onOpenRoot ?? props.onOpenSource)();
-                                    setTitleHelp(null);
-                                  }}
-                                >
-                                  <T>Open Source</T>
-                                </Button>
-                                {canAddTitle && (
+                            {props.citationSource && props.onCite ? (
+                              <LatexCitationActions
+                                viewport={selectionViewport}
+                                ownerId={selectionActionOwnerId}
+                                source={props.citationSource}
+                                capture={captureSelection}
+                                onCite={props.onCite}
+                              />
+                            ) : null}
+                            <WritingShortcutsDialog
+                              open={shortcutsOpen}
+                              onOpenChange={setShortcutsOpen}
+                              onLeave={returnToEditor}
+                              environmentId={props.environmentId}
+                            />
+                            <Dialog
+                              open={titleHelp !== null}
+                              onOpenChange={(open) => {
+                                if (!open) setTitleHelp(null);
+                              }}
+                              onOpenChangeComplete={(open) => {
+                                if (!open) {
+                                  const action = titleHelpAction.current;
+                                  titleHelpAction.current = null;
+                                  action?.();
+                                }
+                              }}
+                            >
+                              <DialogPopup finalFocus={() => titleHelpAction.current === null}>
+                                <DialogTitle>
+                                  <T>Document title</T>
+                                </DialogTitle>
+                                <DialogDescription>{titleHelp}</DialogDescription>
+                                <div className="flex flex-wrap justify-end gap-2">
+                                  <Button variant="outline" onClick={() => setTitleHelp(null)}>
+                                    <T>Cancel</T>
+                                  </Button>
                                   <Button
+                                    variant="outline"
                                     onClick={() => {
-                                      titleHelpAction.current = addTitleBlock;
+                                      titleHelpAction.current = () =>
+                                        (props.onOpenRoot ?? props.onOpenSource)();
                                       setTitleHelp(null);
                                     }}
                                   >
-                                    <T>Add a title</T>
+                                    <T>Open Source</T>
                                   </Button>
-                                )}
-                              </div>
-                            </DialogPopup>
-                          </Dialog>
-                          <div
-                            className="scient-latex-writing-toolbar"
-                            onMouseDown={(event) => {
-                              if (event.target instanceof Element && event.target.closest("button"))
-                                event.preventDefault();
-                            }}
-                          >
-                            <DockOverflowRow
-                              label={gt`Writing tools`}
-                              fixed
-                              compactLabels
-                              commandScope="latex"
-                              expanded={writingRowVisible}
-                              onExpandedChange={setWritingRowVisible}
-                              anchors={writingRowAnchors}
-                              groups={[
-                                {
-                                  id: "history",
-                                  priority: 30,
-                                  estimatedWidth: 70,
-                                  bar: writingHistoryTools,
-                                  overflowLabel: gt({ context: "toolbar group" })`History`,
-                                  overflow: (
-                                    <>
-                                      <DockCommandItem
-                                        disabled={
-                                          readOnly || (!mathActive && !editor?.can().undo())
-                                        }
-                                        onClick={undo}
-                                      >
-                                        <WritingCommandIcon command="undo" />{" "}
-                                        {messages(WRITING_COMMAND_LABELS.undo)}
-                                      </DockCommandItem>
-                                      <DockCommandItem
-                                        disabled={
-                                          readOnly || (!mathActive && !editor?.can().redo())
-                                        }
-                                        onClick={redo}
-                                      >
-                                        <WritingCommandIcon command="redo" />{" "}
-                                        {messages(WRITING_COMMAND_LABELS.redo)}
-                                      </DockCommandItem>
-                                    </>
-                                  ),
-                                },
-                                {
-                                  id: "text",
-                                  priority: 100,
-                                  estimatedWidth: 62,
-                                  bar: writingTextTools,
-                                  overflowLabel: gt({ context: "toolbar group" })`Text`,
-                                  overflow: <TextMenuItems {...writingTextContents} />,
-                                },
-                                {
-                                  id: "insert",
-                                  priority: 20,
-                                  estimatedWidth: 48,
-                                  bar: writingInsertTools,
-                                  overflowLabel: gt({ context: "toolbar group" })`Insert`,
-                                  overflow: (
-                                    <LatexDocumentInsertMenuContent
-                                      actions={insertActions}
-                                      onInsertTable={insertTable}
-                                      unavailableReason={
-                                        readOnly
-                                          ? gt`This document is read-only.`
-                                          : mathActive
-                                            ? gt`Finish editing math to insert a document element.`
-                                            : undefined
-                                      }
-                                    />
-                                  ),
-                                },
-                                {
-                                  id: "math",
-                                  priority: 90,
-                                  estimatedWidth: 96,
-                                  bar: writingMathBar,
-                                  overflowLabel: gt({ context: "toolbar group" })`Math`,
-                                  overflow: writingMathItems,
-                                },
-                                {
-                                  id: "lists",
-                                  priority: 40,
-                                  estimatedWidth: 48,
-                                  bar: writingListTools,
-                                  overflowLabel: gt({ context: "toolbar group" })`Lists`,
-                                  overflow: writingListItems,
-                                },
-                                {
-                                  id: "document",
-                                  priority: 10,
-                                  estimatedWidth: 44,
-                                  bar: (
-                                    <span className="inline-flex">
-                                      <DockMenu
-                                        commandScope="latex"
-                                        label={gt`Document`}
-                                        icon={<FileText className="size-4" />}
-                                      >
-                                        {documentItems}
-                                      </DockMenu>
-                                    </span>
-                                  ),
-                                  overflowLabel: gt({ context: "toolbar group" })`Document`,
-                                  overflow: documentItems,
-                                },
-                              ]}
-                            />
-                          </div>
-                          {readerHost ? searchBar : null}
-                          <LatexMatrixDialog
-                            display={
-                              mathMenu?.placement !== "inline-math" && editingTarget === editor
-                            }
-                            open={mathPicker === "matrix"}
-                            environment={matrixEnvironment}
-                            onEnvironmentChange={setMatrixEnvironment}
-                            onOpenChange={(open) => {
-                              if (!open) setMathPicker(null);
-                            }}
-                            onOpenChangeComplete={mathPickerClosed}
-                            onInsert={(tex) => finishMathPicker(tex, true)}
-                          />
-                          {bibliographyDialog && (
-                            <LatexBibliographyDialog
-                              open={bibliographyDialog.open}
-                              source={props.sourceSnapshot.setupSource}
-                              onClose={() => setBibliographyDialog({ open: false })}
-                              onCancel={() => {
-                                restoreInsertion();
-                                setBibliographyDialog(null);
-                              }}
-                              onInsert={(source) => {
-                                if (restoreInsertion()) insertVisualSource(source);
-                                setBibliographyDialog(null);
-                              }}
-                            />
-                          )}
-                          {linkDialog && (
-                            <LatexLinkDialog
-                              anchor={linkAnchor}
-                              fallbackAnchor={workspaceRef}
-                              open={linkDialog.open}
-                              text={linkDialog.text}
-                              onClose={(restoreFocus) => {
-                                if (!restoreFocus) insertionTarget.current = null;
-                                setLinkDialog((current) => current && { ...current, open: false });
-                              }}
-                              onInsert={(text, url) => {
-                                pendingLink.current = { text, url };
-                                setLinkDialog((current) => current && { ...current, open: false });
-                              }}
-                              onClosed={() => {
-                                const value = pendingLink.current;
-                                pendingLink.current = null;
-                                if (restoreInsertion() && value && editor) {
-                                  const argument = value.url.replace(
-                                    /[%#&]/gu,
-                                    (character) => "\\" + character,
-                                  );
-                                  const linkText =
-                                    value.text === linkDialog.text && linkDialog.source
-                                      ? linkDialog.source
-                                      : escapeText(value.text);
-                                  editor
-                                    .chain()
-                                    .focus()
-                                    .command(({ tr }) => {
-                                      closeHistory(tr);
-                                      return true;
-                                    })
-                                    .insertContent({
-                                      type: "latexInlineCommand",
-                                      attrs: {
-                                        name: "href",
-                                        argument,
-                                        linkText,
-                                        raw: `\\href{${argument}}{${linkText}}`,
-                                      },
-                                    })
-                                    .run();
-                                }
-                                setLinkDialog(null);
-                              }}
-                            />
-                          )}
-                          <LatexReferenceDialog
-                            open={referenceOpen && !readOnly}
-                            onOpenChange={setReferenceOpen}
-                            source={props.source}
-                            setupSource={props.sourceSnapshot.setupSource}
-                            mode={referenceMode}
-                            onCancel={() => {
-                              restoreInsertion();
-                            }}
-                            environmentId={props.environmentId}
-                            cwd={props.cwd}
-                            relativePath={props.rootRelativePath ?? props.relativePath}
-                            onInsert={insertReference}
-                          />
-                          {props.environmentId && props.cwd ? (
-                            <LatexFigureInsertDialog
-                              open={figureOpen && !readOnly}
-                              onOpenChange={setFigureOpen}
-                              environmentId={props.environmentId}
-                              cwd={props.cwd}
-                              relativePath={props.rootRelativePath ?? ""}
-                              source={props.source}
-                              onCancel={() => {
-                                restoreInsertion();
-                              }}
-                              onInsert={(source) => {
-                                if (restoreInsertion()) insertVisualSource(source);
-                              }}
-                            />
-                          ) : null}
-                          {resultOpen &&
-                          !readOnly &&
-                          props.environmentId &&
-                          props.cwd &&
-                          props.rootRelativePath ? (
-                            <LatexResultPicker
-                              environmentId={props.environmentId}
-                              cwd={props.cwd}
-                              rootPath={props.rootRelativePath}
-                              setup={() => currentSetupSource.current ?? ""}
-                              prepareFiles={
-                                props.prepareIncludedFiles ?? (() => Promise.resolve(true))
-                              }
-                              ensurePreambleLine={ensureResultPreambleLine}
-                              insertMacro={insertResultMacro}
-                              insertBlock={(source) =>
-                                resultSelectionReady() && insertVisualSource(source)
-                              }
-                              onClose={() => {
-                                setResultOpen(false);
-                                if (insertionTarget.current !== null) restoreInsertion();
-                              }}
-                            />
-                          ) : null}
-
-                          {(props.sourceError ?? notice) === null ? null : (
+                                  {canAddTitle && (
+                                    <Button
+                                      onClick={() => {
+                                        titleHelpAction.current = addTitleBlock;
+                                        setTitleHelp(null);
+                                      }}
+                                    >
+                                      <T>Add a title</T>
+                                    </Button>
+                                  )}
+                                </div>
+                              </DialogPopup>
+                            </Dialog>
                             <div
-                              className="scient-latex-visual-notice"
-                              role="status"
-                              aria-live="polite"
+                              ref={writingToolbar}
+                              className="scient-latex-writing-toolbar"
+                              onMouseDown={(event) => {
+                                if (
+                                  event.target instanceof Element &&
+                                  event.target.closest("button")
+                                )
+                                  event.preventDefault();
+                              }}
                             >
-                              <span>{props.sourceError ?? notice}</span>
-                              <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
-                                <T>Open Source</T>
-                              </Button>
-                              {!unsynced && !props.sourceError && (
-                                <Button size="xs" variant="ghost" onClick={() => setNotice(null)}>
-                                  <T>Dismiss</T>
-                                </Button>
-                              )}
-                              {unsynced ? (
-                                <>
-                                  <Button
-                                    size="xs"
-                                    variant="ghost"
-                                    onClick={() =>
-                                      setNotice(
-                                        gt`Your draft is kept locally and has not replaced the file.`,
+                              <DockOverflowRow
+                                label={gt`Writing tools`}
+                                fixed
+                                compactLabels
+                                commandScope="latex"
+                                expanded={writingRowVisible}
+                                onExpandedChange={setWritingRowVisible}
+                                anchors={writingRowAnchors}
+                                groups={[
+                                  {
+                                    id: "history",
+                                    priority: 30,
+                                    estimatedWidth: 70,
+                                    bar: writingHistoryTools,
+                                    overflowLabel: gt({ context: "toolbar group" })`History`,
+                                    overflow: (
+                                      <>
+                                        <DockCommandItem
+                                          disabled={
+                                            readOnly || (!mathActive && !historyState?.undo)
+                                          }
+                                          onClick={undo}
+                                        >
+                                          <WritingCommandIcon command="undo" />{" "}
+                                          {messages(WRITING_COMMAND_LABELS.undo)}
+                                        </DockCommandItem>
+                                        <DockCommandItem
+                                          disabled={
+                                            readOnly || (!mathActive && !historyState?.redo)
+                                          }
+                                          onClick={redo}
+                                        >
+                                          <WritingCommandIcon command="redo" />{" "}
+                                          {messages(WRITING_COMMAND_LABELS.redo)}
+                                        </DockCommandItem>
+                                      </>
+                                    ),
+                                  },
+                                  {
+                                    id: "text",
+                                    priority: 100,
+                                    estimatedWidth: 62,
+                                    bar: writingTextTools,
+                                    overflowLabel: gt({ context: "toolbar group" })`Text`,
+                                    overflow: <TextMenuItems {...writingTextContents} />,
+                                  },
+                                  {
+                                    id: "insert",
+                                    priority: 20,
+                                    estimatedWidth: 48,
+                                    bar: writingInsertTools,
+                                    overflowLabel: gt({ context: "toolbar group" })`Insert`,
+                                    overflow: (
+                                      <LatexDocumentInsertMenuContent
+                                        actions={insertActions}
+                                        onInsertTable={insertTable}
+                                        unavailableReason={
+                                          readOnly
+                                            ? gt`This document is read-only.`
+                                            : mathActive
+                                              ? gt`Finish editing math to insert a document element.`
+                                              : undefined
+                                        }
+                                      />
+                                    ),
+                                  },
+                                  {
+                                    id: "math",
+                                    priority: 90,
+                                    estimatedWidth: 96,
+                                    bar: writingMathBar,
+                                    overflowLabel: gt({ context: "toolbar group" })`Math`,
+                                    overflow: writingMathItems,
+                                  },
+                                  {
+                                    id: "lists",
+                                    priority: 40,
+                                    estimatedWidth: 48,
+                                    bar: writingListTools,
+                                    overflowLabel: gt({ context: "toolbar group" })`Lists`,
+                                    overflow: writingListItems,
+                                  },
+                                  {
+                                    id: "document",
+                                    priority: 10,
+                                    estimatedWidth: 44,
+                                    bar: (
+                                      <span className="inline-flex">
+                                        <DockMenu
+                                          commandScope="latex"
+                                          label={gt`Document`}
+                                          icon={<FileText className="size-4" />}
+                                        >
+                                          {documentItems}
+                                        </DockMenu>
+                                      </span>
+                                    ),
+                                    overflowLabel: gt({ context: "toolbar group" })`Document`,
+                                    overflow: documentItems,
+                                  },
+                                ]}
+                              />
+                            </div>
+                            {readerHost ? searchBar : null}
+                            <LatexMatrixDialog
+                              display={
+                                mathMenu?.placement !== "inline-math" && editingTarget === editor
+                              }
+                              open={mathPicker === "matrix"}
+                              environment={matrixEnvironment}
+                              onEnvironmentChange={setMatrixEnvironment}
+                              onOpenChange={(open, outside) => {
+                                if (open) return;
+                                setMathPicker(null);
+                                if (outside) mathPickerTarget.current = null;
+                                mathPickerClosed(false);
+                              }}
+                              onInsert={(tex) => {
+                                finishMathPicker(tex, true);
+                                mathPickerClosed(false);
+                              }}
+                            />
+                            {bibliographyDialog && (
+                              <LatexBibliographyDialog
+                                open={bibliographyDialog.open}
+                                source={props.sourceSnapshot.setupSource}
+                                onClose={() => setBibliographyDialog({ open: false })}
+                                onCancel={returnToEditor}
+                                onInsert={(source) => {
+                                  if (restoreInsertion()) insertVisualSource(source);
+                                }}
+                                onClosed={() => setBibliographyDialog(null)}
+                              />
+                            )}
+                            {linkDialog && (
+                              <LatexLinkDialog
+                                anchor={linkAnchor}
+                                fallbackAnchor={writingToolbar}
+                                open={linkDialog.open}
+                                text={linkDialog.text}
+                                onClose={(restoreFocus) => {
+                                  // In the task that closes it, so the next keys reach the editor.
+                                  if (restoreFocus) restoreInsertion();
+                                  else insertionTarget.current = null;
+                                  setLinkDialog(
+                                    (current) => current && { ...current, open: false },
+                                  );
+                                }}
+                                onInsert={(text, url) => {
+                                  const value = { text, url };
+                                  if (restoreInsertion() && editor) {
+                                    const linkText =
+                                      value.text === linkDialog.text && linkDialog.source
+                                        ? linkDialog.source
+                                        : escapeText(value.text);
+                                    // A link that shows its own address in plain text is
+                                    // \url, which url or hyperref already gives; a formatted
+                                    // label stays an \href label.
+                                    const address =
+                                      value.text === value.url &&
+                                      linkText === escapeText(value.text) &&
+                                      latexUrlAddressFits(editor.state, value.url);
+                                    editor
+                                      .chain()
+                                      .focus()
+                                      .command(({ tr }) => {
+                                        closeHistory(tr);
+                                        return true;
+                                      })
+                                      .insertContent(
+                                        address
+                                          ? {
+                                              type: "latexInlineCommand",
+                                              attrs: {
+                                                name: "url",
+                                                argument: value.url,
+                                                raw: `\\url{${value.url}}`,
+                                              },
+                                            }
+                                          : latexHrefNode(value.url, linkText),
                                       )
+                                      .run();
+                                    closeUndoStep(editor);
+                                  }
+                                  setLinkDialog(
+                                    (current) => current && { ...current, open: false },
+                                  );
+                                }}
+                                onClosed={() => setLinkDialog(null)}
+                              />
+                            )}
+                            <LatexReferenceDialog
+                              open={referenceOpen && !readOnly}
+                              onOpenChange={setReferenceOpen}
+                              source={props.source}
+                              setupSource={props.sourceSnapshot.setupSource}
+                              mode={referenceMode}
+                              onCancel={returnToEditor}
+                              environmentId={props.environmentId}
+                              cwd={props.cwd}
+                              relativePath={props.rootRelativePath ?? props.relativePath}
+                              onInsert={insertReference}
+                            />
+                            {props.environmentId && props.cwd ? (
+                              <LatexFigureInsertDialog
+                                open={figureOpen && !readOnly}
+                                onOpenChange={setFigureOpen}
+                                environmentId={props.environmentId}
+                                cwd={props.cwd}
+                                relativePath={props.rootRelativePath ?? ""}
+                                source={props.source}
+                                onCancel={returnToEditor}
+                                onInsert={(source) => {
+                                  if (restoreInsertion()) insertVisualSource(source);
+                                }}
+                              />
+                            ) : null}
+                            {resultOpen &&
+                            !readOnly &&
+                            props.environmentId &&
+                            props.cwd &&
+                            props.rootRelativePath ? (
+                              <LatexResultPicker
+                                environmentId={props.environmentId}
+                                cwd={props.cwd}
+                                rootPath={props.rootRelativePath}
+                                setup={() => currentSetupSource.current ?? ""}
+                                prepareFiles={
+                                  props.prepareIncludedFiles ?? (() => Promise.resolve(true))
+                                }
+                                ensurePreambleLine={ensureResultPreambleLine}
+                                insertMacro={insertResultMacro}
+                                insertBlock={(source) =>
+                                  resultSelectionReady() && insertVisualSource(source)
+                                }
+                                onClose={(outside) => {
+                                  setResultOpen(false);
+                                  if (insertionTarget.current !== null) returnToEditor(!!outside);
+                                }}
+                              />
+                            ) : null}
+
+                            <div
+                              className="scient-latex-visual-body"
+                              data-navigation={navigationOpen || undefined}
+                              data-references={referencesOpen || undefined}
+                            >
+                              {navigationOpen ? (
+                                <aside
+                                  className="scient-latex-document-navigation"
+                                  aria-label={gt`Document navigation`}
+                                >
+                                  <div className="scient-latex-navigation-section">
+                                    <strong>
+                                      <T context="document navigation section">Document</T>
+                                    </strong>
+                                    <span>
+                                      {props.relativePath?.split(/[\\/]/u).at(-1) ??
+                                        gt`LaTeX document`}
+                                    </span>
+                                  </div>
+                                  <nav data-document-outline="" aria-label={gt`Document outline`}>
+                                    <div className="scient-latex-navigation-heading">
+                                      <T>Outline</T>
+                                    </div>
+                                    {outline.length === 0 ? (
+                                      <p>
+                                        <T>Add headings to build an outline.</T>
+                                      </p>
+                                    ) : (
+                                      outline.map((heading, index) => (
+                                        <button
+                                          key={`${heading.position}-${heading.title}`}
+                                          onClick={() => {
+                                            if (!editor || !commitTyping()) return;
+                                            const current = latexNavigationEntries(
+                                              editor.state.doc,
+                                            )[index];
+                                            if (!current) return;
+                                            editor
+                                              .chain()
+                                              .focus()
+                                              .setTextSelection(current.position + 1)
+                                              .scrollIntoView()
+                                              .run();
+                                          }}
+                                          style={
+                                            { "--outline-level": heading.level } as CSSProperties
+                                          }
+                                          type="button"
+                                        >
+                                          {heading.title ||
+                                            (heading.untitled ? gt`Untitled heading` : "")}
+                                        </button>
+                                      ))
+                                    )}
+                                  </nav>
+                                </aside>
+                              ) : null}
+                              <div
+                                className="scient-latex-visual-scroll"
+                                ref={visualScroll}
+                                tabIndex={-1}
+                                style={
+                                  {
+                                    "--scient-reader-page-inset": `${PDF_FIT_WIDTH_PADDING / 2}px`,
+                                  } as CSSProperties
+                                }
+                              >
+                                <div
+                                  ref={zoomFrame}
+                                  className="scient-latex-page-zoom-frame"
+                                  style={{ width: shownWidth * zoom }}
+                                >
+                                  <div
+                                    ref={paperStage}
+                                    className="scient-latex-page-stage"
+                                    style={
+                                      {
+                                        ...paperStyle,
+                                        width: shownWidth,
+                                        transform: `scale(${zoom})`,
+                                      } as CSSProperties
                                     }
                                   >
-                                    <T>Keep draft</T>
-                                  </Button>
-                                  <Button
-                                    size="xs"
-                                    variant="ghost"
-                                    onClick={() => {
-                                      cancelTyping.current?.();
-                                      cancelSourcePublish.current?.();
-                                      cancelConversion.current?.();
-                                      cancelConversion.current = null;
-                                      pendingTyping.current = null;
-                                      pendingTypingEvents.current = [];
-                                      pendingSourceEdit.current = null;
-                                      reportDraft("ordinary-text", false);
-                                      reportDraft("source-publication", false);
-                                      discardOwnTyping();
-                                      const snapshot = ownedSnapshots.current.has(
-                                        props.sourceSnapshot.id,
-                                      )
-                                        ? currentSnapshot.current
-                                        : props.sourceSnapshot;
-                                      currentSnapshot.current = snapshot;
-                                      currentSource.current = snapshot.source;
-                                      currentSetupSource.current = snapshot.setupSource;
-                                      processingContext.current = {
-                                        rootSource: snapshot.rootSource ?? null,
-                                        setupSource: snapshot.setupSource,
-                                        allowRootUpdates: props.canEditRoot === true,
-                                      };
-                                      deferredSource.current = false;
-                                      accepted.current = null;
-                                      acceptedProjectionRepair.current = null;
-                                      ownedSnapshots.current.clear();
-                                      ownedSnapshots.current.add(snapshot.id);
-                                      sourceHistory.current = new WeakMap();
-                                      queuedSourceHistory.current = [];
-                                      installProjection(
-                                        projectLatexVisualDocument(
-                                          snapshot.source,
-                                          0,
-                                          snapshot.setupSource,
-                                        ),
-                                        true,
-                                      );
-                                      if (editor)
-                                        editor.view.updateState(
-                                          EditorState.create({
-                                            schema: editor.schema,
-                                            doc: editor.state.doc,
-                                            selection: editor.state.selection,
-                                            plugins: editor.state.plugins,
-                                          }),
-                                        );
-                                      setUnsynced(false);
-                                      setNotice(null);
-                                    }}
-                                  >
-                                    <T>Discard draft</T>
-                                  </Button>
-                                </>
-                              ) : null}
+                                    <div
+                                      className="scient-latex-visual-paper"
+                                      dir={
+                                        documentLanguage.directionKnown
+                                          ? documentLanguage.direction
+                                          : "auto"
+                                      }
+                                      lang={
+                                        !documentLanguage.resolved
+                                          ? undefined
+                                          : documentLanguage.main === "hebrew"
+                                            ? "he"
+                                            : documentLanguage.main === "english"
+                                              ? "en"
+                                              : undefined
+                                      }
+                                      data-indent-after-heading={layout.indentAfterHeading}
+                                      data-document-class={layout.documentClass}
+                                      data-title-page={titlePage || undefined}
+                                      onDragOver={(event) => {
+                                        if (!event.dataTransfer.types.includes("Files")) return;
+                                        event.preventDefault();
+                                        event.dataTransfer.dropEffect = "copy";
+                                      }}
+                                      onDrop={(event) => {
+                                        if (
+                                          event.defaultPrevented ||
+                                          !event.dataTransfer.types.includes("Files")
+                                        )
+                                          return;
+                                        const view = editor?.view;
+                                        if (!view || !view.editable) return;
+                                        event.preventDefault();
+                                        const position =
+                                          view.posAtCoords({
+                                            left: event.clientX,
+                                            top: event.clientY,
+                                          })?.pos ?? view.state.doc.content.size;
+                                        if (
+                                          !handleImageTransfer(view, event.dataTransfer, position)
+                                        )
+                                          setNotice(
+                                            gt`Drop a PNG or JPEG image into the document.`,
+                                          );
+                                      }}
+                                    >
+                                      <LatexDocumentMathContext value={documentMathSetup.macros}>
+                                        <LatexLanguageContext value={documentLanguage.main}>
+                                          <EditorContent editor={editor} />
+                                        </LatexLanguageContext>
+                                      </LatexDocumentMathContext>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                              <LatexReferencesPanel
+                                open={referencesOpen}
+                                request={referencesRequest}
+                                onClose={() => {
+                                  setReferencesOpen(false);
+                                  moveFocus(() =>
+                                    editor && !editor.isDestroyed ? editor.view : null,
+                                  );
+                                }}
+                                documents={bibliographyDocuments}
+                                documentPersistence={props.documentPersistence}
+                                setupSource={props.sourceSnapshot.setupSource}
+                                rootRelativePath={
+                                  props.rootRelativePath ?? props.relativePath ?? ""
+                                }
+                                environmentId={props.environmentId}
+                                cwd={props.cwd}
+                                disabled={textReadOnly}
+                                onSetup={insertBibliography}
+                                onDraftChange={referenceDraftChanged}
+                                onSaved={() =>
+                                  editor?.view.dispatch(
+                                    editor.state.tr.setMeta(latexEquationReferencesKey, true),
+                                  )
+                                }
+                                loadDetails={!!selectedCitation}
+                                onCatalogChange={setReferenceCatalog}
+                                draftKey={props.draftKey}
+                                fileCallbacks={props.referenceFiles}
+                                canOpenFiles={!!props.onOpenFileSource}
+                                onOpenSource={(id, path, offset) => {
+                                  if (id.startsWith("bib:")) props.onOpenFileSource?.(path);
+                                  else if (id === "root")
+                                    (props.onOpenRoot ?? props.onOpenSource)();
+                                  else if (offset !== undefined && props.onOpenSourceAt)
+                                    props.onOpenSourceAt(offset);
+                                  else props.onOpenSource();
+                                }}
+                              />
                             </div>
-                          )}
-                          {documentLanguage.issues.length > 0 && (
-                            <div className="scient-latex-visual-notice" role="status">
-                              <span>
-                                {gt`${{
+                            {(props.sourceError ?? notice) !== null ? (
+                              <LatexVisualNotice message={props.sourceError ?? notice}>
+                                <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
+                                  <T>Open Source</T>
+                                </Button>
+                                {!unsynced && !props.sourceError && (
+                                  <Button
+                                    size="icon-xs"
+                                    variant="ghost"
+                                    onClick={() => setNotice(null)}
+                                  >
+                                    <XIcon aria-hidden />
+                                    <span className="sr-only">
+                                      <T>Dismiss</T>
+                                    </span>
+                                  </Button>
+                                )}
+                                {unsynced ? (
+                                  <>
+                                    <Button
+                                      size="xs"
+                                      variant="ghost"
+                                      data-notice-overflow
+                                      onClick={() =>
+                                        setNotice(
+                                          gt`Your draft is kept locally and has not replaced the file.`,
+                                        )
+                                      }
+                                    >
+                                      <T>Keep draft</T>
+                                    </Button>
+                                    <Button
+                                      size="xs"
+                                      variant="ghost"
+                                      data-notice-overflow
+                                      onClick={() => {
+                                        cancelTyping.current?.();
+                                        cancelSourcePublish.current?.();
+                                        cancelConversion.current?.();
+                                        cancelConversion.current = null;
+                                        pendingTyping.current = null;
+                                        pendingTypingEvents.current = [];
+                                        pendingSourceEdit.current = null;
+                                        reportDraft("ordinary-text", false);
+                                        reportDraft("source-publication", false);
+                                        discardOwnTyping();
+                                        const snapshot = ownedSnapshots.current.has(
+                                          props.sourceSnapshot.id,
+                                        )
+                                          ? currentSnapshot.current
+                                          : props.sourceSnapshot;
+                                        currentSnapshot.current = snapshot;
+                                        currentSource.current = snapshot.source;
+                                        currentSetupSource.current = snapshot.setupSource;
+                                        processingContext.current = {
+                                          rootSource: snapshot.rootSource ?? null,
+                                          setupSource: snapshot.setupSource,
+                                          allowRootUpdates: props.canEditRoot === true,
+                                        };
+                                        deferredSource.current = false;
+                                        accepted.current = null;
+                                        acceptedProjectionRepair.current = null;
+                                        ownedSnapshots.current.clear();
+                                        ownedSnapshots.current.add(snapshot.id);
+                                        sourceHistory.current = new WeakMap();
+                                        queuedSourceHistory.current = [];
+                                        installProjection(
+                                          projectLatexVisualDocument(
+                                            snapshot.source,
+                                            0,
+                                            snapshot.setupSource,
+                                          ),
+                                          true,
+                                        );
+                                        if (editor)
+                                          editor.view.updateState(
+                                            EditorState.create({
+                                              schema: editor.schema,
+                                              doc: editor.state.doc,
+                                              selection: editor.state.selection,
+                                              plugins: editor.state.plugins,
+                                            }),
+                                          );
+                                        setUnsynced(false);
+                                        setNotice(null);
+                                      }}
+                                    >
+                                      <T>Discard draft</T>
+                                    </Button>
+                                  </>
+                                ) : null}
+                              </LatexVisualNotice>
+                            ) : documentLanguage.issues.length > 0 ? (
+                              <LatexVisualNotice
+                                message={gt`${{
                                   issues: documentLanguage.issues
                                     .map((issue) => messages(issue))
                                     .join(" "),
                                 }} Compare with PDF for the resolved language and direction.`}
-                              </span>
-                              <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
-                                <T>Open Source</T>
-                              </Button>
-                            </div>
-                          )}
-                          <div
-                            className="scient-latex-visual-body"
-                            data-navigation={navigationOpen || undefined}
-                            data-references={referencesOpen || undefined}
-                          >
-                            {navigationOpen ? (
-                              <aside
-                                className="scient-latex-document-navigation"
-                                aria-label={gt`Document navigation`}
                               >
-                                <div className="scient-latex-navigation-section">
-                                  <strong>
-                                    <T context="document navigation section">Document</T>
-                                  </strong>
-                                  <span>
-                                    {props.relativePath?.split(/[\\/]/u).at(-1) ??
-                                      gt`LaTeX document`}
-                                  </span>
-                                </div>
-                                <nav data-document-outline="" aria-label={gt`Document outline`}>
-                                  <div className="scient-latex-navigation-heading">
-                                    <T>Outline</T>
-                                  </div>
-                                  {outline.length === 0 ? (
-                                    <p>
-                                      <T>Add headings to build an outline.</T>
-                                    </p>
-                                  ) : (
-                                    outline.map((heading, index) => (
-                                      <button
-                                        key={`${heading.position}-${heading.title}`}
-                                        onClick={() => {
-                                          if (!editor || !commitTyping()) return;
-                                          const current = latexNavigationEntries(editor.state.doc)[
-                                            index
-                                          ];
-                                          if (!current) return;
-                                          editor
-                                            .chain()
-                                            .focus()
-                                            .setTextSelection(current.position + 1)
-                                            .scrollIntoView()
-                                            .run();
-                                        }}
-                                        style={
-                                          { "--outline-level": heading.level } as CSSProperties
-                                        }
-                                        type="button"
-                                      >
-                                        {heading.title ||
-                                          (heading.untitled ? gt`Untitled heading` : "")}
-                                      </button>
-                                    ))
-                                  )}
-                                </nav>
-                              </aside>
+                                <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
+                                  <T>Open Source</T>
+                                </Button>
+                              </LatexVisualNotice>
                             ) : null}
-                            <div
-                              className="scient-latex-visual-scroll"
-                              ref={visualScroll}
-                              tabIndex={-1}
-                              style={
-                                {
-                                  "--scient-reader-page-inset": `${PDF_FIT_WIDTH_PADDING / 2}px`,
-                                } as CSSProperties
-                              }
-                            >
-                              <div
-                                ref={zoomFrame}
-                                className="scient-latex-page-zoom-frame"
-                                style={{ width: canvasWidth * zoom }}
+                            {readerHost ? null : searchBar}
+                            {readerHost ? (
+                              <DocumentFooter
+                                label={gt`Document status`}
+                                className="scient-latex-reader-footer"
+                                dataRecovery={recovery !== null}
+                                position={footerPosition}
+                                words={footerWords}
+                                leading={readerControls}
                               >
-                                <div
-                                  ref={paperStage}
-                                  className="scient-latex-page-stage"
-                                  style={
-                                    {
-                                      ...paperStyle,
-                                      width: canvasWidth,
-                                      transform: `scale(${zoom})`,
-                                    } as CSSProperties
-                                  }
-                                >
-                                  <div
-                                    className="scient-latex-visual-paper"
-                                    dir={
-                                      documentLanguage.resolved
-                                        ? documentLanguage.direction
-                                        : "auto"
-                                    }
-                                    lang={
-                                      !documentLanguage.resolved
-                                        ? undefined
-                                        : documentLanguage.main === "hebrew"
-                                          ? "he"
-                                          : documentLanguage.main === "english"
-                                            ? "en"
-                                            : undefined
-                                    }
-                                    data-indent-after-heading={layout.indentAfterHeading}
-                                    data-document-class={layout.documentClass}
-                                    data-title-page={titlePage || undefined}
-                                    onDragOver={(event) => {
-                                      if (!event.dataTransfer.types.includes("Files")) return;
-                                      event.preventDefault();
-                                      event.dataTransfer.dropEffect = "copy";
-                                    }}
-                                    onDrop={(event) => {
-                                      if (
-                                        event.defaultPrevented ||
-                                        !event.dataTransfer.types.includes("Files")
-                                      )
-                                        return;
-                                      const view = editor?.view;
-                                      if (!view || !view.editable) return;
-                                      event.preventDefault();
-                                      const position =
-                                        view.posAtCoords({
-                                          left: event.clientX,
-                                          top: event.clientY,
-                                        })?.pos ?? view.state.doc.content.size;
-                                      if (!handleImageTransfer(view, event.dataTransfer, position))
-                                        setNotice(gt`Drop a PNG or JPEG image into the document.`);
-                                    }}
-                                  >
-                                    <LatexDocumentMathContext value={documentMathSetup.macros}>
-                                      <LatexLanguageContext value={documentLanguage.main}>
-                                        <EditorContent editor={editor} />
-                                      </LatexLanguageContext>
-                                    </LatexDocumentMathContext>
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                            <LatexReferencesPanel
-                              open={referencesOpen}
-                              request={referencesRequest}
-                              onClose={() => setReferencesOpen(false)}
-                              documents={bibliographyDocuments}
-                              documentPersistence={props.documentPersistence}
-                              setupSource={props.sourceSnapshot.setupSource}
-                              rootRelativePath={props.rootRelativePath ?? props.relativePath ?? ""}
-                              environmentId={props.environmentId}
-                              cwd={props.cwd}
-                              disabled={textReadOnly}
-                              onSetup={insertBibliography}
-                              onDraftChange={referenceDraftChanged}
-                              onSaved={() =>
-                                editor?.view.dispatch(
-                                  editor.state.tr.setMeta(latexEquationReferencesKey, true),
-                                )
-                              }
-                              loadDetails={!!selectedCitation}
-                              onCatalogChange={setReferenceCatalog}
-                              draftKey={props.draftKey}
-                              fileCallbacks={props.referenceFiles}
-                              canOpenFiles={!!props.onOpenFileSource}
-                              onOpenSource={(id, path, offset) => {
-                                if (id.startsWith("bib:")) props.onOpenFileSource?.(path);
-                                else if (id === "root") (props.onOpenRoot ?? props.onOpenSource)();
-                                else if (offset !== undefined && props.onOpenSourceAt)
-                                  props.onOpenSourceAt(offset);
-                                else props.onOpenSource();
-                              }}
-                            />
+                                {contextTools}
+                              </DocumentFooter>
+                            ) : (
+                              <footer
+                                className="scient-latex-reader-footer"
+                                data-recovery={recovery === null ? undefined : ""}
+                              >
+                                {readerControls}
+                              </footer>
+                            )}
+                            <span className="sr-only" role="status">
+                              {[
+                                readOnly ? gt`Read-only` : selectionContext.label,
+                                hasLocalDraft ? gt`Editing draft` : null,
+                                shortcutHint,
+                              ]
+                                .filter(Boolean)
+                                .join(". ")}
+                            </span>
                           </div>
-                          {readerHost ? null : searchBar}
-                          {readerHost ? (
-                            <DocumentFooter
-                              label={gt`Document status`}
-                              className="scient-latex-reader-footer"
-                              dataRecovery={recovery !== null}
-                              position={footerPosition}
-                              words={footerWords}
-                              leading={
-                                <>
-                                  {recovery === null ? null : (
-                                    <LatexVisualRecoveryBar
-                                      key={recovery.identity}
-                                      recovery={recovery}
-                                      currentSource={props.source}
-                                      applicable={singleFile}
-                                      disabled={props.disabled}
-                                      onApply={applyRecovery}
-                                      onDiscard={discardRecovery}
-                                    />
-                                  )}
-                                  {mathPicker === "symbols" && !readOnly && (
-                                    <LatexMathPalette
-                                      picker
-                                      sourceOpen={false}
-                                      onOpen={() => {}}
-                                      onDismiss={() => {
-                                        setMathPicker(null);
-                                        mathPickerTarget.current = null;
-                                        pendingMathInsert.current = null;
-                                      }}
-                                      onReturnToMath={() => {
-                                        setMathPicker(null);
-                                        mathPickerClosed(false);
-                                      }}
-                                      onInsert={(symbol) => {
-                                        finishMathPicker(symbol.latex, false, symbol.action);
-                                        mathPickerClosed(false);
-                                      }}
-                                    />
-                                  )}
-                                  {hasLocalDraft ? (
-                                    <ScientTooltip
-                                      content={gt`Editing draft: complete the field to update the LaTeX source.`}
-                                    >
-                                      <span
-                                        className="scient-latex-footer-draft"
-                                        aria-label={gt`Editing draft`}
-                                      >
-                                        •
-                                      </span>
-                                    </ScientTooltip>
-                                  ) : null}
-                                  {/* Drawn in the surface header; nothing appears here. */}
-                                  <DocumentReaderControls
-                                    // Hosted in the surface header, the bar leaves the footer to the object options.
-                                    {...(readerHost ? {} : { contextControls: contextTools })}
-                                    label={gt`Document`}
-                                    ready={Boolean(editor)}
-                                    page={Math.min(currentPage, pageCount)}
-                                    pageCount={pageCount}
-                                    pages={pageCount > 0}
-                                    sidebarContents="outline"
-                                    scale={zoom}
-                                    sidebarOpen={navigationOpen}
-                                    searchOpen={find.open}
-                                    onPage={goToPage}
-                                    focusDocument={() =>
-                                      visualScroll.current?.focus({ preventScroll: true })
-                                    }
-                                    onZoom={changeZoom}
-                                    onActualSize={() => changeZoom(1)}
-                                    onFitWidth={fitWidth}
-                                    onToggleSidebar={() => setNavigationOpen(!navigationOpen)}
-                                    onToggleSearch={() => (find.open ? find.close() : find.show())}
-                                    onShowSearch={() => setSearchFocus((request) => request + 1)}
-                                    search={headerSearch}
-                                    shortcutLabel={shortcutLabel}
-                                  />
-                                </>
-                              }
-                            >
-                              {contextTools}
-                            </DocumentFooter>
-                          ) : (
-                            <footer
-                              className="scient-latex-reader-footer"
-                              data-recovery={recovery === null ? undefined : ""}
-                            >
-                              {recovery === null ? null : (
-                                <LatexVisualRecoveryBar
-                                  key={recovery.identity}
-                                  recovery={recovery}
-                                  currentSource={props.source}
-                                  applicable={singleFile}
-                                  disabled={props.disabled}
-                                  onApply={applyRecovery}
-                                  onDiscard={discardRecovery}
-                                />
-                              )}
-                              {mathPicker === "symbols" && !readOnly && (
-                                <LatexMathPalette
-                                  picker
-                                  sourceOpen={false}
-                                  onOpen={() => {}}
-                                  onDismiss={() => {
-                                    setMathPicker(null);
-                                    mathPickerTarget.current = null;
-                                    pendingMathInsert.current = null;
-                                  }}
-                                  onReturnToMath={() => {
-                                    setMathPicker(null);
-                                    mathPickerClosed(false);
-                                  }}
-                                  onInsert={(symbol) => {
-                                    finishMathPicker(symbol.latex, false, symbol.action);
-                                    mathPickerClosed(false);
-                                  }}
-                                />
-                              )}
-                              {hasLocalDraft ? (
-                                <ScientTooltip
-                                  content={gt`Editing draft: complete the field to update the LaTeX source.`}
-                                >
-                                  <span
-                                    className="scient-latex-footer-draft"
-                                    aria-label={gt`Editing draft`}
-                                  >
-                                    •
-                                  </span>
-                                </ScientTooltip>
-                              ) : null}
-                              <DocumentReaderControls
-                                // Hosted in the surface header, the bar leaves the footer to the object options.
-                                {...(readerHost ? {} : { contextControls: contextTools })}
-                                label={gt`Document`}
-                                ready={Boolean(editor)}
-                                page={Math.min(currentPage, pageCount)}
-                                pageCount={pageCount}
-                                pages={pageCount > 0}
-                                sidebarContents="outline"
-                                scale={zoom}
-                                sidebarOpen={navigationOpen}
-                                searchOpen={find.open}
-                                onPage={goToPage}
-                                focusDocument={() =>
-                                  visualScroll.current?.focus({ preventScroll: true })
-                                }
-                                onZoom={changeZoom}
-                                onActualSize={() => changeZoom(1)}
-                                onFitWidth={fitWidth}
-                                onToggleSidebar={() => setNavigationOpen(!navigationOpen)}
-                                onToggleSearch={() => (find.open ? find.close() : find.show())}
-                                onShowSearch={() => setSearchFocus((request) => request + 1)}
-                                search={headerSearch}
-                                shortcutLabel={shortcutLabel}
-                              />
-                            </footer>
-                          )}
-                          <span className="sr-only" role="status">
-                            {[
-                              readOnly ? gt`Read-only` : selectionContext.label,
-                              hasLocalDraft ? gt`Editing draft` : null,
-                              shortcutHint,
-                            ]
-                              .filter(Boolean)
-                              .join(". ")}
-                          </span>
-                        </div>
-                      </LatexDraftContext>
-                    </LatexMathEditingContext>
-                  </LatexFooterPositionContext>
-                </LatexDocumentAuthoring>
-              </LatexReferencesContext>
-            </LatexWorkspaceContext>
-          </LatexRootContext>
-        </LatexGraphicsPathsContext>
-      </LatexBlockSourceContext>
+                        </LatexDraftContext>
+                      </LatexMathEditingContext>
+                    </LatexFooterPositionContext>
+                  </LatexDocumentAuthoring>
+                </LatexReferencesContext>
+              </LatexWorkspaceContext>
+            </LatexRootContext>
+          </LatexGraphicsPathsContext>
+        </LatexBlockSourceContext>
+      </LatexSourcePieceContext>
     </LatexCommandContext>
   );
 }

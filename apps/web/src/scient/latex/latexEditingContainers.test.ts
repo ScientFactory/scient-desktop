@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { openWhole } from "./latexVisualDocument.testkit";
 import {
   applyLatexVisualDocumentChange,
   projectLatexVisualDocument,
@@ -14,8 +15,7 @@ describe("shared editable containers", () => {
     const source = document(
       "\\begin{abstract}\nBefore \\(x\\) after.\n\nSecond paragraph.\n\\end{abstract}",
     );
-    const original = projectLatexVisualDocument(source);
-    expect(original.rawBlocks).toBe(0);
+    const original = openWhole(source);
     expect(original.blocks[0]?.node.type).toBe("latexScientific");
     const next = structuredClone(original.content);
     next.content![0]!.content!.push({
@@ -32,8 +32,7 @@ describe("shared editable containers", () => {
     const source = document(
       "\\begin{table}\\begin{tabular}{|ll|}\\hline\nAlpha & \\\\\nKeep & $x$\\\\\\hline\n\\end{tabular}\\caption{Caption}\\end{table}",
     );
-    const original = projectLatexVisualDocument(source);
-    expect(original.rawBlocks).toBe(0);
+    const original = openWhole(source);
     const next = structuredClone(original.content);
     next.content![0]!.attrs!.rows[0][1] = "Before \\(y^2\\) after \\textbf{bold}";
     const changed = applyLatexVisualDocumentChange(source, original, next);

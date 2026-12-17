@@ -38,6 +38,7 @@ import { makeReplayServerConfig } from "../../../testkit/ProviderReplayHarness.t
 import { ServerConfig } from "../../config.ts";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
+import * as CodexAdapterSupport from "./CodexAdapterSupport.ts";
 import { withCodexReplayChildMetadata } from "./CodexAdapter.testkit.ts";
 
 const CODEX_TEST_THREAD_TITLE = "Codex continuation test";
@@ -47,7 +48,7 @@ export const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(
 export const DEFAULT_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({});
 
 export const CODEX_TEST_MODEL_SELECTION = {
-  instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+  instanceId: CodexAdapterSupport.CODEX_DEFAULT_INSTANCE_ID,
   model: "gpt-5.4",
 } satisfies ModelSelection;
 
@@ -68,7 +69,7 @@ function makeCodexTestAppThread(input: {
     id: input.threadId,
     projectId: ProjectId.make(`project-${input.threadId}`),
     title: CODEX_TEST_THREAD_TITLE,
-    providerInstanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+    providerInstanceId: CodexAdapterSupport.CODEX_DEFAULT_INSTANCE_ID,
     modelSelection: CODEX_TEST_MODEL_SELECTION,
     runtimeMode: "full-access",
     interactionMode: "default",
@@ -454,7 +455,7 @@ export const makeCodexReplayHarness = (
       withConfigReads(session),
     );
     let sessionOrdinal = 0;
-    const clientFactory: CodexAdapter.CodexAppServerClientFactory["Service"] = {
+    const clientFactory: CodexAdapterSupport.CodexAppServerClientFactory["Service"] = {
       open: (openInput) => {
         const sessionTranscript = transcripts[sessionOrdinal++];
         if (!sessionTranscript) return Effect.die("Unexpected native Codex session open");
@@ -468,7 +469,7 @@ export const makeCodexReplayHarness = (
           Effect.mapError(
             (cause) =>
               new ProviderAdapterOpenSessionError({
-                driver: CodexAdapter.CODEX_DRIVER_KIND,
+                driver: CodexAdapterSupport.CODEX_DRIVER_KIND,
                 providerSessionId: openInput.providerSessionId,
                 cause,
               }),
@@ -496,7 +497,7 @@ export const makeCodexReplayHarness = (
     };
     const adapter = yield* CodexAdapter.makeCodexAdapter({
       digest: yield* Digest.Digest,
-      instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+      instanceId: CodexAdapterSupport.CODEX_DEFAULT_INSTANCE_ID,
       settings: settings ?? DEFAULT_CODEX_SETTINGS,
       environment: {},
       clientFactory,
