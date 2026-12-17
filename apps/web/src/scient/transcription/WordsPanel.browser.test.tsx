@@ -83,7 +83,7 @@ it("opens Words for the selected environment and accepts a recording suggestion 
 
 it("keeps typing in the word field after adding with Add or Enter", async () => {
   const saved: Array<{ term: string; language: string; source: "user" }> = [];
-  // Each save waits for the test, as a server round trip would, so the list stays disabled.
+  // Each save waits for the test, as a server round trip would.
   let finishSave = () => {};
   run.mockImplementation(async ({ input }: { input: WordsCommand }) => {
     if (input.action === "words-add") {
@@ -104,35 +104,35 @@ it("keeps typing in the word field after adding with Add or Enter", async () => 
   await screen.getByRole("combobox", { name: "Project for Words" }).click();
   await page.getByRole("option", { name: "Remote Project" }).click();
   const field = screen.getByRole("textbox", { name: "Add a word or phrase to the word list" });
-  await expect.element(field).toBeEnabled();
+  const add = screen.getByRole("button", { name: "Add", exact: true });
+  // Settings hands lost focus to its Close button, so the field must never lose it.
+  const lostFocus = vi.fn();
 
   await userEvent.click(field);
-  await userEvent.keyboard("Scient");
-  await userEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
-  await expect.element(field).toBeDisabled();
+  await userEvent.keyboard("Scient{Enter}");
+  field.element().addEventListener("blur", lostFocus);
+  await userEvent.keyboard("Pyodide");
+  // The first save still runs: the next word is typed, and adding it waits.
+  await expect.element(field).toHaveValue("Pyodide");
+  await expect.element(add).toBeDisabled();
   finishSave();
   await expect.element(screen.getByRole("button", { name: "Remove Scient" })).toBeVisible();
-  await expect.element(field).toHaveFocus();
+  await expect.element(add).toBeEnabled();
+  expect(lostFocus).not.toHaveBeenCalled();
 
-  await userEvent.keyboard("Pyodide{Enter}");
-  await expect.element(field).toBeDisabled();
-  finishSave();
-  await expect.element(screen.getByRole("button", { name: "Remove Pyodide" })).toBeVisible();
+  await userEvent.click(add);
   await expect.element(field).toHaveFocus();
+  await userEvent.keyboard("Marimo");
+  await expect.element(field).toHaveValue("Marimo");
 
   // Someone who moves on while a save is slow keeps their place.
-  await userEvent.keyboard("Marimo");
-  await userEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
-  await expect.element(field).toBeDisabled();
   const other = screen.getByRole("textbox", { name: "Another setting" });
   await userEvent.click(other);
   await userEvent.keyboard("still typing");
   finishSave();
-  await expect.element(screen.getByRole("button", { name: "Remove Marimo" })).toBeVisible();
-  await expect.element(field).toBeEnabled();
-  // Typing on after the save lands where the person is, not back in Words.
+  await expect.element(screen.getByRole("button", { name: "Remove Pyodide" })).toBeVisible();
+  await expect.element(add).toBeEnabled();
   await userEvent.keyboard(" here");
   await expect.element(other).toHaveValue("still typing here");
-  await expect.element(other).toHaveFocus();
-  await expect.element(field).toHaveValue("");
+  await expect.element(field).toHaveValue("Marimo");
 });
