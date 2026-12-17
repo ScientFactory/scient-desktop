@@ -19,11 +19,12 @@ export interface DocumentInputCheckpointUpdate {
 }
 const OWNERS = "document-input-owners",
   BLOCKS = "document-input-blocks";
-const MAX_BYTES = 4 * 1024 * 1024,
-  MAX_OWNERS = 32;
+const MAX_OWNERS = 32;
+const visualPrefix = "latex-visual:";
+export const visualInputKey = (key: string) => visualPrefix + key;
 const baselineId = "baseline";
 
-function decode(value: unknown): DocumentInputCheckpoint | undefined {
+function decode(key: string, value: unknown): DocumentInputCheckpoint | undefined {
   if (value === undefined) return undefined;
   if (!value || typeof value !== "object")
     throw new Error("Unconverted writing could not be read.");
@@ -38,7 +39,7 @@ function decode(value: unknown): DocumentInputCheckpoint | undefined {
     new Set(record.blocks).size !== record.blocks.length ||
     !Number.isSafeInteger(record.bytes) ||
     record.bytes! < 0 ||
-    record.bytes! > MAX_BYTES
+    record.bytes! > (key.startsWith(visualPrefix) ? 16 : 4) * 1024 * 1024
   )
     throw new Error("Unconverted writing could not be read; its owner and copy are preserved.");
   return record as DocumentInputCheckpoint;
@@ -67,7 +68,7 @@ export const indexedDbDocumentInputs = {
             request.addEventListener("success", () => {
               let checkpoint: DocumentInputCheckpoint | undefined;
               try {
-                checkpoint = decode(request.result);
+                checkpoint = decode(key, request.result);
               } catch (cause) {
                 error = cause;
                 transaction.abort();
@@ -115,10 +116,8 @@ export const indexedDbDocumentInputs = {
     next?: DocumentInputCheckpointUpdate,
   ): Promise<boolean> {
     if (next) {
-      decode(next.checkpoint);
+      decode(key, next.checkpoint);
       JSON.parse(next.checkpoint.envelope);
-      if (next.checkpoint.bytes > MAX_BYTES)
-        throw new Error("Unconverted writing exceeds its recovery storage budget.");
     }
     return documentRecoveryDatabase.transaction(
       [OWNERS, BLOCKS],
@@ -140,7 +139,7 @@ export const indexedDbDocumentInputs = {
           request.addEventListener("success", () => {
             let before: DocumentInputCheckpoint | undefined;
             try {
-              before = decode(request.result);
+              before = decode(key, request.result);
             } catch (cause) {
               error = cause;
               transaction.abort();

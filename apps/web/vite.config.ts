@@ -181,10 +181,11 @@ const browserTestProject = {
       "pdfjs-dist",
       "sql.js",
       "tiff",
-      // SCIENT-FORK:START — Scient's lazy Plotly, MathJax and TIFF preview dependencies.
+      // SCIENT-FORK:START — Scient's lazy previews and Visual recovery codec.
       "plotly.js-strict-dist-min",
       "mathjax/es5/tex-svg.js",
       "geotiff",
+      "fflate",
       // SCIENT-FORK:END
     ],
   },

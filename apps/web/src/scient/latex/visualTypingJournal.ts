@@ -2,13 +2,13 @@ import type { Node as DocumentNode } from "@tiptap/pm/model";
 import { randomUUID } from "~/lib/utils";
 import {
   indexedDbDocumentInputs,
+  visualInputKey as keyFor,
   type DocumentInputCheckpoint,
 } from "../markdownEditor/persistence/documentInputCheckpoint";
 import { serializedVisualDocumentParts } from "./visualDocumentJson";
 import { parkVisualTypingSnapshot } from "./visualRecovery";
-import { parseTypingDraft, typingDraftIdentity } from "./visualTyping";
+import { parseTypingDraft, storedTypingSnapshot, typingDraftIdentity } from "./visualTyping";
 
-const keyFor = (key: string) => `latex-visual:${key}`;
 const notify = (key: string) =>
   window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
 
@@ -22,10 +22,17 @@ export async function prepareVisualTypingRecovery(key: string): Promise<void> {
   if (retained.checkpoint.pending) {
     if (!parseTypingDraft(retained.snapshot))
       throw new Error("Retained writing could not be decoded.");
+    const snapshot = storedTypingSnapshot(retained.snapshot);
     const existing = typingDraftIdentity(key);
-    if (existing === null)
-      localStorage.setItem(`scient:latex-visual-draft:typing:${key}`, retained.snapshot);
-    else if (existing !== retained.snapshot && !parkVisualTypingSnapshot(key, retained.snapshot))
+    if (existing === null) {
+      localStorage.setItem(`scient:latex-visual-draft:typing:${key}`, snapshot);
+      if (typingDraftIdentity(key) !== snapshot)
+        throw new Error("Retained writing could not be installed.");
+    } else if (
+      existing !== snapshot &&
+      existing !== retained.snapshot &&
+      !parkVisualTypingSnapshot(key, snapshot)
+    )
       throw new Error("Retained writing could not be parked; its original is preserved.");
   }
   // A competing writer can replace the token while the snapshot is imported.

@@ -187,8 +187,17 @@ store changed blocks, remove obsolete blocks and replace the small owner record.
 Accepted source marks that input clean while keeping its block encodings warm.
 Opening imports pending input into the established recovery workflow before
 retiring its exact token. Explicit exit and storage failures retain the existing
-synchronous snapshot fallback. The journal limits each document to 4 MiB and
-retains at most 32 document owners; exceeding a limit uses that fallback.
+synchronous snapshot fallback. Visual allows 16 MiB per document for the
+source and authored blocks, counting two bytes per code unit. Other editors
+keep the 4 MiB limit. The database allows 32 owners across all editors.
+
+Only startup import and the synchronous fallback pack large snapshots.
+Below 2,097,152 characters they keep plain JSON. Above that threshold they
+use DEFLATE when it saves space and the UTF-8 input fits within 32 MiB.
+The reader checks the decoded size and SHA-256 before parsing. Older builds
+can read plain JSON only. If the synchronous store is full or unavailable,
+a failed import leaves the pending journal intact. A failed checkpoint and
+fallback can still leave edits without a recovery copy.
 
 These are implementation changes, not new benchmark results. The recorded
 measurements above predate them; qualify interaction latency and PDF/layout

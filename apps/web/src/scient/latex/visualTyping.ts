@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2";
+import { deflateSync, inflateSync, strFromU8, strToU8 } from "fflate";
 import type { JSONContent } from "@tiptap/core";
 import type { Node as DocumentNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
@@ -454,10 +456,39 @@ export function readTypingDraft(key: string): TypingDraft | null {
   }
 }
 
+// Only the synchronous fallback and startup import need a single string.
+// Keep small snapshots readable by older versions. Web Storage preserves
+// byte-valued code units, so compressed data needs no base64 expansion.
+const compressed = "deflate-v1:";
+const maxDecodedBytes = 32 * 1024 * 1024;
+const digest = (data: Uint8Array) => strFromU8(sha256(data), true);
+
+export function storedTypingSnapshot(raw: string): string {
+  if (raw.length < 2 * 1024 * 1024) return raw;
+  const data = strToU8(raw);
+  if (data.length > maxDecodedBytes) return raw;
+  const packed = deflateSync(data, { level: 1 });
+  return packed.length + 64 < raw.length
+    ? compressed + data.length + ":" + digest(data) + strFromU8(packed, true)
+    : raw;
+}
+
+function unpack(stored: string): string {
+  if (!stored.startsWith(compressed)) return stored;
+  const start = stored.indexOf(":", compressed.length) + 1;
+  const size = Number(stored.slice(compressed.length, start - 1));
+  if (!start || !Number.isSafeInteger(size) || size <= 0 || size > maxDecodedBytes)
+    throw new Error("Invalid typing snapshot size.");
+  const data = inflateSync(strToU8(stored.slice(start + 32), true), { out: new Uint8Array(size) });
+  if (size !== data.length || digest(data) !== stored.slice(start, start + 32))
+    throw new Error("Damaged typing snapshot.");
+  return strFromU8(data);
+}
+
 /** Decode one stored snapshot; null when it is not a usable one. */
 export function parseTypingDraft(stored: string): TypingDraft | null {
   try {
-    const value: unknown = JSON.parse(stored);
+    const value: unknown = JSON.parse(unpack(stored));
     if (
       !value ||
       typeof value !== "object" ||
@@ -487,8 +518,10 @@ export function retainTypingDraft(
   doc: DocumentNode,
   previousIdentity: string | null = null,
 ): string | null {
-  const stored = `{"baseSource":${JSON.stringify(baseSource)},"content":${serializedVisualDocument(doc)}}`;
   try {
+    const stored = storedTypingSnapshot(
+      `{"baseSource":${JSON.stringify(baseSource)},"content":${serializedVisualDocument(doc)}}`,
+    );
     const occupant = localStorage.getItem(keyFor(key));
     if (occupant !== null && occupant !== previousIdentity && occupant !== stored) {
       // Another window may own the only durable copy of this writing.
