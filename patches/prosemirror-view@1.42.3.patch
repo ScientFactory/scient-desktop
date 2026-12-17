@@ -1,7 +1,8 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
+index 6ee53e1db4c61e2eeca5617e84cb16ce8b4730a0..7d7151d1572f5d40d7ea279a0dced59eb252da3e 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -3773,6 +3773,10 @@
+@@ -3773,6 +3773,10 @@ var InlineType = function () {
    }]);
    return InlineType;
  }();
@@ -12,7 +13,7 @@ diff --git a/dist/index.cjs b/dist/index.cjs
  var NodeType = function () {
    function NodeType(attrs, spec) {
      _classCallCheck(this, NodeType);
-@@ -3791,6 +3795,18 @@
+@@ -3791,6 +3795,18 @@ var NodeType = function () {
    }, {
      key: "valid",
      value: function valid(node, span) {
@@ -31,7 +32,7 @@ diff --git a/dist/index.cjs b/dist/index.cjs
        var _node$content$findInd = node.content.findIndex(span.from),
          index = _node$content$findInd.index,
          offset = _node$content$findInd.offset,
-@@ -3870,6 +3886,7 @@
+@@ -3870,6 +3886,7 @@ var DecorationSet = function () {
    function DecorationSet(local, children) {
      _classCallCheck(this, DecorationSet);
      this.local = local.length ? local : none;
@@ -39,7 +40,7 @@ diff --git a/dist/index.cjs b/dist/index.cjs
      this.children = children.length ? children : none;
    }
    _createClass(DecorationSet, [{
-@@ -3985,6 +4002,7 @@
+@@ -3985,6 +4002,7 @@ var DecorationSet = function () {
          if (this.children[i] == offset) child = this.children[i + 2];
          break;
        }
@@ -47,7 +48,7 @@ diff --git a/dist/index.cjs b/dist/index.cjs
        var start = offset + 1,
          end = start + node.content.size;
        for (var _i9 = 0; _i9 < this.local.length; _i9++) {
-@@ -4019,7 +4037,7 @@
+@@ -4019,7 +4037,7 @@ var DecorationSet = function () {
      key: "localsInner",
      value: function localsInner(node) {
        if (this == empty) return none;
@@ -56,10 +57,39 @@ diff --git a/dist/index.cjs b/dist/index.cjs
        var result = [];
        for (var i = 0; i < this.local.length; i++) {
          if (!(this.local[i].type instanceof InlineType)) result.push(this.local[i]);
+@@ -5160,6 +5178,17 @@ var EditorView = function () {
+       var scroll = prev.plugins != state.plugins && !prev.doc.eq(state.doc) ? "reset" : state.scrollToSelection > prev.scrollToSelection ? "to selection" : "preserve";
+       var updateDoc = redraw || !this.docView.matchesNode(state.doc, outerDeco, innerDeco);
+       if (updateDoc || !state.selection.eq(prev.selection)) updateSel = true;
++      // Scient: the DOM selection moved and its "selectionchange" is unread, as when an
++      // arrow key moves the caret just before this update. An update that keeps the
++      // document and the selection, such as a decoration pass, leaves the moved
++      // selection for that event instead of putting back the one it replaced.
++      var unreadSelection = false;
++      if (updateSel && !redraw && prev.doc == state.doc && state.selection.eq(prev.selection) &&
++          !this.composing && !this.input.mouseDown && !this.domObserver.suppressingSelectionUpdates &&
++          hasFocusAndSelection(this)) {
++        var domSel = this.domSelectionRange();
++        unreadSelection = !this.domObserver.currentSelection.eq(domSel) && !this.domObserver.ignoreSelectionChange(domSel);
++      }
+       var oldScrollPos = scroll == "preserve" && updateSel && this.dom.style.overflowAnchor == null && storeScrollPos(this);
+       if (updateSel) {
+         this.domObserver.stop();
+@@ -5175,7 +5204,8 @@ var EditorView = function () {
+           if (chromeKludge && (!this.trackWrites || !this.dom.contains(this.trackWrites))) forceSelUpdate = true;
+         }
+         var mouseDown = this.input.mouseDown;
+-        if (forceSelUpdate || !(mouseDown && this.domObserver.currentSelection.eq(this.domSelectionRange()) && anchorInRightPlace(this) && mouseDown.delaySelUpdate())) {
++        if (unreadSelection && !forceSelUpdate) ; // Read by the pending selectionchange.
++        else if (forceSelUpdate || !(mouseDown && this.domObserver.currentSelection.eq(this.domSelectionRange()) && anchorInRightPlace(this) && mouseDown.delaySelUpdate())) {
+           selectionToDOM(this, forceSelUpdate);
+         } else {
+           syncNodeSelection(this, state.selection);
 diff --git a/dist/index.js b/dist/index.js
+index 012237dd813a21d86d6d527263b49c5af0a0e2f0..d5a960f7fa9dd4d7d6e584dd5b35151f33263105 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -4005,6 +4005,10 @@
+@@ -4005,6 +4005,10 @@ class InlineType {
      static is(span) { return span.type instanceof InlineType; }
      destroy() { }
  }
@@ -70,7 +100,7 @@ diff --git a/dist/index.js b/dist/index.js
  class NodeType {
      constructor(attrs, spec) {
          this.attrs = attrs;
-@@ -4020,6 +4024,18 @@
+@@ -4020,6 +4024,18 @@ class NodeType {
          return new Decoration(from.pos - offset, to.pos - offset, this);
      }
      valid(node, span) {
@@ -89,7 +119,7 @@ diff --git a/dist/index.js b/dist/index.js
          let { index, offset } = node.content.findIndex(span.from), child;
          return offset == span.from && !(child = node.child(index)).isText && offset + child.nodeSize == span.to;
      }
-@@ -4128,6 +4144,7 @@
+@@ -4128,6 +4144,7 @@ class DecorationSet {
      */
      constructor(local, children) {
          this.local = local.length ? local : none;
@@ -97,7 +127,7 @@ diff --git a/dist/index.js b/dist/index.js
          this.children = children.length ? children : none;
      }
      /**
-@@ -4285,6 +4302,7 @@
+@@ -4285,6 +4302,7 @@ class DecorationSet {
                      child = this.children[i + 2];
                  break;
              }
@@ -105,7 +135,7 @@ diff --git a/dist/index.js b/dist/index.js
          let start = offset + 1, end = start + node.content.size;
          for (let i = 0; i < this.local.length; i++) {
              let dec = this.local[i];
-@@ -4332,7 +4350,7 @@
+@@ -4332,7 +4350,7 @@ class DecorationSet {
      localsInner(node) {
          if (this == empty)
              return none;
@@ -114,10 +144,41 @@ diff --git a/dist/index.js b/dist/index.js
              return this.local;
          let result = [];
          for (let i = 0; i < this.local.length; i++) {
+@@ -5568,6 +5586,17 @@ class EditorView {
+         let updateDoc = redraw || !this.docView.matchesNode(state.doc, outerDeco, innerDeco);
+         if (updateDoc || !state.selection.eq(prev.selection))
+             updateSel = true;
++        // Scient: the DOM selection moved and its "selectionchange" is unread, as when an
++        // arrow key moves the caret just before this update. An update that keeps the
++        // document and the selection, such as a decoration pass, leaves the moved
++        // selection for that event instead of putting back the one it replaced.
++        let unreadSelection = false;
++        if (updateSel && !redraw && prev.doc == state.doc && state.selection.eq(prev.selection) &&
++            !this.composing && !this.input.mouseDown && !this.domObserver.suppressingSelectionUpdates &&
++            hasFocusAndSelection(this)) {
++          let domSel = this.domSelectionRange();
++          unreadSelection = !this.domObserver.currentSelection.eq(domSel) && !this.domObserver.ignoreSelectionChange(domSel);
++        }
+         let oldScrollPos = scroll == "preserve" && updateSel && this.dom.style.overflowAnchor == null && storeScrollPos(this);
+         if (updateSel) {
+             this.domObserver.stop();
+@@ -5599,7 +5628,10 @@ class EditorView {
+             // can cause a spurious DOM selection update, disrupting mouse
+             // drag selection.
+             let mouseDown = this.input.mouseDown;
+-            if (forceSelUpdate ||
++            if (unreadSelection && !forceSelUpdate) {
++                // Read by the pending selectionchange.
++            }
++            else if (forceSelUpdate ||
+                 !(mouseDown && this.domObserver.currentSelection.eq(this.domSelectionRange()) &&
+                     anchorInRightPlace(this) && mouseDown.delaySelUpdate())) {
+                 selectionToDOM(this, forceSelUpdate);
 diff --git a/src/decoration.ts b/src/decoration.ts
+index 31ee3700a3da54a83f37c61a5a2e1c874d5e1ece..fea5c08a2b8b9169a3342e195acd6b869a8f3193 100644
 --- a/src/decoration.ts
 +++ b/src/decoration.ts
-@@ -74,6 +74,10 @@
+@@ -74,6 +74,10 @@ export class InlineType implements DecorationType {
    destroy() {}
  }
  
@@ -128,7 +189,7 @@ diff --git a/src/decoration.ts b/src/decoration.ts
  export class NodeType implements DecorationType {
    spec: any
    constructor(readonly attrs: DecorationAttrs, spec: any) {
-@@ -89,6 +93,18 @@
+@@ -89,6 +93,18 @@ export class NodeType implements DecorationType {
    }
  
    valid(node: Node, span: Decoration): boolean {
@@ -147,7 +208,7 @@ diff --git a/src/decoration.ts b/src/decoration.ts
      let {index, offset} = node.content.findIndex(span.from), child
      return offset == span.from && !(child = node.child(index)).isText && offset + child.nodeSize == span.to
    }
-@@ -286,12 +302,14 @@
+@@ -286,12 +302,14 @@ export interface DecorationSource {
  export class DecorationSet implements DecorationSource {
    /// @internal
    local: readonly Decoration[]
@@ -162,7 +223,7 @@ diff --git a/src/decoration.ts b/src/decoration.ts
      this.children = children.length ? children : none
    }
  
-@@ -437,6 +455,7 @@
+@@ -437,6 +455,7 @@ export class DecorationSet implements DecorationSource {
        if (this.children[i] == offset) child = this.children[i + 2] as DecorationSet
        break
      }
@@ -170,7 +231,7 @@ diff --git a/src/decoration.ts b/src/decoration.ts
      let start = offset + 1, end = start + node.content.size
      for (let i = 0; i < this.local.length; i++) {
        let dec = this.local[i]
-@@ -476,7 +495,7 @@
+@@ -476,7 +495,7 @@ export class DecorationSet implements DecorationSource {
    /// @internal
    localsInner(node: Node): readonly Decoration[] {
      if (this == empty) return none
@@ -179,3 +240,46 @@ diff --git a/src/decoration.ts b/src/decoration.ts
      let result = []
      for (let i = 0; i < this.local.length; i++) {
        if (!(this.local[i].type instanceof InlineType))
+diff --git a/src/index.ts b/src/index.ts
+index 54f4d0eccf9ba6845984e32a148c537d1c203ca5..602ba163629bf78316b1fca002ba0e2a40f3baa1 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -6,7 +6,7 @@ import {scrollRectIntoView, posAtCoords, coordsAtPos, endOfTextblock, storeScrol
+ import {docViewDesc, ViewDesc, NodeView, NodeViewDesc, MarkView} from "./viewdesc"
+ import {initInput, destroyInput, dispatchEvent, ensureListeners, clearComposition,
+         InputState, doPaste, Dragging, findCompositionNode} from "./input"
+-import {selectionToDOM, anchorInRightPlace, syncNodeSelection} from "./selection"
++import {selectionToDOM, anchorInRightPlace, syncNodeSelection, hasFocusAndSelection} from "./selection"
+ import {Decoration, viewDecorations, DecorationSource} from "./decoration"
+ import {DOMObserver, safariShadowSelectionRange} from "./domobserver"
+ import {readDOMChange} from "./domchange"
+@@ -179,6 +179,17 @@ export class EditorView {
+         : (state as any).scrollToSelection > (prev as any).scrollToSelection ? "to selection" : "preserve"
+     let updateDoc = redraw || !this.docView.matchesNode(state.doc, outerDeco, innerDeco)
+     if (updateDoc || !state.selection.eq(prev.selection)) updateSel = true
++    // Scient: the DOM selection moved and its "selectionchange" is unread, as when an
++    // arrow key moves the caret just before this update. An update that keeps the
++    // document and the selection, such as a decoration pass, leaves the moved
++    // selection for that event instead of putting back the one it replaced.
++    let unreadSelection = false
++    if (updateSel && !redraw && prev.doc == state.doc && state.selection.eq(prev.selection) &&
++        !this.composing && !this.input.mouseDown && !this.domObserver.suppressingSelectionUpdates &&
++        hasFocusAndSelection(this)) {
++      let domSel = this.domSelectionRange()
++      unreadSelection = !this.domObserver.currentSelection.eq(domSel) && !this.domObserver.ignoreSelectionChange(domSel)
++    }
+     let oldScrollPos = scroll == "preserve" && updateSel && this.dom.style.overflowAnchor == null && storeScrollPos(this)
+ 
+     if (updateSel) {
+@@ -209,7 +220,10 @@ export class EditorView {
+       // can cause a spurious DOM selection update, disrupting mouse
+       // drag selection.
+       let mouseDown = this.input.mouseDown
+-      if (forceSelUpdate ||
++      if (unreadSelection && !forceSelUpdate) {
++        // Read by the pending selectionchange.
++      }
++      else if (forceSelUpdate ||
+           !(mouseDown && this.domObserver.currentSelection.eq(this.domSelectionRange()) &&
+             anchorInRightPlace(this) && mouseDown.delaySelUpdate())) {
+         selectionToDOM(this, forceSelUpdate)
