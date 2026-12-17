@@ -1807,9 +1807,8 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
           <X className="size-3.5" aria-hidden="true" />
         ) : status.busy ? (
           <LoaderCircle className="size-3.5" aria-hidden="true" />
-        ) : status.state === "failed" ? (
-          <CircleAlert className="size-3.5" aria-hidden="true" />
         ) : (
+          // After a failure too: the build messages show the failure.
           <RotateCw className="size-3.5" aria-hidden="true" />
         )}
         <span>{status.canCancel ? gt`Cancel` : status.busy ? gt`Building…` : gt`Rebuild`}</span>
@@ -2083,24 +2082,27 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
           {gt`${plural({ count: overleafConflicts }, { "=1": "This file has 1 Overleaf conflict to settle", other: part`This file has ${{ count: overleafConflicts }} Overleaf conflicts to settle` })}`}
         </span>
       ) : status.state === "failed" ? (
-        <ScientTooltip
-          content={
-            status.firstDiagnosticLine ?? build.snapshot?.failureSummary ?? gt`Open the build log`
-          }
-        >
-          <button
-            type="button"
-            className="scient-latex-action"
-            data-diagnostics-toggle=""
-            aria-label={gt`Build failed · View details`}
-            onClick={() => setDiagnosticsOpen((open) => !open)}
+        // An error count says it already and opens the same card.
+        status.errorCount > 0 ? null : (
+          <ScientTooltip
+            content={
+              status.firstDiagnosticLine ?? build.snapshot?.failureSummary ?? gt`Open the build log`
+            }
           >
-            <CircleAlert className="scient-latex-chip-icon" aria-hidden="true" />
-            <span className="scient-latex-chip-text">
-              <T>Build failed · View details</T>
-            </span>
-          </button>
-        </ScientTooltip>
+            <button
+              type="button"
+              className="scient-latex-action"
+              data-diagnostics-toggle=""
+              aria-label={gt`Build failed · View details`}
+              onClick={() => setDiagnosticsOpen((open) => !open)}
+            >
+              <CircleAlert className="scient-latex-chip-icon" aria-hidden="true" />
+              <span className="scient-latex-chip-text">
+                <T>Build failed · View details</T>
+              </span>
+            </button>
+          </ScientTooltip>
+        )
       ) : descriptor?._tag === "generated-pdf" &&
         (status.stale ||
           sourcePending ||

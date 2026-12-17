@@ -486,19 +486,19 @@ its reader controls in its own footer.
 
 ### Header and view selection
 
-| Control                              | Current behavior                                                                                            |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| Source                               | Shared source editor for a physical file.                                                                   |
-| Split                                | Source beside PDF or Visual; the preview choice is remembered locally, with PDF the default.                |
-| Visual                               | Supported browser writing canvas.                                                                           |
-| PDF                                  | Last compiled artifact, with stale/build state kept distinct from the live draft.                           |
-| Sidebar                              | Visual outline; PDF provides its own sidebar contents. Visual has no page-thumbnail sidebar.                |
-| Previous, page field, total and Next | Active PDF pages or current Visual browser sheets. Visual paging does not require a PDF build.              |
-| Zoom steps and percentage            | Shared reader stepping/range; the percentage button fits the page to the pane width.                        |
-| Search                               | Finds through the active surface's search adapter. Visual's fuller Find and replace is in Document.         |
-| Rebuild / Cancel                     | Prepare and save relevant sources, then request a build; the same slot cancels a cancellable build.         |
-| Error/warning counts                 | Toggle a floating diagnostic card without moving paper. A failed-build message opens the same card.         |
-| More                                 | Retains controls hidden as the header narrows; other views also expose format-specific export/actions here. |
+| Control                              | Current behavior                                                                                                                                                        |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Source                               | Shared source editor for a physical file.                                                                                                                               |
+| Split                                | Source beside PDF or Visual; the preview choice is remembered locally, with PDF the default.                                                                            |
+| Visual                               | Supported browser writing canvas.                                                                                                                                       |
+| PDF                                  | Last compiled artifact, with stale/build state kept distinct from the live draft.                                                                                       |
+| Sidebar                              | Visual outline; PDF provides its own sidebar contents. Visual has no page-thumbnail sidebar.                                                                            |
+| Previous, page field, total and Next | Active PDF pages or current Visual browser sheets. Visual paging does not require a PDF build.                                                                          |
+| Zoom steps and percentage            | Shared reader stepping/range; the percentage button fits the page to the pane width.                                                                                    |
+| Search                               | Finds through the active surface's search adapter. Visual's fuller Find and replace is in Document.                                                                     |
+| Rebuild / Cancel                     | Prepare and save relevant sources, then request a build; the same slot cancels a cancellable build.                                                                     |
+| Error/warning counts                 | Toggle a floating diagnostic card without moving paper. Without an error count, a failed-build message opens the same card; an error count alone says the build failed. |
+| More                                 | Retains controls hidden as the header narrows; other views also expose format-specific export/actions here.                                                             |
 
 The row does not horizontally scroll. Zoom steps, arrows and sidebar yield first;
 labels compress, the Split preview selector moves into More, and search/zoom/page

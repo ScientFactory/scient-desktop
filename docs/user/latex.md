@@ -1932,8 +1932,9 @@ The last successful PDF stays readable while building.
 A failed unchanged revision is not retried automatically; change the source or
 choose Rebuild. Compile errors leave the last successful PDF readable.
 
-Open build errors and warnings from their counts in the header, or from
-**Build failed · View details**; each one shows
+Open build errors and warnings from their counts in the header. A failed build
+with no error count shows **Build failed · View details** instead, which opens
+the same messages; each one shows
 the file and line it came from when the compiler reported one. Click a message
 that names a project file to open that file at the reported line.
 
