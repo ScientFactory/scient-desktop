@@ -550,8 +550,8 @@ The duration can be set up to 400 ms. Clicking the preview replays all three pan
 ## Icon rail
 
 On web and desktop, a column of icons runs along the sidebar's edge. At the top are **Home**,
-**Library**, **Scheduled tasks**, **Extensions**, and **Code review** when your environment
-supports pull requests or issues. At the bottom are **Cloud conversations** when available,
+**Library**, **Scheduled tasks**, **Extensions**, **Accounts & secrets**, and **Code review**
+when your environment supports pull requests or issues. At the bottom are **Cloud conversations** when available,
 **Settings**, **Usage**, **Send feedback** in the desktop app, **Import conversation**, and your
 Scient Connect account. **Library** opens My Library over the window, in a new thread without a
 project; see [Open the Library](sources.md#open-the-library). **Code review** opens pull requests

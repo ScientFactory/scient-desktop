@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
@@ -24,6 +25,8 @@ import {
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { APP_HOVER_DELAY_MS } from "../presentation/AppTooltipTiming";
+import { AccountsIcon } from "../accounts/AccountsIcon";
+import { accountsAvailability } from "../accounts/accountsState";
 import { scientRecordingsSurface } from "../rightPanel/surfaces";
 import { openPodcastCollection } from "../podcast/threadPodcastDraft";
 import { openWholeLibrary } from "../sources/librarySourceRequest";
@@ -71,6 +74,7 @@ type RailPage =
   | "recordings"
   | "scheduled-tasks"
   | "extensions"
+  | "accounts"
   | "code-review"
   | "usage"
   | "cloud"
@@ -82,6 +86,7 @@ function railPageFor(pathname: string): RailPage | null {
   if (pathname === "/settings/extensions" || pathname.startsWith("/settings/extensions/")) {
     return "extensions";
   }
+  if (pathname === "/settings/accounts") return "accounts";
   if (pathname === "/settings" || pathname.startsWith("/settings/")) return "settings";
   if (pathname === "/pull-requests" || pathname === "/issues") return "code-review";
   if (pathname === "/recordings") return "recordings";
@@ -224,16 +229,19 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
   const [hiddenEntries] = useHiddenNavigationEntries();
   const showPullRequests = actions.pullRequestsSupported && !hiddenEntries.includes("pullRequests");
   const showIssues = actions.issuesSupported && !hiddenEntries.includes("issues");
+  const accountsAvailable = useAtomValue(accountsAvailability(usePrimaryEnvironmentId()));
   const openCollection = useOpenCollection();
   const pinned = useRef(false);
   const pickCollection = (name: Parameters<typeof openCollection>[0]) => () => {
     actions.closeMobileSidebar();
     void openCollection(name);
   };
-  const go = (to: "/" | "/settings/scheduled-tasks" | "/settings/extensions") => () => {
-    actions.closeMobileSidebar();
-    void navigate({ to });
-  };
+  const go =
+    (to: "/" | "/settings/scheduled-tasks" | "/settings/extensions" | "/settings/accounts") =>
+    () => {
+      actions.closeMobileSidebar();
+      void navigate({ to });
+    };
 
   const nav = (
     <nav
@@ -303,6 +311,14 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
           onClick={go("/settings/extensions")}
           active={page === "extensions"}
         />
+        {accountsAvailable ? (
+          <RailItem
+            icon={<AccountsIcon />}
+            label={gt`Accounts & secrets`}
+            onClick={go("/settings/accounts")}
+            active={page === "accounts"}
+          />
+        ) : null}
         {showPullRequests || showIssues ? (
           <RailItem
             icon={<PullRequestGlyph.pullRequest />}

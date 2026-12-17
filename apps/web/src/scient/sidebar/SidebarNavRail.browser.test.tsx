@@ -34,6 +34,11 @@ vi.mock("../cloud/cloudConversationsAvailable", () => ({
 vi.mock("../../components/clerk/T3ConnectSidebarSignIn", () => ({
   T3ConnectRailAccount: () => null,
 }));
+const accounts = vi.hoisted(() => ({ available: false }));
+vi.mock("../accounts/accountsState", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { accountsAvailability: () => Atom.make(accounts.available) };
+});
 const scratch = vi.hoisted(() => ({ available: false }));
 vi.mock("../../hooks/useScratchProject", () => ({
   useScratchProject: () => ({
@@ -103,6 +108,19 @@ it.each([
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).maximized,
   ).toBe(true);
   expect(navigate).not.toHaveBeenCalled();
+});
+
+it.each([true, false])("offers Accounts & secrets only when available: %s", async (available) => {
+  accounts.available = available;
+  await using _rail = await renderRail([]);
+  await expect.element(page.getByRole("button", { name: "Extensions" })).toBeVisible();
+  const button = page.getByRole("button", { name: "Accounts & secrets" });
+  if (!available) {
+    expect(button.query()).toBeNull();
+    return;
+  }
+  await userEvent.click(button);
+  expect(navigate).toHaveBeenCalledWith({ to: "/settings/accounts" });
 });
 
 it("keeps Sessions accessible without a scratch folder", async () => {

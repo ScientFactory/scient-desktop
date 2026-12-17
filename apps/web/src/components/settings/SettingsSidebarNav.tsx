@@ -2,6 +2,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { usePrimaryEnvironmentId } from "~/state/environments";
+import { AccountsIcon } from "~/scient/accounts/AccountsIcon";
 import { accountsAvailability, accountsNeedYou } from "~/scient/accounts/accountsState";
 // SCIENT-FORK:END
 import {
@@ -147,7 +148,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/extensions": PlugIcon,
   // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient Accounts: place Accounts next to Extensions.
-  "/settings/accounts": KeyRoundIcon,
+  "/settings/accounts": AccountsIcon,
   // SCIENT-FORK:END
   "/settings/scientific-computing": ScientificComputingSidebarIcon,
   "/settings/documents": FileTextIcon,
