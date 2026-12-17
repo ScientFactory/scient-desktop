@@ -1,6 +1,7 @@
 import { PluginKey, type EditorState } from "@tiptap/pm/state";
 import { DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { PagedPlan } from "./latexPagedFlow";
+import { paperZoom } from "./latexNaturalMeasurement";
 
 export interface PageGeometry {
   readonly page: number;
@@ -59,7 +60,7 @@ export function pagedPositionAtPoint(view: EditorView, left: number, top: number
   if (hit) return hit.pos;
   const geometry = latexPagedKey.getState(view.state)?.geometry ?? [];
   const box = view.dom.getBoundingClientRect();
-  const scale = box.width / (view.dom.offsetWidth || 1);
+  const scale = paperZoom(view, box);
   const y = (top - box.top) / scale;
   let closest: PageGeometry | undefined;
   for (const part of geometry)
@@ -98,7 +99,7 @@ export function readLatexVisibleReadingTarget(view: EditorView, box: DOMRect, pa
   // and column gutters must not make hit testing reveal dozens of
   // otherwise skipped blocks while searching for the first line.
   const geometry = latexPagedKey.getState(view.state)?.geometry;
-  const zoom = paper.width / (view.dom.offsetWidth || 1);
+  const zoom = paperZoom(view, paper);
   if (geometry?.length && !readsText()) {
     const top = (y - paper.top) / zoom;
     const bottom = (box.bottom - paper.top) / zoom;

@@ -2016,6 +2016,14 @@ not repeatedly revealed just to measure it. Math fonts precede initial planning;
 formula/image/font completion invalidates affected measurements. Cached heights
 and immutable-node measurements survive cancelled batches when still valid.
 
+A measurement copy unwraps pagination spans around text and rejoins adjacent
+text only when its document offsets are contiguous. Formula and command
+elements keep their own boxes. The copy uses the block's untransformed width
+on Chromium's 1/64 px grid. Measurement, placement and reading anchors use
+the same fractional paper width for zoom, including A4. In two columns and
+on mirrored pages, consecutive lines with the same shift share a span so a
+line boundary inside a word does not change its hyphenation.
+
 On a cold pass, Visual reveals up to 16 adjacent paragraphs, display equations
 and headings at levels 1–3 together. It measures them and restores
 their visibility before yielding. The selection anchor stays out of that batch.

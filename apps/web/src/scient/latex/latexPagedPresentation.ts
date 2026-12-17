@@ -6,6 +6,7 @@ import { observeResize } from "~/lib/observeResize";
 import {
   measureNatural,
   naturalTextLines,
+  paperZoom,
   resetNaturalMeasurement,
   withVisibleBlocks,
 } from "./latexNaturalMeasurement";
@@ -108,9 +109,9 @@ function measured(
     view,
     element,
     (copy, sourceAt, copied) => {
-      const scale = canMeasureLive
-        ? view.dom.getBoundingClientRect().width / view.dom.offsetWidth
-        : 1;
+      // One read serves both: a block after a run-in heading is never measured live.
+      const zoom = canMeasureLive || followsRunIn ? paperZoom(view) : 1;
+      const scale = canMeasureLive ? zoom : 1;
       const naturalRect = (element: HTMLElement) => {
         const rect = element.getBoundingClientRect();
         const top = rect.top / scale;
@@ -134,7 +135,6 @@ function measured(
         copy.style.paddingTop = style.paddingTop;
         const heading = view.nodeDOM(position - preceding!.nodeSize);
         if (heading instanceof HTMLElement) {
-          const zoom = view.dom.getBoundingClientRect().width / view.dom.offsetWidth;
           const style = getComputedStyle(heading);
           copy.style.textIndent = `${heading.getBoundingClientRect().width / zoom + (parseFloat(style.marginInlineEnd) || 0)}px`;
         }
@@ -315,7 +315,13 @@ function measured(
             } catch {
               continue;
             }
-            const prior = lines.find((item) => Math.abs(item.top - line.top) < 2);
+            // Each face has its own ascent: an italic word's box can start 2 px below the
+            // upright text beside it. Boxes on one line overlap by most of their height.
+            const prior = lines.find(
+              (item) =>
+                Math.min(item.bottom, line.bottom) - Math.max(item.top, line.top) >
+                Math.min(item.bottom - item.top, line.bottom - line.top) / 2,
+            );
             if (prior) {
               if (from < prior.from) prior.hyphenated = line.hyphenated;
               prior.from = Math.min(prior.from, from);
@@ -558,6 +564,16 @@ function flowOffsetDecoration(from: number, to: number, offset: number) {
     },
     { latexFlowOffset: offset },
   );
+}
+
+/** Lines drawn away from their natural place: mirrored margins or another column or page. */
+function lineDecoration(from: number, to: number, top: number, left: number) {
+  // Chromium positions on a 1/64 px grid; rounding keeps equal shifts' styles equal.
+  const offset = Math.round(top * 64) / 64;
+  return Decoration.inline(from, to, {
+    class: "scient-paged-line",
+    style: `position:relative;${offset ? `top:${offset}px;` : ""}left:${left}px;`,
+  });
 }
 
 function mapPagedDecorations(previous: DecorationSet, tr: Transaction) {
@@ -1314,11 +1330,32 @@ export const LatexPagedPresentation = Extension.create<{
               profile.twoSided && page % 2 === 1
                 ? (profile.marginRightIn - profile.marginLeftIn) * 96
                 : 0;
+            // Contiguous lines with one offset share a span. Chromium hyphenates only within
+            // one element: a span per line splits hyphenated words and the block gains lines.
+            // A run keeps its first line's slot, so it stays in order with other decorations.
+            let run:
+              | { from: number; to: number; top: number; left: number; slot: number }
+              | undefined;
+            const endRun = () => {
+              if (run && run.to !== decorations[run.slot]!.to)
+                decorations[run.slot] = lineDecoration(run.from, run.to, run.top, run.left);
+            };
+            const shiftLine = (from: number, to: number, top: number, left: number) => {
+              // One segment's lines share their shift up to float noise.
+              if (run?.to === from && run.left === left && Math.abs(run.top - top) < 0.01) {
+                run.to = to;
+                return;
+              }
+              endRun();
+              run = { from, to, top, left, slot: decorations.length };
+              decorations.push(lineDecoration(from, to, top, left));
+            };
             // Every origin must come from one layout: a block revealed between
             // slices would move the blocks read after it, and a scroll between
             // slices moves the root they are read against.
-            const scale = view.dom.getBoundingClientRect().width / (view.dom.offsetWidth || 1);
-            const rootTop = view.dom.getBoundingClientRect().top;
+            const root = view.dom.getBoundingClientRect();
+            const scale = paperZoom(view, root);
+            const rootTop = root.top;
             for (let index = 0; index < plan.placements.length; index++) {
               const owned = owners[index];
               if (!owned) continue;
@@ -1465,18 +1502,10 @@ export const LatexPagedPresentation = Extension.create<{
                   from < to &&
                   entry.node.isTextblock
                 )
-                  decorations.push(
-                    Decoration.inline(from, to, {
-                      class: "scient-paged-line",
-                      style: `position:relative;top:${shift}px;left:${left}px;`,
-                    }),
-                  );
+                  shiftLine(from, to, shift, left);
               } else {
                 const left = mirrorAt(placement.page) - origin.mirror;
-                if (left && entry.node.isTextblock && from < to)
-                  decorations.push(
-                    Decoration.inline(from, to, { style: `position:relative;left:${left}px;` }),
-                  );
+                if (left && entry.node.isTextblock && from < to) shiftLine(from, to, 0, left);
                 // Existing gaps already contribute to DOM positions; subtract them before adding a replacement.
                 const naturalTop = origin.natural + part.naturalTop;
                 const exactHeight = placement.top - naturalTop - displacement - origin.shift;
@@ -1537,6 +1566,7 @@ export const LatexPagedPresentation = Extension.create<{
                 displacement -= Math.max(0, part.unit.height - placement.height);
               }
             }
+            endRun();
             for (const region of regions) {
               const bounds = regionBounds.get(region);
               if (bounds)

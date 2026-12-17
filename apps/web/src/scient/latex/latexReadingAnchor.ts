@@ -12,6 +12,7 @@ import {
   readLatexVisibleReadingTarget,
   type PageGeometry,
 } from "./latexPagedGeometry";
+import { paperZoom } from "./latexNaturalMeasurement";
 import { pagedSheetTop } from "./latexPagedSheets";
 import { afterLatexInputQuiet, latexInputQuietDelay } from "./latexInputPriority";
 
@@ -180,10 +181,7 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             inputLine = false;
           };
           let frame = 0;
-          const scale = () => {
-            const width = view.dom.offsetWidth;
-            return width ? view.dom.getBoundingClientRect().width / width : 1;
-          };
+          const scale = () => paperZoom(view);
           const capture = (above = false) => {
             frame = 0;
             inputLine = false;
@@ -217,7 +215,13 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
               } catch {
                 position = null;
               }
-            anchor = { position, element, offset: 0, scrollTop: scroll.scrollTop, scale: scale() };
+            anchor = {
+              position,
+              element,
+              offset: 0,
+              scrollTop: scroll.scrollTop,
+              scale: paperZoom(view, paper),
+            };
             const top = anchorTop();
             if (top === null) anchor = null;
             else anchor.offset = top - box.top;
@@ -554,7 +558,7 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             if (!scroll || !plan) return;
             const box = scroll.getBoundingClientRect();
             const paper = view.dom.getBoundingClientRect();
-            const zoom = paper.width / (view.dom.offsetWidth || 1);
+            const zoom = paperZoom(view, paper);
             let top: number | null = null;
             try {
               top = view.coordsAtPos(line.position).top;
@@ -585,7 +589,7 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
               element,
               offset: top! - box.top,
               scrollTop: scroll.scrollTop,
-              scale: scale(),
+              scale: zoom,
               edit: { page: line.page, column: line.column, block: line.block },
             };
           };

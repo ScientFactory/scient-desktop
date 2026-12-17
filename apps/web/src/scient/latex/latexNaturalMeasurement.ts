@@ -76,6 +76,48 @@ export function withVisibleBlocks<T>(view: EditorView, blocks: HTMLElement[], re
   }
 }
 
+// Chromium lays boxes out on a 1/64 px grid and truncates a written length onto it. A zoomed
+// rect divided by the zoom lands a float error below the live width, and truncation then makes
+// the copy one unit narrower, enough to move a word that just fit to the next line.
+const layoutUnits = 64;
+const toLayoutGrid = (pixels: number) => Math.round(pixels * layoutUnits) / layoutUnits;
+
+/** Untransformed border-box width from layout, or undefined where CSS resolves no length. */
+function layoutWidth(style: CSSStyleDeclaration) {
+  let width = parseFloat(style.width);
+  if (style.boxSizing === "content-box")
+    for (const side of [
+      style.paddingLeft,
+      style.paddingRight,
+      style.borderLeftWidth,
+      style.borderRightWidth,
+    ])
+      width += parseFloat(side) || 0;
+  return Number.isFinite(width) ? width : undefined;
+}
+
+/** The paper's transform scale. Paper widths such as A4 are fractional; offsetWidth rounds them. */
+export function paperZoom(view: EditorView, paper = view.dom.getBoundingClientRect()) {
+  return paper.width / (layoutWidth(getComputedStyle(view.dom)) || view.dom.offsetWidth || 1);
+}
+
+const pageClasses = new Set(["scient-paged-hyphen", "scient-paged-line"]);
+/**
+ * ProseMirror wraps decorated text in a span holding only the decorations' attributes, but
+ * patches them onto an inline node's own element. Only the text wrapper can be unwrapped;
+ * a formula or command keeps its element and the styles that size it.
+ */
+function pageWrapper(node: globalThis.Node) {
+  return (
+    node instanceof HTMLSpanElement &&
+    node.childNodes.length === 1 &&
+    node.firstChild instanceof Text &&
+    node.classList.length > 0 &&
+    [...node.classList].every((name) => pageClasses.has(name)) &&
+    [...node.attributes].every(({ name }) => name === "class" || name === "style")
+  );
+}
+
 /** Read natural content without page gaps, admitting fields or changing selection. */
 export function measureNatural<T>(
   view: EditorView,
@@ -107,18 +149,39 @@ export function measureNatural<T>(
   const document = original.ownerDocument;
   const positions = new WeakMap<globalThis.Node, number>();
   const copies = new WeakMap<Element, HTMLElement>();
-  const scale = view.dom.getBoundingClientRect().width / (view.dom.offsetWidth || 1);
+  const scale = paperZoom(view);
   const typography = new Array<string>(typographyProperties.length);
-  const clone = (node: globalThis.Node): globalThis.Node | null => {
+  // Chromium hyphenates a word only within one text node. Where a page break splits a word,
+  // the drawn hyphen, the gap and a shifted line split its text; natural lines must break as
+  // if no page did, otherwise each pass moves the break back and forth. Unwrap those
+  // decorations and rejoin text that is contiguous in the document, so offsets stay exact.
+  const append = (parent: globalThis.Node, node: globalThis.Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      const text = document.createTextNode(node.textContent ?? "");
+      let position: number | undefined;
       try {
-        positions.set(text, view.posAtDOM(node, 0));
+        position = view.posAtDOM(node, 0);
       } catch {
         /* Atom captions have no document text offsets. */
       }
-      return text;
+      const before = parent.lastChild;
+      if (
+        position !== undefined &&
+        before instanceof Text &&
+        positions.get(before) === position - before.length
+      ) {
+        before.appendData(node.textContent ?? "");
+        return;
+      }
+      const text = document.createTextNode(node.textContent ?? "");
+      if (position !== undefined) positions.set(text, position);
+      parent.appendChild(text);
+    } else if (pageWrapper(node)) for (const child of node.childNodes) append(parent, child);
+    else {
+      const copy = clone(node);
+      if (copy) parent.appendChild(copy);
     }
+  };
+  const clone = (node: globalThis.Node): HTMLElement | null => {
     if (
       !(node instanceof HTMLElement || node instanceof SVGElement) ||
       node.matches(".scient-latex-pagination-gap,.scient-latex-table-page-gap,[data-paged-repeat]")
@@ -174,8 +237,8 @@ export function measureNatural<T>(
       // A detached flex caption must retain the field's actual intrinsic size;
       // otherwise field-sizing can reserve an extra line above a longtable.
       const bounds = node.getBoundingClientRect();
-      copy.style.width = `${bounds.width / scale}px`;
-      copy.style.height = `${bounds.height / scale}px`;
+      copy.style.width = `${toLayoutGrid(bounds.width / scale)}px`;
+      copy.style.height = `${toLayoutGrid(bounds.height / scale)}px`;
       copy.style.setProperty("field-sizing", "fixed");
     }
     if (atom) {
@@ -204,21 +267,17 @@ export function measureNatural<T>(
       const bounds = node.getBoundingClientRect();
       Object.assign(copy.style, {
         display: getComputedStyle(node).display === "block" ? "block" : "inline-block",
-        width: `${bounds.width / scale}px`,
-        height: `${bounds.height / scale}px`,
+        width: `${toLayoutGrid(bounds.width / scale)}px`,
+        height: `${toLayoutGrid(bounds.height / scale)}px`,
       });
       return copy;
     }
     if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)
       copy.textContent = node.value;
-    else
-      for (const child of node.childNodes) {
-        const next = clone(child);
-        if (next) copy.append(next);
-      }
+    else for (const child of node.childNodes) append(copy, child);
     return copy;
   };
-  const copy = clone(original) as HTMLElement;
+  const copy = clone(original)!;
   for (const root of copy.querySelectorAll("[data-paged-passive-root]")) root.normalize();
   let host = hosts.get(view);
   if (!host) {
@@ -251,7 +310,10 @@ export function measureNatural<T>(
       copy.style.setProperty(name, sourceStyle.getPropertyValue(name));
   }
   copy.style.position = "static";
-  copy.style.width = `${original.getBoundingClientRect().width / scale}px`;
+  // Lines break exactly where the live block's own width breaks them.
+  copy.style.width = `${toLayoutGrid(
+    layoutWidth(sourceStyle) ?? original.getBoundingClientRect().width / scale,
+  )}px`;
   copy.style.height = "auto";
   copy.style.margin = "0";
   copy.style.contentVisibility = "visible";
