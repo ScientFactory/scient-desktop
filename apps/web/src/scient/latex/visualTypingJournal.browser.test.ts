@@ -48,9 +48,13 @@ describe("incremental unconverted writing recovery", () => {
     const doc = schema.node("doc", null, [paragraph("My work")]);
     expect(await journal.checkpoint("Base", doc)).toBe(true);
     vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {});
-    await expect(prepareVisualTypingRecovery(key)).rejects.toThrow("could not be installed");
+    const offer = await prepareVisualTypingRecovery(key);
+    expect(offer?.recovery).toMatchObject({ text: "My work", parked: false, source: null });
+    const newer = schema.node("doc", null, [paragraph("Later")]);
+    expect(await journal.checkpoint("Base", newer)).toBe(true);
+    expect(await offer?.discard()).toBe(false);
     await prepareVisualTypingRecovery(key);
-    expect(readTypingDraft(key)?.content).toEqual(doc.toJSON());
+    expect(readTypingDraft(key)?.content).toEqual(newer.toJSON());
   });
 
   it("imports durable writing before retiring its journal and preserves a different legacy copy", async () => {

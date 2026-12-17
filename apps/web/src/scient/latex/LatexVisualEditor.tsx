@@ -331,7 +331,11 @@ import { createEditorBackgroundTask } from "./editorBackgroundTask";
 import { processVisualDocument } from "./visualProcessing";
 import { LatexInputPriority } from "./latexInputPriority";
 import { LatexFocusNow } from "./latexFocusNow";
-import { createVisualTypingJournal, prepareVisualTypingRecovery } from "./visualTypingJournal";
+import {
+  createVisualTypingJournal,
+  prepareVisualTypingRecovery,
+  type JournalOffer,
+} from "./visualTypingJournal";
 import { visualDocumentJson } from "./visualDocumentJson";
 import { latexWrapperTypingPlugin, pasteInsideLatexWrapper } from "./latexWrapperTyping";
 import type { LatexFieldChange } from "./latexEditRanges";
@@ -6747,22 +6751,25 @@ export function LatexVisualEditor(props: LatexVisualEditorProps) {
   const failure =
     failed?.identity === identity && failed.source === source && failed.setupSource === setupSource;
   const [retry, setRetry] = useState(0);
-  const [recoveryPrepared, setRecoveryPrepared] = useState<string | null>(null);
+  const [recoveryPrepared, setRecoveryPrepared] = useState<{
+    identity: string;
+    offer: JournalOffer | undefined;
+  } | null>(null);
   const [recoveryFailure, setRecoveryFailure] = useState(false);
   // A new document, or Retry, starts recovery preparation again from a clean state.
   const recoveryRequest = JSON.stringify([identity, props.draftKey, retry]);
   const [startedRecoveryRequest, setStartedRecoveryRequest] = useState(recoveryRequest);
   if (startedRecoveryRequest !== recoveryRequest) {
     setStartedRecoveryRequest(recoveryRequest);
-    if (recoveryPrepared !== identity) setRecoveryFailure(false);
+    if (recoveryPrepared?.identity !== identity) setRecoveryFailure(false);
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prepares typing recovery storage asynchronously, ignoring replies after unmount
   useEffect(() => {
-    if (recoveryPrepared === identity || recoveryFailure) return;
+    if (recoveryPrepared?.identity === identity || recoveryFailure) return;
     let active = true;
     void prepareVisualTypingRecovery(props.draftKey)
-      .then(() => {
-        if (active) setRecoveryPrepared(identity);
+      .then((offer) => {
+        if (active) setRecoveryPrepared({ identity, offer });
       })
       .catch(() => {
         if (active) setRecoveryFailure(true);
@@ -6804,7 +6811,7 @@ export function LatexVisualEditor(props: LatexVisualEditorProps) {
     props.onOpenResult?.({ outcome: "open-error", reason });
   });
   const observingOpen = props.onOpenResult !== undefined;
-  const projectionFailed = !ready && failure && recoveryPrepared === identity;
+  const projectionFailed = !ready && failure && recoveryPrepared?.identity === identity;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports the terminal preparation error for the visible opening
   useEffect(() => {
     if (observingOpen && (recoveryFailure || projectionFailed))
@@ -6822,7 +6829,8 @@ export function LatexVisualEditor(props: LatexVisualEditorProps) {
         </button>
       </div>
     );
-  if ((!ready && !failure) || recoveryPrepared !== identity) return <LatexDocumentPreparation />;
+  if ((!ready && !failure) || recoveryPrepared?.identity !== identity)
+    return <LatexDocumentPreparation />;
   if (!ready)
     return (
       <div className="scient-latex-placeholder" role="status">
@@ -6833,7 +6841,15 @@ export function LatexVisualEditor(props: LatexVisualEditorProps) {
       </div>
     );
   return (
-    <LatexVisualEditorReady key={identity} {...props} initialProjection={prepared.projection} />
+    <LatexVisualEditorReady
+      key={identity}
+      {...props}
+      initialProjection={prepared.projection}
+      journalOffer={recoveryPrepared.offer}
+      onJournalResolved={() =>
+        setRecoveryPrepared((current) => (current === recoveryPrepared ? null : current))
+      }
+    />
   );
 }
 
@@ -6940,7 +6956,11 @@ function ownerSourceNotice(pendingFields: ReadonlySet<string>) {
 }
 
 function LatexVisualEditorReady(
-  props: LatexVisualEditorProps & { initialProjection: LatexVisualDocument },
+  props: LatexVisualEditorProps & {
+    initialProjection: LatexVisualDocument;
+    journalOffer: JournalOffer | undefined;
+    onJournalResolved: () => void;
+  },
 ) {
   const gt = useGT();
   const messages = useMessages();
@@ -7085,7 +7105,12 @@ function LatexVisualEditorReady(
   // Other unsaved work is parked apart from the live draft slots and waits for
   // the user's choice, so writing continues meanwhile.
   const [startup] = useState(() =>
-    readStartupRecovery(props.draftKey, { source: props.source, project: props.projectRecovery }),
+    props.journalOffer
+      ? { typing: null, typingIdentity: null, recovery: props.journalOffer.recovery }
+      : readStartupRecovery(props.draftKey, {
+          source: props.source,
+          project: props.projectRecovery,
+        }),
   );
   // A snapshot to put back, with the stored version it was read from, so this
   // editor later removes exactly that version and no other.
@@ -11492,8 +11517,12 @@ function LatexVisualEditorReady(
   };
   const discardRecovery = () => {
     if (!recovery) return;
+    if (props.journalOffer?.recovery === recovery) {
+      // Read again on a token mismatch too, so a newer owner gets its own review.
+      void props.journalOffer.discard().then(props.onJournalResolved, props.onJournalResolved);
+      return;
+    }
     // Remove only the record this bar shows; any other waiting work is shown next.
-
     const removed = removeRecovery(props.draftKey, recovery);
     if (removed && rawInputRecovery.current?.identity === recovery.identity) {
       if (rawInputPersistedRecovery.current !== null)

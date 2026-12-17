@@ -12,6 +12,8 @@ vi.mock("~/scient/presentation/ScientTooltip", () => ({
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 vi.mock("../sources/client", () => ({ readScientSources: mocks.readScientSources }));
 
+import { Schema } from "@tiptap/pm/model";
+import { createVisualTypingJournal } from "./visualTypingJournal";
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { checkpointVisualDraft, clearVisualDraft, flushVisualDraft } from "./visualDrafts";
@@ -87,4 +89,29 @@ it("never lets recovered work write over a locked piece or a definition", async 
   expect(latest).toBe(SOURCE);
   // The recovered work is still offered for Copy.
   await expect.element(page.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
+});
+
+it("offers retained text even when startup storage stays full", async () => {
+  const schema = new Schema({ nodes: { doc: { content: "text*" }, text: {} } });
+  const journal = createVisualTypingJournal(KEY);
+  await using stack = new AsyncDisposableStack();
+  stack.defer(async () => {
+    await journal.discard();
+  });
+  expect(
+    await journal.checkpoint("Previous", schema.node("doc", null, schema.text("Keep me"))),
+  ).toBe(true);
+  using _full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  await page.viewport(1200, 900);
+  const { container } = stack.use(await _fixtureRender(<Harness />, { router: false }));
+  await page.getByRole("button", { name: "View", exact: true }).click();
+  await expect.element(page.getByText("Keep me")).toBeVisible();
+  expect(container.querySelector(".tiptap")?.getAttribute("contenteditable")).toBe("false");
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect
+    .poll(() => container.querySelector(".tiptap")?.getAttribute("contenteditable"))
+    .toBe("true");
+  expect(latest).toBe(SOURCE);
 });

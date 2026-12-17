@@ -1580,7 +1580,11 @@ recovered copy beside the file; **Use recovered** replaces it only after that
 comparison. **Discard** removes the recovered copy. In a narrow footer, use the
 unsaved-work button to open the same comparison. When the recovered source can be
 parked safely, you can keep writing while the offer remains. Other recovery
-states pause editing until you use or discard it.
+states pause editing until you use or discard the recovered copy.
+
+If storage is full, Visual may show **Unsaved text** with editing paused.
+Choose **View** and copy the text you need. Check that you have saved it
+elsewhere before choosing **Discard**. The document stays unchanged.
 
 For a document with several files, compare the recovered text and copy the
 parts you want to keep. If the project has changed, **View** may show each

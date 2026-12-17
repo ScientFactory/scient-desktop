@@ -196,7 +196,9 @@ Below 2,097,152 characters they keep plain JSON. Above that threshold they
 use DEFLATE when it saves space and the UTF-8 input fits within 32 MiB.
 The reader checks the decoded size and SHA-256 before parsing. Older builds
 can read plain JSON only. If the synchronous store is full or unavailable,
-a failed import leaves the pending journal intact. A failed checkpoint and
+a failed import leaves the pending journal intact. Visual opens read-only
+with View, Copy and Discard. Discard checks the token and reads startup
+recovery again so another writer's replacement survives. A failed checkpoint and
 fallback can still leave edits without a recovery copy.
 
 These are implementation changes, not new benchmark results. The recorded

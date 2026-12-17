@@ -6,38 +6,65 @@ import {
   type DocumentInputCheckpoint,
 } from "../markdownEditor/persistence/documentInputCheckpoint";
 import { serializedVisualDocumentParts } from "./visualDocumentJson";
-import { parkVisualTypingSnapshot } from "./visualRecovery";
+import {
+  parkVisualTypingSnapshot,
+  readableSnapshotText,
+  type LatexVisualRecovery,
+} from "./visualRecovery";
 import { parseTypingDraft, storedTypingSnapshot, typingDraftIdentity } from "./visualTyping";
 
 const notify = (key: string) =>
   window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
 
+function installSnapshot(key: string, raw: string): boolean {
+  const snapshot = storedTypingSnapshot(raw);
+  const existing = typingDraftIdentity(key);
+  if (existing !== null)
+    return existing === snapshot || existing === raw || parkVisualTypingSnapshot(key, snapshot);
+  localStorage.setItem(`scient:latex-visual-draft:typing:${key}`, snapshot);
+  return typingDraftIdentity(key) === snapshot;
+}
+
+export interface JournalOffer {
+  recovery: LatexVisualRecovery;
+  discard: () => Promise<boolean>;
+}
+
 /** Import once at opening into the existing recovery review flow. Retire the
  * journal only after the snapshot is durably installed or parked, never before.
  */
-export async function prepareVisualTypingRecovery(key: string): Promise<void> {
+export async function prepareVisualTypingRecovery(key: string): Promise<JournalOffer | undefined> {
   if (typeof indexedDB === "undefined") return;
   const retained = await indexedDbDocumentInputs.read(keyFor(key));
   if (!retained) return;
+  const token = retained.checkpoint.token;
+  const discard = () => indexedDbDocumentInputs.replace(keyFor(key), token);
   if (retained.checkpoint.pending) {
-    if (!parseTypingDraft(retained.snapshot))
-      throw new Error("Retained writing could not be decoded.");
-    const snapshot = storedTypingSnapshot(retained.snapshot);
-    const existing = typingDraftIdentity(key);
-    if (existing === null) {
-      localStorage.setItem(`scient:latex-visual-draft:typing:${key}`, snapshot);
-      if (typingDraftIdentity(key) !== snapshot)
-        throw new Error("Retained writing could not be installed.");
-    } else if (
-      existing !== snapshot &&
-      existing !== retained.snapshot &&
-      !parkVisualTypingSnapshot(key, snapshot)
-    )
-      throw new Error("Retained writing could not be parked; its original is preserved.");
+    const draft = parseTypingDraft(retained.snapshot);
+    if (!draft) throw new Error("Retained writing could not be decoded.");
+    // The smaller synchronous store can be full even with a healthy journal.
+    // Leave that exact token in place and let the user read and copy the text.
+    let installed = false;
+    try {
+      installed = installSnapshot(key, retained.snapshot);
+    } catch {
+      // A quota or storage error has the same fallback as a failed readback.
+    }
+    if (!installed)
+      return {
+        recovery: {
+          origin: "typing",
+          source: null,
+          text: readableSnapshotText(draft.content),
+          baseRevision: null,
+          parked: false,
+          identity: "journal:" + token,
+        },
+        discard,
+      };
   }
   // A competing writer can replace the token while the snapshot is imported.
-  // Leave that version untouched; its own opening/recovery path will read it.
-  await indexedDbDocumentInputs.replace(keyFor(key), retained.checkpoint.token);
+  await discard();
 }
 
 /** A single writer, serialized ownership transactions, immutable block identities.
