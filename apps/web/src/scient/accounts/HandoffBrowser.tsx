@@ -20,6 +20,8 @@ export function HandoffBrowser({
   shownInPanel,
   className,
   fallback,
+  children,
+  streamNoticeInToolbar = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -28,6 +30,8 @@ export function HandoffBrowser({
   readonly className: string;
   /** Shown when this client has no view of the tab (another device, or the tab closed). */
   readonly fallback: ReactNode;
+  readonly children?: ReactNode;
+  readonly streamNoticeInToolbar?: boolean;
 }) {
   const threadRef = { environmentId, threadId };
   const previewState = useThreadPreviewState(threadRef);
@@ -42,7 +46,7 @@ export function HandoffBrowser({
   return (
     <>
       {/* A streamed tab runs on the server's own browser, where nothing typed is captured. */}
-      {streamed ? (
+      {streamed && !streamNoticeInToolbar ? (
         <p className="border-t px-3 py-1.5 text-xs text-muted-foreground">
           <T>What you type here isn't kept.</T>
         </p>
@@ -71,7 +75,9 @@ export function HandoffBrowser({
                 visible={inView && Boolean(desktopOverlay?.hasWebContents)}
                 fitSourceContent
                 className="size-full"
-              />
+              >
+                {children}
+              </BrowserSurfaceSlot>
               {/* The page is a native layer over the app, so it can't be half-hidden by scrolling. */}
               {inView ? null : (
                 <div className="absolute inset-0 flex items-start justify-center bg-muted/40 pt-8 text-xs text-muted-foreground">

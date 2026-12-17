@@ -5,6 +5,8 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, describe, expect, it } from "@effect/vitest";
+import * as Fiber from "effect/Fiber";
+import { LocalLaunchError } from "./LocalConnectorLaunch.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -84,7 +86,11 @@ const textOf = (message: Record<string, unknown> | undefined) =>
 
 const setup = Effect.fn("setup")(function* (
   signIn: (root: string) => LocalSignInHandler,
-  hostOptions: { readonly inFlightGraceMs?: number; readonly program?: string } = {},
+  hostOptions: {
+    readonly inFlightGraceMs?: number;
+    readonly program?: string;
+    readonly afterPlaceholder?: Effect.Effect<void, LocalLaunchError>;
+  } = {},
 ) {
   const root = yield* scratch;
   if (hostOptions.program !== undefined) {
@@ -122,16 +128,23 @@ const setup = Effect.fn("setup")(function* (
       launches += 1;
       return launches === 2 ? Deferred.succeed(restarted, undefined) : Effect.void;
     }),
+    Effect.flatMap((ready) =>
+      !hostOptions.afterPlaceholder
+        ? Effect.succeed(ready)
+        : launches === 1
+          ? Effect.succeed({ ...ready, waitingForSignIn: true })
+          : hostOptions.afterPlaceholder.pipe(Effect.as(ready)),
+    ),
   );
   const handler = signIn(root);
-  const post = (sessionId: string | undefined, message: unknown) =>
+  const post = (sessionId: string | undefined, message: unknown, signal = openSignal()) =>
     host.exchange(
       identity,
       {
         method: "POST",
         sessionId,
         body: encode(message),
-        signal: openSignal(),
+        signal,
       },
       start,
       handler,
@@ -268,6 +281,53 @@ serve({ name: "hours", version: "1", tools: [{ name: "hours", description: "Hour
       }),
     stillExpired: Effect.succeed("still"),
   });
+
+  it.live("holds concurrent calls across a placeholder restart and drops an aborted write", () =>
+    Effect.gen(function* () {
+      const ready = yield* Deferred.make<void>();
+      const { startWrite, writes, starts, host, restarted, post, sessionId } = yield* setup(
+        freshAfterSignIn,
+        {
+          afterPlaceholder: Deferred.await(ready),
+        },
+      );
+      const first = yield* startWrite(2).pipe(Effect.flatMap(readEvents), Effect.forkChild);
+      yield* Deferred.await(restarted);
+      const second = yield* startWrite(3);
+      const cancelled = yield* Effect.scoped(
+        Effect.gen(function* () {
+          return yield* post(
+            sessionId,
+            {
+              jsonrpc: "2.0",
+              id: 4,
+              method: "tools/call",
+              params: { name: "write", arguments: {} },
+            },
+            yield* Effect.abortSignal,
+          );
+        }),
+      );
+      yield* Deferred.succeed(ready, undefined);
+      expect(yield* readEvents(cancelled)).toEqual([]);
+      expect(textOf((yield* Fiber.join(first)).find((m) => m.id === 2))).toBe("written");
+      expect(textOf((yield* readEvents(second))[0])).toBe("written");
+      expect(yield* writes).toEqual(["write", "write"]);
+      expect(yield* starts).toHaveLength(2);
+      yield* host.stop("con_site", "done");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("reports why a connector could not start after the placeholder", () =>
+    Effect.gen(function* () {
+      const message = "The program could not start.";
+      const { call, events } = yield* setup(freshAfterSignIn, {
+        afterPlaceholder: Effect.fail(new LocalLaunchError({ message })),
+      });
+      expect((yield* call(2))[0]).toMatchObject({ id: 2, error: { message } });
+      expect(events).toContainEqual({ type: "failed", connectorId: "con_site", message });
+    }).pipe(Effect.provide(layer)),
+  );
 
   it.live("lets a running call finish on the old process and never sends it again", () =>
     Effect.gen(function* () {

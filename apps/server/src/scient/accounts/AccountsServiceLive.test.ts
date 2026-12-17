@@ -552,6 +552,64 @@ describe("AccountsService profile record", () => {
 });
 
 describe("AccountsService Undo of Remove", () => {
+  it.effect("drops a sign-in's empty row without an Undo, never one that became the person's", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const { secrets: _, ...login } = website();
+      const seen = (accountId: AccountId) =>
+        service.snapshot.pipe(
+          Effect.map((now) => now.accounts.find((row) => row.accountId === accountId)?.updatedAt),
+        );
+      const empty = yield* service.save({ ...login, secrets: {} });
+      yield* service.discard(empty.accountId, (yield* seen(empty.accountId))!);
+      // regression: closing an unfinished connection left "Removed · Undo" in Accounts for an hour.
+      expect((yield* service.snapshot).removed).toBeUndefined();
+      expect(yield* seen(empty.accountId)).toBeUndefined();
+      const stays = Effect.fn("stays")(function* (accountId: AccountId, at: string) {
+        expect((yield* service.discard(accountId, at).pipe(Effect.flip)).reason).toBe("conflict");
+        expect(yield* seen(accountId)).toBeDefined();
+      });
+      const held = yield* service.save(website());
+      yield* stays(held.accountId, (yield* seen(held.accountId))!);
+      // Still empty, but renamed while its sign-in was open.
+      const renamed = yield* service.save({ ...login, secrets: {} });
+      const before = (yield* seen(renamed.accountId))!;
+      yield* service.save({ ...login, ...renamed, name: "Renamed", secrets: {} });
+      yield* stays(renamed.accountId, before);
+      // Signed in as its sign-in closed: a check leaves the row's revision as it was.
+      const open = yield* service.save({ ...login, secrets: {} });
+      yield* service.recordCheck(open.accountId, { state: "signed-in" });
+      yield* stays(open.accountId, (yield* seen(open.accountId))!);
+      // regression: the attempt's own end wrote over that check first, and the row went after all.
+      const end = (accountId: AccountId, version: string, since: number) =>
+        service.recordUse(
+          {
+            target: { type: "account", accountId },
+            action: "sign-in",
+            outcome: "error",
+            signInOutcome: "needs-user",
+            byPerson: true,
+            version,
+            since,
+          },
+          undefined,
+          true,
+        );
+      const version = (yield* seen(open.accountId))!;
+      const state = service.snapshot.pipe(
+        Effect.map(
+          (now) => now.accounts.find((row) => row.accountId === open.accountId)?.signIn?.state,
+        ),
+      );
+      yield* end(open.accountId, version, 0);
+      expect(yield* state).toBe("signed-in");
+      yield* stays(open.accountId, version);
+      // A sign-in from before the attempt is no news: its end is told, as before.
+      yield* end(open.accountId, version, Number.MAX_SAFE_INTEGER);
+      expect(yield* state).toBe("needs-you");
+    }),
+  );
+
   it.effect("brings a removed row back with its id and value for an hour, then lets it go", () =>
     Effect.gen(function* () {
       const storage = memoryStore();

@@ -1,20 +1,40 @@
 import { useAtomValue } from "@effect/atom-react";
-import { ThreadId, type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  ThreadId,
+  type AccountId,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "~/components/ui/dialog";
 import { usePreviewSession } from "~/components/preview/usePreviewSession";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+const ConnectionBrowser = lazy(() =>
+  import("./ConnectionBrowser").then(({ ConnectionBrowser }) => ({ default: ConnectionBrowser })),
+);
 const HandoffBrowser = lazy(() =>
   import("./HandoffBrowser").then(({ HandoffBrowser }) => ({ default: HandoffBrowser })),
 );
 
-type Target = ScopedThreadRef & { readonly tabId: string; readonly name: string };
+type Target = ScopedThreadRef & {
+  readonly tabId: string;
+  readonly name: string;
+  readonly accountId?: AccountId;
+};
 const shown = Atom.make<Target | null>(null).pipe(Atom.keepAlive);
 
 // Background threads have browser sessions, but no chat route to navigate to.
 export function showBackgroundBrowser(target: Target) {
+  const previous = appAtomRegistry.get(shown);
+  if (
+    previous?.environmentId === target.environmentId &&
+    previous.threadId === target.threadId &&
+    previous.tabId === target.tabId &&
+    previous.accountId === target.accountId
+  )
+    return;
   appAtomRegistry.set(shown, target);
 }
 
@@ -37,17 +57,43 @@ function LiveTab({ target }: { target: Target }) {
   usePreviewSession(target);
   const state = useThreadPreviewState(target);
   const session = state.sessions[target.tabId];
-  const gone = state.listLoaded && !session;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Release this dialog’s registry entry when the external browser closes its tab.
+  const dismiss = () => {
+    if (appAtomRegistry.get(shown) === target) appAtomRegistry.set(shown, null);
+  };
+  const seen = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Release only this owner when the external tab closes.
   useEffect(() => {
-    if (gone && appAtomRegistry.get(shown) === target) appAtomRegistry.set(shown, null);
-  }, [gone, target]);
+    if (session) {
+      seen.current = true;
+      return;
+    }
+    if (!state.listLoaded) return;
+    const release = () => {
+      if (appAtomRegistry.get(shown) === target) appAtomRegistry.set(shown, null);
+    };
+    // An existing owner's cached list may briefly predate the new tab's open event.
+    if (seen.current || !target.accountId) return release();
+    const timer = setTimeout(release, 5000);
+    return () => clearTimeout(timer);
+  }, [session, state.listLoaded, target]);
   if (!session) return null;
+  if (target.accountId)
+    return (
+      <Suspense fallback={null}>
+        <ConnectionBrowser
+          threadRef={target}
+          tabId={target.tabId}
+          accountId={target.accountId}
+          name={target.name}
+          onDismiss={dismiss}
+        />
+      </Suspense>
+    );
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && appAtomRegistry.get(shown) === target) appAtomRegistry.set(shown, null);
+        if (!open) dismiss();
       }}
     >
       <DialogPopup className="max-w-3xl">
@@ -73,5 +119,10 @@ function LiveTab({ target }: { target: Target }) {
 
 export function BackgroundBrowserHost() {
   const target = useAtomValue(shown);
-  return target ? <LiveTab key={target.tabId} target={target} /> : null;
+  return target ? (
+    <LiveTab
+      key={JSON.stringify([target.environmentId, target.threadId, target.tabId])}
+      target={target}
+    />
+  ) : null;
 }

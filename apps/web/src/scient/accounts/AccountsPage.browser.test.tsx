@@ -119,7 +119,7 @@ vi.mock("./useAccounts", () => ({
       input.accountId === "acc_partial02"
     )
       return { ok: false };
-    return { ok: true, value: state.results[command.label] ?? {} };
+    return { ok: true, value: (await state.results[command.label]) ?? {} };
   },
   usePasswordStorePermission: () => true,
   toastAccountFailure: () => undefined,
@@ -462,7 +462,8 @@ it("signs in once on the computer that refused a copy, in that computer's own br
   state.calls = [];
   state.primary = "desktop";
   state.protocol = 1;
-  state.results = { "accounts:save": { accountId: "acc_lab" } };
+  const updatedAt = "2026-12-17T00:00:00.000Z";
+  state.results = { "accounts:save": { accountId: "acc_lab", account: { updatedAt } } };
   state.environments = [
     {
       environmentId: EnvironmentId.make("lab"),
@@ -514,7 +515,15 @@ it("signs in once on the computer that refused a copy, in that computer's own br
             secrets: {},
           },
         ],
-        ["record", expect.objectContaining({ accountId: "acc_lab", discardIfUnfinished: true })],
+        [
+          "record",
+          // regression: the row was dropped as the sign-in found it, an edit since its save included.
+          expect.objectContaining({
+            accountId: "acc_lab",
+            discardIfUnfinished: true,
+            madeAt: updatedAt,
+          }),
+        ],
       ]),
     );
   } finally {
@@ -730,6 +739,48 @@ const savedLogin = (accountId: string, username: string, extra: Partial<AccountS
     signIn: undefined,
     ...extra,
   }) as AccountSummary;
+
+it("draws only the saved passwords in view, however many there are", async () => {
+  // regression: 226 logins drew 226 rows, each redrawn on every account update.
+  using _fixture = fixture();
+  state.protocol = 7;
+  const many = Array.from({ length: 226 }, (_, i) => {
+    const site = `site${String(i).padStart(3, "0")}.example`;
+    return savedLogin(`acc_many${String(i).padStart(5, "0")}`, `user${i}`, {
+      name: site,
+      details: { kind: "website", sites: [site], username: `user${i}` },
+    });
+  });
+  await using _screen = await render(
+    <SavedPasswordsDialog
+      accounts={many}
+      environmentId={EnvironmentId.make("synthetic")}
+      canWrite
+      agentAccess
+      grouped
+      onEdit={() => undefined}
+      onActivity={() => undefined}
+      onClose={() => undefined}
+    />,
+  );
+  const rows = page.getByRole("button", { name: /Details for/ });
+  await expect
+    .element(page.getByRole("button", { name: "Details for site000.example" }))
+    .toBeVisible();
+  expect(rows.elements().length).toBeLessThan(60);
+  // A screen reader still hears where a row is among all of them.
+  const first = page.getByRole("list").getByRole("listitem").first();
+  await expect.element(first).toHaveAttribute("aria-posinset", "1");
+  await expect.element(first).toHaveAttribute("aria-setsize", "226");
+  await page.getByRole("searchbox").fill("site225");
+  const last = page.getByRole("button", { name: "Details for site225.example" });
+  await expect.element(last).toBeVisible();
+  await vi.waitFor(() => expect(rows.elements()).toHaveLength(1));
+  await last.click();
+  await expect.element(page.getByRole("button", { name: "Show password" })).toBeVisible();
+  await page.getByRole("searchbox").fill("nothing-here");
+  await expect.element(page.getByText("No saved passwords match")).toBeVisible();
+});
 
 it("carries account search into the password list and keeps all copies and other logins available", async () => {
   using _fixture = fixture();
@@ -960,6 +1011,129 @@ it("offers university setup directly before a university is connected", async ()
   }
 });
 
+it("keeps the button and search field still while checking accounts", async () => {
+  using _fixture = fixture();
+  const check = Promise.withResolvers<{ checked: number }>();
+  state.results["accounts:plainKeys"] = [];
+  state.results["accounts:check"] = check.promise;
+  try {
+    await using _screen = await render(<AccountsPage />);
+    const idle = page.getByRole("button", { name: "Check my accounts", exact: true });
+    const busy = page.getByRole("button", { name: "Checking…", exact: true });
+    const search = page.getByRole("searchbox", { name: "Search saved accounts, keys and secrets" });
+    await expect.element(idle).toBeVisible();
+    const bounds = (element: Element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return { x, y, width, height };
+    };
+    const buttonBox = bounds(idle.element());
+    const searchBox = bounds(search.element());
+    await idle.click();
+    await expect.element(busy).toBeDisabled();
+    expect(bounds(busy.element())).toEqual(buttonBox);
+    expect(bounds(search.element())).toEqual(searchBox);
+    check.resolve({ checked: 1 });
+    await expect.element(idle).toBeEnabled();
+    expect(bounds(idle.element())).toEqual(buttonBox);
+  } finally {
+    check.resolve({ checked: 1 });
+    delete state.results["accounts:plainKeys"];
+    delete state.results["accounts:check"];
+  }
+});
+
+it("still says it is checking after the person leaves the page and returns", async () => {
+  // regression: the button offered a new check while the first one ran on.
+  using _fixture = fixture();
+  const check = Promise.withResolvers<{ checked: number }>();
+  state.results["accounts:plainKeys"] = [];
+  state.results["accounts:check"] = check.promise;
+  const idle = page.getByRole("button", { name: "Check my accounts", exact: true });
+  const busy = page.getByRole("button", { name: "Checking…", exact: true });
+  try {
+    {
+      await using _screen = await render(<AccountsPage />);
+      await idle.click();
+      await expect.element(busy).toBeDisabled();
+    }
+    await using _screen = await render(<AccountsPage />);
+    await expect.element(busy).toBeDisabled();
+    check.resolve({ checked: 1 });
+    await expect.element(idle).toBeEnabled();
+  } finally {
+    check.resolve({ checked: 1 });
+    delete state.results["accounts:plainKeys"];
+    delete state.results["accounts:check"];
+  }
+});
+
+it("continues a verified HUJI setup once in the saved profile without resending the setup", async () => {
+  using _fixture = fixture();
+  const protocol = state.protocol;
+  const primary = state.primary;
+  state.protocol = 11;
+  state.primary = "synthetic";
+  state.calls = [];
+  state.results["accounts:plainKeys"] = [];
+  const hujiSetupVersion = "2026-10-26T00:01:00.000Z";
+  state.results["accounts:signInAsPerson"] = { finished: true, hujiSetupVersion };
+  state.rows = [
+    {
+      ...account,
+      secrets: {},
+      details: {
+        kind: "website",
+        sites: ["huji.ac.il"],
+        username: "reader@mail.huji.ac.il",
+        institution: {
+          name: "Hebrew University of Jerusalem",
+          domain: "huji.ac.il",
+          entityId: "https://idp.cc.huji.ac.il/fixture",
+        },
+      },
+    },
+  ];
+  Object.defineProperty(window, "desktopBridge", {
+    configurable: true,
+    value: {
+      accounts: {
+        enrollHuji: async () => ({ sealed: "synthetic-capture", hasPin: true }),
+        signedInSites: async () => [],
+      },
+    },
+  });
+  try {
+    await using _screen = await render(<AccountsPage />);
+    await page.getByRole("button", { name: "Sign in automatically", exact: true }).click();
+    await page.getByRole("button", { name: /Continue with HUJI/ }).click();
+    await page.getByLabelText("ID number (ת״ז)", { exact: true }).fill("012345678");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    const inputs = state.calls.flatMap((call) =>
+      Array.isArray(call) && call[1]?.threadId ? [call[1]] : [],
+    );
+    expect(inputs).toEqual([
+      expect.objectContaining({
+        hujiSetup: expect.objectContaining({ sealed: "synthetic-capture" }),
+      }),
+      {
+        accountId: account.accountId,
+        threadId: "scient-accounts-check",
+        quietUniversity: true,
+        hujiSetupVersion,
+      },
+    ]);
+    // Only the server's next account snapshot can establish the session.
+    await expect.element(page.getByText("Signed in", { exact: true })).not.toBeInTheDocument();
+  } finally {
+    delete state.results["accounts:plainKeys"];
+    delete state.results["accounts:signInAsPerson"];
+    state.rows = [];
+    state.protocol = protocol;
+    state.primary = primary;
+  }
+});
+
 it("opens automatic sign-in and verification codes directly from Accounts", async () => {
   using _fixture = fixture();
   const protocol = state.protocol;
@@ -1039,12 +1213,17 @@ it("opens automatic sign-in and verification codes directly from Accounts", asyn
     const ready = page.getByText("Automatic sign-in is ready", { exact: true });
     await expect.element(ready).not.toBeInTheDocument();
     await page.getByRole("button", { name: "Sign in automatically", exact: true }).click();
+    state.calls = [];
     state.results["accounts:signInAsPerson"] = { finished: true };
     await page.getByRole("button", { name: /Continue with HUJI/ }).click();
     await id.fill("012345678");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     await expect.element(ready).toBeVisible();
+    expect(state.calls).not.toContainEqual([
+      "record",
+      expect.objectContaining({ quietUniversity: true }),
+    ]);
     expect(ready.element().closest('[aria-label="Edit Example library"]')).not.toBeNull();
     await expect.element(status).toBeVisible();
     await expect.element(ready, { timeout: 5500 }).not.toBeInTheDocument();

@@ -118,7 +118,7 @@ import {
   PasswordImportResult,
 } from "./accounts.ts";
 import { PreviewTabId } from "../preview.ts";
-import { ThreadId } from "../baseSchemas.ts";
+import { IsoDateTime, ThreadId } from "../baseSchemas.ts";
 
 /** Spread into rpc.ts WS_METHODS. */
 export const SCIENT_ACCOUNT_WS_METHODS = {
@@ -363,6 +363,8 @@ const signInAsPerson = {
     threadId: Schema.optional(ThreadId),
     /** A quiet sign-in finished without a tab for the person to use. */
     finished: Schema.optional(Schema.Literal(true)),
+    /** Only a successful private trial that still needs a profile sign-in. */
+    hujiSetupVersion: Schema.optional(IsoDateTime),
   }),
   error: AccountsRpcError,
 };

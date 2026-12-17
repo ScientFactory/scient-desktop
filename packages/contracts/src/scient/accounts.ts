@@ -1358,6 +1358,9 @@ export const AccountHandoff = Schema.Struct({
 });
 export type AccountHandoff = typeof AccountHandoff.Type;
 
+/** Browser owner for explicit connections. No conversation is created for these tabs. */
+export const ACCOUNT_CONNECTION_THREAD = ThreadId.make("scient-account-connection");
+
 /** A sign-in under way in a tab: Scient typing, a person finishing, or waiting for a second factor. */
 export const AccountSignInAttempt = Schema.Struct({
   attemptId: TrimmedNonEmptyString,
@@ -1629,8 +1632,10 @@ export type PaperQueueContinueInput = typeof PaperQueueContinueInput.Type;
 export const UniversitySearchInput = Schema.Struct({
   query: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
 });
-/** The user's own sign-in to any website row, a university's included, in a tab beside `threadId`. */
+/** The user's own sign-in to any website row, a university's included, in a tab owned by `threadId`. */
 export const AccountSignInAsPersonInput = Schema.Struct({
+  /** Continue a successful private HUJI test in this exact saved account revision. */
+  hujiSetupVersion: Schema.optional(IsoDateTime),
   hujiSetup: Schema.optional(
     Schema.Struct({
       updatedAt: IsoDateTime,
@@ -1639,13 +1644,18 @@ export const AccountSignInAsPersonInput = Schema.Struct({
       key: Schema.optional(Schema.String.check(Schema.isMaxLength(8192))),
       sealed: Schema.optional(Schema.String.check(Schema.isMaxLength(100_000))),
       sample: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{6}$/))),
+      /** The address the enrollment used, kept with the login once the setup works. */
+      email: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
     }),
   ),
   accountId: AccountId,
-  /** The conversation it opens beside. */
+  /** The conversation or dedicated connection that owns the tab. */
   threadId: ThreadId,
   /** A row made just for this sign-in goes again if it ends with nothing kept. */
   discardIfUnfinished: Schema.optional(Schema.Literal(true)),
+  /** With it, the `updatedAt` the row was made with: one edited since stays. Older servers read
+   * the row as this call finds it. */
+  madeAt: Schema.optional(IsoDateTime),
   /** A new university tab need only be shown when the person has a step to finish. */
   quietUniversity: Schema.optional(Schema.Literal(true)),
   /** Sign in on this tab of the conversation, which the server runs, instead of a new one. */
@@ -1936,7 +1946,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; later
  * changes are listed by version below.
  */
-export const ACCOUNTS_PROTOCOL = 10;
+export const ACCOUNTS_PROTOCOL = 11;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -1970,6 +1980,8 @@ export const ACCOUNTS_PROTOCOL_8 = 8;
 export const ACCOUNTS_PROTOCOL_9 = 9;
 /** HUJI setup from a new directory row and reuse of the same login's ID. */
 export const ACCOUNTS_PROTOCOL_10 = 10;
+/** Continue a successful HUJI trial in the selected profile with a fresh code. */
+export const ACCOUNTS_PROTOCOL_11 = 11;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,
@@ -2167,6 +2179,8 @@ export const AccountsSnapshot = Schema.Struct({
   accountsProtocol: Schema.optional(Schema.Int),
   supportsVerificationCheckbox: Schema.optional(Schema.Boolean),
   supportsPaperHandoff: Schema.optional(Schema.Boolean),
+  /** This server closes successful connection tabs while retaining their browser profile. */
+  supportsSignInDialog: Schema.optional(Schema.Boolean),
   /** Sign-ins Scient is running, by tab; no values. Agents can't read these tabs meanwhile. */
   attempts: Schema.optional(Schema.Array(AccountSignInAttempt)),
   /**

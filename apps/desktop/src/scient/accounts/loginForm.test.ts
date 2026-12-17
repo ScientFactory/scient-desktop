@@ -449,6 +449,28 @@ it("reads the page right after a change's answer: boxes gone, and its alerts' re
   expect(window.eval(submitPageLookScript)).toMatchObject({ formGone: true, refusal: false });
 });
 
+it("never puts a saved username in a home page's sign-up box", () => {
+  const fills = (form: string) => {
+    using page = fixture(form);
+    using _detection = {
+      [Symbol.dispose]: installLoginFormDetection(
+        () => true,
+        () => undefined,
+      ),
+    };
+    const state = loginDocumentState()!;
+    const filled = window.eval(
+      loginFillScript({ username: "reader@example.com" }, location.origin, {
+        documentId: state.documentId,
+        automatic: true,
+      }),
+    );
+    return filled && page.inputs[0]!.value;
+  };
+  expect(fills('<form action="/signup"><input type="email"></form>')).toBe(false);
+  expect(fills('<form action="/login"><input type="email"></form>')).toBe("reader@example.com");
+});
+
 it("reports a code step on its own, as a code and never as a form to fill", () => {
   const reports = (html: string) => {
     using _page = fixture(html);

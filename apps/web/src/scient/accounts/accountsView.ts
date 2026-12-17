@@ -1,7 +1,8 @@
 import { msg, plural, part } from "gt-react";
-import { loginUserKey } from "@t3tools/shared/scientLoginIdentity";
+import { hujiEmail, loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 import * as Schema from "effect/Schema";
 import {
+  ACCOUNT_CONNECTION_THREAD,
   type ServerProvider,
   type ProviderInstanceId,
   ProfilePictureDataUri,
@@ -89,6 +90,15 @@ export function sitesToKeep(
       : [],
   );
 }
+
+/**
+ * Whether an agent controls a tab, so nothing saved is offered there. A connection the person
+ * started runs under Scient's own name in its own thread, which no agent can open: it is theirs.
+ */
+export const agentControlsTab = (
+  threadId: string,
+  session: { readonly automationOwner?: string | undefined } | undefined,
+) => session?.automationOwner !== undefined && threadId !== ACCOUNT_CONNECTION_THREAD;
 
 /** UI autofill offers every website sign-in for the page, in the one shared order. */
 export const matchingAccounts = (
@@ -767,6 +777,42 @@ export function profileAddressDomain(
 ) {
   const record = snapshot?.profiles.find((profile) => profile.profileId === profileId);
   return record?.source?.email?.split("@")[1];
+}
+
+/**
+ * The HUJI address to offer for an account: its own, else the one its browser profile is connected
+ * with, else the only one saved there, else the same of every profile. A connected profile says who
+ * the person is, so it comes before its saved logins. Where two differ, the next one is asked; with
+ * none left, it is the person's to say.
+ */
+export function suggestedHujiEmail(
+  snapshot: Pick<AccountsSnapshot, "accounts" | "profiles">,
+  account: AccountSummary,
+) {
+  const { details } = account;
+  if (details.kind !== "website") return "";
+  if (hujiEmail(details.username)) return details.username;
+  const own = details.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
+  const connected = snapshot.profiles.map((record) => ({
+    profileId: record.profileId,
+    email: record.source?.email,
+  }));
+  const saved = snapshot.accounts.flatMap((row) =>
+    row.details.kind === "website"
+      ? [
+          {
+            profileId: row.details.profileId ?? DEFAULT_BROWSER_PROFILE_ID,
+            email: row.details.username,
+          },
+        ]
+      : [],
+  );
+  const here = (entry: { profileId: string }) => entry.profileId === own;
+  for (const entries of [connected.filter(here), saved.filter(here), connected, saved]) {
+    const found = entries.map(({ email }) => email).filter(hujiEmail);
+    if (new Set(found.map((email) => email.toLowerCase())).size === 1) return found[0]!;
+  }
+  return "";
 }
 
 /** The sites a browser profile's saved sign-ins are for. */

@@ -466,6 +466,7 @@ export function fakeAccounts(
         return { accountId };
       }),
     remove: () => unsupported,
+    discard: () => unsupported,
     restore: () => unsupported,
     agentRestore: () => unsupported,
     test: () => unsupported,

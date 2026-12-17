@@ -3258,6 +3258,54 @@ describe("connectors agents make and fix", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("a connector opened during sign-in recovers on the next call in the same session", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, state } = yield* signedInPortal(["synthetic-session"]);
+      state.signingIn = true;
+      const opened = yield* harness.proxy(connectorId, initialize(10));
+      const session = opened.headers.get("mcp-session-id")!;
+      const hello = yield* readEvents(opened);
+      expect(hello[0]).toMatchObject({
+        result: { capabilities: { tools: { listChanged: true } } },
+      });
+      const tools = (id: number) =>
+        harness
+          .proxy(connectorId, { jsonrpc: "2.0", id, method: "tools/list" }, { session })
+          .pipe(Effect.flatMap(readEvents));
+      expect(JSON.stringify(yield* tools(20))).toContain("setup_needed");
+      const call = (id: number) =>
+        harness.proxy(connectorId, toolCall(id), { session }).pipe(Effect.flatMap(readEvents));
+      expect(JSON.stringify(yield* call(11))).toContain("Sign-in is in progress.");
+      state.signingIn = false;
+      const next = yield* call(12);
+      expect(next).toEqual([
+        { jsonrpc: "2.0", method: "notifications/tools/list_changed" },
+        {
+          jsonrpc: "2.0",
+          id: 12,
+          result: { content: [{ type: "text", text: "[redacted by Scient]" }] },
+        },
+      ]);
+      expect(JSON.stringify(next)).not.toContain("synthetic-session");
+      expect((yield* tools(21))[0]).toMatchObject({ result: { tools: [{ name: "search" }] } });
+      expect(state.signIns).toBe(0);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("a sign-in in progress needs neither setup nor another sign-in", () =>
+    Effect.gen(function* () {
+      const portal = yield* signedInPortal(["synthetic"]);
+      portal.state.signingIn = true;
+      const server = (yield* portal.harness.runtime.list()).connectors[0]!.serverName;
+      const checked = yield* testConnector(server, { projectId: PROJECT, worktreePath: null }).pipe(
+        Effect.provideService(ConnectorRuntime, portal.harness.runtime),
+      );
+      expect(checked.ok).toBe(false);
+      expect(checked.error).toBe("Sign-in is in progress.");
+      expect(portal.state.signIns).toBe(0);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("keeps a signed-in connector's short cookie from agents", () =>
     Effect.gen(function* () {
       const portal = yield* signedInPortal(["s6k9xq"]);
@@ -3466,6 +3514,7 @@ const signedInPortal = Effect.fn("signedInPortal")(function* (
   const SITE = "https://portal.example.edu";
   const state = {
     cookies: [...cookies],
+    signingIn: false,
     revoked: false,
     /** The one project the sign-in is limited to, as Accounts' scope would. */
     project: undefined as string | undefined,
@@ -3507,6 +3556,8 @@ const signedInPortal = Effect.fn("signedInPortal")(function* (
     account: () => Effect.succeed(state.revoked ? undefined : account),
     prepare: (target) => {
       state.tasks.push(target.scheduledTaskId);
+      if (state.signingIn)
+        return Effect.fail({ reason: "signing-in", message: "Sign-in is in progress." });
       return state.revoked
         ? Effect.fail({ reason: "needs-user", message: "Portal is turned off." })
         : outOfScope(target.projectId)
@@ -3626,6 +3677,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (message.method === "initialize")
     send({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-11-25",
       capabilities: { tools: {} }, serverInfo: { name: "portal", version: "1" } } });
+  else if (message.method === "tools/list")
+    send({ jsonrpc: "2.0", id: message.id, result: { tools: [{name:"search", inputSchema:{type:"object"}}] } });
   else if (message.method === "tools/call") {
     const values = JSON.parse(readFileSync(process.env.SCIENT_SIGN_IN_COOKIES, "utf8")).map((c) => c.value);
     send({ jsonrpc: "2.0", id: message.id, result: values[0].startsWith("old-")

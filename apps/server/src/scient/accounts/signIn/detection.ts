@@ -1,3 +1,4 @@
+import { sessionControlsSource } from "./sessionControls.ts";
 import {
   FORGET_SIGN_IN_LABEL,
   PASSWORD_REFUSED_TEXT,
@@ -71,6 +72,8 @@ export const SignInDetection = Schema.Struct({
   remember: Schema.optional(Schema.String),
   stay: Schema.optional(Schema.String),
   signInLink: Schema.optional(Schema.String),
+  /** What that link says, one of the few names it is found by. */
+  signInLinkName: Schema.optional(Schema.String),
   anotherWay: Schema.optional(Schema.String),
   limited: Schema.optional(Schema.Boolean),
   broken: Schema.optional(Schema.Boolean),
@@ -90,6 +93,7 @@ export const SignInDetection = Schema.Struct({
     Schema.Array(Schema.Struct({ email: Schema.String, selector: Schema.String })),
   ),
   signedIn: Schema.Boolean,
+  signInControl: Schema.optional(Schema.Boolean),
   /** This page load's start (`performance.timeOrigin`): a new load is the site's answer. */
   document: Schema.optional(Schema.Number),
 });
@@ -269,6 +273,8 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
   const visibleLines = (root, skip) => {
     const lines = [];
     let block;
+    // A page between two loads has no body yet.
+    if (!root) return lines;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const parent = node.parentElement;
@@ -590,6 +596,16 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
   // Which second factor, in the person's words: a hardware key rather than a passkey, a texted code.
   const securityKey = !captcha && /security key|insert your key|tap your key|usb key/i.test(text) && !/passkey/i.test(text);
   const texted = otp && /text message|\bsms\b|texted|sent (a code )?to (your )?(phone|mobile)|number ending in/i.test(text);
+  const challenge = captcha ? "captcha" : /use (a |your )?passkey|touch id|security key/i.test(text) ? "passkey" : push ? "push" : null;
+  const session = (${sessionControlsSource})(visible);
+  // A dashboard may show the user's data-email or mention a security key in Settings.
+  // Keep actual prompts blocking even alongside a visible sign-out button.
+  const activeChallenge = captcha || push || /use (a |your )?passkey|touch id|\b(?:use|insert|tap) (?:a |your )?(?:security |usb )?key\b/i.test(text);
+  const authenticated = session.visibleSignOut
+    ? !activeChallenge
+    : session.signOutLink && !session.signInLink && !challenge && !accountChoices.length && !broken;
+  // A disabled code input or a change-password form may have no field safe to fill.
+  const protectedForm = Array.from(document.querySelectorAll('input[type="password"],input[autocomplete~="one-time-code"]')).some(visible);
   return {
     ...(securityKey ? { via: "security-key" } : texted ? { via: "text" } : {}),
     ...(limited ? { limited: true } : {}),
@@ -599,7 +615,7 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
     ...(notice ? { notice } : {}),
     ...(managedDevice ? { managedDevice: true } : {}),
     ...(accountChoices.length > 0 ? { accountChoices } : {}),
-    ...(signInLink ? { signInLink: path(signInLink) } : {}),
+    ...(signInLink ? { signInLink: path(signInLink), signInLinkName: signInLink.textContent.trim().toLowerCase() } : {}),
     ...(anotherWay ? { anotherWay: path(anotherWay) } : {}),
     ...(push && numbers.size === 1 ? { number: [...numbers][0] } : {}),
     ...(remember ? { remember: path(remember) } : {}),
@@ -622,9 +638,11 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
     origin: location.origin,
     url: location.href,
     username: path(username), password: path(password), otp: path(otp), submit: path(submit),
-    challenge: captcha ? "captcha" : /use (a |your )?passkey|touch id|security key/i.test(text) ? "passkey" : push ? "push" : null,
+    challenge,
     document: performance.timeOrigin,
-    signedIn: !username && !password && !otp && Array.from(document.querySelectorAll("a, button")).some(element => visible(element) && /^(sign out|log out|logout)$/i.test(element.textContent?.trim() ?? "")),
+    ...(session.signInLink || protectedForm ? {signInControl: true} : {}),
+    signedIn: authenticated && !username && !password && !otp && !limited &&
+      !protectedForm && !managedDevice && !stay && !signInLink && !anotherWay,
   };
 })()`;
 

@@ -23,6 +23,7 @@ export const showsTab = (status: PreviewAutomationStatus, tabId: PreviewTabId) =
  * Keeps a tab private and the person's, with a hand-off asking them to `reason`, until `settle`
  * works. With `close`: tried every 2 s, then `close` when their wait is up (a failed close waits
  * again). Without (their own tab): only `settle` ends it, tried less often up to every 30 s.
+ * With `gone`: a tab the browser says is gone has nothing left to keep private.
  */
 export const keepPrivateUntil = Effect.fn("AccountsAgent.keepPrivateUntil")(function* (input: {
   readonly tabId: PreviewTabId;
@@ -33,11 +34,16 @@ export const keepPrivateUntil = Effect.fn("AccountsAgent.keepPrivateUntil")(func
   readonly reason: string;
   readonly waitMs: number;
   readonly settle: Effect.Effect<boolean>;
+  readonly gone?: Effect.Effect<boolean>;
   readonly close?: Effect.Effect<boolean>;
   /** Shows the tab to the person when the hand-off appears. */
   readonly show: Effect.Effect<void>;
 }) {
-  if (yield* input.settle) return true;
+  const { gone } = input;
+  const settle = gone
+    ? input.settle.pipe(Effect.flatMap((done) => (done ? Effect.succeed(true) : gone)))
+    : input.settle;
+  if (yield* settle) return true;
   const accounts = yield* AccountsService;
   const attemptId = `held:${NodeCrypto.randomUUID()}`;
   yield* accounts.setAttempt({
@@ -73,7 +79,7 @@ export const keepPrivateUntil = Effect.fn("AccountsAgent.keepPrivateUntil")(func
       ? Effect.gen(function* () {
           for (let retryMs = RETRY_MS; ; retryMs = Math.min(retryMs * 2, SLOWEST_RETRY_MS)) {
             yield* Effect.sleep(retryMs);
-            if (yield* input.settle) return;
+            if (yield* settle) return;
           }
         })
       : Effect.gen(function* () {
@@ -81,7 +87,7 @@ export const keepPrivateUntil = Effect.fn("AccountsAgent.keepPrivateUntil")(func
             for (let poll = 0; poll < input.waitMs / RETRY_MS; poll++) {
               yield* Effect.sleep(RETRY_MS);
               if (yield* accounts.handoffCancelled(handoffId)) break;
-              if (yield* input.settle) return;
+              if (yield* settle) return;
             }
             if (yield* close) return;
             yield* publish;

@@ -1,4 +1,4 @@
-import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
+import { ACCOUNT_CONNECTION_THREAD, ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -11,6 +11,7 @@ export function activityConversation(
   resolve: MessageResolver,
 ) {
   if (!entry.threadId) return undefined;
+  if (entry.threadId === ACCOUNT_CONNECTION_THREAD) return resolve(msg("Sign in"));
   if (entry.threadId === ThreadId.make("scient-accounts-check"))
     return resolve(msg("Check my accounts"));
   if (entry.threadId === ThreadId.make("scient-paper-get")) return resolve(msg("Get PDF"));

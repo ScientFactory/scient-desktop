@@ -102,7 +102,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (message.method === "initialize") {
     send({ jsonrpc: "2.0", id: message.id, result: {
       protocolVersion: message.params?.protocolVersion ?? "2025-06-18",
-      capabilities: { tools: {} }, serverInfo: { name: setup.name, version: "setup" },
+      capabilities: { tools: setup.waiting ? { listChanged: true } : {} }, serverInfo: { name: setup.name, version: "setup" },
       instructions: setup.message } });
   } else if (message.method === "tools/list") {
     send({ jsonrpc: "2.0", id: message.id, result: { tools: tools.map((tool) => ({
@@ -123,6 +123,7 @@ const SetupJson = Schema.fromJsonString(
   Schema.Struct({
     name: Schema.String,
     message: Schema.String,
+    waiting: Schema.optional(Schema.Boolean),
     tools: Schema.Array(
       Schema.Struct({ name: Schema.String, description: Schema.optional(Schema.String) }),
     ),
@@ -232,6 +233,7 @@ const NO_CREDENTIALS = credentialSet([]);
 
 /** How a start went that the check reports: what it ran without. */
 export interface CheckedStart extends LocalStart {
+  readonly signInProgress?: string;
   readonly missing: ReadonlyArray<string>;
 }
 
@@ -974,6 +976,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
         hide: [],
       };
       let signInProblem: string | undefined;
+      let signingIn = false;
       const generation = signInGenerations.get(record.connectorId) ?? 0;
       if (asked !== undefined) {
         const accountId = signInAccountOf(local);
@@ -995,6 +998,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
               hide: [...prepared.success.hide],
             };
           } else {
+            signingIn = prepared.failure.reason === "signing-in";
             signInProblem =
               prepared.failure.reason === "needs-user"
                 ? `${needsYouMessage(asked.site)} (${prepared.failure.message})`
@@ -1003,7 +1007,9 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
         }
       }
       if (mode.checking !== true && signInProblem !== undefined && missing.length === 0) {
-        const message = `${record.displayName} cannot reach its site: ${signInProblem} Tell the user; do not retry until they have.`;
+        const message = signingIn
+          ? signInProblem
+          : `${record.displayName} cannot reach its site: ${signInProblem} Tell the user; do not retry until they have.`;
         const launch = yield* resolveLocalLaunch(
           {
             runtime: "scient-node",
@@ -1013,6 +1019,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
               SCIENT_CONNECTOR_SETUP: encodeSetup({
                 name: serverName,
                 message,
+                waiting: signingIn,
                 tools: (manifest.tools ?? []).map((tool) => ({
                   name: tool.name,
                   ...(tool.description === undefined ? {} : { description: tool.description }),
@@ -1027,6 +1034,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
           launch,
           credentials: NO_CREDENTIALS,
           missing: [signInProblem],
+          waitingForSignIn: signingIn,
         } satisfies CheckedStart;
       }
       if (mode.checking !== true && missing.length > 0) {
@@ -1100,6 +1108,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
         credentials: credentialSet(Object.values(built.secrets), session.hide),
         liveCredentials: () => credentialsFor(record.connectorId),
         missing,
+        ...(signingIn && signInProblem ? { signInProgress: signInProblem } : {}),
         ...(asked === undefined ? {} : { signInGeneration: generation }),
       } satisfies CheckedStart;
     },

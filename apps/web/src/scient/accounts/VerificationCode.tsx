@@ -83,15 +83,24 @@ export function VerificationCode({
             [account.details.username, profileName].filter(Boolean).join(" · ")}
         </span>
       </span>
-      <span className="flex items-center gap-1">
-        <span className="font-mono tabular-nums" dir="ltr">
+      <span className="flex flex-wrap items-center gap-1">
+        <span className="inline-flex items-center gap-2 tabular-nums" dir="ltr">
           {shown ? (
             <>
-              <span>{shown.value}</span>{" "}
-              <span className="text-xs text-muted-foreground">{seconds}s</span>
+              <span className="whitespace-nowrap text-xl font-medium tracking-[0.03em]">
+                {shown.value.length === 6 ? (
+                  <>
+                    {shown.value.slice(0, 3)}
+                    <span className="ms-1.5">{shown.value.slice(3)}</span>
+                  </>
+                ) : (
+                  shown.value
+                )}
+              </span>
+              <span className="min-w-[3ch] text-xs text-muted-foreground">{seconds}s</span>
             </>
           ) : (
-            "••• •••"
+            <span className="font-mono text-base">••• •••</span>
           )}
         </span>
         <Button

@@ -35,7 +35,7 @@ import {
 } from "../agent/browserOperations.ts";
 import { authorizePreviewTab } from "../agent/previewProfileAccess.ts";
 import { signIn } from "./engine.ts";
-import { detectionScriptFor, hujiSignInStopScript } from "./detection.ts";
+import { detectionScriptFor, hujiDetectionScript, hujiSignInStopScript } from "./detection.ts";
 import { TOTP } from "otpauth";
 
 const profileId = BrowserProfileId.make("default");
@@ -67,7 +67,11 @@ beforeAll(async () => {
 afterAll(() => browser.close());
 
 /** The server browser's operations on one real tab, as `ServerBrowser` runs them; no close works. */
-const tabBroker = (page: Page, cdp: CDPSession, waitForRedraw = false) => {
+const tabBroker = (
+  page: Page,
+  cdp: CDPSession,
+  { waitForRedraw = false, locatorClickAvailable = true } = {},
+) => {
   const status = (): PreviewAutomationStatus => ({
     available: true,
     visible: true,
@@ -102,13 +106,13 @@ const tabBroker = (page: Page, cdp: CDPSession, waitForRedraw = false) => {
       case "accountHistory":
         return accountHistory(page, cdp, input);
       case "click":
-      case "press":
-        return (
-          accountsWorldDispatch(page, cdp, input) ??
-          (operation === "click"
-            ? page.locator((input as { selector: string }).selector).click()
-            : page.keyboard.press((input as { key: string }).key))
-        );
+      case "press": {
+        const dispatch = accountsWorldDispatch(page, cdp, input);
+        if (dispatch) return dispatch;
+        if (operation === "press") return page.keyboard.press((input as { key: string }).key);
+        if (!locatorClickAvailable) throw new Error("Background tab click timed out.");
+        return page.locator((input as { selector: string }).selector).click();
+      }
       default:
         throw new Error(`No ${operation} here.`);
     }
@@ -209,7 +213,7 @@ document.getElementById("verify").addEventListener("submit", (event) => {
             Effect.andThen(id.startsWith("held:") ? Queue.offer(released, undefined) : Effect.void),
           ),
     });
-    const { broker, status, operate } = tabBroker(page, cdp, !dialogs);
+    const { broker, status, operate } = tabBroker(page, cdp, { waitForRedraw: !dialogs });
     const invocation = {
       ...scope,
       environmentId: EnvironmentId.make("env-fixture"),
@@ -853,14 +857,64 @@ it.live("HUJI combines the private PIN with a fresh code only on the chosen sign
       expect(await page.evaluate(hujiSignInStopScript)).toEqual({ limited: false, captcha: true });
       await page.locator("iframe[title]").evaluate((frame) => frame.remove());
       expect(await page.evaluate(hujiSignInStopScript)).toEqual({ limited: false, captcha: false });
+      // A challenge or a replacement at the same selector after inspection must stop the click.
+      await page.locator("#hujicc-otp-username").fill("123456789");
+      await page.locator("#hujicc-otp-password").fill("fixture");
+      const seen = await accountsWorldEvaluation(
+        cdp,
+        { world: "accounts", expression: hujiDetectionScript },
+        10000,
+      );
+      expect(seen).toMatchObject({ hujiForm: true, submitInstance: expect.any(String) });
+      const submit = () =>
+        accountsWorldDispatch(page, cdp, {
+          world: "accounts",
+          mode: "huji",
+          document: seen.document,
+          instance: seen.submitInstance,
+          selector: seen.submit,
+        });
+      await page.evaluate(
+        'document.body.insertAdjacentHTML("beforeend", \'<iframe title="reCAPTCHA challenge" srcdoc="check"></iframe>\')',
+      );
+      await expect(submit()).resolves.toEqual({ hujiStop: "challenge" });
+      await page.locator("iframe[title]").evaluate((frame) => frame.remove());
+      // A persistent obstruction must not result in a blind click.
+      const submitter = page.locator("#hujicc-captcha-btn-otp");
+      await submitter.evaluate((button) => {
+        button.style.pointerEvents = "none";
+      });
+      await expect(submit()).resolves.toEqual({ hujiStop: "covered" });
+      await submitter.evaluate((button) => {
+        button.style.pointerEvents = "";
+      });
+      await page.locator("#hujicc-otp-password").fill("");
+      await expect(submit()).resolves.toEqual({ hujiStop: "empty" });
+      await page.locator("#hujicc-otp-password").fill("fixture");
+      // Hover can itself redraw the submitter between the initial hit test and the press.
+      await submitter.evaluate((button) =>
+        button.addEventListener("mouseenter", () => button.replaceWith(button.cloneNode(true)), {
+          once: true,
+        }),
+      );
+      await expect(submit()).resolves.toEqual({ hujiStop: "button" });
+      expect(await page.title()).toBe("");
+      await page.evaluate(`document.addEventListener("click", e => {
+        if (e.target.id === "hujicc-captcha-btn-otp" && !e.isTrusted) e.preventDefault();
+      })`);
+      await page.locator("#hujicc-otp-username").fill("");
+      await page.locator("#hujicc-otp-password").fill("");
       await page.evaluate(
         "document.querySelector('#codes').hidden=true;document.querySelector('#hujicc-form-sms-request').hidden=false",
       );
     });
-    const { broker } = tabBroker(page, cdp);
+    // A background tab can stall in the ordinary locator click.
+    const { broker } = tabBroker(page, cdp, { locatorClickAvailable: false });
     const fake = fakeAccounts({ profiles: [defaultBrowserProfileRecord(profileId)] });
     const key = new TOTP({ period: 60 });
     let submissions = 0;
+    let posts = 0;
+    let corrections = 0;
     const run = (trial: boolean) =>
       signIn(
         scope,
@@ -890,7 +944,15 @@ it.live("HUJI combines the private PIN with a fresh code only on the chosen sign
                 submissions++;
               }),
             }
-          : { userRun: true, personTab: true },
+          : {
+              userRun: true,
+              personTab: true,
+              onPasswordReturn: () =>
+                Effect.sync(() => {
+                  corrections++;
+                }),
+              person: { waitMs: 2000, lookGapMs: 100, learnOrigins: false },
+            },
       ).pipe(
         Effect.provideService(AccountsService, fake.service),
         Effect.provideService(PreviewAutomationBroker, broker),
@@ -914,12 +976,47 @@ it.live("HUJI combines the private PIN with a fresh code only on the chosen sign
       expect(result).toHaveProperty("savedHujiUsed", true);
       if (trial)
         yield* Effect.promise(async () => {
+          // The profile run uses a real POST to a local fixture. The old form still
+          // shows an error from before the attempt until the response commits.
           await page.reload();
-          await page.evaluate(
-            "document.querySelectorAll('form').forEach(f => f.hidden = f.id !== 'hujicc-form-sms-request')",
-          );
+          await page.route("**/hujicc/login", async (route) => {
+            if (route.request().method() !== "POST") return route.abort();
+            posts++;
+            const body = new URLSearchParams(route.request().postData() ?? "");
+            await page.waitForTimeout(1800);
+            const title = body.get("user") === "123456789" ? body.get("code") : "wrong login";
+            await route.fulfill({
+              contentType: "text/html",
+              body: `<title>${title}</title><button>Sign out</button>`,
+            });
+          });
+          await page.evaluate(`
+            // On the next visit HUJI restores the OTP pane itself. Its controls
+            // exist before the tab transition and late layout are finished.
+            document.querySelectorAll('form').forEach(f => f.hidden = f.id !== 'codes');
+            const button = document.getElementById('hujicc-captcha-btn-otp');
+            setTimeout(() => {
+              const restored = button.cloneNode(true);
+              button.replaceWith(restored);
+              restored.addEventListener('mouseenter', () => { restored.style.marginLeft='16px'; }, {once:true});
+            }, 300);
+            // The final animation starts on fill and leaves the button below the fold.
+            document.getElementById('hujicc-otp-password').addEventListener('input', () => {
+              const restored = document.getElementById('hujicc-captcha-btn-otp');
+              restored.style.pointerEvents='none';
+              setTimeout(() => {
+                restored.style.marginTop='1300px';
+                restored.style.pointerEvents='auto';
+              }, 180);
+            }, {once:true});
+            document.getElementById('hujicc-otp-username').name='user';
+            document.getElementById('hujicc-otp-password').name='code';
+            document.getElementById('codes').onsubmit=e=>e.stopPropagation();
+          `);
         });
     }
+    expect(posts).toBe(1);
+    expect(corrections).toBe(0);
     yield* Effect.promise(() => page.close());
   }),
 );

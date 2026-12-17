@@ -105,8 +105,7 @@ export function attachNativePreview(
   let disposed = false;
   let frame = 0;
   let last = "";
-  const update = () => {
-    frame = 0;
+  const measure = () => {
     const bounds = node.getBoundingClientRect();
     const clip = viewport.getBoundingClientRect();
     const x = Math.max(bounds.left, clip.left, 0);
@@ -148,6 +147,11 @@ export function attachNativePreview(
           }
         : undefined,
     };
+    return { layout, obscured };
+  };
+  const update = () => {
+    frame = 0;
+    const { layout, obscured } = measure();
     const key = JSON.stringify(layout);
     if (last === key) return;
     last = key;
@@ -189,11 +193,12 @@ export function attachNativePreview(
   const focus = () => {
     void send({ ...id, action: "focus" }).catch(() => {});
   };
+  const initial = measure().layout;
   const stopPress = window.desktopBridge?.onPreviewSurfacePress?.((lease) => {
     if (lease === id.lease)
       node.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
   });
-  const ready = send({ ...id, action: "mount", partition, src }).then((guest) => {
+  const ready = send({ ...id, action: "mount", partition, src, layout: initial }).then((guest) => {
     if (disposed || !guest || typeof guest !== "number") return 0;
     stopResize = observeResize([node, viewport], schedule);
     changes.observe(viewport, { attributes: true, subtree: true });

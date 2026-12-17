@@ -41,6 +41,7 @@ import {
   type ProviderRowsCache,
   accountIconUrl,
   profileAddressDomain,
+  suggestedHujiEmail,
   profileSignInSites,
   accountManagePage,
   capturedSignInInput,
@@ -997,6 +998,43 @@ describe("API keys", () => {
       instanceId: "codex",
       variable: "OPENAI_API_KEY",
     });
+  });
+});
+
+describe("suggestedHujiEmail", () => {
+  const row = (profileId: string | undefined, username?: string) =>
+    ({ details: { kind: "website", sites: ["huji.ac.il"], profileId, username } }) as never;
+  const profile = (profileId: string, email?: string) =>
+    ({ profileId, ...(email ? { source: { email } } : {}) }) as never;
+  const suggest = (account: never, profiles: never[] = [], others: never[] = []) =>
+    suggestedHujiEmail({ accounts: [account, ...others], profiles }, account);
+
+  it("offers the account's own address, then its profile's, then the only one known", () => {
+    const work = profile("work", "work@mail.huji.ac.il");
+    expect(suggest(row("work", "own@cs.huji.ac.il"), [work])).toBe("own@cs.huji.ac.il");
+    expect(suggest(row("work"), [work, profile("lab", "lab@huji.ac.il")])).toBe(
+      "work@mail.huji.ac.il",
+    );
+    // A Google sign-in in the profile counts too, and a row with no profile is in the main one.
+    expect(suggest(row(undefined), [work], [row("default", "main@mail.huji.ac.il")])).toBe(
+      "main@mail.huji.ac.il",
+    );
+    expect(suggest(row("default"), [work, profile("home", "me@example.org")])).toBe(
+      "work@mail.huji.ac.il",
+    );
+  });
+
+  it("leaves two different addresses, and other sites' addresses, to the person", () => {
+    const two = [profile("work", "a@mail.huji.ac.il"), profile("lab", "b@mail.huji.ac.il")];
+    expect(suggest(row("default"), two)).toBe("");
+    expect(suggest(row("work"), [two[0]!], [row("work", "A@mail.huji.ac.il")])).not.toBe("");
+    const logins = [row("lab", "b@mail.huji.ac.il"), row("lab", "c@mail.huji.ac.il")];
+    expect(suggest(row("lab"), [], logins)).toBe("");
+    expect(suggest(row("lab"), [two[0]!], logins)).toBe("a@mail.huji.ac.il");
+    // regression: one connected profile was ignored when saved logins knew another address.
+    expect(suggest(row("default"), [two[0]!], logins)).toBe("a@mail.huji.ac.il");
+    expect(suggest(row("work"), two, [row("work", "c@mail.huji.ac.il")])).toBe("a@mail.huji.ac.il");
+    expect(suggest(row("default"), [profile("home", "me@nothuji.ac.il")])).toBe("");
   });
 });
 

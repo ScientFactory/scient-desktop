@@ -1,6 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
+import { AccountId } from "@t3tools/contracts";
 
-import { isLogin, loginCandidates, loginGroups, type LoginRow } from "./scientLoginIdentity.ts";
+import {
+  isLogin,
+  loginCandidates,
+  loginGroups,
+  withHujiEmail,
+  type LoginRow,
+} from "./scientLoginIdentity.ts";
 
 const row = (
   accountId: string,
@@ -15,6 +22,42 @@ const row = (
 
 const ids = (groups: LoginRow[][]) =>
   groups.map((group) => group.map((row) => row.accountId).toSorted()).toSorted();
+
+describe("withHujiEmail", () => {
+  it("keeps the confirmed address on the university's row, and no other name", () => {
+    const email = "reader@mail.huji.ac.il";
+    const saved = (username?: string, shared = false, value = email) =>
+      withHujiEmail(
+        {
+          kind: "website",
+          sites: ["huji.ac.il"],
+          ...(username === undefined ? {} : { username }),
+          ...(shared
+            ? {
+                passwordPeers: [
+                  {
+                    accountId: AccountId.make("acc_synthetic02"),
+                    origin: "https://login.example.org",
+                    tenant: "",
+                    username: username ?? "",
+                    profileId: "work",
+                  },
+                ],
+              }
+            : {}),
+        },
+        value,
+      ).username;
+    expect(saved()).toBe(email);
+    expect(saved("old@mail.huji.ac.il")).toBe(email);
+    // A name of another kind belongs to the saved password.
+    expect(saved("cc\\reader")).toBe("cc\\reader");
+    // Copies of the password are matched by the name, so it stays.
+    expect(saved("old@mail.huji.ac.il", true)).toBe("old@mail.huji.ac.il");
+    expect(saved(undefined, false, "reader@example.org")).toBeUndefined();
+    expect(saved(undefined, false, "reader@nothuji.ac.il")).toBeUndefined();
+  });
+});
 
 describe("login identity", () => {
   it("reads DOMAIN\\user names without case, as Windows does", () => {

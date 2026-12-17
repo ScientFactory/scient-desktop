@@ -1408,6 +1408,7 @@ export const layer = Layer.effect(
         accountsProtocol: ACCOUNTS_PROTOCOL,
         supportsVerificationCheckbox: true,
         supportsPaperHandoff: true,
+        supportsSignInDialog: true,
       } satisfies AccountsSnapshot;
     });
     const chromeLoans = new Set<() => void>();
@@ -5849,6 +5850,29 @@ export const layer = Layer.effect(
       remove: Effect.fn("AccountsService.remove")((accountId, seenAt, operationId) =>
         locked(removeNow(accountId, seenAt, operationId)),
       ),
+      discard: Effect.fn("AccountsService.discard")((accountId, seenAt) =>
+        locked(
+          Effect.gen(function* () {
+            const existing = findAccount(accountId);
+            if (!existing) return yield* missing();
+            // Anything saved meanwhile, or a session it got, makes it the person's: only a removal
+            // with Undo takes it.
+            if (
+              existing.summary.updatedAt !== seenAt ||
+              existing.summary.signIn?.state === "signed-in" ||
+              Object.keys(existing.summary.secrets).length > 0
+            )
+              return yield* fail("conflict", "It changed since you opened it. Try again.");
+            yield* takeBackLinks((link) => link.accountId !== accountId);
+            yield* commit({
+              ...state,
+              accounts: state.accounts.filter((account) => account !== existing),
+            });
+            cache.delete(accountId);
+            yield* denyRevoked;
+          }),
+        ),
+      ),
       agentRemove: Effect.fn("AccountsService.agentRemove")((accountId, version, by) =>
         locked(
           Effect.gen(function* () {
@@ -10018,6 +10042,7 @@ export const layer = Layer.effect(
             byPerson,
             profileId,
             version,
+            since,
             passwordVersion,
             passwordReturned,
             pinnedSession,
@@ -10120,8 +10145,16 @@ export const layer = Layer.effect(
                 const account = findAccount(accountId);
                 // Settled by version: an outcome about a password, code or access since changed
                 // says nothing about the row as it is now, nor about a password it no longer holds.
+                // An attempt that ended unfinished doesn't undo a sign-in seen while it ran.
+                const seen = account?.summary.signIn;
+                const signedInSince =
+                  since !== undefined &&
+                  (logged.signInOutcome === "needs-user" || logged.signInOutcome === "failed") &&
+                  seen?.state === "signed-in" &&
+                  Date.parse(seen.at) >= since;
                 const entry =
                   versionMoved ||
+                  signedInSince ||
                   stale ||
                   ((passwordVersion !== undefined || attempt !== undefined) &&
                     account?.values["password"] !== used)

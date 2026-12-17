@@ -85,7 +85,16 @@ vi.mock("./useAccounts", async (original) => ({
     if (error) return error;
     if (input && typeof input === "object" && "field" in input && input.field === "huji-enrollment")
       return { ok: true, value: { value: "012345678" } };
-    return { ok: true, value: { accountId: "acc_synthetic_added", finished: true } };
+    if (input && typeof input === "object" && "hujiSetup" in input)
+      return { ok: true, value: { finished: true, hujiSetupVersion: "2026-10-26T00:01:00.000Z" } };
+    return {
+      ok: true,
+      value: {
+        accountId: "acc_synthetic_added",
+        account: { updatedAt: "2026-12-17T00:00:00.000Z" },
+        finished: true,
+      },
+    };
   },
 }));
 
@@ -213,14 +222,17 @@ it("signs in to a signed-in suggestion through Scient, in its profile, only wher
     .element(page.getByRole("button", { name: "Sign in with the browser", exact: true }))
     .not.toBeInTheDocument();
   await screen.rerender(dialog(1));
+  // regression: an empty name failed the save with no reason; the site is its name.
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("");
   await page.getByRole("button", { name: "Sign in with the browser", exact: true }).click();
   await vi.waitFor(() =>
     expect(browser.signIn).toHaveBeenCalledWith("acc_synthetic_added", {
-      discardIfUnfinished: true,
+      made: expect.objectContaining({ account: { updatedAt: "2026-12-17T00:00:00.000Z" } }),
     }),
   );
   expect(browser.saved).toContainEqual(
     expect.objectContaining({
+      name: "synthetic.example.org",
       secrets: {},
       details: expect.objectContaining({
         kind: "website",
@@ -303,6 +315,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
     accountId: AccountId.make("acc_synthetic03"),
     details: { ...other.details, profileId: "work" },
   };
+  browser.signIn.mockClear();
   const onHujiReady = vi.fn();
   const finishHujiTrial = vi.fn(async () => undefined);
   const enrollHuji = vi.fn(
@@ -342,6 +355,8 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   const guide = page.getByRole("button", { name: "Sign in automatically" });
   await expect.element(guide).not.toBeInTheDocument();
   await screen.rerender(dialog(9));
+  await expect.element(guide).toBeVisible();
+  await screen.rerender(dialog(11));
   await guide.click();
   await page.getByRole("button", { name: /Continue with HUJI/ }).click();
   await expect.element(page.getByLabelText("University email")).toHaveFocus();
@@ -380,7 +395,11 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
     updatedAt: account.updatedAt,
   });
   expect(browser.saved.at(-1)).toMatchObject({
-    hujiSetup: { id: "023456789", sealed: "synthetic-capture" },
+    hujiSetup: {
+      id: "023456789",
+      sealed: "synthetic-capture",
+      email: "reader@mail.huji.ac.il",
+    },
   });
   expect(browser.saved.at(-1)).not.toHaveProperty("hujiSetup.sample");
   await expect
@@ -389,6 +408,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await expect.element(page.getByLabelText("Fixed HUJI PIN")).not.toBeInTheDocument();
   await expect.element(page.getByRole("alert")).toHaveTextContent("No code was sent.");
   expect(finishHujiTrial).toHaveBeenCalledWith({ trialId: "trial", success: false });
+  expect(browser.signIn).not.toHaveBeenCalled();
   const submit = page.getByRole("button", { name: "Test and save" });
   browser.setupError.mockReturnValueOnce({
     ok: false,
@@ -418,6 +438,12 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
     hujiSetup: { sealed: "synthetic-capture", pin: "9876", id: "123456789" },
   });
   expect(onHujiReady).toHaveBeenCalledTimes(1);
+  expect(browser.signIn).toHaveBeenCalledTimes(1);
+  expect(browser.signIn).toHaveBeenCalledWith(account.accountId, {
+    university: true,
+    threadId: "scient-accounts-check",
+    hujiSetupVersion: "2026-10-26T00:01:00.000Z",
+  });
   expect(onHujiReady).toHaveBeenCalledWith(account.accountId);
   await guide.click();
   const beforeTrial = browser.saved.length;
@@ -527,6 +553,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
     },
   });
   expect(onHujiReady).toHaveBeenCalledTimes(5);
+  expect(browser.signIn).toHaveBeenCalledTimes(5);
   await expect.element(page.getByText("Automatic sign-in is ready")).not.toBeInTheDocument();
   await screen.rerender(dialog(8));
   await method.selectOptions("60");
@@ -633,8 +660,9 @@ it("prefills an editable ID for the same HUJI version and discards edits when th
     <HujiSetup
       environmentId={EnvironmentId.make("synthetic")}
       account={row}
+      snapshot={{ ...emptySnapshot, accounts: [row] }}
       canEnroll
-      reuseId
+      accountsProtocol={10}
       onSaved={() => undefined}
       onClose={() => undefined}
     />
@@ -676,6 +704,43 @@ it("prefills an editable ID for the same HUJI version and discards edits when th
   expect(enrollHuji).toHaveBeenCalledTimes(1);
 });
 
+it("offers the HUJI address of the account's browser profile", async () => {
+  const account: AccountSummary = {
+    accountId: AccountId.make("acc_synthetic01"),
+    name: "Example library",
+    details: { kind: "website", sites: ["huji.ac.il"], profileId: "work" },
+    secrets: {},
+    controls: defaultAccountControls("website"),
+    status: "ready",
+    createdAt: "2026-10-26T00:00:00.000Z",
+    updatedAt: "2026-10-26T00:00:00.000Z",
+  };
+  const google: AccountSummary = {
+    ...account,
+    accountId: AccountId.make("acc_synthetic02"),
+    details: {
+      kind: "website",
+      sites: ["google.com"],
+      profileId: "work",
+      username: "reader@mail.huji.ac.il",
+    },
+  };
+  using _bridge = stubGlobal("desktopBridge", { accounts: { enrollHuji: vi.fn() } });
+  await using _screen = await render(
+    <HujiSetup
+      environmentId={EnvironmentId.make("synthetic")}
+      account={account}
+      snapshot={{ ...emptySnapshot, accounts: [account, google] }}
+      canEnroll
+      accountsProtocol={10}
+      onSaved={() => undefined}
+      onClose={() => undefined}
+    />,
+  );
+  await page.getByRole("button", { name: /Continue with HUJI/ }).click();
+  await expect.element(page.getByText("reader@mail.huji.ac.il")).toBeVisible();
+});
+
 it("only requests a verification code on demand and hides it on blur", async () => {
   const account: AccountSummary = {
     accountId: AccountId.make("acc_synthetic04"),
@@ -704,6 +769,9 @@ it("only requests a verification code on demand and hides it on blur", async () 
   await page.getByRole("button", { name: "Show", exact: true }).click();
   expect(browser.saved.at(-1)).toEqual({ accountId: account.accountId, field: "verification" });
   await expect.element(page.getByText("123456")).toBeVisible();
+  expect(
+    parseFloat(getComputedStyle(page.getByText("123456").element()).fontSize),
+  ).toBeGreaterThanOrEqual(20);
   window.dispatchEvent(new Event("blur"));
   await expect.element(page.getByText("123456")).not.toBeInTheDocument();
 });

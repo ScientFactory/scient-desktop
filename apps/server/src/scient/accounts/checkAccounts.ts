@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -218,6 +219,11 @@ interface Visit {
   loaded?: boolean;
   renewed?: boolean;
   unverified?: boolean;
+  /**
+   * A full check's tabs still closing, which the next look doesn't wait for: a page can take
+   * seconds to say it unloaded. The check ends once they have.
+   */
+  closing?: Fiber.Fiber<void>[];
 }
 type AfterLook = "look" | "check" | "renewal" | "task";
 
@@ -250,9 +256,8 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
   // A tab without a profile is a throwaway session, so name the one the account lives in.
   const browser = yield* invoke<PreviewAutomationStatus>("status", {});
   // Read again right before opening it: a Sign out may have come while the browser answered.
-  const now = (yield* accounts.snapshot).accounts.find(
-    (item) => item.accountId === account.accountId,
-  );
+  const current = yield* accounts.snapshot;
+  const now = current.accounts.find((item) => item.accountId === account.accountId);
   if (!forSignIn && signedOutOnPurpose(now?.signIn)) return "signed-out" as const;
   const notReached = Effect.gen(function* () {
     visit.unreachable = true;
@@ -264,19 +269,32 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
       });
     return "unknown" as const;
   });
+  // A university with no profile of its own lives in Main, where its sign-in opens too; renewal
+  // looks where its sign-out check looked: the row's profile, else Main.
+  const profileId =
+    ("profileId" in account.details ? account.details.profileId : undefined) ??
+    (universityDetails(account.details) || after === "renewal" || after === "task"
+      ? undefined
+      : browser.defaultProfileId) ??
+    DEFAULT_BROWSER_PROFILE_ID;
+  // Capture the visit before navigation. A lookup begun on a different prompt,
+  // account revision or profile must never finish this handoff.
+  const attempt = current.attempts?.find(
+    (item) =>
+      item.accountId === account.accountId &&
+      item.state === "person" &&
+      item.profileId === profileId,
+  );
+  const visitHere =
+    attempt && (after === "look" || after === "check") && !forSignIn
+      ? (yield* accounts.signInAttempts).typed.get(attempt.attemptId)?.returnPage
+      : undefined;
   // A page the network couldn't reach fails the open itself: that row is unreachable, not signed out.
   const opened = yield* previewInvoker(broker, scope, {
     updateCurrentTab: false,
   })<PreviewAutomationStatus>("open", {
     url,
-    // A university with no profile of its own lives in Main, where its sign-in opens too; renewal
-    // looks where its sign-out check looked: the row's profile, else Main.
-    profileId:
-      ("profileId" in account.details ? account.details.profileId : undefined) ??
-      (universityDetails(account.details) || after === "renewal" || after === "task"
-        ? undefined
-        : browser.defaultProfileId) ??
-      DEFAULT_BROWSER_PROFILE_ID,
+    profileId,
     open: false,
     reuseExistingTab: false,
   }).pipe(
@@ -336,6 +354,18 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
           page,
           cookies.some((cookie) => cookie.httpOnly),
         ),
+        confirmsReturn:
+          visitHere !== undefined &&
+          visitHere.version === account.updatedAt &&
+          visitHere.version === now?.updatedAt &&
+          account.details.kind === "website" &&
+          opened.tabs?.find((tab) => tab.tabId === tabId)?.profileId === profileId &&
+          URL.parse(page.finalUrl)?.origin === visitHere.origin &&
+          (!page.identity ||
+            !account.details.username ||
+            loginUserKey(page.identity) === loginUserKey(account.details.username)) &&
+          !page.signInLink &&
+          page.signOutLink === true,
         identity: page.identity,
         digest:
           after === "task" &&
@@ -349,9 +379,10 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
       };
     });
     const openAthens = openAthensRow(account);
-    const { state, identity, unreachable, digest } = openAthens
+    const { state, identity, unreachable, digest, confirmsReturn } = openAthens
       ? {
           state: yield* askOpenAthens(invoke, tabId),
+          confirmsReturn: false,
           identity: undefined,
           unreachable: false,
           digest: undefined,
@@ -399,6 +430,7 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
           ? { detail: "The site is limiting access from this network." }
           : {}),
       });
+      if (visitHere) visitHere.confirmed = state === "signed-in" && confirmsReturn;
       return state;
     }
     const result = yield* guardedSignIn({
@@ -419,8 +451,17 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
     return result.outcome === "signed-in" ? ("signed-in" as const) : state;
   }).pipe(
     Effect.ensuring(
-      Effect.forEach(tabs, (tab) => invoke("close", {}, tab).pipe(Effect.ignore), {
-        discard: true,
+      Effect.suspend(() => {
+        const close = Effect.forEach(tabs, (tab) => invoke("close", {}, tab).pipe(Effect.ignore), {
+          discard: true,
+        });
+        const { closing } = visit;
+        return closing
+          ? close.pipe(
+              Effect.forkDetach,
+              Effect.map((fiber) => void closing.push(fiber)),
+            )
+          : close;
       }),
     ),
   );
@@ -512,6 +553,7 @@ const runCheck = Effect.fn("AccountsCheck.run")(function* (input: AccountsCheckI
     .toSorted((a, b) => (a.signIn?.at ?? "").localeCompare(b.signIn?.at ?? ""))
     .slice(0, MAX_CHECKED);
   const restored: AccountId[] = [];
+  const closing: Fiber.Fiber<void>[] = [];
   yield* Effect.forEach(
     chosen,
     (account, index) =>
@@ -519,7 +561,7 @@ const runCheck = Effect.fn("AccountsCheck.run")(function* (input: AccountsCheckI
         const url = checkAddress(account);
         if (url === undefined) return;
         if (index > 0) yield* Effect.sleep(PAUSE_MS);
-        yield* checkOne(account, url).pipe(
+        yield* checkOne(account, url, "check", false, false, { unreachable: false, closing }).pipe(
           Effect.tap((state) =>
             Effect.sync(() => {
               if (state === "signed-in") restored.push(account.accountId);
@@ -536,7 +578,7 @@ const runCheck = Effect.fn("AccountsCheck.run")(function* (input: AccountsCheckI
         );
       }),
     { discard: true },
-  );
+  ).pipe(Effect.ensuring(Effect.suspend(() => Fiber.awaitAll(closing))));
   return {
     checked: chosen.length,
     ...(restored.length ? { restored } : {}),

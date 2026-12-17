@@ -304,6 +304,10 @@ it.effect(
           { tabId: "tab-paper", url: "https://idp.huji.ac.il/login", profileId: "default" },
           { tabId: "tab-other", url: "https://example.com/", profileId: "default" },
         ],
+        "scient-account-connection": [
+          { tabId: "tab-connection", url: "https://idp.huji.ac.il/login", profileId: "default" },
+          { tabId: "tab-other-profile", url: "https://idp.huji.ac.il/login", profileId: "work" },
+        ],
         "scient-accounts-check": [
           { tabId: "tab-look", url: "https://ezproxy.huji.ac.il/login", profileId: "default" },
           { tabId: "tab-work", url: "https://ezproxy.huji.ac.il/login", profileId: "work" },
@@ -318,7 +322,7 @@ it.effect(
           }),
       });
       yield* run(rows[0]!.accountId, {}, browser);
-      expect(shut).toEqual(["tab-paper", "tab-look"]);
+      expect(shut).toEqual(["tab-paper", "tab-look", "tab-connection"]);
     }),
 );
 

@@ -3754,7 +3754,7 @@ const make = Effect.gen(function* () {
       }
       case "click": {
         // SCIENT-FORK:START — Scient Accounts: a typed key is sent from its isolated world.
-        const keySent = accountsWorldDispatch(tab.page, tab.cdp, input);
+        const keySent = accountsWorldDispatch(tab.page, tab.cdp, input, deadlineMs);
         if (keySent) return keySent;
         // SCIENT-FORK:END
         // Time spent queued behind other work on this tab counts against the broker's deadline.

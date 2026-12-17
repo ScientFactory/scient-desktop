@@ -5,6 +5,8 @@ export interface LoginField {
   readonly type: string;
   readonly autocomplete: string;
   readonly usable: boolean;
+  /** In a form that signs up or subscribes: never a saved username's box. */
+  readonly joins?: boolean | undefined;
   /** Name, id, placeholder and accessible label, where a code field says what it is. */
   readonly label?: string | undefined;
   /** What a person reads for the box: placeholder, labels and title, without name or id. */
@@ -119,7 +121,7 @@ export function detectLoginFields(fields: ReadonlyArray<LoginField>, rules: Logi
       (field.maxLength ?? -1) <= 8,
   );
   const textual = (field: LoginField, index: number) =>
-    index !== otp && ["text", "email", "tel"].includes(field.type);
+    index !== otp && !field.joins && ["text", "email", "tel"].includes(field.type);
   const named = first(
     (field, index) =>
       textual(field, index) &&
@@ -131,7 +133,12 @@ export function detectLoginFields(fields: ReadonlyArray<LoginField>, rules: Logi
   let fallback = -1;
   for (let index = 0; index < password; index++) {
     const field = fields[index];
-    if (field?.usable && index !== otp && (field.type === "text" || field.type === "tel"))
+    if (
+      field?.usable &&
+      !field.joins &&
+      index !== otp &&
+      (field.type === "text" || field.type === "tel")
+    )
       fallback = index;
   }
   const username = refused ? -1 : named === -1 ? fallback : named;
@@ -227,6 +234,49 @@ export function collectLoginFields<Input extends PageInput>(
   const huji =
     here?.origin === "https://idp.cc.huji.ac.il" &&
     here.pathname.startsWith("/simplesaml/module.php/hujicc/");
+  // A home page's "Enter your email" to sign up or subscribe asks for no saved login. A box marked
+  // as a username does, and with a password box on show the form is read as before: some sites sign
+  // in and up through one form.
+  const joins = (input: Input) => {
+    const form = input.closest("form") as {
+      getAttribute(name: string): string | null;
+      querySelectorAll(selectors: string): ArrayLike<
+        PageElement & {
+          readonly textContent: string | null;
+          readonly value: string;
+          getAttribute(name: string): string | null;
+        }
+      >;
+    } | null;
+    if (!form || input.autocomplete.toLowerCase().split(/\s+/).includes("username")) return false;
+    const shown = (selectors: string) =>
+      Array.from(form.querySelectorAll(selectors)).filter(loginElementVisible);
+    if (shown('input[type="password"]').length > 0) return false;
+    const signsUp = (said: string) =>
+      /sign[\s_-]?up|regist(er|ration)(?![a-z])|subscri(be|ption)(?![a-z])|newsletter|create[\s_-]?(an[\s_-]?)?account/i.test(
+        said,
+      );
+    const signsIn = (said: string) => /sign[\s_-]?in|log[\s_-]?in/i.test(said);
+    // Where the form goes, without its host: "login.example.com/signup" signs up. The last part
+    // that says what for decides, as in "/sessions/signup" and "/login-or-register/identifier".
+    const step =
+      (form.getAttribute("action") ?? "")
+        .replace(/^([a-z][a-z0-9+.-]*:)?\/\/[^/?#]*/i, "")
+        .split(/[?#]/)[0]!
+        .split("/")
+        .findLast((part) => signsUp(part) || signsIn(part) || /session/i.test(part)) ?? "";
+    const name = form.getAttribute("aria-label") ?? "";
+    const submits = shown('button:not([type]), button[type="submit"], input[type="submit"]').map(
+      (button) => [button.textContent, button.value, button.getAttribute("aria-label")].join(" "),
+    );
+    if ([step, name, ...submits].some(signsIn)) return false;
+    // "Session" alone is a weak word: what the form calls itself comes first.
+    return (
+      signsUp(name) ||
+      (submits.length > 0 && submits.every(signsUp)) ||
+      (signsUp(step) && !/session/i.test(step))
+    );
+  };
   const fields = inputs.map((input) => {
     // What a person reads beside the box: placeholder, aria label, title, labels, labelledby.
     const text = [
@@ -254,6 +304,7 @@ export function collectLoginFields<Input extends PageInput>(
         input.type !== "hidden" &&
         !input.closest("[hidden], [inert]") &&
         loginElementVisible(input),
+      joins: joins(input),
       label: [input.name, input.id, text].join(" "),
       text,
       name: input.name || input.id,

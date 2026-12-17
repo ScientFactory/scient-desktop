@@ -3557,6 +3557,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       const ready = yield* localConnectors
         .start(record, record.serverName, localLocation, { checking: true })
         .pipe(Effect.result);
+      if (ready._tag === "Success" && ready.success.signInProgress)
+        return result("error", ready.success.signInProgress);
       if (ready._tag === "Success" && ready.success.missing.length > 0)
         return result("needs-setup", `Needs ${ready.success.missing.join(", ")}.`);
     }

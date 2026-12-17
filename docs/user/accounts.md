@@ -329,8 +329,12 @@ to save with **Open chat**, where you can answer the agent again. A refused key 
 service that lost its sign-in or key are listed here too, once each, with **Replace key**,
 **Sign in** or **Manage**; the work that met them carries on without waiting.
 
-**Sign in** opens the site's own sign-in beside your work. Scient types what it may and you finish
-the rest: a push, a CAPTCHA or a passkey. The password you type is kept once the site lets you in.
+When you connect a website, Scient opens the site's sign-in in a dialog. For universities, the
+dialog opens only if Scient needs your help. It closes on success and keeps you signed in to the
+same browser profile. Close it before signing in, and a new account that holds nothing yet goes too.
+If you started signing in while browsing, continue in that tab. Scient fills what it can and you
+finish any remaining steps, such as a push notification or a passkey. The password you type is
+kept once the site lets you in.
 A CAPTCHA or passkey needs the desktop. A page that stays blank says **Page didn't load**;
 **Open in browser** shows it in the browser.
 
@@ -580,8 +584,9 @@ to add another. Choose **Sign in automatically** beside Hebrew University of Jer
 If you’ve already set it up, choose **Manage sign-in**. If a code was refused, choose **Fix sign-in**.
 
 - Choose **Continue with HUJI**, confirm your university email and enter your nine-digit
-  **ID number (ת״ז)**. After a successful setup, Scient fills in the saved ID for this
-  login. You can edit it before continuing. Select **Continue**.
+  **ID number (ת״ז)**. Scient suggests the HUJI email it knows from this login or your connected
+  browser profiles. After a successful setup, it fills in the saved email and ID for this
+  login. You can edit both before continuing. Select **Continue**.
   On HUJI’s page, select **Send verification code**. Enter the code sent to your phone or email.
   If your device suggests a code, you can select it. On a Mac, **Open Messages** switches to Messages.
   Return to HUJI to enter the code yourself. Scient doesn’t search your inbox during setup.

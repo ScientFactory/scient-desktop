@@ -69,7 +69,7 @@ export interface ConnectorSessionTarget {
 
 /** Why a session cannot be handed over now; `needs-user` means only the person can fix it. */
 export interface ConnectorSessionProblem {
-  readonly reason: "needs-user" | "unavailable";
+  readonly reason: "needs-user" | "signing-in" | "unavailable";
   readonly message: string;
 }
 
@@ -220,14 +220,21 @@ export const makeConnectorSessions = Effect.fn("ConnectorSessions.make")(functio
     if (isUniversitySignInService(current.accounts, target.site))
       return yield* problem("unavailable", "A university's sign-in service stays in the browser.");
     // A sign-in under way on the site is the person's until it ends.
-    if (
-      options.duringSignIn !== true &&
-      (yield* accounts.attempts).some((attempt) => attempt.accountId === account.accountId)
-    )
-      return yield* problem(
-        "needs-user",
-        `You are signing in to ${hostOf(target.site)}. Try again when that finishes.`,
+    if (options.duringSignIn !== true) {
+      const attempt = (yield* accounts.attempts).find(
+        (item) => item.accountId === account.accountId,
       );
+      if (attempt?.state === "person")
+        return yield* problem(
+          "signing-in",
+          `The user is signing in to ${hostOf(target.site)}. Try again after they finish.`,
+        );
+      if (attempt)
+        return yield* problem(
+          "needs-user",
+          `Finish signing in to ${hostOf(target.site)} in Scient before trying again.`,
+        );
+    }
     return account;
   });
 

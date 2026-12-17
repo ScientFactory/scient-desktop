@@ -322,7 +322,18 @@ async function clickButton(button: Element) {
   const box = button.getBoundingClientRect();
   const x = box.left + box.width / 2;
   const y = box.top + box.height / 2;
-  expect(button.contains(document.elementFromPoint(x, y))).toBe(true);
+  const under = document.elementFromPoint(x, y);
+  // A button can also be off the page, so say where everything was.
+  const place = (element: Element | null) => {
+    if (!element) return "nothing";
+    const { left, top, width, height } = element.getBoundingClientRect();
+    const name = `${element.tagName}.${element.getAttribute("class") ?? ""}`.slice(0, 80);
+    return `${name} [${[left, top, width, height].map(Math.round).join(" ")}]`;
+  };
+  expect(
+    button.contains(under),
+    `${nameOf(button)} ${place(button)} is under ${place(under)} in ${innerWidth} x ${innerHeight}, body: ${[...document.body.children].map(place).join(", ")}`,
+  ).toBe(true);
   // The press is hit-tested again when it arrives. Name what it reached if the
   // layout moved in between, rather than waiting for a menu that cannot open.
   let pressed: EventTarget | null = null;
