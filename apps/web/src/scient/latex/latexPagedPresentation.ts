@@ -71,6 +71,14 @@ import {
 } from "./latexPagedGeometry";
 export { latexPagedKey, visualPageAt } from "./latexPagedGeometry";
 
+function readsInPlace(node: DocumentNode) {
+  return (
+    node.type.name === "paragraph" ||
+    node.type.name === "latexDisplayMath" ||
+    (node.type.name === "heading" && Number(node.attrs.level) < 4)
+  );
+}
+
 function measured(
   view: EditorView,
   entry: Omit<Entry, "measurement">,
@@ -85,10 +93,12 @@ function measured(
     preceding?.type.name === "heading" &&
     [4, 5].includes(Number(preceding.attrs.level));
   const canMeasureLive =
-    (node.type.name === "paragraph" || node.type.name === "latexDisplayMath") &&
+    readsInPlace(node) &&
     !entry.region &&
     (node.type.name !== "paragraph" || element.checkVisibility({ contentVisibilityAuto: true })) &&
     !followsRunIn &&
+    (node.type.name !== "heading" ||
+      !element.querySelector(".node-latexDisplayMath,[data-paged-passive-root]")) &&
     !element.querySelector(
       ".scient-latex-pagination-gap,.scient-paged-line,.scient-paged-hyphen,[data-paged-repeat],math-field",
     ) &&
@@ -103,7 +113,22 @@ function measured(
         : 1;
       const naturalRect = (element: HTMLElement) => {
         const rect = element.getBoundingClientRect();
-        return { top: rect.top / scale, bottom: rect.bottom / scale, height: rect.height / scale };
+        const top = rect.top / scale;
+        let height = rect.height / scale;
+        // A transformed rect hundreds of thousands of pixels down the paper
+        // loses subpixel precision. Prefer its local border box when equivalent.
+        if (canMeasureLive && element === copy) {
+          let local = parseFloat(style.height);
+          if (style.boxSizing === "content-box") {
+            local +=
+              parseFloat(style.paddingTop) +
+              parseFloat(style.paddingBottom) +
+              parseFloat(style.borderTopWidth) +
+              parseFloat(style.borderBottomWidth);
+          }
+          if (Math.abs(local - height) < 0.125) height = local;
+        }
+        return { top, bottom: top + height, height };
       };
       if (followsRunIn) {
         copy.style.paddingTop = style.paddingTop;
@@ -881,7 +906,7 @@ export const LatexPagedPresentation = Extension.create<{
             const blocks = doc.content.content;
             for (let index = 0; index < blocks.length;) {
               // On first layout each reveal used to force the browser to lay out
-              // the entire paper. Read adjacent prose and equations together.
+              // the entire paper. Read adjacent text and equations together.
               const run: HTMLElement[] = [];
               while (run.length < 16 && index + run.length < blocks.length) {
                 const block = blocks[index + run.length]!;
@@ -889,7 +914,7 @@ export const LatexPagedPresentation = Extension.create<{
                 if (
                   !element ||
                   cache.has(block) ||
-                  (block.type.name !== "paragraph" && block.type.name !== "latexDisplayMath") ||
+                  !readsInPlace(block) ||
                   element.style.contentVisibility ||
                   element.contains(document.getSelection()?.anchorNode ?? null)
                 )

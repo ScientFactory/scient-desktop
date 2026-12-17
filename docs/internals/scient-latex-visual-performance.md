@@ -76,8 +76,8 @@ renders no React component per key.
 
 ## Results
 
-The measurements below are historical baselines. They predate the restored
-incremental page planner and recent source-validation changes, and do not
+The measurements below are historical baselines. They predate batched
+measurement, full replanning after layout changes and recent source checks. They do not
 qualify the current paged editor. Recheck opening, scrolling and typing together
 with PDF fidelity before treating the performance gates as passed.
 

@@ -117,3 +117,34 @@ it("does not remove a newer retry when a failed conversion's remaining view is c
   cancelFirstRetry();
   cancelSecondRetry();
 });
+
+it("bounds lookahead and gives each formula its own deadline after the previous reply", async () => {
+  const { mathReadingPreview } = await import("./mathReadingPreview");
+  const replies = Array.from({ length: 12 }, () => vi.fn());
+  replies.forEach((reply, i) =>
+    mathReadingPreview(String(i), false, {}, undefined, reply, () => (i === 11 ? 2 : 0)),
+  );
+  const worker = PreviewWorker.instances[0]!;
+  worker.receive({ ready: true });
+  expect(worker.messages).toHaveLength(8);
+  expect(worker.messages[0]!.source).toBe("11");
+  vi.advanceTimersByTime(2900);
+  worker.receive({ id: worker.messages[0]!.id, markup: "eleven" });
+  expect(replies[11]).toHaveBeenCalledExactlyOnceWith("eleven");
+  expect(worker.messages).toHaveLength(9);
+  vi.advanceTimersByTime(2900);
+  expect(worker.terminated).toBe(false);
+  vi.advanceTimersByTime(100);
+  expect(worker.terminated).toBe(true);
+  expect(replies[0]).toHaveBeenCalledExactlyOnceWith(null, false, true);
+  const replacement = PreviewWorker.instances[1]!;
+  replacement.receive({ ready: true });
+  expect(replacement.messages[0]!.context).toBeDefined();
+  for (let i = 1; i <= 10; i++) {
+    const next = replacement.messages[i - 1]!;
+    expect(next.source).toBe(String(i));
+    worker.receive({ id: next.id, markup: "late" });
+    replacement.receive({ id: next.id, markup: String(i) });
+    expect(replies[i]).toHaveBeenCalledExactlyOnceWith(String(i));
+  }
+});

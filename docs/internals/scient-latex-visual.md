@@ -1994,10 +1994,12 @@ not repeatedly revealed just to measure it. Math fonts precede initial planning;
 formula/image/font completion invalidates affected measurements. Cached heights
 and immutable-node measurements survive cancelled batches when still valid.
 
-On a cold pass, Visual reveals up to 16 adjacent paragraphs and display
-equations together, measures them and restores their visibility before
-yielding. This avoids a separate browser layout for every reveal. The selection
-anchor stays out of that batch. Blocks that need a copy still use one.
+On a cold pass, Visual reveals up to 16 adjacent paragraphs, display equations
+and headings above the run-in levels together. It measures them and restores
+their visibility before yielding. The selection anchor stays out of that batch.
+Blocks that need a copy still use one. For a live block, Visual uses its local
+CSS border-box height if it agrees with the scaled rectangle within 1/8 pixel.
+This avoids losing precision in page breaks far down a zoomed paper.
 
 `latexPagedFlow.ts` reuses a plan only when the paper dimensions and every
 measured unit are unchanged. Otherwise it places the units again using cached
@@ -2413,9 +2415,12 @@ budgets remain in [performance](scient-latex-visual-performance.md).
 - A soft pool of eight recent fields suspends only inactive collapsed acknowledged
   models. Drafts, composition, commands and retained selections pin fields. Captures
   are field/source/macro/display scoped; outside adoption cannot revive stale data.
-- The serial math-preview worker deduplicates equivalent in-flight requests while
-  preserving each subscriber's cancellation/viewport priority. The last cancelled
-  subscriber can retire active work. Its conversion deadline is three seconds,
+- One math-preview worker converts formulas in order. The renderer sends up to
+  eight distinct requests ahead, choosing visible formulas first as slots open.
+  Equivalent requests share a conversion. Cancelling the last subscriber to a
+  sent request retires the worker. Other subscribed requests can run again.
+  The first outstanding request has three seconds to reply. Each later request
+  gets its own three seconds when it reaches the front of the queue. Worker
   startup is 15 seconds in production/60 in development, output is bounded and
   30 idle seconds releases the worker. Timeouts fall back to exact source;
   transient startup/transport failures permit bounded retry instead of a cached

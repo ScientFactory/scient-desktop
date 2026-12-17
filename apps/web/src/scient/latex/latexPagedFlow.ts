@@ -62,10 +62,9 @@ export function* planPagedFlow(
   if (
     previous &&
     units.length === previous.units.length &&
-    previous.dimensions.height === dimensions.height &&
-    previous.dimensions.gap === dimensions.gap &&
-    previous.dimensions.top === dimensions.top &&
-    previous.dimensions.bottom === dimensions.bottom &&
+    (Object.keys(dimensions) as (keyof PagedDimensions)[]).every(
+      (key) => previous.dimensions[key] === dimensions[key],
+    ) &&
     units.every((unit, index) => previous.units[index] === unit)
   )
     return previous;
