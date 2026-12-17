@@ -337,7 +337,11 @@ import {
   type JournalOffer,
 } from "./visualTypingJournal";
 import { visualDocumentJson } from "./visualDocumentJson";
-import { latexWrapperTypingPlugin, pasteInsideLatexWrapper } from "./latexWrapperTyping";
+import {
+  finishLatexWrapperTyping,
+  latexWrapperTypingPlugin,
+  pasteInsideLatexWrapper,
+} from "./latexWrapperTyping";
 import type { LatexFieldChange } from "./latexEditRanges";
 import {
   LATEX_FIELD_EDIT,
@@ -9588,6 +9592,9 @@ function LatexVisualEditorReady(
         )
           field.blur();
         editor?.commands.blur();
+      } else if (editor) {
+        // Prose keeps focus: drop a wrapper emptied by deletion as its blur would.
+        finishLatexWrapperTyping(editor.view);
       }
       activeMath.get()?.dismiss();
       const typingFinished = flushTyping();

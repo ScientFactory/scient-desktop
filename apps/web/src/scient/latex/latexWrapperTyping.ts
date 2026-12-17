@@ -210,8 +210,11 @@ function enterText(
   return view.state.doc === state.doc ? "refused" : "inserted";
 }
 
-/** Discard only a placeholder made by this edit, in the same undo step. */
-function leaveEmptyWrapper(view: EditorView) {
+/**
+ * Discard only a placeholder made by this edit, in the same undo step. Save calls this to end
+ * wrapper typing as leaving focus would, with the caret kept in place.
+ */
+export function finishLatexWrapperTyping(view: EditorView) {
   const { state } = view;
   const made = key.getState(state)?.made ?? null;
   if (!pieceAt(state.doc, made)) return;
@@ -304,7 +307,7 @@ export function latexWrapperTypingPlugin(names: readonly string[] = LATEX_WRAPPE
           !view.composing &&
           view.editable
         )
-          leaveEmptyWrapper(view);
+          finishLatexWrapperTyping(view);
         return false;
       },
       handleTextInput: (view, from, to, text) => enterText(view, from, to, text, names) !== "none",
@@ -343,7 +346,7 @@ export function latexWrapperTypingPlugin(names: readonly string[] = LATEX_WRAPPE
           return false;
         },
         blur(view) {
-          leaveEmptyWrapper(view);
+          finishLatexWrapperTyping(view);
           return false;
         },
       },

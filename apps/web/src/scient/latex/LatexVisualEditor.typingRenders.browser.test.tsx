@@ -72,11 +72,17 @@ const document_ = (body: string) => String.raw`\documentclass{article}
 ${body}
 \end{document}
 `;
+const colored = (body: string) => String.raw`\documentclass{article}
+\usepackage{xcolor}
+\begin{document}
+${body}
+\end{document}
+`;
 
-/** Mounts Visual on `source` with the caret after `anchor`; counts React commits under it. */
+/** Mounts Visual on `source` with the caret after `anchor`; counts React commits and edits. */
 async function mountAt(source: string, anchor: string) {
   const renders = { count: 0 };
-  const shown = { source };
+  const shown = { source, edits: 0 };
   let finish: ((reason?: "save") => boolean) | null = null;
   function Harness() {
     const [value, setValue] = useState(source);
@@ -102,6 +108,7 @@ async function mountAt(source: string, anchor: string) {
           onEdit={(request) => {
             const outcome = owner.edit(request);
             if (outcome.accepted) {
+              shown.edits += 1;
               shown.source = outcome.snapshot.source;
               setValue(outcome.snapshot.source);
             }
@@ -168,6 +175,46 @@ describe("typing in LaTeX Visual", () => {
     await userEvent.keyboard("{Backspace}");
     expect(view.state.doc.childCount).toBe(1);
     expect(view.state.selection.head).toBe(caret);
+  });
+
+  it("saves a wrapper emptied by deletion without its empty command, and stays clean", async () => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await mountAt(colored(String.raw`A \textcolor{red}{ab} z.`), "ab");
+    const { view } = mounted.editor;
+    await userEvent.keyboard("{Backspace}{Backspace}");
+    // The caret stands after the empty piece; it keeps its place in the text.
+    const caret = view.state.selection.head - 1;
+    await act(() => {
+      expect(mounted.save()).toBe(true);
+    });
+    const saved = mounted.shown.source;
+    expect(saved).toBe(colored("A  z."));
+    expect(view.hasFocus()).toBe(true);
+    expect(view.state.selection.head).toBe(caret);
+    // Moving the caret afterwards changes nothing that was saved.
+    const edits = mounted.shown.edits;
+    await userEvent.keyboard("{ArrowRight}");
+    await act(() => {
+      expect(mounted.save()).toBe(true);
+    });
+    expect(mounted.shown.source).toBe(saved);
+    expect(mounted.shown.edits).toBe(edits);
+    // Undo takes the deletion back with its wrapper, as after leaving focus.
+    await act(() => {
+      mounted.editor.commands.undo();
+      expect(mounted.save()).toBe(true);
+    });
+    expect(mounted.shown.source).toBe(colored(String.raw`A \textcolor{red}{ab} z.`));
+  });
+
+  it("keeps typing in a wrapper emptied by deletion until Save", async () => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await mountAt(colored(String.raw`A \textcolor{red}{ab} z.`), "ab");
+    await userEvent.keyboard("{Backspace}{Backspace}c");
+    await act(() => {
+      expect(mounted.save()).toBe(true);
+    });
+    expect(mounted.shown.source).toBe(colored(String.raw`A \textcolor{red}{c} z.`));
   });
 
   it("keeps the paper and caret still when recovery fails and the warning is dismissed", async () => {
