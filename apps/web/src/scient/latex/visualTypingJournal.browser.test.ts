@@ -92,6 +92,46 @@ describe("incremental unconverted writing recovery", () => {
     expect(typingDraftIdentity(key)).toBeNull();
     expect(await indexedDbDocumentInputs.read(`latex-visual:${key}`)).toBeUndefined();
   });
+  it("lets a closing editor finish before the next opening reads its writing", async () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
+    const key = `journal-test:${++sequence}`;
+    const closing = createVisualTypingJournal(key);
+    await closing.checkpoint("Base", schema.node("doc", null, [paragraph("Saved")]));
+    const steps: string[] = [];
+    const { read, replace } = indexedDbDocumentInputs;
+    vi.spyOn(indexedDbDocumentInputs, "read").mockImplementation((input) => {
+      steps.push("read");
+      return read(input);
+    });
+    vi.spyOn(indexedDbDocumentInputs, "replace").mockImplementationOnce(async (...update) => {
+      const accepted = await replace(...update);
+      steps.push("accepted");
+      return accepted;
+    });
+    const accepted = closing.confirm();
+    await prepareVisualTypingRecovery(key);
+    expect(await accepted).toBe(true);
+    expect(steps).toEqual(["accepted", "read"]);
+    expect(typingDraftIdentity(key)).toBeNull();
+  });
+  it("keeps what a still open editor writes while another view opens the document", async () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
+    const key = `journal-test:${++sequence}`;
+    const open = createVisualTypingJournal(key);
+    await open.checkpoint("Base", schema.node("doc", null, [paragraph("First")]));
+    const { read } = indexedDbDocumentInputs;
+    const newer = schema.node("doc", null, [paragraph("First and second")]);
+    let stored: boolean | undefined;
+    vi.spyOn(indexedDbDocumentInputs, "read").mockImplementationOnce(async (input) => {
+      const found = await read(input);
+      stored = await open.checkpoint("Base", newer);
+      return found;
+    });
+    await prepareVisualTypingRecovery(key);
+    expect(stored).toBe(true);
+    const kept = await indexedDbDocumentInputs.read(`latex-visual:${key}`);
+    expect(parseTypingDraft(kept!.snapshot)?.content).toEqual(newer.toJSON());
+  });
   it("releases clean data on close while retaining unconverted writing", async () => {
     using _cleanup = { [Symbol.dispose]: clearTestState };
     const key = `journal-test:${++sequence}`;
