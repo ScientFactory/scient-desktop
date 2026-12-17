@@ -11,7 +11,7 @@ import { ServerConfig } from "../../config.ts";
 import { AttachmentFileArbitration, attachmentHasReservations } from "../AttachmentFileUse.ts";
 import { AttachmentReservationReconciliation } from "../AttachmentReservationReconciliation.ts";
 import { ProjectionStoreV2 } from "../ProjectionStore.ts";
-import { readForkFamily, readLiveForksInFamily } from "./ForkHistory.ts";
+import { readUnshownDeletedThreads } from "./ForkHistory.ts";
 
 export class ThreadFileReleaseDeferred extends Schema.TaggedError<ThreadFileReleaseDeferred>()(
   "ThreadFileReleaseDeferred",
@@ -45,12 +45,9 @@ export const layer = Layer.effect(
     const releaseChatImages = Effect.fn("ThreadFileRelease.releaseChatImages")(function* (
       threadId: ThreadId,
     ) {
-      // A fork shows its ancestors' history without copying it.
-      if (yield* readLiveForksInFamily(sql, threadId)) return;
-      const family = yield* readForkFamily(sql, threadId);
-      yield* removeChatImages(
-        family.flatMap((member) => (member.deleted ? [member.threadId] : [])),
-      ).pipe(Effect.provideService(ServerConfig, config));
+      yield* removeChatImages(yield* readUnshownDeletedThreads(sql, threadId)).pipe(
+        Effect.provideService(ServerConfig, config),
+      );
     });
     const release = Effect.fn("ThreadFileRelease.release")(function* (threadId: ThreadId) {
       yield* releaseChatImages(threadId);

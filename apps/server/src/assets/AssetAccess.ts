@@ -709,16 +709,16 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   switch (input.resource._tag) {
     case "media-file": {
       // SCIENT-FORK:START — an image the agent opened shows as it was then, from the kept copy.
-      const viewed =
-        input.resource.chatImageId === undefined
-          ? null
-          : yield* readChatImage(input.resource.chatImageId);
-      if (viewed !== null) {
+      if (input.resource.chatImageId !== undefined) {
+        const viewed = yield* readChatImage(input.resource.chatImageId);
+        // Never the live file instead: it may hold a later picture.
+        if (viewed === null)
+          return yield* new AssetWorkspaceAssetNotFoundError({ resource: input.resource });
         fileName = input.resource.path.split(/[\\/]/).at(-1) || path.basename(viewed.path);
         claims = {
           version: 1,
           kind: "chat-image",
-          chatImageId: input.resource.chatImageId!,
+          chatImageId: input.resource.chatImageId,
           fileName,
           ...(input.resource.disposition === "attachment" ? { download: true } : {}),
           expiresAt,

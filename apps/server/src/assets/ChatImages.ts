@@ -65,15 +65,32 @@ const hostPathOf = Effect.fnUntraced(function* (path: string, workspaceRoot: str
 const removeFolder = (directory: string) =>
   NodeFSP.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 
-async function publish(directory: string, name: string, bytes: Uint8Array | string) {
+async function publish(
+  directory: string,
+  name: string,
+  bytes: Uint8Array | string,
+  signal: AbortSignal,
+) {
   await NodeFSP.mkdir(directory, { recursive: true, mode: 0o700 });
   const temporary = NodePath.join(directory, `.${name}.${NodeCrypto.randomUUID()}`);
   try {
     await NodeFSP.writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+    // A copy given up on must not replace the name a later one took.
+    signal.throwIfAborted();
     await NodeFSP.rename(temporary, NodePath.join(directory, name));
   } finally {
     await NodeFSP.rm(temporary, { force: true });
   }
+}
+
+/** When the newest link on the way to a file was made: pointing a link elsewhere makes a new one. */
+async function newestLinkAt(hostPath: string) {
+  let newest = 0;
+  for (let path = hostPath; path !== NodePath.dirname(path); path = NodePath.dirname(path)) {
+    const info = await NodeFSP.lstat(path);
+    if (info.isSymbolicLink()) newest = Math.max(newest, info.ctimeMs);
+  }
+  return newest;
 }
 
 /** The file's bytes, under the limits its asset URL has. Null when they cannot be shown. */
@@ -91,8 +108,8 @@ const readSource = Effect.fnUntraced(function* (hostPath: string, workspaceRoot:
   if (file === null || file.info.size <= 0n || file.info.size > BigInt(MAX_CHAT_IMAGE_BYTES)) {
     return null;
   }
-  const bytes = yield* Effect.tryPromise({
-    try: () => file.handle.readFile(),
+  const [bytes, linkedAt] = yield* Effect.tryPromise({
+    try: async () => [await file.handle.readFile(), await newestLinkAt(hostPath)] as const,
     catch: (cause) => new ChatImageError({ cause }),
   });
   const after = yield* statMediaFile(canonical, file);
@@ -101,7 +118,7 @@ const readSource = Effect.fnUntraced(function* (hostPath: string, workspaceRoot:
     ? {
         bytes,
         extension: NodePath.extname(canonical).toLowerCase(),
-        changedAt: Number(file.info.ctimeMs),
+        changedAt: Math.max(Number(file.info.ctimeMs), linkedAt),
       }
     : null;
 }, Effect.scoped);
@@ -143,28 +160,34 @@ export const keepChatImage = Effect.fn("ChatImages.keep")(function* (input: {
   const insideWorkspace =
     relative !== "" && !relative.startsWith("..") && !NodePath.isAbsolute(relative);
   const published = yield* Effect.tryPromise({
-    try: async () => {
+    try: async (signal) => {
       if (removedFolders.has(directory)) return false;
-      const kept = await NodeFSP.stat(NodePath.join(directory, file)).catch(() => null);
-      if (kept?.size !== image.bytes.length) await publish(directory, file, image.bytes);
-      const paths = NodePath.join(directory, "paths");
-      await publish(paths, absoluteKey(hostPath), file);
-      // A relative path outlives its workspace: the thread can move to another checkout.
-      if (insideWorkspace) await publish(paths, relativeKey(relative), file);
-      if (!removedFolders.has(directory)) return true;
-      await removeFolder(directory);
-      return false;
+      try {
+        const kept = await NodeFSP.stat(NodePath.join(directory, file)).catch(() => null);
+        if (kept?.size !== image.bytes.length) await publish(directory, file, image.bytes, signal);
+        const paths = NodePath.join(directory, "paths");
+        await publish(paths, absoluteKey(hostPath), file, signal);
+        // A relative path outlives its workspace: the thread can move to another checkout.
+        if (insideWorkspace) await publish(paths, relativeKey(relative), file, signal);
+      } finally {
+        if (removedFolders.has(directory)) await removeFolder(directory);
+      }
+      return !removedFolders.has(directory);
     },
     catch: (cause) => new ChatImageError({ cause }),
   });
   return published ? `${digest(input.threadId)}-${file}` : undefined;
 });
 
-/** The resource's image path, when it names a chat's image file rather than a page or document. */
+/**
+ * The resource's image path, when it names a chat's image file rather than a page or document.
+ * Null for one that already names its copy: another picture must not stand in for it.
+ */
 export function chatImageResource(resource: AssetResource) {
   return (resource._tag === "media-file" || resource._tag === "workspace-file") &&
     resource.threadId !== undefined &&
     resource.path !== undefined &&
+    !("chatImageId" in resource && resource.chatImageId !== undefined) &&
     isWorkspaceImagePreviewPath(resource.path)
     ? { threadId: resource.threadId, path: resource.path, resource }
     : null;

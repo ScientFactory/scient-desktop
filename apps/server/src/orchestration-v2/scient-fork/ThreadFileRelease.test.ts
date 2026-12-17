@@ -27,11 +27,13 @@ const testLayer = ThreadFileRelease.layer.pipe(
 const source = ThreadId.make("thread-source");
 const fork = ThreadId.make("thread-fork");
 const subagent = ThreadId.make("thread-subagent");
+const forkOfFork = ThreadId.make("thread-fork-of-fork");
 const other = ThreadId.make("thread-other");
 
 const addThread = Effect.fnUntraced(function* (
   threadId: ThreadId,
   relationshipToParent: "fork" | "subagent" | null = null,
+  parent: ThreadId = source,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const root = relationshipToParent === null ? threadId : source;
@@ -39,7 +41,7 @@ const addThread = Effect.fnUntraced(function* (
   yield* sql`INSERT INTO orchestration_v2_projection_threads
     (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
     VALUES (${threadId}, 'project', 'Thread', 'codex', 'full-access', 'default', ${now}, ${now},
-      json_object('lineage', json_object('rootThreadId', ${root}, 'relationshipToParent', ${relationshipToParent})))`;
+      json_object('lineage', json_object('rootThreadId', ${root}, 'parentThreadId', ${relationshipToParent === null ? null : parent}, 'relationshipToParent', ${relationshipToParent})))`;
   const fs = yield* FileSystem.FileSystem;
   const workspaceRoot = yield* fs.makeTempDirectoryScoped();
   const path = (yield* Path.Path).join(workspaceRoot, "shot.png");
@@ -68,14 +70,28 @@ it.effect("removes a deleted chat's images and leaves every other chat's", () =>
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
-it.effect("keeps a deleted chat's images while a live fork still shows them", () =>
+it.effect("keeps a deleted chat's images while a live fork below it still shows them", () =>
   Effect.gen(function* () {
     const sourceKept = yield* addThread(source);
     const forkKept = yield* addThread(fork, "fork");
+    const forkOfForkKept = yield* addThread(forkOfFork, "fork", fork);
     yield* deleteThread(source);
-    assert.isTrue(yield* sourceKept);
     yield* deleteThread(fork);
-    assert.isFalse(yield* sourceKept);
+    assert.isTrue(yield* sourceKept);
+    assert.isTrue(yield* forkKept);
+    yield* deleteThread(forkOfFork);
+    for (const kept of [sourceKept, forkKept, forkOfForkKept]) assert.isFalse(yield* kept);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.effect("does not keep a deleted fork's images for a sibling that cannot show them", () =>
+  Effect.gen(function* () {
+    const sourceKept = yield* addThread(source);
+    const forkKept = yield* addThread(fork, "fork");
+    const siblingKept = yield* addThread(forkOfFork, "fork");
+    yield* deleteThread(fork);
     assert.isFalse(yield* forkKept);
+    assert.isTrue(yield* siblingKept);
+    assert.isTrue(yield* sourceKept);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );

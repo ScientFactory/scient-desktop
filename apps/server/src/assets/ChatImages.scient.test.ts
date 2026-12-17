@@ -146,6 +146,16 @@ describe("chat images", () => {
         expect(issued.imageDimensions).toEqual({ width, height: 100 });
         expect(yield* served(issued)).toEqual({ bytes: png(width), mimeType: "image/png" });
       }
+
+      // With its copy gone, the look reports that rather than showing what the file holds now.
+      yield* fileSystem.makeDirectory(workspaceRoot);
+      yield* fileSystem.writeFile(file, png(40));
+      yield* keepChatImage({ threadId, path: file, workspaceRoot });
+      const lost = `${before!.slice(0, 33)}${"0".repeat(32)}.png`;
+      const refusal = yield* Effect.flip(
+        request({ _tag: "media-file", threadId, path: file, chatImageId: lost }),
+      );
+      expect(refusal).toBeInstanceOf(AssetWorkspaceAssetNotFoundError);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -260,6 +270,17 @@ describe("chat images", () => {
         });
         return (yield* readChatImage(id!))?.dimensions?.width;
       });
+      // A link made to point elsewhere since: the file is as old as ever, the picture is not.
+      const link = path.join(workspaceRoot, "latest.png");
+      yield* fileSystem.symlink(file, link);
+      const linked = yield* keepChatImage({
+        threadId,
+        path: link,
+        workspaceRoot,
+        returned: { bytes: png(10), extension: ".png" },
+        openedAt: written + 500,
+      });
+      expect((yield* readChatImage(linked!))?.dimensions?.width).toBe(10);
       // Opened before the last write: the file may hold a later picture than the agent saw.
       expect(yield* keptWidth(written - 60_000)).toBe(10);
       expect(yield* keptWidth()).toBe(10);
@@ -310,6 +331,21 @@ describe("chat images", () => {
       // A copy that finishes after the deletion does not bring the folder back.
       expect(yield* keep(deleted)).toBeUndefined();
       expect(yield* readChatImage(mine!)).toBeNull();
+
+      // Nor do copies still being written while it happens.
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const folders = path.join(stateDir, "chat-images");
+      const before = yield* fileSystem.readDirectory(folders);
+      const racing = ThreadId.make("thread-racing");
+      yield* Effect.all(
+        [
+          ...Array.from({ length: 12 }, () => keep(racing)),
+          removeChatImages([racing]),
+          keep(racing),
+        ],
+        { concurrency: "unbounded" },
+      );
+      expect(yield* fileSystem.readDirectory(folders)).toEqual(before);
     }).pipe(Effect.provide(layerTest)),
   );
 });
