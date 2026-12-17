@@ -6279,6 +6279,27 @@ function parsePageLayoutStructure(
   return layoutBlock(source, opening.environment, opening.layout, body);
 }
 
+/**
+ * A column group's body read again with the group's IDs: read alone it numbers its blocks from zero,
+ * and those IDs can name other blocks of the group. `children`, the group's blocks, give each ID; a
+ * block without one, or every block when they do not match the reading, gets an ID naming no block.
+ */
+function withColumnGroupIds(
+  parsed: LatexVisualDocument,
+  group: string,
+  children?: readonly JSONContent[],
+): LatexVisualDocument {
+  const aligned =
+    children?.length === parsed.blocks.length &&
+    parsed.blocks.every((block, index) => block.node.type === children[index]!.type);
+  const blocks = parsed.blocks.map((block, index) => {
+    const own = aligned ? children[index]!.attrs?.sourceId : null;
+    const id = typeof own === "string" ? own : `${group}:${block.id}`;
+    return { ...block, id, node: withSourceId(block.node, id) };
+  });
+  return { ...parsed, blocks, content: { ...parsed.content, content: blocks.map((b) => b.node) } };
+}
+
 /** Apply the nested edit with its own origins and the enclosing document's declarations. */
 function patchNestedBody(
   source: string,
@@ -6286,8 +6307,10 @@ function patchNestedBody(
   setup: LatexVisualSetup,
   rootSource: string | null,
   live?: JSONContent,
+  group?: { id: string; children?: readonly JSONContent[] },
 ): string | null {
-  const parsed = projectLatexVisualDocument(source, 0, setup);
+  const read = projectLatexVisualDocument(source, 0, setup);
+  const parsed = group ? withColumnGroupIds(read, group.id, group.children) : read;
   const before =
     live && roundTripSignature(live) === roundTripSignature(parsed.content)
       ? adoptLatexVisualContent(source, live, parsed)
@@ -6354,6 +6377,16 @@ function patchPageLayoutStructure(
         owned = { from: argument.from, to: argument.to, layout: next.attrs.layout };
     }
     if (!owned || JSON.stringify(owned.layout) !== JSON.stringify(next.attrs?.layout)) return null;
+    if (next.attrs?.layout?.kind === "sourceColumns") {
+      const id = String(next.attrs.sourceId ?? "latex-columns");
+      const same =
+        previous?.attrs?.sourceId === next.attrs.sourceId &&
+        previous?.attrs?.layout?.kind === "sourceColumns";
+      return patchNestedBody(raw, next, setup, rootSource, undefined, {
+        id,
+        ...(same ? { children: previous?.content ?? [] } : {}),
+      });
+    }
     return patchRange(owned);
   }
   // Property commands reproject an explicitly changed wrapper before dispatch.
