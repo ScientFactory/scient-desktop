@@ -1,7 +1,7 @@
 import type { TranscriptionWord } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 
@@ -65,6 +65,25 @@ export function WordsEditor(props: {
   const gt = useGT();
   const { words, label, disabled = false, onSave, onRemove } = props;
   const [termDraft, setTermDraft] = useState("");
+  const termInputRef = useRef<HTMLInputElement>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  // Adding keeps typing in the word field. The list is disabled while a save runs, which drops
+  // focus, so focus returns at the first commit where the field is enabled again, unless the
+  // person has moved on to another control meanwhile.
+  const refocusTerm = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- returns DOM focus to the word field once a save re-enables it
+  useEffect(() => {
+    if (!refocusTerm.current || disabled) return;
+    refocusTerm.current = false;
+    const focused = termInputRef.current?.ownerDocument.activeElement;
+    if (
+      focused == null ||
+      focused === focused.ownerDocument.body ||
+      focused === termInputRef.current ||
+      focused === addButtonRef.current
+    )
+      termInputRef.current?.focus();
+  });
   const [aliasDraft, setAliasDraft] = useState<{ key: string; value: string } | null>(null);
   const term = normalizeTerm(termDraft);
   const canAddTerm =
@@ -76,6 +95,7 @@ export function WordsEditor(props: {
     if (!canAddTerm) return;
     onSave({ term, language: "und", source: "user" });
     setTermDraft("");
+    refocusTerm.current = true;
   };
   const addAlias = (word: TranscriptionWord) => {
     if (!aliasDraft || disabled) return;
@@ -96,6 +116,7 @@ export function WordsEditor(props: {
       <div className="flex flex-wrap items-center gap-2">
         {props.leading}
         <Input
+          ref={termInputRef}
           size="sm"
           className="min-w-48 flex-1"
           dir="auto"
@@ -112,7 +133,14 @@ export function WordsEditor(props: {
             addTerm();
           }}
         />
-        <Button type="button" size="sm" variant="outline" disabled={!canAddTerm} onClick={addTerm}>
+        <Button
+          ref={addButtonRef}
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={!canAddTerm}
+          onClick={addTerm}
+        >
           <PlusIcon />
           <T>Add</T>
         </Button>
