@@ -136,6 +136,16 @@ export function viewedImagePreviewPath(path: unknown): string | undefined {
     : undefined;
 }
 
+// SCIENT-FORK:START — moved from client-runtime: the server resolves the same path to copy it.
+/**
+ * A tool reports the literal path it read, not a markdown destination. Escape what markdown
+ * resolution would decode or split off, so a name like Grok's `sessions/%2FUsers...` survives.
+ */
+export function viewedImageMarkdownSource(path: string): string {
+  return /^file:/i.test(path) ? path : path.replace(/[%#?]/g, encodeURIComponent);
+}
+// SCIENT-FORK:END
+
 export function isWorkspaceAudioPreviewPath(path: string): boolean {
   const extensionIndex = path.lastIndexOf(".");
   return extensionIndex >= 0 && audioMimeTypeFromExtension(path.slice(extensionIndex)) !== null;

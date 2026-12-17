@@ -83,6 +83,7 @@ import {
   fileInfoRevision,
   resolveScientAsset,
 } from "./ScientAssetAccess.ts";
+import { readChatImage } from "./ChatImages.ts";
 // SCIENT-FORK:END
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -707,6 +708,26 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
 
   switch (input.resource._tag) {
     case "media-file": {
+      // SCIENT-FORK:START — an image the agent opened shows as it was then, from the kept copy.
+      if (input.resource.chatImageId !== undefined) {
+        const viewed = yield* readChatImage(input.resource.chatImageId);
+        // Never the live file instead: it may hold a later picture.
+        if (viewed === null)
+          return yield* new AssetWorkspaceAssetNotFoundError({ resource: input.resource });
+        fileName = input.resource.path.split(/[\\/]/).at(-1) || path.basename(viewed.path);
+        claims = {
+          version: 1,
+          kind: "chat-image",
+          chatImageId: input.resource.chatImageId,
+          fileName,
+          ...(input.resource.disposition === "attachment" ? { download: true } : {}),
+          expiresAt,
+        };
+        imageDimensions = viewed.dimensions;
+        fileRevision = input.resource.chatImageId;
+        break;
+      }
+      // SCIENT-FORK:END
       let requestedPath = expandHomePath(
         yield* toHostDrivePath(input.resource.path),
         yield* HostProcess.HomeDirectory,

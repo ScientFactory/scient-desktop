@@ -544,6 +544,46 @@ export const readForkFamily = (sql: SqlClient.SqlClient, threadId: ThreadId) =>
   );
 
 /**
+ * The deleted conversations of a thread's lineage that no live one shows. A fork shows its
+ * sources' history without copying it, so a deleted source stays while a fork below it lives.
+ */
+export const readUnshownDeletedThreads = (sql: SqlClient.SqlClient, threadId: ThreadId) =>
+  sql<{ readonly thread_id: string; readonly deleted: number; readonly source: string | null }>`
+    SELECT member.thread_id,
+      member.deleted_at IS NOT NULL AS deleted,
+      CASE
+        WHEN json_extract(member.payload_json, '$.forkedFrom.type') = 'run'
+          THEN json_extract(member.payload_json, '$.forkedFrom.threadId')
+        WHEN json_extract(member.payload_json, '$.lineage.relationshipToParent') = 'fork'
+          THEN json_extract(member.payload_json, '$.lineage.parentThreadId')
+      END AS source
+    FROM orchestration_v2_projection_threads AS member
+    WHERE json_extract(member.payload_json, '$.lineage.rootThreadId') = (
+      SELECT json_extract(payload_json, '$.lineage.rootThreadId')
+      FROM orchestration_v2_projection_threads
+      WHERE thread_id = ${threadId}
+    )
+  `.pipe(
+    Effect.map((rows) => {
+      const sources = new Map(rows.map((row) => [row.thread_id, row.source]));
+      const shown = new Set<string>();
+      for (const row of rows) {
+        if (row.deleted === 1) continue;
+        for (
+          let id: string | null | undefined = row.thread_id;
+          id != null && !shown.has(id);
+          id = sources.get(id)
+        ) {
+          shown.add(id);
+        }
+      }
+      return rows.flatMap((row) =>
+        row.deleted === 1 && !shown.has(row.thread_id) ? [ThreadId.make(row.thread_id)] : [],
+      );
+    }),
+  );
+
+/**
  * The files a fork shares from its history, recorded when it was accepted.
  * Only a thread with a history list shares them.
  */

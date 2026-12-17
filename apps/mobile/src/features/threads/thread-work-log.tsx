@@ -110,6 +110,7 @@ import {
   toolGroupAction,
   type ToolGroupSummaryKind,
   workEntryViewedImagePath,
+  workEntryChatImageId, // SCIENT-FORK
 } from "@t3tools/client-runtime/work-log/presentation";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText";
@@ -1591,7 +1592,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           ) : null}
           {viewedImagePath ? (
             <View className="pb-1.5">
-              {props.renderImage({ href: viewedImagePath, alt: null, title: null })}
+              {/* SCIENT-FORK: the server's kept copy, when there is one. */}
+              {props.renderImage({
+                href: viewedImagePath,
+                alt: null,
+                title: null,
+                chatImageId: workEntryChatImageId(row.workEntry),
+              })}
             </View>
           ) : null}
           <FilePreviewGallery
