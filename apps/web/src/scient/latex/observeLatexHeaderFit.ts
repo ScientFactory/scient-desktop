@@ -14,6 +14,18 @@ function fits(row: HTMLElement) {
   return true;
 }
 
+/**
+ * Search reduced to its icon opens its field over the controls after it, from the icon's left
+ * edge. Tell it how much room is left to the row's end so it never runs past it.
+ */
+function measureSearchRoom(row: HTMLElement) {
+  const search = row.querySelector(".scient-reader-search");
+  if (!search) return;
+  const end = row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight);
+  const room = Math.max(0, end - search.getBoundingClientRect().left);
+  row.style.setProperty("--scient-latex-search-room", `${room}px`);
+}
+
 /** Fit responsive controls after paint, coalescing size and content notifications. */
 export function observeLatexHeaderFit(row: HTMLElement, steps: readonly string[]) {
   let disposed = false;
@@ -28,6 +40,7 @@ export function observeLatexHeaderFit(row: HTMLElement, steps: readonly string[]
       hidden.push(step);
       row.dataset.fit = hidden.join(" ");
     }
+    measureSearchRoom(row);
   };
   const schedule = () => {
     if (!disposed && !cancelPending) cancelPending = afterEditorPaint(fit);

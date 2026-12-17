@@ -1976,9 +1976,11 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
     />
   );
   const exportItems = exportMenu(false);
-  const documentMenuItems = (withDocumentCommands = true) => (
+  // The same in every view, Visual included, so More is never empty and keeps
+  // its place; Visual's Document menu offers these commands too.
+  const documentMenuItems = (
     <>
-      {withDocumentCommands ? <LatexCompilerMenu {...compilerControlProps} /> : null}
+      <LatexCompilerMenu {...compilerControlProps} />
       {mode === "split" ? (
         // Here only while the row has no room for its PDF/Visual switch.
         <IfRowHidden selector=".scient-latex-split-modes">
@@ -1997,18 +1999,16 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
           </DockCommandItem>
         </IfRowHidden>
       ) : null}
-      {withDocumentCommands ? exportItems : null}
-      {withDocumentCommands ? (
-        <DockCommandItem onClick={() => setReferenceCheckOpen(true)}>
-          <T>Check references</T>
-        </DockCommandItem>
-      ) : null}
-      {withDocumentCommands ? props.templateActions : null}
-      {withDocumentCommands ? <PanelTabNewWindowItem separated /> : null}
+      {exportItems}
+      <DockCommandItem onClick={() => setReferenceCheckOpen(true)}>
+        <T>Check references</T>
+      </DockCommandItem>
+      {props.templateActions}
+      <PanelTabNewWindowItem separated />
     </>
   );
-  // The view switch and the build status. With reader controls in the row they
-  // follow the zoom, so the sidebar, page and zoom controls start the row.
+  // First in the row in every view, so neither the length of the build status
+  // nor the reader's controls can move it. Split's PDF/Visual switch follows it.
   const viewSwitch = (
     <div className="scient-latex-modes" role="group" aria-label={gt`Document view`}>
       {LATEX_PREVIEW_MODES.map((candidate) => (
@@ -2212,17 +2212,29 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       )}
     </div>
   );
-  // The Visual editor has a Document menu of its own; Export goes there.
+  // The same two groups start and end the row with or without reader controls,
+  // so they keep their place when the view changes.
+  const viewSwitches = (
+    <div className="scient-latex-view-switches">
+      {viewSwitch}
+      {splitPreviewSwitch}
+    </div>
+  );
+  // Build messages sit by Rebuild, at the end, so their length moves nothing else.
+  const buildGroup = (
+    <div className="scient-latex-build-group">
+      {statusStrip}
+      {buildButton}
+    </div>
+  );
+  // The Visual editor also lists the document commands in its Document menu.
   const readerBarHost = (slot: HTMLElement | null, editor = false): ReaderBarHost => ({
     slot,
-    // Status, search and the view switch first; page controls at the end.
-    leading: statusStrip,
-    afterSearch: viewSwitch,
-    afterPage: splitPreviewSwitch,
-    // Room between the zoom and Rebuild, which keeps its place at the end.
-    afterZoom: <div className="scient-latex-before-build" aria-hidden="true" />,
-    trailing: buildButton,
-    moreActions: documentMenuItems(!editor),
+    // The view switches first, then the reader's controls; the build group ends
+    // the row, as it does without reader controls.
+    leading: viewSwitches,
+    trailing: buildGroup,
+    moreActions: documentMenuItems,
     ...(editor
       ? {
           documentActions: (
@@ -2265,20 +2277,12 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
         ref={setHeaderRow}
         className="scient-latex-toolbar"
         data-reader-hosted={readerHosted ? "" : undefined}
-        // Visual's More holds only what the row has no room for.
-        data-more-when-full={readerHosted && showVisual ? "" : undefined}
       >
-        {readerHosted ? null : statusStrip}
-        {readerHosted ? null : (
-          // Source has no search field; its room is kept so the view switch
-          // stays where it is in every view.
-          <div className="scient-reader-search scient-latex-search-room" aria-hidden="true" />
-        )}
-        {readerHosted ? null : viewSwitch}
-        <div ref={setReaderSlot} className="scient-latex-reader-slot" hidden={!mergesReaderBar} />
+        {readerHosted ? null : viewSwitches}
+        {/* Shown once a reader draws its controls in it, so an empty slot takes no room. */}
+        <div ref={setReaderSlot} className="scient-latex-reader-slot" hidden={!readerHosted} />
         <div className="scient-latex-actions">
-          {readerHosted ? null : splitPreviewSwitch}
-          {readerHosted ? null : buildButton}
+          {readerHosted ? null : buildGroup}
           {readerHosted ? null : (
             // The same button and menu the reader controls use, so Rebuild and
             // More do not shift when the mode changes.
@@ -2287,7 +2291,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
                 <Ellipsis />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <ReaderRowContext value={headerRow}>{documentMenuItems()}</ReaderRowContext>
+                <ReaderRowContext value={headerRow}>{documentMenuItems}</ReaderRowContext>
               </DropdownMenuContent>
             </DropdownMenu>
           )}

@@ -3774,7 +3774,9 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   overflow: hidden;
   flex: none;
   align-items: center;
-  gap: 8px;
+  /* Also between the controls of the view switches and of the build group. */
+  --scient-latex-row-gap: 8px;
+  gap: var(--scient-latex-row-gap);
   border-bottom: 1px solid color-mix(in srgb, var(--border) 64%, transparent);
   padding: 3px 8px;
   background: color-mix(in srgb, var(--background) 96%, var(--muted));
@@ -4364,13 +4366,13 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 
 @container scient-latex-surface (max-width: 520px) {
   .scient-latex-toolbar {
-    gap: 4px;
+    --scient-latex-row-gap: 4px;
   }
 }
 @container scient-latex-surface (max-width: 360px) {
   .scient-latex-toolbar {
     padding-inline: 4px;
-    gap: 2px;
+    --scient-latex-row-gap: 2px;
   }
   .scient-latex-toolbar .scient-latex-mode-button {
     padding-inline: 4px;
@@ -4400,8 +4402,22 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-actions {
   gap: 2px;
 }
-.scient-latex-toolbar .scient-latex-split-modes {
-  margin-inline-end: 4px;
+/* The view switch and Split's PDF/Visual switch start the row; the build
+   messages and Rebuild end it, before More. Each group is one element in
+   both layouts of the row, with or without reader controls. */
+.scient-latex-view-switches,
+.scient-latex-build-group {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--scient-latex-row-gap);
+}
+.scient-latex-build-group {
+  margin-inline-start: auto;
+}
+/* Build messages are read whole: the row gives up other controls first, then wraps. */
+.scient-latex-build-group > .scient-latex-status {
+  flex: none;
 }
 
 /* Pilot: in PDF and Visual the reader controls join the document header row. */
@@ -4413,9 +4429,6 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-reader-slot[hidden] {
   display: none;
-}
-.scient-latex-toolbar[data-reader-hosted] > .scient-latex-status {
-  flex: 0 1 auto;
 }
 .scient-latex-toolbar[data-reader-hosted] > .scient-latex-actions {
   display: none;
@@ -4439,7 +4452,8 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-diagnostics-anchor > .scient-latex-diagnostics {
   position: absolute;
   inset-block-start: 4px;
-  inset-inline-start: 8px;
+  /* Under the build messages that open it, at the row's end. */
+  inset-inline-end: 8px;
   /* As wide as its longest message, up to the same limit as before. */
   width: max-content;
   max-width: min(680px, calc(100% - 16px));
@@ -4533,27 +4547,6 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-diagnostic > svg {
   align-self: flex-start;
   margin-top: 1px;
-}
-
-/* With reader controls in the row, the build status, search and view switch
-   lead the same toolbar. */
-.scient-pdf-toolbar-hosted > .scient-latex-status {
-  /* A count such as "1 warning" is read whole or not at all. */
-  flex: none;
-}
-
-/* Sidebar, page and zoom stand a little apart from Rebuild. */
-.scient-latex-before-build {
-  flex: 0 0 16px;
-}
-.scient-latex-toolbar[data-fit~="separators"] .scient-latex-before-build {
-  flex-basis: 4px;
-}
-
-/* The search field's room, kept empty in Source. */
-.scient-latex-search-room {
-  visibility: hidden;
-  pointer-events: none;
 }
 
 /* Recovered work offered by the surface itself (Source and Split): one quiet
@@ -4657,6 +4650,13 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   flex: 0 0 0;
   opacity: 0;
 }
+/* At rest the box is the icon alone: the hidden field stays on its line rather
+   than wrapping below it and lifting the icon off the row's centre. */
+.scient-latex-toolbar[data-fit~="search-icon"]
+  .scient-reader-search:not(:focus-within)
+  .scient-reader-search-box {
+  flex-wrap: nowrap;
+}
 .scient-latex-toolbar[data-fit~="search-icon"]
   .scient-reader-search[data-searching]
   .scient-reader-search-box,
@@ -4665,10 +4665,13 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   .scient-reader-search-box {
   background: color-mix(in srgb, var(--accent) 80%, var(--background));
 }
+/* Opened, it covers the controls after it: its usual 150 px, or the room left
+   to the row's end, which the fit measures (--scient-latex-search-room). */
 .scient-latex-toolbar[data-fit~="search-icon"]
   .scient-reader-search:focus-within
   .scient-reader-search-box {
-  width: 150px;
+  box-sizing: border-box;
+  width: min(150px, var(--scient-latex-search-room, 150px));
 }
 .scient-latex-toolbar[data-fit~="search-icon"]
   .scient-reader-search:focus-within
@@ -4695,18 +4698,29 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   height: auto;
   row-gap: 2px;
 }
-.scient-latex-toolbar[data-fit~="wrap"] > .scient-latex-status,
 .scient-latex-toolbar[data-fit~="wrap"] > .scient-latex-reader-slot {
   flex: 1 1 auto;
 }
-.scient-latex-toolbar[data-fit~="wrap"] > .scient-latex-search-room {
-  display: none;
-}
-/* A long "Compiled from" path must not push the build messages out of the
-   group: the group wraps too, and a chip wider than the row ends in an ellipsis. */
-.scient-latex-toolbar[data-fit~="wrap"] > .scient-latex-status {
+/* When the row wraps, each build message, Rebuild and More are items of one
+   block at its end, so Rebuild and More stay together on its last line, and a
+   message wider than the row ends in an ellipsis. */
+.scient-latex-toolbar[data-fit~="wrap"] .scient-pdf-toolbar-end,
+.scient-latex-toolbar[data-fit~="wrap"] > .scient-latex-actions {
+  min-width: 0;
+  max-width: 100%;
   flex-wrap: wrap;
+  justify-content: flex-end;
   row-gap: 2px;
+}
+.scient-latex-toolbar[data-fit~="wrap"] .scient-latex-build-group,
+.scient-latex-toolbar[data-fit~="wrap"] .scient-latex-status {
+  display: contents;
+}
+/* A sentence takes its own line, at the end; counts stay beside Rebuild. */
+.scient-latex-toolbar[data-fit~="wrap"] .scient-latex-status-label {
+  min-width: 0;
+  flex: 1 1 100%;
+  text-align: end;
 }
 .scient-latex-toolbar[data-fit~="wrap"] .scient-latex-chip {
   min-width: 0;
@@ -4715,11 +4729,6 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   text-overflow: ellipsis;
 }
 
-/* Visual's More lists only what the row has no room for: with everything in
-   the row there is nothing to list, so the button is not shown. */
-.scient-latex-toolbar[data-more-when-full][data-fit=""] .scient-pdf-action-more {
-  display: none;
-}
 .scient-latex-selection-overlay {
   position: absolute;
   top: 0;
