@@ -1381,6 +1381,8 @@ export function makeAcpRegistryDriver(
         orchestrationAdapter,
         textGeneration: yield* makeLazyProviderTextGeneration({
           driver: DRIVER_KIND,
+          // SCIENT-FORK: the loaded ACP Registry text generation writes podcast scripts.
+          podcastText: true,
           load: Effect.promise(() => import("./textGeneration.ts")).pipe(
             Effect.flatMap(({ makeAcpRegistryTextGeneration }) =>
               makeAcpRegistryTextGeneration({

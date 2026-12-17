@@ -4376,7 +4376,7 @@ describe("Codex restored ResumeReasoning", () => {
     // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
     it.effect(
-      "continues an interrupted native thread with empty input and reasoning summaries",
+      "continues an interrupted native thread with the continue prompt and reasoning summaries",
       () =>
         Effect.scoped(
           Effect.gen(function* () {
@@ -4428,7 +4428,8 @@ describe("Codex restored ResumeReasoning", () => {
                     method: "turn/start",
                     params: {
                       threadId: nativeThreadId,
-                      input: [],
+                      // A restart continuation sends its prompt; only a resume starts with no input.
+                      input: [{ type: "text", text: "Continue where you left off." }],
                       cwd: "/workspace",
                       model: "gpt-5.4",
                       approvalPolicy: "never",

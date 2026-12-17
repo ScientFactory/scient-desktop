@@ -333,6 +333,8 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
       });
       const textGeneration = yield* makeLazyProviderTextGeneration({
         driver: DRIVER_KIND,
+        // SCIENT-FORK: the loaded Cursor text generation writes podcast scripts.
+        podcastText: true,
         load: Effect.promise(() => import("./textGeneration.ts")).pipe(
           Effect.flatMap(({ makeCursorTextGeneration }) =>
             makeCursorTextGeneration(

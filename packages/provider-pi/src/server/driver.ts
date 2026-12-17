@@ -246,6 +246,8 @@ export function makePiDriver<Requirements = never, Extension extends object = {}
       });
       const textGeneration = yield* makeLazyProviderTextGeneration({
         driver: DRIVER_KIND,
+        // SCIENT-FORK: the loaded Pi text generation writes podcast scripts.
+        podcastText: true,
         load: Effect.promise(() => import("./textGeneration.ts")).pipe(
           Effect.flatMap(({ makePiTextGeneration }) =>
             makePiTextGeneration(

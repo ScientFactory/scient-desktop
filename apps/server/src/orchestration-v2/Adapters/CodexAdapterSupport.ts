@@ -37,6 +37,8 @@ export const codexViewedIdlePolicy = (invalidated: Effect.Effect<void> = Effect.
 export const CodexProviderCapabilities = {
   sessions: {
     supportsMultipleProviderThreadsPerSession: true,
+    // SCIENT-FORK: pooled Codex processes start each native thread in its own workspace.
+    supportsPerThreadWorkspace: true,
     supportsModelSwitchInSession: true,
     supportsProviderSwitchingViaHandoff: true,
     supportsRuntimeModeSwitchInSession: true,

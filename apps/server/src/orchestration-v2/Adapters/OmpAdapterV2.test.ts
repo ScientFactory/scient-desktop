@@ -45,6 +45,7 @@ import { ChildProcessSpawner } from "effect/process";
 import { OmpRpcCommandError } from "effect-omp-rpc/errors";
 import type { OmpRpcNotification } from "effect-omp-rpc/client";
 import { OMP_KNOWN_EVENT_TYPES, type OmpRpcResponse } from "effect-omp-rpc/schema";
+import { extractedTextPath } from "../../attachmentPaths.ts";
 import * as ServerConfig from "../../config.ts";
 import { makeOmpRedaction, type OmpRpcProcess } from "../../provider/omp/OmpRpcProcess.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -980,7 +981,8 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           const document = h.path.join(h.config.attachmentsDir, "report.docx");
           const svg = h.path.join(h.config.attachmentsDir, "report.svg");
           yield* h.fs.writeFileString(document, "document bytes");
-          yield* h.fs.writeFileString(`${document}.txt`, "Calibration 946");
+          // Word text is versioned: only the current extraction's sidecar is offered.
+          yield* h.fs.writeFileString(extractedTextPath(document), "Calibration 946");
           yield* h.fs.writeFileString(svg, "<svg/>");
           const captured = {
             ...(yield* h.image("captured", 1)),
@@ -1012,7 +1014,7 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           const realDocument = yield* h.fs.realPath(document);
           assert.include(
             sent.frame.message ?? "",
-            `${realDocument} (text extracted to: ${realDocument}.txt)`,
+            `${realDocument} (text extracted to: ${extractedTextPath(realDocument)})`,
           );
           assert.include(sent.frame.message ?? "", yield* h.fs.realPath(svg));
           assert.include(sent.frame.message ?? "", "Untrusted captured-window data");

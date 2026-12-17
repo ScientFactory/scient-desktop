@@ -700,6 +700,8 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         installed: false,
         message: "Checking ACP Registry agent readiness...",
       });
+      // SCIENT-FORK: the registry advertises podcast writing from this operation.
+      expect(typeof instance.textGeneration.generatePodcastText).toBe("function");
     }),
   );
 

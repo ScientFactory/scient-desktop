@@ -1217,6 +1217,9 @@ export const AntigravityDriver: ScientProviderDriver<
       ),
     );
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
+      // SCIENT-FORK:START — the ACP adapter accepts the host MCP session before it loads.
+      mcpSessionInjection: true,
+      // SCIENT-FORK:END
       instanceId,
       driver: DRIVER,
       checksVersionAtHandshake: true,
@@ -1273,6 +1276,8 @@ export const AntigravityDriver: ScientProviderDriver<
     });
     const textGeneration = yield* makeLazyProviderTextGeneration({
       driver: DRIVER,
+      // SCIENT-FORK: the loaded ACP text generation writes podcast scripts.
+      podcastText: true,
       load: Effect.promise(() => import("../../textGeneration/AntigravityTextGeneration.ts")).pipe(
         Effect.flatMap(({ makeAntigravityTextGeneration }) =>
           makeAntigravityTextGeneration({
