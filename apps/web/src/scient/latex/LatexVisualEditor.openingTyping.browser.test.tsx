@@ -8,6 +8,7 @@ import { page } from "vitest/browser";
 
 import { act, render } from "../../../test/render";
 import { createLatexEditorSourceSnapshot } from "./latexSourceEditPlan";
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 import { processVisualDocument } from "./visualProcessing";
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { batch, click, typing } from "./latexCdpInput.testkit";
@@ -191,7 +192,7 @@ async function settledTop(mounted: Awaited<ReturnType<typeof reopenMidway>>, con
 // frame. Before, keys typed meanwhile were dropped, and a nested field entered
 // meanwhile lost focus, so the chat's type-to-focus could take the next keys.
 describe("typing while a long document loads", () => {
-  it("keeps an opening parse through owner changes but restarts for new declarations", async () => {
+  it("keeps an opening parse through owner changes but restarts for new declarations", async (context) => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     const source = "A paragraph. ".repeat(1000);
     const cancel = vi.fn();
@@ -214,9 +215,24 @@ describe("typing while a long document loads", () => {
       expect(process).toHaveBeenCalledOnce();
       await screen.rerender(show(""));
       expect(cancel).not.toHaveBeenCalled();
-      await screen.rerender(show("\\usepackage{amsmath}"));
+      const declarations = "\\usepackage{amsmath}";
+      await screen.rerender(show(declarations));
       expect(cancel).toHaveBeenCalledOnce();
       expect(process).toHaveBeenCalledTimes(2);
+      await screen.rerender(show(declarations));
+      const deliver = process.mock.calls[1]![1];
+      await act(() =>
+        deliver({
+          kind: "project",
+          projection: projectLatexVisualDocument(source, 0, declarations),
+        }),
+      );
+      await expect
+        .poll(
+          () => readMountedLatexVisualTestEditor(screen.container)?.state.doc.textContent,
+          within(context),
+        )
+        .toBe(source.trim());
     } finally {
       process.mockReset();
     }

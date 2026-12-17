@@ -635,6 +635,7 @@ describe("retiring the project's recovery copy", () => {
     });
     await settle(20);
     expect(await loaded).toBe(true);
+    let checkpointRevision: string | undefined;
     await act(() => {
       const props = visual.props!;
       const result = replaceVisualText(props.source, "Intro.", "Intro.\n\n\\input{chapter}");
@@ -642,10 +643,13 @@ describe("retiring the project's recovery copy", () => {
       expect(result.snapshot.source).toContain("Short.");
       props.projectRecovery.checkpoint(result.snapshot);
       expect(flushVisualDraft(KEY)).toBe(true);
+      checkpointRevision = readPersistedVisualDraft(KEY)?.baseRevision;
       const offer = readStartupRecovery(KEY, { source: original }).recovery!;
       expect(offer.source).toContain("Short.");
       expect(canApplyRecovery(offer, original, { source: original, singleFile: true })).toBe(false);
     });
+    await settle(5);
+    expect(checkpointRevision).toBe(visual.props!.fileRevision);
   });
 
   it("recovers both physical edits before the file timers and retires only after both receipts", async () => {
