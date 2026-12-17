@@ -4432,6 +4432,39 @@ it.layer(TestLayer)("OMP shared desktop presentation", (it) => {
     ),
   );
 
+  it.effect("finishes its turn after a model key was replaced, then asks for a new process", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
+        const h = yield* harness(false, {
+          makeProcess: (options) => {
+            const onSuperseded = options.onConnectionsSuperseded!;
+            return peer
+              .makeProcess(options)
+              .pipe(Effect.map((client) => ({ ...client, checkConnections: onSuperseded })));
+          },
+        });
+        const replacement = h.runtime.replacementRequested!;
+        yield* h.runtime.startTurn(h.input);
+        yield* peer.promptDelivered();
+        assert.isFalse(yield* Deferred.isDone(replacement));
+        yield* h.runtime.checkReplacement!;
+        assert.isTrue(yield* Deferred.isDone(replacement));
+        yield* peer.finish();
+        const terminal = yield* h.takeUntil((event) => event.type === "turn.terminal");
+        if (terminal.type !== "turn.terminal") return yield* Effect.die("Missing terminal");
+        assert.equal(terminal.status, "completed");
+        assert.equal(terminal.threadDisposition, "reusable");
+        assert.equal(peer.state.shutdowns, 0);
+        assert.isFalse(
+          h.recorded.some(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "error",
+          ),
+        );
+      }),
+    ),
+  );
+
   it.effect("shows a process exit code and redacted stderr before the unknown terminal", () =>
     Effect.scoped(
       Effect.gen(function* () {

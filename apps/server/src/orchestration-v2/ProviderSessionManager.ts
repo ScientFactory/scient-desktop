@@ -18,6 +18,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
   disposeRetiredEventConsumer,
   interruptAndJoinRetirement,
+  isReplacementRequested,
   retireUnusableOwner,
   makeSessionRetirement,
 } from "./scient-provider/SessionRetirement.ts";
@@ -2605,9 +2606,13 @@ export const layerWithOptions = (
             hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
           // Closing a session stops its agent scope and descendant tracker, which would kill a
           // dev server the agent started while its thread is still active.
-          const hasListeningAgentServer = runtimeProcessBound
-            ? false
-            : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+          // SCIENT-FORK:START — a dev server can listen for days; its agent must not keep old keys.
+          const hasListeningAgentServer =
+            runtimeProcessBound ||
+            (!hasPendingRuntimeWork && (yield* isReplacementRequested(probedRuntime)))
+              ? false
+              : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+          // SCIENT-FORK:END
           const hasPendingWork =
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||
@@ -4615,6 +4620,9 @@ export const layerWithOptions = (
                   // gate. A message sent meanwhile waits for the switch, not for a retry.
                   if (retiring !== undefined && retiring.state !== "failed") {
                     yield* installationGate.execute(input.modelSelection.instanceId, Effect.void);
+                    // Nor does one sent while a process on replaced model keys closes.
+                    if (yield* isReplacementRequested(retiring.entry.runtime))
+                      yield* awaitClosingEntry(retiring).pipe(Effect.ignore);
                     retiring = findRetiring();
                   }
                   // SCIENT-FORK:END
@@ -4727,22 +4735,25 @@ export const layerWithOptions = (
                     }
                     // SCIENT-FORK: close exact known-unusable live owners before replacement.
                     if (
-                      !(yield* retireUnusableOwner(existing.runtime, (reason) =>
-                        releaseEntry({
-                          providerSessionId: input.providerSessionId,
-                          expectedRuntime: existing.runtime,
-                          reason,
-                          detail: "The existing native owner is no longer reusable.",
-                        }).pipe(
-                          Effect.mapError(
-                            (cause) =>
-                              new ProviderSessionOpenError({
-                                instanceId: input.modelSelection.instanceId,
-                                providerSessionId: input.providerSessionId,
-                                cause,
-                              }),
+                      !(yield* retireUnusableOwner(
+                        existing.runtime,
+                        (reason) =>
+                          releaseEntry({
+                            providerSessionId: input.providerSessionId,
+                            expectedRuntime: existing.runtime,
+                            reason,
+                            detail: "The existing native owner is no longer reusable.",
+                          }).pipe(
+                            Effect.mapError(
+                              (cause) =>
+                                new ProviderSessionOpenError({
+                                  instanceId: input.modelSelection.instanceId,
+                                  providerSessionId: input.providerSessionId,
+                                  cause,
+                                }),
+                            ),
                           ),
-                        ),
+                        existing.busyTurns.size === 0,
                       ))
                     ) {
                       // Joining a shared session starts a new native ownership period for this thread.
@@ -4990,7 +5001,8 @@ export const layerWithOptions = (
                                 }
                               : {}),
                             idleGeneration: 0,
-                            requestIdleRelease,
+                            // SCIENT-FORK: replaced model keys close a session the way an update does.
+                            requestIdleRelease: requestIdleRelease ?? runtime.replacementRequested,
                             busyTurns: new Set(),
                             idleFiber: null,
                             pinnedSinceMs: null,

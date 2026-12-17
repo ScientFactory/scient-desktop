@@ -37,6 +37,10 @@ import {
   runBrowserAccessScenario,
 } from "../../testkit/ProviderSessionManagerTestHarness.ts";
 import * as Queue from "effect/Queue";
+import { TestClock } from "effect/testing";
+import * as PortScanner from "../preview/PortScanner.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import { reserveSessionForStartup } from "./scient-provider/StartupSessionHold.ts";
 import * as Stream from "effect/Stream";
 import {
   CODEX_DRIVER,
@@ -1032,4 +1036,227 @@ it.effect(
         assert.isFalse(yield* manager.isLive(working.providerSessionId));
       }).pipe(Effect.provide(makeTestLayer({ state, idleTimeoutMs: 60_000 })));
     }),
+);
+
+it.effect.each(
+  (["idle", "turn", "background work"] as const).map((busy) => ({
+    caseTitle: `replaces a process on old model keys once it is idle (${busy})`,
+    busy,
+  })),
+)("$caseTitle", ({ busy }) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const replacementRequested = yield* Deferred.make<void>();
+    const backgroundWork = yield* Ref.make(busy === "background work");
+    const closed = yield* Queue.unbounded<void>();
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-replaced-model-keys");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* sink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const runtime = yield* open;
+      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+      const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+      const startTurn = Effect.gen(function* () {
+        yield* runtime.startTurn({
+          appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+          threadId,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+            text: "hello",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+      });
+      const endTurn = Effect.gen(function* () {
+        const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
+        yield* Queue.offer(queue, {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
+          providerThreadId: providerThread.id,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: CODEX_DRIVER,
+            nativeTurnId: "native-turn-replaced-keys",
+          }),
+          runOrdinal: 1,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+      });
+
+      if (busy === "turn") yield* startTurn;
+      yield* Deferred.succeed(replacementRequested, undefined);
+      if (busy !== "idle") {
+        yield* TestClock.adjust("1 second");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        // A message sent meanwhile joins the process; replacing it would end that work.
+        assert.strictEqual(yield* open, runtime);
+        // The agent's own turn follows the work it waited for.
+        yield* Ref.set(backgroundWork, false);
+        if (busy === "background work") yield* startTurn;
+        yield* endTurn;
+      }
+      // No idle timeout has to pass, and a dev server the agent left open does not delay it.
+      yield* Queue.take(closed).pipe(Effect.timeout("5 seconds"), TestClock.withLive);
+      assert.isFalse(yield* manager.isLive(providerSessionId));
+      const session = (yield* projectionStore.getThreadProjection(threadId)).providerSessions.find(
+        ({ id }) => id === providerSessionId,
+      );
+      assert.equal(session?.status, "stopped");
+      assert.isNull(session?.lastError);
+      assert.notStrictEqual(yield* open, runtime);
+      assert.equal((yield* Ref.get(state)).openCount, 2);
+    }).pipe(
+      Effect.provide(
+        makeTestLayer({
+          state,
+          idleTimeoutMs: 60_000,
+          replacementRequested,
+          hasPendingBackgroundWork: Ref.get(backgroundWork),
+          closeSession: () => Queue.offer(closed, undefined).pipe(Effect.asVoid),
+          portDiscoveryLayer: Layer.mock(PortScanner.PortDiscovery)({
+            trackAgent: () => () => undefined,
+            hasAgentServerForThreads: () => Effect.succeed(true),
+          }),
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect.each(
+  (["unnoticed", "reserved", "closing"] as const).map((timing) => ({
+    caseTitle: `a message never runs on replaced model keys (${timing} session)`,
+    timing,
+  })),
+)("$caseTitle", ({ timing }) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const replacementRequested = yield* Deferred.make<void>();
+    const closing = yield* Deferred.make<void>();
+    const finishClose = yield* Deferred.make<void>();
+    if (timing !== "closing") yield* Deferred.succeed(finishClose, undefined);
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make(`thread-replaced-keys-${timing}`);
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* sink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const runtime = yield* open;
+
+      // A turn start reserves its session first, which holds off the idle release.
+      if (timing === "reserved") yield* reserveSessionForStartup(manager, providerSessionId);
+      if (timing !== "unnoticed") yield* Deferred.succeed(replacementRequested, undefined);
+      if (timing === "closing")
+        yield* Deferred.await(closing).pipe(Effect.timeout("5 seconds"), TestClock.withLive);
+      else assert.isTrue(yield* manager.isLive(providerSessionId));
+      const next = yield* open.pipe(Effect.forkScoped({ startImmediately: true }));
+      if (timing === "closing") {
+        // The message waits for the old process instead of failing as busy.
+        const early = yield* Fiber.await(next).pipe(
+          Effect.timeoutOption("200 millis"),
+          TestClock.withLive,
+        );
+        assert.isTrue(Option.isNone(early));
+      }
+      yield* Deferred.succeed(finishClose, undefined);
+      const replacement = yield* Fiber.join(next).pipe(
+        Effect.timeout("5 seconds"),
+        TestClock.withLive,
+      );
+      assert.notStrictEqual(replacement, runtime);
+      assert.equal((yield* Ref.get(state)).openCount, 2);
+    }).pipe(
+      Effect.ensuring(Deferred.succeed(finishClose, undefined)),
+      Effect.scoped,
+      Effect.provide(
+        makeTestLayer({
+          state,
+          idleTimeoutMs: 60_000,
+          replacementRequested,
+          // A key saved a moment ago, which only a check against the saved settings shows.
+          ...(timing === "unnoticed"
+            ? {
+                checkReplacement: Deferred.succeed(replacementRequested, undefined).pipe(
+                  Effect.asVoid,
+                ),
+              }
+            : {}),
+          closeSession: () =>
+            Deferred.succeed(closing, undefined).pipe(Effect.andThen(Deferred.await(finishClose))),
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect("keeps silent background work alive past the idle pin cap beside a dev server", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const replacementRequested = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-replaced-keys-silent-work");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* sink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      yield* Deferred.succeed(replacementRequested, undefined);
+      for (let check = 0; check < 5; check += 1) {
+        yield* TestClock.adjust("1 minute");
+        yield* Effect.yieldNow;
+      }
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+    }).pipe(
+      Effect.provide(
+        makeTestLayer({
+          state,
+          idleTimeoutMs: 60_000,
+          maxIdlePinMs: 2 * 60_000,
+          replacementRequested,
+          hasPendingBackgroundWork: Effect.succeed(true),
+          portDiscoveryLayer: Layer.mock(PortScanner.PortDiscovery)({
+            trackAgent: () => () => undefined,
+            hasAgentServerForThreads: () => Effect.succeed(true),
+          }),
+        }),
+      ),
+    );
+  }),
 );

@@ -136,6 +136,12 @@ export interface OmpRpcProcessOptions {
    * Diagnostics and logged frames redact them like credential variables.
    */
   readonly secrets?: ReadonlyArray<string | null | undefined> | undefined;
+  /**
+   * Custom-model bridge only: a key or endpoint this process loaded was replaced or removed. The
+   * caller then replaces the process once its work is done, and until then the process keeps the
+   * connections it has. Without this, the bridge stops the process at once.
+   */
+  readonly onConnectionsSuperseded?: Effect.Effect<void> | undefined;
 }
 
 export interface OmpProcessExit {
@@ -171,6 +177,11 @@ export interface OmpRpcProcess extends OmpRpcClient {
    * until Oh My Pi acknowledges it has registered them.
    */
   readonly refreshModels?: () => Effect.Effect<void, OmpRpcError | OmpModelRefreshError>;
+  /**
+   * Custom-model bridge only: compare the loaded connections with the saved ones, without reading
+   * a key, and report a replaced one through `onConnectionsSuperseded` before this completes.
+   */
+  readonly checkConnections?: Effect.Effect<void>;
 }
 
 const childEnv = (

@@ -1,3 +1,4 @@
+import type * as PortScanner from "../src/preview/PortScanner.ts";
 import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
 import * as ThreadCommandExecutor from "../src/orchestration-v2/ThreadCommandExecutor.ts";
 import * as NetAddress from "effect/net/NetAddress";
@@ -289,6 +290,8 @@ const makeProviderAdapter = Effect.fn("makeProviderAdapter")(function* (
       readonly configureMcp?: boolean;
     }) => Effect.Effect<void, never, McpProviderSessions.McpProviderSessions>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+    readonly replacementRequested?: Deferred.Deferred<void>;
+    readonly checkReplacement?: Effect.Effect<void>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly closeSession?: (id: ProviderSessionId) => Effect.Effect<void>;
     readonly interruptSession?: (
@@ -388,6 +391,12 @@ const makeProviderAdapter = Effect.fn("makeProviderAdapter")(function* (
         ...(options.hasPendingBackgroundWork === undefined
           ? {}
           : { hasPendingBackgroundWork: options.hasPendingBackgroundWork }),
+        ...(options.replacementRequested === undefined
+          ? {}
+          : { replacementRequested: options.replacementRequested }),
+        ...(options.checkReplacement === undefined
+          ? {}
+          : { checkReplacement: options.checkReplacement }),
         ...(options.hasPendingBackgroundWorkForThread === undefined
           ? {}
           : {
@@ -472,6 +481,8 @@ function makeTestLayer(input: {
   readonly releaseWriteFailure?: ReleaseWriteFailureControl;
   readonly onAuthenticationFailure?: ProviderRegistry.ProviderRegistry["Service"]["setProviderAuthenticationFailure"];
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  readonly replacementRequested?: Deferred.Deferred<void>;
+  readonly checkReplacement?: Effect.Effect<void>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly closeSession?: (id: ProviderSessionId) => Effect.Effect<void>;
   readonly interruptSession?: (
@@ -488,6 +499,7 @@ function makeTestLayer(input: {
     Layer.Error<ReturnType<typeof ServerSettings.layerTest>>
   >;
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
+  readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
   /** Optional Scient Extensions services the manager reads with `serviceOption`. */
   readonly extensionsLayer?: Layer.Layer<ConnectorRuntime | ExtensionDeliveryReceipts>;
   /** The workspace check awareness follows; without one every grant is described. */
@@ -514,6 +526,10 @@ function makeTestLayer(input: {
     ...(input.hasPendingBackgroundWork === undefined
       ? {}
       : { hasPendingBackgroundWork: input.hasPendingBackgroundWork }),
+    ...(input.replacementRequested === undefined
+      ? {}
+      : { replacementRequested: input.replacementRequested }),
+    ...(input.checkReplacement === undefined ? {} : { checkReplacement: input.checkReplacement }),
     ...(input.hasPendingBackgroundWorkForThread === undefined
       ? {}
       : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
@@ -590,6 +606,7 @@ function makeTestLayer(input: {
           ProviderInstallationGate.layer,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           ...(input.projectServiceLayer === undefined ? [] : [input.projectServiceLayer]),
+          ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
           ...(input.extensionsLayer === undefined ? [] : [input.extensionsLayer]),
           ...(input.workspaceResolverLayer === undefined ? [] : [input.workspaceResolverLayer]),
         ),

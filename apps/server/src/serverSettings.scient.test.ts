@@ -27,7 +27,7 @@ import * as Redacted from "effect/Redacted";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { customModelRuntimeChange } from "./customModelCapabilities.ts";
 import { customModelSecretName } from "./customModels.ts";
-import { ScientServerSettings } from "./scientServerSettings.ts";
+import { ScientServerSettings, withCommittedKeyVersions } from "./scientServerSettings.ts";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -648,6 +648,52 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings 
       }).pipe(Effect.provide(makeServerSettingsLayer())),
     ),
   );
+
+  it.effect("keeps a linked key's version when the settings file is read again", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const settings = yield* ServerSettingsModule.ServerSettingsService;
+        const scient = yield* ScientServerSettings;
+        const accounts = scient.customModelAccounts!;
+        const accountId = AccountId.make("acc_reread_models");
+        const saved = yield* scient.saveCustomModel({ revision: 0, connection: modelConnection });
+        yield* accounts.setBinding(saved.connections[0]!, { accountId, credentialId: null });
+        yield* accounts.install(
+          () => Effect.succeed({ token: Redacted.make("synthetic") }),
+          Effect.void,
+        );
+        const version = () => scient.committedCustomModels().connections[0]!.accountKeyVersion;
+        const stamped = version();
+        assert.isDefined(stamped);
+
+        yield* settings.updateSettings({ sidebarAutoSettleAfterDays: 9 });
+        assert.equal(version(), stamped);
+
+        yield* accounts.invalidate(new Set([accountId]), "replaced");
+        yield* settings.updateSettings({ sidebarAutoSettleAfterDays: 11 });
+        assert.equal(version(), "replaced");
+      }).pipe(Effect.provide(makeServerSettingsLayer())),
+    ),
+  );
+
+  it("takes another account's key version from the settings file", () => {
+    const connection = (accountId: string, accountKeyVersion?: string) => ({
+      ...modelConnection,
+      id: "router",
+      credentialId: null,
+      accountId: AccountId.make(accountId),
+      ...(accountKeyVersion === undefined ? {} : { accountKeyVersion }),
+    });
+    const loaded = {
+      ...DEFAULT_SERVER_SETTINGS,
+      customModels: { revision: 2, connections: [connection("acc_second_key", "second")] },
+    };
+    const committed = { revision: 1, connections: [connection("acc_first_key", "first")] };
+    assert.equal(
+      withCommittedKeyVersions(loaded, committed).customModels.connections[0]!.accountKeyVersion,
+      "second",
+    );
+  });
 
   it.effect("revokes every attached provider's old key generation after an Accounts mutation", () =>
     Effect.scoped(
