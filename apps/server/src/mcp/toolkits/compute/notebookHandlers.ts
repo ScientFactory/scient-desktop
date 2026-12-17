@@ -34,7 +34,13 @@ import * as Stream from "effect/Stream";
 
 import { notebookSourceDigest } from "../../../scient/notebook/notebookRevisionSource.ts";
 import { agentScope, ownedSession, toolError, type AgentScope } from "./agentComputeScope.ts";
-import { agentOutputText, type AgentOutputRecord } from "./agentOutputText.ts";
+import {
+  agentOutputText,
+  isJsonMediaType,
+  parseJsonLossless,
+  stringifyJsonLossless,
+  type AgentOutputRecord,
+} from "./agentOutputText.ts";
 import type { ComputeToolImage, ComputeToolNotebookCell } from "./tools.ts";
 
 const DEFAULT_WAIT_SECONDS = 120;
@@ -48,7 +54,14 @@ const MAXIMUM_CELL_OUTPUT_CHARACTERS = 4000;
 const OUTLINE_CHARACTERS = 160;
 const MAXIMUM_IMAGES = 6;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif"] as const;
-const decodeOutput = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+/** A stored output, read without changing any number's digits. */
+const parseOutput = (json: string): unknown => {
+  try {
+    return parseJsonLossless(json);
+  } catch {
+    return null;
+  }
+};
 const notebookFailed = (error: { readonly message: string }) =>
   toolError("compute-failed", error.message);
 
@@ -60,12 +73,17 @@ const text = (value: unknown): string =>
     : Array.isArray(value)
       ? value.filter((line) => typeof line === "string").join("")
       : "";
-/** A media type's value as stored: text fragments are joined, JSON stays JSON. */
-const representationValue = (value: unknown): string =>
-  typeof value === "string" ||
-  (Array.isArray(value) && value.every((line) => typeof line === "string"))
-    ? text(value)
-    : JSON.stringify(value);
+/**
+ * A media type's value as stored. A JSON type is JSON, whatever its shape; any other type is text,
+ * which nbformat may split into a list of lines.
+ */
+const representationValue = (mediaType: string, value: unknown): string =>
+  isJsonMediaType(mediaType)
+    ? stringifyJsonLossless(value)
+    : typeof value === "string" ||
+        (Array.isArray(value) && value.every((line) => typeof line === "string"))
+      ? text(value)
+      : stringifyJsonLossless(value);
 
 /** Large outputs a selected read or a run loads, in stored bytes, per answer. */
 const LOAD_BYTES = 4 * 1024 * 1024;
@@ -73,6 +91,7 @@ const LOAD_BYTES = 4 * 1024 * 1024;
 const CELL_HEAD_SHARE = 1 / 4;
 const VISUAL_TYPE =
   /^image\/|^application\/vnd\.(?:plotly|vegalite|jupyter\.widget-view|mathworks\.matlab\.figure)/u;
+const FOREIGN_OUTPUT = "[saved output from another or unknown run]";
 
 /** Outputs loaded on demand for this answer: their JSON, or `stale` when the cell changed. */
 type LoadedOutputs = ReadonlyMap<string, string | "stale">;
@@ -90,10 +109,11 @@ function cellRecords(
       records.push({
         _tag: "notice",
         text: "[this output changed while it was read; read the cell again]",
+        integrity: true,
       });
       continue;
     }
-    const parsed = json === null ? null : Option.getOrNull(decodeOutput(json));
+    const parsed = json === null ? null : parseOutput(json);
     if (json === null || !isRecord(parsed)) {
       // Not loaded: say what it is without its content.
       if (output.outputType === "error")
@@ -113,6 +133,7 @@ function cellRecords(
         records.push({
           _tag: "notice",
           text: `[${json === null ? "output not loaded" : "unreadable output"}: ${output.bytes} bytes${output.mediaTypes.length > 0 ? `, ${output.mediaTypes.join(", ")}` : ""}]`,
+          integrity: true,
         });
       continue;
     }
@@ -140,7 +161,7 @@ function cellRecords(
             _tag: "display",
             representations: Object.entries(parsed.data).map(([mediaType, value]) => ({
               mediaType,
-              text: representationValue(value),
+              text: representationValue(mediaType, value),
             })),
             figure: index,
           });
@@ -174,16 +195,16 @@ function describeCell(
   options: DescribeOptions = {},
 ): ComputeToolNotebookCell & { readonly summary: string; readonly failed: boolean } {
   const report = options.runs?.get(cell.id);
+  const foreignRun = report !== undefined && !report.owned;
   const readout = agentOutputText(cellRecords(cell, options.loaded), {
-    budget: MAXIMUM_CELL_OUTPUT_CHARACTERS,
+    // The note that the output is another run's fits inside the cell's limit.
+    budget: MAXIMUM_CELL_OUTPUT_CHARACTERS - (foreignRun ? FOREIGN_OUTPUT.length + 1 : 0),
     headShare: CELL_HEAD_SHARE,
     figureNumber: (index) => options.figureNumbers?.get(outputKey(cell.id, index)) ?? null,
   });
   // Output another run saved is never presented as this run's evidence.
-  const foreign = report !== undefined && !report.owned && readout.text !== "";
-  const output = foreign
-    ? `[saved output from another or unknown run]\n${readout.text}`
-    : readout.text;
+  const foreign = foreignRun && readout.text !== "";
+  const output = foreign ? `${FOREIGN_OUTPUT}\n${readout.text}` : readout.text;
   const failed = cell.outputs.some((entry) => entry.outputType === "error");
   const state =
     cell.cellType !== "code"
@@ -213,13 +234,19 @@ function describeCell(
     figures: cell.outputs.filter((entry) =>
       entry.mediaTypes.some((type) => type.startsWith("image/")),
     ).length,
-    summary: foreign ? "[saved output from another or unknown run]" : readout.summary,
+    summary: foreign ? FOREIGN_OUTPUT : readout.summary,
     failed: readout.failed,
   };
 }
 
-const outlined = (value: string) =>
-  value.length > OUTLINE_CHARACTERS ? `${value.slice(0, OUTLINE_CHARACTERS)}…` : value;
+/** At most OUTLINE_CHARACTERS, the ellipsis included, never ending mid-pair. */
+const outlined = (value: string) => {
+  if (value.length <= OUTLINE_CHARACTERS) return value;
+  let end = OUTLINE_CHARACTERS - 1;
+  const last = value.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return `${value.slice(0, end)}…`;
+};
 
 /** Every cell as an outline, or the given cells in full. */
 const describeNotebook = (
@@ -265,37 +292,48 @@ const describeNotebook = (
   };
 };
 
+const isVisual = (output: NotebookCellView["outputs"][number]) =>
+  output.mediaTypes.some((type) => VISUAL_TYPE.test(type));
+const isAttachable = (output: NotebookCellView["outputs"][number]) =>
+  IMAGE_TYPES.some((type) => output.mediaTypes.includes(type));
+
 /**
- * Loads the large outputs of the given cells, failures first, within a byte budget. A cell that
- * changed since the view was read answers `stale` instead of another output at the same index.
+ * Loads the large outputs of the given cells within one byte budget, charged before each read:
+ * failures first, then other text, then the figures of `figureCells` that can be attached. A cell
+ * that changed since the view was read answers `stale` instead of another output at its index.
  */
 const loadOutputs = Effect.fn("ScientComputeToolkit.loadNotebookOutputs")(function* (
   scope: AgentScope,
   path: string,
   view: NotebookView,
   cellIds: ReadonlySet<string>,
+  figureCells: ReadonlySet<string> = new Set(),
 ) {
+  const rank = (cellId: string, output: NotebookCellView["outputs"][number]) =>
+    output.outputType === "error" ? 0 : !isVisual(output) ? 1 : figureCells.has(cellId) ? 2 : -1;
+  let figures = 0;
   const deferred = view.cells
-    .filter((cell) => cellIds.has(cell.id))
     .flatMap((cell) =>
-      cell.outputs.flatMap((output, index) =>
-        output.json === null &&
-        output.token !== undefined &&
-        // A figure's text is its marker; its bytes are read only to attach it.
-        !output.mediaTypes.some((type) => VISUAL_TYPE.test(type))
-          ? [{ cell, output, index }]
-          : [],
-      ),
+      cell.outputs.flatMap((output, index) => {
+        if (output.token === undefined) return [];
+        if (output.json !== null) {
+          if (figureCells.has(cell.id) && isAttachable(output)) figures += 1;
+          return [];
+        }
+        if (!cellIds.has(cell.id) && !figureCells.has(cell.id)) return [];
+        const order = rank(cell.id, output);
+        if (order === -1 || (order === 2 && !isAttachable(output))) return [];
+        return [{ cell, output, index, order }];
+      }),
     )
-    .toSorted(
-      (left, right) =>
-        Number(right.output.outputType === "error") - Number(left.output.outputType === "error"),
-    );
+    .toSorted((left, right) => left.order - right.order);
   const loaded = new Map<string, string | "stale">();
   let left = LOAD_BYTES;
-  for (const { cell, output, index } of deferred) {
+  for (const { cell, output, index, order } of deferred) {
+    if (order === 2 && figures >= MAXIMUM_IMAGES) break;
     if (output.bytes > left) continue;
     left -= output.bytes;
+    if (order === 2) figures += 1;
     const read = yield* scope.gateway
       .readNotebookOutput({ cwd: scope.cwd, path, cellId: cell.id, index, token: output.token })
       .pipe(Effect.mapError(notebookFailed));
@@ -342,13 +380,8 @@ const recordRun = Effect.fn("ScientComputeToolkit.recordNotebookRun")(function* 
     .pipe(Effect.mapError(notebookFailed));
 });
 
-/** Attaches the cells' figures, up to the limit, and numbers each in attachment order. */
-const figuresOf = Effect.fn("ScientComputeToolkit.notebookFigures")(function* (
-  scope: AgentScope,
-  path: string,
-  view: NotebookView,
-  cellIds: ReadonlySet<string>,
-) {
+/** Attaches the cells' loaded figures, up to the limit, numbered in attachment order. */
+function figuresOf(view: NotebookView, cellIds: ReadonlySet<string>, loaded: LoadedOutputs) {
   const images: Array<ComputeToolImage> = [];
   const numbers = new Map<string, number>();
   for (const cell of view.cells) {
@@ -357,18 +390,9 @@ const figuresOf = Effect.fn("ScientComputeToolkit.notebookFigures")(function* (
       if (images.length >= MAXIMUM_IMAGES) return { images, numbers };
       const mediaType = IMAGE_TYPES.find((type) => output.mediaTypes.includes(type));
       if (mediaType === undefined) continue;
-      const json =
-        output.json ??
-        (yield* scope.gateway
-          .readNotebookOutput({
-            cwd: scope.cwd,
-            path,
-            cellId: cell.id,
-            index,
-            ...(output.token === undefined ? {} : { token: output.token }),
-          })
-          .pipe(Effect.mapError(notebookFailed))).json;
-      const parsed = json === null ? null : Option.getOrNull(decodeOutput(json));
+      // An output that changed while it was read is not this run's figure.
+      const json = output.json ?? loaded.get(outputKey(cell.id, index)) ?? null;
+      const parsed = json === null || json === "stale" ? null : parseOutput(json);
       const data = isRecord(parsed) && isRecord(parsed.data) ? parsed.data[mediaType] : undefined;
       if (data === undefined) continue;
       images.push({ mediaType, data: text(data).replaceAll(/\s/gu, "") });
@@ -376,7 +400,7 @@ const figuresOf = Effect.fn("ScientComputeToolkit.notebookFigures")(function* (
     }
   }
   return { images, numbers };
-});
+}
 
 export const readScientNotebook = Effect.fn("ScientComputeToolkit.notebookRead")(function* (input: {
   readonly path: string;
@@ -438,12 +462,17 @@ export const readScientNotebook = Effect.fn("ScientComputeToolkit.notebookRead")
         : source === undefined
           ? (current: string) => `current notebook (saved source unavailable); ${current}`
           : () => "saved revision; outputs are not kept per cell";
+    const only = input.cells === undefined ? undefined : new Set(input.cells);
+    // Cells read from today's notebook bring their large outputs, as a plain read does.
+    const loaded =
+      only !== undefined && view === notebook
+        ? yield* loadOutputs(scope, input.path, notebook, only)
+        : undefined;
     return {
-      ...describeNotebook(
-        view,
-        input.cells === undefined ? undefined : new Set(input.cells),
-        state === undefined ? {} : { state },
-      ),
+      ...describeNotebook(view, only, {
+        ...(state === undefined ? {} : { state }),
+        ...(loaded === undefined ? {} : { loaded }),
+      }),
       alternatives: (selected === undefined ? alternatives.runs : [selected]).map((run) => ({
         revision: run.revision,
         ...(run.codeSha256 === undefined ? {} : { codeSha256: run.codeSha256 }),
@@ -802,13 +831,12 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
     });
   }
   const owned = new Set([...reports].flatMap(([cellId, report]) => (report.owned ? [cellId] : [])));
-  const { images, numbers } =
-    (input.includeImages ?? true)
-      ? yield* figuresOf(scope, input.path, after, owned)
-      : { images: [], numbers: new Map<string, number>() };
+  const figureCells = (input.includeImages ?? true) ? owned : new Set<string>();
+  const loaded = yield* loadOutputs(scope, input.path, after, ran, figureCells);
+  const { images, numbers } = figuresOf(after, figureCells, loaded);
   return {
     ...describeNotebook(after, ran, {
-      loaded: yield* loadOutputs(scope, input.path, after, ran),
+      loaded,
       figureNumbers: numbers,
       runs: reports,
     }),

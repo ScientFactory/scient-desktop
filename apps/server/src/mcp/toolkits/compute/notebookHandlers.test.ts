@@ -23,6 +23,7 @@ import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
 import { readScientNotebook, runScientNotebook } from "./notebookHandlers.ts";
 
 const PATH = "analysis.ipynb";
+const imagesOf = (result: object) => ("images" in result ? result.images : undefined);
 const PNG = "iVBORw0KGgo=";
 
 const inline = (output: Record<string, unknown>): NotebookOutputView => ({
@@ -172,7 +173,7 @@ it.effect("does not present another run's saved output or figures as this run's"
     );
     expect(second).toMatchObject({ cell: "c2", thisRun: "succeeded" });
     expect(second?.output).toBe("new estimate 0.37\n[figure 1]");
-    expect(result.images).toEqual([{ mediaType: "image/png", data: PNG }]);
+    expect(imagesOf(result)).toEqual([{ mediaType: "image/png", data: PNG }]);
   });
 });
 
@@ -266,5 +267,259 @@ it.effect("labels today's cells when a saved revision's own source is unavailabl
       readScientNotebook({ path: PATH, savedRevision: "rev-a" }),
     );
     expect(result.cells[0]?.state).toBe("current notebook (saved source unavailable); ran");
+  });
+});
+
+/** A gateway whose run of every cell ends as `finish` says, recording what `record` gives. */
+const runGateway = (
+  initial: NotebookView,
+  options: {
+    readonly status: (cellId: string) => string | null;
+    readonly record?: (cellId: string, executionId: string) => Partial<NotebookCellView>;
+    /** Applied as soon as cells are submitted, as the app's own recorder may do. */
+    readonly onSubmit?: (cellId: string, executionId: string) => Partial<NotebookCellView>;
+    readonly readNotebookOutput?: (input: {
+      cellId: string;
+      index: number;
+      token?: string;
+    }) => Effect.Effect<{ json: string | null; stale?: boolean }>;
+  },
+) => {
+  let view = initial;
+  const update = (cellId: string, patch: Partial<NotebookCellView>) => {
+    view = {
+      ...view,
+      cells: view.cells.map((cell) => (cell.id === cellId ? { ...cell, ...patch } : cell)),
+    };
+  };
+  const submitted = new Map<string, string>();
+  return {
+    readNotebook: () => Effect.sync(() => view),
+    listSessions: () =>
+      Effect.succeed([
+        {
+          sessionId: "session-1",
+          status: "ready",
+          lifetime: "interactive",
+          languageId: "python",
+          owner: { _tag: "file", path: PATH },
+          generation: 1,
+        },
+      ]),
+    subscribeSessions: () => Effect.succeed(Stream.empty),
+    submitCells: (input: { cells: ReadonlyArray<{ cellId: string; executionId: string }> }) =>
+      Effect.sync(() => {
+        for (const cell of input.cells) {
+          submitted.set(cell.cellId, cell.executionId);
+          if (options.onSubmit)
+            update(cell.cellId, options.onSubmit(cell.cellId, cell.executionId));
+        }
+      }),
+    editNotebook: () => Effect.succeed({ refused: [] }),
+    listExecutions: () =>
+      Effect.sync(() =>
+        [...submitted].flatMap(([cellId, executionId]) => {
+          const status = options.status(cellId);
+          return status === null
+            ? []
+            : [
+                {
+                  request: {
+                    executionId,
+                    sessionId: "session-1",
+                    code: `print("${cellId}")`,
+                    submittedAt: "2026-12-17T00:00:00.000Z",
+                  },
+                  result: {
+                    status,
+                    startedAt: "2026-12-17T00:00:00.000Z",
+                    finishedAt: status === "running" ? null : "2026-12-17T00:00:01.000Z",
+                    executionCount: 2,
+                  },
+                },
+              ];
+        }),
+      ),
+    recordNotebookRun: (input: { cellId: string; executionId: string }) =>
+      Effect.sync(() => {
+        if (options.record) update(input.cellId, options.record(input.cellId, input.executionId));
+      }),
+    flushNotebook: () => Effect.void,
+    readNotebookOutput: options.readNotebookOutput ?? (() => Effect.succeed({ json: null })),
+  };
+};
+
+const ranRun = (execution: string) => ({
+  execution,
+  code: "y",
+  at: "2026-12-17T00:00:01.000Z",
+  ms: 1,
+});
+
+it.effect("takes a cell's output as this run's once it records this run, confirmed or not", () => {
+  const gateway = runGateway(
+    { revision: "r1", language: "python", cells: [codeCell("c1")] },
+    {
+      status: () => null,
+      onSubmit: (_cellId, executionId) => ({
+        executionCount: 2,
+        run: ranRun(executionId),
+        outputs: [figure("<Figure size 640x480 with 1 Axes>")],
+      }),
+    },
+  );
+  return Effect.gen(function* () {
+    const result = yield* scoped(gateway, runScientNotebook({ path: PATH, waitSeconds: 0 }));
+    expect(result.cells[0]).toMatchObject({ thisRun: "not confirmed", output: "[figure 1]" });
+    expect(imagesOf(result)).toEqual([{ mediaType: "image/png", data: PNG }]);
+  });
+});
+
+it.effect("labels output another run saved, even after the requested run succeeded", () => {
+  const gateway = runGateway(
+    { revision: "r1", language: "python", cells: [codeCell("c1")] },
+    {
+      status: () => "succeeded",
+      record: () => ({
+        executionCount: 3,
+        run: ranRun("another-execution"),
+        outputs: [
+          inline({ output_type: "stream", name: "stdout", text: "other 1\n" }),
+          figure("<Figure size 640x480 with 1 Axes>"),
+        ],
+      }),
+    },
+  );
+  return Effect.gen(function* () {
+    const result = yield* scoped(gateway, runScientNotebook({ path: PATH, waitSeconds: 0 }));
+    expect(result.cells[0]).toMatchObject({
+      thisRun: "succeeded",
+      output: "[saved output from another or unknown run]\nother 1\n[figure, not attached]",
+    });
+    expect(imagesOf(result)).toBeUndefined();
+  });
+});
+
+it.effect(
+  "reads a large figure only after the failure, within one budget, and never a stale one",
+  () => {
+    const error = JSON.stringify({
+      output_type: "error",
+      ename: "ValueError",
+      evalue: "bad dose",
+      traceback: [],
+    });
+    const image = (caption: string) =>
+      JSON.stringify({
+        output_type: "display_data",
+        data: { "image/png": PNG, "text/plain": caption },
+      });
+    const deferred = (outputType: string, mediaTypes: string[], bytes: number, token?: string) => ({
+      outputType,
+      mediaTypes,
+      bytes,
+      json: null,
+      ...(token === undefined ? {} : { token }),
+    });
+    const reads: Array<string> = [];
+    const gateway = runGateway(
+      { revision: "r1", language: "python", cells: [codeCell("c1")] },
+      {
+        status: () => "failed",
+        record: (_cellId, executionId) => ({
+          executionCount: 2,
+          run: ranRun(executionId),
+          outputs: [
+            deferred("display_data", ["image/png", "text/plain"], 3 * 1024 * 1024, "t"),
+            deferred("display_data", ["image/png", "text/plain"], 100_000, "t"),
+            deferred("display_data", ["image/png", "text/plain"], 100_000),
+            deferred("display_data", ["image/png", "text/plain"], 100_000, "t"),
+            deferred("error", [], 2 * 1024 * 1024, "t"),
+          ],
+        }),
+        readNotebookOutput: (input) => {
+          reads.push(`${input.index}`);
+          return Effect.succeed(
+            input.index === 4
+              ? { json: error }
+              : input.index === 3
+                ? { json: null, stale: true }
+                : { json: image(`<PIL.Image ${input.index}>`) },
+          );
+        },
+      },
+    );
+    return Effect.gen(function* () {
+      const result = yield* scoped(gateway, runScientNotebook({ path: PATH, waitSeconds: 0 }));
+      // The error first; the 3 MiB figure no longer fits; the one without a token is not read.
+      expect(reads).toEqual(["4", "1", "3"]);
+      expect(result.cells[0]?.output).toBe(
+        [
+          "[figure, not attached]",
+          "[figure 1] <PIL.Image 1>",
+          "[figure, not attached]",
+          "[this output changed while it was read; read the cell again]",
+          "ValueError: bad dose",
+        ].join("\n"),
+      );
+      expect(imagesOf(result)).toHaveLength(1);
+    });
+  },
+);
+
+it.effect("keeps saved JSON as JSON, arrays and exact integers included", () => {
+  const display = (value: string) =>
+    `{"output_type":"display_data","data":{"text/plain":"<IPython.core.display.JSON object>","application/json":${value}}}`;
+  const saved = (value: string): NotebookOutputView => ({
+    outputType: "display_data",
+    mediaTypes: ["text/plain", "application/json"],
+    bytes: 100,
+    json: display(value),
+  });
+  const view: NotebookView = {
+    revision: "r1",
+    language: "python",
+    cells: [
+      codeCell("c1", {
+        executionCount: 1,
+        outputs: [saved('["12","34"]'), saved("[]"), saved('{"id":9007199254740993}')],
+      }),
+    ],
+  };
+  return Effect.gen(function* () {
+    const result = yield* scoped(
+      { readNotebook: () => Effect.succeed(view) },
+      readScientNotebook({ path: PATH, cells: ["c1"] }),
+    );
+    expect(result.cells[0]?.output).toBe('["12","34"]\n[]\n{"id":9007199254740993}');
+  });
+});
+
+it.effect("loads large outputs of selected cells when alternatives are asked for too", () => {
+  const view: NotebookView = {
+    revision: "r1",
+    language: "python",
+    cells: [
+      codeCell("c1", {
+        executionCount: 1,
+        outputs: [{ outputType: "stream", mediaTypes: [], bytes: 70_000, json: null, token: "t" }],
+      }),
+    ],
+  };
+  const gateway = {
+    readNotebook: () => Effect.succeed(view),
+    notebookAlternatives: () =>
+      Effect.succeed({ runs: [], publishedRevision: null, prunedRuns: 0 }),
+    readNotebookOutput: () =>
+      Effect.succeed({
+        json: JSON.stringify({ output_type: "stream", name: "stdout", text: "loaded 7\n" }),
+      }),
+  };
+  return Effect.gen(function* () {
+    const result = yield* scoped(
+      gateway,
+      readScientNotebook({ path: PATH, cells: ["c1"], includeAlternatives: true }),
+    );
+    expect(result.cells[0]?.output).toBe("loaded 7");
   });
 });
