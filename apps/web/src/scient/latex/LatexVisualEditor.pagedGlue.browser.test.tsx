@@ -268,12 +268,20 @@ it("reveals blocks at their reserved size without paging again, but follows one 
   expect(skipped.get(quiet)).toBe(true);
   quiet.scrollIntoView({ block: "center" });
   await vi.waitFor(() => expect(skipped.get(quiet)).toBe(false));
-  const revealedAt = Number(document.timeline.currentTime);
   await settled(editor, container);
-  // The document timeline advances only as frames render: a few have passed.
-  await vi.waitFor(() =>
-    expect(Number(document.timeline.currentTime)).toBeGreaterThan(revealedAt + 50),
-  );
+  // An edit to another block meanwhile pages that block, not this one.
+  let inside = -1;
+  view.state.doc.forEach((_node, offset, index) => {
+    if (index === 83) inside = offset + 1;
+  });
+  view.dispatch(view.state.tr.insertText("x", inside));
+  await settled(editor, container);
+  // The document timeline advances once per rendered frame: several have rendered.
+  const times = new Set<number>();
+  await vi.waitFor(() => {
+    times.add(Number(document.timeline.currentTime));
+    expect(times.size).toBeGreaterThan(3);
+  });
   passes = 0;
   const quietHeight = quiet.getBoundingClientRect().height;
   quiet.animate([{ letterSpacing: "3px" }], { fill: "forwards" });

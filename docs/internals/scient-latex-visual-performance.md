@@ -236,9 +236,9 @@ document on every transaction or frame:
   a block reports its size once, which at its reservation is no change.
   Chromium reports the resize before or after the reveal event, sometimes
   several frames later, so a block revealed unchanged pages on its first
-  resize report before its next hide or edit. A block that paged pages again
-  on each later resize until its next hide or edit, at most eight times, which
-  restores the passive page gaps its reveal dropped;
+  resize report before its next hide or an edit to it. A block that paged pages
+  again on each later resize until its next hide or edit, at most eight times,
+  which restores the passive page gaps its reveal dropped;
 - republishing spacers from positions read back from layout, which drift by
   fractions of a pixel: within the 1 px that needs no spacer, a pass keeps the
   published value, so an unchanged layout publishes identical decorations;
