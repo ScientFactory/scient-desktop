@@ -801,9 +801,8 @@ it.effect(
           expect(yield* Fiber.join(waiting).pipe(Effect.flip)).toMatchObject({ reason: "denied" });
         } else {
           expect((yield* Fiber.join(waiting)).at(-1)?.result).toMatchObject({ tabId });
-          // A new Chrome page is checked for sign-in after the authorized open.
-          expect(operations.filter((op) => op.operation === "open")).toHaveLength(1);
-          expect(operations.findLast((op) => op.operation === "open")).toMatchObject({
+          // Nothing looks at a Chrome page for a saved sign-in after the open.
+          expect(operations.at(-1)).toMatchObject({
             operation: "open",
             input: {
               ...create,
@@ -813,8 +812,7 @@ it.effect(
           });
         }
       }
-      expect(operations.at(-1)).toMatchObject({ operation: "evaluate", tabId });
-      const created = operations.findLast((op) => op.operation === "open")?.chromeLifetime;
+      const created = operations.at(-1)?.chromeLifetime;
       expect(created?.signal.aborted).toBe(false);
       yield* service.setControls({
         target,
@@ -824,7 +822,7 @@ it.effect(
       yield* service.setControls({ target, scope: { type: "all-projects" } });
       yield* service.setControls({ target, access: "allowed" });
       yield* open;
-      const approved = operations.findLast((op) => op.operation === "open")?.chromeLifetime;
+      const approved = operations.at(-1)?.chromeLifetime;
       yield* service.setControls({ target, access: "ask" });
       // The previous Once approval still covers this conversation.
       expect(approved?.signal.aborted).toBe(false);
@@ -832,7 +830,7 @@ it.effect(
       expect(approved?.signal.aborted).toBe(true);
       yield* service.setControls({ target, access: "allowed" });
       yield* open;
-      const remaining = operations.findLast((op) => op.operation === "open")?.chromeLifetime;
+      const remaining = operations.at(-1)?.chromeLifetime;
       expect(remaining?.signal.aborted).toBe(false);
       operations.length = 0;
       const account = yield* service.save(website());

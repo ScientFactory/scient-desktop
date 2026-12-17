@@ -120,10 +120,8 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     requested.password
   )
     return status;
-  const chrome = tabId.startsWith("chrome:");
-  if (status.control?.owner === "human") return status;
-  // Borrowing or showing an existing Chrome tab is not a request to submit a form on it.
-  if (chrome && options.requestedUrl === undefined) return status;
+  // Saved logins stay out of the person's Chrome, where their own sign-ins are.
+  if (tabId.startsWith("chrome:") || status.control?.owner === "human") return status;
   const note = (message: string, current = status) => ({
     ...current,
     accountsNote: [status.accountsNote, message].filter(Boolean).join(" "),
@@ -139,13 +137,12 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     const tabProfile = status.tabs?.find((tab) => tab.tabId === tabId)?.profileId;
     const profileId = tabProfile ?? options.profileId;
     const persistent = yield* pageBinding(scope, {
-      tabId,
       profileId,
       persistent: options.persistent,
     });
     if (
       !persistent ||
-      ((chrome || persistent.scientPersistentKey) &&
+      (persistent.scientPersistentKey &&
         (!tabProfile || (options.profileId && options.profileId !== tabProfile)))
     )
       return note(unverifiedLogin());
@@ -182,7 +179,7 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
       yield* pageSignedIn(profileId, page).pipe(Effect.ignore, Effect.forkDetach);
     // On a computer that received this profile's sign-ins: a refused copy needs the user here.
     const copiedFrom =
-      !chrome && tabProfile && (result === "sign-in" || page.signOutLink)
+      tabProfile && (result === "sign-in" || page.signOutLink)
         ? yield* markNeedsYou(
             tabProfile,
             url,
@@ -197,11 +194,8 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     const decision = profileOpenDecision(result, {
       operation: options.operation,
       explicitProfile:
-        chrome ||
         // A login autofill put into the page is no choice of profile.
-        selected?.pinned === true ||
-        googleChoice ||
-        options.input?.profileId !== undefined,
+        selected?.pinned === true || googleChoice || options.input?.profileId !== undefined,
       targetsExistingTab: options.targetsExistingTab || !!persistent.scientPersistentKey,
     });
     if (decision.action === "nothing") return status;
@@ -250,10 +244,6 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
       if (selected || googleChoice)
         return note(
           `This page shows ${decision.problem} in ${profileName} for the ${selected?.pinned ? "pinned" : "selected"} sign-in. Check the account before continuing.`,
-        );
-      if (chrome)
-        return note(
-          `This page shows ${decision.problem} in ${profileName}. Check the sign-in in Chrome on this computer.`,
         );
       if (persistent.scientPersistentKey)
         return (

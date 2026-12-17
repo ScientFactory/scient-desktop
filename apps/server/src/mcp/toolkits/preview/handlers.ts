@@ -457,9 +457,7 @@ const handlers = {
           ),
           chromeLifetime ? { scope, lifetime: chromeLifetime } : undefined,
         );
-        // A loan by id only shows the existing tab. A requested page can use Accounts in either browser.
-        if (opened.tabId?.startsWith("chrome:") && !createChrome)
-          return yield* filterPreviewProfiles(scope, opened);
+        if (opened.tabId?.startsWith("chrome:")) return yield* filterPreviewProfiles(scope, opened);
         const checked = yield* previewProfileFallback(scope, opened, {
           operation: "open",
           persistent,

@@ -97,7 +97,7 @@ import type { PrivateSignIn } from "./PrivateSignIns.ts";
 import { accountReadBindings } from "./persistentOpen.ts";
 import { closeLeftovers, withSignInService } from "../signInTabs.ts";
 import { authorize } from "./accountUse.ts";
-import { previewInvoker } from "./broker.ts";
+import { previewInvoker, refuseChromeTab } from "./broker.ts";
 import { keepPrivateUntil, showsTab } from "../signIn/keepPrivate.ts";
 import { signedOutHere, signedOutSince } from "../signOuts.ts";
 import { signInCodes } from "./signInCodes.ts";
@@ -370,12 +370,10 @@ const keepCandidate = Effect.fn("AccountsAgent.keepCandidate")(function* (
 const browserOf = Effect.fn("AccountsAgent.browserOf")(function* (
   invocation: Invocation,
   persistentKey?: string,
-  guardedSignIn?: true,
 ) {
   const broker = yield* PreviewAutomationBroker;
   return previewInvoker(broker, invocation, {
     updateCurrentTab: false,
-    ...(guardedSignIn ? { guardedSignIn } : {}),
     ...(persistentKey ? { persistent: { scientPersistentKey: persistentKey } } : {}),
   });
 });
@@ -418,8 +416,7 @@ export const settleKeptOnClose = (events: PubSub.Subscription<PreviewEvent>) =>
 const stillOpen = Effect.fn("AccountsAgent.stillOpen")(function* (key: string) {
   const kept = (yield* (yield* AccountsService).signInAttempts).pending.get(key);
   if (!kept) return false;
-  // Only Accounts hears that a Chrome tab closed; an agent is told to list the tabs again.
-  const invoke = yield* browserOf(kept.invocation, kept.persistentKey, true);
+  const invoke = yield* browserOf(kept.invocation, kept.persistentKey);
   const status = yield* invoke<PreviewAutomationStatus>("status", {}, kept.tabId).pipe(
     Effect.option,
   );
@@ -615,6 +612,7 @@ type Needs = AccountsService | PreviewAutomationBroker | AgentInvocationContext;
 const run = Effect.fn("AccountsAgent.guardedSignIn")(function* (
   request: SignInRequest,
 ): Effect.fn.Return<SignInResult, AccountsError, Needs> {
+  yield* refuseChromeTab(request.page?.tabId);
   const accounts = yield* AccountsService;
   let account: AccountSummary;
   if ("find" in request.signIn) {
@@ -1280,9 +1278,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       reason: "denied",
       message: "The WhatsApp request is no longer active.",
     });
-  const bindings = request.page?.tabId?.startsWith("chrome:")
-    ? undefined
-    : yield* accountReadBindings(session);
+  const bindings = yield* accountReadBindings(session);
   let personal: PrivateSignIn | undefined;
   const authorize = gate
     ? accounts.authorizeUse(
@@ -1314,7 +1310,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   // can finish immediately. Only a form that needs another code must wait.
   const intervalMs = setupPeriod && setupPeriod * 1000;
   const options: SignInOptions = {
-    ...(bindings?.keyed
+    ...(bindings.keyed
       ? {
           persistentFor: (profileId: string) =>
             bindings.forProfile(profileId).pipe(
@@ -1339,7 +1335,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
             ),
         }
       : {}),
-    ...(job && bindings?.keyed
+    ...(job && bindings.keyed
       ? {
           privatePage: (tabId, profileId, profileName) => {
             const allowed = Effect.gen(function* () {
@@ -1672,8 +1668,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         ));
     if (setupSignedOut || (byItself(caller) && (yield* endedBySignOut))) {
       unrecorded = true;
-      // Shared Chrome keeps the user's cookie jar and tab. It cannot perform a scoped cookie clear.
-      if (account.details.kind === "website" && !ran.tabId.startsWith("chrome:")) {
+      if (account.details.kind === "website") {
         const browser = yield* browserOf(invocation, persistentKey);
         // The tab's jar is the one cleared, so its profile says which sessions are another's.
         const urls = lateSessionUrls(account, (yield* accounts.snapshot).accounts, tabProfile);
@@ -2068,12 +2063,9 @@ const withEvidence = Effect.fn("AccountsAgent.withEvidence")(function* <
     },
   };
   // Its own answer, not the row: a look that couldn't tell leaves an older sign-in there.
-  // A university session in Chrome cannot be proven in the internal browser's jar.
-  const seen = openedIn?.startsWith("chrome-")
-    ? "unknown"
-    : yield* checkAccountNow(checked, invocation.environmentId, persistentKey).pipe(
-        Effect.orElseSucceed(() => "unknown" as const),
-      );
+  const seen = yield* checkAccountNow(checked, invocation.environmentId, persistentKey).pipe(
+    Effect.orElseSucceed(() => "unknown" as const),
+  );
   const confirmed =
     seen === "signed-in" ||
     (!university.institution && ((ran.learned?.length ?? 0) > 0 || ran.savedPasswordUsed === true));

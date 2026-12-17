@@ -414,7 +414,7 @@ it.effect("does not switch accounts after a person has taken and returned contro
   }).pipe(Effect.scoped),
 );
 
-it.effect("keeps a Chrome tab in its granted profile and leaves a borrowed page alone", () =>
+it.effect("never looks at or signs in on a page in the person's Chrome", () =>
   Effect.gen(function* () {
     const { service } = yield* makeHarness();
     const fake = browser(() => false);
@@ -426,24 +426,19 @@ it.effect("keeps a Chrome tab in its granted profile and leaves a borrowed page 
       tabs: [{ tabId, profileId: "work", url, ownedByCaller: true }],
       accountsNote: "Borrowed tab.",
     };
-    const open = (requestedUrl?: string) =>
-      previewProfileFallback(scope, status, {
-        operation: "open",
-        requestedUrl,
+    for (const operation of ["open", "navigate"] as const) {
+      const result = yield* previewProfileFallback(scope, status, {
+        operation,
+        requestedUrl: url,
         targetsExistingTab: false,
       }).pipe(
         Effect.provide(
           Layer.mergeAll(fake.layer, invocation, Layer.succeed(AccountsService, service)),
         ),
       );
-    expect(yield* open()).toEqual(status);
+      expect(result).toEqual(status);
+    }
     expect(fake.calls).toEqual([]);
-    const checked = yield* open(url);
-    expect(checked.accountsNote).toContain("Borrowed tab.");
-    expect(checked.accountsNote).toContain("Chrome");
-    expect(
-      fake.calls.some(({ operation }) => ["open", "navigate", "close"].includes(operation)),
-    ).toBe(false);
   }).pipe(Effect.scoped),
 );
 

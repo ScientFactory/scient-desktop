@@ -239,6 +239,9 @@ to limit its projects. The global agent access switch and task limits still
 apply. Changing these settings in Desktop leaves the standalone Agent relay's
 own access unchanged.
 
+Chrome uses the sign-ins it already has. Passwords and codes saved in Accounts
+are used only in Scient's own browser.
+
 Agents can see titles and addresses of open web tabs in shared profiles, read
 and change pages, and transfer files using your sign-ins. Private windows and
 discarded tabs stay separate. The relay trusts processes on this computer.

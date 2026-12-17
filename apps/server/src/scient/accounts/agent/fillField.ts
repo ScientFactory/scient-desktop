@@ -17,7 +17,7 @@ import { AccountsService, type AccountSessionScope } from "../AccountsService.ts
 import { profileOf } from "../taskPinRules.ts";
 import { SignInDetection, signInDetectionScript } from "../signIn/detection.ts";
 import { accountOtp } from "../signIn/totp.ts";
-import { browserFailure, previewInvoker } from "./broker.ts";
+import { browserFailure, previewInvoker, refuseChromeTab } from "./broker.ts";
 import type { PersistentOpen } from "./persistentOpen.ts";
 import { authorizePreviewTab } from "./previewProfileAccess.ts";
 
@@ -48,8 +48,7 @@ export const fillField = Effect.fn("AccountsAgent.fillField")(function* (
   if (details.kind !== "website")
     return yield* denied("Only website and library accounts fill a page.");
   const now = yield* Clock.currentTimeMillis;
-  if (persistent.scientPersistentKey && input.tabId?.startsWith("chrome:"))
-    return yield* denied("Choose a tab in this account's persistent browser profile.");
+  yield* refuseChromeTab(input.tabId);
   if (signInRefused(account) || siteLimiting(account, now))
     return {
       filled: false,
@@ -67,10 +66,7 @@ export const fillField = Effect.fn("AccountsAgent.fillField")(function* (
   const tab = status.tabs?.find((tab) => tab.tabId === tabId);
   if (!tab?.ownedByCaller) return yield* denied("Fill only your own browser tab.");
   const profileId = profileOf(account);
-  if (
-    persistent.scientPersistentKey &&
-    (tab.profileId !== profileId || tab.tabId.startsWith("chrome:"))
-  )
+  if (persistent.scientPersistentKey && tab.profileId !== profileId)
     return yield* denied("Choose a tab in this account's persistent browser profile.");
   yield* authorizePreviewTab(scope, status, tabId);
   const allowProfile = persistent.scientPersistentKey

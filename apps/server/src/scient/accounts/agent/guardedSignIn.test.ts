@@ -1115,8 +1115,6 @@ const codeSite = (rows: Array<AccountSummary>) => {
   const site = {
     phase: "login" as "login" | "code" | "done",
     gone: false,
-    /** The first look at the tab once it was gone: whether it came as Accounts' own. */
-    goneSeenBy: undefined as "accounts" | "agent" | undefined,
     passwords: 0,
     opens: 0,
     closed: [] as string[],
@@ -1185,7 +1183,6 @@ const codeSite = (rows: Array<AccountSummary>) => {
       readonly operation: string;
       readonly input: unknown;
       readonly tabId?: string;
-      readonly guardedSignIn?: true;
     }) =>
       request.operation === "close" && site.closeRefused
         ? Effect.sync(() => void site.closed.push("refused")).pipe(
@@ -1246,8 +1243,6 @@ const codeSite = (rows: Array<AccountSummary>) => {
                 challenge: null,
                 signedIn: site.phase === "done",
               } as A;
-            if (site.gone && request.operation === "status")
-              site.goneSeenBy ??= request.guardedSignIn ? "accounts" : "agent";
             // As the browser answers for a tab it no longer has.
             return (
               site.gone
@@ -1493,8 +1488,6 @@ it.effect("ends a kept attempt whose tab closed, so a renewal or connector goes 
       site.gone = true;
       const result = yield* run(rows[0]!, caller);
       expect(result).not.toMatchObject({ message: "Finish signing in on the site's page." });
-      // regression: asked as an agent, shared Chrome fails instead of saying the tab is gone.
-      expect(site.goneSeenBy).toBe("accounts");
       expect(pending.get(key)?.attemptId).not.toBe(kept.attemptId);
       expect([...attempts.keys()]).not.toContain(kept.attemptId);
     }

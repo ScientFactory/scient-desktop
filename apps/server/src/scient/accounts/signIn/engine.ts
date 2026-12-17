@@ -364,11 +364,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     return yield* new AccountsError({ reason: "unavailable", message: "The tab is gone." });
   const onSite = current?.url ? anySiteMatches(details.sites, current.url) : false;
   const sameProfile = details.profileId === undefined || current?.profileId === details.profileId;
-  const chrome = tabId?.startsWith("chrome:") === true;
-  if (
-    (options.strictProfile && tabId !== undefined && (!current || !sameProfile)) ||
-    (chrome && (!onSite || !current?.ownedByCaller || !sameProfile || !current.profileId))
-  ) {
+  if (options.strictProfile && tabId !== undefined && (!current || !sameProfile)) {
     return yield* new AccountsError({
       reason: "denied",
       message: "Choose a tab on this site in the account’s browser profile.",
@@ -459,8 +455,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   if (
     (persistent?.scientPersistentKey && selected !== resolved) ||
     (options.privatePage && !selected) ||
-    (options.strictProfile && details.profileId && selected !== details.profileId) ||
-    (chrome && (target !== tabId || selected !== current?.profileId))
+    (options.strictProfile && details.profileId && selected !== details.profileId)
   ) {
     return yield* new AccountsError({
       reason: "denied",
@@ -2101,11 +2096,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           ).pipe(Effect.provideService(AccountsService, accounts)));
           return;
         }
-        // A Chrome tab may be the person's: as in their own, the code must show nowhere in it.
-        const shown = chrome ? { absent: true as const, gone: true as const } : {};
-        let codes: ReadonlyArray<Typed> = signedInAtEnd
-          ? []
-          : typedCodes.map((code) => ({ ...code, ...shown }));
+        let codes: ReadonlyArray<Typed> = signedInAtEnd ? [] : typedCodes;
         if (codes.length === 0) return;
         // A code on screen never goes back to an agent: the tab stays private and the person's
         // until it's cleared or the tab really closed.
@@ -2124,15 +2115,10 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             }),
           ),
           gone: tabGone,
-          // Closing a Chrome tab only lets go of it when it's the person's, code and all.
-          ...(chrome
-            ? {}
-            : {
-                close: invoke("close", {}, target).pipe(
-                  Effect.as(true),
-                  Effect.orElseSucceed(() => false),
-                ),
-              }),
+          close: invoke("close", {}, target).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          ),
           show: invoke(
             "open",
             {

@@ -1021,11 +1021,12 @@ later choice may replace it. Once a person has interrupted, a box they touched
 is theirs in an ordinary tab too.
 
 The browser's transport answers a refused press with a message alone, so
-`keepInterruption` keeps the reason for both Chrome and the desktop window. In
-shared Chrome, closing a person's tab only lets go of it, so a code that won't
-clear keeps it private until the code or the tab is gone. Each failed try at
-clearing it holds the loan for two minutes (`HELD_MS`), so neither the idle
-limit nor another cleanup can let go of the tab first.
+`keepInterruption` keeps the reason for both Chrome and the desktop window.
+
+Saved logins are used only in Scient's own browser (`refuseChromeTab`). Shared
+Chrome is the person's, with its own sessions and password manager. Closing a
+tab there can leave it open, so Scient couldn't promise that a password or code
+it typed is gone.
 
 A computer with a managed HTTPS endpoint can serve its own `/finish` page.
 The guest page starts no workspace connection. It posts the locator and a
@@ -1044,8 +1045,8 @@ login. Cross-site identity provider cookies and page storage stay behind.
 
 `preview_open` and `preview_navigate` can run this automatically. Only a
 new, unpinned internal tab with no explicit profile or account selection can
-try another Allowed profile. Chrome and keyed jobs stay in their selected
-profiles. `signInOnPage` checks the destination and current account choice
+try another Allowed profile. Keyed jobs stay in their selected
+profile, and Chrome tabs are returned as opened. `signInOnPage` checks the destination and current account choice
 on the same tab, then returns to the requested address after sign-in. `accountsNote` carries the result. Ask accounts
 get a note pointing at `scient_account_sign_in`, which asks; a sign-in state of
 `password-rejected` or `code-rejected` stops automatic attempts until the secret changes, since

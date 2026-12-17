@@ -15,7 +15,6 @@ import {
   PreviewAutomationControlInterruptedError,
   PreviewAutomationTimeoutError,
   type PreviewAutomationStatus,
-  PreviewTabId,
 } from "@t3tools/contracts";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
@@ -111,8 +110,6 @@ const run = (
     removed?: boolean;
     /** The browser shows the tab gone: the person closed it. */
     tabGone?: boolean;
-    /** The tab the sign-in runs in, when not the fixture's own. */
-    tabId?: PreviewTabId;
     /** A person is using the page, so it refuses this step. */
     inUse?: (operation: string, input: unknown) => boolean;
     /** How long the page takes to load after a send. */
@@ -234,13 +231,7 @@ const run = (
                 }
               : request.operation === "status" && trouble.tabGone === true
                 ? { ...status, tabId: null, tabs: [] }
-                : trouble.tabId
-                  ? {
-                      ...status,
-                      tabId: trouble.tabId,
-                      tabs: status.tabs!.map((tab) => ({ ...tab, tabId: trouble.tabId! })),
-                    }
-                  : status
+                : status
           ) as A;
         });
         return loading.pipe(Effect.andThen(answer));
@@ -249,7 +240,7 @@ const run = (
   const fake = fakeAccounts({ profiles: [defaultBrowserProfileRecord(profileId)] });
   kit = fake;
   onKit(fake);
-  return signIn(session, signInAccount, values, trouble.tabId, options).pipe(
+  return signIn(session, signInAccount, values, undefined, options).pipe(
     Effect.provideService(AccountsService, fake.service),
     Effect.provideService(PreviewAutomationBroker, broker),
     Effect.provideService(AgentInvocationContext, {
@@ -1572,44 +1563,6 @@ it.effect(
       expect(privateTab()).toBe(false);
       expect(kit!.handoffs.size).toBe(0);
     }),
-);
-
-it.effect("a code that won't clear in a person's Chrome tab is never let go with the tab", () =>
-  Effect.gen(function* () {
-    const tabId = PreviewTabId.make("chrome:tab:fixture");
-    const clears: unknown[] = [];
-    const trouble = {
-      clearFails: Number.POSITIVE_INFINITY,
-      tabGone: false,
-      tabId,
-      inUse: (_operation: string, input: unknown) => {
-        if ((input as { expected?: string } | undefined)?.expected === "999999") clears.push(input);
-        return false;
-      },
-    };
-    let kit: ReturnType<typeof fakeAccounts> | undefined;
-    const held = yield* run(
-      { codes: finding(sure("999999"), unsure()).codes },
-      "111222",
-      undefined,
-      { ...scope, unattended: true },
-      (fake) => void (kit = fake),
-      undefined,
-      trouble,
-    );
-    yield* TestClock.adjust("30 minutes");
-    // regression: the hold let go of the tab, which stayed open, and took that for closing it.
-    expect(held.closed).toEqual([]);
-    expect([...kit!.attempts.values()].map((attempt) => attempt.tabId)).toEqual([tabId]);
-    expect(kit!.handoffs.size).toBe(1);
-    // Not just the box it was typed in: nothing in the tab may show it.
-    expect(clears.at(-1)).toMatchObject({ text: "", absent: true, gone: true });
-    // The person closes it themselves.
-    trouble.tabGone = true;
-    yield* TestClock.adjust("30 seconds");
-    expect(kit!.attempts.size).toBe(0);
-    expect(kit!.handoffs.size).toBe(0);
-  }),
 );
 
 it.effect("a switch changed while the code waits to be sent clears it unsent", () =>

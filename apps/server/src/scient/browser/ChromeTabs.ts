@@ -9,16 +9,6 @@ import type { Dialog, FileChooser } from "playwright-core";
 import type { PreviewAutomationInvokeInput as Request } from "../../mcp/PreviewAutomationBroker.ts";
 import { SessionControl } from "../../preview/SessionControl.ts";
 import * as Page from "../../preview/ServerBrowserPage.ts";
-import {
-  accountHistory,
-  isAccountsDetection,
-  accountsWorldDispatch,
-  accountsWorldEvaluation,
-  outsidePrivateHistory,
-  statusOffPrivateHistory,
-  typeAccountValue,
-  waitForAccountPage,
-} from "../accounts/agent/browserOperations.ts";
 import { HumanControl, keepInterruption } from "./HumanControl.ts";
 import {
   connectChrome,
@@ -71,8 +61,6 @@ type Loan = Awaited<ReturnType<typeof connectChrome>> & {
   dialog?: Dialog;
   chooser?: FileChooser;
   idle: ReturnType<typeof setTimeout>;
-  /** A code may still show in the person's page: nothing lets go of it before then. */
-  heldUntil?: number;
 };
 
 const ownerOf = ({ scope }: Request) =>
@@ -83,9 +71,9 @@ const ownerOf = ({ scope }: Request) =>
     scope.threadId,
   ]);
 
-function status(tabId: string, loan: Loan, forSignIn = false): Status {
+function status(tabId: string, loan: Loan, shown = false): Status {
   const { page, profile, dialog, chooser, downloads } = loan;
-  const withheld = loan.human.paused && !forSignIn;
+  const withheld = loan.human.paused && !shown;
   const url = withheld ? null : page.url();
   const owner = loan.human.paused ? "human" : "agent";
   return {
@@ -155,35 +143,11 @@ function requireNoDialog(loan: Loan) {
   if (loan.dialog) throw new Error("Answer the pending Chrome dialog with preview_dialog first.");
 }
 
-const accountDetection = (request: Request) =>
-  request.guardedSignIn === true &&
-  request.operation === "evaluate" &&
-  isAccountsDetection(request.input);
-
-/** Longer than the gap between two tries at clearing a code (`keepPrivateUntil`), and their time. */
-const HELD_MS = 120_000;
-/** A try at showing that a code Scient typed is nowhere in the tab. */
-const clearingCode = ({ guardedSignIn, operation, input }: Request) =>
-  guardedSignIn === true &&
-  operation === "accountType" &&
-  (input as { absent?: boolean } | undefined)?.absent === true;
-
 /** Capture the current generation before queueing. Even if a fresh observation later
  * returns control, it must never authorize a stale submission already in flight. */
 function writeGuard(loan: Loan, request: Request, stop: AbortSignal) {
-  const { operation, guardedSignIn } = request;
-  const input = request.input as { text?: string; expected?: string } | undefined;
-  if (
-    operation === "snapshot" ||
-    operation === "waitFor" ||
-    operation === "accountWaitForLoad" ||
-    accountDetection(request) ||
-    (guardedSignIn &&
-      (operation === "accountHistory" ||
-        (operation === "accountType" && input?.text === "" && typeof input.expected === "string")))
-  )
-    return undefined;
-  const guard = loan.human.assertWritable(guardedSignIn);
+  if (request.operation === "snapshot" || request.operation === "waitFor") return undefined;
+  const guard = loan.human.assertWritable();
   return () => {
     stop.throwIfAborted();
     loan.lifetime.signal.throwIfAborted();
@@ -196,21 +160,6 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
   const input = request.input;
   check?.();
   if (request.operation !== "dialog") requireNoDialog(loan);
-  const account = request.guardedSignIn === true;
-  if (request.operation === "accountWaitForLoad")
-    return waitForAccountPage(page, input, remaining(deadline));
-  // No access to the Chrome profile's cookies. Only the guarded engine may enter
-  // credentials or inspect a private history entry on this particular loan.
-  if (account && request.operation === "accountHistory") return accountHistory(page, cdp, input);
-  if (account && request.operation === "evaluate") {
-    const detection = accountsWorldEvaluation(cdp, input, remaining(deadline));
-    if (detection) return detection;
-  }
-  if (
-    (input as { world?: string } | undefined)?.world === "accounts" &&
-    (!account || (request.operation !== "click" && request.operation !== "press"))
-  )
-    throw new Error("Use Accounts to sign in on this Chrome tab.");
   if (
     (["click", "hover", "drag", "type", "select", "press", "scroll"].includes(request.operation) ||
       (request.operation === "snapshot" &&
@@ -223,19 +172,6 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
   const timeout = remaining(deadline);
   check?.();
   switch (request.operation) {
-    case "accountType":
-      if (!account) throw new Error("Use Accounts to sign in on this Chrome tab.");
-      return typeAccountValue(
-        page,
-        cdp,
-        input,
-        false,
-        () =>
-          loan.dialog
-            ? { message: loan.dialog.message(), defaultValue: loan.dialog.defaultValue() }
-            : null,
-        check,
-      );
     case "snapshot": {
       const options = input as { pixelsRequired?: boolean; fullScreenshot?: boolean };
       const render = {
@@ -251,22 +187,13 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
         ? Page.snapshotMetadata(render)
         : Page.snapshot(render);
     }
-    case "open":
     case "navigate": {
       const { target, url, readiness } = input as Preview.PreviewAutomationNavigateInput;
       const address = url ?? (target?.kind === "url" ? target.url : undefined);
       if (!address || !/^https?:\/\//i.test(address))
         throw new Error("Use an absolute HTTP or HTTPS URL for Chrome.");
-      if (request.operation === "open") {
-        // Only a guarded sign-in can follow an alternate login URL on its existing loan.
-        if (!account || !/^https:\/\//i.test(address))
-          throw new Error("Use an HTTPS sign-in page.");
-        if ((input as Preview.PreviewAutomationOpenInput).open !== false)
-          await cdp.send("Page.bringToFront");
-        check?.();
-      }
       await page.goto(address, {
-        timeout: remaining(deadline),
+        timeout,
         waitUntil:
           readiness === "none"
             ? "commit"
@@ -274,7 +201,7 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
               ? "domcontentloaded"
               : "load",
       });
-      return status(request.tabId!, loan, account);
+      return status(request.tabId!, loan);
     }
     case "dialog": {
       const { accept, promptText } = input as Preview.PreviewAutomationDialogInput;
@@ -287,9 +214,7 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
     }
     case "evaluate":
       return Page.evaluate(cdp, input as Preview.PreviewAutomationEvaluateInput, timeout, check);
-    case "click": {
-      const dispatched = account && accountsWorldDispatch(page, cdp, input, undefined, check);
-      if (dispatched) return dispatched;
+    case "click":
       await Page.click(
         page,
         {
@@ -300,7 +225,6 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
         check,
       );
       break;
-    }
     case "type":
       await Page.type(
         page,
@@ -342,12 +266,9 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
         check,
       );
       break;
-    case "press": {
-      const dispatched = account && accountsWorldDispatch(page, cdp, input, undefined, check);
-      if (dispatched) return dispatched;
+    case "press":
       await Page.press(page, input as Preview.PreviewAutomationPressInput);
       break;
-    }
     case "scroll":
       await Page.scroll(page, input as Preview.PreviewAutomationScrollInput, timeout);
       break;
@@ -651,20 +572,6 @@ export class ChromeTabs {
   }
 
   async invoke(request: Request, signal: AbortSignal) {
-    try {
-      return await this.perform(request, signal);
-    } catch (error) {
-      // Each try that fails to show a code gone holds the tab past the next one.
-      const loan = this.loans.get(request.tabId ?? "");
-      if (loan && clearingCode(request)) {
-        loan.heldUntil = performance.now() + HELD_MS;
-        loan.idle.refresh();
-      }
-      throw error;
-    }
-  }
-
-  private async perform(request: Request, signal: AbortSignal) {
     const { operation, tabId } = request;
     const owner = ownerOf(request);
     const timeout = request.timeoutMs ?? 15000;
@@ -676,13 +583,7 @@ export class ChromeTabs {
         chromeListing?: string;
       };
       const id = input?.profileId;
-      if (operation === "status" && id === undefined)
-        return statusOffPrivateHistory(
-          [...this.loans].flatMap(([tabId, loan]) =>
-            loan.owner === owner ? [{ tabId, page: loan.page, cdp: loan.cdp }] : [],
-          ),
-          () => this.inventory(owner, stop),
-        );
+      if (operation === "status" && id === undefined) return this.inventory(owner, stop);
       if (!isChromeProfileId(id) || (operation !== "status" && operation !== "open"))
         throw new Error("Choose a shared Chrome tab first.");
       const key = owner + ":" + id;
@@ -766,28 +667,8 @@ export class ChromeTabs {
       );
     }
     const loan = this.loans.get(tabId);
-    // A sign-in keeping a closed tab private learns that it is gone.
-    if (!loan && operation === "status" && request.guardedSignIn)
-      return {
-        available: false,
-        visible: false,
-        tabId: null,
-        url: null,
-        title: null,
-        loading: false,
-      } satisfies Status;
     if (!loan || loan.owner !== owner)
       throw new Error("Chrome tab unavailable. List shared tabs again.");
-    const report = () => Promise.resolve(status(tabId, loan, request.guardedSignIn));
-    const safeStatus = async () => {
-      if (request.guardedSignIn) return report();
-      const visible = await statusOffPrivateHistory(
-        [{ tabId, page: loan.page, cdp: loan.cdp }],
-        report,
-      );
-      if (loan.human.paused) return status(tabId, loan);
-      return visible;
-    };
     if (operation === "status") {
       if ((request.input as { waitForQuiet?: boolean })?.waitForQuiet) {
         await loan.human.waitForQuiet(
@@ -797,17 +678,12 @@ export class ChromeTabs {
         stop.throwIfAborted();
         // This internal preflight needs the current origin for the Accounts
         // decision. Keep public status masked until the snapshot succeeds.
-        if (loan.human.ready)
-          return statusOffPrivateHistory([{ tabId, page: loan.page, cdp: loan.cdp }], async () =>
-            status(tabId, loan, loan.human.ready),
-          );
+        return status(tabId, loan, loan.human.ready);
       }
-      return safeStatus();
+      return status(tabId, loan);
     }
     if (operation === "close") {
       const closes = loan.created && !loan.human.usedByPerson;
-      if (!closes && (loan.heldUntil ?? 0) > performance.now())
-        throw new Error("The person is clearing a code from this Chrome tab.");
       this.loans.delete(tabId);
       void loan.control.close();
       const cancel = () => loan.lifetime.abort();
@@ -822,28 +698,18 @@ export class ChromeTabs {
     }
     // A prompt can block the input queue. The owner must still be able to
     // show the tab, read the prompt and answer it without waiting for input.
-    const safe = <T>(run: () => Promise<T>) =>
-      request.guardedSignIn && operation !== "snapshot" ? run() : outsidePrivateHistory(loan, run);
     if (operation === "open") {
       const input = request.input as Preview.PreviewAutomationOpenInput;
-      if (
-        (input.url && !request.guardedSignIn) ||
-        (input.profileId !== undefined && input.profileId !== loan.profile.id)
-      )
+      if (input.url || (input.profileId !== undefined && input.profileId !== loan.profile.id))
         throw new Error("Show an existing Chrome tab with tabId alone.");
-      if (!input.url) {
-        if (input.open === false) return safeStatus();
-        // The sign-in engine can still show a private challenge to the person.
-        const show = request.guardedSignIn ? undefined : writeGuard(loan, request, stop);
-        return safe(async () => {
-          show?.();
-          await loan.cdp.send("Page.bringToFront");
-          return status(tabId, loan, request.guardedSignIn);
-        });
+      if (input.open !== false) {
+        writeGuard(loan, request, stop);
+        await loan.cdp.send("Page.bringToFront");
       }
+      return status(tabId, loan);
     }
     const check = writeGuard(loan, request, stop);
-    if (operation === "dialog") return safe(() => act(loan, request, deadline, check));
+    if (operation === "dialog") return act(loan, request, deadline, check);
     requireNoDialog(loan);
     loan.idle.refresh();
 
@@ -876,19 +742,18 @@ export class ChromeTabs {
           clearTimeout(wedged);
           loan.cdp.once("Page.javascriptDialogClosed", resume);
           signal.removeEventListener("abort", cancel);
-          paused.resolve(safeStatus());
+          paused.resolve(status(tabId, loan));
         };
         if (Object.hasOwn(PreviewAutomationActInputs, operation)) loan.page.on("dialog", onDialog);
         try {
           const input = check && keepInterruption(check);
           if (input) loan.input.check = input.check;
           const act = () => runWithPicker(loan, request, deadline, check);
-          const run = () => safe(input ? () => input.run(act) : act);
-          if (operation === "snapshot" && !request.guardedSignIn)
+          const run = () => (input ? input.run(act) : act());
+          if (operation === "snapshot")
             return await ((request.input as { resumeAfterGesture?: boolean })?.resumeAfterGesture
               ? loan.human.resume(run)
               : loan.human.observe(run));
-          if (accountDetection(request)) return await loan.human.observe(run, true);
           return await run();
         } finally {
           delete loan.input.check;

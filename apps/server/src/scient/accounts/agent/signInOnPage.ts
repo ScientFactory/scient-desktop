@@ -32,9 +32,8 @@ interface SignInPage {
 /** Navigation may have no open request. A supplied binding must still belong to this job and tab. */
 export const pageBinding = Effect.fn("AccountsAgent.pageBinding")(function* (
   scope: AccountSessionScope,
-  { tabId, profileId, persistent }: Pick<SignInPage, "tabId" | "profileId" | "persistent">,
+  { profileId, persistent }: Pick<SignInPage, "profileId" | "persistent">,
 ) {
-  if (tabId.startsWith("chrome:")) return persistent?.scientPersistentKey ? null : {};
   const bindings = yield* accountReadBindings(scope);
   if (bindings.keyed && !profileId) return null;
   const resolved = yield* bindings.forProfile(profileId ?? DEFAULT_BROWSER_PROFILE_ID);

@@ -16,7 +16,7 @@ type Invoke<E> = <A>(
 interface InvokeOptions {
   /** Keep later inspections and writes in the store selected at open. */
   readonly persistent?: PersistentOpen | undefined;
-  /** The guarded engine is the only caller allowed to submit a saved credential in Chrome. */
+  /** Only the guarded engine may submit a saved credential. */
   readonly guardedSignIn?: true;
   /** False for reads in the background, which must not change the agent's current tab. */
   readonly updateCurrentTab?: boolean;
@@ -59,6 +59,17 @@ export function previewInvoker<E>(
     return mapError ? call.pipe(Effect.mapError(mapError)) : call;
   };
 }
+
+/** Saved logins go into Scient's browser: Chrome is the person's, with its own sign-ins. */
+export const refuseChromeTab = (tabId: PreviewTabId | undefined) =>
+  tabId?.startsWith("chrome:")
+    ? Effect.fail(
+        fail(
+          "denied",
+          "Scient uses saved logins only in its own browser. Open the page there, or ask the user to sign in to it in Chrome.",
+        ),
+      )
+    : Effect.void;
 
 /** Browser errors are written for agents (a full tab limit, a closed tab); keep them. */
 export const browserFailure = (fallback: string) => (error: PreviewAutomationError) =>

@@ -19,7 +19,6 @@ import {
 import { chromium, type Page, type CDPSession } from "playwright-core";
 import type { PreviewAutomationInvokeInput } from "../../mcp/PreviewAutomationBroker.ts";
 import { SessionControl } from "../../preview/SessionControl.ts";
-import { signInDetectionScript } from "../accounts/signIn/detection.ts";
 import { BrowserActivity } from "./BrowserActivity.ts";
 import { HumanControl } from "./HumanControl.ts";
 import { ChromeTabs, newChromeLifetime, targetsChrome } from "./ChromeTabs.ts";
@@ -92,11 +91,9 @@ function fixture(chromeLifetime?: AbortController, cancelOnConnect?: AbortContro
     input: object = {},
     caller = scope,
     timeoutMs = 15000,
-    signIn = false,
   ) =>
     (await tabs.invoke(
       {
-        ...(signIn ? { guardedSignIn: true as const } : {}),
         ...(operation === "open" && chromeLifetime ? { chromeLifetime } : {}),
         scope: caller,
         operation,
@@ -252,35 +249,6 @@ it("drops created handles on disconnect and idle expiry without closing their pa
     await vi.advanceTimersByTimeAsync(600000);
     await expect(invoke("close", second.tabId!)).rejects.toThrow("unavailable");
     expect(releases).toEqual([]);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-it("does not let go of a tab by itself while a code in it can't be shown gone", async () => {
-  vi.useFakeTimers();
-  try {
-    const { invoke, choose, page, loans } = fixture();
-    const { tabId } = await invoke("open", await choose(), { open: false });
-    // A site's dialog stops every try at clearing the code.
-    page.emit("dialog", { type: () => "alert", message: () => "", defaultValue: () => "" });
-    const clear = () =>
-      invoke(
-        "accountType",
-        tabId!,
-        { text: "", expected: "123456", absent: true },
-        undefined,
-        1,
-        true,
-      );
-    // regression: the idle limit let go of the tab after ten minutes, code and all.
-    for (let minute = 0; minute < 20; minute++) {
-      await expect(clear()).rejects.toThrow("dialog");
-      await vi.advanceTimersByTimeAsync(60_000);
-    }
-    expect(loans[0]!.signal.aborted).toBe(false);
-    await vi.advanceTimersByTimeAsync(600_000);
-    expect(loans[0]!.signal.aborted).toBe(true);
   } finally {
     vi.useRealTimers();
   }
@@ -551,11 +519,8 @@ async function localChromeLoan() {
         input: { url, profileId: chromeId, chromeListing: listing.chromeListing },
       })
     ).tabId!;
-    const invoke = (
-      operation: PreviewAutomationInvokeInput["operation"],
-      input = {},
-      signIn = false,
-    ) => call({ operation, input, tabId, ...(signIn ? { guardedSignIn: true } : {}) });
+    const invoke = (operation: PreviewAutomationInvokeInput["operation"], input = {}) =>
+      call({ operation, input, tabId });
     return {
       invoke,
       list,
@@ -674,108 +639,6 @@ it("Stop ends a running loan without pressing a key or closing its page", async 
   expect(page.isClosed()).toBe(false);
   expect(released).toEqual([]);
   await expect(invoke("status")).rejects.toThrow("unavailable");
-});
-
-it("keeps a person's tab until a code Scient typed shows nowhere in it", async () => {
-  await using loan = await localChromeLoan();
-  const { page, invoke, released } = loan;
-  const typed = { origin: "https://example.test", selector: "#name", clear: true };
-  await invoke("accountType", { ...typed, text: "482913" }, true);
-  // The site redraws its form, so the code is in a box Scient never typed in.
-  await page.evaluate(
-    "document.body.innerHTML = '<input id=other>'; document.querySelector('#other').value = '482913'",
-  );
-  await page.mouse.click(5, 5);
-  const clear = () =>
-    invoke(
-      "accountType",
-      { ...typed, text: "", expected: "482913", absent: true, gone: true },
-      true,
-    );
-  using clock = vi.spyOn(performance, "now").mockReturnValue(0);
-  await expect(clear()).rejects.toThrow("could not be filled");
-  // regression: another cleanup closed the tab, which only let go of it with the code in it.
-  for (const signIn of [true, false])
-    await expect(invoke("close", {}, signIn)).rejects.toThrow("clearing a code");
-  expect(released).toEqual([]);
-  await page.evaluate("document.querySelector('#other').value = ''");
-  await clear();
-  clock.mockReturnValue(120_000);
-  await invoke("close");
-  expect(released).toEqual([false]);
-});
-
-it("tells a sign-in, and nobody else, that a closed tab is gone", async () => {
-  await using loan = await localChromeLoan();
-  const { invoke, lifetime } = loan;
-  expect((await invoke("status", {}, true)).tabId).toBe(loan.tabId);
-  lifetime.abort();
-  // regression: the error read as a tab still there, so a hold on its code never ended.
-  expect(await invoke("status", {}, true)).toMatchObject({ available: false, tabId: null });
-  await expect(invoke("status")).rejects.toThrow("unavailable");
-});
-
-it("reserves the isolated world, private history and login navigation for Accounts, without cookie access", async () => {
-  await using loan = await localChromeLoan();
-  const { page, invoke, list } = loan;
-  const account = (operation: PreviewAutomationInvokeInput["operation"], input = {}) =>
-    invoke(operation, input, true);
-  const field = {
-    origin: "https://example.test",
-    selector: "#name",
-    clear: true,
-    text: "synthetic",
-  };
-  const detect = { world: "accounts", expression: signInDetectionScript };
-  const login = { url: "https://example.test/alternate", open: false };
-  await expect(invoke("open", login)).rejects.toThrow("tabId alone");
-  await expect(account("open", { ...login, profileId: "other" })).rejects.toThrow("tabId alone");
-  await expect(account("open", { url: "http://example.test/" })).rejects.toThrow("HTTPS");
-  await account("open", login);
-  expect(page.url()).toBe(login.url);
-  await expect(invoke("accountType", { ...field, guardedSignIn: true })).rejects.toThrow(
-    "Accounts",
-  );
-  await expect(invoke("evaluate", detect)).rejects.toThrow("Accounts");
-  await expect(account("evaluate", { world: "accounts", expression: "1" })).rejects.toThrow(
-    "Accounts",
-  );
-  await expect(account("evaluate", detect)).resolves.toMatchObject({ origin: field.origin });
-  await expect(
-    invoke("evaluate", { expression: "typeof globalThis.__scientInstances" }),
-  ).resolves.toBe("undefined");
-  for (const op of ["accountCookies", "accountClearCookies", "accountWriteCookie"] as const)
-    await expect(account(op)).rejects.toThrow("unavailable");
-  await account("accountType", field);
-  expect(await page.locator("#name").inputValue()).toBe(field.text);
-  const history = (await account("accountHistory")) as unknown as {
-    entry: number;
-    document: string;
-  };
-  await account("accountHistory", {
-    mark: { entries: [history.entry], documents: [history.document] },
-  });
-  expect((await invoke("status")).url).toBeNull();
-  expect((await list()).tabs?.[0]?.url).toBeNull();
-  expect((await account("status")).url).toBe(login.url);
-  await expect(invoke("evaluate", { expression: "1" })).rejects.toThrow("signing in");
-  await expect(invoke("snapshot")).rejects.toThrow("signing in");
-  await page.keyboard.press("End");
-  await expect(account("accountType", field)).rejects.toThrow("person");
-  await expect(account("open", login)).rejects.toThrow("person");
-  await account("accountType", { ...field, expected: field.text, text: "" });
-  expect(await page.locator("#name").inputValue()).toBe("");
-  await account("accountHistory", { clean: history });
-  using clock = vi.spyOn(performance, "now").mockReturnValue(0);
-  await page.goto("https://example.test/next");
-  await account("evaluate", detect);
-  await expect(account("accountType", field)).rejects.toThrow("person");
-  clock.mockReturnValue(5_000);
-  await account("evaluate", detect);
-  await account("accountType", field);
-  await expect(invoke("evaluate", { expression: "1" })).rejects.toThrow("person");
-  await invoke("snapshot", { pixelsRequired: false });
-  await expect(invoke("evaluate", { expression: "1" })).resolves.toBe(1);
 });
 
 it("resolves configured standalone and managed Agent registries on the server only", async () => {
