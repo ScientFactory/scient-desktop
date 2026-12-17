@@ -14,6 +14,7 @@ import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { Button } from "../../components/ui/button";
 import { Dialog, DialogPanel, DialogPopup, DialogTitle } from "../../components/ui/dialog";
 import { toastManager } from "../../components/ui/toast";
+import { SCIENT_START_ITEM_CLASS, ScientStartItem } from "./ScientStartItem";
 
 // Merely visiting Settings or onboarding must not load or scan CLI history.
 const ProjectImportStep = lazy(() =>
@@ -27,8 +28,11 @@ export function ScientProjectImportAction({
   card,
   machine,
   settings,
+  startItem,
 }: {
   readonly settings?: boolean;
+  /** One of the items at the top of General settings. */
+  readonly startItem?: boolean;
   readonly machine?: { readonly environmentId: EnvironmentId; readonly label: string };
   readonly onImported?: () => void;
   readonly card?: boolean;
@@ -102,6 +106,18 @@ export function ScientProjectImportAction({
           <ArrowRightIcon
             aria-hidden
             className="ms-auto size-4 shrink-0 text-muted-foreground rtl:rotate-180"
+          />
+        </button>
+      ) : startItem ? (
+        <button
+          type="button"
+          disabled={!canImport}
+          onClick={() => setOpen(true)}
+          className={SCIENT_START_ITEM_CLASS}
+        >
+          <ScientStartItem
+            title={gt`Import previous work`}
+            description={gt`From Codex, Claude Code or Pi.`}
           />
         </button>
       ) : (
