@@ -8,6 +8,7 @@ import {
   useState,
   type ComponentPropsWithoutRef,
 } from "react";
+import type { TiptapEditorHTMLElement } from "@tiptap/core";
 import { afterEditorPaint } from "./afterEditorPaint";
 import { latexProseBeforeInput, latexProseCompositionEnd } from "./latexProseInput";
 import { createEditorBackgroundTask } from "./editorBackgroundTask";
@@ -125,6 +126,8 @@ export function LatexTextField({
     base: string;
     text: string;
     kept: LatexKeptRuns | null;
+    /** The editor took this text into its document; its value has not come back yet. */
+    published?: true;
   } | null>(draft === value ? null : { key: draftKey, base: value, text: draft, kept: null });
   // The text and selection before the input being read, from `beforeinput`.
   const beforeInput = useRef<{
@@ -141,6 +144,7 @@ export function LatexTextField({
     at: number;
   } | null>(null);
   const composing = useRef(false);
+  const field = useRef<HTMLTextAreaElement>(null);
   const [publication] = useState(() => createEditorBackgroundTask(180));
   const cancelJournal = useRef<(() => void) | null>(null);
   const publish = useRef(onValueChange);
@@ -165,6 +169,7 @@ export function LatexTextField({
       entry.base !== owner.current.value
     )
       return false;
+    if (entry.published) return true;
     // Only a known range is published; without one the change carries no edit.
     const fieldId = commitOn === "blur" ? id : undefined;
     const change = () =>
@@ -177,7 +182,19 @@ export function LatexTextField({
       change();
       return true;
     }
-    if (commit(change)) return true;
+    // A handler may return without writing (an invalid label, an unwritable literal): only a
+    // changed document shows the editor took the text.
+    const editor = field.current?.closest<TiptapEditorHTMLElement>(".ProseMirror")?.editor;
+    const doc = editor?.state.doc;
+    if (commit(change)) {
+      // The value echoing this text arrives with the next render. Until then nothing here is
+      // unfinished, so Save and Build that finish input in this task may proceed.
+      if (pending.current === entry && editor && editor.state.doc !== doc) {
+        pending.current = { ...entry, published: true };
+        reportDraft(id, false);
+      }
+      return true;
+    }
     // A refused edit is not kept on screen: the field shows what the source holds.
     publication.cancel();
     cancelJournal.current?.();
@@ -192,7 +209,6 @@ export function LatexTextField({
   const schedule = () => {
     if (commitOn === "idle") publication.schedule(publishPending);
   };
-  const field = useRef<HTMLTextAreaElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- installs the text selection session on the textarea DOM node until unmount
   useEffect(() => {
     const element = field.current;
@@ -287,7 +303,16 @@ export function LatexTextField({
       pending.current = null;
       reportDraft(id, false);
       journal.clear(draftKey);
-    } else if (previousValue.current !== value && pending.current === null && !composing.current) {
+    } else if (
+      previousValue.current !== value &&
+      (pending.current === null || pending.current.published) &&
+      !composing.current
+    ) {
+      // Published text the source has since replaced is no longer this field's input.
+      if (pending.current) {
+        pending.current = null;
+        journal.clear(draftKey);
+      }
       const element = field.current;
       const focused = element === document.activeElement;
       const start = element?.selectionStart ?? 0;
@@ -340,7 +365,7 @@ export function LatexTextField({
     pending.current =
       !composing.current && entry.key === draftKey && entry.base === value && text === value
         ? null
-        : { ...entry, text, kept };
+        : { key: entry.key, base: entry.base, text, kept };
     if (pending.current === null) journal.clear(draftKey);
     reportDraft(id, pending.current !== null || composing.current);
     setDraft(text);
