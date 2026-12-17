@@ -7,7 +7,12 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { exhaustedUsageWindow, providersReadingAccounts } from "./usageLimits.ts";
+import {
+  exhaustedUsageWindow,
+  providersReadingAccounts,
+  resolveNewThreadModelSelection,
+  usageEvaluationDeadlines,
+} from "./usageLimits.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 const checkedAt = "2026-09-03T11:59:00.000Z";
@@ -128,5 +133,56 @@ describe("providersReadingAccounts", () => {
 
   it("matches nothing when neither side names the account", () => {
     expect(providersReadingAccounts([local("agy-local", {})], [hubAccount({})])).toEqual([]);
+  });
+});
+
+describe("usageEvaluationDeadlines", () => {
+  const sol = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
+  const fable = { instanceId: ProviderInstanceId.make("claude"), model: "claude-fable-5-1" };
+  const spent = provider({
+    instanceId: sol.instanceId,
+    driver: ProviderDriverKind.make("codex"),
+    models: [{ slug: sol.model, name: "Sol", isCustom: false, capabilities: null }],
+    usageLimits: { checkedAt, windows: [quota("five_hour", 100)] },
+  });
+  const replacement = (usageLimits: ServerProviderUsageLimits) =>
+    provider({
+      instanceId: fable.instanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      models: [{ slug: fable.model, name: "Fable", isCustom: false, capabilities: null }],
+      usageLimits,
+    });
+  const resolve = (claude: ServerProvider, at: number) =>
+    resolveNewThreadModelSelection({
+      defaultSelection: sol,
+      fallbackSelection: fable,
+      providers: [spent, claude],
+      now: at,
+    }).selection;
+
+  it.each([
+    ["an hour after its check", { checkedAt, windows: [quota("five_hour", 40)] }],
+    [
+      "an hour after its fetch",
+      {
+        checkedAt,
+        windows: [
+          { ...quota("five_hour", 40), status: "ok" as const, fetchedAt: "2026-09-03T11:50:00Z" },
+        ],
+      },
+    ],
+    [
+      "at a window reset",
+      { checkedAt, windows: [{ ...quota("five_hour", 40), resetsAt: "2026-09-03T12:10:00Z" }] },
+    ],
+  ])("the replacement's reading expires %s", (_name, usageLimits) => {
+    const claude = replacement(usageLimits);
+    const next = Math.min(
+      ...[spent, claude].flatMap(usageEvaluationDeadlines).filter((deadline) => deadline > now),
+    );
+    expect(resolve(claude, now)).toEqual(fable);
+    expect(resolve(claude, next - 1)).toEqual(fable);
+    // An unconfirmed replacement no longer stands in for the spent default.
+    expect(resolve(claude, next)).toEqual(sol);
   });
 });

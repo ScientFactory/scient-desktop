@@ -197,7 +197,7 @@ describe("EnvironmentThreads (Scient)", () => {
 
       expect(state.status).toBe("cached");
       expect(Option.getOrThrow(state.data)).toEqual(CACHED);
-      expect(Option.getOrThrow(state.error)).toBe("Failed to load orchestration V2 thread");
+      expect(Option.getOrThrow(state.error).detail).toBe("Failed to load orchestration V2 thread");
       expect(yield* Ref.get(warm.removed)).toEqual([]);
     }),
   );

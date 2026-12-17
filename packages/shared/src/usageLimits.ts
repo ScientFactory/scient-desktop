@@ -460,6 +460,31 @@ export function resolveUsageLimitFallback(input: {
   };
   return findAutomatic(true) ?? (input.requireReplacementQuota ? undefined : findAutomatic(false));
 }
+
+/**
+ * The epoch-ms times at which `evaluateRouteQuota` can change for `provider` without a new
+ * reading: a window reaching its reset turns unknown, and so does a reading growing stale.
+ */
+export function usageEvaluationDeadlines(provider: ServerProvider | undefined): number[] {
+  const limits = provider?.usageLimits;
+  if (!limits || limits.unavailable !== undefined) return [];
+  const isScient = provider.driver === "scient";
+  const checkedAt = parseEpochMs(limits.checkedAt);
+  const deadlines: number[] = [];
+  for (const window of limits.windows) {
+    const resetsAt = parseEpochMs(window.resetsAt);
+    if (resetsAt !== null) deadlines.push(resetsAt);
+    if (window.fetchedAt !== undefined) {
+      const fetchedAt = parseEpochMs(window.fetchedAt);
+      const maxAge = isScient ? SCIENT_USAGE_MAX_AGE_MS : USAGE_READING_MAX_AGE_MS;
+      // A reading is fresh while its age is at most `maxAge`, so it turns stale 1 ms later.
+      if (fetchedAt !== null) deadlines.push(fetchedAt + maxAge + 1);
+    } else if (!isScient && checkedAt !== null) {
+      deadlines.push(checkedAt + USAGE_READING_MAX_AGE_MS + 1);
+    }
+  }
+  return deadlines;
+}
 // SCIENT-FORK:END
 
 export function resolveNewThreadModelSelection(input: {

@@ -77,15 +77,21 @@ const controls = vi.hoisted(
 );
 
 // The route and its real web/shared atoms stay mounted; only the heavy chat
-// presentation and the external connection transport are replaced.
+// presentation and the external connection transport are replaced. As in the app's runtime,
+// the shared client state (thread details, shells, servers) runs over that transport.
 vi.mock("../connection/runtime", async () => {
   const { Atom } = await import("effect/reactivity");
   const Layer = await import("effect/Layer");
+  const ClientState = await import("@t3tools/client-runtime/state/client-state");
+  const SecureRandom = await import("effect/crypto/SecureRandom");
   return {
     connectionAtomRuntime: Atom.runtime(
       Layer.suspend(() => {
         if (!controls.layer) throw new Error("Route transport was not initialized");
-        return controls.layer;
+        return ClientState.layer({}).pipe(
+          Layer.provideMerge(controls.layer),
+          Layer.provideMerge(SecureRandom.layerWebCrypto),
+        );
       }),
     ),
   };

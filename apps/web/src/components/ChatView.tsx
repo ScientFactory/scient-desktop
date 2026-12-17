@@ -21,7 +21,11 @@ import {
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import {
+  resolveNewThreadModelSelection,
+  // SCIENT-FORK: quota freshness deadlines.
+  usageEvaluationDeadlines,
+} from "@t3tools/shared/usageLimits";
 import { readThreadProjection } from "../state/entities";
 import { deriveTimelineEntriesFromVisibleTurnItemsWithState } from "../session-logic";
 import { Button } from "./ui/button";
@@ -1232,6 +1236,8 @@ function ChatViewContent(props: ChatViewProps) {
         const resetsAtMs = Date.parse(window.resetsAt);
         if (Number.isFinite(resetsAtMs)) deadlines.push(resetsAtMs);
       }
+      // SCIENT-FORK: Scient's evaluation also changes when a reading goes stale or any window resets.
+      deadlines.push(...usageEvaluationDeadlines(provider));
     }
     return deadlines;
   })();

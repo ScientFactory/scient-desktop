@@ -58,8 +58,11 @@ const INLINE_CODE_POSITION_PATTERN = /(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+)?(?:-L?
 const POSITION_ONLY_PATTERN = /^\d+(?::\d+|-\d+)?$/;
 
 const INLINE_CODE_WHITESPACE_PATTERN = /\s/;
-// SCIENT-FORK: `%` admits percent-encoded names (`docs/My%20File.md`); the decoded name is checked below.
-const INLINE_CODE_RELATIVE_PATH_CHARACTER_PATTERN = /^[A-Za-z0-9._:/%-]+$/;
+// SCIENT-FORK:START — `%` admits percent-encoded names (`docs/My%20File.md`); the decoded name is
+// checked below. `$` admits route files (`routes/$threadId.tsx`); a leading shell variable is
+// rejected before this check.
+const INLINE_CODE_RELATIVE_PATH_CHARACTER_PATTERN = /^[A-Za-z0-9._:/%$-]+$/;
+// SCIENT-FORK:END
 
 // Inline code with spaces is a file only when it is absolute and every word is a plain name:
 // `/Users/me/Mobile Documents/a - b.md` is, `/usr/bin/python3 -m venv .venv` (a flag) is not.

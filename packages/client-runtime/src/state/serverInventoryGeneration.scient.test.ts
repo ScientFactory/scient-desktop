@@ -20,6 +20,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { vi } from "vite-plus/test";
 
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
@@ -116,7 +117,12 @@ const makeInventoryHarness = Effect.fn("TestInventory.makeHarness")(function* (
     Effect.provideService(effect, EnvironmentSupervisor, supervisor);
   const followStream: EnvironmentRegistry["Service"]["followStream"] = (_id, stream) =>
     Stream.provideService(stream, EnvironmentSupervisor, supervisor);
+  // EnvironmentServers clears its fetched lists when an environment leaves `entries`.
+  const entries = yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
+    new Map([[TARGET.environmentId, { target: TARGET, enabled: true, profile: Option.none() }]]),
+  );
   const environments = EnvironmentRegistry.of({
+    entries,
     run,
     followStream,
   } as EnvironmentRegistry["Service"]);

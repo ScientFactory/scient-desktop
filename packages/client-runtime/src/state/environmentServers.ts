@@ -472,7 +472,6 @@ export function resolveServerConfigValue(
 // SCIENT-FORK:START — the workspace snapshot helpers live in providerWorkspaceSnapshots.ts.
 export {
   type FetchedWorkspaceSnapshot,
-  recordFetchedWorkspaceInventory,
   recordFetchedWorkspaceSnapshot,
   withFetchedWorkspaceSnapshots,
 } from "./providerWorkspaceSnapshots.ts";

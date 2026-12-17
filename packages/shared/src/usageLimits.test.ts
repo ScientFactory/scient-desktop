@@ -141,17 +141,32 @@ describe("new thread model fallback", () => {
     ["with only a monthly spend cap", [monthlySpend], monthlySpend, null],
   ] as const)("resolves a Claude default %s", (_name, windows, expectedWindow, resetsAt) => {
     const claude = { ...available, usageLimits: { checkedAt: available.checkedAt, windows } };
+    // SCIENT-FORK:START — Scient replaces a default only with an instance that advertises the
+    // model and has confirmed quota, and reports which window blocked the default.
+    const replacement = provider({
+      models: limited.models,
+      usageLimits: { checkedAt: limited.checkedAt, windows: [window] },
+    });
     const result = resolveNewThreadModelSelection({
       defaultSelection: fallback,
       fallbackSelection: selection,
-      providers: [claude, provider({})],
+      providers: [claude, replacement],
       now,
     });
     expect(result).toEqual(
       expectedWindow
-        ? { selection, fallback: { provider: claude, resetsAt } }
+        ? {
+            selection,
+            fallback: {
+              provider: claude,
+              window: expectedWindow,
+              limitLabel: `claudeAgent · ${expectedWindow.label}`,
+              resetsAt,
+            },
+          }
         : { selection: fallback, fallback: null },
     );
+    // SCIENT-FORK:END
     expect(exhaustedUsageWindow(claude, now)).toEqual(expectedWindow);
   });
   it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
