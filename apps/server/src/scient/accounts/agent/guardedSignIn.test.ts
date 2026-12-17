@@ -2442,6 +2442,7 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
           pin: "1234",
           key: "otpauth://totp/HUJI?secret=JBSWY3DPEHPK3PXP&period=60",
           sample: "",
+          email: "reader@mail.huji.ac.il",
         },
       };
       const events: unknown[] = [];
@@ -2475,6 +2476,8 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
                   expect(input.details).toMatchObject({
                     hujiOtp: 60,
                     sites: ["huji.ac.il", origin],
+                    // regression: setup asked for the address again every time.
+                    username: "reader@mail.huji.ac.il",
                   });
                   saved.push(input.name);
                   return {

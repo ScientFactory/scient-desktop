@@ -388,7 +388,11 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
     updatedAt: account.updatedAt,
   });
   expect(browser.saved.at(-1)).toMatchObject({
-    hujiSetup: { id: "023456789", sealed: "synthetic-capture" },
+    hujiSetup: {
+      id: "023456789",
+      sealed: "synthetic-capture",
+      email: "reader@mail.huji.ac.il",
+    },
   });
   expect(browser.saved.at(-1)).not.toHaveProperty("hujiSetup.sample");
   await expect
@@ -649,6 +653,7 @@ it("prefills an editable ID for the same HUJI version and discards edits when th
     <HujiSetup
       environmentId={EnvironmentId.make("synthetic")}
       account={row}
+      snapshot={{ ...emptySnapshot, accounts: [row] }}
       canEnroll
       accountsProtocol={10}
       onSaved={() => undefined}
@@ -690,6 +695,43 @@ it("prefills an editable ID for the same HUJI version and discards edits when th
   await expect.element(page.getByRole("alert")).toHaveTextContent("Could not reach the server.");
   await expect.element(input).toHaveValue("");
   expect(enrollHuji).toHaveBeenCalledTimes(1);
+});
+
+it("offers the HUJI address of the account's browser profile", async () => {
+  const account: AccountSummary = {
+    accountId: AccountId.make("acc_synthetic01"),
+    name: "Example library",
+    details: { kind: "website", sites: ["huji.ac.il"], profileId: "work" },
+    secrets: {},
+    controls: defaultAccountControls("website"),
+    status: "ready",
+    createdAt: "2026-10-26T00:00:00.000Z",
+    updatedAt: "2026-10-26T00:00:00.000Z",
+  };
+  const google: AccountSummary = {
+    ...account,
+    accountId: AccountId.make("acc_synthetic02"),
+    details: {
+      kind: "website",
+      sites: ["google.com"],
+      profileId: "work",
+      username: "reader@mail.huji.ac.il",
+    },
+  };
+  using _bridge = stubGlobal("desktopBridge", { accounts: { enrollHuji: vi.fn() } });
+  await using _screen = await render(
+    <HujiSetup
+      environmentId={EnvironmentId.make("synthetic")}
+      account={account}
+      snapshot={{ ...emptySnapshot, accounts: [account, google] }}
+      canEnroll
+      accountsProtocol={10}
+      onSaved={() => undefined}
+      onClose={() => undefined}
+    />,
+  );
+  await page.getByRole("button", { name: /Continue with HUJI/ }).click();
+  await expect.element(page.getByText("reader@mail.huji.ac.il")).toBeVisible();
 });
 
 it("only requests a verification code on demand and hides it on blur", async () => {

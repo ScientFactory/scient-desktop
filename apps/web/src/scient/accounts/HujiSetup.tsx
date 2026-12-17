@@ -7,6 +7,7 @@ import {
   ACCOUNTS_PROTOCOL_10,
   ACCOUNTS_PROTOCOL_11,
   ThreadId,
+  type AccountsSnapshot,
   type AccountSummary,
   type EnvironmentId,
 } from "@t3tools/contracts";
@@ -42,6 +43,7 @@ import { useSignIn } from "./useSignIn";
 import { readImageQr } from "./imageQr";
 import { useAccountCommand } from "./useAccounts";
 import { accountsState } from "./accountsState";
+import { suggestedHujiEmail } from "./accountsView";
 
 const numericField = "mx-auto max-w-56 [&_input]:text-center";
 
@@ -49,6 +51,7 @@ type Stage = "start" | "enroll" | "existing" | "review";
 type Capture = { sealed: string; hasPin: boolean; needsSample?: boolean; trialId?: string };
 export function HujiSetup({
   account,
+  snapshot,
   environmentId,
   onClose,
   onSaved,
@@ -56,6 +59,7 @@ export function HujiSetup({
   accountsProtocol,
 }: {
   account: AccountSummary;
+  snapshot: AccountsSnapshot;
   environmentId: EnvironmentId;
   onClose: () => void;
   onSaved: () => void;
@@ -89,10 +93,7 @@ export function HujiSetup({
   const key = useRef<HTMLInputElement>(null);
   const qr = useRef("");
   const file = useRef<HTMLInputElement>(null);
-  const username = account.details.kind === "website" ? (account.details.username ?? "") : "";
-  const [email, setEmail] = useState(
-    /^\S+@(?:[a-z0-9-]+\.)*huji\.ac\.il$/i.test(username) ? username : "",
-  );
+  const [email, setEmail] = useState(() => suggestedHujiEmail(snapshot, account));
   const [editEmail, setEditEmail] = useState(!email);
   const [needsSample, setNeedsSample] = useState(false);
   const [showPin, setShowPin] = useState(false);
@@ -108,7 +109,7 @@ export function HujiSetup({
     setShowPin(false);
     setHasQr(false);
     setNeedsSample(false);
-    const suggested = /^\S+@(?:[a-z0-9-]+\.)*huji\.ac\.il$/i.test(username) ? username : "";
+    const suggested = suggestedHujiEmail(snapshot, account);
     setEmail(suggested);
     setEditEmail(!suggested);
     setStep("start");
@@ -272,7 +273,7 @@ export function HujiSetup({
           id: value,
           ...(fixed ? { pin: fixed } : {}),
           ...(code ? { sample: code } : {}),
-          ...(capture ? { sealed: capture.sealed } : { key: setupKey! }),
+          ...(capture ? { sealed: capture.sealed, email: email.trim() } : { key: setupKey! }),
         },
       },
       { quiet: true },

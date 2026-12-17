@@ -584,8 +584,9 @@ to add another. Choose **Sign in automatically** beside Hebrew University of Jer
 If you’ve already set it up, choose **Manage sign-in**. If a code was refused, choose **Fix sign-in**.
 
 - Choose **Continue with HUJI**, confirm your university email and enter your nine-digit
-  **ID number (ת״ז)**. After a successful setup, Scient fills in the saved ID for this
-  login. You can edit it before continuing. Select **Continue**.
+  **ID number (ת״ז)**. Scient suggests the HUJI email it knows from this login or your connected
+  browser profiles. After a successful setup, it fills in the saved email and ID for this
+  login. You can edit both before continuing. Select **Continue**.
   On HUJI’s page, select **Send verification code**. Enter the code sent to your phone or email.
   If your device suggests a code, you can select it. On a Mac, **Open Messages** switches to Messages.
   Return to HUJI to enter the code yourself. Scient doesn’t search your inbox during setup.

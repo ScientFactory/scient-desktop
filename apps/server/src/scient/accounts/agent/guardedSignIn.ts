@@ -33,6 +33,7 @@ import {
   HUJI_SIGN_IN_FIELDS,
   universityPassword,
   hujiSetupDetails,
+  withHujiEmail,
 } from "@t3tools/shared/scientLoginIdentity";
 import { accountHandoffInstruction } from "@t3tools/shared/scientSignInPage";
 import {
@@ -1164,7 +1165,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       {
         accountId,
         name: account.name,
-        details,
+        details: withHujiEmail(details, draft.email),
         secrets: {
           hujiId: { type: "scient", value: draft.id },
           hujiPin: { type: "scient", value: draft.pin },

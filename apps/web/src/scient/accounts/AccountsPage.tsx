@@ -2392,6 +2392,7 @@ function AccountsContent({
         <HujiSetup
           key={guided.accountId}
           account={guided}
+          snapshot={snapshot}
           accountsProtocol={snapshot.accountsProtocol ?? 0}
           environmentId={environmentId}
           canEnroll={localEnrollment}

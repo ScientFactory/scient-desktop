@@ -1,5 +1,5 @@
 import { msg, plural, part } from "gt-react";
-import { loginUserKey } from "@t3tools/shared/scientLoginIdentity";
+import { hujiEmail, loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 import * as Schema from "effect/Schema";
 import {
   ACCOUNT_CONNECTION_THREAD,
@@ -777,6 +777,34 @@ export function profileAddressDomain(
 ) {
   const record = snapshot?.profiles.find((profile) => profile.profileId === profileId);
   return record?.source?.email?.split("@")[1];
+}
+
+/**
+ * The HUJI address to offer for an account: its own, else the only one known in its browser
+ * profile, else the only one in any profile. Two different addresses are the person's to choose.
+ */
+export function suggestedHujiEmail(
+  snapshot: Pick<AccountsSnapshot, "accounts" | "profiles">,
+  account: AccountSummary,
+) {
+  const { details } = account;
+  if (details.kind !== "website") return "";
+  if (hujiEmail(details.username)) return details.username;
+  const only = (profileId?: string) => {
+    const found = new Map<string, string>();
+    const add = (profile: string, email: string | undefined) => {
+      if (hujiEmail(email) && (profileId === undefined || profile === profileId))
+        found.set(email.toLowerCase(), email);
+    };
+    for (const record of snapshot.profiles) add(record.profileId, record.source?.email);
+    for (const row of snapshot.accounts)
+      if (row.details.kind === "website")
+        add(row.details.profileId ?? DEFAULT_BROWSER_PROFILE_ID, row.details.username);
+    return found;
+  };
+  const here = only(details.profileId ?? DEFAULT_BROWSER_PROFILE_ID);
+  const known = here.size > 0 ? here : only();
+  return known.size === 1 ? [...known.values()][0]! : "";
 }
 
 /** The sites a browser profile's saved sign-ins are for. */

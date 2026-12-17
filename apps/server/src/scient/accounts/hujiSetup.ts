@@ -183,6 +183,7 @@ export const prepareHuji = Effect.fn("Accounts.prepareHuji")(function* (
           updatedAt: setup.updatedAt,
           key,
           pin: data.pin,
+          ...(setup.email === undefined ? {} : { email: setup.email }),
           ...(data.seal
             ? { capture: { sealId: data.seal.sealId, end: data.seal.at + lifetime } }
             : {}),

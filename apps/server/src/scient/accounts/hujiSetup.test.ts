@@ -46,6 +46,7 @@ it.effect("binds a HUJI capture to the login, ID, revision and time, and consume
       hujiSetup: {
         id,
         updatedAt,
+        email: "reader@mail.huji.ac.il",
         sample: token.generate({ timestamp: now }),
         sealed: sealPageSecrets(
           key,
@@ -107,6 +108,7 @@ it.effect("binds a HUJI capture to the login, ID, revision and time, and consume
     }
     const prepared = yield* prepareHuji(valid, key);
     expect(prepared.hujiSetup?.key === token.toString()).toBe(true);
+    expect(prepared.hujiSetup?.email).toBe("reader@mail.huji.ac.il");
     const conflict = new AccountsError({ reason: "conflict", message: "Busy." });
     expect(reportHujiFailure(prepared, conflict).resetHujiSetup).toBeUndefined();
     const retry = yield* prepareHuji(

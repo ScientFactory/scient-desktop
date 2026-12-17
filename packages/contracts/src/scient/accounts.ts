@@ -1644,6 +1644,8 @@ export const AccountSignInAsPersonInput = Schema.Struct({
       key: Schema.optional(Schema.String.check(Schema.isMaxLength(8192))),
       sealed: Schema.optional(Schema.String.check(Schema.isMaxLength(100_000))),
       sample: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{6}$/))),
+      /** The address the enrollment used, kept with the login once the setup works. */
+      email: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
     }),
   ),
   accountId: AccountId,

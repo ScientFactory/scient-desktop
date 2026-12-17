@@ -2299,7 +2299,9 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   A failed profile sign-in leaves the setup saved. Older servers only run the trial.
   On a HUJI membership `hujiOtp` chooses the enrolled interval. Dedicated `hujiId`, `hujiPin` and
   `hujiKey` stay in Scient. Only the HUJI ID and OTP form receives the numeric ID and combined code.
-  The login username continues to identify the password and its shared copies.
+  The login username continues to identify the password and its shared copies. A successful
+  guided setup saves the confirmed HUJI email there, unless the login has another kind of
+  username or shares its password.
   Clearing the method requires `removeHujiOtp`. Clearing sharing requires an explicit empty list.
   This path skips password capture and proof, even after a handoff. The engine marks an
   actual saved HUJI submission separately. For the matching account version, the service

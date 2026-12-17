@@ -1290,6 +1290,7 @@ export function AccountDialog({
                                 key={account.accountId}
                                 environmentId={environmentId}
                                 account={currentAccount}
+                                snapshot={snapshot}
                                 accountsProtocol={snapshot.accountsProtocol ?? 0}
                                 canEnroll={
                                   local &&
