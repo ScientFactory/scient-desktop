@@ -938,7 +938,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 // SCIENT-FORK:START — the path shows compactly, with its full path on hover.
                 <TracePathLabel
                   text={previewText}
-                  path={workEntryPathPresentation(workEntry, workspaceRoot)}
+                  path={workEntryPathPresentation(workEntry, workspaceRoot, m)}
                 />
                 // SCIENT-FORK:END
               )}

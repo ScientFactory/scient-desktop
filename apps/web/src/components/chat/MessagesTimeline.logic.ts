@@ -204,8 +204,12 @@ function workEntryReadRawPaths(entry: WorkLogEntry): readonly string[] {
 
 // SCIENT-FORK:START — a trace heading names its path compactly, with the full path on hover
 // (scient/presentation/compactPathLabel.ts).
-export function workEntryPathPresentation(entry: WorkLogEntry, workspaceRoot: string | undefined) {
-  return traceEntryPathPresentation(entry, workspaceRoot, workEntryReadRawPaths);
+export function workEntryPathPresentation(
+  entry: WorkLogEntry,
+  workspaceRoot: string | undefined,
+  resolve: MessageResolver = mSource,
+) {
+  return traceEntryPathPresentation(entry, workspaceRoot, workEntryReadRawPaths, resolve);
 }
 // SCIENT-FORK:END
 
@@ -247,7 +251,7 @@ export function workEntryDisplayLabel(
     if (searchLabel) return searchLabel;
   }
   // SCIENT-FORK:START — read and changed-file paths read compactly (scient/presentation/compactPathLabel.ts).
-  const path = workEntryPathPresentation(entry, workspaceRoot);
+  const path = workEntryPathPresentation(entry, workspaceRoot, resolve);
   if (path) return path.text;
   // SCIENT-FORK:END
   const providerRetry =
