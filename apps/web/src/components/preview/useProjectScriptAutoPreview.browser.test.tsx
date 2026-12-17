@@ -6,25 +6,35 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";
 import type { OpenPreviewMutation } from "~/browser/openFileInPreview";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { readThreadPreviewState, resetPreviewStateForTests } from "~/previewStateStore";
+import {
+  readThreadPreviewState,
+  resetPreviewStateForTests,
+  updatePreviewServerSnapshot,
+} from "~/previewStateStore";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 
 import { useProjectScriptAutoPreview } from "./useProjectScriptAutoPreview";
 
 const mocks = vi.hoisted(() => ({
   servers: [] as ReadonlyArray<DiscoveredLocalServer>,
+  // The hook watches an environment's ports only while a launch waits for its server.
+  watchedEnvironmentId: null as string | null,
   recordVisitForThread: vi.fn(),
   toast: vi.fn(),
 }));
 
 vi.mock("~/portDiscoveryState", () => ({
-  useDiscoveredPortsState: () => ({ servers: mocks.servers, configuredUrlProbing: false }),
+  useDiscoveredPortsState: (environmentId: string | null) => {
+    mocks.watchedEnvironmentId = environmentId;
+    return { servers: mocks.servers, configuredUrlProbing: false };
+  },
 }));
 vi.mock("~/browserHistoryStore", () => ({
   recordVisitForThread: mocks.recordVisitForThread,
@@ -76,6 +86,7 @@ function deferredOpen() {
 
 function setup(openPreview: OpenPreviewMutation<never>) {
   mocks.servers = [];
+  mocks.watchedEnvironmentId = null;
   mocks.recordVisitForThread.mockReset();
   mocks.toast.mockReset();
   resetPreviewStateForTests();
@@ -83,19 +94,15 @@ function setup(openPreview: OpenPreviewMutation<never>) {
   const previous = useRightPanelStore.getState();
   useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
   let launch: ReturnType<typeof useProjectScriptAutoPreview> | undefined;
-  function Owner({
+  function Launcher({
     activeThreadRef = threadRef,
-    sessions = {},
     canFocus = true,
   }: {
     activeThreadRef?: ScopedThreadRef | null;
-    sessions?: Readonly<Record<string, PreviewSessionSnapshot>>;
     canFocus?: boolean;
   }) {
     const open = useProjectScriptAutoPreview({
       activeThreadRef,
-      activeTabId: null,
-      sessions,
       openPreview,
       canFocusPreview: () => canFocus,
     });
@@ -105,7 +112,11 @@ function setup(openPreview: OpenPreviewMutation<never>) {
     return null;
   }
   return {
-    Owner,
+    Owner: (props: ComponentProps<typeof Launcher>) => (
+      <AppAtomRegistryProvider>
+        <Launcher {...props} />
+      </AppAtomRegistryProvider>
+    ),
     launch: (url: string) => {
       if (!launch) throw new Error("The preview owner did not mount");
       return launch(script(url), threadRef);
@@ -182,8 +193,7 @@ describe("project-script preview launch ownership", () => {
       const oldOpening = fixture.launch("https://example.test/older");
       await older.entered;
       const existing = snapshot("existing", "https://example.test/existing");
-      const sessions = plan === "focus" ? { existing } : {};
-      await screen.rerender(<fixture.Owner sessions={sessions} />);
+      if (plan === "focus") await act(() => updatePreviewServerSnapshot(threadRef, existing));
       await act(() =>
         fixture.launch(
           plan === "focus" ? "https://example.test/existing" : "http://localhost:5173/",
@@ -193,7 +203,9 @@ describe("project-script preview launch ownership", () => {
       older.receipt.resolve(AsyncResult.success(snapshot("older", "https://example.test/older")));
       await act(() => oldOpening);
       expect(selectedSurface()).toEqual(surfaceAfterLaunch);
-      expect(readThreadPreviewState(threadRef).snapshot).toBeNull();
+      expect(Object.keys(readThreadPreviewState(threadRef).sessions)).toEqual(
+        plan === "focus" ? ["existing"] : [],
+      );
       expect(mocks.recordVisitForThread).not.toHaveBeenCalled();
       if (plan === "wait") {
         mocks.servers = [
@@ -222,6 +234,30 @@ describe("project-script preview launch ownership", () => {
       expect(mocks.toast).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    { change: "page update", waits: true },
+    { change: "new tab", waits: false },
+  ])("keeps waiting for the server after a $change: $waits", async ({ change, waits }) => {
+    using _bridge = stubGlobal("desktopBridge", { preview: {} });
+    using fixture = setup(vi.fn<OpenPreviewMutation<never>>());
+    await using _screen = await render(<fixture.Owner />, { router: false });
+    const shown = snapshot("shown", "https://example.test/shown");
+    await act(() => updatePreviewServerSnapshot(threadRef, shown));
+    await act(() => fixture.launch("http://localhost:5173/"));
+    expect(selectedSurface()).toMatchObject({ kind: "preview", resourceId: "shown" });
+    expect(mocks.watchedEnvironmentId).toBe(threadRef.environmentId);
+
+    await act(() =>
+      updatePreviewServerSnapshot(
+        threadRef,
+        change === "new tab"
+          ? snapshot("opened", "https://example.test/opened")
+          : { ...shown, canGoBack: true },
+      ),
+    );
+    expect(mocks.watchedEnvironmentId).toBe(waits ? threadRef.environmentId : null);
+  });
 
   it.each(["selection", "pending-save", "unmount"] as const)(
     "does not publish a late acknowledgement after %s departure",

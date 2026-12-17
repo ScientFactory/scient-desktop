@@ -322,7 +322,6 @@ import {
 } from "../rightPanelStore";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
 // SCIENT-FORK:START
-import { useThreadPreviewState } from "../previewStateStore";
 import { useBrowserHistoryProjectLink } from "~/scient/browser/useBrowserHistoryProjectLink";
 import { renameInTabHistory, useRightPanelTabHistory } from "~/scient/rightPanel/tabHistory";
 import { PanelFilesLayout } from "~/scient/rightPanel/PanelFilesColumn";
@@ -1664,8 +1663,6 @@ function ChatViewContent(props: ChatViewProps) {
   const shouldUsePlanSidebarSheet =
     rightPanelState.maximized !== true &&
     (recordingPanelActive ? !recordingSplitFits : prefersPlanSidebarSheet);
-  // Project-script auto-preview and duplicating a browser tab read the thread's preview sessions.
-  const activePreviewState = useThreadPreviewState(activeThreadRef);
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   // SCIENT-FORK:END
   const activePreviewMiniPlayer = usePreviewMiniPlayerStore((state) =>
@@ -1927,8 +1924,6 @@ function ChatViewContent(props: ChatViewProps) {
   // SCIENT-FORK:END
   const openProjectScriptPreview = useProjectScriptAutoPreview({
     activeThreadRef,
-    activeTabId: activePreviewState.activeTabId,
-    sessions: activePreviewState.sessions,
     openPreview,
     canFocusPreview: () =>
       (activeWorkspaceKey === null ||
@@ -4252,7 +4247,6 @@ function ChatViewContent(props: ChatViewProps) {
     browserAvailable,
     runAfterPendingFileSave,
     openPreview,
-    previewSessions: activePreviewState.sessions,
     addTerminal: addTerminalSurfaceStable,
   });
   // SCIENT-FORK:END
