@@ -16,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
-import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapterSupport.ts";
 import { CommandReceiptStoreV2 } from "../CommandReceiptStore.ts";
 import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";

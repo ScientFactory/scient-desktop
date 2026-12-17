@@ -45,6 +45,7 @@ import {
   inventoryProvider,
   inventorySnapshot,
 } from "./providerWorkspaceSnapshots.scient.fixture.ts";
+import * as EnvironmentServers from "./environmentServers.ts";
 import { createServerEnvironmentAtoms } from "./server.ts";
 
 type RefreshInput = EnvironmentRpcInput<typeof WS_METHODS.serverRefreshProviders>;
@@ -133,10 +134,15 @@ const makeInventoryHarness = Effect.fn("TestInventory.makeHarness")(function* (
     clearVcsRefs: () => Effect.void,
     clear: () => Effect.void,
   });
+  // Refresh replies reach the per-environment server state, as in the app's client runtime.
   const runtime = Atom.runtime(
-    Layer.merge(
-      Layer.succeed(EnvironmentRegistry, environments),
-      Layer.succeed(EnvironmentCacheStore, cache),
+    EnvironmentServers.layer({}).pipe(
+      Layer.provideMerge(
+        Layer.merge(
+          Layer.succeed(EnvironmentRegistry, environments),
+          Layer.succeed(EnvironmentCacheStore, cache),
+        ),
+      ),
     ),
   );
   const initialConfig = Atom.make(initial);

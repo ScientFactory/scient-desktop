@@ -13,15 +13,17 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
-  makePiDriver,
   makePiAdapter,
   type PiAdapterOptions,
   piContinuationRequestsIfProvided,
+} from "@t3tools/provider-pi/server";
+import {
+  makePiDriver,
   piMaintenanceResolver,
   type PiDriverEnv,
   type PiRuntimeResolution,
   type PiRuntimeResolverInput,
-} from "@t3tools/provider-pi/server";
+} from "@t3tools/provider-pi/server/driver";
 import type { PiSettings } from "@t3tools/provider-pi/settings";
 import * as Effect from "effect/Effect";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";

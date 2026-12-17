@@ -18,6 +18,10 @@ yourself, for example `npm install -g @opencode/cli`. Then refresh provider stat
 Scient's update button updates whichever package you have installed. It never
 switches a 1.x install to 2.x.
 
+When you steer an active turn in OpenCode 2, Scient asks OpenCode to move blocking shell
+commands and eligible Code Mode scripts to the background. OpenCode can then read your message
+while the work continues. Queuing a message leaves the work in the foreground.
+
 OpenCode 2 converts the shared OpenCode database to its own format the first time it
 runs. Don't run OpenCode 1.x and 2.x side by side on the same machine. Threads you
 started on 1.x continue on 2.x.

@@ -57,8 +57,10 @@ import {
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import * as DelegateLaunchesTestkit from "./DelegateLaunches.scient.testkit.ts";
 
 const executionLayer = RunExecutionService.layer.pipe(
+  Layer.provide(DelegateLaunchesTestkit.layerPassThrough),
   Layer.provide(ThreadViewers.layer),
   Layer.provide(NodeServices.layer),
 );

@@ -483,6 +483,7 @@ it.layer(layerAllRegisteredTools)("ScientToolFacts", (it) => {
 
         const codexParams = CodexAdapter.codexThreadRuntimeParams({
           backgroundCompaction: false,
+          lateBackgroundCompaction: false,
           threadId: null,
           mcpSession: {
             environmentId: EnvironmentId.make("env-tool-facts"),

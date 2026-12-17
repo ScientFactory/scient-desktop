@@ -41,6 +41,7 @@ import {
 import { buildScientRuntimeInstructions } from "../../provider/ScientRuntimeInstructions.ts";
 import { buildScientAwareness } from "../../provider/ScientAwareness.ts";
 import * as CodexAdapter from "../Adapters/CodexAdapter.ts";
+import * as CodexAdapterSupport from "../Adapters/CodexAdapterSupport.ts";
 import { CodexOrchestratorReplayHarness } from "../Adapters/CodexAdapter.testkit.ts";
 import { OrchestrationEffectWorkerV2 } from "../EffectWorker.ts";
 import { EffectOutboxV2 } from "../EffectOutbox.ts";
@@ -791,7 +792,7 @@ it.live.each(
           Effect.promise((signal) => gate.beforeEmit(entry.label, signal)),
       });
       let clientOpens = 0;
-      const factoryLayer = Layer.succeed(CodexAdapter.CodexAppServerClientFactory, {
+      const factoryLayer = Layer.succeed(CodexAdapterSupport.CodexAppServerClientFactory, {
         open: (input) =>
           Effect.gen(function* () {
             clientOpens++;
@@ -816,7 +817,7 @@ it.live.each(
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapterOpenSessionError({
-                    driver: CodexAdapter.CODEX_DRIVER_KIND,
+                    driver: CodexAdapterSupport.CODEX_DRIVER_KIND,
                     providerSessionId: input.providerSessionId,
                     cause,
                   }),
@@ -1291,7 +1292,7 @@ it.live.each(
               source.providerThreads[0]!.providerSessionId,
             );
             assert.equal(batch.owner.providerInstanceId, modelSelection.instanceId);
-            assert.equal(batch.owner.driver, CodexAdapter.CODEX_DRIVER_KIND);
+            assert.equal(batch.owner.driver, CodexAdapterSupport.CODEX_DRIVER_KIND);
             assert.equal(batch.owner.nativeThreadId, nativeThreadId);
             assert.equal(batch.owner.nativeTurnId, nativeTurnId);
             const capturedItem = batch.events.find((event) => event.type === "turn_item.updated");

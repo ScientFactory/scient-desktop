@@ -1,5 +1,8 @@
 import { ProviderDriverKind } from "@t3tools/contracts";
-import { makeOpenCodeDriver, type OpenCodeDriverEnv } from "@t3tools/provider-opencode/server";
+import {
+  makeOpenCodeDriver,
+  type OpenCodeDriverEnv,
+} from "@t3tools/provider-opencode/server/driver";
 import {
   ProviderAdapterTurnStartError,
   type ProviderAdapterTurnInput,

@@ -34,8 +34,6 @@ const USAGE_READING_MAX_AGE_MS = 60 * MINUTE;
 const SCIENT_USAGE_MAX_AGE_MS = 20 * MINUTE;
 const USAGE_CACHE_LAG_MAX_MS = 15 * MINUTE;
 
-const scopeToken = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/gu, "_");
-
 function parseEpochMs(iso: string | undefined): number | null {
   if (iso === undefined) return null;
   const parsed = Date.parse(iso);
@@ -70,10 +68,7 @@ function windowAppliesToModel(
   }
   switch (provider?.driver) {
     case "claudeAgent":
-      if (window.id.startsWith("seven_day_")) {
-        return scopeToken(canonical).includes(window.id.slice("seven_day_".length));
-      }
-      return true;
+      return windowLimitsModel(window, canonical);
     case "antigravity": {
       // SCIENT-FORK:START — a hub can prefix model ids, such as "ag/gemini-3.1-pro". Argon and
       // Carbon have their own quotas when the account reports them; older accounts report one
@@ -285,13 +280,90 @@ function fallbackLimitLabel(
   return `${providerName} · ${windowLabel}`;
 }
 
+// Seat-based Codex plans spend credits only after their plan windows. An empty
+// credit balance is a hard limit only on plans without those windows.
+export function planUsageWindows(
+  driver: string | undefined,
+  windows: ReadonlyArray<ServerProviderUsageWindow>,
+) {
+  return driver === "codex" && windows.some(({ id }) => id === "primary" || id === "secondary")
+    ? windows.filter(({ id }) => id !== "individual")
+    : windows;
+}
+
+const SCOPED_WINDOW_PREFIX = "seven_day_";
+const scopeToken = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+
+export function claudeScopedWindowId(displayName: string): string {
+  return `${SCOPED_WINDOW_PREFIX}${scopeToken(displayName)}`;
+}
+
+/** A model-scoped weekly allowance blocks only its own model; an unknown model is not blocked. */
+export function windowLimitsModel(
+  window: Pick<ServerProviderUsageWindow, "id">,
+  model: string | null,
+): boolean {
+  if (!window.id.startsWith(SCOPED_WINDOW_PREFIX)) return true;
+  return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
-  model?: string,
+  model?: string | null,
 ) {
-  const evaluation = evaluateRouteQuota(provider, now, model);
-  return evaluation.state === "blocked" ? evaluation.window : undefined;
+  // SCIENT-FORK:START — a model route, or the provider as a whole, follows Scient's
+  // freshness- and account-aware evaluation; only T3's account-level null question stays below.
+  if (model !== null) {
+    const evaluation = evaluateRouteQuota(provider, now, model);
+    return evaluation.state === "blocked" ? evaluation.window : undefined;
+  }
+  // SCIENT-FORK:END
+  const windows = planUsageWindows(provider?.driver, provider?.usageLimits?.windows ?? []);
+  // Claude's monthly spend cap covers extra usage when the account has plan windows.
+  const hasClaudePlanWindows =
+    provider?.driver === "claudeAgent" &&
+    windows.some((window) => window.id === "five_hour" || window.id === "seven_day");
+  const exhausted = windows.filter(
+    (window) =>
+      !(hasClaudePlanWindows && window.id === "monthly_spend") &&
+      (window.usedPercent ?? 0) >= 100 &&
+      (!window.resetsAt ||
+        !Number.isFinite(Date.parse(window.resetsAt)) ||
+        Date.parse(window.resetsAt) > now),
+  );
+  // A null model asks when the first usable pool reopens for the account.
+  // Within a pool, every exhausted window must reset before it is usable.
+  const limits = exhausted
+    .filter((window) => !window.modelIds && !window.providerIds)
+    .sort((a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0));
+  switch (provider?.driver) {
+    case "claudeAgent": {
+      // Extra spend is a fallback when the subscription includes rolling allowances.
+      const rolling = windows.some(({ id }) => id === "five_hour" || id === "seven_day");
+      return limits.find(
+        ({ id }) => !id.startsWith("seven_day_") && !(rolling && id === "monthly_spend"),
+      );
+    }
+    case "cursor":
+      if (
+        !windows.some(({ id }) => id === "apiPercentUsed") ||
+        !windows.some(({ id }) => id === "autoPercentUsed")
+      )
+        return limits.find(({ id }) => id === "totalPercentUsed");
+      return limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1];
+    case "antigravity": {
+      const pools = new Set<string>();
+      return limits.find(({ id }) => {
+        const pool = /^(gemini|3p)-/.exec(id)?.[1];
+        if (!pool) return true;
+        pools.add(pool);
+        return pools.size === 2;
+      });
+    }
+    default:
+      return limits[0];
+  }
 }
 
 // SCIENT-FORK:START — subscription fallback shares picker visibility and preferred models.
@@ -1037,9 +1109,11 @@ function planCapacity(account: LimitAccount, kind: ServerProviderUsageWindow["ki
   return undefined;
 }
 
-// Codex ids name slots, so pool by kind; other drivers' ids identify distinct allowances.
+// Codex primary/secondary ids name slots; its individual credit cap is a separate allowance.
 function poolKey(driver: ServerProvider["driver"], window: ServerProviderUsageWindow): string {
-  return driver === "codex" ? window.kind : `${window.kind}:${window.id}`;
+  return driver === "codex" && window.id !== "individual"
+    ? window.kind
+    : `${window.kind}:${window.id}`;
 }
 
 function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, now: number) {

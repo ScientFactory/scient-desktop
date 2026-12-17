@@ -26,7 +26,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
-import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -138,6 +138,7 @@ function layerProjectionStore(
       apply: () => Effect.void,
       applyStoredEvents: () => Effect.void,
       getPendingHandoffSnapshot: () => Effect.die("unexpected handoff"),
+      getNodeErrorItems: () => Effect.succeed([]),
       findWelcomeThreadId: () => Effect.die("unexpected bootstrap"),
       getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),
       getLimitRecoveryWakeAt: () => Effect.die("unused getLimitRecoveryWakeAt"),

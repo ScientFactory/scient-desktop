@@ -39,6 +39,7 @@ import {
   MAX_WEBHOOK_FILTERS,
   ProjectId,
   resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   trimAsciiWhitespace,
   type EnvironmentId,
   type ScheduledTask,
@@ -851,15 +852,24 @@ function ScheduledTaskEditor(props: {
                   const project = projects.find((item) => item.id === id);
                   if (!project) return;
                   updateDraft((current) => {
+                    const selectedProvider = config?.providers.find(
+                      (provider) => provider.instanceId === current.modelSelection?.instanceId,
+                    );
                     const keepsExplicitModel =
                       current.modelSelectionIsExplicit &&
                       (current.modelSelection === null ||
                         !config?.settings ||
-                        resolveProjectProviderInstanceEnabled(
-                          config.settings,
-                          project.id,
-                          current.modelSelection.instanceId,
-                        ));
+                        (selectedProvider
+                          ? resolveReportedProviderEnabled(
+                              config.settings,
+                              project.id,
+                              selectedProvider,
+                            )
+                          : resolveProjectProviderInstanceEnabled(
+                              config.settings,
+                              project.id,
+                              current.modelSelection.instanceId,
+                            )));
                     return {
                       ...changeDraftProject(current, project.id),
                       modelSelection: keepsExplicitModel

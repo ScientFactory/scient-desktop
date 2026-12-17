@@ -7,7 +7,7 @@ import { it, expect } from "@effect/vitest";
 import { ProviderInstanceId, type CustomModelProtocol } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { makePiDriver } from "@t3tools/provider-pi/server";
+import { makePiDriver } from "@t3tools/provider-pi/server/driver";
 import { PiSettings } from "@t3tools/provider-pi/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";

@@ -1020,7 +1020,10 @@ const layerBase: Layer.Layer<
           Effect.gen(function* () {
             yield* publishStoredEvents(committed, outcomes);
             if (input.effects.length > 0) {
-              yield* effectOutbox.notifyAvailable(input.effects.length);
+              yield* effectOutbox.notifyAvailable(
+                EffectOutbox.lanesForEffects(input.effects),
+                input.effects.length,
+              );
             }
           }),
       );
@@ -1190,10 +1193,16 @@ const layerBase: Layer.Layer<
                 input.pendingStartOwner !== undefined &&
                 input.pendingStartOwner.effects.length > 0
               )
-                yield* effectOutbox.notifyAvailable(input.pendingStartOwner.effects.length);
+                yield* effectOutbox.notifyAvailable(
+                  EffectOutbox.lanesForEffects(input.pendingStartOwner.effects),
+                  input.pendingStartOwner.effects.length,
+                );
               // SCIENT-FORK:END
               if (input.effects !== undefined && input.effects.length > 0) {
-                yield* effectOutbox.notifyAvailable(input.effects.length);
+                yield* effectOutbox.notifyAvailable(
+                  EffectOutbox.lanesForEffects(input.effects),
+                  input.effects.length,
+                );
               }
               yield* publishStoredEvents(result.storedEvents, result.outcomes);
             }),
@@ -1570,7 +1579,10 @@ const layerBase: Layer.Layer<
             }
             yield* effectOutbox.signalCancellations(committed.cancelledEffectIds);
             if (committed.committed && input.effects.length > 0) {
-              yield* effectOutbox.notifyAvailable(input.effects.length);
+              yield* effectOutbox.notifyAvailable(
+                EffectOutbox.lanesForEffects(input.effects),
+                input.effects.length,
+              );
             }
           }),
         "command",

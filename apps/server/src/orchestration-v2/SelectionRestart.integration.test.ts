@@ -28,7 +28,7 @@ import * as Option from "effect/Option";
 import { GrokProviderCapabilitiesV2 } from "@t3tools/provider-grok/testing";
 // SCIENT-FORK:END
 
-import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";

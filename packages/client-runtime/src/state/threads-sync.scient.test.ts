@@ -27,7 +27,8 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { makeEnvironmentThreadState, type EnvironmentThreadState } from "./threads.ts";
+import { makeEnvironmentThreadState } from "./environmentThreads.ts";
+import type { EnvironmentThreadState } from "./threads.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 
 const isProjectionError = Schema.is(OrchestrationV2GetThreadProjectionError);

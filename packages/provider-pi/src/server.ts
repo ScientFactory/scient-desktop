@@ -1,32 +1,9 @@
-/**
- * Pi's server entry: production driver/adapter factories and transport helpers.
- *
- * @module provider-pi/server
- */
+export { PI_PROVIDER, PiAdapterDriver, type PiAdapterDriverEnv } from "./server/adapter.ts";
+// SCIENT-FORK:START — the app composes Pi's adapter, RPC transport and status probe.
 export {
-  PiDriver,
-  makePiDriver,
-  type PiDriverEnv,
-  type PiDriverFactory,
-  type PiDriverOptions,
-  type PiRuntimeResolution,
-  type PiRuntimeResolverInput,
-} from "./server/driver.ts";
-// SCIENT-FORK:START — a host keeps its private Pi runtime out of Pi's update rule.
-export { piMaintenanceResolver } from "./server/driver.ts";
-// SCIENT-FORK:END
-/**
- * Default native Pi adapter for hosts composing providers through the server entry.
- *
- * @public
- */
-export { PiAdapterDriver } from "./server/adapter.ts";
-export {
-  PI_PROVIDER,
   makePiAdapter,
   piContinuationRequestsIfProvided,
   type PiAdapterOptions,
-  type PiAdapterDriverEnv,
 } from "./server/adapter.ts";
 export {
   makePiRpcConnection,
@@ -38,3 +15,4 @@ export {
   type PiRpcSpawnOptions,
 } from "./server/rpc.ts";
 export { checkPiProviderStatus } from "./server/status.ts";
+// SCIENT-FORK:END

@@ -309,8 +309,13 @@ describe("Pi MCP tool exposure", () => {
       allowsTool: (name) => name !== "delegate_task",
     });
     const event = { systemPrompt: "" };
-    await bridge.handlers.get("session_start")!(event, discoveryContext);
     const gatewayContext = { model: { api: "openai-completions" }, ui: { notify: assert.fail } };
+    await bridge.handlers.get("session_start")!(event, gatewayContext);
+    await bridge.handlers.get("model_select")!(event, discoveryContext);
+    await bridge.handlers.get("before_agent_start")!(event, discoveryContext);
+    // SCIENT-FORK:START — Pi declares Scient tools under their canonical names.
+    assert.notInclude(bridge.declaredTools(), "preview_snapshot");
+    // SCIENT-FORK:END
     await bridge.handlers.get("model_select")!(event, gatewayContext);
     bridge.restoreActiveTools(["read", "task_status"]);
     await bridge.handlers.get("session_tree")!(event, gatewayContext);

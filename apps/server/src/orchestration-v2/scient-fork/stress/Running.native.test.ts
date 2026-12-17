@@ -45,6 +45,7 @@ import {
   withConfigReads,
 } from "../../Adapters/CodexAdapter.replay.testkit.ts";
 import * as CodexAdapter from "../../Adapters/CodexAdapter.ts";
+import * as CodexAdapterSupport from "../../Adapters/CodexAdapterSupport.ts";
 import { ProviderAdapterOpenSessionError } from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -173,14 +174,14 @@ it.live(
         );
         const received = yield* Effect.forEach(chunks, () => Deferred.make<void>());
         let receipts = 0;
-        const factory = Layer.succeed(CodexAdapter.CodexAppServerClientFactory, {
+        const factory = Layer.succeed(CodexAdapterSupport.CodexAppServerClientFactory, {
           open: (input) =>
             Effect.gen(function* () {
               const context = yield* Layer.build(CodexReplay.layerReplayWithDriver(driver)).pipe(
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapterOpenSessionError({
-                      driver: CodexAdapter.CODEX_DRIVER_KIND,
+                      driver: CodexAdapterSupport.CODEX_DRIVER_KIND,
                       providerSessionId: input.providerSessionId,
                       cause,
                     }),

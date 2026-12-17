@@ -2,7 +2,6 @@ import {
   ANTIGRAVITY_DEFAULT_MODEL,
   ProviderDriverKind,
   ProviderInstanceId,
-  type OrchestrationV2ProviderCapabilities,
   type ProviderSetupError,
   // SCIENT-FORK: plugin sign-in failures are safe to show.
   PluginSignInError,
@@ -16,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
@@ -54,6 +54,7 @@ import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTur
 import {
   antigravityApprovalOptions,
   antigravityApprovalPresentation,
+  antigravityChildToolSessionId,
   antigravitySwarmAddChildSessionId,
   antigravitySwarmAddModel,
   antigravityToolMayChangeOutlivingSubagents,
@@ -64,6 +65,7 @@ import {
   createAntigravityPromptSteerBoundary,
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
+  isAntigravityForwardedChildToolUpdate,
   makeAntigravityReadRepair,
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
@@ -78,31 +80,24 @@ import { makeAntigravityPluginSignIns } from "../../scient/antigravity/pluginSig
 import { verifyPluginSignIn } from "../../scient/antigravity/pluginAuthManifest.ts";
 // SCIENT-FORK:END
 import {
-  AcpProviderCapabilities,
   makeAcpAdapter,
   type AcpAdapterFlavor,
   type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 
-const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
+import { AntigravityProviderCapabilities } from "../../provider/acp/AntigravityConfig.ts";
 
-const AntigravityProviderCapabilities = {
-  ...AcpProviderCapabilities,
-  sessions: {
-    ...AcpProviderCapabilities.sessions,
-    supportsModelSwitchInSession: true,
-    supportsRuntimeModeSwitchInSession: true,
-  },
-  tools: {
-    ...AcpProviderCapabilities.tools,
-    supportsMcpTools: true,
-    supportsBackgroundWait: true,
-  },
-  subagents: {
-    ...AcpProviderCapabilities.subagents,
-    supportsSubagents: true,
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
+const ANTIGRAVITY_IDLE_TIMEOUT_MS = 30 * 60_000;
+const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
+// Updates agy sends only once it works on a prompt, unlike session metadata.
+const ANTIGRAVITY_PROMPT_ACTIVITY: ReadonlySet<string> = new Set([
+  "user_message_chunk",
+  "agent_message_chunk",
+  "agent_thought_chunk",
+  "tool_call",
+  "tool_call_update",
+  "plan",
+]);
 
 /** Thread variables reach the driver here; `makeAntigravityAcpRuntime` never reads them. */
 export type AntigravityAdapterRuntimeInput = Omit<
@@ -270,6 +265,10 @@ export function makeAntigravityAcpAdapterFlavor(
       const plans = makeAntigravityUpdateStepsPlans();
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
+      const startOrder = yield* Semaphore.make(1);
+      let startupActivity: Deferred.Deferred<void> | undefined;
+      let startupDone = false;
+      let cancels = 0;
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
       // SCIENT-FORK:START — text held while it could begin a sign-in link goes out at prompt end.
       const releaseHeldText = Effect.suspend(() =>
@@ -287,7 +286,13 @@ export function makeAntigravityAcpAdapterFlavor(
             handler(request, context).pipe(
               Effect.onExit((exit) => {
                 const served = reads.attempted(request.path, Exit.isSuccess(exit));
-                if (served === undefined || projectUpdate === undefined) return Effect.void;
+                if (
+                  served === undefined ||
+                  projectUpdate === undefined ||
+                  antigravityChildToolSessionId(served.toolCallId, served.sessionId) !== undefined
+                ) {
+                  return Effect.void;
+                }
                 return updates
                   .withPermit(
                     projectUpdate({
@@ -307,77 +312,119 @@ export function makeAntigravityAcpAdapterFlavor(
           payload: Parameters<typeof runtime.prompt>[0],
           promptOptions?: Parameters<typeof runtime.prompt>[1],
         ) {
-          if (
-            !profileMcpChecked &&
-            profileDirectory !== undefined &&
-            profileMcpLogFile !== undefined
-          ) {
-            const stopped = yield* Deferred.make<void>();
-            stopProfileMcpWait = stopped;
-            const ready = yield* (
-              pairedHarness // SCIENT-FORK
-                ? waitForAntigravityProfileMcpWrites(profileDirectory, spawnedAt)
-                : waitForAntigravityProfileMcpServers(profileDirectory, profileMcpLogFile)
-            ).pipe(
-              Effect.provideService(FileSystem.FileSystem, options.fileSystem),
-              Effect.provideService(Path.Path, options.path),
-              Effect.as(true),
-              Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(false))),
-              Effect.ensuring(Effect.sync(() => (stopProfileMcpWait = undefined))),
+          if (startupDone || profileDirectory === undefined || profileMcpLogFile === undefined) {
+            reads.reset();
+            return yield* runtime.prompt(payload, promptOptions).pipe(
+              // SCIENT-FORK: see releaseHeldText.
+              Effect.ensuring(releaseHeldText),
             );
-            if (!ready) {
-              // Stop came before the prompt reached agy, so its cancel had nothing to target.
-              if (promptOptions?.dispatched) {
-                yield* Deferred.succeed(promptOptions.dispatched, undefined);
-              }
-              return { stopReason: "cancelled" as const };
-            }
-            profileMcpChecked = true;
           }
-          reads.reset();
-          return yield* runtime.prompt(payload, promptOptions).pipe(
-            // SCIENT-FORK: see releaseHeldText.
-            Effect.ensuring(releaseHeldText),
+          // A steer sent while the first prompt starts up must reach agy after that prompt.
+          const dispatched = promptOptions?.dispatched ?? (yield* Deferred.make<void>());
+          const cancelsBefore = cancels;
+          const sending = yield* startOrder.withPermit(
+            Effect.gen(function* () {
+              // Stop cancels a prompt that waited for its turn as well as the one ahead of it.
+              if (cancels !== cancelsBefore) {
+                yield* Deferred.succeed(dispatched, undefined);
+                return undefined;
+              }
+              if (!profileMcpChecked) {
+                const stopped = yield* Deferred.make<void>();
+                stopProfileMcpWait = stopped;
+                const ready = yield* (
+                  pairedHarness // SCIENT-FORK
+                    ? waitForAntigravityProfileMcpWrites(profileDirectory, spawnedAt)
+                    : waitForAntigravityProfileMcpServers(profileDirectory, profileMcpLogFile)
+                ).pipe(
+                  Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+                  Effect.provideService(Path.Path, options.path),
+                  Effect.as(true),
+                  Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(false))),
+                  Effect.ensuring(Effect.sync(() => (stopProfileMcpWait = undefined))),
+                );
+                if (!ready) {
+                  // Stop came before the prompt reached agy, so its cancel had nothing to target.
+                  yield* Deferred.succeed(dispatched, undefined);
+                  return undefined;
+                }
+                profileMcpChecked = true;
+              }
+              reads.reset();
+              const first = startupDone ? undefined : yield* Deferred.make<void>();
+              startupActivity = first;
+              const sending = yield* runtime.prompt(payload, { ...promptOptions, dispatched }).pipe(
+                // SCIENT-FORK: see releaseHeldText.
+                Effect.ensuring(releaseHeldText),
+                Effect.forkChild({ startImmediately: true }),
+              );
+              // agy takes concurrent prompts in any order, so a steer behind the first prompt
+              // waits until agy works on it. Later prompts bypass the gate entirely.
+              yield* Effect.raceFirst(
+                Deferred.await(dispatched).pipe(
+                  Effect.andThen(first === undefined ? Effect.void : Deferred.await(first)),
+                ),
+                Fiber.await(sending),
+              );
+              startupActivity = undefined;
+              startupDone = true;
+              return sending;
+            }),
           );
+          if (sending === undefined) return { stopReason: "cancelled" as const };
+          return yield* Fiber.join(sending);
         }),
-        cancel: Effect.suspend(() =>
-          stopProfileMcpWait === undefined
+        cancel: Effect.suspend(() => {
+          cancels += 1;
+          return stopProfileMcpWait === undefined
             ? Effect.void
-            : Deferred.succeed(stopProfileMcpWait, undefined),
-        ).pipe(Effect.andThen(runtime.cancel)),
+            : Deferred.succeed(stopProfileMcpWait, undefined);
+        }).pipe(Effect.andThen(runtime.cancel)),
         handleSessionUpdate: (handler) => {
           projectUpdate = handler;
           return runtime.handleSessionUpdate((notification) => {
-            const update = plans(reads.repair(notification));
-            return update === undefined
-              ? Effect.void
-              : updates.withPermit(
-                  // SCIENT-FORK:START — challenges are kept and scrubbed before anything projects them.
-                  Effect.gen(function* () {
-                    const { notifications, candidate } = pluginSignIns.observe({
-                      generation,
-                      notification: update,
-                    });
-                    // Only the installed plugin's own CLI and OAuth client earn a sign-in notice.
-                    const verified =
-                      candidate === undefined || pluginsDirectory === undefined
-                        ? undefined
-                        : yield* verifyPluginSignIn({ pluginsDirectory, candidate }).pipe(
-                            Effect.provideService(FileSystem.FileSystem, options.fileSystem),
-                            Effect.provideService(Path.Path, options.path),
-                          );
-                    if (candidate !== undefined && verified !== undefined) {
-                      pluginSignIns.admit(candidate, {
-                        attemptId: yield* options.random.uuidV4(),
-                        displayName: verified.displayName,
-                        programs: verified.programs,
-                        now: yield* Clock.currentTimeMillis,
-                      });
-                    }
-                    yield* Effect.forEach(notifications, handler, { discard: true });
-                  }),
-                  // SCIENT-FORK:END
-                );
+            const started =
+              startupActivity !== undefined &&
+              ANTIGRAVITY_PROMPT_ACTIVITY.has(notification.update.sessionUpdate)
+                ? Deferred.succeed(startupActivity, undefined)
+                : Effect.void;
+            // Read repair still tracks child file reads so their fs/read_text_file RPCs stay paired.
+            const repaired = reads.repair(notification);
+            if (isAntigravityForwardedChildToolUpdate(repaired)) return started;
+            const update = plans(repaired);
+            return started.pipe(
+              Effect.andThen(
+                update === undefined
+                  ? Effect.void
+                  : updates.withPermit(
+                      // SCIENT-FORK:START — challenges are kept and scrubbed before anything projects them.
+                      Effect.gen(function* () {
+                        const { notifications, candidate } = pluginSignIns.observe({
+                          generation,
+                          notification: update,
+                        });
+                        // Only the installed plugin's own CLI and OAuth client earn a sign-in notice.
+                        const verified =
+                          candidate === undefined || pluginsDirectory === undefined
+                            ? undefined
+                            : yield* verifyPluginSignIn({ pluginsDirectory, candidate }).pipe(
+                                Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+                                Effect.provideService(Path.Path, options.path),
+                              );
+                        if (candidate !== undefined && verified !== undefined) {
+                          pluginSignIns.admit(candidate, {
+                            attemptId: yield* options.random.uuidV4(),
+                            displayName: verified.displayName,
+                            programs: verified.programs,
+                            now: yield* Clock.currentTimeMillis,
+                          });
+                        }
+                        yield* Effect.forEach(notifications, handler, { discard: true });
+                      }),
+                      // SCIENT-FORK:END
+                    ),
+              ),
+            );
           });
         },
         start: () =>
@@ -454,6 +501,7 @@ export function makeAntigravityAcpAdapterFlavor(
       ),
     // Loading history replays tool calls; resume avoids replay.
     preferResumeSession: true,
+    idleTimeoutMs: ANTIGRAVITY_IDLE_TIMEOUT_MS,
     // agy auto-resumes interrupted sessions during startup before session/resume attaches T3 MCP;
     // cancelling before the restart continuation keeps MCP tools bound to the resumed turn.
     cancelResumedSessionBeforeRestartContinuation: true,

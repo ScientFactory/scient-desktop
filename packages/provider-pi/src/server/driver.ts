@@ -17,17 +17,17 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { PiSettings } from "../settings.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import {
+  makeLazyProviderAdapter,
+  makeLazyProviderTextGeneration,
+} from "@t3tools/provider-core/server/lazyAdapter";
+import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { piUsageReader, type PiUsageReaderEnv } from "./usage.ts";
 import { PiMaintenanceResolver } from "./maintenance.ts";
-import { makePiTextGeneration } from "./textGeneration.ts";
-import {
-  makePiAdapter,
-  piContinuationRequestsIfProvided,
-  type PiAdapterOptions,
-  type PiAdapterDriverEnv,
-} from "./adapter.ts";
+import type { PiAdapterOptions, PiAdapterDriverEnv } from "./adapter.ts";
+import { PiProviderCapabilities } from "./capabilities.ts";
 import { makePiRpcClient } from "./rpcClient.ts";
-import { makePiRpcConnection } from "./rpc.ts";
+import type { makePiRpcConnection } from "./rpc.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialPiProviderSnapshot,
@@ -218,22 +218,46 @@ export function makePiDriver<Requirements = never, Extension extends object = {}
           Effect.provideService(Path.Path, path),
         ),
       );
-      const continuationRequests = yield* piContinuationRequestsIfProvided;
-      const orchestrationAdapter = yield* makePiAdapter({
+      const orchestrationAdapter = yield* makeLazyProviderAdapter({
         instanceId: input.instanceId,
-        settings: effectiveConfig,
-        environment: effectiveEnvironment,
-        ...(runtime.makeConnection === undefined ? {} : { makeConnection: runtime.makeConnection }),
-        ...runtime.adapterOptions,
-        ...(continuationRequests === undefined ? {} : { continuationRequests }),
+        driver: DRIVER_KIND,
+        // SCIENT-FORK:START — the adapter accepts the host MCP session before it loads.
+        mcpSessionInjection: true,
+        // SCIENT-FORK:END
+        getCapabilities: () => Effect.succeed(PiProviderCapabilities),
+        planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+        loadModule: () => import("./adapter.ts"),
+        create: Effect.fn("create")(function* ({
+          makePiAdapter,
+          piContinuationRequestsIfProvided,
+        }) {
+          const continuationRequests = yield* piContinuationRequestsIfProvided;
+          return yield* makePiAdapter({
+            instanceId: input.instanceId,
+            settings: effectiveConfig,
+            environment: effectiveEnvironment,
+            ...(runtime.makeConnection === undefined
+              ? {}
+              : { makeConnection: runtime.makeConnection }),
+            ...runtime.adapterOptions,
+            ...(continuationRequests === undefined ? {} : { continuationRequests }),
+          });
+        }),
       });
-      const textGeneration = yield* makePiTextGeneration(
-        effectiveConfig,
-        effectiveEnvironment,
-        makeRpcClient,
-        {},
-        host.compatibility,
-      );
+      const textGeneration = yield* makeLazyProviderTextGeneration({
+        driver: DRIVER_KIND,
+        load: Effect.promise(() => import("./textGeneration.ts")).pipe(
+          Effect.flatMap(({ makePiTextGeneration }) =>
+            makePiTextGeneration(
+              effectiveConfig,
+              effectiveEnvironment,
+              makeRpcClient,
+              {},
+              host.compatibility,
+            ),
+          ),
+        ),
+      });
       // Pi runs extensions' session_start in its cwd; the server's cwd is $HOME on packaged desktop.
       const probeCwd = path.join(host.paths.providerStatusCacheDir, "pi-status-probe");
       const checkProvider = fileSystem

@@ -28,6 +28,7 @@ import {
   type ProviderAdapterSessionRuntime,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as CodexAdapter from "./CodexAdapter.ts";
+import * as CodexAdapterSupport from "./CodexAdapterSupport.ts";
 import {
   makeCodexReplayTranscript,
   withConfigReads,
@@ -1284,9 +1285,9 @@ describe("CodexAdapter post-settle continuation (McpFork)", () => {
     runAttemptId: RunAttemptId.make(`run-attempt-${input.id}`),
     nativeTurnRef:
       input.nativeId === null
-        ? { driver: CodexAdapter.CODEX_DRIVER_KIND, nativeId: null, strength: "none" }
+        ? { driver: CodexAdapterSupport.CODEX_DRIVER_KIND, nativeId: null, strength: "none" }
         : {
-            driver: CodexAdapter.CODEX_DRIVER_KIND,
+            driver: CodexAdapterSupport.CODEX_DRIVER_KIND,
             nativeId: input.nativeId,
             strength: "strong",
           },
@@ -2529,7 +2530,7 @@ describe("Codex restored Background", () => {
             const request = harness.continuationRequests[0];
             assert.equal(request?.threadId, harness.threadId);
             assert.equal(request?.providerThreadId, harness.providerThread.id);
-            assert.equal(request?.driver, CodexAdapter.CODEX_DRIVER_KIND);
+            assert.equal(request?.driver, CodexAdapterSupport.CODEX_DRIVER_KIND);
             assert.deepEqual(request?.notification, {
               source: { kind: "command" },
               outcome: "completed",
@@ -2622,7 +2623,7 @@ describe("Codex restored CapacitySkills", () => {
           runId: turnInput.runId,
           providerThread: harness.providerThread,
           providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
-            driver: CodexAdapter.CODEX_DRIVER_KIND,
+            driver: CodexAdapterSupport.CODEX_DRIVER_KIND,
             nativeTurnId,
           }),
           message: {
@@ -3809,9 +3810,9 @@ describe("Codex restored McpFork", () => {
       runAttemptId: RunAttemptId.make(`run-attempt-${input.id}`),
       nativeTurnRef:
         input.nativeId === null
-          ? { driver: CodexAdapter.CODEX_DRIVER_KIND, nativeId: null, strength: "none" }
+          ? { driver: CodexAdapterSupport.CODEX_DRIVER_KIND, nativeId: null, strength: "none" }
           : {
-              driver: CodexAdapter.CODEX_DRIVER_KIND,
+              driver: CodexAdapterSupport.CODEX_DRIVER_KIND,
               nativeId: input.nativeId,
               strength: "strong",
             },
@@ -4120,13 +4121,13 @@ describe("Codex restored Protocol", () => {
     const providerThreadId = ProviderThreadId.make("provider-thread-codex-fork-boundary");
     const makeProviderThread = (now: DateTime.Utc): OrchestrationV2ProviderThread => ({
       id: providerThreadId,
-      driver: CodexAdapter.CODEX_DRIVER_KIND,
+      driver: CodexAdapterSupport.CODEX_DRIVER_KIND,
       providerInstanceId: ProviderInstanceId.make("codex"),
       providerSessionId: ProviderSessionId.make("provider-session-codex-fork-boundary"),
       appThreadId: ThreadId.make("thread-codex-fork-boundary"),
       ownerNodeId: null,
       nativeThreadRef: {
-        driver: CodexAdapter.CODEX_DRIVER_KIND,
+        driver: CodexAdapterSupport.CODEX_DRIVER_KIND,
         nativeId: "native-thread-codex-fork-boundary",
         strength: "strong",
       },
@@ -4151,8 +4152,8 @@ describe("Codex restored Protocol", () => {
       runAttemptId: RunAttemptId.make(`run-attempt-${id}`),
       nativeTurnRef:
         nativeId === null
-          ? { driver: CodexAdapter.CODEX_DRIVER_KIND, nativeId: null, strength: "none" }
-          : { driver: CodexAdapter.CODEX_DRIVER_KIND, nativeId, strength: "strong" },
+          ? { driver: CodexAdapterSupport.CODEX_DRIVER_KIND, nativeId: null, strength: "none" }
+          : { driver: CodexAdapterSupport.CODEX_DRIVER_KIND, nativeId, strength: "strong" },
       ordinal,
       status: "completed",
       startedAt: now,
@@ -4291,7 +4292,7 @@ describe("Codex restored QueuedStop", () => {
           }),
         );
         const providerTurnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
-          driver: CodexAdapter.CODEX_DRIVER_KIND,
+          driver: CodexAdapterSupport.CODEX_DRIVER_KIND,
           nativeTurnId,
         });
         const interrupt = yield* harness.runtime
@@ -4355,7 +4356,7 @@ describe("Codex restored QueuedStop", () => {
           }),
         );
         const providerTurnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
-          driver: CodexAdapter.CODEX_DRIVER_KIND,
+          driver: CodexAdapterSupport.CODEX_DRIVER_KIND,
           nativeTurnId,
         });
         const interrupt = yield* harness.runtime
@@ -5598,6 +5599,7 @@ describe("CodexAdapter Scient MCP servers and approvals", () => {
     ];
     const params = CodexAdapter.codexThreadRuntimeParams({
       backgroundCompaction: false,
+      lateBackgroundCompaction: false,
       threadId: null,
       mcpSession: {
         environmentId: EnvironmentId.make("environment-codex-connectors"),
