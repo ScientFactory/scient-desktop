@@ -94,7 +94,9 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
   readonly address: string;
   readonly json: boolean;
 }) {
-  if (!hasCloudPublicConfig) return yield* fail("Scient Connect is unavailable in this build.");
+  // SCIENT-FORK:START — Scient's gate is a function; the bare reference was always truthy.
+  if (!hasCloudPublicConfig()) return yield* fail("Scient Connect is unavailable in this build.");
+  // SCIENT-FORK:END
   yield* requireConnectAllowed;
   const address = flags.address.trim();
   if (!ADDRESS_PATTERN.test(address)) return yield* fail("Enter a valid email address.");

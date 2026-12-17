@@ -98,21 +98,20 @@ function windowAppliesToModel(
   }
 }
 
+// SCIENT-FORK:START — route gating beyond upstream's planUsageWindows (Codex seat-plan credits):
+// windows marked as not gating, and Claude's spend cap behind its rolling allowances.
 function isWindowGating(
   provider: Pick<ServerProvider, "driver" | "usageLimits"> | undefined,
   window: ServerProviderUsageWindow,
 ): boolean {
   if (window.gating === false) return false;
   const windows = provider?.usageLimits?.windows ?? [];
-  if (provider?.driver === "codex" && window.id === "individual") {
-    // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
-    return !windows.some((entry) => entry.id === "primary" || entry.id === "secondary");
-  }
   if (provider?.driver === "claudeAgent" && window.id === "monthly_spend") {
     return !windows.some((entry) => entry.id === "five_hour" || entry.id === "seven_day");
   }
   return true;
 }
+// SCIENT-FORK:END
 
 function isWindowFresh(
   limits: ServerProviderUsageLimits,
@@ -192,15 +191,24 @@ export function evaluateRouteQuota(
   const hasUnknownSiblingAccount =
     routeProvider !== undefined && (limits.unknownProviderIds?.includes(routeProvider) ?? false);
 
+  // SCIENT-FORK:START — a route counts only upstream's plan windows that gate it.
+  const planned = new Set(planUsageWindows(provider.driver, limits.windows));
+  // SCIENT-FORK:END
   const byAccount = new Map<string, ServerProviderUsageWindow[]>();
   for (const window of limits.windows) {
     if (isScient && (!routeProvider || !window.providerIds?.includes(routeProvider))) continue;
     const key = window.accountId ?? "";
     const group = byAccount.get(key) ?? [];
     if (!byAccount.has(key)) byAccount.set(key, group);
-    if (windowAppliesToModel(provider, window, canonical) && isWindowGating(provider, window)) {
+    // SCIENT-FORK:START
+    if (
+      planned.has(window) &&
+      windowAppliesToModel(provider, window, canonical) &&
+      isWindowGating(provider, window)
+    ) {
       group.push(window);
     }
+    // SCIENT-FORK:END
   }
 
   const blockedAccounts: Array<{

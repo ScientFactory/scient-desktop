@@ -173,16 +173,24 @@ const replayHttpClient = (
 ) => {
   // OpenCode's global SSE endpoint broadcasts to every live runtime. One
   // transcript cursor feeds all subscribers, including pooled predecessors.
-  let feed:
-    | {
-        lifetime: AbortController;
-        subscribers: Map<ReadableStreamDefaultController<Uint8Array>, () => void>;
-      }
-    | undefined;
+  interface Subscriber {
+    detach: () => void;
+    /** A frame has been queued for it. */
+    sent: boolean;
+    /** It has read a frame, so the feed now waits for it. */
+    reading: boolean;
+  }
+  interface Feed {
+    lifetime: AbortController;
+    subscribers: Map<ReadableStreamDefaultController<Uint8Array>, Subscriber>;
+    /** Resumes the broadcast once a subscriber reads, leaves or the feed ends. */
+    wake: () => void;
+  }
+  let feed: Feed | undefined;
   const encoder = new TextEncoder();
   const subscribe = (signal: AbortSignal) => {
     let subscriber: ReadableStreamDefaultController<Uint8Array>;
-    let ownedFeed: NonNullable<typeof feed>;
+    let ownedFeed: Feed;
     const abort = () => {
       signal.removeEventListener("abort", abort);
       if (ownedFeed.subscribers.delete(subscriber)) subscriber.close();
@@ -190,14 +198,27 @@ const replayHttpClient = (
         ownedFeed.lifetime.abort();
         if (feed === ownedFeed) feed = undefined;
       }
+      ownedFeed.wake();
     };
     return new ReadableStream<Uint8Array>({
       start(stream) {
         subscriber = stream;
         const startsFeed = feed === undefined;
-        ownedFeed = feed ?? { lifetime: new AbortController(), subscribers: new Map() };
-        feed = ownedFeed;
-        ownedFeed.subscribers.set(stream, () => signal.removeEventListener("abort", abort));
+        if (feed === undefined) {
+          const created: Feed = {
+            lifetime: new AbortController(),
+            subscribers: new Map(),
+            wake: () => {},
+          };
+          created.lifetime.signal.addEventListener("abort", () => created.wake(), { once: true });
+          feed = created;
+        }
+        ownedFeed = feed;
+        ownedFeed.subscribers.set(stream, {
+          detach: () => signal.removeEventListener("abort", abort),
+          sent: false,
+          reading: false,
+        });
         signal.addEventListener("abort", abort, { once: true });
         if (signal.aborted) abort();
         if (!startsFeed) return;
@@ -208,19 +229,41 @@ const replayHttpClient = (
               replayGate?.beforeEmit,
             )) {
               const bytes = encoder.encode(`data: ${encodeJson(event)}\n\n`);
-              for (const reader of ownedFeed.subscribers.keys()) reader.enqueue(bytes);
+              for (const [reader, subscriber] of ownedFeed.subscribers) {
+                subscriber.sent = true;
+                reader.enqueue(bytes);
+              }
+              // Like upstream's pull-based body, wait until this frame is read, or a later reply can
+              // overtake events the adapter has not handled. Wait only for subscribers already
+              // reading: a recovering runtime needs a reply before it starts, so its frames queue.
+              while (
+                !ownedFeed.lifetime.signal.aborted &&
+                [...ownedFeed.subscribers].some(
+                  ([reader, subscriber]) => subscriber.reading && (reader.desiredSize ?? 1) <= 0,
+                )
+              ) {
+                await new Promise<void>((resolve) => {
+                  ownedFeed.wake = resolve;
+                });
+              }
             }
             for (const reader of ownedFeed.subscribers.keys()) reader.close();
           } catch (error) {
             for (const reader of ownedFeed.subscribers.keys()) reader.error(error);
           } finally {
-            for (const detach of ownedFeed.subscribers.values()) detach();
+            for (const { detach } of ownedFeed.subscribers.values()) detach();
             ownedFeed.subscribers.clear();
             if (feed === ownedFeed) feed = undefined;
             signal.removeEventListener("abort", abort);
           }
         };
         void broadcast();
+      },
+      pull(stream) {
+        // The stream also pulls once on opening; only a pull after a frame means it was read.
+        const self = ownedFeed.subscribers.get(stream);
+        if (self?.sent === true) self.reading = true;
+        ownedFeed.wake();
       },
       cancel() {
         signal.removeEventListener("abort", abort);
@@ -229,6 +272,7 @@ const replayHttpClient = (
           ownedFeed.lifetime.abort();
           if (feed === ownedFeed) feed = undefined;
         }
+        ownedFeed.wake();
       },
     });
   };
@@ -294,7 +338,7 @@ const replayHttpClient = (
     close: () => {
       if (feed === undefined) return;
       feed.lifetime.abort();
-      for (const [reader, detach] of feed.subscribers) {
+      for (const [reader, { detach }] of feed.subscribers) {
         detach();
         reader.close();
       }

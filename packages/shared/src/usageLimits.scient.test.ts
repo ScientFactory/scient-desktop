@@ -187,3 +187,44 @@ describe("usageEvaluationDeadlines", () => {
     expect(resolve(claude, next)).toEqual(sol);
   });
 });
+
+describe("which plan windows hold back a model route", () => {
+  const route = (driver: string, windows: ReadonlyArray<ReturnType<typeof quota>>) =>
+    provider({
+      driver: ProviderDriverKind.make(driver),
+      usageLimits: {
+        checkedAt,
+        windows: windows.map((window) => ({ ...window, fetchedAt: checkedAt })),
+      },
+    });
+
+  it("spends Codex credits only past a seat plan's own windows", () => {
+    const credits = quota("individual", 100);
+    expect(exhaustedUsageWindow(route("codex", [credits]), now, "gpt-5.5")?.id).toBe("individual");
+    expect(
+      exhaustedUsageWindow(route("codex", [quota("primary", 20), credits]), now, "gpt-5.5"),
+    ).toBeUndefined();
+    expect(
+      exhaustedUsageWindow(route("codex", [quota("secondary", 20), credits]), now, "gpt-5.5"),
+    ).toBeUndefined();
+    expect(
+      exhaustedUsageWindow(route("codex", [quota("primary", 100), credits]), now, "gpt-5.5")?.id,
+    ).toBe("primary");
+  });
+
+  it("spends Claude's monthly cap only past its rolling allowances", () => {
+    const spend = quota("monthly_spend", 100);
+    const model = "claude-opus-5-5";
+    expect(exhaustedUsageWindow(route("claudeAgent", [spend]), now, model)?.id).toBe(
+      "monthly_spend",
+    );
+    expect(
+      exhaustedUsageWindow(route("claudeAgent", [quota("five_hour", 20), spend]), now, model),
+    ).toBeUndefined();
+  });
+
+  it("never holds a route back on a window marked as not gating", () => {
+    const shown = { ...quota("individual", 100), gating: false };
+    expect(exhaustedUsageWindow(route("codex", [shown]), now, "gpt-5.5")).toBeUndefined();
+  });
+});

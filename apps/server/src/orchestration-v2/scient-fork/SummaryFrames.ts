@@ -64,11 +64,13 @@ export const packSummaryPage = Effect.fn("SummaryFrames.pack")(function* (
   if (!row.summary) {
     // Indexing a transcript should not need to reassemble every archived message.
     if (bytes <= 4194304) {
+      // A usage-limit resume stays text: history selection reads its mark before any body.
       const [message] = yield* sql<{ kind: string }>`SELECT json_extract(body,'$.kind') AS kind
         FROM scient_history_bodies WHERE hash=${hash} AND typeof(body)='text'
         AND CASE WHEN json_valid(body) THEN json_type(body,'$.kind')='text'
           AND json_type(body,'$.itemId')='text' AND json_type(body,'$.role')='text'
-          AND json_type(body,'$.text')='text' END`.pipe(readOnly);
+          AND json_type(body,'$.text')='text'
+          AND json_type(body,'$.usageLimitResume') IS NOT 'true' END`.pipe(readOnly);
       messageKind = message?.kind ?? null;
     }
     if (messageKind === null) {
