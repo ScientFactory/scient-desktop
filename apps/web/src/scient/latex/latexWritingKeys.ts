@@ -1,4 +1,5 @@
 import { Extension } from "@tiptap/core";
+import { latexApostrophePlugin } from "./latexApostrophes";
 
 // The shared capture dispatcher owns configurable formatting in prose and cells.
 // Consume fixed bindings here so disabled/remapped commands cannot fall through.
@@ -14,5 +15,9 @@ export const LatexWritingKeys = Extension.create({
       "Mod-u": () => true,
       "Mod-U": () => true,
     };
+  },
+  // A typed `'` in prose is the apostrophe TeX prints, in the document and in every field.
+  addProseMirrorPlugins() {
+    return [latexApostrophePlugin()];
   },
 });

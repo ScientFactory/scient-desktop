@@ -1,3 +1,4 @@
+import * as ServerSettings from "../../serverSettings.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -59,6 +60,7 @@ const signInEntries = (): Array<CodexReplay.CodexAppServerReplayEntry> => [
 
 const layer = Layer.mergeAll(
   IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+  ServerSettings.layerTest().pipe(Layer.orDie),
   McpProviderSessions.layer,
   NodeServices.layer,
   NodeCrypto.layer,

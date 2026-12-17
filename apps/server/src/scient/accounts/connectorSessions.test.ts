@@ -4,9 +4,22 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import { AccountId, AccountsError, EnvironmentId, type AccountsSnapshot } from "@t3tools/contracts";
+import * as Stream from "effect/Stream";
+import { lookAtAccount, userRunInvocation } from "./checkAccounts.ts";
+import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
+import { guardedSignIn, keepTyped } from "./agent/guardedSignIn.ts";
+import {
+  defaultAccountControls,
+  ThreadId,
+  type AccountSummary,
+  AccountId,
+  AccountsError,
+  EnvironmentId,
+  type AccountsSnapshot,
+} from "@t3tools/contracts";
 import { cookieValueDigest } from "@t3tools/shared/scientCookieWriteBack";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
@@ -169,6 +182,160 @@ const setup = Effect.fn("setup")(function* (
 const target = { connectorId: "con_portal0001", accountId: account.accountId, site: SITE };
 
 describe("connector sessions", () => {
+  it.effect.each([
+    "checked",
+    "early check",
+    "other origin",
+    "other identity",
+    "challenge",
+    "other profile",
+    "cookie alone",
+    "code",
+    "new document",
+    "edited after check",
+    "wrong check tab profile",
+  ] as const)("a manual website handoff after a redirect: %s", (scenario) =>
+    Effect.gen(function* () {
+      const row: AccountSummary = {
+        ...account,
+        accountId: AccountId.make(account.accountId),
+        details: { kind: "website", sites: [SITE], username: "reader" },
+        secrets: {},
+        controls: { ...defaultAccountControls("website"), access: "allowed" },
+        status: "ready",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      };
+      const fake = fakeAccounts({ accounts: [row] });
+      const jar = { current: [cookie("synthetic")] };
+      let edited = false;
+      const service = AccountsService.of({
+        ...fake.service,
+        keepTyped: () => Effect.die("A profile check cannot prove a typed password."),
+        snapshot: fake.service.snapshot.pipe(
+          Effect.map((snapshot) => ({
+            ...snapshot,
+            ...(edited ? { accounts: [{ ...row, updatedAt: "2026-01-02T00:00:00.000Z" }] } : {}),
+            attempts: [...fake.attempts.values()],
+          })),
+        ),
+      });
+      const { sessions, operations } = yield* setup(jar, service);
+      const reached = yield* Deferred.make<void>();
+      const checked = yield* Deferred.make<void>();
+      let polls = 0;
+      const broker = PreviewAutomationBroker.of({
+        connect: () => Effect.succeed(Stream.empty),
+        focusHost: () => Effect.void,
+        respond: () => Effect.void,
+        invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
+          Effect.gen(function* () {
+            const input = request.input as { open?: boolean; settleMs?: number };
+            const profileId = scenario === "other profile" ? "other" : "default";
+            if (request.operation === "open" && input.open === false)
+              return {
+                tabId: "check",
+                tabs: [
+                  {
+                    tabId: "check",
+                    profileId: scenario === "wrong check tab profile" ? "other" : profileId,
+                  },
+                ],
+              } as A;
+            if (request.operation === "accountCookies") return jar.current as A;
+            if (request.operation === "evaluate") {
+              if (request.tabId === "check")
+                return {
+                  finalUrl: SITE + "/",
+                  ...(scenario === "other identity" ? { identity: "someone-else" } : {}),
+                  title: "Home",
+                  passwordField: false,
+                  deniedText: false,
+                  signOutLink: scenario !== "cookie alone",
+                } as A;
+              const origin =
+                polls === 0 || scenario === "other origin" ? "https://idp.example.org" : SITE;
+              return {
+                origin,
+                url: origin + "/my/",
+                document: polls === 0 ? 1 : scenario === "new document" && polls >= 2 ? 3 : 2,
+                username: null,
+                password: polls === 0 ? "#password" : null,
+                otp: scenario === "code" && polls >= 2 ? "#code" : null,
+                submit: null,
+                challenge: scenario === "challenge" && polls >= 2 ? "push" : null,
+                signedIn: false,
+              } as A;
+            }
+            if (request.operation === "accountWaitForLoad" && input.settleMs === 400) {
+              polls++;
+              if (polls === (scenario === "early check" ? 1 : 2)) {
+                yield* Deferred.succeed(reached, undefined);
+                yield* Deferred.await(checked);
+              }
+              if (polls === 5)
+                yield* fake.service.cancelHandoff([...fake.handoffs.keys()][0]!).pipe(Effect.orDie);
+            }
+            return {
+              defaultProfileId: profileId,
+              tabId: "manual",
+              tabs: [{ tabId: "manual", url: SITE, profileId: "default", ownedByCaller: true }],
+            } as A;
+          }),
+      });
+      const result = yield* Effect.gen(function* () {
+        const signing = yield* guardedSignIn({ signIn: row, caller: { kind: "person" } }).pipe(
+          Effect.forkChild,
+        );
+        yield* Deferred.await(reached);
+        const attempt = [...fake.attempts.values()][0]!;
+        if (scenario === "checked") {
+          const captured = yield* keepTyped({
+            attemptId: attempt.attemptId,
+            threadId: attempt.threadId,
+            tabId: attempt.tabId,
+            origin: SITE,
+            path: "/login",
+            step: "password",
+            username: "reader",
+            password: "synthetic",
+          });
+          expect(captured.kept).toBe(true);
+        }
+        yield* lookAtAccount(row, {
+          threadId: ThreadId.make("manual"),
+          projectId: undefined,
+          unattended: false,
+        });
+        expect(fake.checks.at(-1)?.state).toBe("signed-in");
+        expect([...fake.attempts.values()].map((item) => item.state)).toEqual(["person"]);
+        expect((yield* sessions.prepare(target).pipe(Effect.flip)).reason).toBe("signing-in");
+        if (scenario === "checked") {
+          yield* service.setAttempt({ ...attempt, state: "pending" });
+          expect((yield* sessions.prepare(target).pipe(Effect.flip)).reason).toBe("needs-user");
+          yield* service.setAttempt(attempt);
+        }
+        expect(operations).not.toContain("accountCookies");
+        edited = scenario === "edited after check";
+        yield* Deferred.succeed(checked, undefined);
+        return yield* Fiber.join(signing);
+      }).pipe(
+        Effect.provideService(AccountsService, service),
+        Effect.provideService(PreviewAutomationBroker, broker),
+        Effect.provideService(
+          AgentInvocationContext,
+          userRunInvocation(ThreadId.make("manual"), EnvironmentId.make("env-test")),
+        ),
+      );
+      if (scenario === "checked") {
+        expect(result.outcome).toBe("signed-in");
+        expect(fake.attempts.size).toBe(0);
+        expect(fake.handoffs.size).toBe(0);
+        expect((yield* sessions.prepare(target)).environment.SCIENT_SIGN_IN_SITE).toBe(SITE);
+      } else expect(result.ended).toBe("cancelled");
+    }),
+  );
+
   it.effect("hands the program the site's cookies and user agent, and removes them", () =>
     Effect.gen(function* () {
       const jar = { current: [cookie("first-session-value")] };

@@ -27,6 +27,9 @@ import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
+// SCIENT-FORK:START — Scient Accounts: private setup trials.
+import { isHujiTrial } from "../scient/accounts/hujiTrial.ts";
+// SCIENT-FORK:END
 import { PreviewControlRequiredError } from "@t3tools/contracts";
 
 export class PreviewManager extends Context.Service<
@@ -221,6 +224,12 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         viewport: input.viewport ?? FILL_PREVIEW_VIEWPORT,
         ...(input.profileId === undefined ? {} : { profileId: input.profileId }),
         ...(runtime === undefined ? {} : { runtime }),
+        // SCIENT-FORK:START — Scient Accounts: choose the server's per-tab context before
+        // publishing. The desktop's regular Incognito session is shared across tabs.
+        ...(runtime === "server" && isHujiTrial(input.threadId, input.profileId)
+          ? { headless: true as const }
+          : {}),
+        // SCIENT-FORK:END
         ...(input.colorScheme === undefined ? {} : { colorScheme: input.colorScheme }),
         ...(input.zoomFactor === undefined ? {} : { zoomFactor: input.zoomFactor }),
         ...(runtime === "server" && input.automationOwner !== undefined

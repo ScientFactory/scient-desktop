@@ -1,3 +1,4 @@
+import { previewOwner } from "../scient/multiWindow/previewHostWindows.ts";
 // @effect-diagnostics globalTimers:off - Ceremonies settle inside IPC handlers, outside an Effect runtime.
 import type { IpcMainInvokeEvent, Session, WebContents, WebFrameMain } from "electron";
 import { app, BrowserWindow, dialog, webContents as electronWebContents } from "electron";
@@ -59,7 +60,7 @@ const accountLabel = (account: Electron.WebAuthnAccount) =>
 
 const ownerWindow = (frame: WebFrameMain | null) => {
   const contents = frame ? electronWebContents.fromFrame(frame) : undefined;
-  const owner = contents?.hostWebContents ?? contents;
+  const owner = previewOwner(contents) ?? contents;
   return owner ? BrowserWindow.fromWebContents(owner) : null;
 };
 
@@ -173,9 +174,8 @@ const make = Effect.gen(function* () {
         if (typeof publicKey !== "object" || publicKey === null) {
           return { success: false, error: "TypeError" };
         }
-        const host = guest.hostWebContents
-          ? BrowserWindow.fromWebContents(guest.hostWebContents)
-          : null;
+        const owner = previewOwner(guest);
+        const host = owner ? BrowserWindow.fromWebContents(owner) : null;
         if (!host || host.isDestroyed()) return notAllowed;
 
         ceremonyPending = true;

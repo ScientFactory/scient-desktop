@@ -1,4 +1,26 @@
 {
+  "a856bc09e242a0aa": "Protects Scient Accounts",
+  "9e48724ef3f5d4ae": "Development copy · private file",
+  "afc8621115ff33b8": "Scient vault",
+  "e3afd4d40833333b": "This development copy keeps its key in a private file. Anyone with both files can read your saved passwords.",
+  "46274292fa5c8418": "This vault uses a private file. Testing it won’t request Keychain access.",
+  "c101ec06c1bb6c57": "Scient Credentials uses the Scient Accounts key to unlock this vault. It doesn’t get access to your other Keychain items.",
+  "e1211e114eb524f2": "Scient uses the Scient Accounts key in Keychain to unlock this vault.",
+  "c0bed259c015c5f6": "Scient Credentials protects this vault with a new Keychain key. Switching restarts Scient. Older versions and the CLI can’t open the upgraded vault.",
+  "d25ff7420351df21": "The move did not finish. Your original vault is still in use.",
+  "e7ab06db382c5edb": "To revoke access, quit Scient and remove Scient Credentials from the item’s Access Control in Keychain Access. Keep the key.",
+  "283751f2107331b3": "To revoke access, quit Scient. In Keychain Access, open Scient Accounts and remove the app from Access Control. Keep the key.",
+  "7cbafcb4b9d0b3be": "The vault is open. Keychain allowed a fresh read without prompting.",
+  "ce9f1032e1217cc5": "The vault is open. Keychain needs approval for a new session.",
+  "0b24ef4ce000ad3c": "The vault is open, but its Keychain item is missing.",
+  "2fc7f341e9d0cf81": "The vault is open, but Keychain access could not be verified.",
+  "9a1e5dafb02173e4": "Verified access to the open vault.",
+  "c84c4a0cd5d19856": "Couldn’t verify access. Reopen Scient and try again.",
+  "3e5d394487022c0d": "Check the open vault and try a fresh Keychain read without prompting. A future restart may still require approval.",
+  "b4f12f1444336e1e": "The test checks the open vault without reading any saved passwords.",
+  "9d674d614a480641": "Check Keychain",
+  "23dd3c703e489997": "Check open vault",
+  "766f9cf2867817dd": "Use Scient Credentials",
   "21f96f4f5887b838": "Reasoning",
   "58340a699c9ec941": "Side chat",
   "ee478f4526b4ca8f": "Thread",
@@ -30,6 +52,7 @@
   "d9d985895fec59a3": "Your Claude settings turn auto mode off.",
   "ee9ff58cbf4e181d": "This project's Claude settings turn auto mode off.",
   "4066a6fa46581d96": "Claude's settings turn auto mode off.",
+  "50d1e3c0765b2cc7": "Grok Build can't restrict file access on Windows.",
   "38a44e5419e8155a": [["organization"], "'s policy does not allow connecting from other devices."],
   "aff027e10404bd5a": [["organization"], "'s policy does not allow Scient Connect."],
   "ce3cd163937e0408": [["organization"], "'s policy does not allow webhook tasks."],
@@ -502,6 +525,90 @@
   "f98a3eced4876b0c": "Fun and life",
   "99787fcc8906b220": "Emoji",
   "9f218771174cc38d": "Monogram",
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set a Home Screen widget ", ["count"], " time"],
+        "other": ["Set Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to set a Home Screen widget ", ["count"], " time"],
+        "other": ["Tried to set Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed Home Screen widgets ", ["count"], " time"],
+        "other": ["Listed Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list Home Screen widgets ", ["count"], " time"],
+        "other": ["Tried to list Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted a Home Screen widget ", ["count"], " time"],
+        "other": ["Deleted Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete a Home Screen widget ", ["count"], " time"],
+        "other": ["Tried to delete Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "Home Screen widget",
+  "2c8c9a369371dbc7": "Home Screen widgets aren't supported in this app.",
+  "08af79b31299d04c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "via",
+        " ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
+  "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
+  "3f03e263cdc77407": "Send again once they appear in the draft.",
   "0ab48cf62c188906": [
     [
       "count",
@@ -3771,6 +3878,8 @@
     "."
   ],
   "bea831d808c58a30": "Server update failed:",
+  "77625f785f46dcb6": "Scient tools",
+  "4794fd5ae2302a97": [["count"], " always allowed"],
   "7d58eea9b7b3617b": "Could not synchronize environment data.",
   "1f18ce565b54190e": [
     [
@@ -3958,6 +4067,7 @@
     ]
   ],
   "a413c99814db28ad": "Push hooks approval",
+  "c28f422543af48ca": "Always allow in this project",
   "a27e1df3756e7612": "Run this repository's push hooks?",
   "cd0fd292769f4198": "Hook file",
   "86fd5e56fce46f08": "Configured hook",
@@ -4120,7 +4230,7 @@
   "89e943b7b71b1bef": "This connection does not have access to diagnostics and usage.",
   "9f57a1daf0a75a15": "Session history and sign-in",
   "a8c1a1e41c6653b5": "Usage database and Go key",
-  "38d3b175ee996092": "Account usage from Cursor",
+  "ecd9aae1a8d3b727": "Account usage from Grok Build",
   "991b6ef93df44316": "Session history",
   "ffe2543835965fb9": ["Updating ", ["provider"], "…"],
   "5bf4e4a7d3901fc7": ["Updating ", ["count"], " providers…"],
@@ -4202,11 +4312,19 @@
   "9993eae2878cea04": "Compacting context",
   "652d49a870f94e28": ["Context compacted ", ["before"], " → ", ["after"], " tokens"],
   "16c02d4e869171fd": "Context compacted",
+  "5ef0f0c490befdec": ["Declined · ", ["label"]],
+  "dd7a0e610bf902ea": ["Stopped · ", ["label"]],
+  "9853fc48123a72bc": ["Failed · ", ["label"]],
   "72161971be7a78f6": "Running command",
   "0ab0a23e9ef2d537": "Failed command",
   "f1a5c9265c6696b0": "Declined command",
   "0e2fac3a29f00795": "Stopped command",
   "88a050751d858e0e": "Ran command",
+  "07376fb60aafbb40": ["Declined · ", ["path"]],
+  "fab434b13ad60559": ["Stopped · ", ["path"]],
+  "ab679a5ba95bf9b2": ["Failed to create ", ["label"]],
+  "ff98175d9ea0ed3b": ["Failed to edit ", ["label"]],
+  "2c35be7a859941f0": ["Creating ", ["label"]],
   "c86bded629290a45": [
     [
       "count",
@@ -7119,6 +7237,10 @@
   "3de978c3bdd21ee5": "Cloning",
   "a43f59dc4c63b58f": "Toggle",
   "31b2ff2fd55d999b": "Select",
+  "937b7f25a549ac5a": "Region",
+  "4ca9d21bdae513c5": "Draw",
+  "82dd7347894db51a": "Erase",
+  "c58dc0d668e5f98a": "Capturing…",
   "fbe4817d2282af64": ["Open in ", ["app"]],
   "dacf5e91681c0bf1": "Back",
   "187648445dbb3bbb": "Enter a Git clone URL and press Enter to continue.",
@@ -7814,6 +7936,9 @@
   "5f1f54e42cd5b57a": "Previous worktree",
   "68b22e747355ffc4": ["Cloning ", ["name"]],
   "744985ab3a0d1e4e": "Cancel",
+  "3c1b66a2c683daa3": "Send",
+  "6b9a9acebe42c1e4": "Attach",
+  "744f6c7c12b746bc": "Describe the change…",
   "60bbf444f2350154": "Failed to cancel clone",
   "ca12aec1c4a4dc0d": ["Cloned ", ["name"]],
   "a268d27673dea311": "Open project",
@@ -8145,6 +8270,8 @@
   "21eea487049664c8": "Open in main view",
   "5ecf4ad2b003c0c6": "Keep open",
   "c8f1a564df775b96": "Rename",
+  "641da20a65c0e777": "Reopen closed tab",
+  "c00527b44ec97466": "Recently closed",
   "b45794e76c7f37f1": ["Workspace panel: ", ["title"]],
   "d9175a848697d7aa": "Workspace panel",
   "e11629372e332e53": "Add panel surface",
@@ -8811,7 +8938,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8820,7 +8951,11 @@
           [
             "term",
             "select",
-            { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -8867,6 +9002,8 @@
   "455a49ba1fb24aef": "New Terminal",
   "cbbd08753f9cc234": ["Close Terminal (", ["shortcut"], ")"],
   "c058cbab7f260701": "Close Terminal",
+  "f438fadd0a448d3c": ["Hide Terminal (", ["shortcut"], ")"],
+  "e78f574e0e98f656": "Hide Terminal",
   "9b1326a11cfe3308": "No terminal sessions for this thread yet.",
   "f49a87f1d9610d58": "Runs when a worktree thread starts, and when its folder is restored",
   "98afc858aabb8604": "Runs when a thread's worktree is removed",
@@ -9996,6 +10133,7 @@
   "df82478034ae69c6": "Edit citation comment",
   "5eeb203080dd342c": "Add comment to citation",
   "6886511c849b94b4": "Add citation to chat",
+  "e752192694717d16": "Remove browser citation",
   "9e81acb8679728d9": "Remove PDF citation",
   "509b8459a91a6d00": "Remove Compute citation",
   "4d5f4e9e72b484df": "Remove Office citation",
@@ -10341,6 +10479,7 @@
   "bcf43ae7b6c16ae5": "Cleaning up…",
   "fb3692e31c480e22": "Record audio",
   "21755d6e9eaa5f1c": "Start voice input",
+  "af3f008d527296eb": "Stop voice input",
   "3a81dfd73de98e14": "Cancel voice input",
   "6d1165b931746846": "Skip",
   "7a69052b947a709b": "Finish voice input",
@@ -11518,6 +11657,9 @@
   "66e4b3e778f6dc5b": ["Move to ", ["machine"]],
   "5c22704c8f35eb62": "Continue on another machine",
   "619892264737e0aa": "Asking linked machines…",
+  "d7c34b62af9aa67c": "Only the conversation moves. This copy becomes read-only.",
+  "6fbff59c21a3b1df": "Move conversation only",
+  "74b070da6be27aec": "Files, edits and branches stay on this machine.",
   "560be3ec0622a04c": "running",
   "f854bef94bef8739": "failed",
   "5eec9a47686ed263": "stopped",
@@ -11949,6 +12091,10 @@
   "4088b8d2029e575b": "Mic failed",
   "d6fd95d65cb98387": "Mic disconnected",
   "34e472ad2c868a09": "Open voice settings",
+  "467e9713b6d1dddd": "Expand annotation editor",
+  "4e83669f22047fb5": "Collapse annotation editor",
+  "c3eaf8118ac0689f": "Move annotation editor",
+  "908f93993a8cfc87": "Lock aspect ratio",
   "802c2f17566cc3ae": "Retry transcription",
   "f9106424bd118ead": "Retry",
   "6f2675f0185e0a7c": "Record again",
@@ -12106,6 +12252,8 @@
   "8adb8d5bf0dd8021": "Machine load",
   "65ffeb57c792abf4": "Lineage and side chats",
   "be81ceabbb653b72": ["Editing ", ["label"]],
+  "0f8f5455c3cd666f": ["Created ", ["label"]],
+  "e33b2780c2056117": ["Edited ", ["label"]],
   "42f51f3ddf0d05fa": ["Searching the web for ", ["label"]],
   "d5e49858274cf431": ["Searching for ", ["label"]],
   "d68b45e475008816": [["text"], " More in the thread."],
@@ -12688,6 +12836,7 @@
     " locally."
   ],
   "f042fc0f38af7e57": "Download and install",
+  "2f9cc0e901346153": ["Link T3 Chat Premier for up to ", ["premier"], " tunnels."],
   "07aba5247a9f1d38": [
     "Link T3 Chat Pro for up to ",
     ["pro"],
@@ -13178,9 +13327,6 @@
     },
     " includes this file. After renaming, update the line that includes it."
   ],
-  "c417e2245f5e896f": "This file is no longer on disk.",
-  "b82df2b98615d77d": "Your text is still here and hasn’t been saved anywhere.",
-  "91faf597cca1362a": "Save it again",
   "94e68b57b9d38925": "Read-only connection. Unsaved edits are kept until write access returns.",
   "e83c74dc4c2bde1b": "A file already exists at that path.",
   "014b3498b6d7ea00": "The file changed before it could be renamed. Reload it and try again.",
@@ -14169,6 +14315,7 @@
     "."
   ],
   "f5d986fad54b4670": "Add to PATH",
+  "786a9965a95e7947": ["Set up ", ["title"]],
   "7f5a37821edc1814": "Allowed",
   "86a2917f997a6e61": "Allow",
   "7293917d0331ceb3": "Could not check permissions. We'll try again automatically.",
@@ -14433,7 +14580,17 @@
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
   "2fa87a620c5db1e0": "Link pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " wants to merge into ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "df7748381aa2e73b": [
     "Failed to copy ",
@@ -16101,7 +16258,14 @@
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
-  "a3d03da7c8b9912e": ["linked", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Found in the stack",
   "edd5611a96a67013": "Dismissed",
   "3d6039f3e56f6448": "Waiting for host state",
@@ -16133,10 +16297,24 @@
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " linked"], "other": [["count"], " linked"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " open"], "other": [["count"], " open"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -16252,6 +16430,7 @@
   "7b11edc242a29002": "Reviewing",
   "5fdab46eb9ca236f": "Authored",
   "bfe64d19a9ab2aa8": "Merge readiness",
+  "414c9ade40857df8": "Number",
   "b6edb2d330721604": "Blocked on me",
   "331f9006b4859f9c": "Newest shown",
   "982b7558f3bba684": "Oldest shown",
@@ -16835,13 +17014,11 @@
   "60be730d7d5032dc": "Performance",
   "1cf82eac83527dee": "Battery saver",
   "a41860df090da07d": "Advanced",
-  "f5d56981bcdd4e88": "Pauses probes for idle clients, locked hosts, or low power mode.",
+  "f04d5f27bbcbbd66": "Pauses probes for idle clients or locked hosts.",
   "e87047c865c6386e": "Allows scoped background probes while any subscribed client remains connected.",
-  "b0806dcbc511232c": "Also pauses background probes when the host or client is on battery.",
+  "d274b8c09d35dd2d": "Also pauses background probes when the host is on battery.",
   "bd5b049b93e60696": "Pause when host is locked",
-  "51c0d509f6ccc110": "Pause on host low power",
-  "e67ee465aa5f4640": "Pause on client low power",
-  "c2352604af55e610": "Pause on battery",
+  "97f30faeb4ec9f2f": "Pause when host is on battery",
   "6567cec7258fcbc9": "Shared background policy",
   "4b4f2abe09e6fc61": "Decrease Git fetch interval",
   "77b6d6c4da179db9": "Git fetch interval in seconds",
@@ -17652,6 +17829,7 @@
   "e53726eb9a32ff16": "Disk space check unavailable",
   "69dc2eec98e1b9ec": "Some records will retry later",
   "fcf4008c19f678f8": ["History on ", ["environment"]],
+  "39553e8f848ff38e": ["About ", ["minutes"], " min left in this step"],
   "915c23e70f2195ea": [["size"], " database · ", ["free"], " available for reuse"],
   "96f5980a15af647d": [
     ["packed"],
@@ -17659,6 +17837,8 @@
     ["removed"],
     " import duplicates removed"
   ],
+  "f97073426319d465": [["size"], " returned to disk this session"],
+  "e6a18ec6934781cc": "Return to automatic",
   "c060c6db54b478e7": "Optimize now",
   "32441d85d8403ba4": "Copy command",
   "ce4546e7cc603908": [
@@ -18472,6 +18652,9 @@
   "7e162f5e585f704e": "Thread: Stop",
   "fc6b079f314157b8": "Thread: Previous",
   "1c49865d3474a6fc": "Thread: Next",
+  "b81f5fc9003057ee": "Thread: Previous Turn",
+  "173fd40dfa216f55": "Thread: Next Turn",
+  "30d79ff11cedf981": "Thread: Toggle Read/Unread",
   "f3d8f81de0f3f663": "Thread: Settle",
   "81af34b9e2bb4ed7": "Thread: Pin",
   "33f48a29f21532b7": "Thread: Pop Out into Window",
@@ -18561,6 +18744,16 @@
   "30744965b7824336": "Off",
   "67b629d0f2dcabdb": "When I ask",
   "7649181bd2173f19": "Automatic",
+  "575667e3b1793c3b": "Returning space to disk",
+  "a74a1d3f1585146b": "Compressing archived messages",
+  "94e95a990880e6ca": "Compressing tool results",
+  "28af15450ce0aaf6": "Sharing fork history",
+  "34d5571fd642c733": "Checking imported records",
+  "b787a0d574faf44d": "Compressing handoffs",
+  "ce4a89733c11236b": "Waiting for the host’s power settings",
+  "35c4f0f58f80f2a4": "Running at reduced speed",
+  "256e3144a5bc1558": "Accelerated",
+  "6d8d9cd3eb16148c": "Faster while idle",
   "a0027242afc82925": "Agents send no feedback to the T3 team.",
   "a5660eb857f3a3e2": "When you ask, agents show you a short report about T3 Code and send it to the T3 team if you approve.",
   "f3bab99c3035d8e4": "Agents also report T3 Code problems they hit on their own, such as a T3 tool that failed.",
@@ -19472,7 +19665,7 @@
   "8c1ea46356f640a8": "Decrease provider health check interval",
   "a36126c542953a4f": "Provider health check interval in seconds",
   "0992fd545f355637": "Increase provider health check interval",
-  "9dcb0815e0651796": "Cursor account",
+  "dafdcff7a36c60ef": "Grok Build account",
   "5c1087e4c251fd0e": "Using CURSOR_API_KEY. Remove it from this provider's environment to use browser sign-in.",
   "8692642720160391": ["Reset ", ["provider"], " provider settings to default"],
   "5f4280344b1853ea": "Refresh provider status",
@@ -19573,6 +19766,7 @@
   "b0900f4938210634": "API key",
   "0387aace40c65bee": ["Stop using your ", ["name"], " file; the file stays on disk"],
   "d810ec7c6078968a": ["Delete ", ["name"]],
+  "929573e3cfc82ae9": "Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.",
   "d36051f565e7adbe": "Could not download the model. Check the environment’s connection and disk space.",
   "0a75e07822f0a9dc": "Could not change the model. Try again.",
   "b04636a77e7686a9": "Recommended",
@@ -20047,6 +20241,8 @@
   "5c4e7c23312b0d86": "Destination thread",
   "8b479a8cc85ec5d8": "Search threads",
   "93b04434101c9bf1": "Search all threads...",
+  "70812fb653314036": "This task changed elsewhere",
+  "b6ae918ef6934c5d": "The form now shows its latest settings, with your changes kept. Review them and save again.",
   "541e21fa1e96b792": "Scheduled task is incomplete",
   "e27927a14d0cbb8a": "Add a title, prompt, project, and model.",
   "a401b88ac0ef40f3": "Invalid filter",
@@ -20058,6 +20254,8 @@
   "198aa5545f158713": "This environment runs an older version of Scient. Update it to schedule a one-time task, or pick another schedule.",
   "99799e968e7056d2": "Checkout path is required",
   "cab08d42617e77cc": "Enter the path of the checkout to run in.",
+  "c9611b1c5741ee59": "This task just changed elsewhere",
+  "a44e48c35c90d99c": "Save again to review its latest settings.",
   "e9cb2528597b7ea5": "Could not save scheduled task",
   "9c285087ff3b7120": "Edit task",
   "0bb229440fb631b5": "New task",
@@ -20388,6 +20586,8 @@
   "b885cead8901c361": "Screen reader window title",
   "6e01051c277edcf0": "Response streaming",
   "bcc780e6b128c078": "Provider update checks",
+  "43ce31475247915b": "Automatically update provider CLIs",
+  "f1dda22dd1fee9bf": "Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.",
   "57f49234792f5ab8": "Continue threads after restarts",
   "786cf46a0c226dc5": "Background activity",
   "ed2b58aa84b4ca1c": "Keep awake while agents work",
@@ -21667,6 +21867,7 @@
   ],
   "74718b8533319acb": "Follows the text generation model",
   "726e44c1a56e4a44": "Background",
+  "12867cfe2031f14f": "Opacity",
   "89d6e86f80c8fc6b": "Toolbar background",
   "27fa2e889df0f1ce": "Toolbar text",
   "3d6d8e586fa21d85": "Toolbar border",
@@ -21943,7 +22144,10 @@
   "c8d5543577ecec87": "Reset thread title instructions to default",
   "4a1a459e284d0d3e": "Keep titles to a few words. Lead with the main subject.",
   "66029954dc3532cb": "MCP servers",
-  "c5f83d20a9dc96d6": "MCP servers apply to the whole environment. Select All projects to change them.",
+  "1ed037385c0ab77b": "This project's servers",
+  "c05d6d0dace18dc4": "Only agents working in this project get these.",
+  "a9a28873cfcc18bd": "These servers apply to the whole environment. Select All projects to change them.",
+  "87fb3f6be3f8e816": ["Revoke approval for ", ["tool"]],
   "f0636125267e255b": ["Couldn't sign out of ", ["server"]],
   "7f29049c25857579": ["Signed out of ", ["server"]],
   "50c4ca8304c74866": ["Couldn't remove ", ["server"]],
@@ -21966,8 +22170,10 @@
   "56f2dbd498ad43c7": "Couldn't reach it to check for a sign-in.",
   "6e26e63dc5feafca": "Uses headers",
   "f32721eb9465ffc3": "Uses the headers set here. Every agent gets it.",
+  "2c61b7165fa9c4bb": "Uses the headers set here. Every agent in this project gets it.",
   "599789f783e8fee1": "No sign-in",
   "9eac33b5dfe37339": "Needs no sign-in. Every agent gets it.",
+  "c81395b5770debd2": "Needs no sign-in. Every agent in this project gets it.",
   "df44fd2648fe2216": "Runs on this machine; agents start it themselves.",
   "785d65e660c7eb18": "Plain HTTP to another machine; Scient won't send it a sign-in.",
   "87f474254f5564fe": "Turned off in settings.",
@@ -22499,6 +22705,8 @@
   "4a3ff314dd93e3c8": "Days before deleting an empty section",
   "06fc34ffaa476b64": "notification sound alert completion input approval desktop",
   "e53926e46882fb86": "notification toast popup completion input approval failure",
+  "e4480873483a3199": "Device permissions",
+  "2b81ad535322ce4a": "privacy microphone camera screen recording accessibility full disk access computer control browser import",
   "21d95fc416abd396": "App icon badge",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c63e9a5eafa16acb": "usage limits bars direction used remaining quota percent",
@@ -23334,10 +23542,9 @@
   "d0eb90f0a42166b7": "Don't allow",
   "c23c1f8ee3808edb": "Allow",
   "bdce0ad68690fdc1": "Reads its session history, and its sign-in to match limits to your account and ask Anthropic for your reset credits.",
-  "845c5d64893a2cd1": "Reads its session history, and its sign-in to ask xAI for your credits.",
   "693a46777fff9c2c": "Reads its usage database, and its Go key to ask OpenCode for your Go limits.",
   "642b2fc0473884a4": "Reads its conversation history, and its sign-in to ask Google for your limits.",
-  "4b49585ef4b4a14d": "Asks Cursor for your account's usage, using the API key you gave Scient.",
+  "c13a5a9d3810f0b9": "Asks Grok Build for your account's usage, using the API key you gave Scient.",
   "dd05e52097323d6a": "Reads its session history.",
   "3d74f6a7310de927": "No billing day selected",
   "9002806d4cb87d5e": "spend over time by billing day. Use the left and right arrow keys to inspect exact daily values.",
@@ -23478,10 +23685,24 @@
   "6eac73c009df1d00": "Scient cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
   "a00e74aaa421c524": "left",
   "79dc57b3b1a40f91": [
-    { "t": "span", "i": 1, "c": ["↻ +", { "i": 2, "v": "v" }, "%"] },
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
     " ",
     "in ",
-    { "i": 3, "v": "v" }
+    {
+      "i": 3,
+      "v": "v"
+    }
   ],
   "8bd6f07136317c8f": "No provider on the selected environments reports subscription limits.",
   "d57eef71f53204b9": "Cost",
@@ -24195,6 +24416,9 @@
   "86f568bf61695ae1": "Custom models key",
   "037703b6be1c09cc": "Host",
   "37053d1093dffb10": "User",
+  "19aee9dc29f2a38a": "Enter your ID number using digits only.",
+  "02e94f43020335cf": "Enter your HUJI PIN and authenticator key.",
+  "950f06df259ef5d8": "Enter the university password to start sharing it.",
   "6e21dcc7a115681f": "Check the account fields.",
   "caacb2f66d2b0c56": "Use existing",
   "d253b9898166cedc": "Change",
@@ -24232,6 +24456,19 @@
   "32b3507a584fc205": "Open in Scient browser",
   "b714039bd031b40d": ["Search the web for '", ["query"], "'"],
   "c2f6e98c2983c2c7": "Identifier (optional)",
+  "fc71d1563b7bd211": "University sign-in method",
+  "4f883685dd8d7593": "HUJI PIN + code every 30 seconds",
+  "b3c4964264e6d80f": "HUJI PIN + code every 60 seconds",
+  "1918e0038e340562": "Keep your usual username above. Only Scient stores your ID number, PIN and setup key.",
+  "8532473d52a850d0": "ID number (ת״ז)",
+  "5e7cdf8c5aade27b": "HUJI PIN",
+  "3eff4f183b5b25d3": "HUJI authenticator setup key",
+  "75f0c7a3590df961": "Saved. Type to replace",
+  "aaec37098900132b": "Saving removes the ID number, PIN and setup key.",
+  "71a294af67951912": "Your regular password and 2FA key below stay separate from HUJI codes.",
+  "4da2c5496ce2c269": "Other profile",
+  "0d005bb7ed1b700d": "Enter the password below to share it across the listed profiles. Sessions stay separate.",
+  "312ef1a841c9e94a": "Review sharing in the university login before restoring a password.",
   "422b8945ce0dd195": "Use this one",
   "795f6b613f378165": "Remove",
   "99cd5a3b949b87ee": "Note (optional, not secret)",
@@ -24247,6 +24484,16 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "293cdb2fc60b1288": "Stop sharing with changed or unavailable logins",
+  "4456e98b290c46e0": [
+    "Restoring a password also updates",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
   ],
   "b4865efd40d28d65": [
     "Previous password ·",
@@ -24404,9 +24651,11 @@
   ],
   "d405e7b494cce5e8": [["count"], " not in Accounts"],
   "25aa6a8dc83807e0": "Show sign-in codes",
+  "304786adf1eb6396": "Open the site’s two-factor setup in Scient or add a setup key to a saved login.",
   "97f445154efebd40": "Apps and connectors",
   "85e6d848539696ba": "Show apps and connectors",
   "68d7fb3cd51d7775": [["count"], " signed out"],
+  "ce6a776da8699f50": "Sign-in settings",
   "156127c50e085943": "No computer connected",
   "a94b8612ca91609f": "Messages",
   "426d93338307542a": "You type them in",
@@ -24657,7 +24906,6 @@
   ],
   "de443b6aa784b2c3": "Signed out of Google",
   "f256d224089a7086": "New profile",
-  "e8b38f89089d69e6": "Refresh sign-ins, passwords and pictures from your browsers",
   "f510356291976f4f": "Undo",
   "0466de4124692f04": "New tabs",
   "298ff7a5cf4e2568": "Unavailable",
@@ -24780,6 +25028,7 @@
   "13321f1a0cca06de": "Custom field name",
   "b848773fd942cc02": "Install",
   "8b5f1f57fbd20848": "Search items",
+  "3ef0cc3a7e24d0fd": "What you type here isn't kept.",
   "ec19769205aa4b3e": [
     "To use “Continue with Google” on ",
     ["site"],
@@ -24816,6 +25065,7 @@
   "96f98a662a15e44a": ["Insert · ", ["source"], ", ", ["when"]],
   "03893e6a9e395173": "Insert authenticator code",
   "af549c13fbcbae49": "Use a backup code",
+  "20c286cf61158dcf": "After a private test, Scient saves your setup and signs you in.",
   "d13328dad1f7c2cb": ["Use the keys from your earlier ", ["agent"]],
   "56355a171c6fba4f": ["Kept in Accounts when it was removed: ", ["keys"]],
   "ffcfc3d5389fdadb": "Open chat",
@@ -25095,6 +25345,13 @@
   "26acf84fe8bd54e3": "Password copied",
   "71640b309cc4aeb7": "Couldn't copy the password",
   "1cc2c77a4b1e55bd": "Accounts couldn't hold a new password",
+  "7b880f18b4da6167": "Signed in. Update the password in its linked password manager.",
+  "0fd14247d5b981ba": "Signed in after several attempts. Edit the university login to save the right password.",
+  "634df2da6494ce36": "Signed in. Scient couldn't confirm which password worked. Edit the university login to save it.",
+  "4cd096a3c517ed53": "Signed in. This password was already saved.",
+  "ab7084dd583553b2": "Signed in, but the password couldn't be saved. Edit the university login in Accounts & secrets.",
+  "a3a3b10ad6108a0e": "University password saved. Check the website copies in Accounts & secrets.",
+  "c068f393cbb7d851": "Signed in. Review the password update in Accounts & secrets.",
   "516cf9561a2f5225": "Two-factor saved",
   "1faeeb22a8889bf7": "Backup codes saved",
   "9680d5521c1666f5": "Keychain or 1Password kept the newer password",
@@ -25330,6 +25587,8 @@
   "bb1374de064481eb": "Some file history or change comparisons were unavailable in this conversation. This does not affect the agent’s answers.",
   "f21d439a7bd4195d": "Could not rewind this conversation. Your current conversation and files may need review before retrying.",
   "aba7e8025f1ab49b": "Stopping…",
+  "3b0f58a90d156bf1": "The original page is no longer open",
+  "d9d79a0b47e494e2": "Select up to 8,000 characters",
   "d9923c1b9b9b32f5": "Move",
   "6f2e074d2f8b669d": "Drag, or use the arrow keys, to move this card off what it covers.",
   "033ca4b4f58b8c8d": "Could not add the quote",
@@ -25922,6 +26181,7 @@
   "1e792b6ea0323942": "Newer runs",
   "1c6363731055d140": "Older runs",
   "ea3d914efee8f2c0": "Could not add the citation",
+  "d0a03e875f7df7c2": "Select the passage again and retry.",
   "dcd06325181bf927": "The chat input is not ready. Your selection is unchanged.",
   "5f07ff24f5680dfc": "Session",
   "bcdb2a1d7ef47f5c": ["Run ", ["number"]],
@@ -26191,14 +26451,14 @@
   "58e84843e5d369f5": "Screen & System Audio Recording",
   "d9ca6635be500e14": "Lets the agent see the windows it works in.",
   "1327810608cc6d3c": "Accessibility",
-  "b1857cd6a9e9ddec": "Lets the agent read windows and click and type in them.",
-  "56aea2b4bb33f972": "Turn on Scient in the top list, not in System Audio Recording Only. If macOS asks, choose Later.",
-  "f4635bf378cd52da": "Still off. That pane has two lists: System Audio Recording Only does not let the agent see windows. Turn on Scient in the top list, Screen & System Audio Recording. If macOS asks, choose Later.",
+  "7cf8c8b0d4f824c4": "Lets the agent read controls, click and type.",
+  "46cfa3e93f056140": "Use the top list, Screen & System Audio Recording. If macOS asks to restart, choose Later.",
   "5f51f3145792c70a": "Both permissions are on. Ask the agent to try again.",
-  "fa302ff79a7b4198": "Both permissions are on.",
-  "ad0ce04f4d42da7b": "The agent needs two macOS permissions for Scient. Click Allow on each and turn Scient on in the pane that opens; macOS lists Scient for you.",
+  "e274d24cbd2ac9ea": "Computer Control is ready.",
+  "08390278cdd61026": "One more permission to go",
+  "c51e1903873f77aa": "Set up Computer Control",
   "8ed7dd1cf66bc933": "macOS permissions",
-  "d84aff6350c6ff5f": "What macOS asks before the agent can see and use other apps.",
+  "e5add65b8837a42a": "Resume setup",
   "65be5b86ed3a5bba": [
     "macOS refused the agent on the Mac running this conversation. On that Mac, open System Settings → Privacy & Security → ",
     {
@@ -27336,12 +27596,9 @@
   "777c47dd1ed98e96": "Add to Scient Agent",
   "4f4ef6ce8ac1ce80": "Connect on claude.ai",
   "dc85f6e0c0acf129": "Sign in with ChatGPT",
-  "6a4d366863a4fbaf": "Add ChatGPT",
   "2b2a670d42a82cb0": "Turned off",
   "3a9d9e3ceb1a5c3d": "Turning on…",
-  "252f816401db107f": "This Antigravity release can't add plugins. Open Settings to choose another.",
   "61eb7ef55cd5e77f": "Scient could not update Antigravity.",
-  "bc85bb8d4aef91a2": "Update Antigravity",
   "d09891e4fd410c3e": ["Use Scient-managed ", ["provider"]],
   "e648d91fc3103762": "Update Antigravity to add its plugins",
   "50725b8242d4085b": "Use Scient-managed Antigravity to add its plugins",
@@ -27354,14 +27611,6 @@
   "a1bd10b578081f2a": "Through a Codex plugin",
   "a0a941e840d09146": "Off in Antigravity",
   "0c984e449a44787a": "Open Installed",
-  "e8cd77f5ce9eaf66": [
-    "None of your agents can reach ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
   "beb974eaa5b9779d": [
     "Your browser didn’t open the page.",
     " ",
@@ -27385,6 +27634,9 @@
     "."
   ],
   "ed196585be6aae93": "A third-party developer makes this plugin, not Google. It can run its own code and connect to that developer’s services. Add it only if you trust them.",
+  "4f7e65645a6ac512": "Codex only",
+  "3dbeddf1b1b1dcfc": "This connection cannot manage agents.",
+  "aff9a539bbe625d4": "Codex didn’t confirm the install. Check Installed before trying again.",
   "4cf9085934921654": "Add to Antigravity",
   "a9739fecc1607772": "this agent",
   "14a61d8632aa2e28": "Remove from this agent",
@@ -27772,6 +28024,8 @@
   "7ed8faaa4db55168": "As shown, with its error code",
   "ca55bfacd2490402": "Of this window",
   "3d915c35a8a80f31": "Reply to",
+  "aa78a8ca0a26b798": "Installation",
+  "66d10be3870de227": "Installation ID",
   "aa7a3c86dc12a1c5": "Scient version",
   "0efb9c1ae1b6f3b5": "System",
   "2c618f8356540089": "Recent problems",
@@ -27824,6 +28078,7 @@
   "d10dd3977e3cdbd9": "Choose another location or check its permissions.",
   "ade609112249a278": "Unable to preview HTML",
   "673d562a54e4488b": [["error"], " Opened the source instead."],
+  "3b4d408ab4e705cc": "File missing. Edits unsaved.",
   "bda9d06d921ca348": "One file in this project has the same name:",
   "4a1925e3e1df24e8": "These files in this project have the same name:",
   "6b0b413e01769005": "Scient couldn't search the whole project, so there may be others.",
@@ -27840,13 +28095,14 @@
   "8919772eb62d51aa": "Reloading file…",
   "4cd6288147496d81": "Automatic updates paused: reload file from disk",
   "3999d7b067702afb": "Reload file from disk",
-  "2cd5e3060bf2675c": "This file has unsaved edits. Reloading discards them.",
-  "def654000cd9122e": "Replace the newer file on disk with your version? A further change on disk is still caught.",
+  "5ef149569b07ba7d": "Can’t read file. Edits unsaved.",
+  "3cedce1091881aaa": "Retry read",
+  "5182efc3902cfd9d": "Reload and discard edits?",
   "dbd7269a30758cfb": "This file changed on disk while you were editing. Nothing was overwritten.",
-  "accf8add95583830": "Overwrite disk",
   "3de08fdf6e07de4c": "Reload from disk",
   "0db0f5ad39f87235": ["Couldn’t save: ", ["reason"], "."],
   "a83daba012af1ded": "Couldn’t save.",
+  "cc39d85a98aaae1f": "Your changes are still here.",
   "ccc251946010f465": ["Open ", ["path"]],
   "16fa938101ab7dd1": "File changed",
   "59255dd87269f262": "File changed on disk",
@@ -27858,7 +28114,6 @@
   "2dc0a8512658fbe5": [["status"], ". The notice above the document has the options."],
   "dcc982d3ed596a1e": "Your changes are being saved to the project file.",
   "dc31e36525c8c829": "There are no pending file warnings.",
-  "81490dc2cf34eeb8": "Use my edits",
   "ead0f1ce9575d831": "Open earlier version",
   "f0ee19687df6343e": "Your changes are still here.",
   "e0784162bcd0f84c": "Reload…",
@@ -27878,6 +28133,8 @@
   "3a9b839498852e6a": "Reviewed current disk version",
   "c8256f0e4ac5cc71": "The file is not on disk",
   "7a2a0999a0cba466": "On disk now",
+  "72854db5e5cf1332": "Use disk version",
+  "6f8051be94f9840f": "Use my edits",
   "314ad3cb189c3c3d": [["bytes"], " retained bytes"],
   "70b2ac365336b77b": "No retention limit configured",
   "467f8965f9a8f0d7": ["Limit ", ["bytes"], " bytes"],
@@ -27924,6 +28181,7 @@
   "560d61cf59cb2c9a": "The selection has changed",
   "7899d4f4a7fbad93": "Select the source again to cite its current version.",
   "8ee720af9d54a762": "Preview unavailable",
+  "d36f4918c830db90": "On the PC that holds the file, check Properties → Security for the file and its folders. If your organization manages access, ask your administrator.",
   "8bc18f1c07e33f75": "The operating system denied access to this file. Check the permissions of the file and its folders on the computer that holds it.",
   "773416c27bf76ff0": "macOS on the computer that holds this file didn't allow Scient to read it. If it is in a protected folder, allow access in System Settings → Privacy & Security there.",
   "3713f6303fd7e1a7": "The operating system denied access to this file.",
@@ -27993,6 +28251,7 @@
   ],
   "4b1164bd9e109443": "Unopened folders use indexed search; ignored paths may not appear.",
   "3e7ac644de5ef747": "Search files",
+  "fa7de5b27d4622aa": "Open in new tab",
   "0f81214f3d448143": "Files menu",
   "e1c68bd64be04160": "File visibility",
   "ffe1f2305d0a274d": "Loading files…",
@@ -28511,6 +28770,8 @@
   "4e9363cc3b692ce8": "Spacious",
   "1bf8927df8b35801": "Custom",
   "87d725cd26f08249": "Padding",
+  "f6ed191996cd0d7b": "Margin",
+  "b3392286810740f5": "Gap",
   "9530878b6d6fabc4": "Box appearance",
   "e7583df20589a63b": "Box background",
   "07e02dd227e14b9f": "Border",
@@ -28519,6 +28780,8 @@
   "f55fa827e19f0410": "Thickness",
   "ccff45fba9577e61": "Corners",
   "e29de70363534bf2": "Radius",
+  "57f2b2ed413799bf": "Border color",
+  "2bdb9c2ca977dcc2": "Border width",
   "adfb2b6d19feefed": "Edit box title",
   "08e3154125583577": "Add box title",
   "e321d312eb7386a8": "Apply",
@@ -28588,6 +28851,9 @@
   "28a5a7908d83dc1e": "Top",
   "ba8ac05ccc7e66d7": "Bottom",
   "ba5546045af86fc2": "Font size",
+  "e6939c809785efb6": "Font weight",
+  "e2bd47c7367a4282": "Line height",
+  "06b19953daa8b572": "Text color",
   "415d57787299e46d": "Tab width",
   "08371551d5ae0bc5": "Line numbers",
   "677f1f6b4ada3b79": "Position",
@@ -28748,6 +29014,8 @@
   "1b1fa2c8d64b59db": "Headers and footers",
   "d359c2ab5cddd504": "The document changed while settings were open. Close and reopen settings to use the latest version.",
   "9173046d8e6f165a": "Open in Source",
+  "1b2da559b5c2578e": [["environment"], " content"],
+  "89093991a4bdda0a": "Layout command",
   "88b875db3fbcc4df": "Could not import the image. Use a PNG or JPEG under 20 MB.",
   "72e0d7bf52c66471": "Find a PNG, JPEG, or PDF image…",
   "3bdd7e7260d9dc44": "Find project image",
@@ -28829,6 +29097,7 @@
   "8881b71c890cf7d5": "Listing caption",
   "2927697b6db2253a": "Code listing",
   "0f375d5bc00176b4": "Literal text",
+  "53a0ce13c1540ef5": "Code from file",
   "08aa8a8dd6a6f111": [
     "Listing ",
     {
@@ -29098,7 +29367,7 @@
   "e3f36000f93041f0": "TinyTeX installation progress",
   "3af5dc3f5f150101": "This block needs LaTeX source editing.",
   "dfa7028403e7065f": "The source changed elsewhere. Your unsaved writing is retained here; resolve the source change before saving.",
-  "51b95ca939dfef77": "Your writing remains in the editor, but its recovery copy could not be updated. Another window may have newer recovery data, or storage may be unavailable. Keep this document open until its workspace save succeeds.",
+  "6cf34417593cc817": "Recovery copy unavailable. Keep this document open until it saves.",
   "242ebbb62f2b99e7": "Not saved yet. Your input is kept here.",
   "1aae4c691d7faece": "Not saved: numbering, labels and command definitions belong in the document source.",
   "d4f652bdc9e50bb6": "Keep the existing equation rows and label positions to save. Your input is kept here.",
@@ -29162,6 +29431,7 @@
   "2b840accead9e3a1": "The table of contents will be generated from headings and explicit contents entries.",
   "679600f974985887": "No captioned figures yet.",
   "1935b4fc7e8041ea": "No captioned tables yet.",
+  "5c2d172f6654f0ff": "LaTeX definition",
   "7ee0ee5a2af7fedf": "Column transition",
   "e02b0ce7927696f3": "Printed rule",
   "9afed057124c6789": [["command"], " page break"],
@@ -29195,12 +29465,10 @@
   "fd04a05e5d50eb87": "Panel tools",
   "7d05f28dd10cf7f3": [["displayTitle"], " tools"],
   "26833367476fb2af": "Visual could not prepare this document. Your source is unchanged and remains available in Source.",
-  "c248c3217f6de6dc": "Preparing Visual…",
   "b7bc9705bd395f23": "Adding image to the project…",
   "685ba0b6f96cc0b4": "The source snapshot is no longer current.",
   "5506b8e183dc88bb": "The source changed elsewhere. This edit could not be saved; check the current source.",
   "66081c74da60fc3d": "This content could not be mapped to the current source. Try again after finishing the edit.",
-  "f6967d8eb2cdc9ec": "Your writing is retained in the editor. It could not yet be synchronized to LaTeX.",
   "2b826a6bb3448572": "That structure is source-only. Your LaTeX was not changed.",
   "0cb083bfd4a2c4c9": "The edited loop is now ordinary LaTeX. Its generated content can be edited independently.",
   "292f10497ed9e6ca": "Your writing is retained in the editor and its recovery copy. Its source changed before conversion.",
@@ -29264,6 +29532,7 @@
   "030a897421e7a37d": "Use the document headings",
   "103ad56c97f1d4c0": "Start the next content on a new page",
   "d8a92ba151aa0626": "Finish or cancel the other open field draft before changing document setup.",
+  "266bc29406d1da2b": "This label is also used in LaTeX source. Rename it in Source.",
   "3caa47aa160411bd": "This title uses a custom structure. Edit its LaTeX to preserve the existing layout.",
   "c882370427fb1015": "This document has no title yet. Add one, or open the existing title in Source.",
   "4e6f086b737ccadd": "Finish the current document field before saving a reference.",
@@ -29271,6 +29540,8 @@
   "6e93b14abeff42f5": "Root document",
   "c0812e41f589913b": "Document",
   "6d21f46f4cd2b003": "Equation",
+  "a0c7ef80bc93cba7": "Slide title",
+  "94576ae56403ada4": "Slide",
   "b7b062816fc17726": "Columns",
   "fe5fa519bc33c670": "Heading",
   "7daec8c646a510a6": "Title",
@@ -29288,6 +29559,7 @@
   "85564057358dda80": "This block changed outside Visual. Copy your draft, then reopen the current block.",
   "e153a991f514860a": "The LaTeX draft has not been saved. Resolve the file conflict and try Apply again.",
   "a723d0cbf4549383": "The source accepted this draft, but its recovery checkpoint is not durable yet.",
+  "7dc0706a18a42a31": "This LaTeX changed. Copy your draft, then open it again.",
   "0183e34bc51c730a": "Paragraph",
   "9b19420de6ab32ab": "Needs XeLaTeX or LuaLaTeX",
   "fe2aacb191539d30": "List: Numbered",
@@ -29316,6 +29588,17 @@
   "de25f223184a3260": "Document status",
   "db75fe7f450a6879": "Editing draft: complete the field to update the LaTeX source.",
   "ba654fd5dc84c4fd": "Editing draft",
+  "036e55bb2510b241": "Slide subtitle",
+  "b5553d7278b229b7": "Block title",
+  "18dca54db045ed67": "Slide title",
+  "46ef16d72c0ec8c4": "Columns",
+  "a72a526f49d22921": "Block",
+  "6dd15bcb57a9b5cf": "Speaker note",
+  "87f8ff6e60a7a4fc": "Overlay content",
+  "3aad661d1f79232a": "Title page",
+  "8c904529de34b5d4": ["LaTeX source ", ["_gt_1"]],
+  "c9cdbc748c8d449d": "LaTeX source",
+  "2d965371eaedac34": "Piece LaTeX source",
   "3971c73393320e73": "Edit LaTeX",
   "d50c6cb87ec6f0dc": "Rows & columns",
   "3a1f466c10e56fb1": "Link text",
@@ -29336,7 +29619,6 @@
   "32cbcff764f2d78d": "Edit date",
   "402946d789828203": "Add a title",
   "86a5570b3357f4f0": "Document settings",
-  "85f8175194879dd6": "Find and replace",
   "b0218088cb0cf61f": "Keyboard shortcuts",
   "183fcf8fcef93367": "Document title",
   "c1254669e7a88cc8": "Open Source",
@@ -29890,6 +30172,9 @@
   "4778f339b9479276": "Cell deleted",
   "baefe6d2a0ba9424": "That cell is no longer in this notebook",
   "3c68f1ad06a1ed33": "Stop",
+  "d4615f1e4d0e5570": "Couldn’t save. Retrying…",
+  "60a779aa217281af": "Couldn’t refresh notebook",
+  "99f8143aacf0d921": "Your edits are in a new cell.",
   "0b1c17b7ac59c44e": "Run with changes",
   "40a4f2ae39fb7d9c": "Editing resumes when the fresh run finishes",
   "adafb2d0ec71029b": "Reader view",
@@ -29923,7 +30208,6 @@
   "1453a6390cfaa61f": "Clear all outputs",
   "6024406d561943f3": "Input files",
   "ef05bad9c760c88a": "Loading run setup…",
-  "77b131bc9c5bdee5": "This notebook could not be saved. Trying again.",
   "e47d8f13b5e1a16e": "This cell's output could not be saved",
   "1c9ce8376165c0d5": "The notebook could not start.",
   "39efebcfdcf0ab65": "The notebook run could not be stopped.",
@@ -29935,15 +30219,13 @@
   "551c7a2e98124f2a": "Pages",
   "99e63f59c60881dc": "Select fewer cells",
   "9cf9f7e8afe7e017": "Too many cells to cite",
-  "511d4c5cbfbc63d3": "Connect an AI and update your local preferences.",
+  "e4da7f97bf2b519a": "Connect an AI and start working.",
   "4af2187bd68838b9": "Getting started",
-  "16d722ecb145552c": "Connect",
   "d942e790053f897f": "Your work",
-  "ded0f0f01b5dd3d7": "Start",
+  "ad4eb37f0a4b6947": "Your field and role.",
   "9da31d799e9cd619": "Research & science",
   "fa8f519fe73dd2fb": "Coding & development",
   "05f27454f8216a71": "Academic work",
-  "97538ef95e22abd4": "Getting started steps",
   "b64d040e4b1c1cbd": "Use the provider’s existing secure setup. Your password never passes through Scient.",
   "aa1cd643c16669f6": "Choose an AI",
   "54a1c5a4514a1ec2": "Use a ChatGPT, Claude, or Google subscription you already have.",
@@ -29954,8 +30236,6 @@
   "dedeb241b15d41c6": "Tell us what you do",
   "f6b4b01e37fb398e": "Your field",
   "64164d8c68b01d8a": "Your role",
-  "d1c021392bf9c2fa": "Add a project to give your tasks a workspace.",
-  "919eb8a0f5597469": "Start working",
   "c6efc3730d314ab7": "Getting started with Scient",
   "28c0a080f697de4b": "Skip",
   "a4cad2794b435fb7": "Manage",
@@ -30104,6 +30384,7 @@
   ],
   "bccfca0d075ba849": "Binary file; diff not shown.",
   "f81e597b9e1cc531": "File is too large to preview.",
+  "9cfe03294a670a25": "No changes.",
   "c38288a6bfd3b5a7": "Review preview limit reached; diff not shown.",
   "7f6dc3f1e89fa981": "Overleaf line changes",
   "ff6a38460edb4c15": "From Overleaf",
@@ -30596,6 +30877,7 @@
   ],
   "a6de3c4b360890e9": "An earlier send never got an answer. Scient never retries it, and Overleaf still doesn't show whether it arrived; this sync may carry some of the same changes again.",
   "6066fcccc409c056": "The project is bigger than Overleaf recommends.",
+  "f231e21a2669553c": "The text files together exceed Overleaf's editing limit.",
   "c25a15d36f1cc961": [["path"], " is too big to edit on Overleaf."],
   "0e835167c7e331f0": [
     [
@@ -30890,6 +31172,41 @@
   "bd198c4941619e84": "The PDF could not be found.",
   "95d12704e1e1b4c0": "The PDF could not be loaded from this environment.",
   "e52a1808fb04382b": "The PDF could not be opened.",
+  "1f4c68a98cc0b057": ["Open settings for ", ["title"]],
+  "102304f01d3c7dbf": "For dictation and recordings. Select an input and check that it’s unmuted.",
+  "a74a71760d73b6b4": "For dictation, recordings and calls.",
+  "2188deaccb4f47c1": "For video on sites you approve in Scient’s browser.",
+  "1de45e07fab1830a": "Screen & System Audio Recording",
+  "1e3ecde72b8f47de": "For SnapShots and windows the agent needs to see.",
+  "4778482fcbb9d448": "For including app text in SnapShots and letting the agent click and type.",
+  "c0d68ec898074f1c": "For importing Safari logins or reading sign-in codes from Messages and Mail. This grants broad file access.",
+  "098de245767213ae": "Screen capture",
+  "32ce124f40b84974": "Set up SnapShots for your desktop. On Wayland, choose what to share when prompted.",
+  "ffccdff3d16c7edb": "SnapShots need no extra Windows permission.",
+  "e682ad64d098bb98": "Computer control",
+  "e87f0d4c8c67ebbe": "On Wayland, approve the desktop request when it appears. Availability depends on your session.",
+  "d00242fdcf4e4684": "If an app runs as administrator, handle that step yourself or reopen the app normally.",
+  "c4e1f9d176627fb1": "Check the folder’s read and write permissions. For a sandboxed app, check which folders it can use.",
+  "4a392c4ae91c7ffe": "If Windows blocks a save, choose another folder. Check Protection history in Windows Security or ask your administrator.",
+  "dbe2b161eb438e1c": "Browser sign-ins",
+  "1a1e336b335bf450": "Approve imports in Chrome or Edge. If your organization blocks imports, sign in directly in Scient.",
+  "0ac411582b29e148": "Choose which browser profiles to import. Safari needs Full Disk Access.",
+  "21c7ad4f350a4533": "Choose which browser profiles to import. Your keyring may ask you to unlock it.",
+  "ca88d38e75ae1553": "Windows shares microphone and camera settings across desktop apps on this PC.",
+  "99031478ba78e03e": "On this computer, your desktop and app package determine which controls are available.",
+  "ec901c583d6af4e8": "Review access on this Mac. macOS lists Scient after a feature first asks for access.",
+  "5b860292a027036f": "Allowed",
+  "baeb2c1eda7b641c": "Sound settings",
+  "372bae812efb79aa": "SnapShots",
+  "01fc9f76f59fca54": "Accounts",
+  "bec53e134f4869f0": "Review access",
+  "7f237906cb66bc26": "Couldn't open system settings",
+  "597f9dc10cbe8dea": "Open System Settings → Privacy & Security and look for Scient.",
+  "1fe356325e5ba369": "In Windows Settings, search for camera or microphone privacy. If the switches are locked, ask your administrator.",
+  "f477c897a6936c72": "Check camera access in your desktop or app privacy settings, then try again.",
+  "8a32cf34a214fcb3": "Open Sound settings, choose an input and unmute it. Check app permissions, then try again.",
+  "91442f3a5ff52afe": "Access allowed. Try again.",
+  "905cb110c6c64f77": "Microphone settings",
   "a6f9fed623384685": "Open child thread",
   "a2c076cba2414138": "Open subagent thread ›",
   "0d8ca7cce51b46da": ["Open ", ["title"], " thread ›"],
@@ -31289,13 +31606,13 @@
   "67904e51aca0cf5e": "Connect models",
   "a685b66032bd558f": "Connect models to this agent.",
   "e53f3be140a55afe": "Preparing Cursor CLI…",
-  "33e9593c97dd83dd": "Your Cursor account is connected.",
+  "e4f4f51bb78438ea": "Your Grok Build account is connected.",
   "3c0601dcb7b46533": "Scient could not install Cursor CLI.",
   "792944e9282d97a2": "Scient could not update Cursor CLI.",
   "fb7d8d7f1449a0ce": "Scient could not repair Cursor CLI.",
-  "ec3c916e6c6549e1": "Scient could not cancel Cursor setup.",
-  "c687cc5fb4959985": "Scient could not start Cursor sign in.",
-  "ca6d643349a17f51": "Scient could not cancel Cursor sign in.",
+  "24b9622148e200a4": "Scient could not cancel Grok Build setup.",
+  "414226b4ed370f01": "Scient could not start Grok Build sign in.",
+  "ec5308cad2d11ff2": "Scient could not cancel Grok Build sign in.",
   "3ff31cf49935179a": "Updating Cursor CLI",
   "f2c4b0aba23388bc": "Repairing Cursor CLI",
   "b6741d6cbc519237": "Installing Cursor CLI",
@@ -31311,22 +31628,22 @@
   "aba51a8e18b48544": "Install Cursor CLI",
   "a4be16333d60553c": "Retry installation of Cursor CLI",
   "ad1735c55f3d391d": "Finding models for your account…",
-  "91f884c7eff3d521": "Open Cursor sign-in",
-  "2f430d0c2074e72b": "Reopen Cursor sign-in",
-  "ba4362afa0033b2e": "Cancel Cursor sign-in",
-  "14327e5daf325094": "Cursor is connected, but its readiness check did not finish.",
-  "f20b7354c6d159a9": "Cursor is connected but did not report an available model.",
-  "b89d02f066cb613d": "Cursor needs attention",
-  "97d4a148c0c0f3f6": "Cursor is ready",
-  "367fe9d394d7c2d8": "Cursor's account or model check did not finish.",
-  "04dda2577ca0d83b": "This Cursor setup does not require account sign-in.",
-  "e88bc166b24a46c7": "Cursor did not report an available model.",
-  "75228464ea137766": "This Cursor instance uses external credentials or custom settings. Manage them in provider Settings.",
-  "86520722d2c24b88": "Custom Cursor setup",
-  "feddd363622cbf1b": "Sign in with your existing Cursor subscription. Scient never sees your password.",
-  "9aac832d172667b7": "Cursor sign-in didn’t finish",
-  "fb3501c2a4a82df0": "Try again to sign in to Cursor",
-  "a7ad0f64fef8411c": "Sign in to Cursor",
+  "fcff71d7283f06af": "Open Grok Build sign-in",
+  "e5dabbcf05905ef9": "Reopen Grok Build sign-in",
+  "f2f94c565812f407": "Cancel Grok Build sign-in",
+  "745913419558c7f1": "Grok Build is connected, but its readiness check did not finish.",
+  "6942b2b50bab0c7d": "Grok Build is connected but did not report an available model.",
+  "43d677987987f2ad": "Grok Build needs attention",
+  "51357e184d41ac93": "Grok Build is ready",
+  "81fdefe6d255ee73": "Grok Build's account or model check did not finish.",
+  "f6f499743d3034dd": "This Grok Build setup does not require account sign-in.",
+  "00f3b0e0d3e38934": "Grok Build did not report an available model.",
+  "59d387062b511494": "This Grok Build instance uses external credentials or custom settings. Manage them in provider Settings.",
+  "2085ac871d267189": "Custom Grok Build setup",
+  "7f7f7b999b366fd9": "Sign in with your Grok Build (formerly Cursor) account. Scient never sees your password.",
+  "118ab12550987602": "Grok Build sign-in didn’t finish",
+  "5c61e679af0b9e87": "Try again to sign in to Grok Build",
+  "42e49a9ef1817842": "Sign in to Grok Build",
   "084a754c3a8ecf5a": "Repair Cursor CLI",
   "c59e58e2052256ba": "Scient could not install Droid.",
   "8a8b410e916ac7bf": "Scient could not repair Droid.",
@@ -31370,46 +31687,6 @@
   "0218286f25bb18a6": "Sign in with Factory",
   "d3c61b4eaed91b0f": "Repair Droid",
   "0c1f60da4061e0d7": "Cancel sign in",
-  "2ee1e82ba247bd09": "Scient could not install Grok.",
-  "b6f91e95cfd9ec93": "Scient could not repair Grok.",
-  "26a4e7467439cbee": "Scient could not update Grok.",
-  "09f1b36c824f8fd5": "Scient could not sign-in Grok.",
-  "af4fd02bd3c194e4": "Scient could not device-sign-in Grok.",
-  "b63d4d79e080078c": "Scient could not submit-code Grok.",
-  "6315bfac1ce739ec": "Scient could not cancel-runtime Grok.",
-  "aac3d6d1df699462": "Scient could not cancel-sign-in Grok.",
-  "b27f7d8a3e68be6f": "Downloading Grok from xAI…",
-  "39e08b564edb9321": "Verifying the reviewed release…",
-  "3b2688d4b60e3284": "Installing Grok privately…",
-  "645941018d784c97": "Removing Scient’s private Grok copy…",
-  "d21fdf73bf4996f2": "Preparing Grok…",
-  "a255046b58afde41": "No Grok update is currently available.",
-  "3146a4c948f860c8": "Repairing Grok",
-  "45c1a7c94084e9f7": "Updating Grok",
-  "695b872d5722459e": "Removing Grok",
-  "4381ffa266df73af": "Installing Grok",
-  "e222feaa76afcda5": "Grok needs repair",
-  "59a66cb4ba85b277": "Scient can install a reviewed official Grok Build runtime privately.",
-  "b8ae8d27d13a481b": "Assisted installation is not available on this computer.",
-  "3d24afc39c39910f": "Grok installation couldn’t finish",
-  "3a42dc303774dd55": "Install Grok",
-  "47c565dc6a951087": "Retry installation of Grok",
-  "170fc373b71f2f79": "Confirming your Grok account…",
-  "30bb66c69b12fe87": "Enter this code on Grok’s secure sign-in page.",
-  "4641a8f159f59457": "Complete sign in in your browser.",
-  "d9a680af79d8bcf5": "Cancel Grok sign-in",
-  "76a6ea1e31e5135f": "Grok subscription",
-  "c5018fd952ffabb9": "Grok is ready",
-  "a5991609b0a7301a": "Grok is available through the xAI API key configured on this computer.",
-  "024cc25bc0f2dcac": "Ready via API key",
-  "082b4ed5e5363f51": "Scient could not confirm Grok’s account state.",
-  "69fe0d758f039d55": "Couldn’t verify Grok",
-  "187a9b450ea79b3c": "Sign in with your existing Grok subscription. Scient never sees your password.",
-  "87e9884302a4eaaf": "Grok sign-in didn’t finish",
-  "446340a99388a30e": "Try again to sign in to Grok",
-  "e89262efc822152c": "Sign in with Grok",
-  "fbcd8a7ccf2da2da": "Repair Grok",
-  "385c069858d0df8b": "Use a Grok subscription",
   "4df30635da220855": "Use device code",
   "08dc6433f81bcde3": ["Installing ", ["provider"]],
   "3224927525562ce2": ["Repairing ", ["provider"]],
@@ -31509,9 +31786,8 @@
   "0004031bf2bc58ab": "Manage Pi's runtime and model connections.",
   "ea7e9cc849314d84": "Install Antigravity and connect your Google subscription.",
   "9c165213bcd3dcf6": "Connect and manage your Claude account.",
-  "18d383925c8a6c39": "Install Grok and connect your existing subscription.",
   "355fb599c460fb75": "Install Droid and connect your Factory account.",
-  "d49b4730bb37703f": "Connect and manage your Cursor account.",
+  "785eff6ba792413e": "Connect and manage your Grok Build account.",
   "7636006167cb13f8": "Connect and manage your existing ChatGPT subscription.",
   "b3192bb1beac88f5": ["Manage ", ["provider"], "'s runtime and model connections."],
   "bb089efd25c96805": "Scient refused an invalid or insecure provider sign-in link.",
@@ -31682,7 +31958,7 @@
     "."
   ],
   "74d98c1162580070": "Cancel retry",
-  "54547c60f7e3ead6": "Conversations use the bundled Cursor SDK. These controls manage the separate CLI.",
+  "4f274849c9bd2ee9": "Optional. Grok Build works without it; some MCP servers use it to sign in.",
   "c86db7cd63a20f59": [
     "Scient-managed ",
     {
@@ -31883,6 +32159,7 @@
   "feec9d3b3dd401df": "End and resume",
   "65ae1d201eebbc6c": "End",
   "201d23b39a70d0df": "Resume",
+  "48c179da7ad0221e": "Rescan",
   "590d048909c7b752": "Mark",
   "1f71235acfea71c3": "Talk",
   "af7d2df954c0840a": "Start recording",
@@ -36547,17 +36824,23 @@
   "f049af982f8229c4": ["Code: ", ["code"]],
   "dac50f537ba3377e": "It isn’t saved yet. Fix or undo it there before using Source.",
   "bf34bf957cf5b6ed": "Your text is still here and hasn’t been saved anywhere.",
+  "338e7adbed4ca89a": "Recreate file",
+  "d3368f1dcc19ab73": "Too many changes to preview.",
+  "a6cbb5773beca5b4": "Your version",
   "4b84bee3e2d35c24": "Your text is still here, and Scient keeps trying.",
-  "1f52e1f6d0b657e9": "Couldn’t create the file. Your text is still here; check the folder before trying again.",
+  "d1213aab785a3ed4": "Couldn’t create the file. Check the folder.",
   "6a746aa9bdcc992c": ["Open ", ["file"]],
   "2a1bb6d6e945a5e9": "Copy details",
+  "a5b54a0e472f4551": "Your version was saved.",
+  "b08b431253dd61dd": "Earlier edits available",
+  "9117473fad418cbb": "This is an unsaved draft from an earlier session, and the file has changed since.",
   "04c08e7233ac48f0": "This file also changed elsewhere. Your version was saved.",
   "b8719b0f2e813c93": "Your earlier edits can still be restored.",
+  "1f58275fcec4ebb1": "Earlier version",
   "5985b9ac6d4a4584": "Use the other version",
   "a95e55a09a8aeadb": "Restore",
   "c421ecf33c3a1d7a": "Return to Rich",
   "234c9c6bea6acd06": "Details",
-  "43470429f05dd263": "This is an unsaved draft from an earlier session, and the file has changed since.",
   "330efd65705446e6": "Keep my draft",
   "440404c9df32f985": "Use the file",
   "bf1cb00645a42489": "Link selection to a Markdown file",
@@ -36860,7 +37143,10 @@
     [
       "count",
       "plural",
-      { "one": [["waiting"], " paper in progress"], "other": [["waiting"], " papers in progress"] }
+      {
+        "one": [["waiting"], " paper in progress"],
+        "other": [["waiting"], " papers in progress"]
+      }
     ]
   ],
   "9bc3b17a7995beca": [["saved"], " saved"],
@@ -36878,7 +37164,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " paper waiting"], "other": [["count"], " papers waiting"] }
+      {
+        "one": [["count"], " paper waiting"],
+        "other": [["count"], " papers waiting"]
+      }
     ]
   ],
   "db0c77917ab29132": "Encryption key in a local file",
@@ -36948,7 +37237,11 @@
   "77970bbb6c1a1f71": "No conversations found in this project.",
   "6b991b7bc6922a8d": [
     "Type ",
-    { "t": "code", "i": 1, "c": "@scient" },
+    {
+      "t": "code",
+      "i": 1,
+      "c": "@scient"
+    },
     " anywhere in your message. Scient answers there from your number. Reply directly or follow up within 3 minutes. Only you can start a task."
   ],
   "794efaf063050f87": "Ask about any project, continue a conversation or start a task from WhatsApp.",
@@ -36967,7 +37260,11 @@
   "ebee89af33e3d1ef": "Message Yourself",
   "b00a0ba1449eac93": [
     "Start with ",
-    { "t": "code", "i": 1, "c": "@scient" },
+    {
+      "t": "code",
+      "i": 1,
+      "c": "@scient"
+    },
     " or reply to a Scient message."
   ],
   "adabb0a8ceaa160a": "After verification, Scient creates a group with only you in it. Just send a message there to get a reply.",
@@ -37001,7 +37298,11 @@
   "cf4c6083b9506b72": "Group · Ask and get replies here",
   "45d50fd0c555d8c8": [
     "Start with ",
-    { "t": "code", "i": 1, "c": "@scient" },
+    {
+      "t": "code",
+      "i": 1,
+      "c": "@scient"
+    },
     " or reply to Scient."
   ],
   "b268395bb8f4a08c": "Scient answers in that chat from your number. Reply or follow up within 3 minutes to continue.",
@@ -37010,22 +37311,38 @@
   "ba82e2bef77f3450": "Send a message, voice note, photo or file in your Scient group. If you add people, they see answers and updates. Only you can start a task.",
   "ade3aeb724cb86a3": [
     "Start with ",
-    { "t": "code", "i": 1, "c": "@scient" },
+    {
+      "t": "code",
+      "i": 1,
+      "c": "@scient"
+    },
     " or reply to Scient with a message, voice note or file."
   ],
   "c77ec8f8b79b3143": "Other chats",
   "70b24840ba3ee503": "Conversations and updates",
   "b5ff8dad64cbee87": [
     "Ask about a project or thread by name. Edit ",
-    { "t": "code", "i": 1, "c": "AGENTS.md" },
+    {
+      "t": "code",
+      "i": 1,
+      "c": "AGENTS.md"
+    },
     " in the WhatsApp project to personalize your assistant."
   ],
   "247e01eafe3587a8": [
     "Use ",
-    { "t": "code", "i": 1, "c": "@scient /threads" },
+    {
+      "t": "code",
+      "i": 1,
+      "c": "@scient /threads"
+    },
     " to list conversations and",
     " ",
-    { "t": "code", "i": 2, "c": "@scient /use 2" },
+    {
+      "t": "code",
+      "i": 2,
+      "c": "@scient /use 2"
+    },
     " to switch."
   ],
   "7ee78a3f74bf035c": "Each group and direct chat gets its own conversation in the WhatsApp project.",
@@ -37037,7 +37354,11 @@
   "7c05a141f4e2772f": [
     "In the Chrome profile you want to connect, go to",
     " ",
-    { "t": "code", "i": 1, "c": "chrome://extensions" },
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
     "."
   ],
   "91f387b41b7900de": "Turn on Developer mode. Choose Load unpacked and select the Scient Agent extension folder. If it’s already there, turn it on or reload it.",
@@ -37398,8 +37719,8 @@
   "506876ba3212f879": "Ask anything, or ask Scient to help set up a project",
   "646152294ba0b8d5": "Turn into project",
   "928b077c2e1a7563": "Move to project",
-  "e411de3b4af8a258": "Import projects and conversations",
   "47207597fbe08213": "Projects and chats from Codex, Claude Code or Pi",
+  "fb76de1d84d1fd32": "From Codex, Claude Code or Pi.",
   "126b6949bc6024e2": "Sign-in browser",
   "de960f1d85b48d43": "Default browser",
   "44f13736f85ec098": "Sign-in browser",
@@ -37520,6 +37841,87 @@
   "fd44249bc8afccf1": ["Use ", ["_gt_1"]],
   "fc09035586a2df51": "Create a new Inbox",
   "d7fd5405856262ab": "Inbox",
+  "585324de29a78604": "Save or discard your edits before setting up HUJI codes.",
+  "852976c54e4b5d24": "Enter all nine digits of your ID number.",
+  "2197f4cceacc24a0": "Export only the HUJI entry from your authenticator.",
+  "a5b527c7c0490713": "Choose a clear image of the HUJI setup QR under 10 MB.",
+  "8e9de08ab80ad140": "Could not open HUJI. Try importing your setup QR instead.",
+  "db5446ed9d7365ef": "Enter the four-digit PIN issued by HUJI.",
+  "748ea8e3538aad54": "Enter your original setup key.",
+  "1b14622c95154e70": "Enter the six digits currently on your phone.",
+  "196c2cc5656cd9e5": "Setup wasn’t confirmed. Check the details before trying again.",
+  "8d8b3cd5d3f320f2": "Automatic sign-in is ready",
+  "4b0f75f0b9849bb4": "Choose QR image",
+  "f4cdb7e74b1c1cc0": "Only the HUJI entry",
+  "6582642ada46d4cb": "Enter setup key",
+  "116e83b1fd09e070": "Use the long key or setup link",
+  "b1f85ce8edaf893b": "QR image received",
+  "04cef34ca3e4c8e8": "Authenticator setup key",
+  "a0c4b4a342da7b8e": "What’s this?",
+  "e1ea3608eb0c64e2": "The long key inside HUJI’s original QR code generates your changing codes. Your PIN and six-digit code can’t replace it. Keep this key private.",
+  "9a94382cb7fce3ff": "Fixed HUJI PIN",
+  "d6a94265ca6ed347": "Current code from your authenticator",
+  "4739c2e426e13777": "Waiting for HUJI…",
+  "d476f66a86d4091a": "Test and save",
+  "169450f79311d577": "For new enrollment, use the latest Scient desktop app on the computer that stores this account.",
+  "1fde36af2216146d": "QR code and PIN received from HUJI",
+  "d9e4fc5ae756006a": "Share password with other logins",
+  "5c7c4b76d74347a6": "Share password with",
+  "55ca810328ef6541": "Saved in Scient",
+  "2658694e4e3791d5": "Rejected",
+  "9eca56e60778f95d": "Agents can sign in with this off.",
+  "a9f21bd30ee7cb47": "Codes from messages and mail",
+  "d1c3cfe0f41d740d": "University access",
+  "a43347f027b6fa72": "Connect university",
+  "94e5c1bcc8ddff67": "Verification codes",
+  "50a8b9b5ff52bc28": "Show verification codes",
+  "d0c9adf75be9ab89": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " login"],
+        "other": [["count"], " logins"]
+      }
+    ]
+  ],
+  "acb2cbaccb61e2ac": "Use Scient as your authenticator",
+  "1ee2e523ebbd6794": "Choose a saved login",
+  "46adc6afc5cb7033": "Allow agents to read password",
+  "d8ade3832b5e4cd3": "Passwords were left unchanged.",
+  "103651100344f0d0": "Refresh sign-ins, passwords and pictures from your browsers",
+  "0afe56fb08ed0171": "Refresh sign-ins and pictures from your browsers",
+  "3be8598e8a9e8daf": "Include passwords on refresh",
+  "a17cb7e47ad41b9f": "Imports newer browser passwords. Changes in Scient stay here.",
+  "dcd0c38a312443ea": "That code expired. Try again.",
+  "5a29b15d9d2f28e4": "Turn off automatic sign-in",
+  "173fa5e6e839635f": "Enter your university email.",
+  "4834d9918673d759": "Open HUJI again or use your existing setup.",
+  "9c3f8af2af80b716": "Your saved setup stays in Scient until a new one works. Enrolling again may replace it at HUJI.",
+  "25e51e282ac8e17c": "Set up once so Scient can sign you in when needed.",
+  "8d4dc4cfb1e4e39e": "Continue with HUJI",
+  "0e586ea9e31c0c6c": "Use existing setup",
+  "16e58ea16b754410": "Import a QR image or setup key",
+  "791267fa93ce1116": "Not sure which to choose?",
+  "fc1d433a62faaa89": "Have the original QR or setup key? Choose Use existing setup. If you only have a changing code in Apple Passwords or another app, keep that entry and sign in manually. Enrolling again may replace it.",
+  "e82aef9a9ee1ae92": "Only have a rotating code? Keep your current setup and sign in manually.",
+  "c5c88ed0f49136f2": "Replace imported PIN",
+  "5b60115f92a2fc6f": "Testing sign-in… This can take up to a minute.",
+  "a2fbf7e81f582113": "A current code lets Scient check the timing on this device.",
+  "74fd2868df69104a": "Scient saves this setup only after a successful sign-in.",
+  "8fa00625a4213198": "University email",
+  "13d07661d8823b08": "Choose or paste a QR image for just your HUJI entry.",
+  "604bd5553ce534ae": "Manage sign-in",
+  "a0767a2fea1fe53b": "Sign in automatically",
+  "8bc53b3ccdf69a85": "Fix sign-in",
+  "56626b37228aca1f": "Sign in with HUJI",
+  "4c29f38c6a74d338": "Password sharing is paused while access is off.",
+  "1657b4331e4155d0": "Password sharing is paused. Check this account or uncheck the linked logins.",
+  "dc115c8ae8de91c5": "Mail is available. Messages is unavailable.",
+  "812f23673557afe5": "Messages is available. Mail is unavailable.",
+  "f70123dc4b82b992": "Messages and Mail are available.",
+  "7ccf080abfc30b6e": "This account changed. Check the details and start again.",
+  "df00198d80f83e72": "Messages and Mail",
   "4c15793178058d30": "Stop viewing",
   "6a4c8edee7d78217": "Finish signing in",
   "d2fa2f0c9ab1c50a": "Open the latest link on a device connected to Scient, or finish signing in on your computer.",

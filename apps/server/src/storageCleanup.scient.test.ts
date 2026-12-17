@@ -50,7 +50,7 @@ import {
 } from "./scient/workspace/CheckoutBarrier.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
-import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { ServerActivation } from "./serverActivation.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {

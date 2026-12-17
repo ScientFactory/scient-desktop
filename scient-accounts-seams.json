@@ -2,6 +2,7 @@
   "schemaVersion": 2,
   "owner": "ScientFactory",
   "ownedRoots": [
+    "native/credentials",
     "apps/server/src/scient/accounts",
     "apps/web/src/scient/accounts",
     "apps/desktop/src/scient/accounts",
@@ -31,6 +32,9 @@
     "apps/mobile/src/features/threads/ThreadAccountRequests.tsx",
     "apps/server/src/preview/ServerBrowserContexts.scient.test.ts",
     "scripts/dev-identity.mjs",
+    "scripts/dev-identity-transfer.mjs",
+    "scripts/credentials-native.scient.test.mjs",
+    "apps/desktop/scripts/build-credentials.mjs",
     "apps/server/src/scient/extensions/connectors/connectorKeyMigration.ts",
     "apps/server/src/scient/extensions/connectors/connectorKeyMigration.test.ts",
     "apps/server/src/sign-in-codes-worker.ts",

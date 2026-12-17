@@ -15,10 +15,6 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import {
-  EMPTY_SCIENT_PERSONALIZATION_PROFILE,
-  SCIENT_PERSONALIZATION_STORAGE_KEY,
-} from "~/scient/onboarding/model";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { getRouter } from "~/router";
@@ -164,27 +160,11 @@ it.each(["General", "Study"])(
   },
 );
 
-function rememberProfile() {
-  const previous = localStorage.getItem(SCIENT_PERSONALIZATION_STORAGE_KEY);
-  localStorage.setItem(
-    SCIENT_PERSONALIZATION_STORAGE_KEY,
-    JSON.stringify({
-      ...EMPTY_SCIENT_PERSONALIZATION_PROFILE,
-      askedAt: "2026-01-01T00:00:00.000Z",
-    }),
-  );
-  onTestFinished(() => {
-    if (previous === null) localStorage.removeItem(SCIENT_PERSONALIZATION_STORAGE_KEY);
-    else localStorage.setItem(SCIENT_PERSONALIZATION_STORAGE_KEY, previous);
-    setOverleafTokenSaved(ENVIRONMENT_ID, false);
-  });
-}
-
 it.each([false, true])(
   "starts Home with the latest project selected (connected services: %s)",
   async (connected) => {
     await page.viewport(1190, 790);
-    rememberProfile();
+    onTestFinished(() => setOverleafTokenSaved(ENVIRONMENT_ID, false));
     using _environment = installFakeEnvironment([], {
       scientProjectsRoot: "/Users/Alex/Scient Projects",
       settings: { offeredSourceControlProviders: { gitlab: true, bitbucket: false } },
@@ -286,7 +266,6 @@ it.each([false, true])(
 );
 
 it("returns an otherwise empty Scratch workspace to Start and imports a local ZIP", async () => {
-  rememberProfile();
   using _environment = installFakeEnvironment([], {
     scratchWorkspaceRoot: "/workspace/render",
     scientProjectsRoot: "/Users/Alex/Scient Projects",

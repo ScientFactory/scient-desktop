@@ -93,6 +93,28 @@ describe("feedback Worker", () => {
     }),
   );
 
+  it.effect("keeps the analytics installation ID private and independent of report ownership", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const installationId = "installation:edbf61a0-2dee-428b-8720-20731b6f735f";
+      const linked = report({ app: { ...report().app, installationId } });
+      expect((yield* submit(linked)).status).toBe(201);
+      const stored = yield* body(
+        yield* get(`/v1/admin/reports/${linked.id}`, {
+          authorization: `Bearer ${ADMIN}`,
+        }),
+      );
+      expect(stored.report.app.installationId).toBe(installationId);
+      expect((yield* submit(linked, { client: OTHER_CLIENT })).status).toBe(409);
+      const status = yield* body(yield* get(`/v1/reports/status?ids=${linked.id}`, asClient()));
+      expect(status.reports).toHaveLength(1);
+      expect(JSON.stringify(status)).not.toContain(installationId);
+      expect(
+        (yield* submit(report({ app: { ...report().app, installationId: CLIENT } }))).status,
+      ).toBe(400);
+    }).pipe(Effect.provide(service())),
+  );
+
   it.effect("answers a repeat with the first receipt and refuses another installation's id", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);

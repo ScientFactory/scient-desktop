@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectReadFileError } from "@t3tools/contracts";
 import type { MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
@@ -79,6 +79,18 @@ async function setup(initial = source) {
       selected: lease,
       registry,
       inputs,
+      // The document is this one file; its class is not in the project.
+      read: async (file) => {
+        if (file.relativePath === target.relativePath) return { ...disk };
+        throw new ProjectReadFileError({
+          cwd: file.cwd,
+          relativePath: file.relativePath,
+          failure: "operation_failed",
+          operation: "realpath-target",
+          reason: "not_found",
+          osErrorCode: "ENOENT",
+        });
+      },
       pendingPaths: () => [],
       optimistic: () => null,
     });

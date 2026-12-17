@@ -2,6 +2,7 @@
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+  t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { piContextExtension } from "./contextExtension.ts";
@@ -114,6 +115,7 @@ export default function t3Compaction(pi: Pi.ExtensionAPI) {
 // SCIENT-FORK:START — optional host copy keeps the package default generic.
 export const makePiMcpExtensionSource = (
   orchestrationInstructions = T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+  delegateOnlyInstructions = t3CodeOrchestrationSections(false).join("\n\n"),
 ): string => {
   return /* SCIENT-FORK:END */ `\
 import { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -144,6 +146,9 @@ const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.
 const ORCHESTRATION_INSTRUCTIONS = ${
     // SCIENT-FORK:START — serialize the selected host copy into generated source.
     JSON.stringify(orchestrationInstructions.trim())
+  };
+const DELEGATE_ONLY_INSTRUCTIONS = ${
+    JSON.stringify(delegateOnlyInstructions.trim())
     // SCIENT-FORK:END
   };
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
@@ -1181,7 +1186,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       systemPrompt,
       awareness,
       toolSearchNote(),
-      endpoint && token ? ORCHESTRATION_INSTRUCTIONS : "",
+      // Without Pi's subagent tool, delegate_task is the only way to start a child.
+      endpoint && token
+        ? pi.getActiveTools().includes("subagent") ? ORCHESTRATION_INSTRUCTIONS : DELEGATE_ONLY_INSTRUCTIONS
+        : "",
       endpoint && token ? PULL_REQUEST_LINKING_INSTRUCTIONS : "",
       // Host awareness carries the browser text.
       endpoint && token && !awareness && env(BROWSER_TOOLS_ENV) === "1" ? BROWSER_INSTRUCTIONS : "",
@@ -1387,7 +1395,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   registerConnectorTools();
   // SCIENT-FORK:END
 
-  const reconcileDiscovery = (ctx: Pick<ExtensionContext, "model">) => {
+  const reconcileDiscovery = (ctx?: Pick<ExtensionContext, "model">) => {
     if (!supportsExposure) return;
     // A disabled or replaced search builtin cannot discover deferred tools.
     const hasToolSearch = hasBuiltinToolSearch();
@@ -1401,7 +1409,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     // in history or guidance. Eagerly load bridge schemas, including after tree
     // restores, while retaining deferred exposure for Pi's allowlist rules.
     // Pi still applies --tools/--exclude-tools to this active loadout.
-    const eagerSchemas = ctx.model?.api === "openai-completions";
+    const eagerSchemas = ctx?.model?.api === "openai-completions";
     const required = [
       ...(hasToolSearch ? ["tool_search"] : []),
       ...(eagerSchemas ? catalog.map((tool) => modelToolName(tool.name)) : []),
@@ -1421,7 +1429,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
   pi.on("model_select", (_event, ctx) => reconcileDiscovery(ctx));
   pi.on("session_start", async (_event, ctx) => {
-    reconcileDiscovery(ctx);
+    // Scient selects the thread's model over RPC after session_start. Eager tools
+    // loaded for Pi's default model would stay active after that switch.
+    reconcileDiscovery();
     try {
       await ensureStarted();
       migrateLegacyToolLoadout();

@@ -149,6 +149,8 @@ export function LatexCodeControls({
   if (!intervals.includes(settings.step)) intervals.push(settings.step);
   const label = String(node.attrs.label ?? "");
   const captioned = node.attrs.caption !== null;
+  // A caption kept as source has no field to open here.
+  const captionLocked = node.attrs.sourceMeta?.captionLocked === true;
   const numbered = settings.numbers !== "none" && settings.step > 0;
   return (
     <>
@@ -264,7 +266,7 @@ export function LatexCodeControls({
       <button
         className={dockButtonClass()}
         type="button"
-        disabled={!editable}
+        disabled={!editable || captionLocked}
         aria-label={captioned ? gt`Edit code caption` : gt`Add code caption`}
         onClick={onCaption}
       >

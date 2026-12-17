@@ -259,6 +259,24 @@ the captured quote and its source information, not an automatic read of a newer
 file version. If the conversation has moved to another worktree, the original
 file opens at its original path, even if a file with the same name exists in the new workspace.
 
+## Quote a browser passage
+
+In a desktop browser tab, select text on a website or in a rendered HTML file.
+Choose **Ask in chat** to add the passage with an optional comment. After the
+first message, **Ask in side chat** is available wherever you can start a side
+chat. It adds the passage to a side chat and leaves your main draft alone.
+
+The quote keeps the selected words, page title and source. Website addresses
+omit the query and fragment. Select up to 8,000 characters outside editable
+fields. Click the chip to search the original tab for the start of the passage
+while the page is still open. The saved words stay with your message if the
+page changes or closes.
+
+For visual feedback, choose **Annotate preview** in the browser toolbar.
+Select elements, mark a region or draw. The sliders adjust selected elements.
+Drag the grip to move the card. **Attach** adds the annotation and its screenshot
+to your draft. **Send**, when available, sends the message immediately.
+
 ## Quote code or source
 
 Select code in a workspace file's source editor and choose **Ask in chat**.
@@ -343,6 +361,9 @@ or edit its comment, or to remove it. To open the source message, tap a quote in
 a draft or sent message, then choose **Go to message**.
 
 ## Recall a sent prompt
+
+On desktop and web, `Cmd+Z` (Mac) or `Ctrl+Z` (Windows and Linux) undoes edits to your current
+draft. Sending a message starts a new undo history.
 
 Press `ArrowUp` in an empty composer to bring back the last prompt you sent in this thread. Press
 `ArrowUp` again to go further back, and `ArrowDown` to come forward. Moving forward past the newest
@@ -539,6 +560,8 @@ composer when it is empty, and is discarded otherwise.
 Type `/` for commands or `$` to add a skill from the selected environment and
 provider. On mobile, both are also available before starting a thread on
 **New task**.
+
+Type `:skill-name` to use the same skill picker as a text expander on web, desktop, or mobile. Choosing a local skill inserts its instructions into your draft, without the YAML metadata. Edit or remove the text before sending; the skill file stays available for reuse. Unreadable or truncated files leave your draft unchanged. Remote-only skills still use `$` invocation.
 
 On web and desktop, type `$` to find skills even when they are hidden from
 the slash menu. See [Choose and manage skills](#choose-and-manage-skills).
@@ -812,7 +835,7 @@ settings does not appear in either menu.
 
 Look under **Agent skills** in **Settings → Extensions → Installed → Skills** for provider-owned skills.
 Where a switch is available, it changes the provider's own setting and can also
-affect that provider outside Scient. Codex, Grok, and ordinary personal Claude
+affect that provider outside Scient. Codex skills and ordinary personal Claude
 and Droid skills support switching; other entries remain read-only when Scient
 cannot change their native setting. Claude and Droid project skills are
 read-only here: change them in the project. A provider may require a new

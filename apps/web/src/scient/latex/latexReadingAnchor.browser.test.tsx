@@ -1,0 +1,273 @@
+import type { Editor } from "@tiptap/core";
+import { TextSelection } from "@tiptap/pm/state";
+import type { ReactNode } from "react";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { cdp, commands } from "vitest/browser";
+
+vi.mock("~/scient/presentation/ScientTooltip", () => ({
+  ScientTooltip: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
+
+import { mountVisual, article } from "./latexVisualBrowser.testkit";
+import "./scient-latex.css";
+import { latexPagedKey, pagedLayoutSettled } from "./latexPagedGeometry";
+
+// oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- these tests measure each painted frame; no event says that nothing moved.
+const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+/** Paragraphs of varied length, each followed by a display: lengthening one changes its page's glue. */
+function glue() {
+  const words = "The estimate holds for every bounded interval of the real line ";
+  return article(
+    Array.from(
+      { length: 40 },
+      (_, k) =>
+        `${words.repeat(2 + (k % 5))}end${k}.\n\\begin{equation}\nf_{${k}}(x)=e^{-x^2}\n\\end{equation}`,
+    ).join("\n\n"),
+  );
+}
+
+/** One line's worth of letters at a paragraph's end: it wraps, and its page sets glue again. */
+const LINE = "abcdefghij".repeat(7);
+
+async function mount(options?: Parameters<typeof mountVisual>[2]) {
+  const visual = await mountVisual("browser-reading-anchor", glue(), options);
+  visual.container.style.cssText += ";display:flex;flex-direction:column";
+  await settled(visual.editor);
+  const scroll = visual.editor.view.dom.closest<HTMLElement>(".scient-latex-visual-scroll")!;
+  return Object.assign(visual, { scroll });
+}
+
+/**
+ * Until pagination has nothing pending two frames after the last change. A scroll reveals
+ * blocks in the next rendering update, so a check right after it can precede their pass.
+ */
+async function settled(editor: Editor) {
+  await expect
+    .poll(
+      async () => {
+        await frame();
+        await frame();
+        return pagedLayoutSettled(editor.view);
+      },
+      { timeout: 15000, interval: 0 },
+    )
+    .toBe(true);
+}
+
+/** One `beforeinput` and one edit, as an input method or paste commits text. */
+const insert = (text: string) => cdp().send("Input.insertText", { text });
+
+async function type(text: string) {
+  await cdp().send("Input.dispatchKeyEvent", { type: "keyDown", key: text, text });
+  await cdp().send("Input.dispatchKeyEvent", { type: "keyUp", key: text });
+}
+
+/** The start and end of paragraph `k`'s text. */
+function paragraph(editor: Editor, k: number) {
+  let start = -1,
+    end = -1;
+  editor.state.doc.forEach((node, at) => {
+    const index = node.textContent.indexOf(`end${k}.`);
+    if (start < 0 && index >= 0) {
+      start = at + 1;
+      end = at + 1 + index + `end${k}.`.length;
+    }
+  });
+  return { start, end };
+}
+
+/**
+ * Puts the caret at the end of paragraph `k`, whose first line is `offset` px down the reading
+ * area, once layout and the reading anchor have settled there. Blocks far from the reader have
+ * estimated heights until revealed, so the first scroll can land the paragraph elsewhere.
+ */
+async function writeAt(visual: Awaited<ReturnType<typeof mount>>, k: number, offset: number) {
+  const { view } = visual.editor;
+  const { start, end } = paragraph(visual.editor, k);
+  const area = () => visual.scroll.getBoundingClientRect().top;
+  await expect
+    .poll(
+      async () => {
+        const delta = view.coordsAtPos(start).top - area() - offset;
+        if (Math.abs(delta) < 1) return true;
+        visual.scroll.scrollTop += delta;
+        await settled(visual.editor);
+        return false;
+      },
+      { timeout: 15000, interval: 0 },
+    )
+    .toBe(true);
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, end)));
+  view.focus();
+  await settled(visual.editor);
+  const lines = latexPagedKey.getState(view.state)!.geometry;
+  const page = lines.find((line) => line.from >= start)!.page;
+  const top = (position: number) => view.coordsAtPos(position).top - area();
+  // The line at the top of the reading area, and the last line of an earlier page in view.
+  const reading = view.posAtCoords({ left: 600, top: area() + 6 })!.pos;
+  const earlier = lines.findLast((line) => line.page < page && top(line.from) >= 0)?.from ?? null;
+  /** How far `line` moved relative to the written line since now: the glue between them. */
+  const between = (line: number) => {
+    const before = top(start) - top(line);
+    return () => top(start) - top(line) - before;
+  };
+  return { start, page, top, reading, earlier, between };
+}
+
+/** The largest distance of each line from where it started, over every frame until `stop`. */
+function track(lines: Record<string, () => number>) {
+  const origin = Object.fromEntries(Object.entries(lines).map(([name, read]) => [name, read()]));
+  const worst = Object.fromEntries(Object.keys(lines).map((name) => [name, 0]));
+  const sample = () => {
+    for (const [name, read] of Object.entries(lines))
+      worst[name] = Math.max(worst[name]!, Math.abs(read() - origin[name]!));
+  };
+  const run = { on: true };
+  const sampling = (async () => {
+    while (run.on) {
+      sample();
+      await frame();
+    }
+  })();
+  return {
+    async stop() {
+      run.on = false;
+      await sampling;
+      sample();
+      return worst;
+    },
+  };
+}
+
+/** Until a wheel's scroll has ended. */
+async function scrollEnded(scroll: HTMLElement) {
+  let last = -1;
+  await expect
+    .poll(() => {
+      const same = scroll.scrollTop === last;
+      last = scroll.scrollTop;
+      return same;
+    })
+    .toBe(true);
+}
+
+// Paragraphs and offsets are chosen in this fixture so that each edit changes glue on the
+// written line's page; the glue checks fail if a layout change stops it from doing so.
+describe("the line being written", () => {
+  it("stays still while its page's glue above it changes", async () => {
+    await using visual = await mount();
+    // Later paragraphs first: an edit leaves the pages before it as they were.
+    for (const k of [22, 15, 7]) {
+      const at = await writeAt(visual, k, 400);
+      const glue = at.between(at.reading);
+      const moved = track({ writing: () => at.top(at.start) });
+      await insert(LINE);
+      await settled(visual.editor);
+      // The anchor corrects movements over half a pixel, before they are painted.
+      expect((await moved.stop()).writing, `paragraph ${k}`).toBeLessThanOrEqual(0.51);
+      expect(Math.abs(glue()), `paragraph ${k}: glue above changed`).toBeGreaterThan(2);
+    }
+  });
+
+  it("leaves an earlier page in view still", async () => {
+    // Tall enough to show the end of one page and a paragraph near the top of the next.
+    await using visual = await mount({ height: 1300, viewport: [1400, 1400] });
+    const { view } = visual.editor;
+    const k = 10;
+    const { start } = paragraph(visual.editor, k);
+    const { geometry, plan } = latexPagedKey.getState(view.state)!;
+    const first = geometry.find((line) => line.from >= start)!;
+    const zoom = view.dom.getBoundingClientRect().width / view.dom.offsetWidth;
+    // The written page's sheet starts 480 px down the reading area, below the end of the page before.
+    const at = await writeAt(visual, k, 480 + (first.top - plan!.sheets![first.page]!.top) * zoom);
+    expect(at.earlier).not.toBeNull();
+    const glue = at.between(at.earlier!);
+    const moved = track({ earlier: () => at.top(at.earlier!) });
+    await insert(LINE);
+    await settled(visual.editor);
+    expect((await moved.stop()).earlier).toBeLessThanOrEqual(0.51);
+    // The written line moved within its page; that did not carry the page before.
+    expect(Math.abs(glue())).toBeGreaterThan(2);
+  });
+
+  it("keeps a wheel turned just before typing, then holds the line again", async () => {
+    await using visual = await mount();
+    const at = await writeAt(visual, 22, 400);
+    await type("q");
+    await settled(visual.editor);
+    const start = at.top(at.start);
+    // No frame between the wheel and the next key.
+    await commands.wheelOver(".scient-latex-visual-scroll", 120);
+    await type("r");
+    await scrollEnded(visual.scroll);
+    await settled(visual.editor);
+    expect(start - at.top(at.start)).toBeGreaterThan(100);
+    const glue = at.between(at.reading);
+    const moved = track({ writing: () => at.top(at.start) });
+    await insert(LINE);
+    await settled(visual.editor);
+    expect((await moved.stop()).writing).toBeLessThanOrEqual(0.51);
+    expect(Math.abs(glue())).toBeGreaterThan(2);
+  });
+
+  it("reads no layout for a key after the first on the line's page, typed or composed", async () => {
+    await using visual = await mount();
+    const at = await writeAt(visual, 15, 400);
+    let inside = false;
+    let reads = 0;
+    const perKey: number[] = [];
+    const rect = Element.prototype.getBoundingClientRect;
+    const rects = Range.prototype.getClientRects;
+    const rangeRect = Range.prototype.getBoundingClientRect;
+    const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth")!;
+    const count = <T, A extends unknown[], R>(read: (this: T, ...args: A) => R) =>
+      function (this: T, ...args: A) {
+        if (inside) reads++;
+        return read.apply(this, args);
+      };
+    Element.prototype.getBoundingClientRect = count(rect);
+    Range.prototype.getClientRects = count(rects);
+    Range.prototype.getBoundingClientRect = count(rangeRect);
+    Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+      configurable: true,
+      get: count(width.get!),
+    });
+    const enter = () => {
+      inside = true;
+      reads = 0;
+    };
+    const leave = () => {
+      inside = false;
+      perKey.push(reads);
+    };
+    window.addEventListener("beforeinput", enter, true);
+    window.addEventListener("beforeinput", leave);
+    using _restore = {
+      [Symbol.dispose]() {
+        window.removeEventListener("beforeinput", enter, true);
+        window.removeEventListener("beforeinput", leave);
+        Element.prototype.getBoundingClientRect = rect;
+        Range.prototype.getClientRects = rects;
+        Range.prototype.getBoundingClientRect = rangeRect;
+        Object.defineProperty(HTMLElement.prototype, "offsetWidth", width);
+      },
+    };
+    const glue = at.between(at.reading);
+    const moved = track({ writing: () => at.top(at.start) });
+    // A key, then a composition whose commit wraps and changes the page's glue, then both again.
+    await type("a");
+    await commands.composeText(["k", "ka"], LINE);
+    await settled(visual.editor);
+    await type("b");
+    await commands.composeText(["k", "漢"], "漢");
+    await settled(visual.editor);
+    // Each key and composition step fires one; the commit replaces the composed text.
+    expect(perKey.length).toBeGreaterThanOrEqual(6);
+    // The first key finds the written line; the others reuse it.
+    expect(perKey.slice(1)).toEqual(perKey.slice(1).map(() => 0));
+    expect((await moved.stop()).writing).toBeLessThanOrEqual(0.51);
+    expect(Math.abs(glue())).toBeGreaterThan(2);
+  });
+});

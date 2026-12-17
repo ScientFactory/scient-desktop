@@ -1,3 +1,5 @@
+import * as SqlClient from "effect/sql/SqlClient";
+import { selectContextHistory } from "../../orchestration-v2/scient-fork/ContextHistorySource.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -307,6 +309,7 @@ const serveBox = (
     );
     return {
       ...served,
+      sql: Context.get(core, SqlClient.SqlClient),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
     };
   });
@@ -761,6 +764,27 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       yield* a.sink.write({
         events: [
           {
+            type: "message.updated",
+            threadId,
+            runId: asked.id,
+            id: EventId.make("event:laptop:answer"),
+            occurredAt: stopped!.updatedAt,
+            payload: {
+              id: MessageId.make("message:laptop:answer"),
+              threadId,
+              runId: asked.id,
+              nodeId: asked.rootNodeId,
+              role: "assistant",
+              text: "LAPTOP_ANSWER: retry race. " + "trace ".repeat(1000),
+              attachments: [],
+              streaming: false,
+              createdBy: "agent",
+              creationSource: "provider",
+              createdAt: stopped!.updatedAt,
+              updatedAt: stopped!.updatedAt,
+            },
+          },
+          {
             type: "subagent.updated",
             threadId,
             id: EventId.make("event:report:latest"),
@@ -802,6 +826,22 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       expect(first?.text).toContain("LOG_RESULT");
       expect(first?.text).toContain("SUBAGENT_TASK");
       expect(first?.text).toContain("NEWEST_RESULT");
+      expect(first?.text).toContain("LAPTOP_QUESTION");
+      expect(first?.text).toContain("LAPTOP_ANSWER");
+      // SCIENT-FORK:START — the stored handoff references immutable items. Reopen them
+      // under the summary budget, independently of what the first provider received.
+      const handoff = there.contextHandoffs[0]!;
+      expect(handoff.historySource?.itemCount).toBeGreaterThan(0);
+      const reread = yield* selectContextHistory(b.sql, {
+        handoffs: [handoff],
+        coverage: handoff.summaryText,
+        budget: 32_000,
+        alreadyDeliveredItemIds: new Set(),
+      });
+      const summary = reread.messages.map((message) => message.text).join("\n");
+      // SCIENT-FORK:END
+      expect(summary).toContain("LAPTOP_QUESTION");
+      expect(summary).toContain("LAPTOP_ANSWER");
       const history = there.messages.map((message) => message.text).join("\n");
       expect(history).toContain("Check log 0 for retries");
       expect(history).toContain("LOG_RESULT 0 found retries");
@@ -1320,6 +1360,171 @@ it.live.each(["unborn repository", "older peer"] as const)(
         expect(yield* fs.readFileString(path.join(source, "uncommitted.md"))).toBe(
           "Keep this work here.",
         );
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live(
+  "moves only the conversation when asked, though another repository in its folder has edits",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, origin, boxRepo } = yield* makeRepos;
+        // A folder outside Git holding two repositories; only `lib` has uncommitted edits.
+        const folder = path.join(root, "laptop-workspace");
+        const app = path.join(folder, "app");
+        const lib = path.join(folder, "lib");
+        yield* fs.makeDirectory(lib, { recursive: true });
+        yield* git(root, ["clone", "--quiet", origin, app]);
+        yield* git(lib, ["init", "--quiet", "--initial-branch=main"]);
+        yield* fs.writeFileString(path.join(lib, "lib.ts"), "export const lib = 1;\n");
+        yield* git(lib, ["add", "."]);
+        yield* git(lib, ["commit", "--quiet", "-m", "start"]);
+        yield* fs.writeFileString(path.join(folder, "notes.md"), "# findings\n");
+        const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const lostReplies = yield* Ref.make(0);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+        const a = yield* makeLaptop(folder, laptopTurns, undefined, lostReplies, undefined, [
+          {
+            ...projectAt("project:laptop", folder),
+            trackedFolders: [
+              { path: app, name: "app" },
+              { path: lib, name: "lib" },
+            ],
+          },
+        ]);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedThread(a, folder);
+        yield* a.orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:project-folder"),
+          threadId,
+          worktreePath: null,
+        });
+        yield* fs.writeFileString(path.join(lib, "lib.ts"), "export const lib = 2;\n");
+        const before = yield* sourceState([folder, app, lib]);
+
+        // The default move still refuses to leave those edits behind.
+        const refused = yield* a.handoff
+          .start({
+            threadId,
+            environmentId: box.environmentId,
+            projectId: ProjectId.make("project:box"),
+          })
+          .pipe(Effect.flip);
+        expect(refused.message).toContain("Tracked repository lib has uncommitted changes");
+        const failed = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+        expect(failed?.state).toBe("failed");
+        expect(failed).not.toHaveProperty("conversationOnly");
+
+        // Even a linked-only destination must supply a picker for a non-Git project.
+        const [option] = yield* a.handoff.options(threadId, { conversationOnly: true });
+        expect(option).toMatchObject({
+          projectSelectionRequired: true,
+          projectChoices: [{ id: "project:box", workspaceRoot: boxRepo }],
+        });
+        const selected = option?.projectChoices?.[0];
+        if (!selected) return yield* Effect.die("missing destination project");
+        // Moving the conversation alone goes ahead, and stays so while lost replies are retried.
+        yield* Ref.set(lostReplies, 2);
+        yield* a.handoff
+          .start({
+            threadId,
+            environmentId: box.environmentId,
+            projectId: selected.id,
+            conversationOnly: true,
+          })
+          .pipe(Effect.flip);
+        const departing = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+        expect(departing).toMatchObject({
+          state: "departing",
+          conversationOnly: true,
+          confirmingImport: true,
+        });
+        expect(departing).not.toHaveProperty("sentBundle");
+        yield* a.handoff.settle(threadId);
+        const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+        if (moved?.state !== "departed") return yield* Effect.die("not departed");
+
+        const there = yield* idle(b.orchestrator, moved.threadId);
+        expect(there.thread.worktreePath).toBeNull();
+        expect(there.thread.movedSubagentBranches ?? []).toEqual([]);
+        expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
+          true,
+        );
+        const [firstTurn] = yield* Ref.get(boxTurns);
+        expect(firstTurn?.text).toContain("Only the conversation moved");
+        // No Git bundle arrived, so the box has no branch beyond its own.
+        const branches = yield* git(boxRepo, ["branch", "--format=%(refname:short)"]);
+        expect(branches.trim()).toBe("main");
+        expect(yield* sourceState([folder, app, lib])).toEqual(before);
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live(
+  "moves only the conversation of a thread whose worktree is gone, and Try again keeps that",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const worktree = path.join(root, "laptop-task");
+        yield* git(laptopRepo, ["worktree", "add", "--quiet", "-b", "t3/task", worktree]);
+        const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+        const a = yield* makeLaptop(laptopRepo, laptopTurns);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedThread(a, worktree);
+        yield* fs.remove(worktree, { recursive: true });
+
+        // The default move refuses a missing checkout; the conversation alone can still go.
+        const [withCode] = yield* a.handoff.options(threadId);
+        expect(withCode?.reason).toContain("not a Git repository");
+        expect(yield* a.handoff.options(threadId, { conversationOnly: true })).toEqual([
+          {
+            environmentId: box.environmentId,
+            label: "Box",
+            projectId: "project:box",
+            reason: null,
+          },
+        ]);
+        yield* Effect.flip(a.handoff.start({ threadId, environmentId: box.environmentId }));
+        const refused = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+        expect(refused?.state).toBe("failed");
+        expect(refused).not.toHaveProperty("conversationOnly");
+
+        // A conversation-only move the other machine refuses stays one for Try again.
+        yield* a.handoff
+          .start({
+            threadId,
+            environmentId: box.environmentId,
+            projectId: ProjectId.make("project:gone"),
+            conversationOnly: true,
+          })
+          .pipe(Effect.flip);
+        expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toMatchObject({
+          state: "failed",
+          conversationOnly: true,
+        });
+
+        const moved = yield* a.handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          conversationOnly: true,
+        });
+        if (moved.state !== "departed") return yield* Effect.die("not departed");
+        const there = yield* idle(b.orchestrator, moved.threadId);
+        expect(there.thread.worktreePath).toBeNull();
+        const [firstTurn] = yield* Ref.get(boxTurns);
+        expect(firstTurn?.text).toContain("Only the conversation moved");
+        const branches = yield* git(boxRepo, ["branch", "--format=%(refname:short)"]);
+        expect(branches.trim()).toBe("main");
       }),
     ).pipe(Effect.provide(layerTestHost)),
 );

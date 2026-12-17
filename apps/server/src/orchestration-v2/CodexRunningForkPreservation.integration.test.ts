@@ -1,3 +1,4 @@
+import * as ServerSettings from "../serverSettings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -34,6 +35,7 @@ import {
 import { buildScientRuntimeInstructions } from "../provider/ScientRuntimeInstructions.ts";
 import { buildScientAwareness } from "../provider/ScientAwareness.ts";
 import * as CodexAdapter from "./Adapters/CodexAdapter.ts";
+import * as CodexAdapterSupport from "./Adapters/CodexAdapterSupport.ts";
 import { CodexOrchestratorReplayHarness } from "./Adapters/CodexAdapter.testkit.ts";
 import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
 import { EffectOutboxV2 } from "./EffectOutbox.ts";
@@ -389,14 +391,14 @@ it.live(
           beforeEmitInbound: (entry) =>
             Effect.promise((signal) => gate.beforeEmit(entry.label, signal)),
         });
-        const factoryLayer = Layer.succeed(CodexAdapter.CodexAppServerClientFactory, {
+        const factoryLayer = Layer.succeed(CodexAdapterSupport.CodexAppServerClientFactory, {
           open: (input) =>
             Effect.gen(function* () {
               const context = yield* Layer.build(CodexReplay.layerReplayWithDriver(driver)).pipe(
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapterOpenSessionError({
-                      driver: CodexAdapter.CODEX_DRIVER_KIND,
+                      driver: CodexAdapterSupport.CODEX_DRIVER_KIND,
                       providerSessionId: input.providerSessionId,
                       cause,
                     }),
@@ -438,6 +440,7 @@ it.live(
               factoryLayer,
               Layer.succeed(ServerConfig.ServerConfig, config),
               allocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+              ServerSettings.layerTest().pipe(Layer.orDie),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,

@@ -23,8 +23,9 @@ import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
+import { readRunForkAncestorItems } from "./ContextHandoffService.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -37,6 +38,7 @@ import {
   type ProjectionRecords,
   type ProjectionStoreV2Shape,
 } from "./ProjectionStore.ts";
+import { historyCost } from "@t3tools/provider-core/server/handoffBudget";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { conversationForkOf } from "../../testkit/ConversationForkCommand.ts";
 
@@ -361,6 +363,8 @@ const writeParentRun = (input: {
   /** A checkpointed run on a native provider thread, which `latest_stable` forks start from. */
   readonly stable?: boolean;
   readonly inputIntent?: "turn_start" | "queued_turn";
+  /** The run this one resumes after a usage limit, as upstream's automatic resume records it. */
+  readonly usageLimitContinuationOfRunId?: RunId;
 }) =>
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
@@ -437,6 +441,9 @@ const writeParentRun = (input: {
             ...(setupUnfinished
               ? { workspacePreparation: { type: "worktree" as const, baseRef: "main" } }
               : {}),
+            ...(input.usageLimitContinuationOfRunId === undefined
+              ? {}
+              : { usageLimitContinuationOfRunId: input.usageLimitContinuationOfRunId }),
           },
         },
         {
@@ -553,6 +560,97 @@ const forkFrozenParent = (grandparentId: ThreadId, parentId: ThreadId) =>
     });
   });
 
+it.effect("a merge-back keeps the side chat's instruction ahead of its usage-limit resume", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parentId = ThreadId.make("merge-back-resume-parent");
+    const parentRunId = RunId.make("merge-back-resume-parent-run");
+    const sideChatId = ThreadId.make("merge-back-resume-side-chat");
+    const limitedRunId = RunId.make("merge-back-resume-limited");
+    const resumedRunId = RunId.make("merge-back-resume-resumed");
+    yield* createParent(parentId);
+    yield* writeParentRun({
+      threadId: parentId,
+      runId: parentRunId,
+      ordinal: 1,
+      status: "completed",
+      text: "Parent work",
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make("merge-back-resume-fork"),
+      sourceThreadId: parentId,
+      targetThreadId: sideChatId,
+      sourcePoint: { type: "run", runId: parentRunId },
+      sideChat: true,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* writeParentRun({
+      threadId: sideChatId,
+      runId: limitedRunId,
+      ordinal: 1,
+      status: "completed",
+      text: "SIDE_INSTRUCTION_MARKER: rename the parser module",
+      stable: true,
+    });
+    yield* writeParentRun({
+      threadId: sideChatId,
+      runId: resumedRunId,
+      ordinal: 2,
+      status: "completed",
+      text: "Continue where you left off.",
+      stable: true,
+      usageLimitContinuationOfRunId: limitedRunId,
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.merge_back",
+      commandId: CommandId.make("merge-back-resume-merge"),
+      sourceThreadId: sideChatId,
+      targetThreadId: parentId,
+      sourcePoint: { type: "run", runId: resumedRunId },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    // The parent's next turn prepares the merge-back's fork delta.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("merge-back-resume-parent-send"),
+      threadId: parentId,
+      messageId: MessageId.make("merge-back-resume-parent-send"),
+      text: "Carry on",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parent = yield* orchestrator.getThreadProjection(parentId);
+    const handoff = parent.contextHandoffs.find(
+      (candidate) => candidate.strategy === "fork_delta_summary",
+    );
+    assert.ok(handoff?.historySource);
+    const store = yield* ProjectionStoreV2;
+    const coverage = "Merged side chat";
+    const resolve = (budget: number) =>
+      store.resolveContextHistory({
+        handoffs: [handoff],
+        coverage,
+        budget,
+        alreadyDeliveredItemIds: new Set(),
+      });
+    const full = yield* resolve(1_000_000);
+    const [instruction, resume] = full.messages;
+    assert.include(instruction?.text, "SIDE_INSTRUCTION_MARKER");
+    assert.equal(resume?.text, "Continue where you left off.");
+    // Room for one user message after the history's reservations: it must be the instruction.
+    const tight = yield* resolve(historyCost([instruction!], coverage) + 400);
+    assert.deepEqual(
+      tight.messages.map((message) => message.itemId),
+      [instruction!.itemId],
+    );
+  }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
+
 it.effect("a side chat of a busy Scient fork carries its frozen history by reference", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -602,6 +700,32 @@ it.effect("a side chat of a busy Scient fork carries its frozen history by refer
     assert.equal(created.thread.historyOrigin, "native");
     assert.isNull(yield* conversationForkOf(created.thread.id));
     assert.lengthOf(created.visibleTurnItems, 0);
+
+    // A later switch must use the same frozen membership as the initial portable fork.
+    const store = yield* ProjectionStoreV2;
+    const references = yield* readRunForkAncestorItems(
+      {
+        ...store,
+        getThreadRecords: (id, fields, filter) =>
+          fields.some((field) => field === "turnItems")
+            ? Effect.die("Unexpected ancestor transcript read")
+            : store.getThreadRecords(id, fields, filter),
+        getForkHistoryItems: () => Effect.die("Unexpected frozen body read"),
+      },
+      created.thread,
+      true,
+    );
+    assert.deepEqual(
+      references.map((item) => [
+        item.threadId,
+        item.id,
+        "sourceOnly" in item ? item.forkPosition : "body",
+      ]),
+      [
+        [parentId, "side-chat-frozen-grandparent:run:item", 0],
+        [parentId, `${stableRunId}:item`, undefined],
+      ],
+    );
 
     yield* askSideChat(sideChatId, "side-chat-frozen-first-message");
     const started = yield* orchestrator.getThreadProjection(sideChatId);
@@ -1209,4 +1333,74 @@ it.effect("a fork drops its native clone when a source run starts meanwhile", ()
     assert.isNull(projection.providerThreads[0]?.forkedFrom);
     assert.isEmpty(projection.turnItems.filter((item) => item.type === "system_notice"));
   }),
+);
+
+it.effect(
+  "a side chat reads V1 imports only through the bounded digest, after frozen history",
+  () => {
+    const parent = ThreadId.make("v1-digest-parent");
+    const side = ThreadId.make("v1-digest-side");
+    const pages: number[] = [];
+    const layer = ProviderReplayHarness.layerWithRegistry(
+      { name: "v1-side-chat-digest" },
+      ProviderAdapterRegistry.layerFromAdapters([forkCases[0]!.adapter]),
+      {
+        runEffectWorker: false,
+        wrapProjectionStore: (store) => ({
+          ...store,
+          getThreadRecords: (id, fields, filter) =>
+            id === parent && filter?.turnItemRunIds?.includes(null)
+              ? Effect.die("A side chat must not materialize runless V1 history")
+              : store.getThreadRecords(id, fields, filter),
+          getTurnItemTail: (id, input) => {
+            if (id === parent && input.runIds.includes(null)) pages.push(input.limit);
+            return store.getTurnItemTail(id, input);
+          },
+        }),
+      },
+    );
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* forkFrozenParent(ThreadId.make("v1-digest-root"), parent);
+      const { thread, visibleTurnItems } = yield* orchestrator.getThreadProjection(parent);
+      const source = visibleTurnItems.find(({ item }) => item.type === "user_message")?.item;
+      assert.ok(source?.type === "user_message");
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("v1-digest-imported"),
+            type: "thread.metadata-updated",
+            threadId: parent,
+            occurredAt: now,
+            payload: { ...thread, historyOrigin: "v1_import" },
+          },
+          {
+            id: EventId.make("v1-digest-item"),
+            type: "turn-item.updated",
+            threadId: parent,
+            occurredAt: now,
+            payload: {
+              ...source,
+              inheritedFrom: undefined,
+              id: TurnItemId.make("migration:v1:history:digest"),
+              messageId: MessageId.make("migration:v1:history:digest"),
+              text: "IMPORTED_ONCE",
+              ordinal: 2,
+            },
+          },
+        ],
+      });
+      yield* forkSideChat("v1-digest-fork", parent, side);
+      yield* askSideChat(side, "v1-digest-send");
+      const { contextHandoffs } = yield* orchestrator.getThreadProjection(side);
+      assert.lengthOf(contextHandoffs, 1);
+      assert.deepEqual(contextHandoffs[0]!.summaryText.match(/GRANDPARENT_MARKER|IMPORTED_ONCE/g), [
+        "GRANDPARENT_MARKER",
+        "IMPORTED_ONCE",
+      ]);
+      assert.deepEqual(pages, [32]);
+    }).pipe(Effect.provide(layer));
+  },
 );

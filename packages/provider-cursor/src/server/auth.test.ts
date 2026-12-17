@@ -242,8 +242,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CursorAuth", (it
           expect(Exit.isFailure(yield* Effect.exit(harness.auth.requireApiKey))).toBe(true);
         }),
       );
-      // SCIENT-FORK: Scient's Cursor driver keeps the Cursor name.
-      expect(state.message).toBe("Signed out of Cursor.");
+      expect(state.message).toBe("Signed out of Grok Build.");
       expect(yield* harness.auth.readApiKey).toBeUndefined();
       expect(yield* other.auth.requireApiKey).toBe("other-key");
       expect(harness.changes).toEqual([false]);

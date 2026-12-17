@@ -78,6 +78,11 @@ const savedAccounts = Atom.family((_environmentId: EnvironmentId) =>
   Atom.make<ReadonlyArray<SavedAccount>>([]).pipe(Atom.keepAlive),
 );
 
+/** A full check started from this window is still running. */
+const checkingAll = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make(false).pipe(Atom.keepAlive),
+);
+
 /** An accounts RPC command labelled `accounts:<name>`, for its `[atom-command]` log lines. */
 const command = <Tag extends EnvironmentUnaryRpcTag>(name: string, tag: Tag) =>
   createEnvironmentRpcCommand(connectionAtomRuntime, { label: `accounts:${name}`, tag });
@@ -93,6 +98,7 @@ export const accountsState = {
   readSnapshot: command("read-snapshot", WS_METHODS.accountsSnapshot),
   websiteSnapshot,
   savedAccounts,
+  checkingAll,
   save: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "accounts:save",
     tag: WS_METHODS.accountsSave,

@@ -26,6 +26,9 @@ export const recordSignInEnd = Effect.fn("AccountsAgent.recordSignInEnd")(functi
     : "The browser could not open the sign-in.";
   const end = {
     accountId,
+    ...(Exit.isSuccess(exit) && exit.value.passwordUpdate
+      ? { passwordUpdate: exit.value.passwordUpdate }
+      : {}),
     outcome: Exit.isSuccess(exit) ? signInEndOf(exit.value) : "failed",
     ...(message ? { message: message.slice(0, MESSAGE_LENGTH) } : {}),
     ...(Exit.isSuccess(exit) && exit.value.siteSaid ? { siteSaid: exit.value.siteSaid } : {}),

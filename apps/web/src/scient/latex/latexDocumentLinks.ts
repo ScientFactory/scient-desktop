@@ -1,4 +1,5 @@
 import { latexColorCss, latexDocumentColors } from "./latexColorBoxes";
+import { latexOptionList } from "./latexOptionList";
 import {
   latexPreambleEnd,
   latexSourceArgument,
@@ -6,38 +7,117 @@ import {
   latexWithoutComments,
 } from "./latexSourceSyntax";
 
-/** Read literal hyperref ink settings without executing preamble commands. */
+/** An RGB triple as hyperref's border colours take it, such as `0 1 1`. */
+function borderColor(value: string): string | undefined {
+  const parts = value.trim().split(/\s+/u).map(Number);
+  return parts.length === 3 && parts.every((part) => part >= 0 && part <= 1)
+    ? `rgb(${parts.map((part) => Math.round(part * 255)).join(", ")})`
+    : undefined;
+}
+
+// Options that change what a link points to or the PDF's metadata, not how a link looks.
+const PLAIN_OPTIONS = new Set(
+  [
+    "pdftitle pdfauthor pdfsubject pdfkeywords pdfcreator pdfproducer pdfinfo pdflang",
+    "pdfusetitle pdfdisplaydoctitle pdfstartview pdfstartpage pdfpagemode pdfpagelayout",
+    "pdfpagelabels pdfview pdfremotestartview pdfnewwindow pdfhighlight pdftoolbar pdfmenubar",
+    "pdfwindowui pdffitwindow pdfcenterwindow pdfdirection pdfencoding pdfa pdfversion unicode",
+    "bookmarks bookmarksopen bookmarksopenlevel bookmarksnumbered bookmarkstype breaklinks",
+    "backref pagebackref hyperindex hyperfootnotes hyperfigures pageanchor plainpages",
+    "naturalnames hypertexnames linktocpage linktoc implicit destlabel psdextra baseurl",
+    "pdftex xetex luatex dvipdfm dvipdfmx dvips hypertex verbose debug raiselinks setpagesize",
+  ].flatMap((line) => line.split(" ")),
+);
+
+/**
+ * Read literal hyperref ink settings, in order, without executing preamble commands. Without
+ * coloured links, hyperref frames them in the PDF viewer: the `…Frame` values are those
+ * frames. `draft`, or an option Visual does not know that may change links, draws neither.
+ */
 export function latexDocumentLinkColors(source: string) {
   const preamble = latexWithoutComments(source.slice(0, latexPreambleEnd(source)));
-  const settings = { colorlinks: false, linkcolor: "red", citecolor: "green", urlcolor: "magenta" };
-  const apply = (options: string) => {
-    for (const token of options.split(",")) {
-      const [name, ...rest] = token.trim().split("=");
-      const value = rest
-        .join("=")
+  const settings = {
+    hyperref: false,
+    draft: false,
+    unknown: false,
+    colorlinks: false,
+    // pdfborder's width, which the frame takes in pixels.
+    border: 1,
+    linkcolor: "red",
+    citecolor: "green",
+    urlcolor: "magenta",
+    linkbordercolor: "1 0 0",
+    citebordercolor: "0 1 0",
+    urlbordercolor: "0 1 1",
+  };
+  const truth = (value: string) =>
+    !value || value === "true" ? true : value === "false" ? false : null;
+  const apply = (options: string, global = false) => {
+    for (const token of latexOptionList(options)) {
+      const split = token.indexOf("=");
+      const name = (split < 0 ? token : token.slice(0, split)).trim();
+      const value = (split < 0 ? "" : token.slice(split + 1))
         .trim()
-        .replace(/^\{(.*)\}$/u, "$1");
-      if (name === "hidelinks" && (!value || value === "true")) settings.colorlinks = false;
-      else if (name === "colorlinks" && (!value || value === "true" || value === "false"))
-        settings.colorlinks = value !== "false";
+        .replace(/^\{(.*)\}$/su, "$1")
+        .trim();
+      const flag = truth(value);
+      if ((name === "draft" || name === "final") && flag !== null)
+        settings.draft = (name === "draft") === flag;
+      else if (global) continue;
+      else if (name === "hidelinks" && flag === true) {
+        settings.colorlinks = false;
+        settings.border = 0;
+      } else if (name === "colorlinks" && flag !== null) settings.colorlinks = flag;
+      else if (name === "pdfborder" && /^\d*\.?\d+\s+\d*\.?\d+\s+\d*\.?\d+$/u.test(value))
+        settings.border = Number(value.split(/\s+/u)[2]);
       else if (name === "linkcolor" || name === "citecolor" || name === "urlcolor")
         settings[name] = value;
+      else if (name === "allcolors")
+        settings.linkcolor = settings.citecolor = settings.urlcolor = value;
+      else if (
+        name === "linkbordercolor" ||
+        name === "citebordercolor" ||
+        name === "urlbordercolor"
+      )
+        settings[name] = value;
+      else if (name === "allbordercolors")
+        settings.linkbordercolor = settings.citebordercolor = settings.urlbordercolor = value;
+      else if (/^(?:file|menu|run|anchor)(?:border)?color$/u.test(name)) continue;
+      else if (!PLAIN_OPTIONS.has(name)) settings.unknown = true;
     }
   };
   for (const command of latexSourceCommands(preamble)) {
     if (command.depth !== 0) continue;
-    if (command.name === "usepackage" || command.name === "RequirePackage") {
+    if (command.name === "documentclass") {
+      // hyperref also reads the class's draft and final.
+      const options = latexSourceArgument(preamble, command.to, "[", "]");
+      if (options) apply(options.value, true);
+    } else if (command.name === "usepackage" || command.name === "RequirePackage") {
       const options = latexSourceArgument(preamble, command.to, "[", "]");
       const names = latexSourceArgument(preamble, options?.end ?? command.to);
-      if (names?.value.split(",").some((name) => name.trim() === "hyperref"))
+      if (names?.value.split(",").some((name) => name.trim() === "hyperref")) {
+        settings.hyperref = true;
         apply(options?.value ?? "");
+      }
     } else if (command.name === "hypersetup") {
       const options = latexSourceArgument(preamble, command.to);
       if (options) apply(options.value);
     }
   }
+  const shown = settings.hyperref && !settings.draft && !settings.unknown;
   const colors = latexDocumentColors(source);
   const ink = (name: "linkcolor" | "citecolor" | "urlcolor") =>
-    settings.colorlinks ? (latexColorCss(settings[name], colors) ?? undefined) : undefined;
-  return { link: ink("linkcolor"), citation: ink("citecolor"), url: ink("urlcolor") };
+    shown && settings.colorlinks ? (latexColorCss(settings[name], colors) ?? undefined) : undefined;
+  const frame = (name: "linkbordercolor" | "citebordercolor" | "urlbordercolor") =>
+    shown && settings.border > 0 && !settings.colorlinks ? borderColor(settings[name]) : undefined;
+  return {
+    link: ink("linkcolor"),
+    citation: ink("citecolor"),
+    url: ink("urlcolor"),
+    linkFrame: frame("linkbordercolor"),
+    citationFrame: frame("citebordercolor"),
+    urlFrame: frame("urlbordercolor"),
+    frameWidth:
+      shown && settings.border > 0 && !settings.colorlinks ? `${settings.border}px` : undefined,
+  };
 }

@@ -112,7 +112,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 // SCIENT-FORK:START — FolderTree moved to the tab strip's Files button
-import { AlertTriangle, Download, Globe, WrapTextIcon } from "lucide-react";
+import { Download, Globe, WrapTextIcon } from "lucide-react";
 // SCIENT-FORK:END
 import { MarkdownDownloadMenu } from "~/scient/documentExport/MarkdownDownloadMenu";
 import {
@@ -149,7 +149,7 @@ import { useRemoteOpenState } from "~/remoteOpen";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 // SCIENT-FORK:START — the file list's state moved to usePanelFilesOpen
-import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useWindowPreference } from "~/scient/multiWindow/windowPreferences";
 // SCIENT-FORK:END
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
@@ -219,6 +219,7 @@ import {
   documentSessionIsCurrent,
 } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { workspacePdfSourceForPreview } from "~/scient/pdf/pdfSource";
+import { MissingFileNotice } from "~/scient/fileSurfaces/FileNotice";
 import {
   ScientFileFreshnessNotices,
   ScientFileFreshnessStatus,
@@ -289,6 +290,7 @@ import {
   resolveVisibleSelectionPlacement,
 } from "./FileSelectionToolbar";
 import LargeFilePreview from "./LargeFilePreview";
+import { countLineBreaks } from "./fullFileText";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import { resolveCenteredFileLineScrollTop, resolveFileRevealLine } from "./fileLineReveal";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
@@ -1294,7 +1296,7 @@ export function EditableFileEditor({
     // A reload from disk can remove the line a comment draft sits on; the draft would stay
     // hidden yet keep line selection and the comment button off for the whole file.
     // Lone CR breaks lines too, as the editor and resolveRevealLine count them.
-    const lineCount = contents.split(/\r\n|\r|\n/).length;
+    const lineCount = lineAnnotations.length ? countLineBreaks(contents) + 1 : 0;
     if (lineAnnotations.some((annotation) => annotation.lineNumber > lineCount)) {
       setLineAnnotations(
         lineAnnotations.flatMap((annotation) => {
@@ -1645,7 +1647,7 @@ export function EditableFileEditor({
     const selections = editor.getViewState().selections;
     if (!hasNonCollapsedEditorSelection(selections)) return null;
     const text = currentContents();
-    const lineCount = text.split(/\r\n|\r|\n/).length;
+    const lineCount = countLineBreaks(text) + 1;
     const range = resolveEditorSelectedLineRange(selections, lineCount);
     if (!range) return null;
     const shadowRoot = scrollContainer.querySelector("diffs-container")?.shadowRoot;
@@ -2120,10 +2122,15 @@ function FilePreviewPanelContent({
   // SCIENT-FORK:END
   const {
     automaticRefreshUnavailable,
+    retryRead,
+    readableRevision,
     cancelReloadNotice,
     file: queriedFile,
+    editBase,
+    previewBinary,
     handleSaveConfirmed,
     handleSaveFailure,
+    handleSaveRefusalRestored,
     handleSaveResolutionApplied,
     reloadNotice,
     requestManualReload,
@@ -2210,17 +2217,17 @@ function FilePreviewPanelContent({
     explorerOpen: effectiveExplorerOpen,
     attachmentOpen: attachment !== undefined,
   });
-  const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
+  const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useWindowPreference(
     RENDER_MARKDOWN_STORAGE_KEY,
     SCIENT_DEFAULT_RENDER_MARKDOWN,
     Schema.Boolean,
   );
-  const [renderBrowserFilePreferred, setRenderBrowserFilePreferred] = useLocalStorage(
+  const [renderBrowserFilePreferred, setRenderBrowserFilePreferred] = useWindowPreference(
     RENDER_BROWSER_FILE_STORAGE_KEY,
     true,
     Schema.Boolean,
   );
-  const [renderTablePreferred, setRenderTablePreferred] = useLocalStorage(
+  const [renderTablePreferred, setRenderTablePreferred] = useWindowPreference(
     RENDER_TABLE_STORAGE_KEY,
     true,
     Schema.Boolean,
@@ -2231,7 +2238,7 @@ function FilePreviewPanelContent({
   );
   const breadcrumbRef = useRef<HTMLDivElement>(null);
   const isMermaid = previewPath !== null && /\.(mmd|mermaid)$/i.test(previewPath);
-  const [renderMermaidPreferred, setRenderMermaidPreferred] = useLocalStorage(
+  const [renderMermaidPreferred, setRenderMermaidPreferred] = useWindowPreference(
     "t3code.renderMermaid",
     true,
     Schema.Boolean,
@@ -2376,8 +2383,7 @@ function FilePreviewPanelContent({
     setRejectedCompiledReveal(revealRequestId);
   // SCIENT-FORK:END
   // Document and binary file previews render their own actions, including the rendered toggle.
-  const rendersDocumentPreview =
-    !isMedia && !renderBrowserFile && (isDocument || file.readError?.failure === "binary_file");
+  const rendersDocumentPreview = !isMedia && !renderBrowserFile && (isDocument || previewBinary);
   // SCIENT-FORK:START — a delimited data file's table is Scient's data grid, which the panel's
   // toggle swaps in like HTML's browser preview, so the panel keeps that toggle.
   const panelChoosesDocumentView =
@@ -2816,24 +2822,25 @@ function FilePreviewPanelContent({
     attachment === undefined &&
     relativePath !== null &&
     ((isHostFile && sourcePending) ||
-      (queriedFile.authoritativeData !== null &&
-        !queriedFile.authoritativeData.truncated &&
-        !queriedFile.authoritativeData.readOnly) ||
+      (editBase !== null && !editBase.truncated && !editBase.readOnly) ||
       queriedFile.failureReason === "not_found");
   const genericSaveCoordinator = useFileSaveCoordinator({
     enabled: genericSaveEnabled,
     environmentId,
     cwd,
     relativePath: relativePath ?? "",
-    revision: queriedFile.authoritativeData?.revision ?? "",
-    initialSource: queriedFile.authoritativeData?.contents ?? "",
-    ...(queriedFile.authoritativeData?.publicationAttention === undefined
+    revision: editBase?.revision ?? "",
+    initialSource: editBase?.contents ?? "",
+    ...(editBase?.publicationAttention === undefined
       ? {}
-      : { publicationAttention: queriedFile.authoritativeData.publicationAttention }),
+      : { publicationAttention: editBase.publicationAttention }),
     onPendingChange: handlePendingChange,
     onSaveFailure: handleSaveFailure,
     onSaveConfirmed: handleSaveConfirmed,
     onSaveResolutionApplied: handleSaveResolutionApplied,
+    onSaveRefusalRestored: handleSaveRefusalRestored,
+    readableRevision,
+    readMissing: queriedFile.failureReason === "not_found",
     saveResolution,
   });
   const publicationAttention = markdownLease
@@ -2908,10 +2915,18 @@ function FilePreviewPanelContent({
     })();
   };
 
+  // The coordinator keeps its create-only guard until a replacement is accepted.
+  // Once the file returns, offer the choices for that copy instead of both notices.
+  const showMissingDraft =
+    !markdownLease &&
+    genericSaveCoordinator.currentMissing &&
+    (file.failureReason === "not_found" || (file.error === null && reloadNotice === null));
   const freshnessNoticeProps = {
     relativePath,
     notice: reloadNotice,
-    readError: isFolder ? null : file.error,
+    getDraftSource: genericSaveCoordinator.getDraftSource,
+    onRetryRead: retryRead,
+    readError: isFolder || showMissingDraft ? null : file.error,
     readFailureReason: file.failureReason,
     missingFileChoices: missingFile.paths,
     onOpenFile,
@@ -3287,32 +3302,14 @@ function FilePreviewPanelContent({
             ? { missingFileChoices: missingFile.paths }
             : {})}
         />
+      ) : showMissingDraft && !saveError?.attention ? (
+        <MissingFileNotice
+          disabled={!canWriteFiles || file.data === null}
+          onRecreate={() => genericSaveCoordinator.recreateMissingCurrent(file.data!.contents)}
+        />
       ) : !isHostFile && relativePath && isLatexPreviewFile(relativePath) ? null : (
         <ScientFileFreshnessNotices {...freshnessNoticeProps} />
       )}
-      {!markdownLease && genericSaveCoordinator.currentMissing ? (
-        <div
-          role="status"
-          className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-1.5 scient-reading-micro text-foreground"
-        >
-          <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
-          <p className="min-w-0 flex-1 leading-snug">
-            <span className="font-medium">
-              <T>This file is no longer on disk.</T>
-            </span>{" "}
-            <span className="text-muted-foreground">
-              <T>Your text is still here and hasn’t been saved anywhere.</T>
-            </span>
-          </p>
-          <Button
-            size="xs"
-            disabled={!canWriteFiles || file.data === null}
-            onClick={() => genericSaveCoordinator.recreateMissingCurrent(file.data!.contents)}
-          >
-            <T>Save it again</T>
-          </Button>
-        </div>
-      ) : null}
       {relativePath && !attachment && !isHostFile && !canWriteFiles && !fileAccess.isPending ? (
         <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
@@ -3509,10 +3506,7 @@ function FilePreviewPanelContent({
               wordWrap={wordWrap}
               onQuoteSelection={(selection) => quoteReadOnlySelection(relativePath, selection)}
             />
-          ) : relativePath &&
-            absolutePath &&
-            documentAsset &&
-            (isDocument || file.readError?.failure === "binary_file") ? (
+          ) : relativePath && absolutePath && documentAsset && (isDocument || previewBinary) ? (
             // SCIENT-FORK: an Office reader quotes this file into the panel's conversation, and is
             // kept hidden for a while once left.
             <ShelfItem shelfKey={documentShelfKey}>
@@ -3819,11 +3813,11 @@ function FilePreviewPanelContent({
                   relativePath={relativePath}
                   composerDraftTarget={composerDraftTarget}
                   contents={file.data.contents}
-                  initialSource={queriedFile.authoritativeData?.contents ?? ""}
-                  revision={queriedFile.authoritativeData?.revision ?? ""}
-                  {...(queriedFile.authoritativeData?.publicationAttention === undefined
+                  initialSource={editBase?.contents ?? ""}
+                  revision={editBase?.revision ?? ""}
+                  {...(editBase?.publicationAttention === undefined
                     ? {}
-                    : { publicationAttention: queriedFile.authoritativeData.publicationAttention })}
+                    : { publicationAttention: editBase.publicationAttention })}
                   resolvedTheme={resolvedTheme}
                   revealRequestId={revealRequestId}
                   wordWrap={wordWrap}

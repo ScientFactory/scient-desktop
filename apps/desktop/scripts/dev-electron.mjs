@@ -122,10 +122,12 @@ delete childEnv.ELECTRON_RUN_AS_NODE;
 delete childEnv[SCIENT_DEV_APP_BACKGROUND_SERVICE_ENV];
 delete childEnv[SCIENT_DEV_APP_FAILURE_FILE_ENV];
 delete childEnv.SCIENT_DEV_COLD_APPROVED_PATH;
+delete childEnv.SCIENT_DEV_FOREGROUND;
 const macOpenEnv = { ...process.env };
 delete macOpenEnv[SCIENT_DEV_APP_BACKGROUND_SERVICE_ENV];
 delete macOpenEnv[SCIENT_DEV_APP_FAILURE_FILE_ENV];
 delete macOpenEnv.SCIENT_DEV_COLD_APPROVED_PATH;
+delete macOpenEnv.SCIENT_DEV_FOREGROUND;
 childEnv.SCIENT_NEXT_SAFETY_ENVELOPE = "true";
 childEnv.SCIENT_NEXT_DEV_RUNNER_ACTIVE = "1";
 const devProtocolClient = resolveDevProtocolClient();
@@ -287,9 +289,18 @@ async function startApp() {
           files: coldFiles,
         })
       : null;
-  const launchEnv = approvedPath
-    ? { ...childEnv, SCIENT_DEV_APPROVED_HANDOFF_PATH: approvedPath }
-    : childEnv;
+  // A Finder handoff or a file to open is an explicit request for this launch only.
+  const quiet =
+    coldRole === "candidate" &&
+    process.env.SCIENT_DEV_FOREGROUND !== "1" &&
+    !(launchSequence === 0 && (process.env.SCIENT_DEV_FOREGROUND === "once" || coldApprovedPath)) &&
+    !approvedPath &&
+    conversationOpenArguments.length === 0;
+  const launchEnv = {
+    ...childEnv,
+    SCIENT_DEV_QUIET_LAUNCH: quiet ? "1" : "0",
+    ...(approvedPath ? { SCIENT_DEV_APPROVED_HANDOFF_PATH: approvedPath } : {}),
+  };
   const electronArgs = devProtocolClient ? [`--t3code-dev-root=${desktopDir}`] : [];
   if (remoteDebuggingPort) electronArgs.push(`--remote-debugging-port=${remoteDebuggingPort}`);
   electronArgs.push(...conversationOpenArguments);
@@ -321,6 +332,7 @@ async function startApp() {
     electronCommand = makeMacDevelopmentAppLaunchCommand({
       appBundlePath: devProtocolClient.appBundlePath,
       args: electronArgs,
+      quiet,
       environmentFilePath,
       pidFilePath: appPidFilePath,
     });
@@ -348,7 +360,7 @@ async function startApp() {
     electronCommand.args,
     {
       cwd: desktopDir,
-      env: managedMacLaunch ? macOpenEnv : childEnv,
+      env: managedMacLaunch ? macOpenEnv : launchEnv,
       stdio: "inherit",
     },
   );

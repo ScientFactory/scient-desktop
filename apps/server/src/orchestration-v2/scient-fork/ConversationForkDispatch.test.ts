@@ -14,8 +14,9 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 
-import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapterSupport.ts";
 import { CommandReceiptStoreV2 } from "../CommandReceiptStore.ts";
 import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
@@ -125,6 +126,18 @@ it.effect("a mobile or MCP fork freezes its history and takes a collision-safe t
     });
 
     const first = yield* store.getThread(ThreadId.make("dispatch:mobile-a"));
+    // The selected run has no items. Keep the thread and its marker but do not
+    // manufacture a context transfer, even if the command is retried.
+    yield* forkFromRun({ source, target: first.id, runId });
+    const events = yield* (yield* EventSink.EventSinkV2)
+      .readByCommandId({
+        commandId: CommandId.make(`${first.id}:fork`),
+      })
+      .pipe(Stream.runCollect);
+    assert.deepEqual(
+      events.filter(({ event }) => event.threadId === first.id).map(({ event }) => event.type),
+      ["thread.created", "turn-item.updated"],
+    );
     assert.equal(first.title, "Research notes (2)");
     assert.equal(first.historyOrigin, "scient_fork");
     assert.isNull(first.forkedFrom);

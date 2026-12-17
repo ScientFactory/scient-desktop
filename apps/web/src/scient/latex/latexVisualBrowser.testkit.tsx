@@ -1,0 +1,170 @@
+import type { Editor } from "@tiptap/core";
+import { TextSelection } from "@tiptap/pm/state";
+import { createRef, useImperativeHandle, useState } from "react";
+import { expect, vi } from "vite-plus/test";
+import { page } from "vitest/browser";
+import { render } from "../../../test/render";
+import { LatexVisualEditor } from "./LatexVisualEditor";
+import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
+import { clearVisualDraft } from "./visualDrafts";
+import { clearTypingDraft } from "./visualTyping";
+
+type VisualOptions = {
+  width?: number;
+  height?: number;
+  viewport?: [number, number];
+  disabled?: boolean;
+  projectIncomplete?: boolean;
+  captureFinish?: boolean;
+  renderEmptyFirst?: boolean;
+  readiness?: "waitFor" | "typing";
+};
+
+/** A single file per mount. Read source on the fixture at assertion time to see later writes. */
+export async function mountVisual(draftKey: string, initial: string, options: VisualOptions = {}) {
+  let source = initial;
+  let edits = 0;
+  let finishEditing: (() => boolean) | null = null;
+  const update = createRef<(text: string) => void>();
+  const recordSource = (next: string, accepted = false) => {
+    if (accepted) edits++;
+    source = next;
+  };
+  const registerFinishEditing = (finish: typeof finishEditing) => {
+    finishEditing = finish;
+  };
+  function Harness() {
+    const [text, setText] = useState(initial);
+    const owner = useLatexVisualTestOwner(text);
+    const replaceSource = (next: string, accepted = false) => {
+      recordSource(next, accepted);
+      setText(next);
+    };
+    useImperativeHandle(update, () => replaceSource);
+    return (
+      <LatexVisualEditor
+        draftKey={draftKey}
+        fileRevision="r1"
+        source={text}
+        sourceSnapshot={owner.snapshot}
+        disabled={options.disabled ?? false}
+        {...(options.projectIncomplete !== undefined && {
+          projectIncomplete: options.projectIncomplete,
+        })}
+        {...(options.captureFinish && { registerFinishEditing })}
+        onEditingChange={() => {}}
+        onOpenSource={() => {}}
+        onEdit={(request) => {
+          const result = owner.edit(request);
+          if (result.accepted) replaceSource(result.snapshot.source, true);
+          return result;
+        }}
+      />
+    );
+  }
+
+  await using stack = new AsyncDisposableStack();
+  const container = document.createElement("div");
+  const typing = options.readiness === "typing";
+  if (typing) {
+    container.style.cssText = "display:flex;flex-direction:column;width:1000px;height:800px";
+    stack.defer(() => clearTypingDraft(draftKey));
+  } else {
+    clearVisualDraft(draftKey);
+    await page.viewport(...(options.viewport ?? [1400, 900]));
+    container.style.width = `${options.width ?? 1200}px`;
+    container.style.height = `${options.height ?? 900}px`;
+  }
+  stack.defer(() => clearVisualDraft(draftKey));
+  // Visual is embedded directly in the sized host, outside the app router.
+  const screen = stack.use(
+    await render(options.renderEmptyFirst ? null : <Harness />, { container, router: false }),
+  );
+  if (options.renderEmptyFirst) await screen.rerender(<Harness />);
+
+  const editor = await waitForEditor(container, options.readiness);
+  const cleanup = stack.move();
+  return {
+    editor,
+    container,
+    get source() {
+      return source;
+    },
+    get edits() {
+      return edits;
+    },
+    get finishEditing() {
+      return finishEditing;
+    },
+    replaceSource: update.current!,
+    [Symbol.asyncDispose]: () => cleanup.disposeAsync(),
+  };
+}
+
+export type MountedVisual = Awaited<ReturnType<typeof mountVisual>>;
+
+async function waitForEditor(container: HTMLElement, readiness: VisualOptions["readiness"]) {
+  if (readiness === "typing") {
+    let mounted: Editor | null = null;
+    await expect
+      .poll(() => {
+        mounted = readMountedLatexVisualTestEditor(container);
+        return !!mounted && mounted.view.dom.dataset.latexLoading === undefined;
+      })
+      .toBe(true);
+    return mounted!;
+  }
+  const read = () =>
+    container.querySelector<HTMLElement & { editor?: Editor }>(".scient-latex-visual-document")
+      ?.editor;
+  let editor: Editor;
+  if (readiness === "waitFor") {
+    editor = await vi.waitFor(() => {
+      const found = read();
+      expect(found).toBeTruthy();
+      return found!;
+    });
+  } else {
+    await expect.poll(read).toBeTruthy();
+    editor = read()!;
+  }
+  await expect
+    .poll(() => editor.view.dom.hasAttribute("data-latex-loading"), { timeout: 15000 })
+    .toBe(false);
+  return editor;
+}
+
+/** The position just after the first `text` in the document, or before it with `before`. */
+export function position(editor: Editor, text: string, before = false): number {
+  let target = -1;
+  editor.state.doc.descendants((node, at) => {
+    if (target >= 0 || !node.isText) return target < 0;
+    const index = node.text!.indexOf(text);
+    if (index >= 0) target = at + index + (before ? 0 : text.length);
+    return false;
+  });
+  expect(target, text).toBeGreaterThan(0);
+  return target;
+}
+/** A trusted key's down and up events, as Chromium receives them from the keyboard. */
+export const key = (name: string, code: string, keyCode: number, text?: string) => [
+  {
+    type: "keyDown" as const,
+    key: name,
+    code,
+    windowsVirtualKeyCode: keyCode,
+    ...(text ? { text } : {}),
+  },
+  { type: "keyUp" as const, key: name, code, windowsVirtualKeyCode: keyCode },
+];
+
+export function caretAfter(editor: Editor, text: string) {
+  const target = position(editor, text);
+  editor.view.dispatch(
+    editor.state.tr.setSelection(TextSelection.create(editor.state.doc, target)),
+  );
+  editor.view.focus();
+}
+
+export const article = (body: string, preamble = "") =>
+  `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;

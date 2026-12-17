@@ -22,6 +22,7 @@ export const ProviderConnectionMethod = Schema.Literals([
   "claude_console",
   "antigravity_google",
   "antigravity_credentials",
+  // Retired with the Grok CLI. An older server still reports them.
   "grok_account",
   "grok_device_code",
   "droid_device_pairing",

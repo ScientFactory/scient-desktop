@@ -27,6 +27,7 @@ import { useAccountCommand, useAccounts } from "./useAccounts";
 import {
   captureFollowUp,
   capturedSignInInput,
+  agentControlsTab,
   fillableAccounts,
   matchingAccounts,
   mergeProfiles,
@@ -476,8 +477,10 @@ function DesktopBrowserAccountControls({
       : [];
   const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null);
   // A page an agent controls could read what is filled or shown, so it gets no key.
-  const agentTab =
-    useThreadPreviewState(threadRef).sessions[previewTabId ?? ""]?.automationOwner !== undefined;
+  const agentTab = agentControlsTab(
+    threadRef.threadId,
+    useThreadPreviewState(threadRef).sessions[previewTabId ?? ""],
+  );
   const navigate = useNavigate();
   const rowName = (account: (typeof matches)[number]) =>
     account.details.kind === "website" ? (account.details.username ?? account.name) : account.name;

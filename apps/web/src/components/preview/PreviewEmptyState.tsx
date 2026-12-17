@@ -52,21 +52,28 @@ export function PreviewEmptyState({
     environmentId,
     configuredUrls,
   });
+  // SCIENT-FORK:START — a recent that one of this thread's servers already lists is left out.
   const groups = groupPreviewServers({ servers, threadId, environmentHttpBaseUrl });
   const relevantServerKeys = new Set(groups.relevant.map(localServerKey));
-  const recents = recentEntries
-    .filter((entry) => parseUrl(entry.url) !== null)
-    .filter((entry) => {
-      const key = localUrlKey(entry.url);
-      return key === null || !relevantServerKeys.has(key);
-    })
-    .slice(0, 8);
+  const listedByServer = (url: string) => {
+    const key = localUrlKey(url);
+    return key !== null && relevantServerKeys.has(key);
+  };
+  // SCIENT-FORK:END
+  const recents: BrowserHistoryEntry[] = [];
+  for (const entry of recentEntries) {
+    // SCIENT-FORK: recents a server lists are skipped.
+    if (parseUrl(entry.url) !== null && !listedByServer(entry.url)) recents.push(entry);
+    if (recents.length === 8) break;
+  }
+  // SCIENT-FORK:START — other servers a recent already opens are left out.
   const recentLocalKeys = new Set(
     recents.map((entry) => localUrlKey(entry.url)).filter((key): key is string => key !== null),
   );
   const otherServers = groups.other.filter(
     (server) => !recentLocalKeys.has(localServerKey(server)),
   );
+  // SCIENT-FORK:END
 
   if (!home && groups.relevant.length === 0 && recents.length === 0 && otherServers.length === 0) {
     return (

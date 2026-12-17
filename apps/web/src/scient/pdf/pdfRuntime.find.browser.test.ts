@@ -11,7 +11,7 @@ import "pdfjs-dist/legacy/web/pdf_viewer.css";
  * WinAnsiEncoding lacks; other bytes are WinAnsi.
  */
 function pdfShowing(text: string): Uint8Array {
-  const content = `BT /F1 14 Tf 72 700 Td (${text}) Tj ET`;
+  const content = `BT /F1 14 Tf 72 700 Td (${text.split("\n").join(") Tj 0 -22 Td (")}) Tj ET`;
   const objects = [
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [128 /Idotaccent] >> >>",
@@ -62,7 +62,7 @@ async function openPdf(text: string) {
     },
   );
   /** Runs the reader's find and resolves with the highlighted text of every match. */
-  const find = async (query: string) => {
+  const find = async (query: string, extraSpans = 0) => {
     Object.assign(found, { state: -1, total: 0 });
     runtime.eventBus.dispatch("find", {
       source: runtime,
@@ -82,7 +82,7 @@ async function openPdf(text: string) {
         container.querySelectorAll(".textLayer .highlight"),
         (element) => element.textContent,
       );
-      expect(highlights).toHaveLength(found.total);
+      expect(highlights).toHaveLength(found.total + extraSpans);
       return highlights;
     });
   };
@@ -97,6 +97,13 @@ async function openPdf(text: string) {
 }
 
 describe("finding text in a PDF", () => {
+  it("highlights both sides of a wrap and leaves subsequent offsets intact", async () => {
+    await using pdf = await openPdf("p-\nvalue and p-value then pvalue");
+    expect(await pdf.find("p-value", 1)).toEqual(["p-", "value", "p-value"]);
+    expect(await pdf.find("pvalue", 1)).toEqual(["p-", "value", "pvalue"]);
+    expect(await pdf.find("then")).toEqual(["then"]);
+  });
+
   it("finds a Turkish dotted capital I typed as a plain i", async () => {
     await using pdf = await openPdf("Merkez: \x80STANBUL \x80zmir IZMIR");
 

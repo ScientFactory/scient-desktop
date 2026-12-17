@@ -160,6 +160,8 @@ over 200,000 tokens. Each Claude provider's settings can override it:
 A scheduled task that continues the same thread compacts it right after its run when its next
 run comes after the cache expires. **Never** turns this off.
 
+**Background compaction** in **Settings → Labs** lets Scient prepare a summary on a copy of the conversation. Each summary [counts toward Claude usage](https://code.claude.com/docs/en/settings-reference#precomputecompactionenabled), even if you never use it. Set `"precomputeCompactionEnabled": false` in Claude's settings to skip background summaries while keeping automatic and manual compaction.
+
 ## Usage limits
 
 If Claude reaches a subscription usage limit mid-turn, the conversation shows the limit and the

@@ -15,7 +15,6 @@ const drivers = [
   "claudeAgent",
   "cursor",
   "droid",
-  "grok",
   "muse",
   "pi",
   "opencode",

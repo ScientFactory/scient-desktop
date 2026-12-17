@@ -3,6 +3,7 @@ import { HighlightStyle, LanguageDescription, type Language } from "@codemirror/
 import { languages } from "@codemirror/language-data";
 import { highlightTree, tags } from "@lezer/highlight";
 import { LatexTextField, restoredLatexFieldDraft } from "./LatexTextField";
+import type { LatexKeptRuns } from "./latexEditRanges";
 import type { LatexListingPresentation } from "./latexLiteral";
 import { T, useGT, Var } from "gt-react";
 
@@ -77,13 +78,18 @@ export function LatexLiteralCodeView(props: {
   body: string;
   environment: string;
   caption: string | null;
+  /** The caption is shown as its source; the text mapper cannot edit it exactly. */
+  captionLocked?: boolean | undefined;
+  /** TeX is active in the code, or its settings cannot be read: shown, never edited. */
+  bodyLocked?: boolean | undefined;
   captionEditing: boolean;
   ordinal: string;
   presentation: LatexListingPresentation | null;
   disabled: boolean;
   bodyDraftKey?: string | undefined;
   captionDraftKey?: string | undefined;
-  onBodyChange: (value: string) => void;
+  /** `kept` are the runs of `body` the new value keeps; null when that is unknown. */
+  onBodyChange: (value: string, kept: LatexKeptRuns | null) => void;
   onCaptionChange: (value: string) => void;
   onCaptionEditing: (editing: boolean) => void;
   onExit: () => void;
@@ -138,9 +144,10 @@ export function LatexLiteralCodeView(props: {
         )}
         <LatexTextField
           aria-label={gt`Listing caption`}
+          prose
           rows={1}
           value={props.caption ?? ""}
-          disabled={props.disabled}
+          disabled={props.disabled || props.captionLocked === true}
           draftKey={props.captionDraftKey}
           onValueChange={props.onCaptionChange}
           onFocus={() => props.onCaptionEditing(true)}
@@ -214,7 +221,7 @@ export function LatexLiteralCodeView(props: {
                     className={piece.classes || undefined}
                     style={settings ? paint(piece.classes) : undefined}
                   >
-                    {props.environment === "verbatim*" ||
+                    {props.environment.endsWith("erbatim*") ||
                     (settings?.showStringSpaces && piece.classes.includes("string"))
                       ? piece.text.replaceAll(" ", "\u2423")
                       : piece.text}
@@ -229,7 +236,7 @@ export function LatexLiteralCodeView(props: {
           className="scient-latex-listing-editor"
           dir="ltr"
           aria-label={
-            ["lstlisting", "tcblisting"].includes(props.environment)
+            ["lstlisting", "tcblisting", "minted"].includes(props.environment)
               ? gt`Code listing`
               : gt`Literal text`
           }
@@ -239,10 +246,10 @@ export function LatexLiteralCodeView(props: {
           autoCorrect="off"
           wrap={settings?.breakLines ? "soft" : "off"}
           value={props.body}
-          disabled={props.disabled}
+          disabled={props.disabled || props.bodyLocked === true}
           draftKey={props.bodyDraftKey}
           onInput={(event) => setLive(event.currentTarget.value)}
-          onValueChange={props.onBodyChange}
+          onValueChange={(value, _field, kept) => props.onBodyChange(value, kept ?? null)}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.preventDefault();
@@ -252,6 +259,40 @@ export function LatexLiteralCodeView(props: {
         />
       </div>
       {settings?.captionPosition === "b" ? caption : null}
+    </>
+  );
+}
+
+/** Code included from another file reads as a reference to that file, under its caption. */
+export function LatexLiteralFileView(props: {
+  path: string;
+  caption?: string | null | undefined;
+  ordinal?: string | undefined;
+}) {
+  const gt = useGT();
+  return (
+    <>
+      {props.caption != null && (
+        <div className="scient-latex-listing-caption">
+          <span>
+            <T>
+              Listing <Var>{props.ordinal ?? ""}</Var>:{" "}
+            </T>
+          </span>
+          <span>{props.caption}</span>
+        </div>
+      )}
+      <div
+        className="scient-latex-literal-code"
+        data-file=""
+        data-frame="single"
+        role="note"
+        aria-label={gt`Code from file`}
+        style={{ fontFamily: '"KaTeX_Typewriter", var(--font-mono)' }}
+        dir="ltr"
+      >
+        <div className="scient-latex-listing-line">{props.path}</div>
+      </div>
     </>
   );
 }

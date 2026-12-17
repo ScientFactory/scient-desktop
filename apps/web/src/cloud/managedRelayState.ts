@@ -13,14 +13,15 @@ import {
   createRuntimeCommand,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  DEFAULT_MANAGED_TUNNEL_LIMIT,
-  T3CHAT_PLAN_TUNNEL_LIMITS,
-  type RelayClientDeviceRecord,
-  type RelayClientEnvironmentRecord,
-  type RelayHostRequest,
-  type RelayT3ChatLinkResponse,
+import type {
+  RelayClientDeviceRecord,
+  RelayClientEnvironmentRecord,
+  RelayHostRequest,
+  RelayT3ChatLinkResponse,
 } from "@t3tools/contracts/relay";
+// SCIENT-FORK:START — the relay and apps share one cap calculation.
+import { reportedManagedTunnelCap } from "@t3tools/contracts/scient-managed-tunnel-cap";
+// SCIENT-FORK:END
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -178,34 +179,10 @@ export function useManagedRelayDevices() {
   };
 }
 
-/** How this account can raise its tunnel cap: link T3 Chat, or upgrade the linked plan. */
-export type ManagedTunnelUpgrade = "link" | "pro" | "premier" | null;
-
-// Mirrors the relay's cap: a manual override is exact, otherwise the T3 Chat plan raises the default.
-function managedTunnelCap(t3Chat: RelayT3ChatLinkResponse): {
-  readonly limit: number;
-  readonly upgrade: ManagedTunnelUpgrade;
-} {
-  if (t3Chat.maxTunnelsOverride !== undefined) {
-    return { limit: t3Chat.maxTunnelsOverride, upgrade: null };
-  }
-  // SCIENT-FORK:START — the relay reports its configured default cap.
-  const defaultLimit = t3Chat.defaultMaxTunnels ?? DEFAULT_MANAGED_TUNNEL_LIMIT;
-  if (!t3Chat.available) return { limit: defaultLimit, upgrade: null };
-  // SCIENT-FORK:END
-  switch (t3Chat.link?.plan) {
-    case "premier":
-      return { limit: T3CHAT_PLAN_TUNNEL_LIMITS.premier, upgrade: null };
-    case "pro":
-      return { limit: T3CHAT_PLAN_TUNNEL_LIMITS.pro, upgrade: "premier" };
-    // SCIENT-FORK:START — the relay's default cap, as above.
-    case "free":
-      return { limit: defaultLimit, upgrade: "pro" };
-    case undefined:
-      return { limit: defaultLimit, upgrade: "link" };
-    // SCIENT-FORK:END
-  }
-}
+// SCIENT-FORK:START — the relay's configured default can be at or above a plan's limit, so the
+// cap and the plan that would raise it come from the calculation the relay enforces.
+export type { ManagedTunnelUpgrade } from "@t3tools/contracts/scient-managed-tunnel-cap";
+// SCIENT-FORK:END
 
 /** Refetches the account's environments and T3 Chat plan after a tunnel changes. */
 export function refreshManagedTunnelUsage() {
@@ -225,13 +202,17 @@ export function useManagedTunnelUsage() {
       : (environments.data?.filter(
           (environment) => environment.endpoint.providerKind === "cloudflare_tunnel",
         ).length ?? null);
-  const cap = t3Chat.accountId !== null && t3Chat.data ? managedTunnelCap(t3Chat.data) : null;
+  const cap =
+    t3Chat.accountId !== null && t3Chat.data ? reportedManagedTunnelCap(t3Chat.data) : null;
   const firstLoad = (query: { accountId: string | null; data: unknown; isPending: boolean }) =>
     query.accountId !== null && query.data === null && query.isPending;
   return {
     used,
     limit: cap?.limit ?? null,
     upgrade: cap?.upgrade ?? null,
+    // SCIENT-FORK:START — which plans would raise the cap, so the advice names only those.
+    raisingPlans: cap?.raisingPlans ?? [],
+    // SCIENT-FORK:END
     loading: firstLoad(environments) || firstLoad(t3Chat),
     refresh: refreshManagedTunnelUsage,
   };

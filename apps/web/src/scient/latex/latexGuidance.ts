@@ -18,9 +18,10 @@ export function latexGuidance(
   projection: Pick<LatexVisualDocument, "source" | "blocks">,
 ): ReadonlyMap<number, string> {
   const { source, blocks } = projection;
+  const guidance = new Map<number, string>();
+  if (!source.includes("Guide:")) return guidance;
   const opening = /\\begin\s*\{document\}/u.exec(source);
   const bodyStart = opening ? opening.index + opening[0].length : 0;
-  const guidance = new Map<number, string>();
   blocks.forEach((block, index) => {
     const text = source.slice(block.from, block.to).trim();
     if (block.node.type === "paragraph" && text === "\\par") {
@@ -63,6 +64,7 @@ export function latexGuidancePlaceholders(projection: () => LatexVisualDocument 
   let drawn: {
     readonly doc: ProseMirrorNode;
     readonly projection: LatexVisualDocument;
+    readonly guidance: ReadonlyMap<number, string>;
     readonly decorations: DecorationSet | null;
   } | null = null;
   return new Plugin({
@@ -72,7 +74,8 @@ export function latexGuidancePlaceholders(projection: () => LatexVisualDocument 
         const current = projection();
         if (!current) return null;
         if (drawn?.doc === state.doc && drawn.projection === current) return drawn.decorations;
-        const guidance = latexGuidance(current);
+        // Reuse the source scan while typing or installing another slice of the same projection.
+        const guidance = drawn?.projection === current ? drawn.guidance : latexGuidance(current);
         const decorations: Decoration[] = [];
         if (guidance.size > 0 && state.doc.childCount === current.blocks.length)
           state.doc.forEach((node, offset, index) => {
@@ -88,7 +91,7 @@ export function latexGuidancePlaceholders(projection: () => LatexVisualDocument 
               );
           });
         const set = decorations.length > 0 ? DecorationSet.create(state.doc, decorations) : null;
-        drawn = { doc: state.doc, projection: current, decorations: set };
+        drawn = { doc: state.doc, projection: current, guidance, decorations: set };
         return set;
       },
     },

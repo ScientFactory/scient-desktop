@@ -12,6 +12,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
+import { scientBatchGraph } from "./scient-fork/DeletedThreadPurge.ts";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
@@ -130,38 +132,45 @@ const contentRowCount = (threadId: ThreadId) =>
     ),
   ).pipe(Effect.map((counts) => counts.reduce((sum, count) => sum + count, 0)));
 
-it.effect("a deleted source a Scient fork shows stays until that fork is deleted", () =>
-  Effect.gen(function* () {
-    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-    const sql = yield* SqlClient.SqlClient;
-    const now = yield* DateTime.now;
-    const source = makeThread(ThreadId.make("thread:purge-scient-source"), now);
-    const fork = makeThread(ThreadId.make("thread:purge-scient-fork"), now);
-    yield* writeThread(source, now);
-    yield* writeThread(fork, now);
-    yield* sql`
+it.effect.each([false, true])(
+  "a deleted source a Scient fork shows stays until that fork is deleted (offline=%s)",
+  (offline) =>
+    Effect.gen(function* () {
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const source = makeThread(ThreadId.make("thread:purge-scient-source"), now);
+      const fork = makeThread(ThreadId.make("thread:purge-scient-fork"), now);
+      yield* writeThread(source, now);
+      yield* writeThread(fork, now);
+      yield* sql`
       INSERT INTO scient_fork_history
         (thread_id, position, source_thread_id, source_item_id, item_type, message_id, turn_start, user_turn)
       VALUES (${fork.id}, 0, ${source.id}, 'item:shown', 'user_message', NULL, 1, 1)
     `;
-    yield* sql`
+      yield* sql`
       INSERT INTO scient_fork_frozen_items (thread_id, position, item_json, message_json)
       VALUES (${fork.id}, 0, '{"text":"frozen secret"}', NULL)
     `;
 
-    yield* deleteThread(source, now);
-    assert.equal(yield* maintenance.purgeDeletedThread(source.id), 0);
-    assert.isAbove(yield* contentRowCount(source.id), 0);
+      yield* deleteThread(source, now);
+      if (offline) yield* maintenance.pruneEventStore(Effect.void, { offline });
+      else assert.equal(yield* maintenance.purgeDeletedThread(source.id), 0);
+      assert.isAbove(yield* contentRowCount(source.id), 0);
 
-    yield* deleteThread(fork, now);
-    yield* maintenance.purgeDeletedThread(fork.id);
-    assert.equal(yield* contentRowCount(source.id), 0);
-    assert.equal(yield* contentRowCount(fork.id), 0);
-    assert.deepStrictEqual(
-      yield* sql`SELECT thread_id FROM scient_fork_frozen_items WHERE thread_id = ${fork.id}`,
-      [],
-    );
-  }).pipe(Effect.provide(layerTest)),
+      yield* deleteThread(fork, now);
+      if (offline) yield* maintenance.pruneEventStore(Effect.void, { offline });
+      else yield* maintenance.purgeDeletedThread(fork.id);
+      assert.equal(yield* contentRowCount(source.id), 0);
+      assert.equal(yield* contentRowCount(fork.id), 0);
+      assert.isEmpty(
+        yield* sql`SELECT thread_id FROM scient_fork_history WHERE thread_id = ${fork.id}`,
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT thread_id FROM scient_fork_frozen_items WHERE thread_id = ${fork.id}`,
+        [],
+      );
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("a deleted thread a handoff reads by reference keeps its content", () =>
@@ -221,5 +230,94 @@ it.effect("a handoff range keeps its deleted fork view and the source that view 
         .length,
       1,
     );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  "live",
+  "merge",
+  "source",
+  "view",
+  "range",
+  "work",
+  "task",
+  "restore",
+  "unowned",
+] as const)("rechecks a deleted fork between batches with a late %s owner", (kind) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const now = yield* DateTime.now;
+    for (const id of ["victim", "raw", "shared", "run", "parent"]) {
+      const thread = makeThread(ThreadId.make(id), now);
+      yield* writeThread(thread, now);
+      if (id !== "parent") yield* deleteThread(thread, now);
+    }
+    // Reverse traversal must cross an ordinary fork, a shared block and a run fork.
+    // The cycle must terminate even when no root keeps any of these deleted threads.
+    yield* sql`INSERT INTO scient_fork_history VALUES
+      ('raw',0,'victim','v','user_message',NULL,1,1),('raw',1,'run','r','user_message',NULL,1,1)`;
+    yield* sql`INSERT INTO scient_fork_blocks VALUES (1,zeroblob(32))`;
+    yield* sql`INSERT INTO scient_fork_members VALUES (1,0,'raw','c','user_message',NULL,1,1)`;
+    yield* sql`INSERT INTO scient_fork_spans(thread_id,base,block) VALUES ('shared',0,1)`;
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json=json_set(payload_json,
+      '$.forkedFrom',json_object('type','run','threadId','shared')) WHERE thread_id='run'`;
+    yield* sql`WITH RECURSIVE ids(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM ids WHERE i<74)
+      INSERT INTO scient_fork_history SELECT 'victim',i,'parent','item:'||i,'user_message',NULL,1,1 FROM ids`;
+    const between = {
+      live: sql`UPDATE orchestration_v2_projection_threads SET deleted_at=NULL WHERE thread_id='run'`,
+      merge: sql`INSERT INTO orchestration_v2_projection_context_transfers
+        (context_transfer_id,source_thread_id,target_thread_id,type,status,updated_at,payload_json)
+        VALUES ('m','run','parent','merge_back','pending','now','{}')`,
+      source: sql`INSERT INTO scient_handoff_history VALUES ('h',0,'parent','run','i',NULL,NULL,NULL)`,
+      view: sql`INSERT INTO scient_handoff_history VALUES ('h',0,'run','parent','i',0,NULL,NULL)`,
+      range: sql`INSERT INTO scient_handoff_history_ranges VALUES ('h',0,1,'run',0)`,
+      work: sql`INSERT INTO orchestration_v2_effect_outbox
+        (effect_id,command_id,thread_id,effect_type,payload_json,status,available_at,created_at,updated_at)
+        VALUES ('e','cmd','victim','terminal.cleanup','{}','pending','now','now','now')`,
+      task: sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,parent_node_id,provider,child_thread_id,origin,status,updated_at,payload_json)
+        VALUES ('s','parent','n','codex','victim','test','running','now','{}')`,
+      restore: sql`UPDATE orchestration_v2_projection_threads SET deleted_at=NULL WHERE thread_id='victim'`,
+      unowned: sql`INSERT INTO scient_handoff_history VALUES ('h',0,'run','run','i',0,NULL,'frozen')`,
+    }[kind];
+    let batches = 0;
+    yield* maintenance.purgeDeletedThread(ThreadId.make("victim")).pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        if (!/DELETE FROM "scient_fork_history"/.test(statement.compile()[0]) || ++batches !== 2)
+          return Effect.succeed(statement);
+        return between.pipe(
+          Effect.provideService(Statement.CurrentTransformer, undefined),
+          Effect.orDie,
+          Effect.as(statement),
+        );
+      }),
+    );
+    assert.equal(batches, 2);
+    assert.deepEqual(
+      yield* sql`SELECT COUNT(*) AS n FROM scient_fork_history WHERE thread_id='victim'`,
+      [{ n: kind === "unowned" ? 0 : 25 }],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("uses indexed owner lookups on the writer", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const plan = yield* sql<{
+      detail: string;
+    }>`EXPLAIN QUERY PLAN ${scientBatchGraph(sql, "victim")} SELECT * FROM shown`;
+    const detail = plan.map((row) => row.detail).join("\n");
+    for (const index of [
+      "scient_run_forks_by_source",
+      "scient_fork_history_source(?:_message)?",
+      "scient_fork_blocks_by_source",
+      "scient_spans_block",
+      "scient_handoff_fork_owner",
+      "scient_handoff_history_owner",
+      "scient_handoff_history_ranges_fork",
+    ]) {
+      assert.match(detail, new RegExp("SEARCH .*" + index + " "));
+    }
   }).pipe(Effect.provide(layerTest)),
 );

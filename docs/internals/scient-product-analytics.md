@@ -258,7 +258,7 @@ Claude's fast mode, and is absent when the selection does not set one. `observed
 `mixedModels` appear only when the provider reported the models for the counted
 work (Codex thread settings and reroutes, Claude root messages, OpenCode steps).
 `mixedModels: false` without `reportVersion` was never checked. Model labels
-come from the bundled model manifest and the Cursor and Grok catalogs, also for
+come from the bundled model manifest and the Cursor catalog, also for
 routed ids such as `anthropic/claude-opus-5-5`, and efforts come from a closed
 list. Like T3, a user-configured model name is sent when it looks like a model id.
 
@@ -268,9 +268,8 @@ Pi and Cursor report them from their own adapters. Each counts every model reque
 reports during the turn. Where an agent reports them, a turn also carries the per-request facts
 Scient Agent's /stats shows: `requests`, `failedRequests`, `estimatedCostUsd` (the agent's own
 price estimate; an unpriced request leaves the total unknown), `modelDurationMs` and
-`firstTokenMs`; `provider.request.completed` sums them per run. Grok, Droid, fx and the legacy
-Antigravity path do not report usage yet: Grok's counts arrive on a separate notification, and
-Droid's and fx's protocols have no verified per-turn source. `OmpTurnUsage.native.live.test.ts`
+`firstTokenMs`; `provider.request.completed` sums them per run. Droid, fx and the legacy
+Antigravity path do not report usage yet: Droid's and fx's protocols have no verified per-turn source. `OmpTurnUsage.native.live.test.ts`
 proves the installed agent's report end to end (`OMP_QUALIFY_BINARY`).
 
 Status and counters answer different questions. `usageReported: false` means
@@ -841,6 +840,18 @@ app's own platform (`getClientPlatform`), not the server's, which can be another
 - `accounts.google_signin.blocked`: Scient's browser stopped a Google sign-in page (`variant`:
   credentials, transit or rejected; `context`: tab, popup or frame), recorded once by the window hosting
   the tab. It is not the person's screen: what Google would have shown is unknown.
+- `accounts.huji_setup` records the choice of guided setup or import (`started`), opening HUJI,
+  a handoff, a local image problem or an early close. `closedAt` groups the last observed step.
+  A `no_result` may mean a window could not open or an older desktop reported a close.
+  Closing a window alone does not prove a failure. Count starts as attempts, not unique people.
+- `accounts.huji_trial` is the server result of one setup test, including preparation and saving.
+  Group by route (`variant`), `stage` and `outcome`. Only `saved` counts as success.
+  `open_timeout` occurs before dispatch. `dispatch` means the click was attempted and gives
+  no proof of delivery. `timeout` follows a dispatch attempt. Compare the
+  selected interval by source (`timing`), the last page category, whether a refusal was already
+  visible and whether the document changed. The existing university sign-in counter covers
+  the same RPC. These two HUJI events accept only fixed fields and categories. Neither sends
+  an account or attempt identifier, site, credentials, page content or error text.
 - `accounts.browser_window`: one run of the sign-in window in the person's own Chromium browser,
   with its outcome, the browser kind, its purpose and, when Google cookies came back, Google's
   answer right after the copy. `copied` means cookies were written, not that a sign-in will last.

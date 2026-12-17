@@ -68,6 +68,13 @@ export interface ProviderMaintenanceRunnerShape {
           readonly provider: ProviderDriverKind;
           readonly instanceId?: ProviderInstanceId | undefined;
           readonly targetVersion?: string | undefined;
+          /**
+           * Read once the update holds its lock, with the version it would install; false drops it
+           * without installing and puts back the update state it replaced.
+           */
+          readonly canStart?:
+            | ((candidateVersion: string | null) => Effect.Effect<boolean>)
+            | undefined;
         },
   ) => Effect.Effect<ServerProviderUpdatedPayload, ServerProviderUpdateError>;
 }
@@ -259,7 +266,7 @@ function updateLockKey(capabilities: ProviderMaintenanceCapabilities): string | 
   return capabilities.update?.lockKey ?? capabilities.managedUpdate?.lockKey ?? null;
 }
 
-function installationTargetKey(
+export function installationTargetKey(
   provider: ProviderDriverKind,
   capabilities: ProviderMaintenanceCapabilities,
 ): string | null {
@@ -507,6 +514,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         ? defaultInstanceIdForDriver(provider)
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
     const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
+    const canStart = typeof target === "string" ? undefined : target.canStart;
     const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
       provider,
@@ -529,6 +537,10 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         { enabledOnly: true },
       );
     const stateRecipientsRef = yield* Ref.make(yield* siblingsOnInstallation(targetKey));
+    const previousUpdateState =
+      (yield* providerRegistry.getProviders).find(
+        (candidate) => candidate.instanceId === instanceId,
+      )?.updateState ?? null;
 
     const startedAtRef = yield* Ref.make<string | null>(null);
     const settled = yield* Ref.make(false);
@@ -555,7 +567,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     const runProviderUpdate = Effect.fn("ProviderMaintenanceRunner.runProviderUpdate")(
       function* () {
         // Uninterruptible, so a dropped request cannot leave settled set without the state.
-        const finish = (state: ServerProviderUpdateState) =>
+        const finish = (state: ServerProviderUpdateState | null) =>
           Ref.set(settled, true).pipe(
             Effect.andThen(setUpdateState(state)),
             Effect.map((providers) => ({ providers })),
@@ -663,6 +675,11 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 }),
               );
             }
+            // The wait for another installer can outlast the reason an automatic update was
+            // started, and a newer release can land after it was chosen.
+            if (canStart && !(yield* canStart(candidateVersion))) {
+              return yield* finish(previousUpdateState);
+            }
 
             if (targetVersion === undefined) {
               const prior = (yield* providerRegistry.getProviders).find(
@@ -701,6 +718,8 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             }
 
             let postDrainFailure: string | null = null;
+            // The drain can also outlast the reason an automatic update was started.
+            let drainedOut = false;
             const result = yield* command
               ? setRunningMessage("Waiting for running provider work to finish.").pipe(
                   Effect.andThen(
@@ -746,10 +765,19 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                             return MANAGED_UPDATE_SUCCEEDED;
                           }
                         }
+                        // The latest release can change while the drain runs.
+                        if (
+                          canStart &&
+                          !(yield* canStart((yield* resolveCandidate).candidateVersion))
+                        ) {
+                          drainedOut = true;
+                          return MANAGED_UPDATE_SUCCEEDED;
+                        }
                         yield* providerRegistry.prepareUpdate(sharingInstances);
                         yield* setRunningMessage(`Running ${describeCommand(command)}`);
                         return yield* runMaintenanceCommand(command, setRunningMessage);
                       }),
+                      ProviderInstallationGate.installingIdentity(fresh),
                     ),
                   ),
                 )
@@ -758,6 +786,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   Effect.andThen(managedUpdate!.run(setRunningMessage)),
                   Effect.as(MANAGED_UPDATE_SUCCEEDED),
                 );
+            if (drainedOut) return yield* finish(previousUpdateState);
             const finishedAt = yield* nowIso;
             if (postDrainFailure !== null) {
               return yield* finish(

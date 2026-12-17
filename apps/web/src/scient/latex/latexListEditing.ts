@@ -1,11 +1,23 @@
 import type { Editor } from "@tiptap/core";
 import { Fragment, type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeSelection, Selection, type EditorState } from "@tiptap/pm/state";
+import { latexAutomaticItems, latexListStart } from "./latexListNumbering";
 import { projectLatexVisualDocument, serializeLatexVisualBlock } from "./latexVisualDocument";
 
 export type LatexListType = "bulletList" | "orderedList" | "description";
 
+function hasCounterSteps(node: ProseMirrorNode): boolean {
+  if (node.attrs.latexListNumbers === "unknown") return true;
+  for (let index = 0; index < node.childCount; index++)
+    if (node.child(index).attrs.latexCounterStep || node.child(index).attrs.latexItemNumbers)
+      return true;
+  return false;
+}
+
 function listType(node: ProseMirrorNode): LatexListType | null {
+  // An exam list of questions, parts or choices is not converted to another kind of list, nor is
+  // one whose numbers counter commands change.
+  if (node.attrs.latexExamList || hasCounterSteps(node)) return null;
   if (node.type.name === "bulletList" || node.type.name === "orderedList") return node.type.name;
   return node.type.name === "latexRichPreview" && node.attrs.kind === "description"
     ? "description"
@@ -81,24 +93,6 @@ function descriptionItems(node: ProseMirrorNode, state: EditorState): ProseMirro
   return items;
 }
 
-function orderedListStart(state: EditorState, position: number): number {
-  const counters = new Map<number, number>();
-  let result = 1;
-  state.doc.descendants((node, pos) => {
-    if (pos > position) return false;
-    if (node.type.name !== "orderedList") return;
-    const resolved = state.doc.resolve(pos);
-    let level = 0;
-    for (let depth = 1; depth <= resolved.depth; depth++)
-      if (resolved.node(depth).type.name === "orderedList") level++;
-    const start =
-      node.attrs.resume === true ? (counters.get(level) ?? 0) + 1 : Number(node.attrs.start ?? 1);
-    counters.set(level, start + node.childCount - 1);
-    if (pos === position) result = start;
-  });
-  return result;
-}
-
 function asItems(nodes: ProseMirrorNode[], state: EditorState): ProseMirrorNode[] | null {
   const items: ProseMirrorNode[] = [];
   for (const node of nodes) {
@@ -157,13 +151,13 @@ function asDescription(items: ProseMirrorNode[], state: EditorState): ProseMirro
 export function changeLatexList(
   editor: Editor,
   target: LatexListType | null,
-  apply = true,
+  apply: boolean | ((doc: ProseMirrorNode) => boolean) = true,
 ): boolean {
   if (!editor.isEditable) return false;
   const state = editor.state;
   const range = listRange(state);
   if (target !== null && range && listType(range.node) === target) {
-    if (apply) editor.commands.focus(undefined, { scrollIntoView: false });
+    if (apply === true) editor.commands.focus(undefined, { scrollIntoView: false });
     return true;
   }
   let from: number;
@@ -186,7 +180,15 @@ export function changeLatexList(
               ...range.node.attrs,
               sourceId: null,
               ...(range.node.type.name === "orderedList"
-                ? { start: orderedListStart(state, from) + range.last, resume: false }
+                ? {
+                    start:
+                      latexListStart(children(state.doc), range.node, (node) => ({
+                        type: node.type.name,
+                        attrs: node.attrs,
+                        children: children(node),
+                      })) + latexAutomaticItems(items.slice(0, range.last)),
+                    resume: false,
+                  }
                 : {}),
             },
             items.slice(range.last),
@@ -221,6 +223,8 @@ export function changeLatexList(
     return false;
   if (!apply) return true;
   const tr = state.tr.replaceWith(from, to, content);
+  // A dry run: whether the change can be written.
+  if (typeof apply === "function") return apply(tr.doc);
   const start = from + before.reduce((size, node) => size + node.nodeSize, 0);
   tr.setSelection(
     replacement[0]?.type.name === "latexRichPreview"

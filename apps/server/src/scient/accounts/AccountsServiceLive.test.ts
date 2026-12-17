@@ -25,8 +25,14 @@ import {
 } from "effect";
 import { TestClock } from "effect/testing";
 import { TOTP } from "otpauth";
+import { universityPeer } from "@t3tools/shared/scientLoginIdentity";
 import { manualUniversityLogin } from "@t3tools/shared/scientUniversityGroups";
-import { attemptKeys, signInHeld } from "@t3tools/shared/scientAccountSignIn";
+import {
+  attemptKeys,
+  signInHeld,
+  signsInAlone,
+  automaticSignInBlocks,
+} from "@t3tools/shared/scientAccountSignIn";
 import {
   makeHarness,
   memoryStore,
@@ -546,6 +552,64 @@ describe("AccountsService profile record", () => {
 });
 
 describe("AccountsService Undo of Remove", () => {
+  it.effect("drops a sign-in's empty row without an Undo, never one that became the person's", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const { secrets: _, ...login } = website();
+      const seen = (accountId: AccountId) =>
+        service.snapshot.pipe(
+          Effect.map((now) => now.accounts.find((row) => row.accountId === accountId)?.updatedAt),
+        );
+      const empty = yield* service.save({ ...login, secrets: {} });
+      yield* service.discard(empty.accountId, (yield* seen(empty.accountId))!);
+      // regression: closing an unfinished connection left "Removed · Undo" in Accounts for an hour.
+      expect((yield* service.snapshot).removed).toBeUndefined();
+      expect(yield* seen(empty.accountId)).toBeUndefined();
+      const stays = Effect.fn("stays")(function* (accountId: AccountId, at: string) {
+        expect((yield* service.discard(accountId, at).pipe(Effect.flip)).reason).toBe("conflict");
+        expect(yield* seen(accountId)).toBeDefined();
+      });
+      const held = yield* service.save(website());
+      yield* stays(held.accountId, (yield* seen(held.accountId))!);
+      // Still empty, but renamed while its sign-in was open.
+      const renamed = yield* service.save({ ...login, secrets: {} });
+      const before = (yield* seen(renamed.accountId))!;
+      yield* service.save({ ...login, ...renamed, name: "Renamed", secrets: {} });
+      yield* stays(renamed.accountId, before);
+      // Signed in as its sign-in closed: a check leaves the row's revision as it was.
+      const open = yield* service.save({ ...login, secrets: {} });
+      yield* service.recordCheck(open.accountId, { state: "signed-in" });
+      yield* stays(open.accountId, (yield* seen(open.accountId))!);
+      // regression: the attempt's own end wrote over that check first, and the row went after all.
+      const end = (accountId: AccountId, version: string, since: number) =>
+        service.recordUse(
+          {
+            target: { type: "account", accountId },
+            action: "sign-in",
+            outcome: "error",
+            signInOutcome: "needs-user",
+            byPerson: true,
+            version,
+            since,
+          },
+          undefined,
+          true,
+        );
+      const version = (yield* seen(open.accountId))!;
+      const state = service.snapshot.pipe(
+        Effect.map(
+          (now) => now.accounts.find((row) => row.accountId === open.accountId)?.signIn?.state,
+        ),
+      );
+      yield* end(open.accountId, version, 0);
+      expect(yield* state).toBe("signed-in");
+      yield* stays(open.accountId, version);
+      // A sign-in from before the attempt is no news: its end is told, as before.
+      yield* end(open.accountId, version, Number.MAX_SAFE_INTEGER);
+      expect(yield* state).toBe("needs-you");
+    }),
+  );
+
   it.effect("brings a removed row back with its id and value for an hour, then lets it go", () =>
     Effect.gen(function* () {
       const storage = memoryStore();
@@ -5421,7 +5485,7 @@ describe("AccountsService and Main", () => {
             ...candidate,
             password: Redacted.make(input.secrets.password.value),
           }),
-        ).toBe("dropped");
+        ).toBe("unchanged");
         expect((yield* service.snapshot).passwordUpdates).toBeUndefined();
         expect((yield* service.snapshot).pendingSecrets ?? []).toHaveLength(0);
         expect(yield* service.keepTyped(accountId, { ...candidate, username: "another" })).toBe(
@@ -6970,4 +7034,724 @@ it.effect(
       ).toBe(false);
       expect(published).toBe(1);
     }),
+);
+
+it.effect(
+  "shares only the selected university password, across reloads and corrections, with per-copy Undo",
+  () =>
+    Effect.gen(function* () {
+      const storage = memoryStore();
+      const { service } = yield* makeHarness({ storage });
+      const base = website();
+      const origin = "https://idp.example.com";
+      const details = {
+        ...base.details,
+        sites: ["example.com", origin],
+        institution: { name: "Example", domain: "example.com", entityId: origin + "/entity" },
+      };
+      const uni = yield* service.save({ ...base, details });
+      const web = yield* service.save({
+        ...website(),
+        details: { ...base.details, sites: [origin] },
+      });
+      const peer = universityPeer(
+        details,
+        (yield* service.snapshot).accounts.find((r) => r.accountId === web.accountId)!,
+      )!;
+      expect(peer).toBeDefined();
+      const agreed = syntheticValue();
+      const fromWeb = syntheticValue();
+      const linked = { ...details, passwordPeers: [peer] };
+      const save = { ...base, accountId: uni.accountId, details: linked };
+      expect((yield* Effect.result(service.save({ ...save, secrets: {} })))._tag).toBe("Failure");
+      expect(
+        (yield* Effect.result(
+          service.save({ ...save, details: { ...linked, username: "someone-else" } }),
+        ))._tag,
+      ).toBe("Failure");
+      yield* service.save({ ...save, secrets: website(agreed).secrets });
+      const { service: again } = yield* makeHarness({ storage });
+      const matches = (id: AccountId, expected: string) =>
+        Effect.map(again.resolveSecrets(id, ["password"]), (s) =>
+          secretEquals(s.password, expected),
+        );
+      expect(yield* matches(web.accountId, agreed)).toBe(true);
+      const edit = yield* again.save({
+        ...website(fromWeb),
+        accountId: web.accountId,
+        details: { ...base.details, sites: [origin] },
+      });
+      expect(yield* matches(uni.accountId, fromWeb)).toBe(true);
+      yield* again.undoPasswordUpdate(edit.undoId!);
+      expect(yield* matches(uni.accountId, agreed)).toBe(true);
+      expect(yield* matches(web.accountId, agreed)).toBe(true);
+      const priorVersion = (yield* again.passwordVersion(uni.accountId))!;
+      const latest = (yield* again.snapshot).accounts.find((r) => r.accountId === uni.accountId)!;
+      yield* again.recordUse(
+        {
+          target: { type: "account", accountId: uni.accountId },
+          action: "sign-in",
+          outcome: "ok",
+          signInOutcome: "signed-in",
+          byPerson: true,
+          version: latest.updatedAt,
+        },
+        undefined,
+        true,
+      );
+      expect(
+        yield* again.keepTyped(uni.accountId, {
+          origin,
+          learnedSites: details.sites,
+          username: details.username,
+          password: Redacted.make("corrected"),
+          version: latest.updatedAt,
+        }),
+      ).toBe("kept");
+      expect(yield* matches(web.accountId, "corrected")).toBe(true);
+      expect(
+        (yield* again.snapshot).accounts.find((r) => r.accountId === web.accountId)?.signIn?.state,
+      ).not.toBe("signed-in");
+      // A late success from a fill of an older version cannot replace the correction.
+      yield* again.recordUse(
+        {
+          target: { type: "account", accountId: uni.accountId },
+          action: "sign-in",
+          outcome: "ok",
+          signInOutcome: "signed-in",
+          passwordVersion: priorVersion,
+        },
+        undefined,
+        true,
+      );
+      expect(yield* matches(uni.accountId, "corrected")).toBe(true);
+      // Even after reload, a refusal on either side pauses that version instead of
+      // replacing it with a historical password and splitting the two logins.
+      const { service: reopened } = yield* makeHarness({ storage });
+      for (const { accountId } of [uni, web]) {
+        yield* reopened.recordUse(
+          {
+            target: { type: "account", accountId },
+            action: "sign-in",
+            outcome: "error",
+            signInOutcome: "password-rejected",
+            lastPage: { refused: true },
+            passwordVersion: (yield* reopened.passwordVersion(accountId))!,
+          },
+          undefined,
+          true,
+        );
+        expect(
+          secretEquals(
+            (yield* reopened.resolveSecrets(accountId, ["password"])).password,
+            "corrected",
+          ),
+        ).toBe(true);
+        const rejected = (yield* reopened.snapshot).accounts.find(
+          (r) => r.accountId === accountId,
+        )!;
+        expect(rejected.secrets.password?.refusedAt).toBeDefined();
+        expect(rejected.signIn?.state).toBe("password-rejected");
+        expect(yield* earlierPasswords(reopened, accountId)).toContain(agreed);
+      }
+      const { service: after } = yield* makeHarness({ storage });
+      for (const [source, target] of [
+        [uni, web],
+        [web, uni],
+      ] as const) {
+        const password = (yield* after.snapshot).accounts.find(
+          (r) => r.accountId === source.accountId,
+        )!.secrets.password!;
+        const expected = source === uni ? agreed : "corrected";
+        const index = (yield* earlierPasswords(after, source.accountId)).indexOf(expected);
+        const version = password.history![index]!.version;
+        expect((yield* Effect.result(after.usePassword(source.accountId, version)))._tag).toBe(
+          "Failure",
+        );
+        yield* after.usePassword(source.accountId, version, [target.accountId]);
+        for (const { accountId } of [source, target])
+          expect(
+            secretEquals((yield* after.resolveSecrets(accountId, ["password"])).password, expected),
+          ).toBe(true);
+      }
+      // A new tenant at the same host has not been selected. It cannot block a correction.
+      yield* after.save({
+        ...website(),
+        accountId: web.accountId,
+        details: { ...base.details, sites: [origin], loginUrl: origin + "/other" },
+        secrets: {},
+      });
+      const prior = (yield* after.snapshot).accounts.find((r) => r.accountId === uni.accountId)!
+        .secrets.password!.history![0]!;
+      expect(
+        (yield* after.usePassword(uni.accountId, prior.version, [web.accountId]).pipe(Effect.flip))
+          .reason,
+      ).toBe("conflict");
+      expect(
+        secretEquals(
+          (yield* after.resolveSecrets(uni.accountId, ["password"])).password,
+          "corrected",
+        ),
+      ).toBe(true);
+      const skipped = yield* after.save({ ...save, secrets: website().secrets });
+      expect(skipped.warnings?.[0]).toMatch(/Review sharing/);
+      expect(
+        secretEquals(
+          (yield* after.resolveSecrets(web.accountId, ["password"])).password,
+          "corrected",
+        ),
+      ).toBe(true);
+      expect((yield* Effect.result(after.save({ ...save, details, secrets: {} })))._tag).toBe(
+        "Failure",
+      );
+      yield* after.save({
+        ...save,
+        details: { ...details, passwordPeers: [] },
+        secrets: website().secrets,
+      });
+      expect(
+        secretEquals(
+          (yield* after.resolveSecrets(web.accountId, ["password"])).password,
+          "corrected",
+        ),
+      ).toBe(true);
+    }),
+);
+
+it.effect(
+  "a failed shared restore leaves every login on its chosen password, even after reload",
+  () =>
+    Effect.gen(function* () {
+      const storage = memoryStore();
+      const { service } = yield* makeHarness({ storage });
+      const origin = "https://idp.example.com";
+      const old = website();
+      const details = {
+        ...old.details,
+        sites: ["example.com", origin],
+        institution: { domain: "example.com", name: "Example", entityId: origin + "/entity" },
+      };
+      const uni = yield* service.save({ ...old, details });
+      const web = yield* service.save({
+        ...website(),
+        details: { ...old.details, sites: [origin] },
+      });
+      const peer = universityPeer(
+        details,
+        (yield* service.snapshot).accounts.find((r) => r.accountId === web.accountId)!,
+      )!;
+      const chosen = website();
+      yield* service.save({
+        ...chosen,
+        accountId: uni.accountId,
+        details: { ...details, passwordPeers: [peer] },
+      });
+      const version = (yield* service.snapshot).accounts.find((r) => r.accountId === uni.accountId)!
+        .secrets.password!.history![0]!.version;
+      // Only the university held the old value. First fail while the website copy
+      // is being prepared, then fail the final write after staging that value.
+      const receiptsBefore = (yield* service.snapshot).passwordUpdates;
+      storage.failWritesTo("accounts-state");
+      const skipped = yield* service
+        .usePassword(uni.accountId, version, [web.accountId])
+        .pipe(Effect.flip);
+      storage.failWritesTo(undefined);
+      expect(skipped.reason).toBe("conflict");
+      for (const { accountId } of [uni, web]) {
+        expect(
+          secretEquals(
+            (yield* service.resolveSecrets(accountId, ["password"])).password,
+            chosen.secrets.password.value,
+          ),
+        ).toBe(true);
+      }
+      expect((yield* service.snapshot).passwordUpdates).toEqual(receiptsBefore);
+      storage.failWritesTo("accounts-state", "accounts-value-");
+      const result = yield* Effect.result(
+        service.usePassword(uni.accountId, version, [web.accountId]),
+      );
+      storage.failWritesTo(undefined);
+      expect(result._tag).toBe("Failure");
+      const { service: reopened } = yield* makeHarness({ storage });
+      for (const accounts of [service, reopened]) {
+        for (const { accountId } of [uni, web]) {
+          const saved = yield* accounts.resolveSecrets(accountId, ["password"]);
+          expect(secretEquals(saved.password, chosen.secrets.password.value)).toBe(true);
+        }
+      }
+      expect(
+        (yield* reopened.snapshot).recentActivity.some(
+          (e) => e.detail === "Earlier password put back",
+        ),
+      ).toBe(false);
+      expect((yield* reopened.snapshot).passwordUpdates).toEqual(receiptsBefore);
+      const previous = new Set(receiptsBefore?.map((u) => u.undoId));
+      storage.failWritesTo("accounts-activity");
+      const restored = yield* reopened.usePassword(uni.accountId, version, [web.accountId]);
+      storage.failWritesTo(undefined);
+      expect(restored.warnings?.[0]).toContain("Password restored");
+      for (const { accountId } of [uni, web]) {
+        const saved = yield* reopened.resolveSecrets(accountId, ["password"]);
+        expect(secretEquals(saved.password, old.secrets.password.value)).toBe(true);
+      }
+      const { service: again } = yield* makeHarness({ storage });
+      const receipts = (yield* again.snapshot).passwordUpdates!.filter(
+        (u) => !previous.has(u.undoId),
+      );
+      expect(receipts).toHaveLength(1);
+      yield* again.undoPasswordUpdate(receipts[0]!.undoId);
+      for (const { accountId } of [uni, web]) {
+        expect(
+          secretEquals(
+            (yield* again.resolveSecrets(accountId, ["password"])).password,
+            chosen.secrets.password.value,
+          ),
+        ).toBe(true);
+      }
+    }),
+);
+
+it.effect(
+  "accepting an offered university correction updates only the shared logins still holding their original password",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const origin = "https://idp.example.com";
+      const base = website();
+      const details = {
+        ...base.details,
+        sites: ["example.com", origin],
+        institution: { name: "Example", domain: "example.com", entityId: origin + "/entity" },
+      };
+      const uni = yield* service.save({ ...base, details });
+      const add = (path: string) => {
+        const login = {
+          ...website(),
+          details: { ...base.details, sites: [origin], loginUrl: origin + path },
+        };
+        return Effect.map(service.save(login), ({ accountId }) => ({ ...login, accountId }));
+      };
+      const shared = yield* add("/library");
+      const changed = yield* add("/campus");
+      const rows = (yield* service.snapshot).accounts;
+      const passwordPeers = [shared, changed].map((item) =>
+        universityPeer(
+          details,
+          rows.find((row) => row.accountId === item.accountId)!,
+        )!,
+      );
+      yield* service.save({
+        ...base,
+        accountId: uni.accountId,
+        details: { ...details, passwordPeers },
+      });
+      const current = (yield* service.snapshot).accounts.find(
+        (row) => row.accountId === uni.accountId,
+      )!;
+      const corrected = syntheticValue();
+      expect(
+        yield* service.keepTyped(uni.accountId, {
+          origin,
+          username: details.username,
+          password: Redacted.make(corrected),
+          version: current.updatedAt,
+        }),
+      ).toBe("offered");
+      const pending = (yield* service.snapshot).pendingSecrets![0]!;
+      expect(pending.universityCorrection).toBe(true);
+      // While the offer waits, a website changes tenant and gets a new password.
+      // Its identity matches again at acceptance, but its password revision no longer does.
+      const newer = syntheticValue();
+      yield* service.save({
+        ...changed,
+        details: { ...changed.details, loginUrl: origin + "/other" },
+        secrets: website(newer).secrets,
+      });
+      yield* service.save({ ...changed, secrets: {} });
+      const matches = (id: AccountId, value: string) =>
+        Effect.map(service.resolveSecrets(id, ["password"]), (s) =>
+          secretEquals(s.password, value),
+        );
+      const original = base.secrets.password.value;
+      expect(yield* matches(shared.accountId, original)).toBe(true);
+      const previous = new Set((yield* service.snapshot).passwordUpdates?.map((u) => u.undoId));
+      yield* service.pending({ type: "save", pendingId: pending.pendingId });
+      expect(yield* matches(uni.accountId, corrected)).toBe(true);
+      expect(yield* matches(shared.accountId, corrected)).toBe(true);
+      expect(yield* matches(changed.accountId, newer)).toBe(true);
+      const update = (yield* service.snapshot).passwordUpdates!.find(
+        (u) => !previous.has(u.undoId),
+      )!;
+      yield* service.undoPasswordUpdate(update.undoId);
+      expect(yield* matches(uni.accountId, original)).toBe(true);
+      expect(yield* matches(shared.accountId, original)).toBe(true);
+      expect(yield* matches(changed.accountId, newer)).toBe(true);
+    }),
+);
+
+it.effect(
+  "sharing covers a whole login, pauses on a new profile, and warns in either direction",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const base = website();
+      const origin = "https://idp.example.com";
+      const details = {
+        ...base.details,
+        sites: ["example.com", origin],
+        institution: { name: "Example", domain: "example.com", entityId: origin + "/entity" },
+      };
+      const uni = yield* service.save({ ...base, details });
+      const add = (profileId: string) => {
+        const login = {
+          ...website(),
+          details: {
+            ...base.details,
+            sites: [origin],
+            profileId: BrowserProfileId.make(profileId),
+          },
+        };
+        return Effect.map(service.save(login), ({ accountId }) => ({ ...login, accountId }));
+      };
+      const a = yield* add("default");
+      const b = yield* add("work");
+      const rows = (yield* service.snapshot).accounts;
+      const peers = [a, b].map((item) =>
+        universityPeer(
+          details,
+          rows.find((row) => row.accountId === item.accountId)!,
+        )!,
+      );
+      const save = {
+        ...base,
+        accountId: uni.accountId,
+        details: { ...details, passwordPeers: peers },
+      };
+      expect(
+        (yield* Effect.result(
+          service.save({ ...save, details: { ...details, passwordPeers: peers.slice(0, 1) } }),
+        ))._tag,
+      ).toBe("Failure");
+      yield* service.save(save);
+      const matches = (id: AccountId, value: string) =>
+        Effect.map(service.resolveSecrets(id, ["password"]), (s) =>
+          secretEquals(s.password, value),
+        );
+      for (const item of [a, b])
+        expect(yield* matches(item.accountId, base.secrets.password.value)).toBe(true);
+      const change = website();
+      yield* service.save({ ...b, secrets: change.secrets });
+      for (const item of [uni, a])
+        expect(yield* matches(item.accountId, change.secrets.password.value)).toBe(true);
+      const c = yield* add("later");
+      const paused = yield* service.save({ ...save, secrets: website().secrets });
+      expect(paused.warnings?.[0]).toMatch(/Review sharing/);
+      expect(yield* matches(c.accountId, c.secrets.password.value)).toBe(true);
+      expect(yield* matches(a.accountId, change.secrets.password.value)).toBe(true);
+      expect((yield* service.save({ ...b, secrets: website().secrets })).warnings?.[0]).toMatch(
+        /Review sharing/,
+      );
+    }),
+);
+
+it.effect(
+  "HUJI enrollment checks the institution and interval, keeps all three fields private, and can be removed",
+  () =>
+    Effect.gen(function* () {
+      const storage = memoryStore();
+      const { service } = yield* makeHarness({ storage });
+      const base = website();
+      const details = {
+        ...base.details,
+        sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+        institution: {
+          domain: "huji.ac.il",
+          entityId: "https://idp.cc.huji.ac.il/entity",
+          name: "HUJI",
+        },
+        username: "reader@example.org",
+        hujiOtp: 60 as const,
+      };
+      const key = new TOTP({ period: 60 }).toString();
+      const input = {
+        ...base,
+        details,
+        secrets: {
+          hujiId: { type: "scient" as const, value: "123456789" },
+          hujiPin: { type: "scient" as const, value: "test-pin" },
+          hujiKey: { type: "scient" as const, value: key },
+        },
+      };
+      expect(
+        (yield* Effect.result(service.save({ ...input, details: { ...details, hujiOtp: 30 } })))
+          ._tag,
+      ).toBe("Failure");
+      expect(
+        (yield* Effect.result(
+          service.save({ ...input, details: { ...details, sites: ["example.com"] } }),
+        ))._tag,
+      ).toBe("Failure");
+      const { accountId } = yield* service.save(input);
+      const version = (yield* service.snapshot).accounts.find(
+        (a) => a.accountId === accountId,
+      )!.updatedAt;
+      const tested = yield* service.save({ ...input, accountId }, version);
+      expect(tested.account?.secrets.hujiKey?.verifiedAt).toBeDefined();
+      expect(tested.account?.signIn?.detail).toBe("HUJI sign-in verified");
+      expect(
+        (yield* service.reveal(accountId, "huji-enrollment", tested.account!.updatedAt)).value,
+      ).toBe("123456789");
+      expect(
+        (yield* Effect.result(service.reveal(accountId, "huji-enrollment", version)))._tag,
+      ).toBe("Failure");
+      expect((yield* Effect.result(service.reveal(accountId, "huji-enrollment")))._tag).toBe(
+        "Failure",
+      );
+      expect((yield* service.signInFactors)[accountId]).toBe("none");
+      expect(yield* service.save({ ...input, accountId }, version).pipe(Effect.flip)).toMatchObject(
+        {
+          reason: "conflict",
+          message: expect.stringContaining("HUJI accepted the sign-in"),
+        },
+      );
+      const wire = yield* encodeSnapshot(yield* service.snapshot);
+      expect(wire.includes(key) || wire.includes("test-pin") || wire.includes("123456789")).toBe(
+        false,
+      );
+      const web = yield* service.save({
+        ...base,
+        details: { ...base.details, username: details.username, sites: [details.sites[1]!] },
+      });
+      const peer = universityPeer(
+        details,
+        (yield* service.snapshot).accounts.find((row) => row.accountId === web.accountId)!,
+      )!;
+      yield* service.save({ ...base, accountId, details: { ...details, passwordPeers: [peer] } });
+      const changed = website();
+      const { service: reloaded } = yield* makeHarness({ storage });
+      const afterRestart = (yield* reloaded.snapshot).accounts.find(
+        (row) => row.accountId === accountId,
+      )!;
+      expect(
+        (yield* reloaded.reveal(accountId, "huji-enrollment", afterRestart.updatedAt)).value,
+      ).toBe("123456789");
+      yield* reloaded.save({
+        ...changed,
+        accountId: web.accountId,
+        details: { ...base.details, username: details.username, sites: [details.sites[1]!] },
+      });
+      const kept = yield* reloaded.resolveSecrets(accountId, ["password", "hujiId"]);
+      expect(secretEquals(kept.password, changed.secrets.password.value)).toBe(true);
+      expect(secretEquals(kept.hujiId, "123456789")).toBe(true);
+      const { hujiOtp: _, ...plain } = details;
+      expect(
+        (yield* Effect.result(
+          reloaded.save({
+            ...input,
+            secrets: { ...input.secrets, hujiId: { type: "scient", value: "reader@example.org" } },
+          }),
+        ))._tag,
+      ).toBe("Failure");
+      expect(
+        (yield* Effect.result(
+          reloaded.save({ ...base, accountId, details: { ...plain, passwordPeers: [peer] } }),
+        ))._tag,
+      ).toBe("Failure");
+      expect((yield* reloaded.resolveSecrets(accountId, ["hujiPin"])).hujiPin).toBeDefined();
+      yield* reloaded.save({
+        ...base,
+        accountId,
+        details: { ...plain, passwordPeers: [peer] },
+        secrets: {},
+        removeHujiOtp: true,
+      });
+      expect(yield* reloaded.resolveSecrets(accountId, ["hujiId", "hujiPin", "hujiKey"])).toEqual(
+        {},
+      );
+    }),
+);
+
+it.effect("HUJI readiness and refusal follow the tested setup through reload and repair", () =>
+  Effect.gen(function* () {
+    const storage = memoryStore();
+    const { service } = yield* makeHarness({ storage });
+    const origin = "https://idp.cc.huji.ac.il";
+    const details = {
+      ...website().details,
+      sites: ["huji.ac.il", origin],
+      institution: { name: "HUJI", domain: "huji.ac.il", entityId: origin + "/entity" },
+      hujiOtp: 60 as const,
+    };
+    const field = (value: string) => ({ type: "scient" as const, value });
+    const login = { name: "HUJI", details };
+    const pin = field("test-pin");
+    const { accountId } = yield* service.save({
+      ...login,
+      secrets: {
+        hujiId: field("123456789"),
+        hujiPin: pin,
+        hujiKey: field(new TOTP({ period: 60 }).toString()),
+      },
+    });
+    const current = (s: Service) => Effect.map(s.snapshot, (snapshot) => snapshot.accounts[0]!);
+    const tomorrow = (yield* Clock.currentTimeMillis) + 86_400_000;
+    const ready = (row: AccountSummary) =>
+      signsInAlone(row, {
+        rows: [row],
+        factor: "none",
+        renewAutomatically: true,
+        nowMs: tomorrow,
+      });
+    const result = (
+      s: Service,
+      version: string,
+      signInOutcome: "signed-in" | "code-rejected",
+      savedHujiUsed = true,
+    ) =>
+      s.recordUse(
+        {
+          target: { type: "account", accountId },
+          action: "sign-in",
+          byPerson: true,
+          outcome: signInOutcome === "signed-in" ? "ok" : "error",
+          signInOutcome,
+          savedHujiUsed,
+          version,
+        },
+        undefined,
+        true,
+      );
+    const initial = yield* current(service);
+    yield* result(service, initial.updatedAt, "signed-in", false);
+    expect(ready(yield* current(service))).toBe(false);
+    yield* result(service, initial.updatedAt, "signed-in");
+    const verified = yield* current(service);
+    expect(ready(verified)).toBe(true);
+    expect(verified.secrets.password).toBeUndefined();
+    const rotating = yield* service.reveal(accountId, "verification");
+    expect(rotating.value).toMatch(/^\d{6}$/);
+    expect(rotating.remainingMs).toBeLessThanOrEqual(60000);
+    yield* result(service, verified.updatedAt, "code-rejected");
+    const { service: again } = yield* makeHarness({ storage });
+    const blocked = (row: AccountSummary) =>
+      automaticSignInBlocks({
+        account: row,
+        newest: row.signIn,
+        oneSession: false,
+        renewAutomatically: true,
+        caller: "unattended",
+        nowMs: tomorrow,
+      });
+    expect(blocked(yield* current(again))).toContain("code-rejected");
+    yield* again.recordCheck(accountId, { state: "signed-in" });
+    expect((yield* current(again)).updatedAt).toBe(verified.updatedAt);
+    const ordinary = website().secrets;
+    yield* again.save({ ...login, accountId, secrets: { ...ordinary, hujiPin: pin } });
+    expect(blocked(yield* current(again))).toContain("code-rejected");
+    const renamed = { ...login, details: { ...details, username: "new@example.org" } };
+    yield* again.save({ ...renamed, accountId, secrets: {} });
+    const untouched = yield* current(again);
+    expect(blocked(untouched)).toContain("code-rejected");
+    // A refused HUJI method pauses automatic submission, not filling the ordinary password.
+    const filled = yield* again.fillValues(accountId, origin, undefined, undefined, true);
+    expect(filled.password).toBe(ordinary.password.value);
+    expect(filled.submit).toBeUndefined();
+    // Completing the sign-in by hand does not vindicate the rejected setup.
+    yield* result(again, untouched.updatedAt, "signed-in", false);
+    expect(blocked(yield* current(again))).toContain("code-rejected");
+    yield* result(again, untouched.updatedAt, "signed-in");
+    expect(ready(yield* current(again))).toBe(true);
+    yield* result(again, untouched.updatedAt, "code-rejected");
+    const moved = {
+      ...renamed,
+      details: { ...renamed.details, profileId: BrowserProfileId.make("profile-work") },
+    };
+    yield* again.save({ ...moved, accountId, secrets: {} });
+    const movedRow = yield* current(again);
+    expect(movedRow.secrets.hujiKey?.verifiedAt).toBeUndefined();
+    expect(
+      (yield* Effect.result(again.reveal(accountId, "huji-enrollment", movedRow.updatedAt)))._tag,
+    ).toBe("Failure");
+    expect(blocked(movedRow)).toContain("code-rejected");
+    yield* again.save({ ...moved, accountId, secrets: { hujiPin: field("another-test-pin") } });
+    yield* result(again, untouched.updatedAt, "signed-in");
+    yield* result(again, untouched.updatedAt, "code-rejected");
+    const repaired = yield* current(again);
+    expect(blocked(repaired)).not.toContain("code-rejected");
+    expect(blocked(repaired)).toContain("needs-you");
+    expect(ready(repaired)).toBe(false);
+    yield* result(again, repaired.updatedAt, "signed-in");
+    expect(ready(yield* current(again))).toBe(true);
+  }),
+);
+
+it.effect(
+  "returns only the current verification code and keeps a manual correction through a browser refresh",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const password = syntheticValue();
+      const { accountId } = yield* service.save({
+        name: "Example",
+        details: { kind: "website", sites: ["login.example.com"], username: "reader" },
+        secrets: {
+          password: { type: "scient", value: password },
+          totp: { type: "scient", value: "JBSWY3DPEHPK3PXP" },
+        },
+      });
+      const code = yield* service.reveal(accountId, "verification");
+      expect(code.value).toMatch(/^\d{6}$/);
+      expect(code.remainingMs).toBeGreaterThan(0);
+      expect(code.remainingMs).toBeLessThanOrEqual(30000);
+      const saved = (yield* service.snapshot).accounts[0]!.secrets.password;
+      expect(saved?.changedAt).toBeDefined();
+      expect(saved?.passwordOrigin).toBe("scient");
+      const content = `name,url,username,password,password_changed\nExample,https://login.example.com/,reader,${syntheticValue()},2099-01-01T00:00:00.000Z`;
+      const result = yield* service.importPasswords({ format: "auto", content });
+      expect(result.updated).toBe(0);
+      expect((yield* service.reveal(accountId, "password")).value === password).toBe(true);
+    }),
+);
+
+it.effect("refresh can repair a rejected browser import even after it once worked", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const replace = syntheticValue();
+    const bring = (value: string, year: number) =>
+      service.importPasswords({
+        format: "auto",
+        content: `name,url,username,password,password_changed\nExample,https://login.example.com/,reader,${value},${year}-01-01T00:00:00.000Z`,
+      });
+    yield* bring(syntheticValue(), 2023);
+    const { accountId } = (yield* service.snapshot).accounts[0]!;
+    const target = { type: "account" as const, accountId };
+    yield* service.recordUse(
+      {
+        target,
+        action: "sign-in",
+        outcome: "ok",
+        signInOutcome: "signed-in",
+        savedPasswordUsed: true,
+      },
+      undefined,
+      true,
+    );
+    expect((yield* bring(replace, 2024)).updated).toBe(0);
+    const version = yield* service.passwordVersion(accountId);
+    for (let attempt = 0; attempt < 2; attempt++)
+      yield* service.recordUse(
+        {
+          target,
+          action: "sign-in",
+          outcome: "error",
+          signInOutcome: "password-rejected",
+          ...(version ? { passwordVersion: version } : {}),
+        },
+        undefined,
+        true,
+      );
+    expect((yield* service.snapshot).accounts[0]!.secrets.password?.refusedAt).toBeDefined();
+    expect((yield* bring(replace, 2024)).updated).toBe(1);
+    expect((yield* service.reveal(accountId, "password")).value === replace).toBe(true);
+  }),
 );

@@ -19,6 +19,32 @@ function isScientificStatement(node: ProseMirrorNode): boolean {
   return node.attrs.environment !== "abstract" && !node.attrs.layout;
 }
 
+/** The statement's own labels by offset; nested statements and equations keep theirs. */
+export function statementReferenceLabels(node: ProseMirrorNode) {
+  const labels: { offset: number; argument: string }[] = [];
+  node.descendants((child, offset) => {
+    if (["latexScientific", "latexDisplayMath"].includes(child.type.name)) return false;
+    if (child.type.name === "latexInlineCommand" && child.attrs.name === "label")
+      labels.push({ offset, argument: String(child.attrs.argument) });
+  });
+  return labels;
+}
+
+/** What the statement's React view shows of its node: attributes, run-in start and labels. */
+function sameStatementView(before: ProseMirrorNode, after: ProseMirrorNode) {
+  if (before.attrs !== after.attrs || before.firstChild?.type !== after.firstChild?.type)
+    return false;
+  const previous = statementReferenceLabels(before);
+  const next = statementReferenceLabels(after);
+  return (
+    previous.length === next.length &&
+    previous.every(
+      (label, index) =>
+        label.offset === next[index]!.offset && label.argument === next[index]!.argument,
+    )
+  );
+}
+
 /** ProseMirror keeps the body in place; React only owns presentation outside it. */
 export function scientificStatementNodeView(
   component: ComponentType<ScientificStatementViewProps>,
@@ -95,7 +121,8 @@ export function scientificStatementNodeView(
 
     update(node: ProseMirrorNode, decorations: readonly Decoration[], inner: DecorationSource) {
       if (node.type !== this.node.type || !isScientificStatement(node)) return false;
-      const changed = node !== this.node;
+      // Typing in the body changes the node, not what React shows of it.
+      const changed = node !== this.node && !sameStatementView(this.node, node);
       this.node = node;
       this.decorations = decorations;
       this.innerDecorations = inner;

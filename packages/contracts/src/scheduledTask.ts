@@ -18,6 +18,9 @@ import {
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
 } from "./orchestrationV2.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
+// SCIENT-FORK:START — a save names the revision it read, so settings changed since refuse it.
+import { ScheduledTaskRevision } from "./scient/scheduledTaskRevision.ts";
+// SCIENT-FORK:END
 
 const TimeOfDay = TrimmedNonEmptyString.check(
   Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/),
@@ -289,20 +292,31 @@ export const ScheduledTask = Schema.Struct({
   lastRunError: Schema.NullOr(Schema.String),
   /** The last run's message still waits in the thread queue, so the agent has not read it. */
   lastRunQueued: Schema.optional(Schema.Boolean),
+  /** The last run was sent and its turn has not ended, so its status is not final yet. */
+  lastRunInProgress: Schema.optional(Schema.Boolean),
   runCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** Shell command run before each scheduled run; the run starts only if it exits 0. */
   gateScript: Schema.optional(TrimmedNonEmptyString),
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
+  // SCIENT-FORK:START — what an edit sends back as `expectedRevision`. Older servers omit it.
+  revision: Schema.optional(ScheduledTaskRevision),
+  // SCIENT-FORK:END
 });
 export type ScheduledTask = typeof ScheduledTask.Type;
 
 /** The last run's status, or `queued` while its accepted message still waits behind a turn. */
 export const reportedScheduledRunStatus = (
-  task: Pick<ScheduledTask, "lastRunStatus" | "lastRunQueued">,
+  task: Pick<ScheduledTask, "lastRunStatus" | "lastRunQueued" | "lastRunInProgress">,
 ): ScheduledTaskRunStatus | "queued" =>
-  task.lastRunStatus === "succeeded" && task.lastRunQueued === true ? "queued" : task.lastRunStatus;
+  task.lastRunStatus !== "succeeded"
+    ? task.lastRunStatus
+    : task.lastRunQueued === true
+      ? "queued"
+      : task.lastRunInProgress === true
+        ? "running"
+        : "succeeded";
 
 export const ScheduledTaskListInput = Schema.Struct({});
 export type ScheduledTaskListInput = typeof ScheduledTaskListInput.Type;
@@ -341,6 +355,11 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   gateScript: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
+  // SCIENT-FORK:START — an edit is refused if the task changed after the read it started from.
+  expectedRevision: Schema.optional(ScheduledTaskRevision).annotate({
+    description: "Reject the save if the task changed after the read that returned this revision.",
+  }),
+  // SCIENT-FORK:END
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 
@@ -461,5 +480,8 @@ export class ScheduledTaskError extends Schema.TaggedError<ScheduledTaskError>()
     message: Schema.String,
     taskId: Schema.optional(ScheduledTaskId),
     cause: Schema.optional(Schema.Defect()),
+    // SCIENT-FORK:START — why a save was refused, for clients that recover from it.
+    reason: Schema.optional(Schema.String),
+    // SCIENT-FORK:END
   },
 ) {}

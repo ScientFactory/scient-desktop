@@ -83,7 +83,7 @@ export function LatexMathMenuItems({
         <T context="LaTeX cases environment">Cases</T>
       </DockCommandItem>
       <DockCommandItem disabled={disabled} onClick={onSymbols}>
-        <T>Symbols</T>
+        <T>Symbols &amp; structures</T>
       </DockCommandItem>
     </>
   );

@@ -25,8 +25,7 @@ without prompting; commands and anything else still stop for approval.
 **Auto**: routine actions proceed without you; risky ones still ask. Providers enforce permissions
 differently, and some read-only actions can proceed in **Supervised**. How this is enforced depends
 on the provider: Codex delegates routine approvals to an AI reviewer, Claude uses its own auto
-permission mode, Cursor uses Smart Auto review, Grok reviews automatically and sends you the
-commands its review blocks, Antigravity uses its own Auto review and sends you the actions it does
+permission mode, Grok Build uses Smart Auto review, Antigravity uses its own Auto review and sends you the actions it does
 not approve, Muse Code uses its own auto-review, and fx handles routine actions itself and sends you
 anything it still asks about.
 Providers without an equivalent (such as OpenCode) fall back to asking, like Supervised.
@@ -70,11 +69,9 @@ you can respond without switching threads.
 Scient offers no **Auto-accept edits** for fx, and **Full access** only with fx 0.0.14 or later. An fx
 thread set to a mode its fx lacks runs in **Supervised**.
 
-Grok offers no **Auto-accept edits**. A Grok thread already set to it runs in **Supervised**. Its
-file-change approvals offer **Allow all edits this session**, while its command approvals have no
-session-wide choice, because Grok would remember that command for the whole project. Remembering
-an approval that way still leaves other actions asking for approval, and it does not change the
-thread to **Full access**.
+Grok Build can't restrict file access on Windows, so **Auto-accept edits** can't start there and is
+marked unavailable. A thread already set to it keeps that mode and says why it can't start. See
+[Grok Build on Windows](./providers-grok.md#windows).
 
 ACP Registry agents run their own tools in their own mode; Scient answers their approval requests
 by the permission mode. See [ACP Registry permissions](./providers-acp.md#permissions-and-terminals).
@@ -122,9 +119,7 @@ providers cannot support every mode exactly and fall back to asking. The labels
 above describe the behavior Scient requests; a provider can still ask for an
 additional approval when its own safety rules require one.
 
-Codex, for example, translates the mode into its approval policy and sandbox level. Grok threads
-similarly use ask mode for **Supervised** and always-approve for **Full access**, regardless of a
-different default in the standalone Grok CLI configuration.
+Codex, for example, translates the mode into its approval policy and sandbox level.
 
 Kiro offers only **Supervised** and **Full access**. In **Supervised** Kiro also asks you to
 review a turn's file changes. See [Kiro permissions](./providers-kiro.md#permission-modes).
@@ -134,3 +129,9 @@ Mobile offers the same four modes with the same labels and descriptions.
 Antigravity's native `/plan` command requests a plan. It does not change the permission mode.
 Scient's separate Plan mode control is not available for Antigravity. See
 [Antigravity](./providers-antigravity.md) for setup and thread limits.
+
+## Remembering Scient tool approvals
+
+When Codex asks to run a built-in Scient tool, such as starting a delegate, choose **Always allow in this project** to remember your approval for that tool and Codex instance. New threads in the same project use the saved approval.
+
+Open **Settings → Providers → Scient tools** to revoke an approval. On mobile, open **Settings → Threads → Scient tools**. **Reset all** clears the approvals shown by your current filters.

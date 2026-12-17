@@ -346,6 +346,7 @@ export function fakeAccounts(
     }),
   );
   const service = AccountsService.of({
+    verifyVault: Effect.succeed(false),
     signInAttempts: Effect.succeed(SignInAttemptsStore.makeSignInAttempts()),
     setHandoff: (entry) =>
       Effect.sync(() => {
@@ -465,6 +466,7 @@ export function fakeAccounts(
         return { accountId };
       }),
     remove: () => unsupported,
+    discard: () => unsupported,
     restore: () => unsupported,
     agentRestore: () => unsupported,
     test: () => unsupported,

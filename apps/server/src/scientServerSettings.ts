@@ -144,6 +144,34 @@ export interface CustomModelSettingsInput {
   readonly committedCustomModels: Ref.Ref<CustomModelsSettings>;
 }
 
+/**
+ * Keep the key version this server already uses for a linked connection. A server stamps versions
+ * in memory when Accounts becomes ready, so a re-read of the file must not look like a new key.
+ */
+export function withCommittedKeyVersions(
+  loaded: ServerSettings,
+  committed: CustomModelsSettings,
+): ServerSettings {
+  const versions = new Map(
+    committed.connections.flatMap(({ id, accountId, accountKeyVersion }) =>
+      accountId && accountKeyVersion ? [[id, { accountId, accountKeyVersion }] as const] : [],
+    ),
+  );
+  if (versions.size === 0) return loaded;
+  return {
+    ...loaded,
+    customModels: {
+      ...loaded.customModels,
+      connections: loaded.customModels.connections.map((connection) => {
+        const known = versions.get(connection.id);
+        return known !== undefined && known.accountId === connection.accountId
+          ? { ...connection, accountKeyVersion: known.accountKeyVersion }
+          : connection;
+      }),
+    },
+  };
+}
+
 export function makeCustomModelSettingsMethods(
   service: CustomModelSettingsInput,
 ): CustomModelSettingsMethods {

@@ -22,6 +22,6 @@ export function updateCursorRuntime(
   return updateManagedOrExternalProviderRuntime(
     controller,
     provider,
-    "No Cursor update is currently available.",
+    "No Cursor CLI update is currently available.",
   );
 }

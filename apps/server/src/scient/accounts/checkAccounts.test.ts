@@ -11,6 +11,7 @@ import {
 import { it } from "@effect/vitest";
 import { describe, expect, it as plain } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { TestClock } from "effect/testing";
@@ -169,6 +170,9 @@ describe("account session state", () => {
   });
 });
 
+/** The browser calls of the last run whose tabs take time to close, read while it still runs. */
+const closingRun: { operations: string[] } = { operations: [] };
+
 const run = (
   accounts: ReadonlyArray<AccountSummary>,
   signInPage = true,
@@ -182,8 +186,10 @@ const run = (
   /** The accounts as read the n-th time, when they change during the look. */
   readAt: (reads: number) => ReadonlyArray<AccountSummary> = () => accounts,
   session?: { value: string; digest?: readonly string[] },
+  closeTakes?: Duration.Input,
 ) => {
   const operations: string[] = [];
+  if (closeTakes) closingRun.operations = operations;
   let submitted = false;
   const status: PreviewAutomationStatus = {
     available: true,
@@ -241,7 +247,15 @@ const run = (
                 signedIn: submitted,
               }
         ) as A;
-      }),
+      }).pipe(
+        Effect.tap(() =>
+          closeTakes && request.operation === "close"
+            ? Effect.sleep(closeTakes).pipe(
+                Effect.andThen(Effect.sync(() => void operations.push("closed"))),
+              )
+            : Effect.void,
+        ),
+      ),
   });
   const fake = fakeAccounts({ accounts, values: { password: "synthetic-password" } });
   let reads = 0;
@@ -274,6 +288,30 @@ const run = (
     Effect.map((checked) => ({ checked, operations, checks: fake.checks, uses: fake.uses })),
   );
 };
+
+it.effect("Check and Check all only look at untested or refused HUJI codes", () =>
+  Effect.gen(function* () {
+    if (shibboleth.details.kind !== "website") throw new Error("fixture");
+    const field = { source: { type: "scient" as const } };
+    const at = shibboleth.createdAt;
+    for (const hujiKey of [field, { ...field, verifiedAt: at, refusedAt: at }]) {
+      const codes = {
+        ...shibboleth,
+        details: {
+          ...shibboleth.details,
+          sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+          hujiOtp: 60 as const,
+        },
+        secrets: { hujiId: field, hujiPin: field, hujiKey },
+      };
+      for (const input of [{}, { accountId: codes.accountId }]) {
+        const { checks, uses } = yield* run([codes], true, {}, input);
+        expect(checks).toEqual([{ accountId: codes.accountId, state: "signed-out" }]);
+        expect(uses).toEqual([]);
+      }
+    }
+  }),
+);
 
 it.effect("signs a signed-out account back in once per press, and closes up", () =>
   Effect.gen(function* () {
@@ -488,6 +526,39 @@ it.effect("keeps a site it couldn't reach apart from a sign-out, and signs nothi
     });
     expect(uses).toEqual([]);
     expect(checks[0]).toMatchObject({ state: "unknown", unreachable: true });
+  }),
+);
+
+it.effect("looks at the next site while the last one's tab closes, and ends once all have", () =>
+  Effect.gen(function* () {
+    const row = (id: string): AccountSummary => ({
+      ...account,
+      accountId: AccountId.make(id),
+      details: { kind: "website", sites: ["example.com"] },
+      secrets: {},
+    });
+    const checking = yield* run(
+      [row("acc_firstrow"), row("acc_secondrow")],
+      false,
+      { signOutLink: true },
+      {},
+      undefined,
+      undefined,
+      undefined,
+      "5 seconds",
+    ).pipe(Effect.forkChild);
+    // regression: every page slow to unload held the whole check for five seconds.
+    yield* TestClock.adjust("2 seconds");
+    const { operations } = closingRun;
+    const opened = operations.filter((operation) => operation === "open").length;
+    const done = checking.pollUnsafe();
+    // Ended before anything is expected of it, so a failure here fails instead of hanging.
+    yield* TestClock.adjust("20 seconds");
+    const { checks } = yield* Fiber.join(checking);
+    expect(opened).toBe(2);
+    expect(done).toBeUndefined();
+    expect(checks).toHaveLength(2);
+    expect(operations.filter((operation) => operation === "closed")).toHaveLength(2);
   }),
 );
 

@@ -1,4 +1,5 @@
 import { CollectionMenuItems } from "~/scient/sidebar/CollectionMenuItems";
+import { useAtomValue } from "@effect/atom-react";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
@@ -12,7 +13,9 @@ import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { useProjects, useQuietThreadShell, useServerConfigs } from "~/state/entities";
+import { Atom } from "effect/reactivity";
+import { useProjects, useServerConfigs } from "~/state/entities";
+import { environmentThreadShells } from "~/state/threads";
 import type {
   ContextMenuItem,
   EnvironmentId,
@@ -136,6 +139,7 @@ import { SCIENT_PANEL_TAB_CLASS, useScientTabStrip } from "~/scient/rightPanel/t
 import { canDuplicatePanelSurface } from "~/scient/rightPanel/panelTabCommands";
 import { PanelFilesToggle } from "~/scient/rightPanel/PanelFilesColumn";
 import { AllTabsMenu } from "~/scient/rightPanel/AllTabsMenu";
+import { useClosedViewStore } from "~/closedViewStore";
 import { useTabDragOut } from "~/scient/multiWindow/tabDragOut";
 import { BrowserTabHoverCard } from "~/scient/browser/BrowserTabHoverCard";
 // SCIENT-FORK:END
@@ -214,7 +218,10 @@ export interface RightPanelTabsProps {
   onDuplicateSurface?: ((surface: RightPanelSurface) => void) | undefined;
   /** Shows a tab in a new app window; `atCursor` puts the window where a dragged tab was dropped. */
   onOpenSurfaceInNewWindow?:
-    | ((surface: RightPanelSurface, options?: { readonly atCursor?: boolean }) => void)
+    | ((
+        surface: RightPanelSurface,
+        options?: { readonly atCursor?: boolean; readonly dropPoint?: { x: number; y: number } },
+      ) => void)
     | undefined;
   // SCIENT-FORK:END
   onCopyFilePath: (path: FileSurfacePath, format: FilePathCopyFormat) => void;
@@ -317,6 +324,9 @@ const SURFACE_UNAVAILABLE_HINTS = {
 
 type TabContextMenuAction =
   // SCIENT-FORK:START
+  | "reopen"
+  | "recent"
+  | `recent:${string}`
   | "open-in-new-window"
   | "duplicate"
   // SCIENT-FORK:END
@@ -1106,13 +1116,27 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
   return threadRuntimeIsActive(shell.runtime) ? "running" : null;
 }
 
+const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
+const selectIsSubagentTab = (shell: EnvironmentThreadShell | null) =>
+  shell !== null && shell.lineage.sideChat !== true;
+const selectSideChatTabTitle = (shell: EnvironmentThreadShell | null) =>
+  shell === null
+    ? null
+    : shell.lineage.sideChat === true
+      ? shell.title
+      : formatSubagentDisplayTitle(shell.title);
+
 // Static dots: a side chat or subagent tab can stay open for a whole run.
 function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId: ThreadId }) {
-  const shell = useQuietThreadShell(
-    props.environmentId === null ? null : scopeThreadRef(props.environmentId, props.threadId),
-  );
-  const state = sideChatTabState(shell);
-  const Icon = shell !== null && shell.lineage.sideChat !== true ? Bot : MessagesSquare;
+  const shellAtom =
+    props.environmentId === null
+      ? NO_THREAD_SHELL
+      : environmentThreadShells.quietThreadShellAtom(
+          scopeThreadRef(props.environmentId, props.threadId),
+        );
+  const state = useAtomValue(shellAtom, sideChatTabState);
+  const isSubagent = useAtomValue(shellAtom, selectIsSubagentTab);
+  const Icon = isSubagent ? Bot : MessagesSquare;
   return (
     <>
       <Icon className="size-3 shrink-0" />
@@ -1304,7 +1328,7 @@ function SortableTabList(props: {
       }}
       onDragStart={(event) => {
         if (!mounted.current) return;
-        dragHandlers.onDragStart();
+        dragHandlers.onDragStart(event.activatorEvent);
         if (!selectedIds.includes(String(event.active.id))) props.onClearSelection();
       }}
       // SCIENT-FORK:END
@@ -1397,18 +1421,15 @@ function RightPanelTab(
       strip.style.removeProperty("--selected-tab-drag-transform");
     };
   }, [groupTranslation, tabListRef]);
-  const sideChatShell = useQuietThreadShell(
+  const sideChatShellAtom =
     surface.kind === "thread" && props.environmentId !== null
-      ? scopeThreadRef(props.environmentId, surface.threadId)
-      : null,
-  );
-  const title =
-    sideChatShell === null
-      ? props.title
-      : sideChatShell.lineage.sideChat === true
-        ? sideChatShell.title
-        : formatSubagentDisplayTitle(sideChatShell.title);
-  const sideChatState = sideChatTabState(sideChatShell);
+      ? environmentThreadShells.quietThreadShellAtom(
+          scopeThreadRef(props.environmentId, surface.threadId),
+        )
+      : NO_THREAD_SHELL;
+  const sideChatTitle = useAtomValue(sideChatShellAtom, selectSideChatTabTitle);
+  const title = sideChatTitle ?? props.title;
+  const sideChatState = useAtomValue(sideChatShellAtom, sideChatTabState);
   const subagentsTabState =
     surface.kind !== "subagents" ||
     props.subagentsStatus === null ||
@@ -1567,6 +1588,7 @@ function RightPanelTab(
   );
   return (
     <div
+      data-panel-surface={surface.id}
       data-active-tab={props.active}
       dir="auto"
       data-selected-tab={props.selected || undefined}
@@ -1594,6 +1616,8 @@ function RightPanelTab(
         props.selected &&
           !isDragging &&
           "in-data-dragging-selection:relative in-data-dragging-selection:z-10 in-data-dragging-selection:transform-(--selected-tab-drag-transform)! in-data-dragging-selection:transition-none!",
+        (props.active || props.selected) &&
+          "forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
         isDragging && "relative z-10",
       )}
     >
@@ -1906,6 +1930,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     const menuOverlay = menuPreviewTabId ? (props.desktopByTabId[menuPreviewTabId] ?? null) : null;
     const menuMuted = menuOverlay?.audioMuted ?? false;
     const menuFilePath = surface.kind === "file" ? fileSurfacePath(surface) : null;
+    const history = useClosedViewStore.getState().entries;
+    const shortcut = shortcutLabelForCommand(props.keybindings, "view.reopenClosed");
     const items: readonly ContextMenuItem<TabContextMenuAction>[] = [
       // SCIENT-FORK:START
       ...(props.onOpenSurfaceInNewWindow
@@ -1924,6 +1950,31 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         : []),
       ...(surface.kind === "device" && props.onRenameDevice
         ? ([{ id: "rename", label: gt`Rename` }] as const)
+        : []),
+      {
+        id: "reopen",
+        label: gt`Reopen closed tab`,
+        ...(shortcut ? { detail: shortcut } : {}),
+        disabled: history.length === 0,
+      },
+      ...(history.length
+        ? [
+            {
+              id: "recent",
+              label: gt`Recently closed`,
+              children: history.map((entry) => ({
+                id: `recent:${entry.id}` as const,
+                label:
+                  entry.kind === "browser"
+                    ? entry.snapshot.navStatus._tag === "Idle"
+                      ? gt`Browser`
+                      : entry.snapshot.navStatus.title || entry.snapshot.navStatus.url
+                    : entry.surface.kind === "file"
+                      ? entry.surface.relativePath
+                      : surfaceTitle(entry.surface, {}, props.terminalLabelsById, messages),
+              })),
+            } as const,
+          ]
         : []),
       ...buildTabContextMenuItems(
         {
@@ -1953,6 +2004,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       { x: event.clientX, y: event.clientY },
       contextMenuSourceOf(event),
     );
+    if (action === "reopen" || action?.startsWith("recent:")) {
+      window.dispatchEvent(
+        new CustomEvent("scient:reopen-tab", {
+          detail: action === "reopen" ? undefined : action.slice(7),
+        }),
+      );
+      return;
+    }
     switch (action) {
       case "open-in-main-view":
         if (surface.kind === "thread" || surface.kind === "linked-thread") {
@@ -2153,6 +2212,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           props.onAddNewTab ? (showsLauncher ? "launcher" : "content") : undefined
         }
         // SCIENT-FORK:END
+        data-panel-thread={props.selectionScope}
         data-right-panel-tabbar
       >
         <div ref={attachTabStrip} className="flex h-full min-w-0 flex-1 items-center gap-1">

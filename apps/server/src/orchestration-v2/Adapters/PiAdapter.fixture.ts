@@ -26,7 +26,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as ServerConfig from "../../config.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { makeScientPiAdapterV2 } from "../../provider/PiDriverComposition.ts";
+import { makeScientPiAdapterV2 } from "./ScientPiAdapter.testkit.ts";
 import {
   ProviderAdapterRuntimePolicy,
   ProviderAdapterTurnStartError,

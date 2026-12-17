@@ -166,6 +166,14 @@ function startSession(bridge: Awaited<ReturnType<typeof loadMcpBridge>>) {
   );
 }
 
+// Gateways get eager declarations once the thread's model is known; every prompt reconciles first.
+function startPrompt(bridge: Awaited<ReturnType<typeof loadMcpBridge>>) {
+  return bridge.handlers.get("before_agent_start")!(
+    { systemPrompt: "" },
+    { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
+  );
+}
+
 describe("Pi Scient connectors", () => {
   const linear = {
     serverName: "linear",
@@ -192,6 +200,7 @@ describe("Pi Scient connectors", () => {
       connectors: [linear, notion],
     });
     await startSession(bridge);
+    await startPrompt(bridge);
     assert.deepEqual(
       bridge.tools.map((tool) => [tool.name, tool.exposure]),
       [
@@ -363,6 +372,7 @@ describe("Pi Scient connectors", () => {
       ],
     });
     await startSession(bridge);
+    await startPrompt(bridge);
     const names = connectorNames(bridge);
     assert.lengthOf(names, 4);
     for (const name of names) assert.include(bridge.getActiveTools(), name);
@@ -1183,14 +1193,20 @@ describe("loaded native Pi serialized request guard", () => {
 
 describe("native Pi Scient awareness channel", () => {
   const hostInstructions = "## Scient orchestration\nUse the Scient capability catalog.";
-  const extension = compileExtension(makePiMcpExtensionSource(hostInstructions));
+  const hostDelegateOnly = "## Scient orchestration\nUse delegate_task for every child.";
+  const extension = compileExtension(makePiMcpExtensionSource(hostInstructions, hostDelegateOnly));
 
   it.each(
-    [false, true].map((mcpAvailable) => ({
-      caseTitle: `appends exact awareness through before_agent_start with MCP ${mcpAvailable}`,
+    [
+      { mcpAvailable: false, subagent: true },
+      { mcpAvailable: true, subagent: true },
+      { mcpAvailable: true, subagent: false },
+    ].map(({ mcpAvailable, subagent }) => ({
+      caseTitle: `appends exact awareness through before_agent_start with MCP ${mcpAvailable}, subagent ${subagent}`,
       mcpAvailable,
+      subagent,
     })),
-  )("$caseTitle", async ({ mcpAvailable }) => {
+  )("$caseTitle", async ({ mcpAvailable, subagent }) => {
     type Hook = (event: {
       systemPrompt: string;
       systemPromptOptions?: { sections: Record<string, string> };
@@ -1207,13 +1223,16 @@ describe("native Pi Scient awareness channel", () => {
       pi: {
         on: (name: string, handler: Hook) => handlers.set(name, handler),
         registerCommand: () => undefined,
+        getActiveTools: () => (subagent ? ["subagent"] : []),
       },
     });
     const hook = handlers.get("before_agent_start");
     if (!hook) throw new Error("Missing native system prompt hook");
     const prompt = hook({ systemPrompt: "Native model instructions" })?.systemPrompt ?? "";
     assert.include(prompt, "Native model instructions\n\nScient orchestration guidance fixture");
-    assert.equal(prompt.includes(hostInstructions), mcpAvailable);
+    const selected = subagent ? hostInstructions : hostDelegateOnly;
+    assert.equal(prompt.includes(selected), mcpAvailable);
+    assert.notInclude(prompt, subagent ? hostDelegateOnly : hostInstructions);
     assert.notInclude(prompt, "T3 Code");
     assert.notInclude(prompt, "mcp__t3");
     assert.notInclude(prompt, "synthetic-token");
@@ -1228,7 +1247,7 @@ describe("native Pi Scient awareness channel", () => {
       assert.isUndefined(hook(event));
       const guidance = event.systemPromptOptions.sections as Record<string, string>;
       assert.include(guidance.t3_code_orchestration, "Scient orchestration guidance fixture");
-      assert.include(guidance.t3_code_orchestration, hostInstructions);
+      assert.include(guidance.t3_code_orchestration, selected);
       assert.equal(guidance.native, "keep native instructions");
       assert.equal(event.systemPrompt, "Native model instructions");
     }

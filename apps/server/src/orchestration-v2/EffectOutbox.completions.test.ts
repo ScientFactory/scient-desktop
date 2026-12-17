@@ -34,7 +34,7 @@ it.effect("broadcasts durable terminal transitions independently of worker avail
       yield* outbox.succeed({ effectId: claimed.value.id, workerId: "completion-test" }),
     );
     // Cleanup observers cannot consume the worker's wake or each other's wake.
-    yield* outbox.awaitAvailable;
+    yield* outbox.awaitAvailable("housekeeping");
     yield* Stream.runCollect(cleanupSubscription.pipe(Stream.take(1)));
     yield* Stream.runCollect(secondSubscription.pipe(Stream.take(1)));
     assert.strictEqual(Option.getOrNull(yield* outbox.get(claimed.value.id))?.status, "succeeded");

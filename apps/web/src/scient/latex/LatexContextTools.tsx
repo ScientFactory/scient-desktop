@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronUp, X } from "lucide-react";
 import { dockButtonClass } from "../writing/dockChrome";
+import { openFieldNow } from "../writing/menuCommand";
 import { isLatexContextEvent } from "./latexContextEvents";
 import "./latexContextTools.css";
 import { useGT } from "gt-react";
@@ -103,15 +104,15 @@ export function LatexContextTools(props: {
         onKeyDown={(event) => {
           if (event.key === "ArrowUp" || event.key === "ArrowDown") {
             event.preventDefault();
-            setOpen(true);
-            requestAnimationFrame(() => {
-              const fields = slot.current?.querySelectorAll<HTMLElement>(
-                "button:not(:disabled), input:not(:disabled), textarea:not(:disabled), summary",
-              );
-              Array.from(fields ?? [])
-                .find((field) => field.getClientRects().length > 0)
-                ?.focus();
-            });
+            openFieldNow(
+              () => setOpen(true),
+              () =>
+                Array.from(
+                  slot.current?.querySelectorAll<HTMLElement>(
+                    "button:not(:disabled), input:not(:disabled), textarea:not(:disabled), summary",
+                  ) ?? [],
+                ).find((field) => field.getClientRects().length > 0),
+            );
           }
         }}
       >

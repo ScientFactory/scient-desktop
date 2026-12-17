@@ -122,7 +122,7 @@ import {
   PasswordImportResult,
 } from "./accounts.ts";
 import { PreviewTabId } from "../preview.ts";
-import { ThreadId } from "../baseSchemas.ts";
+import { IsoDateTime, ThreadId } from "../baseSchemas.ts";
 
 /** Spread into rpc.ts WS_METHODS. */
 export const SCIENT_ACCOUNT_WS_METHODS = {
@@ -234,6 +234,8 @@ export const WsAccountsSnapshotRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accounts
     defaultProfileId: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
     /** Updated clients fetch external GitHub identities on demand via accounts.externalIdentities. */
     omitExternalIdentities: Schema.optional(Schema.Boolean),
+    /** On demand only. Verify the open vault against its non-secret check record. */
+    verifyVault: Schema.optional(Schema.Boolean),
   }),
   success: AccountsSnapshot,
   error: AccountsRpcError,
@@ -367,6 +369,8 @@ const signInAsPerson = {
     threadId: Schema.optional(ThreadId),
     /** A quiet sign-in finished without a tab for the person to use. */
     finished: Schema.optional(Schema.Literal(true)),
+    /** Only a successful private trial that still needs a profile sign-in. */
+    hujiSetupVersion: Schema.optional(IsoDateTime),
   }),
   error: AccountsRpcError,
 };
@@ -571,7 +575,7 @@ export const WsAccountsRevealRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsRe
 
 export const WsAccountsUsePasswordRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsUsePassword, {
   payload: AccountUsePasswordInput,
-  success: Empty,
+  success: Schema.Struct({ warnings: Schema.optional(Schema.Array(Schema.String)) }),
   error: AccountsRpcError,
 });
 

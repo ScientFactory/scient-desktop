@@ -175,13 +175,7 @@ function runtimeSurface(
   onContinue: () => void = () => undefined,
 ) {
   return surface === "onboarding" ? (
-    <ScientGettingStartedShell
-      canGoBack={false}
-      currentStep="agent"
-      journey={["agent", "preferences", "start"]}
-      onBack={() => undefined}
-      onSkip={() => undefined}
-    >
+    <ScientGettingStartedShell canGoBack={false} onBack={() => undefined} onSkip={() => undefined}>
       <GettingStartedAgentStep
         canContinue={provider.auth.status === "authenticated"}
         choices={[
@@ -667,13 +661,7 @@ function parallelSetup(scient: ServerProvider, claude: ServerProvider) {
 
 function providerList(providers: ServerProvider[], modelsReady = true) {
   return (
-    <ScientGettingStartedShell
-      canGoBack={false}
-      currentStep="agent"
-      journey={["agent", "preferences", "start"]}
-      onBack={() => {}}
-      onSkip={() => {}}
-    >
+    <ScientGettingStartedShell canGoBack={false} onBack={() => {}} onSkip={() => {}}>
       <GettingStartedAgentStep
         canContinue={false}
         environmentId={EnvironmentId.make("local")}

@@ -285,16 +285,19 @@ export const layer = Layer.effect(
           Effect.andThen(desktopWindow.handleBackendNotReady),
         ),
       onPreflightFailed: handlePrimaryPreflightFailure,
-      onStateDirOwned: () =>
-        DesktopHomeOwner.readLiveHomeOwner().pipe(
-          Effect.flatMap((owner) =>
-            electronDialog.showErrorBox(
-              // SCIENT-FORK: Scient branding.
-              m(DesktopHomeOwner.HOME_OWNED_TITLE),
-              DesktopHomeOwner.homeOwnedMessage(owner),
-            ),
+      onStateDirOwned: (run) =>
+        // A WSL primary owns the distro's home, so the desktop home's owner record says nothing about it.
+        (run.runningDistro === undefined
+          ? DesktopHomeOwner.readLiveHomeOwner().pipe(
+              Effect.map((owner) => DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir)),
+              Effect.provideContext(homeOwnerContext),
+            )
+          : Effect.succeed(DesktopHomeOwner.unknownHomeOwnerMessage(run.wslT3Home ?? null))
+        ).pipe(
+          Effect.flatMap((message) =>
+            // SCIENT-FORK: Scient branding.
+            electronDialog.showErrorBox(m(DesktopHomeOwner.HOME_OWNED_TITLE), message),
           ),
-          Effect.provideContext(homeOwnerContext),
           Effect.andThen(electronApp.quit),
         ),
     });

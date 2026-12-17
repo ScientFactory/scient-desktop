@@ -1,7 +1,7 @@
 import type { TranscriptionWord } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useRef, useState, type ReactNode } from "react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 
@@ -65,6 +65,7 @@ export function WordsEditor(props: {
   const gt = useGT();
   const { words, label, disabled = false, onSave, onRemove } = props;
   const [termDraft, setTermDraft] = useState("");
+  const termInputRef = useRef<HTMLInputElement>(null);
   const [aliasDraft, setAliasDraft] = useState<{ key: string; value: string } | null>(null);
   const term = normalizeTerm(termDraft);
   const canAddTerm =
@@ -76,6 +77,8 @@ export function WordsEditor(props: {
     if (!canAddTerm) return;
     onSave({ term, language: "und", source: "user" });
     setTermDraft("");
+    // Clicking Add moved focus to a button that now disables.
+    termInputRef.current?.focus();
   };
   const addAlias = (word: TranscriptionWord) => {
     if (!aliasDraft || disabled) return;
@@ -96,12 +99,14 @@ export function WordsEditor(props: {
       <div className="flex flex-wrap items-center gap-2">
         {props.leading}
         <Input
+          ref={termInputRef}
           size="sm"
           className="min-w-48 flex-1"
           dir="auto"
           value={termDraft}
           maxLength={160}
-          disabled={disabled}
+          // Stays enabled while a save runs: disabling it drops focus, which Settings then gives to
+          // its Close button. Adding waits for the save instead.
           placeholder={gt`Add a word or phrase`}
           aria-label={gt`Add a word or phrase to the ${{ label }}`}
           onChange={(event) => setTermDraft(event.target.value)}

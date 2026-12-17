@@ -2,6 +2,8 @@ import type { PreviewAnnotationPayload } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
+  ANNOTATION_THEME_CHANNEL,
+  ANNOTATION_SEND_ENABLED_CHANNEL,
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
   START_PICK_CHANNEL,
@@ -51,7 +53,7 @@ const startAnnotation = (): ShadowRoot => {
   return shadowRoot;
 };
 
-const pickAndAttach = async (element: Element) => {
+const startAttach = (element: Element) => {
   ipcSend.calls.length = 0;
   document.elementsFromPoint = () => [element];
   using listeners = vi.spyOn(HTMLButtonElement.prototype, "addEventListener");
@@ -69,7 +71,59 @@ const pickAndAttach = async (element: Element) => {
   if (!attach || typeof listener !== "function") throw new Error("Attach listener not found");
   // The DOM test environment has no native input source.
   listener.call(attach, { isTrusted: true } as MouseEvent);
+  return shadowRoot;
+};
 
+// SCIENT-FORK:START — control the private overlay fixture between submission and capture.
+it.each(["paint", "replace", "timeout", "hidden", "busy"])(
+  "waits for the hidden annotation card before capture (%s)",
+  async (scenario) => {
+    vi.useFakeTimers();
+    const element = document.body.appendChild(document.createElement("div"));
+    try {
+      using _visibility = vi
+        .spyOn(document, "visibilityState", "get")
+        .mockReturnValue(scenario === "hidden" ? "hidden" : "visible");
+      using _frames =
+        scenario === "timeout" || scenario === "hidden" || scenario === "busy"
+          ? vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+              if (scenario === "busy") window.setTimeout(() => callback(performance.now()), 250);
+              return 1;
+            })
+          : undefined;
+      const root = startAttach(element);
+      const picked = () => ipcSend.calls.find(([channel]) => channel === ELEMENT_PICKED_CHANNEL);
+      await vi.advanceTimersByTimeAsync(0);
+      const card = root.querySelector('[aria-label="Move annotation editor"]')!.parentElement!;
+      expect(card.style.display).toBe("none");
+      expect(picked()).toBeUndefined();
+      if (scenario === "replace") startAnnotation();
+      if (scenario === "busy") {
+        await vi.advanceTimersByTimeAsync(600);
+        expect(picked()).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(150);
+        expect(picked()?.[5]).toBe(true);
+      } else if (scenario === "timeout" || scenario === "hidden") {
+        await vi.advanceTimersByTimeAsync(scenario === "hidden" ? 500 : 2000);
+        expect(picked()?.[5]).toBe(false);
+      } else {
+        await vi.advanceTimersByTimeAsync(32);
+        expect(picked()).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(16);
+        if (scenario === "replace") expect(picked()).toBeUndefined();
+        else expect(picked()?.[5]).toBe(true);
+      }
+    } finally {
+      for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+      element.remove();
+      vi.useRealTimers();
+    }
+  },
+);
+// SCIENT-FORK:END
+
+const pickAndAttach = async (element: Element) => {
+  startAttach(element);
   await vi.waitFor(() =>
     expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(true),
   );
@@ -100,6 +154,146 @@ it("restores an edited element's inline !important style when the annotation is 
   expect(element.style.getPropertyValue("color")).toBe("red");
   element.remove();
 });
+
+// SCIENT-FORK:START — exercise the private closed-shadow editor fixture.
+it("keeps Attach alongside conditional Send and shows style controls only for elements", () => {
+  const root = startAnnotation();
+  const element = document.createElement("div");
+  document.body.append(element);
+  try {
+    const editor = root.querySelector("textarea")!;
+    const buttons = [...root.querySelectorAll("button")];
+    const byText = (label: string) => buttons.find((button) => button.textContent === label)!;
+    const adjust = root.querySelector<HTMLButtonElement>(
+      '[aria-label="Expand annotation editor"]',
+    )!;
+    expect(adjust.hidden).toBe(true);
+    expect(byText("Send").hidden).toBe(true);
+    expect(byText("Attach").disabled).toBe(true);
+    document.elementsFromPoint = () => [element];
+    element.dispatchEvent(
+      new PointerEvent("pointerdown", { button: 0, clientX: 50, clientY: 50, bubbles: true }),
+    );
+    expect(adjust.hidden).toBe(false);
+    expect(byText("Attach").disabled).toBe(false);
+    editor.value = "Keep this comment";
+    adjust.click();
+    expect(adjust.getAttribute("aria-expanded")).toBe("true");
+    adjust.click();
+    expect(editor.value).toBe("Keep this comment");
+    expect(byText("Cancel")).toBeDefined();
+    expect(root.querySelector('[aria-label="Move annotation editor"]')).not.toBeNull();
+  } finally {
+    element.remove();
+    for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+  }
+});
+it("mirrors the annotation card independently of the page and the language of its draft", () => {
+  const theme = (direction: string, labels: Record<string, string>) => {
+    for (const listener of ipcListeners.get(ANNOTATION_THEME_CHANNEL) ?? [])
+      listener({}, { direction, labels });
+  };
+  const root = startAnnotation();
+  try {
+    const comment = root.querySelector("textarea")!;
+    theme("rtl", { Attach: "צירוף", "Describe the change…": "תיאור השינוי…" });
+    expect(root.querySelector("div")?.dir).toBe("ltr");
+    expect(comment.closest("[dir]:not(textarea)")?.getAttribute("dir")).toBe("rtl");
+    expect(root.textContent).toContain("צירוף");
+    expect(comment.placeholder).toBe("תיאור השינוי…");
+    expect(comment.dir).toBe("rtl");
+    for (const [value, dir, bidi] of [
+      ["English question", "ltr", ""],
+      ["תקן\n", "rtl", ""],
+      ["תקן\n123", "rtl", ""],
+      ["תקן\n50%", "rtl", ""],
+      ["תקן את הכותרת\nFix the title.", "rtl", "plaintext"],
+      ["Fix the title.\nתקן את הכותרת", "ltr", "plaintext"],
+      ["HTML זה טקסט בעברית\nתקן את הכותרת", "rtl", ""],
+      ["HTML זה טקסט בעברית", "rtl", ""],
+    ] as const) {
+      comment.value = value;
+      comment.dispatchEvent(new Event("input"));
+      expect(comment.dir).toBe(dir);
+      expect(comment.style.unicodeBidi).toBe(bidi);
+    }
+    theme("ltr", {});
+    expect(comment.dir).toBe("rtl");
+    expect(root.textContent).toContain("Attach");
+    expect(root.querySelector("select")?.dir).toBe("ltr");
+  } finally {
+    for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+    for (const listener of ipcListeners.get(ANNOTATION_THEME_CHANNEL) ?? []) listener({}, null);
+  }
+});
+it.each(["Cancel", "Send"])(
+  "keeps the compact card movable and handles %s after a send permission change",
+  async (action) => {
+    ipcSend.calls.length = 0;
+    using listeners = vi.spyOn(HTMLButtonElement.prototype, "addEventListener");
+    const root = startAnnotation();
+    const element = document.createElement("div");
+    document.body.append(element);
+    try {
+      document.elementsFromPoint = () => [element];
+      element.dispatchEvent(
+        new PointerEvent("pointerdown", { button: 0, clientX: 100, clientY: 100, bubbles: true }),
+      );
+      const grip = root.querySelector<HTMLButtonElement>('[aria-label="Move annotation editor"]')!;
+      const card = grip.parentElement!;
+      grip.setPointerCapture = vi.fn();
+      grip.hasPointerCapture = () => false;
+      for (const [type, x] of [
+        ["pointerdown", 10],
+        ["pointermove", 110],
+        ["pointerup", 110],
+      ] as const) {
+        grip.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: 1,
+            button: 0,
+            clientX: x,
+            clientY: 50,
+            bubbles: true,
+            composed: true,
+          }),
+        );
+      }
+      expect(card.style.left).toBe("100px");
+      using _bounds = vi
+        .spyOn(card, "getBoundingClientRect")
+        .mockReturnValue(new DOMRect(100, 50, 360, 130));
+      grip.focus();
+      grip.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, composed: true }),
+      );
+      expect(card.style.left).toBe("110px");
+
+      const buttons = [...root.querySelectorAll("button")];
+      const send = buttons.find((button) => button.textContent === "Send")!;
+      for (const enabled of [true, false, true]) {
+        for (const listener of ipcListeners.get(ANNOTATION_SEND_ENABLED_CHANNEL) ?? [])
+          listener({}, enabled);
+        expect(send.hidden).toBe(!enabled);
+      }
+      const button = buttons.find((button) => button.textContent === action)!;
+      const index = listeners.mock.contexts.findIndex(
+        (target, i) => target === button && listeners.mock.calls[i]?.[0] === "click",
+      );
+      const click = listeners.mock.calls[index]?.[1] as EventListener;
+      click.call(button, { isTrusted: true } as MouseEvent);
+      await vi.waitFor(() => {
+        const picked = ipcSend.calls.find(([channel]) => channel === ELEMENT_PICKED_CHANNEL);
+        if (action === "Cancel") expect(picked).toEqual([ELEMENT_PICKED_CHANNEL, null]);
+        else expect(picked?.[3]).toBe("send");
+      });
+    } finally {
+      element.remove();
+      for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+    }
+  },
+);
+// SCIENT-FORK:END
 
 it("starts on pages that require Trusted Types", () => {
   using _innerHTML = vi.spyOn(Element.prototype, "innerHTML", "set").mockImplementation(() => {

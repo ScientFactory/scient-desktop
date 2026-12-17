@@ -1,5 +1,5 @@
 import type { ProjectFileErrorReason } from "@t3tools/contracts";
-import { AlertTriangle, Check, Info, RefreshCw } from "lucide-react";
+import { AlertTriangle, Check, RefreshCw } from "lucide-react";
 import { documentFailurePlainReason } from "~/scient/markdownEditor/persistence/documentFailureReason";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
@@ -10,6 +10,7 @@ import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle } from "~/component
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 
+import { FileNotice, FileVersionReview } from "./FileNotice";
 import { staleCopyNotice } from "./fileFailureCopy";
 import type { FileReloadNotice, FileSaveErrorNotice } from "./useWorkspaceFileRefresh";
 
@@ -143,6 +144,8 @@ export function ScientFileReloadButton(props: {
 export function ScientFileFreshnessNotices(props: {
   readonly relativePath: string | null;
   readonly notice: FileReloadNotice | null;
+  readonly getDraftSource: () => string;
+  readonly onRetryRead: () => void;
   readonly readError: string | null;
   readonly saveError: FileSaveErrorNotice | null;
   readonly saveRetryReady: boolean;
@@ -172,88 +175,97 @@ export function ScientFileFreshnessNotices(props: {
     : null;
   const evidence = retainedFileEvidence(visibleSaveError?.error);
 
-  return (
-    <>
-      {visibleNotice && !retainedCopy ? (
-        <div
-          className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-1.5 scient-reading-micro text-foreground"
-          role="status"
+  // One episode owns the row. A failed conflict read is also a stale preview.
+  if (visibleNotice && !retainedCopy) {
+    if (visibleNotice.readFailed) {
+      return (
+        <FileNotice
+          label={gt`Can’t read file. Edits unsaved.`}
+          detail={staleCopyNotice(props.readFailureReason ?? null, messages)}
         >
-          {visibleNotice.kind === "external-change" ? (
-            <Info className="size-3.5 shrink-0 text-info" aria-hidden="true" />
-          ) : (
-            <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
-          )}
-          <div className="min-w-0 flex-1 leading-snug">
-            {visibleNotice.kind === "manual-reload"
-              ? gt`This file has unsaved edits. Reloading discards them.`
-              : visibleNotice.kind === "confirm-overwrite"
-                ? gt`Replace the newer file on disk with your version? A further change on disk is still caught.`
-                : gt`This file changed on disk while you were editing. Nothing was overwritten.`}
-          </div>
-          {visibleNotice.kind === "external-change" ? (
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={!resolutionReady}
-              onClick={props.onRequestOverwrite}
-            >
-              <T>Use my edits</T>
-            </Button>
-          ) : (
-            <Button size="xs" variant="ghost" onClick={props.onCancel}>
-              <T>Cancel</T>
-            </Button>
-          )}
           <Button
             size="xs"
-            variant={visibleNotice.kind === "confirm-overwrite" ? "destructive" : "outline"}
+            variant="outline"
+            disabled={props.reloading}
+            onClick={props.onRetryRead}
+          >{gt`Retry read`}</Button>
+        </FileNotice>
+      );
+    }
+    if (visibleNotice.kind === "manual-reload") {
+      return (
+        <FileNotice label={gt`Reload and discard edits?`}>
+          <Button size="xs" variant="ghost" onClick={props.onCancel}>{gt`Cancel`}</Button>
+          <Button
+            size="xs"
+            variant="outline"
             disabled={!resolutionReady}
-            onClick={() =>
-              props.onResolve(visibleNotice.kind === "confirm-overwrite" ? "retry" : "discard")
-            }
-          >
-            {visibleNotice.kind === "confirm-overwrite" ? gt`Overwrite disk` : gt`Reload from disk`}
-          </Button>
-        </div>
-      ) : null}
-      {visibleSaveError && (!visibleNotice || retainedCopy) ? (
-        <div
-          className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-1.5 scient-reading-micro text-foreground"
-          role="alert"
+            onClick={() => props.onResolve("discard")}
+          >{gt`Reload from disk`}</Button>
+        </FileNotice>
+      );
+    }
+    const reviewing = visibleNotice.kind === "confirm-overwrite";
+    const draft = reviewing ? props.getDraftSource() : "";
+    const choose = (action: "retry" | "discard") => {
+      // Another view may have typed since this comparison opened.
+      if (props.getDraftSource() !== draft) props.onCancel();
+      else props.onResolve(action);
+    };
+    return (
+      <FileNotice
+        info
+        label={gt`File changed on disk`}
+        detail={gt`This file changed on disk while you were editing. Nothing was overwritten.`}
+      >
+        <FileVersionReview
+          open={reviewing}
+          onOpenChange={(open) => (open ? props.onRequestOverwrite() : props.onCancel())}
+          draft={draft}
+          other={visibleNotice.contents}
+          otherLabel={gt`On disk now`}
         >
-          <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => choose("discard")}
+          >{gt`Use disk version`}</Button>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => choose("retry")}
+          >{gt`Use my edits`}</Button>
+        </FileVersionReview>
+      </FileNotice>
+    );
+  }
+  return (
+    <>
+      {visibleSaveError ? (
+        <FileNotice
+          label={
+            retainedCopy?.title ??
+            (documentFailurePlainReason(visibleSaveError.error)
+              ? gt`Couldn’t save: ${{ reason: documentFailurePlainReason(visibleSaveError.error) }}.`
+              : gt`Couldn’t save.`)
+          }
+          detail={retainedCopy?.description ?? gt`Your changes are still here.`}
+        >
           {retainedCopy ? (
-            <>
-              <p className="min-w-0 flex-1 leading-snug">
-                <span className="font-medium">{retainedCopy.title}.</span>{" "}
-                <span className="text-muted-foreground">{retainedCopy.description}</span>
-              </p>
-              {evidence.retainedPaths.map((path) => (
-                <Button
-                  key={path}
-                  size="xs"
-                  variant="outline"
-                  disabled={!openFile}
-                  title={path}
-                  onClick={() => openFile?.(path)}
-                >
-                  <T>Open earlier version</T>
-                </Button>
-              ))}
-            </>
+            evidence.retainedPaths.map((path) => (
+              <Button
+                key={path}
+                size="xs"
+                variant="outline"
+                disabled={!openFile}
+                title={path}
+                onClick={() => openFile?.(path)}
+              >
+                <T>Open earlier version</T>
+              </Button>
+            ))
           ) : (
             <>
-              <p className="min-w-0 flex-1 truncate">
-                <span className="font-medium">
-                  {documentFailurePlainReason(visibleSaveError.error)
-                    ? gt`Couldn’t save: ${{ reason: documentFailurePlainReason(visibleSaveError.error) }}.`
-                    : gt`Couldn’t save.`}
-                </span>{" "}
-                <span className="text-muted-foreground">
-                  <T>Your changes are still here.</T>
-                </span>
-              </p>
               <Button size="xs" variant="ghost" onClick={props.onReload}>
                 <T>Reload…</T>
               </Button>
@@ -267,18 +279,14 @@ export function ScientFileFreshnessNotices(props: {
               </Button>
             </>
           )}
-        </div>
+        </FileNotice>
       ) : null}
-      {!retainedCopy && props.relativePath && props.readError && props.hasFallbackData ? (
-        // The last good copy is still on screen, so this is a caution, not a failure.
-        <div
-          className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-1.5 scient-reading-micro text-foreground"
-          role="status"
+      {!visibleSaveError && props.relativePath && props.readError && props.hasFallbackData ? (
+        <FileNotice
+          info
+          label={gt`The latest file couldn’t be loaded`}
+          detail={staleCopyNotice(props.readFailureReason ?? null, messages)}
         >
-          <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate">
-            {staleCopyNotice(props.readFailureReason ?? null, messages)}
-          </span>
           {props.readFailureReason === "not_found" && openFile
             ? (props.missingFileChoices ?? []).slice(0, MAX_STALE_COPY_CHOICES).map((choice) => (
                 <Button
@@ -298,11 +306,11 @@ export function ScientFileFreshnessNotices(props: {
             variant="outline"
             disabled={props.reloading ?? false}
             aria-busy={props.reloading ?? false}
-            onClick={props.onReload}
+            onClick={props.onRetryRead}
           >
-            <T>Try again</T>
+            {gt`Retry read`}
           </Button>
-        </div>
+        </FileNotice>
       ) : null}
     </>
   );

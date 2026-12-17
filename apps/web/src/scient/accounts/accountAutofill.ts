@@ -17,7 +17,13 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadShells } from "~/state/threads";
 import { accountsState } from "./accountsState";
 import { readSnapshotQuietly, runQuietly } from "./quietCommands";
-import { agentMayUse, automaticSignIn, fillableAccounts, fillChoice } from "./accountsView";
+import {
+  agentControlsTab,
+  agentMayUse,
+  automaticSignIn,
+  fillableAccounts,
+  fillChoice,
+} from "./accountsView";
 import { signInEvidence, type CookieMetadata } from "./sessionDetection";
 
 /** Runtime tab ids are `[environmentId, threadId, serverEpoch, tabId]` (`previewRuntimeTabId`). */
@@ -201,8 +207,10 @@ export function watchAccountAutofill(
     const tab = runtimeTab(form.tabId);
     if (tab?.environmentId !== environmentId) return;
     const threadRef = { environmentId, threadId: ThreadId.make(tab.threadId) };
-    const agentTab =
-      readThreadPreviewState(threadRef).sessions[tab.tabId]?.automationOwner !== undefined;
+    const automationOwner = readThreadPreviewState(threadRef).sessions[tab.tabId]?.automationOwner;
+    // Scient's own sign-in runs in a connection's tab too: it answers codes there, and nothing
+    // here submits beside it.
+    const agentTab = automationOwner !== undefined;
     // A 2FA setup or backup codes in the person's own tab: the desktop reads and seals them for
     // its backend, which holds them for the person; this app carries only the sealed text. A
     // failed keep is read again once (the page may not report again). The setup's code goes into
@@ -294,7 +302,7 @@ export function watchAccountAutofill(
     const { account, otherUsername } = fillChoice(
       matches.filter(
         (match) =>
-          !agentTab ||
+          !agentControlsTab(tab.threadId, { automationOwner }) ||
           (agentMayUse(match.controls, accounts.agentAccess, projectId) &&
             match.signIn?.state !== "password-rejected" &&
             match.signIn?.state !== "limited"),
@@ -341,7 +349,8 @@ export function watchAccountAutofill(
         ...(values.value.username === undefined ? {} : { username: values.value.username }),
         ...(otherUsername === undefined ? {} : { otherUsername }),
         ...(password === undefined ? {} : { password }),
-        ...(values.value.otp === undefined ? {} : { otp: values.value.otp }),
+        // A code beside the password is that sign-in's own to answer, as a code step is.
+        ...(values.value.otp === undefined || agentTab ? {} : { otp: values.value.otp }),
         ...(replacing ? { passwordExpected: expected } : {}),
       })
       .catch(() => false);

@@ -84,7 +84,6 @@ const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
 const AUTO_UPDATE_POLL_INTERVAL = "1 hour";
 const AUTO_UPDATE_RETRY_DELAY = "2 minutes";
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
-const INSTALL_CHECK_FRESH_MS = 60_000;
 // SCIENT-FORK:START — offered updates download in the background; failures of one release retry
 // on this schedule, and the last delay repeats.
 const AUTO_DOWNLOAD_RETRY_DELAYS = [
@@ -507,11 +506,6 @@ export const make = Effect.gen(function* () {
   const previousHandoff = yield* Ref.make(Option.none<string>());
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
-  const downloadCheckRef = yield* Ref.make<{
-    version: string;
-    channel: DesktopUpdateChannel;
-    checkedAt: number;
-  } | null>(null);
   // SCIENT-FORK:START — the background download loop runs in configure's scope, one at a time.
   const autoDownloadScopeRef = yield* Ref.make(Option.none<Scope.Scope>());
   const autoDownloadRunningRef = yield* Ref.make(false);
@@ -558,26 +552,31 @@ export const make = Effect.gen(function* () {
   // Serialize writes and publishes against subscription so snapshots cannot overlap the first change.
   const stateMutex = yield* Semaphore.make(1);
 
-  const emitState = Ref.get(updateStateRef).pipe(
-    Effect.flatMap((state) => electronWindow.sendAll(IpcChannels.UPDATE_STATE_CHANNEL, state)),
+  // SCIENT-FORK:START — commit and notify in the same order, including progress callbacks.
+  const broadcast = (state: DesktopUpdateState) =>
+    electronWindow.sendAll(IpcChannels.UPDATE_STATE_CHANNEL, state);
+  const emitState = stateMutex.withPermits(1)(
+    Ref.get(updateStateRef).pipe(Effect.flatMap(broadcast)),
   );
-
-  const setState = (state: DesktopUpdateState): Effect.Effect<void> =>
-    stateMutex
-      .withPermits(1)(
-        Ref.set(updateStateRef, state).pipe(Effect.andThen(PubSub.publish(stateChanges, state))),
-      )
-      .pipe(Effect.andThen(emitState));
 
   const updateState = (
     f: (state: DesktopUpdateState) => DesktopUpdateState,
   ): Effect.Effect<DesktopUpdateState> =>
-    Ref.get(updateStateRef).pipe(
-      Effect.flatMap((state) => {
-        const nextState = f(state);
-        return setState(nextState).pipe(Effect.as(nextState));
+    stateMutex.withPermits(1)(
+      Effect.gen(function* () {
+        const current = yield* Ref.get(updateStateRef);
+        const next = f(current);
+        if (next === current) return current;
+        yield* Ref.set(updateStateRef, next);
+        yield* PubSub.publish(stateChanges, next);
+        yield* broadcast(next);
+        return next;
       }),
     );
+
+  const setState = (state: DesktopUpdateState): Effect.Effect<void> =>
+    updateState(() => state).pipe(Effect.asVoid);
+  // SCIENT-FORK:END
 
   const appUpdateYmlConfig = yield* fileSystem
     .readFileString(environment.appUpdateYmlPath, "utf-8")
@@ -846,7 +845,6 @@ export const make = Effect.gen(function* () {
   const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
     allowDowngrade: boolean,
   ) {
-    yield* Ref.set(downloadCheckRef, null);
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
     if (allowDowngrade && !manualInstall) yield* electronUpdater.setAllowDowngrade(true);
     // SCIENT-FORK: a mirror that cannot answer leaves the check to GitHub.
@@ -944,7 +942,7 @@ export const make = Effect.gen(function* () {
     yield* logUpdaterWarning(message);
   });
 
-  // Install refreshes before downloading, and a second check could pick a stale, older release.
+  // A poll already checked the feed. Only explicit downloads and missing-file recovery refresh it.
   const downloadAvailableUpdate = Effect.fn("desktop.updates.downloadAvailableUpdate")(function* (
     refresh: boolean,
     minimumVersion?: string,
@@ -997,16 +995,6 @@ export const make = Effect.gen(function* () {
               }).pipe(Effect.as(false)),
           }),
         );
-        if (checked) {
-          const current = yield* Ref.get(updateStateRef);
-          if (current.status === "available" && current.availableVersion !== null) {
-            yield* Ref.set(downloadCheckRef, {
-              version: current.availableVersion,
-              channel: current.channel,
-              checkedAt: DateTime.toEpochMillis(yield* DateTime.now),
-            });
-          }
-        }
         // That earlier result can be older than the version a recovery must restore.
         if (!checked && minimumVersion !== undefined) {
           yield* failDownload(`Could not check for ${minimumVersion} again.`);
@@ -1092,7 +1080,11 @@ export const make = Effect.gen(function* () {
   const autoDownloadWanted = Effect.gen(function* () {
     if (yield* Ref.get(desktopState.quitting)) return false;
     if (!(yield* Ref.get(updaterConfiguredRef))) return false;
-    return (yield* Ref.get(updateStateRef)).status === "available";
+    const state = yield* Ref.get(updateStateRef);
+    return (
+      state.status === "available" &&
+      state.availableVersion !== Option.getOrNull(yield* Ref.get(previousHandoff))
+    );
   });
 
   const autoDownloadLoop = Effect.scoped(
@@ -1654,10 +1646,11 @@ export const make = Effect.gen(function* () {
           });
           if (!quitting) yield* writeUpdateRestartMarker;
           yield* writeUpdateInProgressMarker;
-          const { downloadedVersion } = yield* Ref.get(updateStateRef);
-          // SCIENT-FORK: the install attempt starts with its record.
-          if (downloadedVersion !== null) {
-            yield* writeInstallRecord(downloadedVersion, installAttemptRef);
+          const state = yield* Ref.get(updateStateRef);
+          if (state.downloadedVersion !== null) {
+            // SCIENT-FORK: clear the progress message without reopening the reserved installer.
+            yield* setState({ ...state, message: null, errorContext: null });
+            yield* writeInstallRecord(state.downloadedVersion, installAttemptRef);
           }
           // Stop pooled backends and SSH tunnels before quitAndInstall can outrun their scope finalizers.
           const instances = yield* pool.list;
@@ -1794,15 +1787,6 @@ export const make = Effect.gen(function* () {
     }
     const retained = yield* Ref.get(updateStateRef);
     const retainedVersion = retained.downloadedVersion;
-    const check = yield* Ref.get(downloadCheckRef);
-    const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const freshlyChecked =
-      retained.status === "downloaded" &&
-      check !== null &&
-      check.version === retainedVersion &&
-      check.channel === retained.channel &&
-      now >= check.checkedAt &&
-      now - check.checkedAt < INSTALL_CHECK_FRESH_MS;
     const retainsExpectedDownload =
       retainedVersion !== null &&
       (expectedVersion === undefined || retainedVersion === expectedVersion);
@@ -1824,42 +1808,11 @@ export const make = Effect.gen(function* () {
           state: yield* Ref.get(updateStateRef),
         };
       }
-      // SCIENT-FORK: the version the install caller showed stays binding, even after a new download.
-    } else if (
-      // A download can be hours old: a release published since replaces it before restarting.
-      // SCIENT-FORK: only a caller that named no version accepts a newer release here.
-      expectedVersion === undefined &&
-      retainsExpectedDownload &&
-      !freshlyChecked &&
-      (yield* checkForUpdates(
-        "install",
-        "acquire",
-        // SCIENT-FORK: Scient's channels (with Beta) come from its own version parser.
-        retained.channel !== runningChannel,
-      )) &&
-      (yield* Ref.get(updateStateRef)).status === "available"
-    ) {
-      const refreshed = yield* Ref.get(updateStateRef);
-      // electron-updater compares a stale feed with the running build, not the retained download.
-      if (
-        refreshed.availableVersion === null ||
-        compareSemverVersions(refreshed.availableVersion, retainedVersion) <= 0
-      ) {
-        yield* setState(retained);
-      } else {
-        const download = yield* downloadAvailableUpdate(false);
-        if (!download.completed) {
-          return {
-            accepted: download.accepted,
-            completed: false,
-            failed: download.accepted,
-            state: yield* Ref.get(updateStateRef),
-          };
-        }
-      }
     }
-    // SCIENT-FORK: options pass through.
-    const result = yield* installDownloadedUpdate(expectedVersion, options);
+    const result = yield* installDownloadedUpdate(
+      expectedVersion ?? retainedVersion ?? undefined,
+      options,
+    );
     return {
       accepted: result.accepted,
       completed: result.completed,
@@ -1874,9 +1827,12 @@ export const make = Effect.gen(function* () {
     poller: DesktopUpdatePollerError["poller"],
   ) {
     if (!(yield* checkForUpdates(poller))) return;
-    if (!(yield* Ref.get(lastCheckFailedRef))) return;
-    yield* Effect.sleep(AUTO_UPDATE_RETRY_DELAY);
-    if (yield* Ref.get(lastCheckFailedRef)) yield* checkForUpdates(`${poller}-retry`);
+    if (yield* Ref.get(lastCheckFailedRef)) {
+      yield* Effect.sleep(AUTO_UPDATE_RETRY_DELAY);
+      if (!(yield* Ref.get(lastCheckFailedRef))) return;
+      if (!(yield* checkForUpdates(`${poller}-retry`)) || (yield* Ref.get(lastCheckFailedRef)))
+        return;
+    }
   });
 
   // SCIENT-FORK:START — logs one poll's failure; the poller keeps its schedule.
@@ -1935,6 +1891,17 @@ export const make = Effect.gen(function* () {
     });
     yield* forkPoller("resume", (poll) =>
       Queue.take(resumes).pipe(
+        // SCIENT-FORK:START — wake may not focus a window. Replay only the local snapshot;
+        // even a failure to enumerate windows must leave the scheduled network check intact.
+        Effect.andThen(
+          emitState.pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              () => logUpdaterWarning("Unable to refresh update status on resume"),
+            ),
+          ),
+        ),
+        // SCIENT-FORK:END
         Effect.andThen(Effect.sleep(AUTO_UPDATE_STARTUP_DELAY)),
         Effect.andThen(poll),
         Effect.forever,
@@ -1965,6 +1932,14 @@ export const make = Effect.gen(function* () {
             return;
           }
           if (isOffered(state) && state.availableVersion === info.version) return;
+          // A lagging mirror can offer a build newer than the app but older than its download.
+          if (
+            state.downloadedVersion !== null &&
+            compareSemverVersions(info.version, state.downloadedVersion) < 0
+          ) {
+            yield* setState(yield* noOfferState(state, yield* currentIsoTimestamp));
+            return;
+          }
 
           const checkedAt = yield* currentIsoTimestamp;
           if (manualInstall) {
@@ -2102,10 +2077,15 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fn("desktop.updates.applyDownloadProgress")(function* (progress) {
           if (yield* installerReserved) return;
-          const state = yield* Ref.get(updateStateRef);
+          // SCIENT-FORK:START — a late progress event cannot revive a finished download.
+          const state = yield* updateState((current) =>
+            current.status === "downloading"
+              ? reduceDesktopUpdateStateOnDownloadProgress(current, progress.percent)
+              : current,
+          );
+          if (state.status !== "downloading") return;
+          // SCIENT-FORK:END
           const percent = Math.floor(progress.percent);
-          // SCIENT-FORK: publish every real progress event; only logs use 10% milestones.
-          yield* setState(reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent));
           const milestone = percent - (percent % 10);
           const lastLoggedMilestone = yield* Ref.get(lastLoggedDownloadMilestoneRef);
           if (milestone > lastLoggedMilestone) {

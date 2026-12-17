@@ -28,8 +28,9 @@ const storeBlocks = Effect.fn("ForkBlocks.store")(function* (
   thread: string,
   base: number,
   entries: readonly Member[],
+  parent?: string,
 ) {
-  const groups = [];
+  const groups: [string, number, readonly Member[]][] = [];
   for (let at = 0; at < entries.length; at += BLOCK) {
     const members = entries.slice(at, at + BLOCK);
     const position = base + at;
@@ -38,11 +39,26 @@ const storeBlocks = Effect.fn("ForkBlocks.store")(function* (
       .digest("hex");
     groups.push([digest, position, members]);
   }
-  const batch = encode(groups);
-  yield* sql`INSERT INTO scient_fork_blocks(digest)
+  // Keep the digest check for offline unpack. A matching parent span already owns
+  // its members and source edges. Insert only the reference, subject to the same
+  // full comparison below before the enclosing transaction can commit.
+  let pending = groups;
+  if (parent !== undefined) {
+    const inherited = yield* sql<{
+      base: number;
+    }>`INSERT INTO scient_fork_spans(thread_id,base,block)
+ SELECT ${thread},s.base,s.block FROM json_each(${encode(groups.map(([digest]) => digest))}) AS g
+ CROSS JOIN scient_fork_spans s ON s.thread_id=${parent} AND s.base=${base}+g.key*${BLOCK}
+ JOIN scient_fork_blocks b ON b.block=s.block AND b.digest=unhex(g.value)
+ RETURNING base`;
+    pending = groups.filter(([, position]) => !inherited.some((s) => s.base === position));
+  }
+  if (pending.length > 0) {
+    const batch = encode(pending);
+    yield* sql`INSERT INTO scient_fork_blocks(digest)
  SELECT unhex(json_extract(value,'$[0]')) FROM json_each(${batch}) WHERE true
  ON CONFLICT(digest) DO NOTHING`;
-  yield* sql`INSERT INTO scient_fork_members
+    yield* sql`INSERT INTO scient_fork_members
  (block,position,source_thread_id,source_item_id,item_type,message_id,turn_start,user_turn)
  SELECT b.block, json_extract(g.value,'$[1]')+m.key, json_extract(m.value,'$[0]'),
    json_extract(m.value,'$[1]'),json_extract(m.value,'$[2]'),json_extract(m.value,'$[3]'),
@@ -50,19 +66,23 @@ const storeBlocks = Effect.fn("ForkBlocks.store")(function* (
  FROM json_each(${batch}) g JOIN scient_fork_blocks b ON b.digest=unhex(json_extract(g.value,'$[0]'))
  CROSS JOIN json_each(g.value,'$[2]') m
  WHERE NOT EXISTS (SELECT 1 FROM scient_fork_members WHERE block=b.block)`;
-  yield* sql`INSERT INTO scient_fork_spans(thread_id,base,block)
+    yield* sql`INSERT INTO scient_fork_spans(thread_id,base,block)
  SELECT ${thread},json_extract(g.value,'$[1]'),b.block
  FROM json_each(${batch}) g JOIN scient_fork_blocks b ON b.digest=unhex(json_extract(g.value,'$[0]'))`;
+  }
   // Hash matches are never sufficient. Check every field including nulls and the row count.
-  const actual =
-    yield* sql<Row>`SELECT m.* FROM scient_fork_spans s JOIN scient_fork_members m ON m.block=s.block
+  const actual = yield* sql`
+ SELECT s.base,m.position,m.source_thread_id,m.source_item_id,m.item_type,m.message_id,m.turn_start,m.user_turn
+ FROM scient_fork_spans s JOIN scient_fork_members m ON m.block=s.block
  WHERE s.thread_id=${thread} AND s.base BETWEEN ${base} AND ${base + entries.length - 1}
- ORDER BY s.base,m.position`;
+ ORDER BY s.base,m.position`.values;
   if (
     actual.length !== entries.length ||
     actual.some(
       (row, i) =>
-        row.position !== base + i || tuple(row).some((field, j) => field !== entries[i]![j]),
+        row[0] !== base + i - (i % BLOCK) ||
+        row[1] !== base + i ||
+        entries[i]!.some((field, j) => field !== row[j + 2]),
     )
   )
     return yield* new MembershipMismatch();
@@ -91,10 +111,17 @@ export const writeMembership = Effect.fn("ForkBlocks.write")(function* (
   sql: SqlClient.SqlClient,
   thread: string,
   entries: readonly Member[],
+  parent?: { readonly id: string; readonly lastBase: number | null },
 ) {
   const end = entries.length - (entries.length % BLOCK);
   for (let base = 0; base < end; base += PAGE)
-    yield* storeBlocks(sql, thread, base, entries.slice(base, Math.min(end, base + PAGE)));
+    yield* storeBlocks(
+      sql,
+      thread,
+      base,
+      entries.slice(base, Math.min(end, base + PAGE)),
+      parent?.lastBase != null && base <= parent.lastBase ? parent.id : undefined,
+    );
   if (end < entries.length)
     yield* sql`INSERT INTO scient_fork_history
  (thread_id,position,source_thread_id,source_item_id,item_type,message_id,turn_start,user_turn)
@@ -105,7 +132,7 @@ export const writeMembership = Effect.fn("ForkBlocks.write")(function* (
 
 // Old membership is WITHOUT ROWID. Seek by its primary key, never OFFSET through converted rows.
 // Re-read and compare inside the same transaction as the switch. A failed check rolls it all back.
-export const shareForkPage = (sql: SqlClient.SqlClient, attempt?: Attempt) =>
+export const shareForkPage = (sql: SqlClient.SqlClient, attempt?: Attempt, small = false) =>
   sql.withTransaction(
     Effect.gen(function* () {
       const [cursor] = yield* sql<{
@@ -114,7 +141,7 @@ export const shareForkPage = (sql: SqlClient.SqlClient, attempt?: Attempt) =>
       }>`SELECT owner,cursor FROM scient_storage_progress WHERE job='forks'`;
       const rows = yield* sql<Row & { thread_id: string }>`SELECT * FROM scient_fork_history
  WHERE (thread_id,position)>(${cursor?.owner ?? ""},${cursor?.cursor ?? -1})
- ORDER BY thread_id,position LIMIT ${PAGE}`;
+ ORDER BY thread_id,position LIMIT ${small ? BLOCK * 2 : PAGE}`;
       const first = rows[0];
       if (!first) return false;
       let length = 0;

@@ -61,6 +61,7 @@ export interface AppWindowOptions {
   readonly cascadeFrom?: Electron.BrowserWindow | undefined;
   /** Puts an additional window under the pointer instead, where a dragged tab was dropped. */
   readonly atCursor?: boolean;
+  readonly dropPoint?: Point | undefined;
 }
 
 const cursorScreenPoint = (): Point | null => {
@@ -73,12 +74,12 @@ const cursorScreenPoint = (): Point | null => {
 
 /** Where an additional window opens; `undefined` without a live window to open beside. */
 export function additionalWindowBounds(
-  { cascadeFrom, atCursor }: AppWindowOptions,
+  { cascadeFrom, atCursor, dropPoint }: AppWindowOptions,
   workAreas: readonly Bounds[],
 ): Bounds | undefined {
   if (cascadeFrom === undefined || cascadeFrom.isDestroyed()) return undefined;
   const source = cascadeFrom.isNormal() ? cascadeFrom.getBounds() : cascadeFrom.getNormalBounds();
-  const cursor = atCursor === true ? cursorScreenPoint() : null;
+  const cursor = atCursor === true ? (dropPoint ?? cursorScreenPoint()) : null;
   return cursor === null
     ? cascadeWindowBounds(source, workAreas)
     : windowBoundsAtPoint(source, cursor, workAreas);

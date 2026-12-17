@@ -10,6 +10,7 @@ import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 
 import * as Electron from "electron";
+import { previewOwner } from "../scient/multiWindow/previewHostWindows.ts";
 import { msg } from "gt-i18n";
 
 import {
@@ -43,6 +44,7 @@ import {
   PASSKEY_BRIDGE_ARGUMENT,
   PRIMARY_PASTE_DISABLED_ARGUMENT,
 } from "../preview/GuestProtocol.ts";
+import { trackHostComposition } from "../preview/GuestInput.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -114,6 +116,7 @@ function parseMailtoAddress(rawUrl: string): Option.Option<string> {
   }
 }
 
+const altMenus = new WeakMap<Electron.WebContents, ReturnType<typeof makeAltMenuTap>>();
 function syncMacosWindowButtons(window: Electron.BrowserWindow): void {
   if (window.isDestroyed() || window.isFullScreen()) return;
   window.setWindowButtonPosition({
@@ -205,7 +208,10 @@ export class DesktopWindow extends Context.Service<
      */
     readonly openNewWindow: (
       route?: string,
-      options?: { readonly atCursor?: boolean | undefined },
+      options?: {
+        readonly atCursor?: boolean | undefined;
+        readonly dropPoint?: Electron.Point | undefined;
+      },
     ) => Effect.Effect<boolean, DesktopWindowError>;
     // SCIENT-FORK:END
   }
@@ -486,6 +492,9 @@ export const make = Effect.gen(function* () {
   );
   // SCIENT-FORK:END
   const backendReadyRef = yield* Ref.make(false);
+  // SCIENT-FORK: only the first automatic window may open quietly. A Dock click
+  // or other explicit reveal during startup takes precedence, even before paint.
+  let quietLaunch = environment.quietDevLaunch;
   let backendHasStarted = false;
   let mainClosedDuringStartup = false;
   // SCIENT-FORK: the person asked for a window while running in the background; cleared once shown.
@@ -505,7 +514,10 @@ export const make = Effect.gen(function* () {
   // SCIENT-FORK: windows whose page failed to load for good, with the call that loads it again.
   const failedLoads = new WeakMap<Electron.BrowserWindow, () => void>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
-    Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
+    Effect.suspend(() => {
+      quietLaunch = false;
+      return pendingMainReveals.get(window) ?? electronWindow.reveal(window);
+    }),
   );
   // SCIENT-FORK:START — Electron keeps one listener per session, so it covers every open app window.
   const remoteRequestHeaderWindows = new Set<number>();
@@ -654,6 +666,8 @@ export const make = Effect.gen(function* () {
         nodeIntegration: false,
         sandbox: true,
         webviewTag: true,
+        // SCIENT-FORK: Secondary windows keep their layout through reloads in session storage.
+        ...(additionalWindow ? { additionalArguments: ["--scient-additional-window"] } : {}),
         // Guest fullscreen propagates to the embedder; both must opt out to keep it inside the webview.
         // The app's own fullscreen elements reach OS fullscreen through syncHtmlFullscreen.
         disableHtmlFullscreenWindowResize: true,
@@ -672,6 +686,21 @@ export const make = Effect.gen(function* () {
     if (environment.platform === "darwin") {
       window.setAutoHideCursor(false);
     }
+    // SCIENT-FORK:START — maximize can itself show and focus a hidden window.
+    const quietWindow = quietLaunch && !additionalWindow;
+    let deferMaximize = quietWindow && persistedSettings.mainWindowMaximized;
+    if (quietWindow) {
+      // Keep automation and screenshots running when another window covers the candidate.
+      holdBackgroundThrottlingOff(window.webContents, "quiet-launch", true);
+      window.once("focus", () => {
+        holdBackgroundThrottlingOff(window.webContents, "quiet-launch", false);
+        if (deferMaximize) {
+          deferMaximize = false;
+          window.maximize();
+        }
+      });
+    }
+    // SCIENT-FORK:END
     let boundsPersistFiber: Fiber.Fiber<void, never> | undefined;
     let pendingBoundsPersistFiber: Fiber.Fiber<void, never> | undefined;
     // SCIENT-FORK:START — an additional window saves bounds only once the user moves it.
@@ -715,7 +744,7 @@ export const make = Effect.gen(function* () {
       : (readPersistableState()?.bounds ?? null);
     const fallbackWindowMaximized = persistedSettings.mainWindowMaximized;
     const persistCurrentBounds = (): Fiber.Fiber<void, never> | undefined => {
-      if (!boundsPersistenceEnabled) {
+      if (!boundsPersistenceEnabled || deferMaximize) {
         return pendingBoundsPersistFiber;
       }
       const state = readPersistableState();
@@ -787,6 +816,9 @@ export const make = Effect.gen(function* () {
       yield* electronWindow.destroyAll;
       return Option.none();
     }
+    window.webContents.on("dom-ready", () => {
+      void trackHostComposition(window.webContents).catch(() => {});
+    });
     window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
       if (
         typeof params.partition !== "string" ||
@@ -824,7 +856,7 @@ export const make = Effect.gen(function* () {
 
     const contextMenuContents = new WeakSet<Electron.WebContents>();
     const installContextMenu = (
-      ownerWindow: Electron.BrowserWindow,
+      originalWindow: Electron.BrowserWindow,
       contents: Electron.WebContents,
       isBrowserContents = false,
     ): void => {
@@ -832,7 +864,10 @@ export const make = Effect.gen(function* () {
       contextMenuContents.add(contents);
       contents.on("context-menu", (event, params) => {
         event.preventDefault();
-        if (contents.isDestroyed() || ownerWindow.isDestroyed()) return;
+        if (contents.isDestroyed()) return;
+        const host = isBrowserContents ? previewOwner(contents) : null;
+        const ownerWindow = host ? Electron.BrowserWindow.fromWebContents(host) : originalWindow;
+        if (!ownerWindow || ownerWindow.isDestroyed()) return;
         // Right-clicking a guest may leave native editing roles targeting the host renderer.
         contents.focus();
 
@@ -1092,18 +1127,20 @@ export const make = Effect.gen(function* () {
             });
           });
     if (altMenuTap) {
+      altMenus.set(window.webContents, altMenuTap);
       window.on("blur", altMenuTap.reset);
       // A focused Browser page receives the keys instead of the app page.
       window.webContents.on("did-attach-webview", (_event, contents) => {
         contents.on("before-input-event", (_inputEvent, input) => {
           // Agent input reaches unfocused pages too; only a page holding keyboard focus counts.
-          if (window.isDestroyed() || !contents.isFocused() || contents.focusedFrame === null) {
+          if (!contents.isFocused() || contents.focusedFrame === null) {
             return;
           }
-          altMenuTap.onKey(input);
+          altMenus.get(previewOwner(contents) ?? contents)?.onKey(input);
         });
         contents.on("input-event", (_inputEvent, input) => {
-          if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap.disarm();
+          if (input.type === "mouseDown" || input.type === "mouseWheel")
+            altMenus.get(previewOwner(contents) ?? contents)?.disarm();
         });
       });
     }
@@ -1353,9 +1390,17 @@ export const make = Effect.gen(function* () {
       // SCIENT-FORK: background running.
       clearAwaitingFirstReveal(window);
       failedLoads.delete(window);
-      window.webContents.setBackgroundThrottling(true);
-      if (persistedSettings.mainWindowMaximized) window.maximize();
-      yield* electronWindow.reveal(window);
+      // SCIENT-FORK:START — keep a taskbar entry without requesting foreground activation.
+      if (!quietWindow) window.webContents.setBackgroundThrottling(true);
+      if (quietLaunch && quietWindow) {
+        quietLaunch = false;
+        window.showInactive();
+      } else {
+        deferMaximize = false;
+        if (persistedSettings.mainWindowMaximized) window.maximize();
+        yield* electronWindow.reveal(window);
+      }
+      // SCIENT-FORK:END
       // SCIENT-FORK:START — a startup sub-phase; only the first window shown in this process counts.
       if (Option.isSome(startupTiming)) yield* startupTiming.value.windowShown;
       // SCIENT-FORK:END
@@ -1369,6 +1414,9 @@ export const make = Effect.gen(function* () {
     pendingMainReveals.set(window, revealWhenReady);
     bindFirstRevealTrigger(revealSubscribers, () => {
       rendererReady = true;
+      // SCIENT-FORK: on macOS even showInactive orders the window above the
+      // user's work. Leave it painted and unthrottled until a Dock click or reveal.
+      if (quietLaunch && quietWindow && environment.platform === "darwin") return;
       void runPromise(revealWhenReady);
     });
 
@@ -1391,8 +1439,8 @@ export const make = Effect.gen(function* () {
     );
     // SCIENT-FORK:END
     loadApplication();
-    // SCIENT-FORK:START — one detached DevTools window per development launch.
-    if (environment.isDevelopment && !additionalWindow) {
+    // SCIENT-FORK:START — only foreground dev launches open detached DevTools automatically.
+    if (environment.isDevelopment && !additionalWindow && !environment.quietDevLaunch) {
       window.webContents.openDevTools({ mode: "detach" });
     }
     // SCIENT-FORK:END
@@ -1479,6 +1527,7 @@ export const make = Effect.gen(function* () {
 
   const showConnectingSplash = Effect.gen(function* () {
     if (yield* Ref.get(desktopState.quitting)) return;
+    if (quietLaunch) return;
     const existingSplash = yield* Ref.get(splashWindowRef);
     if (Option.isSome(existingSplash)) return;
     const existingWindow = yield* electronWindow.currentMainOrFirst;
@@ -1592,7 +1641,7 @@ export const make = Effect.gen(function* () {
     // SCIENT-FORK:END
   });
 
-  return DesktopWindow.of({
+  const service = DesktopWindow.of({
     createMain: createMain.pipe(Effect.flatMap(requireWindow)),
     ensureMain: ensureMain.pipe(Effect.flatMap(requireWindow)),
     revealOrCreateMain,
@@ -1603,6 +1652,8 @@ export const make = Effect.gen(function* () {
       }
     }),
     activate: Effect.gen(function* () {
+      const requestedDuringQuietLaunch = quietLaunch;
+      quietLaunch = false;
       if (yield* Ref.get(desktopState.quitting)) return;
       // SCIENT-FORK:START — the person asked for a window; running in the background ends only
       // once one shows, so a failed attempt can be retried by launching Scient again.
@@ -1630,6 +1681,16 @@ export const make = Effect.gen(function* () {
       }
       const backendReady = yield* Ref.get(backendReadyRef);
       if (!backendReady) {
+        // SCIENT-FORK: give an early Dock click feedback while the backend starts.
+        if (
+          requestedDuringQuietLaunch &&
+          environment.platform === "darwin" &&
+          (yield* waitingForBackend)
+        ) {
+          // Serialize with main creation so the splash cannot appear after its dismissal.
+          yield* windowCreation.withPermits(1)(showConnectingSplash);
+          return;
+        }
         const splash = yield* Ref.get(splashWindowRef);
         if (Option.isSome(splash)) {
           yield* electronWindow.reveal(splash.value);
@@ -1751,6 +1812,7 @@ export const make = Effect.gen(function* () {
             route: parseAppWindowRoute(route),
             cascadeFrom: Option.getOrUndefined(source),
             atCursor: options?.atCursor === true,
+            dropPoint: options?.dropPoint,
           });
           if (Option.isNone(window)) return false;
           yield* electronWindow.setMain(window.value);
@@ -1761,6 +1823,14 @@ export const make = Effect.gen(function* () {
     }),
     // SCIENT-FORK:END
   });
+  // SCIENT-FORK:START — Command-Tab activates the app without a Dock reopen event.
+  if (environment.platform === "darwin" && environment.quietDevLaunch) {
+    yield* electronApp.on("did-become-active", () => {
+      if (quietLaunch) runFork(service.activate);
+    });
+  }
+  return service;
+  // SCIENT-FORK:END
 });
 
 export const layer = Layer.effect(DesktopWindow, make);

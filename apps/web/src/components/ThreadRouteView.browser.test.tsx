@@ -77,15 +77,21 @@ const controls = vi.hoisted(
 );
 
 // The route and its real web/shared atoms stay mounted; only the heavy chat
-// presentation and the external connection transport are replaced.
+// presentation and the external connection transport are replaced. As in the app's runtime,
+// the shared client state (thread details, shells, servers) runs over that transport.
 vi.mock("../connection/runtime", async () => {
   const { Atom } = await import("effect/reactivity");
   const Layer = await import("effect/Layer");
+  const ClientState = await import("@t3tools/client-runtime/state/client-state");
+  const SecureRandom = await import("effect/crypto/SecureRandom");
   return {
     connectionAtomRuntime: Atom.runtime(
       Layer.suspend(() => {
         if (!controls.layer) throw new Error("Route transport was not initialized");
-        return controls.layer;
+        return ClientState.layer({}).pipe(
+          Layer.provideMerge(controls.layer),
+          Layer.provideMerge(SecureRandom.layerWebCrypto),
+        );
       }),
     ),
   };
@@ -449,9 +455,9 @@ describe("ThreadRouteView canonical detail admission", () => {
         _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
         yield* Effect.promise(() => _setupFixture0(_fixture));
         const store = useSidebarPendingFileDropStore.getState();
-        store.queuePendingFileDrop({ threadRef: ref, files: [new File(["target"], "target.txt")] });
+        store.queuePendingFileDrop({ target: ref, files: [new File(["target"], "target.txt")] });
         const otherDrop = store.queuePendingFileDrop({
-          threadRef: { environmentId, threadId: ThreadId.make("other-thread") },
+          target: { environmentId, threadId: ThreadId.make("other-thread") },
           files: [new File(["other"], "other.txt")],
         });
         yield* renderRoute(_fixture);
@@ -492,7 +498,7 @@ describe("ThreadRouteView canonical detail admission", () => {
         yield* Effect.promise(() => _setupFixture0(_fixture));
         const drop = useSidebarPendingFileDropStore
           .getState()
-          .queuePendingFileDrop({ threadRef: ref, files: [new File(["retained"], "draft.txt")] });
+          .queuePendingFileDrop({ target: ref, files: [new File(["retained"], "draft.txt")] });
         yield* renderRoute(_fixture);
         yield* waitForStarted(_fixture.transport.httpStarted);
         yield* inAct(

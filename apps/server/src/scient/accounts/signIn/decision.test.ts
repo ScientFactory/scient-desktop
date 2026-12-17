@@ -5,6 +5,8 @@ import {
   decideSignInContinuation,
   MAX_SIGN_IN_STEPS,
   pageOffersNoSignIn,
+  signInLinkAt,
+  signInLinkLoops,
   type SignInSubmission,
 } from "./decision.ts";
 import type { SignInDetection } from "./detection.ts";
@@ -255,6 +257,35 @@ describe("sign-in submission guard", () => {
     const repeat = { ...page, password: null };
     expect(decideSignInContinuation(repeat, [typed], 1, undefined).type).toBe("continue");
     expect(decideSignInContinuation(repeat, [typed, typed], 2, undefined).type).toBe("failed");
+  });
+
+  it("knows a sign-in link pressed over and over by its page and what it says", () => {
+    const landing = {
+      ...page,
+      username: null,
+      password: null,
+      signInLink: "#login",
+      signInLinkName: "log in",
+      url: "https://login.example.com/?next=1",
+    };
+    const press = { fields: [], submit: "#login" };
+    const link = signInLinkAt(landing, press)!;
+    const pressed = { ...submitted([]), link };
+    expect(signInLinkLoops(link, [pressed])).toBe(false);
+    expect(signInLinkLoops(link, [pressed, pressed])).toBe(true);
+    // Only what a redirect adds, or where the link sits, changed.
+    const again = { ...landing, url: "https://login.example.com/?next=2", signInLink: "#moved" };
+    expect(signInLinkAt(again, { ...press, submit: "#moved" })).toBe(link);
+    // Something typed in between, another page, or the page's next question is the sign-in going on.
+    expect(signInLinkLoops(link, [pressed, pressed, submitted(["username"]), pressed])).toBe(false);
+    for (const onward of [
+      { ...landing, url: "https://login.example.com/choose" },
+      { ...landing, signInLinkName: "use another account" },
+    ])
+      expect(signInLinkAt(onward, press)).not.toBe(link);
+    // The saved account in a list, or a filled form, is not the link.
+    expect(signInLinkAt(landing, { fields: [], submit: "#account" })).toBeUndefined();
+    expect(signInLinkAt(landing, { fields: ["username"], submit: "#login" })).toBeUndefined();
   });
 
   it("stops at the step limit", () => {

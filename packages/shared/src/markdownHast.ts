@@ -6,11 +6,12 @@ import { CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES } from "./codexArtifactTemplate
 import {
   isWindowsDrivePathHref,
   normalizeMarkdownLinkDestination,
+  parseMarkdownFileLink,
   parseMarkdownSandboxFileLink,
 } from "./markdownLinks.ts";
 import { THREAD_LINK_PROTOCOL } from "./threadLinks.ts";
 // SCIENT-FORK:START — shared quote protocol owner.
-import { FILE_CITATION_PROTOCOL } from "./composerCitations.ts";
+import { BROWSER_CITATION_PROTOCOL, FILE_CITATION_PROTOCOL } from "./composerCitations.ts";
 import { COMPUTE_CITATION_PROTOCOL } from "./computeCitations.ts";
 import { OFFICE_CITATION_PROTOCOL } from "./officeCitations.ts";
 import { PDF_CITATION_PROTOCOL } from "./pdfCitations.ts";
@@ -193,6 +194,16 @@ function normalizeLocalFileHref(href: string): string {
   }
   // Without a scheme the URL constructor only throws, which costs microseconds per relative link.
   if (!href.includes(":")) return href;
+  // The sanitizer reads `.gitignore:3` or `README.md:3` as an unknown URL scheme and drops it;
+  // `file:2026/a.md` has an allowed scheme and keeps its target.
+  const prefix = /^([^/:]+):\d/.exec(href)?.[1];
+  const keepsHref = !prefix || CHAT_MARKDOWN_SANITIZE_SCHEMA.protocols.href.includes(prefix);
+  const file = !keepsHref && parseMarkdownFileLink(href);
+  if (file) {
+    // The parser reads `src\a.ts:3` and `~\a.md:3` with `/`; behind `./` the `\` would stay literal.
+    const slashed = href.replace(/^[^:]+/, (path) => path.replace(/\\|%5c/gi, "/"));
+    return slashed !== href && !/\\|%5c/i.test(file.path) ? slashed : `./${href}`;
+  }
   try {
     const url = new URL(href);
     return isLocalEditorFileUrl(url) ? url.href : href;
@@ -232,7 +243,7 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
     // Spaces typed at the start of a user's line (keepLeadingWhitespace).
     span: [...(defaultSchema.attributes?.span ?? []), "dataLeadingWhitespace"],
     div: [...(defaultSchema.attributes?.div ?? []), ...CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES],
-    a: [...(defaultSchema.attributes?.a ?? []), "dataPullRequestAutolink"],
+    a: [...(defaultSchema.attributes?.a ?? []), "dataPullRequestAutolink", "dataBareDrivePath"],
     img: [
       ...(defaultSchema.attributes?.img ?? []),
       "dataDarkSrc",
@@ -254,6 +265,7 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
       FILE_CITATION_PROTOCOL,
       PDF_CITATION_PROTOCOL,
       COMPUTE_CITATION_PROTOCOL,
+      BROWSER_CITATION_PROTOCOL,
       OFFICE_CITATION_PROTOCOL,
       // SCIENT-FORK:END
       "t3-context",

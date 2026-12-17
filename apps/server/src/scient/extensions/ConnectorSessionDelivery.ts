@@ -115,7 +115,6 @@ const SETTINGS_SERVER_DELIVERY: Partial<Record<string, "literal" | "prefixed" | 
   antigravity: "negotiated",
   droid: "negotiated",
   fx: "negotiated",
-  grok: "negotiated",
   kiro: "negotiated",
   muse: "literal",
   omp: "literal",

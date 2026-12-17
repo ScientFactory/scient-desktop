@@ -619,9 +619,9 @@ it.effect("never sweeps an escrow an earlier build journaled without saying why"
   Effect.gen(function* () {
     const f = migrationFixture();
     const orphan = customModelEscrowName("orphan");
-    f.storage.blobs.set(orphan, new Uint8Array([1]));
     // As round 17 left it: an orphan found on disk, journaled for the sweep.
     yield* rewriteStored(f, (stored) => {
+      f.storage.blobs.set(orphan, new Uint8Array([1]));
       stored.unreferencedEscrows = [orphan];
     });
     yield* Effect.scoped(f.start().pipe(Effect.andThen(TestClock.adjust("2 minutes"))));
@@ -635,10 +635,10 @@ it.effect("opens with a journaled escrow that won't read, quarantined alone and 
     const missing = customModelEscrowName("missing");
     const unknown = customModelEscrowName("unknown");
     const journaled = customModelEscrowName("journaled");
-    for (const name of [missing, unknown, journaled])
-      f.storage.blobs.set(name, new Uint8Array([1]));
     // Two entries with no or an unknown provenance beside one this build wrote.
     yield* rewriteStored(f, (stored) => {
+      for (const name of [missing, unknown, journaled])
+        f.storage.blobs.set(name, new Uint8Array([1]));
       stored.escrowJournal = [
         { name: missing },
         { name: unknown, provenance: "found-on-disk" },
@@ -665,9 +665,9 @@ it.effect("never sweeps a quarantined escrow, though a valid entry names it too"
   Effect.gen(function* () {
     const f = migrationFixture();
     const escrow = customModelEscrowName("twice");
-    f.storage.blobs.set(escrow, new Uint8Array([1]));
     // The same name twice: once with no provenance (quarantined), once as this build writes it.
     yield* rewriteStored(f, (stored) => {
+      f.storage.blobs.set(escrow, new Uint8Array([1]));
       stored.escrowJournal = [{ name: escrow }, { name: escrow, provenance: "decoded-row" }];
     });
     yield* Effect.scoped(f.start().pipe(Effect.andThen(TestClock.adjust("2 minutes"))));

@@ -212,7 +212,7 @@ and transcript like any other attachment.
 
 Scient skips forwarded and edited messages. When Scient reconnects,
 it checks requests up to 24 hours old. For a task that
-takes more than 20 seconds, expect a short acknowledgment. Long answers arrive
+takes more than a minute, expect a short acknowledgment. Long answers arrive
 in parts. Completed replies can arrive later, even after a restart. If WhatsApp
 can't confirm delivery, check the original conversation in Scient before retrying.
 

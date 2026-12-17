@@ -2477,6 +2477,48 @@ describe("PreviewManager", () => {
     ),
   );
 
+  // SCIENT-FORK:START — exercise the private webview fixture across navigation.
+  effectIt.effect("restores the theme and only active quote actions on a new document", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const events = new NodeEvents.EventEmitter();
+        const send = vi.fn();
+        fromId.mockReturnValue(
+          Object.assign(
+            makeTestPreviewWebContents(async () => makeStillImage()),
+            {
+              on: events.on.bind(events),
+              off: events.off.bind(events),
+              send,
+            },
+          ),
+        );
+        yield* manager.createTab("tab_a");
+        yield* manager.registerWebview("tab_a", 42);
+        const options = {
+          tabId: "tab_a",
+          ask: "Ask",
+          side: null,
+          tooLong: "Too long",
+          limit: 8000,
+        };
+        yield* manager.setBrowserQuoteOptions(options);
+        send.mockClear();
+        events.emit("dom-ready");
+        expect(send).toHaveBeenCalledWith(
+          "preview:annotation-theme",
+          expect.objectContaining({ colorScheme: expect.any(String) }),
+        );
+        expect(send).toHaveBeenCalledWith("preview:quote-options", options);
+        yield* manager.setBrowserQuoteOptions({ ...options, ask: "" });
+        send.mockClear();
+        events.emit("dom-ready");
+        expect(send).not.toHaveBeenCalledWith("preview:quote-options", expect.anything());
+      }),
+    ),
+  );
+  // SCIENT-FORK:END
+
   effectIt.effect("keeps annotation send grants isolated and updates an active pick", () =>
     withManager((manager) =>
       Effect.gen(function* () {
@@ -2562,6 +2604,7 @@ describe("PreviewManager", () => {
       cropRect: PreviewAnnotationRect | null,
       targets: Partial<Pick<PreviewAnnotationPayload, "elements" | "regions" | "strokes">> = {},
       emptyImage?: "viewport" | "crop",
+      paintReady?: boolean,
     ) =>
       withManager((manager) =>
         Effect.gen(function* () {
@@ -2619,15 +2662,29 @@ describe("PreviewManager", () => {
             cropRect,
             "attach",
             2,
+            paintReady,
           );
 
           const result = yield* Fiber.join(pick);
-          expect(capturePage).toHaveBeenCalledExactlyOnceWith();
+          if (paintReady === false) expect(capturePage).not.toHaveBeenCalled();
+          else expect(capturePage).toHaveBeenCalledExactlyOnceWith();
           expect(result?.annotation.comment).toBe("Tighten this spacing");
           expect(result?.submission).toBe("attach");
           return { result, crop };
         }),
       );
+
+    // SCIENT-FORK:START — exercise the private guest capture fixture.
+    effectIt.effect(
+      "keeps the annotation without stale pixels when the guest could not repaint",
+      () =>
+        Effect.gen(function* () {
+          const { result } = yield* captureAnnotation(null, {}, undefined, false);
+          expect(result?.annotation.screenshot).toBeNull();
+          expect(result?.screenshotFailed).toBe(true);
+        }),
+    );
+    // SCIENT-FORK:END
 
     effectIt.effect("clips a partially visible selection to the captured viewport", () =>
       Effect.gen(function* () {

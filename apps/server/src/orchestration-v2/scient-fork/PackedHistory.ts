@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { HISTORICAL_SYSTEM_MESSAGE_TOOL_NAME } from "../legacy/HistoricalSystemMessage.ts";
-import { readOnly } from "@t3tools/shared/nodeSqliteClient";
+import { HISTORY_FRAME_BYTES, readOnly } from "@t3tools/shared/nodeSqliteClient";
 
 class FrameError extends Schema.TaggedError<FrameError>()("FrameError", {
   cause: Schema.Unknown,
@@ -16,6 +16,7 @@ const compress = NodeUtil.promisify(NodeZlib.zstdCompress);
 const decompress = NodeUtil.promisify(NodeZlib.zstdDecompress);
 const MiB = 1024 * 1024;
 const MAX_BYTES = 4 * MiB;
+const MAX_HANDOFF_BYTES = 8 * MiB;
 const PAGE = 128;
 
 // The decoder in scientSqliteHistory runs on each SQLite connection. Verify the codec before
@@ -38,6 +39,24 @@ export const packFrame = (raw: Uint8Array) =>
     },
     catch: (cause) => new FrameError({ cause }),
   });
+
+// Build the envelope off the writer. A receipt over 4 MiB owns a page to itself,
+// so neither the payload nor its cursor can become visible a frame at a time.
+const packHandoff = Effect.fn("PackedHistory.handoff")(function* (raw: Uint8Array) {
+  const records: Buffer[] = [];
+  const hash = NodeCrypto.createHash("sha256");
+  for (let offset = 0; offset < raw.length; offset += HISTORY_FRAME_BYTES) {
+    const frame = yield* packFrame(raw.subarray(offset, offset + HISTORY_FRAME_BYTES));
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(frame.length);
+    records.push(length, frame);
+    hash.update(length).update(frame);
+  }
+  const header = Buffer.alloc(5);
+  header[0] = 2;
+  header.writeUInt32BE(raw.length, 1);
+  return Buffer.concat([header, hash.digest(), ...records]);
+});
 
 type Job = "turn_items" | "context_handoffs";
 type Candidate = { id: string; pos: number; bytes: number; eligible: number };
@@ -70,11 +89,13 @@ export const packProjectionPage = Effect.fn("PackedHistory.page")(function* (
   sql: SqlClient.SqlClient,
   job: Job,
   attempt?: Attempt,
+  recent?: { cursor: number; end: number },
+  small = false,
 ) {
   const turn = job === "turn_items";
   const table = sql(`orchestration_v2_projection_${job}`);
   const key = sql(turn ? "turn_item_id" : "context_handoff_id");
-  const old = yield* readCursor(sql, job);
+  const old = recent?.cursor ?? (yield* readCursor(sql, job));
   const settled = turn
     ? sql`type IN ('command_execution','dynamic_tool')
     AND inline_work_output=0 AND status IN ('completed','interrupted','failed','cancelled')
@@ -84,16 +105,22 @@ export const packProjectionPage = Effect.fn("PackedHistory.page")(function* (
     : sql`status IN ('ready','failed','superseded')`;
   const page = yield* sql<Candidate>`
     SELECT rowid AS pos, ${key} AS id, octet_length(payload_json) AS bytes,
-      CASE WHEN scient_packed IS NULL AND octet_length(payload_json) BETWEEN 4096 AND ${MAX_BYTES}
+      CASE WHEN scient_packed IS NULL AND octet_length(payload_json) BETWEEN 4096 AND ${turn ? MAX_BYTES : MAX_HANDOFF_BYTES}
         AND ${settled} THEN 1 ELSE 0 END AS eligible
-    FROM ${table} AS p WHERE rowid > ${old} ORDER BY rowid LIMIT ${PAGE}`.pipe(readOnly);
+    FROM ${table} AS p WHERE rowid > ${old} ${recent ? sql`AND rowid<=${recent.end}` : sql``} ORDER BY rowid LIMIT ${PAGE}`.pipe(
+    readOnly,
+  );
   if (page.length === 0) return false;
   let cursor = old;
   let bytes = 0;
   const candidates: Candidate[] = [];
   for (const row of page) {
     if (row.eligible) {
-      if (candidates.length > 0 && (bytes + row.bytes > MiB || candidates.length >= 16)) break;
+      if (
+        candidates.length > 0 &&
+        (bytes + row.bytes > MiB || candidates.length >= (small ? 4 : 16))
+      )
+        break;
       candidates.push(row);
       bytes += row.bytes;
     }
@@ -122,28 +149,43 @@ export const packProjectionPage = Effect.fn("PackedHistory.page")(function* (
             AND json_extract(payload_json,'$.delivery.status') IN ('inline','injected')`
           } END`.pipe(readOnly);
     if (!row || row.header > row.raw.length * 0.7) continue;
-    const packed = yield* packFrame(row.raw);
+    const packed = yield* !turn && row.raw.length > MAX_BYTES
+      ? packHandoff(row.raw)
+      : packFrame(row.raw);
     if (packed.length + row.header < row.raw.length * 0.9)
       prepared.push({ id: candidate.id, raw: row.raw, packed });
+  }
+  if (recent && prepared.length === 0) {
+    recent.cursor = cursor;
+    return true;
   }
   yield* sql.withTransaction(
     Effect.gen(function* () {
       let count = 0;
       let saved = 0;
       for (const row of prepared) {
+        const decoded = turn
+          ? sql`scient_unpack_v1(${row.packed})`
+          : sql`scient_unpack_handoff_v2(${row.packed})`;
         const [result] = yield* sql<{ size: number }>`UPDATE ${table} AS p
         SET payload_json=json_remove(payload_json,${path}), scient_packed=${row.packed}
         WHERE ${key}=${row.id} AND scient_packed IS NULL AND ${settled}
           AND CAST(payload_json AS BLOB)=${row.raw}
-          AND scient_unpack_v1(${row.packed})=CAST(payload_json AS BLOB)
+          AND ${decoded}=CAST(payload_json AS BLOB)
         RETURNING octet_length(payload_json)+octet_length(scient_packed) AS size`;
         if (result) {
           count++;
           saved += row.raw.length - result.size;
         }
       }
-      yield* recordProgress(sql, job, cursor, count, saved, candidates.length - count);
+      // A tail visit may count successful writes, but never advance the older scan
+      // or charge skips that the regular pass will account for.
+      if (recent) {
+        if (count > 0)
+          yield* recordProgress(sql, job, yield* readCursor(sql, job), count, saved, 0);
+      } else yield* recordProgress(sql, job, cursor, count, saved, candidates.length - count);
     }),
   );
+  if (recent) recent.cursor = cursor;
   return true;
 });

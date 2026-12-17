@@ -248,6 +248,38 @@ const templates: Record<string, string> = {
 };
 
 const packageOverrides: Record<string, string[]> = {
+  // Base LaTeX defines these; inserting one must not load amsmath.
+  ...Object.fromEntries(
+    [
+      "frac",
+      "mathrm",
+      "mathbf",
+      "mathsf",
+      "mathit",
+      "mathtt",
+      "mathcal",
+      "hat",
+      "tilde",
+      "bar",
+      "grave",
+      "dot",
+      "check",
+      "widehat",
+      "widetilde",
+      "vec",
+      "acute",
+      "ddot",
+      "breve",
+      "mathring",
+      "overline",
+      "underline",
+      "overbrace",
+      "underbrace",
+      "overleftarrow",
+      "overrightarrow",
+      "stackrel",
+    ].map((name) => [name, []]),
+  ),
   int: [],
   intop: [],
   oint: [],
@@ -527,7 +559,8 @@ export function newMathSymbolPackages(previous: string, next: string): string[] 
   for (const environment of environments(next)) {
     if (oldEnvironments.has(environment)) continue;
     if (
-      /^(?:align|alignat|flalign|gather|multline|equation)\*?$|^(?:aligned|alignedat|gathered|split|[pbBvV]?matrix|smallmatrix|cases)$/u.test(
+      // An unstarred equation is base LaTeX.
+      /^(?:align|alignat|flalign|gather|multline)\*?$|^equation\*$|^(?:aligned|alignedat|gathered|split|[pbBvV]?matrix|smallmatrix|cases)$/u.test(
         environment,
       )
     )

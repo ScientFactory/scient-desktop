@@ -162,7 +162,7 @@ function T3ConnectTunnelUsage() {
             </T>
           ) : (
             <>
-              {tunnelUpgradeCopy(usage.upgrade, m)}{" "}
+              {tunnelUpgradeCopy(usage.upgrade, m, usage.raisingPlans)}{" "}
               {usage.upgrade === "link" ? (
                 <InlineButton disabled={t3Chat.pending !== null} onClick={() => void t3Chat.link()}>
                   {t3Chat.pending === "link" ? gt`Opening…` : gt`Link T3 Chat`}

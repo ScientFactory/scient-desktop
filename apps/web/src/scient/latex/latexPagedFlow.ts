@@ -11,7 +11,6 @@ export interface PagedUnit {
   readonly noteHeight?: number;
   readonly continuationHead?: number;
   readonly continuationFoot?: number;
-  readonly shrink?: number;
   readonly gapShrink?: number;
   /** Final formula descenders may extend below the last baseline at a page boundary. */
   readonly depth?: number;
@@ -24,16 +23,6 @@ export interface PagedDimensions {
   readonly bottom: number;
 }
 
-interface FlowState {
-  readonly page: number;
-  readonly column: number;
-  readonly columns: number;
-  readonly origin: number;
-  readonly cursor: number;
-  readonly notes: number;
-  readonly elastic: boolean;
-}
-
 export interface PagedPlacement {
   readonly top: number;
   readonly page: number;
@@ -41,7 +30,8 @@ export interface PagedPlacement {
   readonly height: number;
   readonly continued: boolean;
   readonly gap?: number;
-  readonly after: FlowState;
+  /** End within the page, before rounding to sheet boundaries. */
+  readonly bottom: number;
 }
 
 export interface PagedPlan {
@@ -49,7 +39,6 @@ export interface PagedPlan {
   readonly units: readonly PagedUnit[];
   readonly placements: readonly PagedPlacement[];
   readonly pages: number;
-  readonly visited: number;
   readonly labels?: readonly string[];
   readonly numbers?: readonly number[];
   readonly sheets?: readonly {
@@ -61,24 +50,8 @@ export interface PagedPlan {
   }[];
 }
 
-const initial: FlowState = {
-  page: 0,
-  column: 0,
-  columns: 1,
-  origin: 0,
-  cursor: 0,
-  notes: 0,
-  elastic: false,
-};
-const sameState = (a: FlowState, b: FlowState) =>
-  a.page === b.page &&
-  a.column === b.column &&
-  a.columns === b.columns &&
-  a.origin === b.origin &&
-  Math.abs(a.cursor - b.cursor) < 0.01 &&
-  Math.abs(a.notes - b.notes) < 0.01;
-
-/** Resume before the first changed unit; reuse a suffix only with identical continuation state. */
+/** Reuse identical measurements. A change can affect an earlier heading,
+ * a whole column of elastic gaps or any preceding vertical fill. */
 export function* planPagedFlow(
   units: readonly PagedUnit[],
   dimensions: PagedDimensions,
@@ -86,46 +59,31 @@ export function* planPagedFlow(
 ): Generator<void, PagedPlan> {
   const capacity = Math.max(1, dimensions.height - dimensions.top - dimensions.bottom);
   const stride = dimensions.height + dimensions.gap;
-  const reusable =
+  if (
     previous &&
-    Object.keys(dimensions).every(
-      (key) =>
-        dimensions[key as keyof PagedDimensions] ===
-        previous.dimensions[key as keyof PagedDimensions],
-    );
-  let prefix = 0;
-  if (reusable) while (prefix < units.length && units[prefix] === previous.units[prefix]) prefix++;
-  // A changed unit can alter the keep group immediately before it.
-  if (prefix < units.length) while (prefix > 0 && units[prefix - 1]?.keepWithNext) prefix--;
-  // Elastic skips can adjust earlier blocks on this page, so restart at its checkpoint.
-  if (reusable && prefix < units.length && prefix > 0) {
-    const boundary = previous.placements[prefix - 1]!;
-    while (
-      prefix > 0 &&
-      previous.placements[prefix - 1]?.page === boundary.page &&
-      previous.placements[prefix - 1]?.column === boundary.column
-    )
-      prefix--;
-  }
-  const placements: PagedPlacement[] = reusable ? previous.placements.slice(0, prefix) : [];
-  let state = placements.at(-1)?.after ?? initial;
-  let visited = 0;
-  let suffix = units.length;
-  if (reusable && previous.units.length === units.length)
-    while (suffix > prefix && units[suffix - 1] === previous.units[suffix - 1]) suffix--;
-  for (let index = prefix; index < units.length; index++) {
-    if (
-      reusable &&
-      index >= suffix &&
-      !state.elastic &&
-      !previous.placements[index - 1]?.after.elastic &&
-      sameState(state, previous.placements[index - 1]?.after ?? initial)
-    ) {
-      placements.push(...previous.placements.slice(index));
-      break;
+    units.length === previous.units.length &&
+    (Object.keys(dimensions) as (keyof PagedDimensions)[]).every(
+      (key) => previous.dimensions[key] === dimensions[key],
+    ) &&
+    units.every((unit, index) => previous.units[index] === unit)
+  )
+    return previous;
+
+  const placements: PagedPlacement[] = [];
+  let page = 0,
+    column = 0,
+    columns = 1,
+    origin = 0,
+    cursor = 0,
+    notes = 0;
+  let deadline = performance.now() + 6;
+  for (let index = 0; index < units.length; index++) {
+    // A fixed pause every 128 lines costs over 100 frames for a long book.
+    if (index % 128 === 0 && performance.now() >= deadline) {
+      yield;
+      deadline = performance.now() + 6;
     }
     const unit = units[index]!;
-    let { page, column, columns, origin, cursor, notes, elastic } = state;
     let continued = false;
     let placedGap = 0;
     const advance = (forcePage = false) => {
@@ -137,7 +95,6 @@ export function* planPagedFlow(
       }
       cursor = origin;
       notes = 0;
-      elastic = false;
       continued = true;
     };
     if (unit.columns !== undefined && unit.columns !== columns) {
@@ -160,7 +117,6 @@ export function* planPagedFlow(
         origin = 0;
         cursor = 0;
         notes = 0;
-        elastic = false;
         continued = true;
       } else if (cursor >= capacity - notes - 0.01) advance();
       let groupHeight = unit.height;
@@ -195,20 +151,11 @@ export function* planPagedFlow(
       if (overflow > 0.5) {
         let start = placements.length;
         while (
-          start > prefix &&
+          start > 0 &&
           placements[start - 1]?.page === page &&
           placements[start - 1]?.column === column
         )
           start--;
-        const available = placements
-          .slice(start)
-          .map((part, offset) =>
-            Math.max(
-              0,
-              (units[start + offset]!.shrink ?? 0) -
-                Math.max(0, units[start + offset]!.height - part.height),
-            ),
-          );
         const gapAvailable = placements.slice(start).map((part, offset) => {
           const source = units[start + offset]!;
           const used = part.gap ?? source.gap;
@@ -218,25 +165,18 @@ export function* planPagedFlow(
           );
         });
         const currentGap = Math.min(gap, unit.gapShrink ?? 0);
-        const budget = available.reduce(
-          (sum, amount, index) => sum + amount + gapAvailable[index]!,
-          currentGap,
-        );
+        const budget = gapAvailable.reduce((sum, amount) => sum + amount, currentGap);
         if (overflow <= budget + 0.01) {
           let shift = 0;
           for (let at = start; at < placements.length; at++) {
             const part = placements[at]!;
-            const amount = (overflow * available[at - start]!) / budget;
             const skip = (overflow * gapAvailable[at - start]!) / budget;
             shift += skip;
-            const top = part.top - shift;
-            shift += amount;
             placements[at] = {
               ...part,
-              top,
-              height: part.height - amount,
+              top: part.top - shift,
               gap: (part.gap ?? units[at]!.gap) - skip,
-              after: { ...part.after, cursor: part.after.cursor - shift },
+              bottom: part.bottom - shift,
             };
           }
           cursor -= shift;
@@ -273,12 +213,7 @@ export function* planPagedFlow(
     const top = page * stride + dimensions.top + cursor;
     cursor += height;
     notes += unit.noteHeight ?? 0;
-    // A discarded page-top skip has no budget; the next page can reuse its suffix.
-    elastic ||= (unit.shrink ?? 0) > 0 || (placedGap > 0 && (unit.gapShrink ?? 0) > 0);
-    state = { page, column, columns, origin, cursor, notes, elastic };
-    placements.push({ top, page, column, height, continued, gap: placedGap, after: state });
-    visited++;
-    if (visited % 128 === 0) yield;
+    placements.push({ top, page, column, height, continued, gap: placedGap, bottom: cursor });
   }
   let pages = 1;
   placements.forEach((part, index) => {
@@ -289,11 +224,11 @@ export function* planPagedFlow(
         Math.max(
           1,
           Math.ceil(
-            (part.after.cursor - (units[index]!.depth ?? 0) + dimensions.top + dimensions.bottom) /
+            (part.bottom - (units[index]!.depth ?? 0) + dimensions.top + dimensions.bottom) /
               dimensions.height,
           ),
         ),
     );
   });
-  return { dimensions, units, placements, pages, visited };
+  return { dimensions, units, placements, pages };
 }

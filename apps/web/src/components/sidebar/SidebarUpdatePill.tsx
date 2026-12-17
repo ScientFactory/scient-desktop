@@ -40,7 +40,6 @@ import {
   manualUpdateGuidance,
   resolveDesktopUpdateButtonAction,
   shouldShowArm64IntelBuildWarning,
-  shouldToastDesktopUpdateActionResult,
 } from "../desktopUpdate.logic";
 // SCIENT-FORK:START — a finished download offers Restart in place, with one install owner.
 import {
@@ -211,23 +210,21 @@ export async function downloadLocalUpdate(
     readonly onDownloaded?: (state: DesktopUpdateState) => void;
     readonly reportError?: ReportLocalUpdateError;
   } = {},
-): Promise<boolean> {
+): Promise<string | null> {
   try {
     const result = await bridge.downloadUpdate();
     if (result.completed) onDownloaded?.(result.state);
-    const actionError = shouldToastDesktopUpdateActionResult(result)
-      ? getDesktopUpdateActionError(result)
-      : null;
+    const actionError = getDesktopUpdateActionError(result);
     if (actionError)
       reportError((await getMessages())(msg("Could not download update")), actionError);
-    return result.completed;
+    return result.completed ? getDesktopUpdateDownloadedVersion(result.state) : null;
   } catch (error) {
     const m = await getMessages();
     reportError(
       m(msg("Could not start update download")),
       thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
     );
-    return false;
+    return null;
   }
 }
 
@@ -650,8 +647,8 @@ function SidebarUpdateControl({
         // SCIENT-FORK:START — bulk and explicit Restart share the existing installer.
         ...(bridge && action !== "none"
           ? {
-              installLocal: (reportError) =>
-                installFromFooter(bridge, reportError, localUpdateVersion),
+              installLocal: (reportError, version) =>
+                installFromFooter(bridge, reportError, version),
             }
           : {}),
         admitServer,

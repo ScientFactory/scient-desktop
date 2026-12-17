@@ -179,8 +179,7 @@ function RemoteComputerRow({
       },
       secrets: {},
     });
-    if (!saved.ok || !(await signIn(saved.value.accountId, { discardIfUnfinished: true })))
-      openThere();
+    if (!saved.ok || !(await signIn(saved.value.accountId, { made: saved.value }))) openThere();
   };
   return (
     <SettingsRow

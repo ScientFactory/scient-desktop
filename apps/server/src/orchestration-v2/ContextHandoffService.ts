@@ -42,7 +42,7 @@ import {
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { contextBoundaryOrdinal, turnItemsSinceContextBoundary } from "./contextBoundary.ts";
-import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
+import type { ProjectionStoreV2Error, ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
   "ContextHandoffPrepareError",
@@ -101,6 +101,9 @@ export interface ContextHandoffServiceV2Shape {
     readonly toProviderInstanceId: ProviderInstanceId;
     readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
     readonly deltaItems: ReadonlyArray<ContextHandoffItem>;
+    // SCIENT-FORK:START — delivery finds usage-limit resumes through the source runs.
+    readonly runs?: ReadonlyArray<OrchestrationV2Run>;
+    // SCIENT-FORK:END
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
   readonly prepareProviderHandoff: (input: {
@@ -133,7 +136,7 @@ export interface ContextHandoffServiceV2Shape {
     readonly fromProviderInstanceId: ProviderInstanceId;
     readonly toProviderInstanceId: ProviderInstanceId;
     readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
-    readonly parentItems: ReadonlyArray<OrchestrationV2TurnItem>;
+    readonly parentItems: ReadonlyArray<string | OrchestrationV2TurnItem>;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
 }
@@ -243,9 +246,10 @@ const forkInheritedThroughRuns = Effect.fn(
   fork: OrchestrationV2AppThread,
 ) {
   if (throughRun === null) return [];
-  // Only a run fork records its membership; a Scient fork's frozen rows are its own record.
+  // Only a run fork, side chats included, records its membership; a Scient fork's frozen rows
+  // are its own record.
   const inheritedRunIds =
-    fork.lineage.sideChat || fork.forkedFrom?.type !== "run"
+    fork.forkedFrom?.type !== "run"
       ? null
       : new Set(yield* projectionStore.getForkSourceRunIds(fork.id));
   return source.runs
@@ -259,12 +263,19 @@ const forkInheritedThroughRuns = Effect.fn(
         : run,
     );
 });
+
+type HistoryStore = Pick<
+  ProjectionStoreV2Shape,
+  "getThreadRecords" | "getForkHistoryItems" | "getForkSourceRunIds"
+>;
+type ReferenceStore = HistoryStore & Pick<ProjectionStoreV2Shape, "getContextHistoryCandidates">;
+
 // SCIENT-FORK:END
 
 /** Visible rows of `source`'s own runs through `throughRun` since its latest `/clear` boundary. */
 const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHistoryItems")(
   function* (
-    projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords" | "getForkSourceRunIds">,
+    projectionStore: HistoryStore,
     source: ForkHistorySource,
     throughRun: Pick<OrchestrationV2Run, "ordinal"> | null,
     fork: OrchestrationV2AppThread,
@@ -274,121 +285,159 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
       turnItemRunIds: forkHistoryRunIds(source, throughRuns),
     });
     const bounded = turnItemsSinceContextBoundary({ runs: throughRuns, turnItems });
+    const items = visibleConversationItems(
+      { runs: throughRuns, attempts: source.attempts },
+      bounded.turnItems,
+    );
+    // SCIENT-FORK:START — a later import can change historyOrigin without removing frozen
+    // membership. Resolve local copies and frozen rows together, even in a run-fork ancestor.
+    if (bounded.boundary === 0 && source.thread.forkedFrom == null)
+      return {
+        items: yield* projectionStore.getForkHistoryItems(source.thread.id, items),
+        cleared: false,
+      };
+    // SCIENT-FORK:END
+    return { items, cleared: bounded.boundary > 0 };
+  },
+);
+
+// SCIENT-FORK:START — both readers use the same ancestry, fork membership and reset boundaries.
+const readReferenceSegment = Effect.fn("orchestrationV2.contextHandoff.readReferenceSegment")(
+  function* (
+    store: ReferenceStore,
+    source: ForkHistorySource,
+    throughRun: Pick<OrchestrationV2Run, "ordinal"> | null,
+    fork: OrchestrationV2AppThread,
+  ) {
+    const throughRuns = yield* forkInheritedThroughRuns(store, source, throughRun, fork);
+    const candidates = yield* store.getContextHistoryCandidates(
+      source.thread.id,
+      forkHistoryRunIds(source, throughRuns),
+    );
+    const own = yield* readHandoffItemsSinceContextBoundary(
+      store,
+      source.thread.id,
+      throughRuns,
+      candidates,
+    );
     return {
-      items: visibleConversationItems(
-        { runs: throughRuns, attempts: source.attempts },
-        bounded.turnItems,
-      ),
-      cleared: bounded.boundary > 0,
+      items: visibleConversationItems({ runs: throughRuns, attempts: source.attempts }, own.items),
+      cleared: own.boundary > 0,
     };
   },
 );
 
 /** Rows of the run-fork ancestors named by `forkedFrom`, oldest first. */
-// SCIENT-FORK: exported for the Orchestrator, which reads a Scient fork's rows on its own.
+const readAncestorSegments = Effect.fn("orchestrationV2.contextHandoff.readAncestorSegments")(
+  function* <Store extends HistoryStore, Item extends ContextHandoffItem>(
+    store: Store,
+    thread: OrchestrationV2AppThread,
+    readSegment: (
+      store: Store,
+      source: ForkHistorySource,
+      throughRun: OrchestrationV2Run,
+      fork: OrchestrationV2AppThread,
+    ) => Effect.Effect<{ items: ReadonlyArray<Item>; cleared: boolean }, ProjectionStoreV2Error>,
+  ) {
+    const segments: Array<ReadonlyArray<Item>> = [];
+    const seen = new Set([thread.id]);
+    let current = thread;
+    while (current.forkedFrom?.type === "run" && !seen.has(current.forkedFrom.threadId)) {
+      const { threadId, runId } = current.forkedFrom;
+      seen.add(threadId);
+      const source = yield* store
+        .getThreadRecords(threadId, ["runs", "attempts"])
+        .pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }));
+      const forkRun = source?.runs.find((run) => run.id === runId);
+      if (source === null || forkRun === undefined) break;
+      const own = yield* readSegment(store, source, forkRun, current);
+      segments.unshift(own.items);
+      if (own.cleared) break;
+      current = source.thread;
+    }
+    return segments.flat();
+  },
+);
+
+/** A promotion freezes the side chat's visible rows. Its hidden prefix still belongs to the
+ * side chat's original run cut, never the parent's current head or the side chat's later runs. */
 export const readRunForkAncestorItems = Effect.fn(
   "orchestrationV2.contextHandoff.readRunForkAncestorItems",
 )(function* (
-  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords" | "getForkSourceRunIds">,
+  store: ReferenceStore & Pick<ProjectionStoreV2Shape, "getConversationFork" | "findThread">,
   thread: OrchestrationV2AppThread,
+  bounded: boolean,
 ) {
-  const segments: Array<ReadonlyArray<OrchestrationV2TurnItem>> = [];
-  const seen = new Set([thread.id]);
   let current = thread;
-  while (
-    current.forkedFrom?.type === "run" &&
-    current.lineage.sideChat !== true &&
-    !seen.has(current.forkedFrom.threadId)
-  ) {
-    const { threadId, runId } = current.forkedFrom;
-    seen.add(threadId);
-    const source = yield* projectionStore
-      .getThreadRecords(threadId, ["runs", "attempts"])
-      .pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }));
-    const forkRun = source?.runs.find((run) => run.id === runId);
-    if (source === null || forkRun === undefined) break;
-    const own = yield* readOwnHistoryItems(projectionStore, source, forkRun, current);
-    segments.unshift(own.items);
-    if (own.cleared) break;
-    current = source.thread;
+  const seen = new Set<ThreadId>();
+  while (current.forkLineage != null && !seen.has(current.id)) {
+    seen.add(current.id);
+    const fork = yield* store.getConversationFork(current.id);
+    // The destination has the exact retained resets. Its cut may precede a later ancestor reset.
+    if (fork === null || (current === thread && fork.contextBoundary?.resets.length)) return [];
+    const source = yield* store.findThread(fork.sourceThreadId);
+    if (source === null) return [];
+    current = source;
+    if (current.lineage.sideChat === true) break;
   }
-  return segments.flat();
+  if (current !== thread && current.lineage.sideChat !== true) return [];
+  return bounded
+    ? yield* readAncestorSegments(store, current, readReferenceSegment)
+    : yield* readAncestorSegments(store, current, readOwnHistoryItems);
 });
+// SCIENT-FORK:END
 
-/** History `thread` shows from its fork ancestors, oldest first. Side chats inherit no rows. */
+/** History `thread` inherited from its fork ancestors, oldest first. */
 export const readInheritedHandoffItems = Effect.fn(
   "orchestrationV2.contextHandoff.readInheritedHandoffItems",
-)(function* (
-  projectionStore: Pick<
-    ProjectionStoreV2Shape,
-    "getThreadRecords" | "getForkHistoryItems" | "getForkSourceRunIds"
-  >,
-  thread: OrchestrationV2AppThread,
-) {
+)(function* (projectionStore: HistoryStore, thread: OrchestrationV2AppThread) {
   // SCIENT-FORK:START — a Scient fork has no `forkedFrom`; its frozen rows are its whole past.
   const frozen = yield* projectionStore.getForkHistoryItems(thread.id);
   if (frozen.length > 0) return frozen;
   // SCIENT-FORK:END
-  return yield* readRunForkAncestorItems(projectionStore, thread);
+  return yield* readAncestorSegments(projectionStore, thread, readOwnHistoryItems);
 });
 
 /** What a portable fork from `throughRun` of `source` carries: inherited rows, then its own. */
 export const readForkHistoryItems = Effect.fn(
   "orchestrationV2.contextHandoff.readForkHistoryItems",
 )(function* (
-  projectionStore: Pick<
-    ProjectionStoreV2Shape,
-    "getThreadRecords" | "getForkHistoryItems" | "getForkSourceRunIds"
-  >,
+  projectionStore: HistoryStore,
   source: ForkHistorySource,
   throughRun: Pick<OrchestrationV2Run, "ordinal"> | null,
   fork: OrchestrationV2AppThread,
 ) {
+  // SCIENT-FORK:START — use the same frozen prefix for a direct or a nested fork.
   const own = yield* readOwnHistoryItems(projectionStore, source, throughRun, fork);
   if (own.cleared) return own.items;
-  const inherited = yield* readInheritedHandoffItems(projectionStore, source.thread);
-  // SCIENT-FORK:START — copied frozen rows are also the thread's own runless rows.
-  const inheritedIds = new Set<string>(inherited.map((item) => item.id));
-  return [...inherited, ...own.items.filter((item) => !inheritedIds.has(item.id))];
+  const inherited = yield* readAncestorSegments(
+    projectionStore,
+    source.thread,
+    readOwnHistoryItems,
+  );
+  return [...inherited, ...own.items];
   // SCIENT-FORK:END
 });
 
-// SCIENT-FORK:START — bounded reads take references; delivery reads only the bodies it selects.
-/** Frozen membership already omits rolled-back work, so only `source`'s own rows need the filter. */
+// SCIENT-FORK:START — delivery reads only the bodies it selects.
 export const readPortableForkItems = Effect.fn(
   "orchestrationV2.contextHandoff.readPortableForkItems",
 )(function* (
-  projectionStore: Pick<
-    ProjectionStoreV2Shape,
-    | "getThreadRecords"
-    | "getForkHistoryItems"
-    | "getContextHistoryCandidates"
-    | "getForkSourceRunIds"
-  >,
+  projectionStore: ReferenceStore,
   source: ForkHistorySource,
   throughRun: Pick<OrchestrationV2Run, "ordinal"> | null,
   bounded: boolean,
   fork: OrchestrationV2AppThread,
 ) {
   if (!bounded) return yield* readForkHistoryItems(projectionStore, source, throughRun, fork);
-  const throughRuns = yield* forkInheritedThroughRuns(projectionStore, source, throughRun, fork);
-  const candidates = yield* projectionStore.getContextHistoryCandidates(
-    source.thread.id,
-    forkHistoryRunIds(source, throughRuns),
-  );
-  const own = yield* readHandoffItemsSinceContextBoundary(
+  const own = yield* readReferenceSegment(projectionStore, source, throughRun, fork);
+  if (own.cleared) return own.items;
+  const inherited = yield* readAncestorSegments(
     projectionStore,
-    source.thread.id,
-    throughRuns,
-    candidates,
+    source.thread,
+    readReferenceSegment,
   );
-  const ownItems = visibleConversationItems(
-    { runs: throughRuns, attempts: source.attempts },
-    own.items,
-  );
-  if (own.boundary > 0) return ownItems;
-  const inherited = yield* readRunForkAncestorItems(projectionStore, source.thread);
-  return [...inherited, ...ownItems];
+  return [...inherited, ...own.items];
 });
 // SCIENT-FORK:END
 
@@ -434,6 +483,63 @@ function makeForkDeltaSummary(input: {
 }
 
 const SIDE_CHAT_CONTEXT_MAX_CHARS = 8_000;
+
+const SIDE_CHAT_DIGEST_PAGE_SIZE = 32;
+
+/** The item types `summarizeDeltaItem` renders. */
+const SIDE_CHAT_DIGEST_TYPES = [
+  "user_message",
+  "assistant_message",
+  "command_execution",
+  "file_change",
+  "checkpoint",
+  "handoff",
+] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
+
+export interface SideChatDigestLine {
+  readonly runId: RunId | null;
+  readonly line: string;
+}
+
+/**
+ * Digest lines for the visible parent items of `runIds`, oldest first. Reads newest first and
+ * stops once the lines fill the context cap, so parent history past the cap is never loaded.
+ */
+export const readSideChatDigest = Effect.fn("orchestrationV2.contextHandoff.readSideChatDigest")(
+  function* (
+    projectionStore: Pick<ProjectionStoreV2Shape, "getTurnItemTail">,
+    source: ForkHistorySource,
+    runIds: ReadonlyArray<RunId | null>,
+  ) {
+    const lines: Array<SideChatDigestLine> = [];
+    let size = 0;
+    let before: Pick<OrchestrationV2TurnItem, "ordinal" | "id"> | undefined;
+    while (true) {
+      const page = yield* projectionStore.getTurnItemTail(source.thread.id, {
+        runIds,
+        types: SIDE_CHAT_DIGEST_TYPES,
+        limit: SIDE_CHAT_DIGEST_PAGE_SIZE,
+        before,
+      });
+      for (const item of visibleConversationItems(source, page)) {
+        const line = summarizeDeltaItem(item);
+        if (line === null) continue;
+        // A truncated line is a V8 slice that keeps the item's whole text alive. The copy lets the
+        // page go, so large messages do not pile up across pages.
+        lines.push({
+          runId: item.runId,
+          line: Buffer.from(line, "utf16le").toString("utf16le"),
+        });
+        size += line.length + 1;
+        // The line that crosses the cap stays in, so the formatter still reports the truncation.
+        if (size >= SIDE_CHAT_CONTEXT_MAX_CHARS) return lines.reverse();
+      }
+      const oldest = page.at(-1);
+      if (oldest === undefined || page.length < SIDE_CHAT_DIGEST_PAGE_SIZE) return lines.reverse();
+      before = { ordinal: oldest.ordinal, id: oldest.id };
+    }
+  },
+);
 
 /** Oldest first; raw parent items are summarized only until the context cap is reached. */
 export function makeSideChatContext(input: {
@@ -681,6 +787,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         readonly toProviderInstanceId: ProviderInstanceId;
         readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
         readonly deltaItems: ReadonlyArray<ContextHandoffItem>;
+        readonly runs?: ReadonlyArray<OrchestrationV2Run>; // SCIENT-FORK
         readonly createdAt: DateTime.Utc;
       }) {
         const handoffId = yield* idAllocator.allocate
@@ -736,7 +843,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               }),
           ...(!forceBytePolicy
             ? {
-                historySource: makeContextHistorySource(handoffId, input.deltaItems),
+                // SCIENT-FORK: delivery finds usage-limit resumes through the source runs.
+                historySource: makeContextHistorySource(handoffId, input.deltaItems, input.runs),
               }
             : {}),
           history: {
@@ -791,7 +899,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               }),
           ),
         );
-      const runStatuses = new Map(input.runs?.map((run) => [run.id, run.status]));
+      const runsById = new Map(input.runs?.map((run) => [run.id, run]));
       const coverage = handoffCoverage({
         ...input,
         threadId: input.sourceThreadId ?? input.threadId,
@@ -808,14 +916,20 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
                   "sourceOnly" in item
                     ? null
                     : historicalMessage(limitCommandOutput(withReplySources(item)));
-                return message === null
-                  ? []
-                  : [
-                      {
-                        ...message,
-                        ...(item.runId === null ? {} : { runStatus: runStatuses.get(item.runId) }),
-                      },
-                    ];
+                if (message === null) return [];
+                const run = item.runId === null ? undefined : runsById.get(item.runId);
+                if (!run) return [message];
+                const usageLimitResume =
+                  run.usageLimitContinuationOfRunId !== undefined &&
+                  item.type === "user_message" &&
+                  item.messageId === run.userMessageId;
+                return [
+                  {
+                    ...message,
+                    runStatus: run.status,
+                    ...(usageLimitResume ? { usageLimitResume: true } : {}),
+                  },
+                ];
               }),
               coverage,
               budget: historyBudget,

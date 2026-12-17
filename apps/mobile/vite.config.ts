@@ -38,8 +38,14 @@ const reactTests = [
   "src/features/files/ZipArchiveView.test.tsx",
   "src/features/files/WorkspaceFileWebPreview.test.tsx",
   "src/features/pull-requests/guide/useReviewGuide.test.tsx",
+  // SCIENT-FORK:START - render the scheduled task revision tests in the React project.
+  "src/features/settings/SettingsScheduledTasksRouteScreen.revision.scient.test.tsx",
+  // SCIENT-FORK:END
   "src/features/settings/SettingsServerControlsRouteScreen.test.tsx",
   "src/features/settings/SettingsScheduledTasksRouteScreen.test.tsx",
+  // SCIENT-FORK:START - run the checkout save regression with the React renderer.
+  "src/features/settings/SettingsScheduledTasksRouteScreen.checkoutPath.scient.test.tsx",
+  // SCIENT-FORK:END
   "src/features/settings/components/BranchNamingSettings.test.tsx",
   "src/features/threads/ThreadMarkdownImage.test.tsx",
   "src/components/ui/FilePreviewSession.test.tsx",

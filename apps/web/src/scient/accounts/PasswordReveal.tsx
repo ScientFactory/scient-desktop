@@ -33,7 +33,7 @@ export function PasswordReveal({
   return (
     <span className="flex min-w-0 items-center gap-1">
       {shown !== null ? (
-        <span className="truncate font-mono text-xs select-all">{shown}</span>
+        <span className="truncate bg-background px-1 font-mono text-xs select-all">{shown}</span>
       ) : null}
       <Button
         size="xs"

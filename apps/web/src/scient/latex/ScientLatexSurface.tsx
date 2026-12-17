@@ -54,7 +54,6 @@ import {
   type LatexSourceNavigation,
 } from "./latexSourceNavigation";
 import { useLatexCitationOpener, useLatexSourceCitationOpen } from "./useLatexCitationOpener";
-import { isLatexPreviewFile } from "~/components/files/filePreviewMode";
 import { projectFileCacheKey } from "~/components/files/fileContentRevision";
 import { type DraftId } from "~/composerDraftStore";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
@@ -90,10 +89,9 @@ import { PanelTabNewWindowItem } from "~/scient/multiWindow/PanelTabNewWindowIte
 import { ReaderButton, IfRowHidden, ReaderRowContext } from "../writing/DocumentReaderControls";
 import { DocumentExportMenuItems } from "../documentExport/DocumentExportMenuItems";
 import type { DocumentDownloadActions } from "../documentExport/DocumentDownloadMenu";
-import { planVisualProjectEdit } from "./latexProjectVisual";
+import { applyVisualFileEdit } from "./latexVisualFileEdit";
 import {
   createLatexEditorSourceSnapshot,
-  invertLatexSourcePatches,
   type LatexEditorSourceSnapshot,
   type LatexVisualEditOutcome,
   type LatexVisualEditRequest,
@@ -151,7 +149,7 @@ import { LatexVisualRecoveryBar } from "./LatexVisualRecovery";
 import { useLatexSourceIdentity } from "./visualPdfPublication";
 import { prepareLatexDocument } from "./prepareLatexDocument";
 import { latexDocumentInputs, type LatexInputState } from "./latexDocumentInputs";
-import type { LatexBackgroundCommit } from "./LatexVisualEditor";
+import type { FinishLatexEditing, LatexBackgroundCommit } from "./LatexVisualEditor";
 import { useLatexAutoBuild } from "./useLatexAutoBuild";
 import {
   DEFAULT_LATEX_COMPILATION,
@@ -758,7 +756,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
   const [splitFraction, setSplitFraction] = useState(initialSplitFraction);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [hasLocalVisualDraft, setHasLocalVisualDraft] = useState(false);
-  const finishVisualEditingRef = useRef<(() => boolean) | null>(null);
+  const finishVisualEditingRef = useRef<FinishLatexEditing | null>(null);
   const backgroundVisualCommitRef = useRef<LatexBackgroundCommit | null>(null);
   const localVisualDraftRef = useRef(false);
   const [lastEditAt, setLastEditAt] = useState(0);
@@ -984,52 +982,16 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       bound.snapshot.source !== current.draftSource
     )
       return refuse(gt`The source changed while this edit was being prepared.`);
-    const path = persistence.target.relativePath;
-    const file = {
-      contents: current.draftSource,
-      revision: current.baselineRevision,
-      truncated: false,
-      owner: { documentId: persistence.documentId, editVersion: bound.editVersion },
-    };
-    const plan = planVisualProjectEdit(
-      {
-        source: bound.snapshot.source,
-        spans: [{ from: 0, to: file.contents.length, path, sourceFrom: 0, occurrence: 1 }],
-        paths: [path],
-        missing: [],
-        errors: [],
-      },
-      request.edit,
-      new Map([[path, file]]),
-      path,
-    );
-    if (plan.error) return refuse(plan.error);
-    const edit = plan.edits.get(path);
-    if (!edit)
-      return {
-        accepted: true,
-        snapshot: bound.snapshot,
-        inverseEdit: { source: bound.snapshot.source, patches: [] },
-      };
-    const outcome = persistence.applyEdit(edit);
-    if (!outcome.accepted) return refuse(`The source edit was refused (${outcome.reason}).`);
-    const accepted = persistence.getSnapshot();
-    const nextSnapshot = createLatexEditorSourceSnapshot(accepted.draftSource);
+    const outcome = applyVisualFileEdit(persistence, bound.editVersion, request);
+    if (!outcome.accepted || outcome.snapshot === request.snapshot) return outcome;
     const nextBinding = {
       documentId: persistence.documentId,
-      editVersion: accepted.editVersion,
-      snapshot: nextSnapshot,
+      editVersion: persistence.getSnapshot().editVersion,
+      snapshot: outcome.snapshot,
     };
     sourceBinding.current = nextBinding;
     setRenderedBinding(nextBinding);
-    return {
-      accepted: true,
-      snapshot: nextSnapshot,
-      inverseEdit: {
-        source: accepted.draftSource,
-        patches: invertLatexSourcePatches(file.contents, edit.patches),
-      },
-    };
+    return outcome;
   };
 
   // A reveal asks for a line of source, so a document parked on the PDF shows
@@ -1449,7 +1411,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
   const [visualOpened, setVisualOpened] = useState(showVisual);
   if (showVisual && !visualOpened) setVisualOpened(true);
 
-  const registerFinishVisualEditing = (finish: (() => boolean) | null) => {
+  const registerFinishVisualEditing = (finish: FinishLatexEditing | null) => {
     finishVisualEditingRef.current = finish;
   };
   const registerBackgroundVisualCommit = (commit: LatexBackgroundCommit | null) => {
@@ -1469,7 +1431,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
           relativePath: props.relativePath,
         },
         root: target?.relativePath ?? props.relativePath,
-        finish: () => finishVisualEditingRef.current?.() ?? !localVisualDraftRef.current,
+        finish: () => finishVisualEditingRef.current?.("save") ?? !localVisualDraftRef.current,
         pending: () => localVisualDraftRef.current,
         // Without a mounted Visual editor, only its reported draft remains.
         inspect: (): LatexInputState =>
@@ -1483,22 +1445,6 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
   );
   // Builds and exports being prepared: their files are named by the old path.
   const preparing = useRef(0);
-  const prepareDocument = async () => {
-    if (!target || props.truncated) return null;
-    preparing.current += 1;
-    const result = await prepareLatexDocument(
-      target,
-      persistence ? { selected: persistence } : {},
-    ).finally(() => {
-      preparing.current -= 1;
-    });
-    if (!result.ok) {
-      setSyncNotice({ label: gt`Document not ready`, message: result.message });
-      return null;
-    }
-    setSyncNotice(null);
-    return result;
-  };
   const pdfVisible = activePreview === "pdf";
   const compilerState = useLatexDocumentCompiler({
     target,
@@ -1529,6 +1475,33 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       compilerOwner.current = { target: null, persistence: null, blocked: true };
     };
   }, [target, persistence, compilerEditBlocked]);
+  const ownsDocument = () => {
+    const current = compilerOwner.current;
+    return (
+      target !== null &&
+      current.target?.environmentId === target.environmentId &&
+      current.target.cwd === target.cwd &&
+      current.target.relativePath === target.relativePath &&
+      current.persistence === persistence
+    );
+  };
+  const prepareDocument = async () => {
+    if (!target || props.truncated) return null;
+    preparing.current += 1;
+    const result = await prepareLatexDocument(
+      target,
+      persistence ? { selected: persistence } : {},
+    ).finally(() => {
+      preparing.current -= 1;
+    });
+    if (!ownsDocument()) return null;
+    if (!result.ok) {
+      setSyncNotice({ label: gt`Document not ready`, message: result.message });
+      return null;
+    }
+    setSyncNotice(null);
+    return { ...result, isCurrent: () => ownsDocument() && result.isCurrent() };
+  };
   const buildRequestInFlight = useRef(false);
   const saveAndBuild = async (reprobe = false, compile = true) => {
     if (buildRequestInFlight.current || buildBlocked) return;
@@ -1651,9 +1624,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
           compiler,
           prepare: prepareDocument,
           blocked: () => compilerOwner.current.blocked,
-          isActive: () =>
-            compilerOwner.current.target === target &&
-            compilerOwner.current.persistence === persistence,
+          isActive: ownsDocument,
         });
         if (!result.ok) setSyncNotice({ label: gt`Compiler not changed`, message: result.message });
         else requestLatexRebuild(target, { reprobeToolchain: true });
@@ -1742,14 +1713,19 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       if (!ownsSave(event)) return;
       event.preventDefault();
       event.stopPropagation();
-      void saveAndBuild(false, compilationMode !== "manual" && !!build.toolchain?.kind);
+      // The open file is saved under its own revision whatever the document's other files
+      // allow; only the build waits for those.
+      finishVisualEditingRef.current?.("save");
+      void (persistence?.flushNow() ?? Promise.resolve(true)).then(() =>
+        saveAndBuild(false, compilationMode !== "manual" && !!build.toolchain?.kind),
+      );
     };
     window.addEventListener("keydown", save, true);
     return () => {
       releaseClaim();
       window.removeEventListener("keydown", save, true);
     };
-  }, [saveAndBuild, compilationMode, build.toolchain?.kind]);
+  }, [saveAndBuild, persistence, compilationMode, build.toolchain?.kind]);
 
   // Every mode with a right-hand pane: PDF, Visual, and Split's PDF or Visual.
   const mergesReaderBar = showRightPane;
@@ -1869,14 +1845,20 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
         relativePath: target.relativePath,
       });
       if (!prepared.isCurrent()) return;
-      const current = { ...build, snapshot };
+      const fresh = latexStatusStripModel({ ...build, snapshot }, props.cwd, messages);
+      // The compiler can skip literal includes. Require proof for the root and
+      // open file, then compare every prepared source the recorder actually saw.
+      const recorded = snapshot?.visualSourceRevisions;
       if (
         !snapshot?.descriptor ||
-        latexStatusStripModel(current, props.cwd, messages).stale ||
-        latexStatusStripModel(current, props.cwd, messages).busy ||
+        snapshot.state !== "succeeded" ||
+        snapshot.rootRelativePath !== target.relativePath ||
+        fresh.stale ||
+        fresh.busy ||
+        !recorded?.[target.relativePath] ||
+        !recorded[props.relativePath] ||
         [...prepared.revisions].some(
-          ([path, revision]) =>
-            isLatexPreviewFile(path) && snapshot.visualSourceRevisions?.[path] !== revision,
+          ([path, revision]) => Object.hasOwn(recorded, path) && recorded[path] !== revision,
         )
       ) {
         setSyncNotice({

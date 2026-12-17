@@ -253,7 +253,7 @@ entry two logins could be, and within one import a second address for the same l
 another row. "Don't ask for this site" is kept in Accounts
 (`accounts.neverAsk`), each browser sending its old local list once.
 
-A refused password tries one copy of the same login, under the same attempt lock, that the
+For an independent website login, a refused password tries one copy of the same login, under the same attempt lock, that the
 caller may type without asking and whose password differs (`AccountsService.takeFallback`: one
 fallback per login a day, kept in Accounts state, shared with university and staying). A refusal
 is kept on the password itself (`secrets.password.refusedAt`), bound to the value typed
@@ -510,7 +510,9 @@ desktop. The count comes from Login Data without decrypting anything.
 - An import patches a matched login and never erases: details stay (sites, institution and
   proxy), a different password replaces the current one only when both dates are known and the
   line's is newer, and a code only fills a login that has none (a line's date is its password's).
-  A password typed in Scient has no date, so a refresh doesn't replace it. One identity decides what
+  Manual changes carry a local timestamp and origin. Refresh protects those changes,
+  verified passwords until refusal, and university shares. Only a browser password change date counts,
+  never its creation or last use. One identity decides what
   is the same login (`scientLoginIdentity`): the site's origin with its port (a bare host is its
   HTTPS origin), the username (emails and `DOMAIN\user` names without case) and the sign-in path as the tenant. Matched rows
   are read before the write permit; a row removed or changed meanwhile is left as it is, and copies
@@ -553,10 +555,49 @@ needed, but ordinary 1Password edits can take up to five minutes to appear.
 
 The store lives in the server, on the machine where agents run.
 
-- A 32-byte master key sits in that machine's keychain via `@napi-rs/keyring` (service
-  `Scient Accounts`, account derived from the server state directory, so development and installed
-  profiles never share an item). A host with no usable keychain (headless Linux, WSL) keeps the key
-  in an owner-only file in the secrets directory and reports `protection: "file"`.
+- In **Settings → Accounts & secrets → Password stores**, choose **Manage** beside
+  **macOS Keychain**. A file-backed vault keeps its encryption
+  key in an owner-only file. Anyone with both files can recover the contents.
+  **Check open vault** verifies a check record without reading a password.
+- New Keychain vaults start in the format older releases and the CLI can read.
+  On macOS 13 and later, a team-signed desktop offers an optional switch to
+  **Scient Credentials**. This embedded service checks the caller's user and
+  parent app. Both peers verify signing team and identifier. The service holds
+  the 32-byte key, while the server handles individual decrypted records and
+  enforces account permissions. **Check Keychain** also reads the item again
+  without prompting and authenticates the check record. Success applies now.
+  It cannot predict whether macOS will ask again after restart.
+- Existing file vaults (marker 0) and legacy Keychain vaults (1) retain their
+  original readers. **Move protection to keychain** on the Scient row keeps the
+  same key and format compatible with older versions. To rotate the key instead,
+  choose **macOS Keychain → Manage → Use Scient Credentials** on the local Mac,
+  then confirm the restart and the Mac owner prompt. Do this
+  only if all your readers support the new format. Older builds, standalone
+  servers and the CLI (including `scient restore-model-keys`) cannot open a
+  service-backed vault. Restore keys for a downgrade before switching.
+- At startup, under the server ownership lock, the server creates a fresh
+  Keychain item and checks each re-encrypted record against the original.
+  The item account binds the server state directory to a random generation.
+  The installed service uses `Scient Accounts` and the development service
+  uses `Scient Accounts (Development)`. A single rename publishes marker 2
+  with its generation. Before that point, recovery discards staged data.
+  Afterwards it finishes the verified replacements and removes the old file
+  key before serving requests. A legacy Keychain item or an unused new item
+  may remain. Older backups keep their original protection. If the move
+  journal cannot be recovered, Accounts stays closed. Other workspace
+  features can still start. Preserve the entire secrets directory for recovery.
+- A connection loss permits one silent reopen. **Allow** approves a read.
+  **Always Allow** grants ongoing access to the named requester for that item.
+  To revoke it, quit Scient and remove the requester from the item's Access
+  Control in Keychain Access. Keep the item. To stop agent use immediately,
+  change permissions in Accounts & secrets. Scient never asks an agent to
+  type or save your Mac login password.
+- **Chrome Safe Storage** belongs to Chrome. Browser imports and refreshes
+  still use the existing desktop reader. macOS can ask for the browser's
+  own Keychain item separately. Use **Allow** only
+  for an import you initiated. The Accounts key grants no browser access.
+- See the [development identity guide](../operations/local-dev-app.md#one-identity-for-every-dev-app)
+  for protected transfers. Windows and Linux retain their platform adapters.
 - Every stored blob is AES-256-GCM with a fresh 12-byte nonce, and its record name is bound as
   additional authenticated data, so a blob cannot be swapped into another record. One master key
   with per-blob nonces is enough for this threat model; there is no key-per-record wrapping.
@@ -655,7 +696,10 @@ A local connector can also link a **website sign-in** for the site its manifest 
 (`signIn`). Scient hands it that site's current cookies, never the password, re-checks the
 sign-in's Off switches and scope on every exchange, and signs in again unattended (the
 `connector` caller of `guardedSignIn`, at most once per 2 minutes) when the connector reports an
-ended session; see [signed-in connectors](scient-extensions.md#signed-in-connectors).
+ended session. A connector opened during a manual sign-in shows a temporary message. Its next
+tool request or tool listing checks Accounts again. Once sign-in is complete, the real program
+starts in the same agent session and asks the client to refresh its tool list. Calls that already
+returned the message stay finished. See [signed-in connectors](scient-extensions.md#signed-in-connectors).
 
 Plugin keys use the same two calls with a `plugin-key` consumer (agent, plugin,
 variable name, optional site and project). Without a site, `listBindable` offers
@@ -899,7 +943,7 @@ no control is `blank` and never a CAPTCHA: its hand-off is `notLoaded` ("Page di
 Open in browser) until the page paints. Scient fills only when the
 page's origin matches one of the account's sites (a bare domain matches its subdomains), so a
 look-alike page never receives the password. It types with `clear`, submits, waits for the
-navigation, and repeats for multi-step SSO up to ten steps. A password field returning on
+navigation, and repeats for multi-step SSO up to ten steps. One sign-in link that leads back to itself twice, with nothing typed between, ends it (`signInLinkLoops`), or in the person's own sign-in leaves the page to them. Closing the tab while a sign-in waits on the person cancels it (`tabWaits`). A password field returning on
 the same origin after password submission stops further submission. An explicit refusal gives
 `password-rejected`. A silent return gives `failed` after settling, including on the person's
 own tab from Accounts protocol 6. A person's university sign-in holds the saved value after
@@ -1012,7 +1056,9 @@ writes a Netscape cookie jar. It needs the profile's `scriptSignIn`, on by defau
   Each saved username goes only into a box it fits (`fillChoice`, `loginValueFits`): an email box,
   by its type, autocomplete, name or a label that names only an email, takes only an email, so an
   ID login never fills a university's email tab. When no saved username fits the username box,
-  nothing fills: a password never goes in without its own username. The address bar's key still
+  nothing fills: a password never goes in without its own username. An email box in a form that only
+  signs up or subscribes takes no saved username (`joins` in `scientLoginFields.ts`). A connection's
+  dialog tab is the person's (`agentControlsTab`), but a code there is left to its own sign-in. The address bar's key still
   offers every login, and the person's choice there goes in whole.
   Before any value is read the server checks, through the browser host, that the tab still shows
   the origin (`tabShows`); the client reads values for one document and types them only while the
@@ -1060,7 +1106,7 @@ key resets it. Rows show it through `accountStatusLabel`. Stored accounts from b
 `lastSignInOutcome` and `lastCheck`, folded into `signIn` when read (`foldStoredAccounts`).
 
 `accounts.check` (`checkAccounts.ts`) opens each account's site or university sign-in link in its own profile,
-one at a time and 1.5 seconds apart, under a reserved thread that is no agent's
+one at a time and 1.5 seconds apart (a slow page closes behind the next one), under a reserved thread that is no agent's
 (`userRunInvocation`), so agent access doesn't apply. A tab without a profile is a throwaway session,
 so the profile is always named. A session shows by a sign-out link, a login wall or sign-in link, then
 a protected cookie, which only counts for a sign-in known to have worked because anonymous visitors
@@ -1093,7 +1139,13 @@ from a different profile. An attempt stopped at a second factor keeps
 its tab as the key's pending attempt, in memory, with its submissions; the next person press or
 attended agent call in that tab's thread resumes it (`SignInOptions.resume`) instead of typing
 again. Person mode opens a visible tab and hands whatever Scient can't do to the person for 15
-minutes at 400 ms. A university counts as signed in only once `checkAccountNow` reaches a journal,
+minutes at 400 ms. Website checks and the handoff recognize the same sign-out controls, including
+a same-site logout link inside a collapsed menu with a visible toggle. After a prompt, a fresh
+website check can also confirm a manual return if it sees a sign-out control on the same origin
+in the same profile for the same account revision. The handoff must still see the same document
+without a sign-in prompt or challenge. This check proves a session only. It cannot verify a saved
+password or save a typed one. Connectors wait until the attempt ends.
+A university counts as signed in only once `checkAccountNow` reaches a journal,
 before anything is recorded; then the return tab and leftovers close and waiting papers continue.
 `snapshot.attempts` lists the tabs of running and pending attempts; `authorizePreviewTab` refuses
 every guarded preview operation on them, and on a university's own sign-in pages, and
@@ -1167,7 +1219,7 @@ The person's own tab is never closed by Scient: its hold ends when a proof shows
 (a new page is read the same way, so leaving the page usually ends it) or the browser shows the tab
 gone; tries back off from 2 s to 30 s, and a dismissed hand-off isn't shown again while the tab
 stays private. Agent sign-ins clear without `absent`, and their holds close the tab when the wait
-ends, as before. Every code Scient types in the person's tab, the saved key's code on Insert
+ends, as before. A tab the browser says is gone holds nothing. Every code Scient types in the person's tab, the saved key's code on Insert
 included, goes in `typedCodes` and is noted before it is typed: a typing that fails or times out
 may still have landed, so it is held to the same proof.
 Back and forward are covered too. The page a code went in on stays in the tab's history, and
@@ -2153,17 +2205,17 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   `onAuthRequired` (ACP `-32000`, not `onSignedOut`) and Cursor's catalog 401. Antigravity's
   refusal, like its verified account, survives a restart's inconclusive probe until a verified
   session replaces it (`carrySavedAntigravityAccount`). Snapshot `status` can't say it: Claude,
-  Droid, Grok and Antigravity report a plain sign-out as `warning` too, and
+  Droid and Antigravity report a plain sign-out as `warning` too, and
   Cursor reports its 401 as `error`, like a missing key. Without `rejected` an unauthenticated
   provider is `signed-out` and shows no Report.
 - **Where Report shows.** The banner (failed sign-in operations), the generic connection dialog,
   Scient Agent's failed account sign-in and signed-out model account, and every assisted setup's
-  sign-in step through `ProviderSignInStatusBody` (Codex, Claude, Antigravity, Cursor, Grok,
+  sign-in step through `ProviderSignInStatusBody` (Codex, Claude, Antigravity, Cursor,
   Droid). That step shows a refused sign-in's message with Report on both surfaces, since the
   banner hides for a provider awaiting sign-in; a failed operation gets Report there only in the
   dialog (`reportsSignInFailure`), as the composer's banner already has one. Muse's own sign-in
   flow (`providerAuthState`, `phase: "failed"`) reports as `muse/sign-in-failed` on both surfaces.
-  Pi and Oh My Pi have no Scient sign-in. Grok, Pi and Muse report no refused sign-in.
+  Pi and Oh My Pi have no Scient sign-in. Pi and Muse report no refused sign-in.
 
 ### Assisted adding
 
@@ -2206,8 +2258,13 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
 - **University access**: a website account with `institution` (from the public directory) or
   `proxyUrl` (a library link with `{url}`) reaches a university's subscriptions; older `library`
   accounts fold into this shape when read (`foldStoredAccounts`). `accounts.universities.signIn`
-  runs the person sign-in (`guardedSignIn`) in the account's profile. In an existing thread the web
-  client asks for `quietUniversity`. The reply names the tab at the first handoff, or carries
+  runs the person sign-in (`guardedSignIn`) in the account's profile. With `supportsSignInDialog`,
+  explicit website and university connections use `ACCOUNT_CONNECTION_THREAD` instead of creating a
+  conversation. The dialog presents the same tab, profile, saved logins and code choices. A resumed
+  attempt keeps its original owner. Closing the dialog closes only a dedicated connection tab.
+  A sign-in started while browsing stays in its tab. Older servers retain the panel flow.
+  The client asks for `quietUniversity` in the dialog flow or an existing conversation.
+  The reply names the tab at the first handoff, or carries
   `finished` when no interaction was needed. Only a matching handoff offers Continue sign-in.
   A redirector without a directory entry gets a two-second lookup for a unique OpenAthens
   entity on the exact domain. This changes only the entry URL for that visit. An OpenAthens university (`usesOpenAthens`: its directory entity is an OpenAthens one)
@@ -2239,6 +2296,81 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   nor the handoff may refill the rejected value. A corrected sign-in can prove a session without
   proving the saved password. A confirmed directory sign-in with one correction, the same
   username and an already known sign-in origin updates the local membership with Undo.
+  Protocol 8 reports the disposition of a manual university correction through the person's
+  sign-in end. The password receipt with Undo still announces a successful change. Ambiguous,
+  failed, linked, pending and partial updates have separate notices.
+  A directory membership can select whole website logins for password writes (`passwordPeers`).
+  All their profiles must match the selection. A change pauses sharing and warns either side.
+  `passwordCopies` checks the pinned email or username, profile, origin and local storage on
+  each write. It leaves login groups, browser sessions and permissions alone.
+  A university or a selected website keeps the chosen password on refusal or late proof of
+  another version. It never retries another copy on that refusal. An explicit history restore
+  rechecks the saved selection under the write lock against the other accounts shown by
+  the editor (`sharedWith`). Incomplete groups and stale selections block the restore.
+  Shared restores require Scient-only destinations. The selected passwords and one Undo
+  receipt commit together. A failed preparation discards staged rows but retains the journal
+  of unused vault names for cleanup. Activity and external copy failures after a committed
+  restore return warnings.
+  A new link requires entering the password. Imports do not propagate.
+  Protocol 10 lets the person start HUJI setup from a directory entry before the login service
+  is known. The private trial adds only HUJI’s fixed sign-in origin and saves it on success.
+  Opening the HUJI form requests the verified ID for that account revision through the settings
+  reveal command. The form displays it in an editable field. The activity log records the action
+  without the ID. A changed account invalidates the draft. On macOS the guide can open Messages on request during verification.
+  The person enters the code. The Mac status reports Messages and Mail separately when available.
+  Protocol 9 adds a person-only HUJI setup trial. On the home desktop a temporary isolated
+  window fills the ID and email on the HUJI enrollment form. The person approves import and one
+  trial before opening HUJI, then handles SMS. Scient centers the visible QR after either a manual
+  reveal or one automatic reveal. If the control is ambiguous or would submit the form,
+  the guide asks the person to reveal the QR and keeps checking for it. The desktop seals the QR
+  and optional PIN for ten minutes, bound to the account, revision and ID. Use the setup
+  URI's explicit interval. Only for direct, sealed enrollment without an interval or sample,
+  use the [30-second TOTP default](https://www.rfc-editor.org/rfc/rfc6238#section-4.2).
+  [HUJI’s guide](https://en.huca.huji.ac.il/google-authenticator-app) describes one minute.
+  A setup that specifies 60 seconds keeps it. Never retry a refusal with a different interval.
+  For imports without an interval, including bare keys and migration exports, match a phone sample locally to a single interval, allowing a code from the preceding interval.
+  The settings reveal command can return one current code with its remaining lifetime
+  for a Scient-held authenticator. This action records activity and excludes the PIN and key.
+  The window stays open for recovery during the trial. A missing PIN requires manual confirmation. Only the owning
+  window can signal completion for that trial. Success closes the guide. Failure leaves the
+  original page open until the person closes it, subject to HUJI's own expiration.
+  When the guide closes or hands off to a trial, the desktop trace for `DesktopAccounts.enrollHuji`
+  records distinct stages in first-seen order (`huji.stages`) and the last observation (`huji.lastStage`).
+  These use fixed labels only. Never include page content, URLs, errors or account details.
+  On capture, the setup event can report whether the guide requested reveal, prompted the person,
+  or saw the QR without either. This measures guide behavior. It cannot prove who revealed the QR.
+  The server trace for `Accounts.hujiTrial` pairs `huji.interval` with `huji.timingSource` (explicit, local sample,
+  HUJI default or unknown). It records the trial stage, outcome, whether a refusal appeared
+  before dispatch, the last page category afterward and whether the document changed. A
+  general refusal does not establish which detail failed. A saved setup requires a verified trial.
+  The setup thread uses an isolated server browser context, even with the desktop open.
+  On the HUJI login page the trial may choose **With OTP** once, then checks the form
+  again. A private trial stops at a handoff. It allows 30 seconds to submit and up to a minute
+  total if HUJI has yet to respond.
+  Consume the capture immediately before sending and pause retries for a minute after a failed
+  submission. A preflight conflict keeps the capture. Only the trial’s own successful private submission may save a verified
+  setup under the same account revision. A session alone provides no proof.
+  With protocol 11, a trial that leaves the account signed out returns `hujiSetupVersion`.
+  Settings uses that revision to start a quiet sign-in in the account’s own profile.
+  The private tab contributes no cookies or session status. If the form needs a code,
+  Scient waits for the next interval, checks the page and account again, and respects
+  intervening sign-outs. The usual university check confirms the profile session.
+  A failed profile sign-in leaves the setup saved. Older servers only run the trial.
+  On a HUJI membership `hujiOtp` chooses the enrolled interval. Dedicated `hujiId`, `hujiPin` and
+  `hujiKey` stay in Scient. Only the HUJI ID and OTP form receives the numeric ID and combined code.
+  The login username continues to identify the password and its shared copies. A successful
+  guided setup saves the confirmed HUJI email there, unless the login has another kind of
+  username, shares its password, or already pairs a username with a saved password.
+  Clearing the method requires `removeHujiOtp`. Clearing sharing requires an explicit empty list.
+  This path skips password capture and proof, even after a handoff. The engine marks an
+  actual saved HUJI submission separately. For the matching account version, the service
+  records success or refusal on the HUJI key. A reused session proves nothing about the key.
+  Library readiness requires a complete setup, a successful submission and no additional
+  challenge. A refusal holds automatic attempts across restarts and unrelated edits. A
+  successful explicit retry clears the hold. Changing the setup requires fresh proof.
+  Check and unattended callers leave untested or refused codes to the person's Sign in.
+  A separate email or ordinary password edit leaves the key's status intact. Moving the
+  setup to a different profile or identity provider invalidates proof and keeps any refusal.
   An unchanged value does nothing. An uncertain match, a new origin or a secondary store
   keeps the choice bound to the login and revision. A different username never replaces it.
   An explicit verification skips the two-minute glance cache. Only a confirmed result continues

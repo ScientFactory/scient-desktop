@@ -93,6 +93,7 @@ const WINDOWS_SCRIPT_PREFIXES = [
 // Shared workspace modules in the desktop builder's import graph.
 const WINDOWS_BUILDER_INPUTS = new Set([
   "packages/shared/src/HostProcess.ts",
+  "packages/shared/src/directoryEntries.ts",
   "packages/shared/src/logging.ts",
   "packages/shared/src/observability.ts",
   "packages/shared/src/relayAuth.ts",
@@ -280,6 +281,7 @@ const REMOTE_SERVER_INPUTS = new Set([
   // .pnpmfile.cjs reads apps/mobile/package.json during filtered pnpm install.
   "apps/mobile/package.json",
   "apps/web/test/scientCpuThrottle.ts",
+  "apps/web/test/scientIme.ts",
   "third-party-licenses.config.json",
   "apps/mobile/modules/t3-composer-editor/LICENSE",
   "scripts/lib/brand-assets.ts",

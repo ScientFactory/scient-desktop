@@ -1,3 +1,5 @@
+// SCIENT-FORK: device-local permission assistance.
+import { DesktopPermissions } from "~/scient/permissions/DesktopPermissions";
 import { AutomaticThreadPlacementSettings } from "../../scient/sections/AutomaticThreadPlacementSettings";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -152,8 +154,7 @@ import { useSearchableSetting } from "./settingsSearch";
 import { LanguageSelect } from "./LanguageSelect";
 // SCIENT-FORK: fork context size preference.
 import { ForkContextSettings } from "../../scient/fork/ForkContextSettings";
-import { ScientProjectImportAction } from "../../scient/onboarding/ScientProjectImportAction";
-import { ScientGettingStartedSettingsRow } from "../../scient/onboarding/ScientGettingStartedSettingsRow";
+import { ScientStartSettings } from "../../scient/onboarding/ScientStartSettings";
 // SCIENT-FORK: Scient's settings rows that Restore defaults covers.
 import {
   getChangedScientSettingLabels,
@@ -212,7 +213,8 @@ function AboutVersionSection() {
   const setting = useSearchableSetting();
   const gt = useGT();
   const messages = useMessages();
-  const updateState = useDesktopUpdateState();
+  // SCIENT-FORK: recover a missed update notification in the shared state.
+  const updateState = useDesktopUpdateState({ refreshOnMount: true });
   const [isChangingUpdateChannel, setIsChangingUpdateChannel] = useState(false);
   const [isUpdateActionPending, setIsUpdateActionPending] = useState(false);
   const isPreparingUpdate = updateState?.status === "preparing";
@@ -271,7 +273,7 @@ function AboutVersionSection() {
       return;
     }
 
-    if (action === "install") {
+    if (action === "install" && updateState) {
       if (isUpdateActionPending) return;
       setIsUpdateActionPending(true);
       // SCIENT-FORK: Restart is the user's explicit action; no second confirmation. It installs
@@ -902,12 +904,7 @@ export function GeneralSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <ScientGettingStartedSettingsRow />
-      <SettingsRow
-        title={gt`Import projects and conversations`}
-        description={gt`Projects and chats from Codex, Claude Code or Pi`}
-        control={<ScientProjectImportAction settings />}
-      />
+      <ScientStartSettings />
       <SettingsSection id="notifications" title={gt`Notifications`}>
         <NotificationSettings />
         <SettingsRow
@@ -929,6 +926,9 @@ export function GeneralSettingsPanel() {
         {/* SCIENT-FORK: the unread-answer app icon badge. */}
         <AppBadgeSettings />
       </SettingsSection>
+
+      {/* SCIENT-FORK: device permissions are independent of project settings. */}
+      <DesktopPermissions />
 
       <SettingsSection id="sidebar" title={gt`Sidebar`}>
         <SidebarNavigationSettings />

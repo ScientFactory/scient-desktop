@@ -209,6 +209,64 @@ it.effect("a late download cannot replace the currently offered release", () => 
   ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
 });
 
+it.effect("a completion cannot overtake a progress broadcast that is still in flight", () =>
+  Effect.gen(function* () {
+    const sending = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      beforeBroadcast: (state) =>
+        state.downloadPercent === 42
+          ? Deferred.succeed(sending, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+          : Effect.void,
+    });
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* flushCallbacks;
+        yield* updates.download;
+        const start = harness.sentStates.length;
+        harness.emit("download-progress", { percent: 42 });
+        yield* Deferred.await(sending);
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+        yield* Deferred.succeed(resume, undefined);
+        yield* flushCallbacks;
+        assert.deepEqual(
+          harness.sentStates.slice(start).map((state) => state.status),
+          ["downloading", "downloaded"],
+        );
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect("late progress cannot hide a completed download from the renderer", () => {
+  const harness = makeHarness();
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const updates = yield* DesktopUpdates.DesktopUpdates;
+      yield* updates.configure;
+      harness.emit("update-available", { version: "1.2.4" });
+      yield* flushCallbacks;
+      yield* updates.download;
+      harness.emit("download-progress", { percent: 42 });
+      yield* flushCallbacks;
+      assert.equal(harness.sentStates.at(-1)?.downloadPercent, 42);
+      harness.emit("update-downloaded", { version: "1.2.4" });
+      yield* flushCallbacks;
+      assert.equal((yield* updates.getState).status, "downloaded");
+      const sent = harness.sentStates.length;
+      harness.emit("download-progress", { percent: 97 });
+      yield* flushCallbacks;
+      assert.equal((yield* updates.getState).status, "downloaded");
+      assert.equal(harness.sentStates.length, sent);
+      assert.equal(harness.sentStates.at(-1)?.downloadedVersion, "1.2.4");
+    }),
+  ).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("late update events cannot change the release reserved for installation", () =>
   Effect.gen(function* () {
     const stopping = yield* Deferred.make<void>();
@@ -706,6 +764,31 @@ describe("DesktopUpdates channels and background downloads", () => {
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+
+  it.effect(
+    "resends the snapshot on resume before checking the feed, without another download",
+    () => {
+      const { harness, feed } = feedHarness();
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          feed.version = "1.2.4";
+          yield* updates.check("poll");
+          yield* flushCallbacks;
+          const ready = yield* updates.getState;
+          assert.equal(ready.status, "downloaded");
+          const sent = harness.sentStates.length;
+          harness.emit("resume");
+          yield* TestClock.adjust("1 second");
+          assert.deepEqual(harness.sentStates.slice(sent), [ready]);
+          assert.equal(harness.checkCount(), 1);
+          assert.equal(harness.downloadCount(), 1);
+          assert.equal(harness.quitAndInstalls(), 0);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
 
   it.effect("downloads an offered update by itself and keeps it through re-checks", () => {
     const { harness, feed } = feedHarness();

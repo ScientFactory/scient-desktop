@@ -441,6 +441,25 @@ it.layer(NodeServices.layer)("build-desktop-artifact (Scient packaging)", (it) =
     }),
   );
 
+  it.effect("allows macOS to suggest verification codes in embedded browser fields", () =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.0.33",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.nestedPropertyVal(
+        config,
+        "mac.extendInfo.NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac",
+        false,
+      );
+    }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
+  );
+
   it.effect("disables electron-builder publish detection for local builds", () =>
     Effect.gen(function* () {
       const local = yield* createBuildConfig(

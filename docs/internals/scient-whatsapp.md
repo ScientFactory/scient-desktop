@@ -193,7 +193,7 @@ Manual runs and desktop turns never become automatic replies. Explicit shares
 resolve the finished assistant message separately from the destination.
 Notification discovery and pending run delivery use independent persisted state.
 
-Each direct request can receive one acknowledgment after 20 seconds. A
+Each direct request can receive one acknowledgment after 60 seconds. A
 24-hour input cutoff applies to all setups. Reply plans keep a digest and
 an outcome for each text or attachment. Record `attempting` before dispatch
 and accept a nonempty message ID as confirmation. A part known never to have

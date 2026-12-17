@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
+import { t3CodeOrchestrationSections } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
@@ -124,16 +125,21 @@ describe("Pi orchestration prompt section", () => {
     }
   });
 
-  it("sets the guidance section on Pi builds with prompt sections", async () => {
-    const bridge = await loadMcpBridge();
+  it("routes delegation according to the active Pi tools on each turn", async () => {
+    const bridge = await loadMcpBridge({ activatesOnRegistration: true });
     const sections: Record<string, string> = {};
-    const result = await bridge.handlers.get("before_agent_start")!(
-      { systemPrompt: "base", systemPromptOptions: { sections } },
-      { ui: { notify: assert.fail } },
-    );
-    assert.isUndefined(result);
-    assert.include(sections.t3_code_orchestration, "orchestrator_capabilities");
+    const start = () =>
+      bridge.handlers.get("before_agent_start")!(
+        { systemPrompt: "base", systemPromptOptions: { sections } },
+        { ui: { notify: assert.fail } },
+      );
+    assert.isUndefined(await start());
+    assert.include(sections.t3_code_orchestration, t3CodeOrchestrationSections(false)[0]!);
     assert.include(sections.t3_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
+
+    bridge.restoreActiveTools([...bridge.getActiveTools(), "subagent"]);
+    await start();
+    assert.include(sections.t3_code_orchestration, t3CodeOrchestrationSections(true)[0]!);
   });
 });
 
@@ -237,8 +243,9 @@ describe("Pi MCP tool exposure", () => {
     ui: { notify: () => undefined },
   };
 
-  // SCIENT-FORK:START — gateways get every optional Scient tool declared under its own name.
-  it.each(["session_start", "before_agent_start"])(
+  // SCIENT-FORK:START — gateways get every optional Scient tool declared under its own name once
+  // the thread's model is known: on model selection and before each prompt.
+  it.each(["model_select", "before_agent_start"])(
     "declares optional Scient tools for OpenAI-compatible gateways at %s",
     async (hookName) => {
       const bridge = await loadMcpBridge({ modern: true, toolSearchAvailable: true });
@@ -303,8 +310,13 @@ describe("Pi MCP tool exposure", () => {
       allowsTool: (name) => name !== "delegate_task",
     });
     const event = { systemPrompt: "" };
-    await bridge.handlers.get("session_start")!(event, discoveryContext);
     const gatewayContext = { model: { api: "openai-completions" }, ui: { notify: assert.fail } };
+    await bridge.handlers.get("session_start")!(event, gatewayContext);
+    await bridge.handlers.get("model_select")!(event, discoveryContext);
+    await bridge.handlers.get("before_agent_start")!(event, discoveryContext);
+    // SCIENT-FORK:START — Pi declares Scient tools under their canonical names.
+    assert.notInclude(bridge.declaredTools(), "preview_snapshot");
+    // SCIENT-FORK:END
     await bridge.handlers.get("model_select")!(event, gatewayContext);
     bridge.restoreActiveTools(["read", "task_status"]);
     await bridge.handlers.get("session_tree")!(event, gatewayContext);
@@ -383,10 +395,12 @@ describe("Pi MCP tool exposure", () => {
       toolSearchAvailable: true,
       toolNameMap: { preview_snapshot: "mcp__scient__preview_snapshot" },
     });
-    await bridge.handlers.get("session_start")!(
-      { systemPrompt: "" },
-      { model: { api: "openai-completions" }, ui: { notify: () => undefined } },
-    );
+    const gatewayContext = {
+      model: { api: "openai-completions" },
+      ui: { notify: () => undefined },
+    };
+    await bridge.handlers.get("session_start")!({ systemPrompt: "" }, gatewayContext);
+    await bridge.handlers.get("before_agent_start")!({ systemPrompt: "" }, gatewayContext);
     assert.include(bridge.getActiveTools(), "mcp__scient__preview_snapshot");
     assert.notInclude(bridge.getActiveTools(), "preview_snapshot");
     const tool = bridge.tools.find((tool) => tool.name === "mcp__scient__preview_snapshot");

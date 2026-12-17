@@ -1,3 +1,4 @@
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -44,6 +45,7 @@ import {
   withConfigReads,
 } from "../../Adapters/CodexAdapter.replay.testkit.ts";
 import * as CodexAdapter from "../../Adapters/CodexAdapter.ts";
+import * as CodexAdapterSupport from "../../Adapters/CodexAdapterSupport.ts";
 import { ProviderAdapterOpenSessionError } from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -172,14 +174,14 @@ it.live(
         );
         const received = yield* Effect.forEach(chunks, () => Deferred.make<void>());
         let receipts = 0;
-        const factory = Layer.succeed(CodexAdapter.CodexAppServerClientFactory, {
+        const factory = Layer.succeed(CodexAdapterSupport.CodexAppServerClientFactory, {
           open: (input) =>
             Effect.gen(function* () {
               const context = yield* Layer.build(CodexReplay.layerReplayWithDriver(driver)).pipe(
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapterOpenSessionError({
-                      driver: CodexAdapter.CODEX_DRIVER_KIND,
+                      driver: CodexAdapterSupport.CODEX_DRIVER_KIND,
                       providerSessionId: input.providerSessionId,
                       cause,
                     }),
@@ -218,6 +220,7 @@ it.live(
               factory,
               Layer.succeed(ServerConfig, config),
               allocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+              ServerSettings.layerTest().pipe(Layer.orDie),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,

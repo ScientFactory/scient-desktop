@@ -41,7 +41,7 @@ import * as GitManager from "../../git/GitManager.ts";
 import * as GitVcs from "../../vcs/GitVcsDriver.ts";
 import * as VcsRegistry from "../../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
-import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapterSupport.ts";
 import { layerFromAdapters as makeLayer } from "../ProviderAdapterRegistry.ts";
 import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
 import { OrchestrationEffectWorkerV2 } from "../EffectWorker.ts";

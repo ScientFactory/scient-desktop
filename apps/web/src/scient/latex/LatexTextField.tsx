@@ -8,10 +8,18 @@ import {
   useState,
   type ComponentPropsWithoutRef,
 } from "react";
+import type { TiptapEditorHTMLElement } from "@tiptap/core";
 import { afterEditorPaint } from "./afterEditorPaint";
+import { latexProseBeforeInput, latexProseCompositionEnd } from "./latexProseInput";
 import { createEditorBackgroundTask } from "./editorBackgroundTask";
 import { installLatexTextSelectionSession } from "./latexTextSelectionSession";
 import { createLatexFieldJournal } from "./latexFieldJournal";
+import {
+  latexKeptAll,
+  latexKeptEnds,
+  latexKeptThrough,
+  type LatexKeptRuns,
+} from "./latexEditRanges";
 
 export const LatexDraftContext = createContext<{
   reportDraft: (id: string, pending: boolean) => void;
@@ -28,14 +36,50 @@ export function replaceLatexFieldDraft(field: HTMLElement, value: string): void 
   field.dispatchEvent(new CustomEvent("scient-latex-replace-field-draft", { detail: value }));
 }
 
+/**
+ * What one input kept: from where the selection started or the caret ended, whichever is
+ * first, to where the caret ended, it changed. Null when unknown, or the text around it does
+ * not bear that out.
+ */
+function inputKept(
+  before: { readonly text: string; readonly start: number; readonly history: boolean } | null,
+  text: string,
+  caret: number | null,
+): LatexKeptRuns | null {
+  if (!before || before.history || caret === null) return null;
+  const prefix = Math.min(before.start, caret);
+  const suffix = text.length - caret;
+  return prefix + suffix <= Math.min(before.text.length, text.length) &&
+    before.text.slice(0, prefix) === text.slice(0, prefix) &&
+    before.text.slice(before.text.length - suffix) === text.slice(caret)
+    ? latexKeptEnds(prefix, suffix, before.text.length, text.length)
+    : null;
+}
+
+/** The nearest state in the history's direction from `at` whose text is `text`, else -1. */
+function historyState(
+  states: readonly { readonly text: string }[],
+  at: number,
+  text: string,
+  direction: "undo" | "redo",
+) {
+  const step = direction === "undo" ? -1 : 1;
+  for (let index = at + step; index >= 0 && index < states.length; index += step)
+    if (states[index]!.text === text) return index;
+  return -1;
+}
+
 type Props = Omit<ComponentPropsWithoutRef<"textarea">, "value" | "onChange"> & {
   value: string;
-  onValueChange: (value: string, fieldId?: string) => void;
+  /** `kept` are the runs of `value` the new text keeps; null when that is unknown. */
+  onValueChange: (value: string, fieldId?: string, kept?: LatexKeptRuns | null) => void;
   commitOn?: "idle" | "blur";
   /** An extra delete press in an empty field returns to its owning object. */
   onRemoveEmpty?: (direction: -1 | 1) => void;
   /** Scoped to a document and field; only unacknowledged input is journaled here. */
   draftKey?: string | undefined;
+  /** Prose, where a typed `'` is the apostrophe TeX prints for it. */
+  prose?: boolean;
 };
 
 export function restoredLatexFieldDraft(key: string | undefined, value: string): string {
@@ -69,6 +113,7 @@ export function LatexTextField({
   onInput,
   onKeyDown,
   onRemoveEmpty,
+  prose = false,
   ...props
 }: Props) {
   const [journal] = useState(createLatexFieldJournal);
@@ -76,8 +121,30 @@ export function LatexTextField({
   useLayoutEffect(() => journal.observe(draftKey, value), [journal, draftKey, value]);
   const [draft, setDraft] = useState(() => restoredLatexFieldDraft(draftKey, value));
   const previousValue = useRef(value);
-  const pending = useRef(draft === value ? null : { key: draftKey, base: value, text: draft });
+  const pending = useRef<{
+    key: string | undefined;
+    base: string;
+    text: string;
+    kept: LatexKeptRuns | null;
+    /** The editor took this text into its document; its value has not come back yet. */
+    published?: true;
+  } | null>(draft === value ? null : { key: draftKey, base: value, text: draft, kept: null });
+  // The text and selection before the input being read, from `beforeinput`.
+  const beforeInput = useRef<{
+    text: string;
+    start: number;
+    history: boolean;
+    redo: boolean;
+  } | null>(null);
+  // Each text since the source was last accepted, with the runs it kept: Undo returns to one.
+  const run = useRef<{
+    key: string | undefined;
+    base: string;
+    states: { text: string; kept: LatexKeptRuns | null }[];
+    at: number;
+  } | null>(null);
   const composing = useRef(false);
+  const field = useRef<HTMLTextAreaElement>(null);
   const [publication] = useState(() => createEditorBackgroundTask(180));
   const cancelJournal = useRef<(() => void) | null>(null);
   const publish = useRef(onValueChange);
@@ -92,7 +159,8 @@ export function LatexTextField({
   useLayoutEffect(() => {
     owner.current = { key: draftKey, value };
   }, [draftKey, value]);
-  const publishPending = () => {
+  /** Publishes the pending draft; whether it was published and accepted. */
+  const publishPending = (): boolean => {
     const entry = pending.current;
     if (
       !entry ||
@@ -100,16 +168,47 @@ export function LatexTextField({
       entry.key !== owner.current.key ||
       entry.base !== owner.current.value
     )
-      return;
+      return false;
+    if (entry.published) return true;
+    // Only a known range is published; without one the change carries no edit.
+    const fieldId = commitOn === "blur" ? id : undefined;
     const change = () =>
-      commitOn === "blur" ? publish.current(entry.text, id) : publish.current(entry.text);
-    if (commit) commit(change);
-    else change();
+      entry.kept
+        ? publish.current(entry.text, fieldId, entry.kept)
+        : fieldId === undefined
+          ? publish.current(entry.text)
+          : publish.current(entry.text, fieldId);
+    if (!commit) {
+      change();
+      return true;
+    }
+    // A handler may return without writing (an invalid label, an unwritable literal): only a
+    // changed document shows the editor took the text.
+    const editor = field.current?.closest<TiptapEditorHTMLElement>(".ProseMirror")?.editor;
+    const doc = editor?.state.doc;
+    if (commit(change)) {
+      // The value echoing this text arrives with the next render. Until then nothing here is
+      // unfinished, so Save and Build that finish input in this task may proceed.
+      if (pending.current === entry && editor && editor.state.doc !== doc) {
+        pending.current = { ...entry, published: true };
+        reportDraft(id, false);
+      }
+      return true;
+    }
+    // A refused edit is not kept on screen: the field shows what the source holds.
+    publication.cancel();
+    cancelJournal.current?.();
+    cancelJournal.current = null;
+    pending.current = null;
+    run.current = null;
+    reportDraft(id, false);
+    journal.clear(entry.key);
+    setDraft(owner.current.value);
+    return false;
   };
   const schedule = () => {
     if (commitOn === "idle") publication.schedule(publishPending);
   };
-  const field = useRef<HTMLTextAreaElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- installs the text selection session on the textarea DOM node until unmount
   useEffect(() => {
     const element = field.current;
@@ -118,6 +217,19 @@ export function LatexTextField({
   }, []);
   const id = useId();
   const { reportDraft, undo, commit } = useContext(LatexDraftContext);
+  /**
+   * Publishes the pending draft as its own step before an undo. The document has it at
+   * once, so the draft is settled here: the undo's text is then adopted as any other.
+   */
+  const publishBeforeUndo = () => {
+    const text = pending.current?.text;
+    if (text === undefined || !publishPending()) return false;
+    pending.current = null;
+    reportDraft(id, false);
+    journal.clear(draftKey);
+    previousValue.current = text;
+    return true;
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for replace-field-draft events on the textarea DOM node until unmount
   useEffect(() => {
     const element = field.current;
@@ -135,9 +247,23 @@ export function LatexTextField({
       if (element) element.value = event.detail;
       journal.clear(draftKey);
     };
+    const read = (event: InputEvent) => {
+      if (element && prose && latexProseBeforeInput(element, event)) return;
+      if (element)
+        beforeInput.current = {
+          text: element.value,
+          start: element.selectionStart,
+          history: event.inputType.startsWith("history"),
+          redo: event.inputType === "historyRedo",
+        };
+    };
     element?.addEventListener("scient-latex-replace-field-draft", replace);
-    return () => element?.removeEventListener("scient-latex-replace-field-draft", replace);
-  }, [draftKey, id, journal, publication, reportDraft]);
+    element?.addEventListener("beforeinput", read);
+    return () => {
+      element?.removeEventListener("scient-latex-replace-field-draft", replace);
+      element?.removeEventListener("beforeinput", read);
+    };
+  }, [draftKey, id, journal, prose, publication, reportDraft]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists pending input to the journal on pagehide and checkpoint window events until unmount
   useEffect(() => {
     const persist = () => {
@@ -177,7 +303,16 @@ export function LatexTextField({
       pending.current = null;
       reportDraft(id, false);
       journal.clear(draftKey);
-    } else if (previousValue.current !== value && pending.current === null && !composing.current) {
+    } else if (
+      previousValue.current !== value &&
+      (pending.current === null || pending.current.published) &&
+      !composing.current
+    ) {
+      // Published text the source has since replaced is no longer this field's input.
+      if (pending.current) {
+        pending.current = null;
+        journal.clear(draftKey);
+      }
       const element = field.current;
       const focused = element === document.activeElement;
       const start = element?.selectionStart ?? 0;
@@ -191,12 +326,46 @@ export function LatexTextField({
     }
     previousValue.current = value;
   }, [draft, draftKey, value, id, journal, reportDraft]);
-  const retain = (text: string) => {
-    const entry = pending.current ?? { key: draftKey, base: value, text };
+  const retain = (
+    text: string,
+    step: LatexKeptRuns | null,
+    history: "undo" | "redo" | null = null,
+  ) => {
+    // The field shows line breaks as LF.
+    const shown = value.replace(/\r\n?/gu, "\n");
+    const entry = pending.current ?? {
+      key: draftKey,
+      base: value,
+      text: value,
+      kept: latexKeptAll(shown.length),
+    };
+    const states =
+      run.current && run.current.key === draftKey && run.current.base === value
+        ? run.current
+        : {
+            key: draftKey,
+            base: value,
+            states: [{ text: shown, kept: latexKeptAll(shown.length) }],
+            at: 0,
+          };
+    run.current = states;
+    // Several inputs before one publication: what none of them changed is unchanged.
+    let kept = entry.kept && step ? latexKeptThrough(entry.kept, step) : null;
+    const found = history ? historyState(states.states, states.at, text, history) : -1;
+    if (found >= 0) {
+      // Undo and Redo bring back an earlier text with the runs it kept.
+      states.at = found;
+      kept = states.states[found]!.kept;
+    } else {
+      // An Undo to a text this run never had has lost its runs: none is known kept.
+      if (history) kept = [];
+      states.states.splice(states.at + 1, Infinity, { text, kept });
+      states.at = states.states.length - 1;
+    }
     pending.current =
       !composing.current && entry.key === draftKey && entry.base === value && text === value
         ? null
-        : { ...entry, text };
+        : { key: entry.key, base: entry.base, text, kept };
     if (pending.current === null) journal.clear(draftKey);
     reportDraft(id, pending.current !== null || composing.current);
     setDraft(text);
@@ -249,8 +418,9 @@ export function LatexTextField({
           (key === "z" || key === "y")
         ) {
           event.stopPropagation();
-          // Incomplete input still belongs to the native field's history.
-          if (draft === value) {
+          // Typing not yet published is published first, as its own step, however soon the
+          // undo came; input that cannot be published yet stays in the native field's history.
+          if (draft === value || (commitOn === "idle" && publishBeforeUndo())) {
             event.preventDefault();
             undo(key === "y" || event.shiftKey);
           }
@@ -259,8 +429,16 @@ export function LatexTextField({
         onKeyDown?.(event);
       }}
       onChange={(event) => {
-        const text = event.currentTarget.value;
-        retain(text);
+        const element = event.currentTarget;
+        const text = element.value;
+        const caret = element.selectionStart === element.selectionEnd ? element.selectionEnd : null;
+        const history = beforeInput.current?.history
+          ? beforeInput.current.redo
+            ? "redo"
+            : "undo"
+          : null;
+        retain(text, inputKept(beforeInput.current, text, caret), history);
+        beforeInput.current = null;
         if (!composing.current) schedule();
       }}
       onInput={onInput}
@@ -272,7 +450,11 @@ export function LatexTextField({
       }}
       onCompositionEnd={(event) => {
         composing.current = false;
-        retain(event.currentTarget.value);
+        const element = event.currentTarget;
+        // Composed text becomes prose once the composition ends.
+        if (prose) latexProseCompositionEnd(element, event.data);
+        const text = event.currentTarget.value;
+        retain(text, text === pending.current?.text ? latexKeptAll(text.length) : null);
         schedule();
         onCompositionEnd?.(event);
       }}

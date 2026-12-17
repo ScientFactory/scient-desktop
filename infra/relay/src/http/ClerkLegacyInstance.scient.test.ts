@@ -3,12 +3,29 @@ import { createClerkClient, verifyToken } from "@clerk/backend";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { afterEach, vi } from "vite-plus/test";
 
 import { clerkInstanceForJwt } from "../auth/ClerkInstances.ts";
-import type * as RelayConfiguration from "../Config.ts";
-import { verifyRelayClientBearerToken } from "./Api.ts";
+import * as IdentityProvider from "../auth/IdentityProvider.ts";
+import * as ScientIdentityProvider from "../auth/ScientIdentityProvider.ts";
+import * as RelayConfiguration from "../Config.ts";
+import { verifyRelayClientBearerToken as verifyWithProvider } from "./Api.ts";
+
+// The worker's identity provider, built for one configuration.
+const verifyRelayClientBearerToken = (
+  config: RelayConfiguration.RelayConfiguration["Service"],
+  token: string,
+) =>
+  IdentityProvider.IdentityProvider.pipe(
+    Effect.flatMap((identityProvider) => verifyWithProvider(config, identityProvider, token)),
+    Effect.provide(
+      ScientIdentityProvider.layerClerk.pipe(
+        Layer.provide(Layer.succeed(RelayConfiguration.RelayConfiguration, config)),
+      ),
+    ),
+  );
 
 vi.mock("@clerk/backend", () => ({
   createClerkClient: vi.fn(),

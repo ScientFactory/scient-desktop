@@ -17,10 +17,12 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 
+import { processOutput, spawnFailure } from "./latexProcess.testkit.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as LocalExecutionProcess from "../execution/LocalExecutionProcess.ts";
 import {
   LatexPackageInstaller,
+  type LatexPackageInstallInput,
   appendOutputTail,
   clearFailedPackageSearches,
   make,
@@ -60,13 +62,6 @@ const SEARCH_OUTPUT = [
   "\ttexmf-dist/tex/latex/algorithmicx/algpseudocode.sty",
 ].join("\n");
 
-/** One run of a distribution script, as the fake port saw it. */
-interface FakeRun {
-  readonly executable: string;
-  readonly args: ReadonlyArray<string>;
-  readonly environment: Readonly<Record<string, string>>;
-}
-
 interface FakeProcess {
   readonly output?: string;
   readonly exitCode?: number;
@@ -85,17 +80,16 @@ const probeOutput = (
   resolves: (fileName: string) => boolean,
 ): ProcessRunner.ProcessRunOutput => {
   const lines = fileNames.map((fileName) => (resolves(fileName) ? `/texmf-dist/${fileName}` : ""));
-  return {
+  return processOutput({
     stdout: `${lines.join("\n")}\n`,
-    stderr: "",
     code: ChildProcessSpawner.ExitCode(lines.filter((line) => line === "").length),
-    timedOut: false,
-    stdoutTruncated: false,
-    stderrTruncated: false,
-    stdoutInvalidUtf8: false,
-    stderrInvalidUtf8: false,
-  };
+  });
 };
+
+type FileProbe = (
+  fileNames: ReadonlyArray<string>,
+  call: number,
+) => Effect.Effect<ProcessRunner.ProcessRunOutput, ProcessRunner.ProcessRunError>;
 
 /**
  * Wires the installer over a fake execution port and a fake probe runner, so a
@@ -103,19 +97,16 @@ const probeOutput = (
  * distribution being anywhere on this machine.
  */
 const harness = (input: {
+  readonly port?: LocalExecutionProcess.ExecutionProcess["Service"];
   readonly respond?: (args: ReadonlyArray<string>) => Effect.Effect<FakeProcess>;
-  /** What `kpsewhich` answers, given the names it was handed and which call this is. */
-  readonly probe?: (
-    fileNames: ReadonlyArray<string>,
-    call: number,
-  ) => Effect.Effect<ProcessRunner.ProcessRunOutput, ProcessRunner.ProcessRunError>;
+  readonly probe?: FileProbe;
   readonly retirement?: (request: ExecutionProcessRequest) => Effect.Effect<void>;
   readonly beforeMarkerCreate?: (
     markerPath: string,
   ) => Effect.Effect<void, PlatformError.PlatformError>;
 }) =>
   Effect.gen(function* () {
-    const runs = yield* Ref.make<ReadonlyArray<FakeRun>>([]);
+    const runs = yield* Ref.make<ReadonlyArray<ExecutionProcessRequest>>([]);
     const started = yield* Queue.unbounded<ExecutionProcessRequest>();
     const cancelCount = yield* Ref.make(0);
     const probes = yield* Ref.make<ReadonlyArray<ReadonlyArray<string>>>([]);
@@ -125,14 +116,7 @@ const harness = (input: {
     const port: LocalExecutionProcess.ExecutionProcess["Service"] = {
       start: (request) =>
         Effect.gen(function* () {
-          yield* Ref.update(runs, (previous) => [
-            ...previous,
-            {
-              executable: request.executable,
-              args: request.args,
-              environment: request.environment,
-            },
-          ]);
+          yield* Ref.update(runs, (previous) => [...previous, request]);
           yield* Queue.offer(started, request);
           const process = yield* respond(request.args);
           const exitSignal = yield* Deferred.make<number>();
@@ -180,7 +164,7 @@ const harness = (input: {
       layer: Layer.mergeAll(
         fixtureBinLayer,
         Layer.effect(LatexPackageInstaller, make).pipe(
-          Layer.provide(Layer.succeed(LocalExecutionProcess.ExecutionProcess, port)),
+          Layer.provide(Layer.succeed(LocalExecutionProcess.ExecutionProcess, input.port ?? port)),
           Layer.provide(Layer.succeed(ProcessRunner.ProcessRunner, runner)),
           Layer.provide(
             Layer.effect(
@@ -209,21 +193,24 @@ const harness = (input: {
   });
 
 /** Just the `tlmgr` argument list of each run, with the script path dropped. */
-const tlmgrArguments = (runs: ReadonlyArray<FakeRun>): ReadonlyArray<ReadonlyArray<string>> =>
+const tlmgrArguments = (
+  runs: ReadonlyArray<ExecutionProcessRequest>,
+): ReadonlyArray<ReadonlyArray<string>> =>
   runs.map((run) => (run.executable.endsWith("perl.exe") ? run.args.slice(1) : run.args));
 
-const installing = (input: {
-  readonly packages: ReadonlyArray<string>;
-  readonly expectedFiles?: ReadonlyArray<string>;
-}) =>
+const installing = (input: Omit<LatexPackageInstallInput, "binDirectory">, binDirectory?: string) =>
   Effect.gen(function* () {
     const installer = yield* LatexPackageInstaller;
-    const binDirectory = yield* FixtureBinDirectory;
     return yield* installer.install({
-      packages: input.packages,
-      binDirectory,
-      ...(input.expectedFiles === undefined ? {} : { expectedFiles: input.expectedFiles }),
+      ...input,
+      binDirectory: binDirectory ?? (yield* FixtureBinDirectory),
     });
+  });
+
+const unresolvedFiles = (files: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const installer = yield* LatexPackageInstaller;
+    return yield* installer.unresolvedFiles({ files, binDirectory: yield* FixtureBinDirectory });
   });
 
 describe("texliveScriptInvocation", () => {
@@ -366,22 +353,12 @@ describe("LatexPackageInstaller", () => {
               : Effect.void,
         });
         yield* Effect.gen(function* () {
-          const installer = yield* LatexPackageInstaller;
-          const binDirectory = yield* FixtureBinDirectory;
           const first = yield* Effect.forkChild(
-            installer.install({
-              packages: ["mathtools"],
-              binDirectory,
-              timeout: "1 second",
-            }),
+            installing({ packages: ["mathtools"], timeout: "1 second" }),
           );
           yield* Queue.take(started);
           const second = yield* Effect.forkChild(
-            installer.install({
-              packages: ["microtype"],
-              binDirectory,
-              timeout: "1 second",
-            }),
+            installing({ packages: ["microtype"], timeout: "1 second" }),
           );
           yield* TestClock.adjust("1 second");
           yield* Deferred.await(retiring);
@@ -428,10 +405,10 @@ describe("LatexPackageInstaller", () => {
           expect(tlmgrArguments(yield* Ref.get(first.runs))).toEqual([["install", "mathtools"]]);
         }).pipe(Effect.provide(first.layer));
         const restarted = yield* harness({});
-        const outcome = yield* Effect.gen(function* () {
-          const installer = yield* LatexPackageInstaller;
-          return yield* installer.install({ packages: ["microtype"], binDirectory });
-        }).pipe(Effect.provide(restarted.layer), Effect.exit);
+        const outcome = yield* installing({ packages: ["microtype"] }, binDirectory).pipe(
+          Effect.provide(restarted.layer),
+          Effect.exit,
+        );
         expect(outcome._tag).toBe("Failure");
         expect(yield* Ref.get(restarted.runs)).toEqual([]);
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -446,10 +423,10 @@ describe("LatexPackageInstaller", () => {
       });
       const marker = `${binDirectory}/.scient-unretired-install`;
       yield* fs.writeFileString(marker, "Unknown escaped descendant");
-      const result = yield* Effect.gen(function* () {
-        const installer = yield* LatexPackageInstaller;
-        return yield* installer.install({ packages: ["microtype"], binDirectory });
-      }).pipe(Effect.provide(h.layer), Effect.exit);
+      const result = yield* installing({ packages: ["microtype"] }, binDirectory).pipe(
+        Effect.provide(h.layer),
+        Effect.exit,
+      );
       expect(result._tag).toBe("Failure");
       expect(yield* Ref.get(h.runs)).toEqual([]);
       expect(yield* Ref.get(h.probes)).toEqual([]);
@@ -499,20 +476,20 @@ describe("LatexPackageInstaller", () => {
       const binDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-tlmgr-active-" });
       const marker = `${binDirectory}/.scient-unretired-install`;
       const first = yield* harness({ respond: () => Effect.succeed({ hang: true }) });
-      const fetching = yield* Effect.gen(function* () {
-        const installer = yield* LatexPackageInstaller;
-        return yield* installer.install({ packages: ["mathtools"], binDirectory });
-      }).pipe(Effect.provide(first.layer), Effect.forkScoped);
+      const fetching = yield* installing({ packages: ["mathtools"] }, binDirectory).pipe(
+        Effect.provide(first.layer),
+        Effect.forkScoped,
+      );
       const request = yield* Queue.take(first.started);
       expect(JSON.parse(yield* fs.readFileString(marker))).toMatchObject({
         retirement: "unknown",
         runId: request.runId,
       });
       const restarted = yield* harness({});
-      const outcome = yield* Effect.gen(function* () {
-        const installer = yield* LatexPackageInstaller;
-        return yield* installer.install({ packages: ["microtype"], binDirectory });
-      }).pipe(Effect.provide(restarted.layer), Effect.exit);
+      const outcome = yield* installing({ packages: ["microtype"] }, binDirectory).pipe(
+        Effect.provide(restarted.layer),
+        Effect.exit,
+      );
       expect(outcome._tag).toBe("Failure");
       expect(yield* Ref.get(restarted.runs)).toEqual([]);
       yield* Fiber.interrupt(fetching);
@@ -520,20 +497,27 @@ describe("LatexPackageInstaller", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
+  const installMicrotype = Effect.fnUntraced(function* (probe: FileProbe) {
+    const { layer, runs, probes } = yield* harness({
+      respond: () => Effect.succeed({ output: "install: microtype [280k]" }),
+      probe,
+    });
+    const result = yield* installing({
+      packages: ["microtype"],
+      expectedFiles: ["microtype.sty"],
+    }).pipe(Effect.provide(layer));
+    return { result, runs, probes };
+  });
+
   it.effect("only reports a package installed once the engine can find its file", () =>
     Effect.gen(function* () {
       // `tlmgr` unpacks first and rebuilds the file index afterwards, so
       // "finished" and "visible" are two moments. A retry compiled between them
       // fails on exactly the file the round was fetching, from a tree that
       // already has it.
-      const { layer, runs, probes } = yield* harness({
-        respond: () => Effect.succeed({ output: "install: microtype [280k]" }),
-        probe: (fileNames, call) => Effect.succeed(probeOutput(fileNames, () => call > 0)),
-      });
-      const result = yield* installing({
-        packages: ["microtype"],
-        expectedFiles: ["microtype.sty"],
-      }).pipe(Effect.provide(layer));
+      const { result, runs, probes } = yield* installMicrotype((fileNames, call) =>
+        Effect.succeed(probeOutput(fileNames, () => call > 0)),
+      );
 
       expect(result).toEqual({ installed: ["microtype"], failed: [] });
       expect(tlmgrArguments(yield* Ref.get(runs))).toEqual([["install", "microtype"], []]);
@@ -543,14 +527,9 @@ describe("LatexPackageInstaller", () => {
 
   it.effect("reports a package the engine still cannot see as one it could not place", () =>
     Effect.gen(function* () {
-      const { layer, runs } = yield* harness({
-        respond: () => Effect.succeed({ output: "install: microtype [280k]" }),
-        probe: (fileNames) => Effect.succeed(probeOutput(fileNames, () => false)),
-      });
-      const result = yield* installing({
-        packages: ["microtype"],
-        expectedFiles: ["microtype.sty"],
-      }).pipe(Effect.provide(layer));
+      const { result, runs } = yield* installMicrotype((fileNames) =>
+        Effect.succeed(probeOutput(fileNames, () => false)),
+      );
 
       // Nothing became visible, so there is nothing to compile again for and
       // the caller says so rather than looping.
@@ -563,21 +542,7 @@ describe("LatexPackageInstaller", () => {
     Effect.gen(function* () {
       // A distribution whose `kpsewhich` will not run must not be one where
       // nothing is ever visible, or no build could ever recompile.
-      const { layer } = yield* harness({
-        respond: () => Effect.succeed({ output: "install: microtype [280k]" }),
-        probe: () =>
-          Effect.fail(
-            new ProcessRunner.ProcessSpawnError({
-              command: "kpsewhich",
-              argumentCount: 1,
-              cause: new Error("spawn ENOENT"),
-            }),
-          ),
-      });
-      const result = yield* installing({
-        packages: ["microtype"],
-        expectedFiles: ["microtype.sty"],
-      }).pipe(Effect.provide(layer));
+      const { result } = yield* installMicrotype(() => spawnFailure("kpsewhich"));
 
       expect(result).toEqual({ installed: ["microtype"], failed: [] });
     }),
@@ -700,14 +665,11 @@ describe("LatexPackageInstaller", () => {
         probe: (fileNames) =>
           Effect.succeed(probeOutput(fileNames, (fileName) => fileName !== "siunitx.sty")),
       });
-      const unresolved = yield* Effect.gen(function* () {
-        const installer = yield* LatexPackageInstaller;
-        const binDirectory = yield* FixtureBinDirectory;
-        return yield* installer.unresolvedFiles({
-          files: ["amsmath.sty", "siunitx.sty", "booktabs.sty"],
-          binDirectory,
-        });
-      }).pipe(Effect.provide(layer));
+      const unresolved = yield* unresolvedFiles([
+        "amsmath.sty",
+        "siunitx.sty",
+        "booktabs.sty",
+      ]).pipe(Effect.provide(layer));
 
       expect(unresolved).toEqual(["siunitx.sty"]);
       expect(yield* Ref.get(probes)).toEqual([["amsmath.sty", "siunitx.sty", "booktabs.sty"]]);
@@ -717,14 +679,11 @@ describe("LatexPackageInstaller", () => {
   it.effect("never lets a file name that is not one reach a probe", () =>
     Effect.gen(function* () {
       const { layer, probes } = yield* harness({});
-      const unresolved = yield* Effect.gen(function* () {
-        const installer = yield* LatexPackageInstaller;
-        const binDirectory = yield* FixtureBinDirectory;
-        return yield* installer.unresolvedFiles({
-          files: ["../../etc/passwd", "-var-value=TEXMFHOME", "mathtools.sty"],
-          binDirectory,
-        });
-      }).pipe(Effect.provide(layer));
+      const unresolved = yield* unresolvedFiles([
+        "../../etc/passwd",
+        "-var-value=TEXMFHOME",
+        "mathtools.sty",
+      ]).pipe(Effect.provide(layer));
 
       expect(unresolved).toEqual([]);
       // One probe, carrying only the name that is one.
@@ -794,22 +753,10 @@ describe("LatexPackageInstaller", () => {
             }),
           ),
       };
-      const layer = Layer.mergeAll(
-        fixtureBinLayer,
-        Layer.effect(LatexPackageInstaller, make).pipe(
-          Layer.provide(Layer.succeed(LocalExecutionProcess.ExecutionProcess, absentPort)),
-          Layer.provide(
-            Layer.succeed(
-              ProcessRunner.ProcessRunner,
-              ProcessRunner.ProcessRunner.of({
-                run: (request) => Effect.succeed(probeOutput(request.args, () => false)),
-              }),
-            ),
-          ),
-          Layer.provide(NodeServices.layer),
-          Layer.provide(Layer.succeed(HostProcess.Platform, "win32")),
-        ),
-      );
+      const { layer } = yield* harness({
+        port: absentPort,
+        probe: (names) => Effect.succeed(probeOutput(names, () => false)),
+      });
 
       expect(
         (yield* installing({ packages: ["mathtools"] }).pipe(Effect.provide(layer), Effect.exit))

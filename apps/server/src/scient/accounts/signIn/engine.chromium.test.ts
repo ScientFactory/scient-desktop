@@ -35,6 +35,8 @@ import {
 } from "../agent/browserOperations.ts";
 import { authorizePreviewTab } from "../agent/previewProfileAccess.ts";
 import { signIn } from "./engine.ts";
+import { detectionScriptFor, hujiDetectionScript, hujiSignInStopScript } from "./detection.ts";
+import { TOTP } from "otpauth";
 
 const profileId = BrowserProfileId.make("default");
 const scope = {
@@ -65,7 +67,11 @@ beforeAll(async () => {
 afterAll(() => browser.close());
 
 /** The server browser's operations on one real tab, as `ServerBrowser` runs them; no close works. */
-const tabBroker = (page: Page, cdp: CDPSession, waitForRedraw = false) => {
+const tabBroker = (
+  page: Page,
+  cdp: CDPSession,
+  { waitForRedraw = false, locatorClickAvailable = true } = {},
+) => {
   const status = (): PreviewAutomationStatus => ({
     available: true,
     visible: true,
@@ -100,13 +106,13 @@ const tabBroker = (page: Page, cdp: CDPSession, waitForRedraw = false) => {
       case "accountHistory":
         return accountHistory(page, cdp, input);
       case "click":
-      case "press":
-        return (
-          accountsWorldDispatch(page, cdp, input) ??
-          (operation === "click"
-            ? page.locator((input as { selector: string }).selector).click()
-            : page.keyboard.press((input as { key: string }).key))
-        );
+      case "press": {
+        const dispatch = accountsWorldDispatch(page, cdp, input);
+        if (dispatch) return dispatch;
+        if (operation === "press") return page.keyboard.press((input as { key: string }).key);
+        if (!locatorClickAvailable) throw new Error("Background tab click timed out.");
+        return page.locator((input as { selector: string }).selector).click();
+      }
       default:
         throw new Error(`No ${operation} here.`);
     }
@@ -207,7 +213,7 @@ document.getElementById("verify").addEventListener("submit", (event) => {
             Effect.andThen(id.startsWith("held:") ? Queue.offer(released, undefined) : Effect.void),
           ),
     });
-    const { broker, status, operate } = tabBroker(page, cdp, !dialogs);
+    const { broker, status, operate } = tabBroker(page, cdp, { waitForRedraw: !dialogs });
     const invocation = {
       ...scope,
       environmentId: EnvironmentId.make("env-fixture"),
@@ -756,4 +762,261 @@ it.live(
       expect(passed).toMatchObject({ url: null, title: null, tabs: [{ url: null }] });
       yield* Effect.promise(() => home.page.close());
     }),
+);
+
+it.live("HUJI combines the private PIN with a fresh code only on the chosen sign-in form", () =>
+  Effect.gen(function* () {
+    const page = yield* Effect.promise(() => browser.newPage());
+    const cdp = yield* Effect.promise(() => page.context().newCDPSession(page));
+    const origin = "https://idp.cc.huji.ac.il";
+    const fixture = `<div role="alert">Incorrect username or password</div>
+  <button type="button" onclick="document.querySelectorAll('form').forEach(f=>f.hidden=f.id!=='codes')">With OTP</button>
+  <iframe srcdoc="" src="https://www.google.com/recaptcha/api2/anchor?k=fixture&size=invisible"></iframe>
+  <form hidden method="post" id="hujicc-form-sms-request"><input id="hujicc-tz9" type="password" aria-label="ID number (9 digits)"><input id="hujicc-sms-email" type="email"><button type="submit" data-sitekey="fixture" id="hujicc-captcha-btn-sms-request">Send code</button></form>
+  <form method="post"><input id="hujicc-username"><input type="password" id="hujicc-password-input"><button>Sign in</button></form>
+  <form method="post" id="codes"><input type="password" id="hujicc-otp-username"><input type="password" id="hujicc-otp-password"><button type="submit" id="hujicc-captcha-btn-otp" data-sitekey="fixture">Enter</button></form>
+  <script>document.addEventListener("submit",e=>{e.preventDefault();document.title=document.getElementById("hujicc-otp-username").value==="123456789"&&!document.getElementById("hujicc-username").value?document.getElementById("hujicc-otp-password").value:"wrong login";document.body.innerHTML="<button>Sign out</button>"})</script>`;
+    yield* Effect.promise(async () => {
+      await page.route("**/*", (route) =>
+        route.fulfill({ contentType: "text/html", body: fixture }),
+      );
+      for (const url of [
+        "https://other.example/simplesaml/module.php/hujicc/login",
+        origin + "/other",
+      ]) {
+        await page.goto(url);
+        expect(await page.evaluate(detectionScriptFor("id"))).not.toHaveProperty("hujiForm");
+      }
+      await page.goto(origin + "/simplesaml/module.php/hujicc/login");
+      expect(await page.evaluate(detectionScriptFor())).not.toHaveProperty("hujiForm");
+      await page
+        .locator("form")
+        .last()
+        .evaluate((form) => (form.hidden = true));
+      expect(await page.evaluate(detectionScriptFor("id"))).not.toHaveProperty("hujiForm");
+      await page
+        .locator("form")
+        .last()
+        .evaluate((form) => (form.hidden = false));
+      await page
+        .locator("form")
+        .last()
+        .evaluate((form) => form.setAttribute("action", "https://other.example"));
+      expect(await page.evaluate(detectionScriptFor("id"))).not.toHaveProperty("hujiForm");
+      await page
+        .locator("form")
+        .last()
+        .evaluate((form) => form.removeAttribute("action"));
+      await page.locator("#codes").evaluate((form) => (form.hidden = true));
+      expect(await page.evaluate(detectionScriptFor())).toMatchObject({
+        password: expect.any(String),
+      });
+      await page.evaluate(
+        "document.querySelector('#hujicc-username').form.hidden=true;document.querySelector('#hujicc-form-sms-request').hidden=false",
+      );
+      expect(await page.evaluate(detectionScriptFor())).toMatchObject({
+        password: null,
+        username: null,
+        otp: null,
+      });
+      await page.evaluate("document.querySelector('button').type='submit'");
+      const noTab = await page.evaluate(detectionScriptFor("id"));
+      expect(noTab).not.toHaveProperty("hujiTab");
+      expect(noTab).toMatchObject({ challenge: "captcha" });
+      await page.evaluate("document.querySelector('button').type='button'");
+      expect(await page.evaluate(detectionScriptFor("id"))).toMatchObject({
+        hujiTab: true,
+        challenge: null,
+        username: null,
+        password: null,
+        otp: null,
+      });
+      const generic = await page.evaluate(detectionScriptFor());
+      expect(generic).not.toHaveProperty("hujiTab");
+      expect(generic).toMatchObject({ challenge: "captcha" });
+
+      // A genuine check must still stop the trial on either tab, even if it
+      // appears only after the initial inspection.
+      await page.evaluate(
+        `document.body.insertAdjacentHTML("beforeend", '<p dir="rtl" class="hujicc-recaptcha-disclosure">אתר זה מוגן על ידי reCAPTCHA וחלות עליו <a href="https://policies.google.com/privacy">מדיניות הפרטיות</a> ו- <a href="https://policies.google.com/terms">תנאי השימוש</a> של גוגל.</p>')`,
+      );
+      const notice = page.locator(".hujicc-recaptcha-disclosure");
+      expect(await page.evaluate(detectionScriptFor("id"))).toMatchObject({ challenge: null });
+      await notice.evaluate((element) => element.insertAdjacentHTML("beforeend", "<input>"));
+      expect(await page.evaluate(detectionScriptFor("id"))).toMatchObject({ challenge: "captcha" });
+      await notice.locator("input").evaluate((input) => input.remove());
+      const request = page.locator("#hujicc-captcha-btn-sms-request");
+      await request.evaluate((button) => button.setAttribute("data-sitekey", "unmatched"));
+      expect(await page.evaluate(detectionScriptFor("id"))).toMatchObject({ challenge: "captcha" });
+      await request.evaluate((button) => button.setAttribute("data-sitekey", "fixture"));
+      await page.evaluate(
+        'document.body.insertAdjacentHTML("beforeend", \'<iframe title="reCAPTCHA challenge" srcdoc="check"></iframe>\')',
+      );
+      expect(await page.evaluate(detectionScriptFor("id"))).toMatchObject({ challenge: "captcha" });
+      await page.locator("button", { hasText: "With OTP" }).click();
+      expect(await page.evaluate(hujiSignInStopScript)).toEqual({ limited: false, captcha: true });
+      await page.locator("iframe[title]").evaluate((frame) => frame.remove());
+      expect(await page.evaluate(hujiSignInStopScript)).toEqual({ limited: false, captcha: false });
+      // A challenge or a replacement at the same selector after inspection must stop the click.
+      await page.locator("#hujicc-otp-username").fill("123456789");
+      await page.locator("#hujicc-otp-password").fill("fixture");
+      const seen = await accountsWorldEvaluation(
+        cdp,
+        { world: "accounts", expression: hujiDetectionScript },
+        10000,
+      );
+      expect(seen).toMatchObject({ hujiForm: true, submitInstance: expect.any(String) });
+      const submit = () =>
+        accountsWorldDispatch(page, cdp, {
+          world: "accounts",
+          mode: "huji",
+          document: seen.document,
+          instance: seen.submitInstance,
+          selector: seen.submit,
+        });
+      await page.evaluate(
+        'document.body.insertAdjacentHTML("beforeend", \'<iframe title="reCAPTCHA challenge" srcdoc="check"></iframe>\')',
+      );
+      await expect(submit()).resolves.toEqual({ hujiStop: "challenge" });
+      await page.locator("iframe[title]").evaluate((frame) => frame.remove());
+      // A persistent obstruction must not result in a blind click.
+      const submitter = page.locator("#hujicc-captcha-btn-otp");
+      await submitter.evaluate((button) => {
+        button.style.pointerEvents = "none";
+      });
+      await expect(submit()).resolves.toEqual({ hujiStop: "covered" });
+      await submitter.evaluate((button) => {
+        button.style.pointerEvents = "";
+      });
+      await page.locator("#hujicc-otp-password").fill("");
+      await expect(submit()).resolves.toEqual({ hujiStop: "empty" });
+      await page.locator("#hujicc-otp-password").fill("fixture");
+      // Hover can itself redraw the submitter between the initial hit test and the press.
+      await submitter.evaluate((button) =>
+        button.addEventListener("mouseenter", () => button.replaceWith(button.cloneNode(true)), {
+          once: true,
+        }),
+      );
+      await expect(submit()).resolves.toEqual({ hujiStop: "button" });
+      expect(await page.title()).toBe("");
+      await page.evaluate(`document.addEventListener("click", e => {
+        if (e.target.id === "hujicc-captcha-btn-otp" && !e.isTrusted) e.preventDefault();
+      })`);
+      await page.locator("#hujicc-otp-username").fill("");
+      await page.locator("#hujicc-otp-password").fill("");
+      await page.evaluate(
+        "document.querySelector('#codes').hidden=true;document.querySelector('#hujicc-form-sms-request').hidden=false",
+      );
+    });
+    // A background tab can stall in the ordinary locator click.
+    const { broker } = tabBroker(page, cdp, { locatorClickAvailable: false });
+    const fake = fakeAccounts({ profiles: [defaultBrowserProfileRecord(profileId)] });
+    const key = new TOTP({ period: 60 });
+    let submissions = 0;
+    let posts = 0;
+    let corrections = 0;
+    const run = (trial: boolean) =>
+      signIn(
+        scope,
+        {
+          ...account,
+          details: {
+            kind: "website",
+            sites: ["huji.ac.il", origin],
+            username: "reader@example.org",
+            hujiOtp: 60,
+            institution: { name: "Example", domain: "huji.ac.il", entityId: origin + "/entity" },
+          },
+        },
+        {
+          hujiId: Redacted.make("123456789"),
+          hujiPin: Redacted.make("test-prefix"),
+          hujiKey: Redacted.make(key.toString()),
+        },
+        trial ? undefined : "tab-fixture",
+        trial
+          ? {
+              userRun: true,
+              newTab: true,
+              stopAtCode: true,
+              codeWaitMs: 0,
+              beforeHujiSubmit: Effect.sync(() => {
+                submissions++;
+              }),
+            }
+          : {
+              userRun: true,
+              personTab: true,
+              onPasswordReturn: () =>
+                Effect.sync(() => {
+                  corrections++;
+                }),
+              person: { waitMs: 2000, lookGapMs: 100, learnOrigins: false },
+            },
+      ).pipe(
+        Effect.provideService(AccountsService, fake.service),
+        Effect.provideService(PreviewAutomationBroker, broker),
+        Effect.provideService(AgentInvocationContext, {
+          ...scope,
+          environmentId: EnvironmentId.make("env-fixture"),
+          providerSessionId: "session-fixture",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          capabilities: new Set(["preview", "accounts"] as const),
+          issuedAt: 0,
+        }),
+      );
+    for (const trial of [true, false]) {
+      const before = key.generate();
+      const result = yield* run(trial);
+      const sent = yield* Effect.promise(() => page.title());
+      expect(result.outcome).toBe("signed-in");
+      expect(submissions).toBe(1);
+      expect([before, key.generate()].some((code) => sent === "test-prefix" + code)).toBe(true);
+      expect(result).not.toHaveProperty("savedPasswordUsed");
+      expect(result).toHaveProperty("savedHujiUsed", true);
+      if (trial)
+        yield* Effect.promise(async () => {
+          // The profile run uses a real POST to a local fixture. The old form still
+          // shows an error from before the attempt until the response commits.
+          await page.reload();
+          await page.route("**/hujicc/login", async (route) => {
+            if (route.request().method() !== "POST") return route.abort();
+            posts++;
+            const body = new URLSearchParams(route.request().postData() ?? "");
+            await page.waitForTimeout(1800);
+            const title = body.get("user") === "123456789" ? body.get("code") : "wrong login";
+            await route.fulfill({
+              contentType: "text/html",
+              body: `<title>${title}</title><button>Sign out</button>`,
+            });
+          });
+          await page.evaluate(`
+            // On the next visit HUJI restores the OTP pane itself. Its controls
+            // exist before the tab transition and late layout are finished.
+            document.querySelectorAll('form').forEach(f => f.hidden = f.id !== 'codes');
+            const button = document.getElementById('hujicc-captcha-btn-otp');
+            setTimeout(() => {
+              const restored = button.cloneNode(true);
+              button.replaceWith(restored);
+              restored.addEventListener('mouseenter', () => { restored.style.marginLeft='16px'; }, {once:true});
+            }, 300);
+            // The final animation starts on fill and leaves the button below the fold.
+            document.getElementById('hujicc-otp-password').addEventListener('input', () => {
+              const restored = document.getElementById('hujicc-captcha-btn-otp');
+              restored.style.pointerEvents='none';
+              setTimeout(() => {
+                restored.style.marginTop='1300px';
+                restored.style.pointerEvents='auto';
+              }, 180);
+            }, {once:true});
+            document.getElementById('hujicc-otp-username').name='user';
+            document.getElementById('hujicc-otp-password').name='code';
+            document.getElementById('codes').onsubmit=e=>e.stopPropagation();
+          `);
+        });
+    }
+    expect(posts).toBe(1);
+    expect(corrections).toBe(0);
+    yield* Effect.promise(() => page.close());
+  }),
 );

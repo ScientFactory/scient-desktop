@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { saveBlocks, openWhole } from "./latexVisualDocument.testkit";
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 
 const paragraph = (text: string): JSONContent => ({
   type: "paragraph",
@@ -13,15 +14,11 @@ describe("Visual text and hidden comments", () => {
   it("hides standalone comments without losing source offsets or interpreting their commands", () => {
     const source =
       "% \\catcode fake preamble\n\\begin{document}\n% \\newcommand{fake}\nHello\n\n% end note\n\\end{document}";
-    const projected = projectLatexVisualDocument(source);
-    expect(projected.rawBlocks).toBe(0);
+    const projected = openWhole(source);
     expect(projected.blocks).toHaveLength(1);
     expect(visibleText(projected.content)).toBe("Hello");
     expect(projected.blocks[0]!.from).toBe(source.indexOf("Hello"));
-    const changed = applyLatexVisualDocumentChange(source, projected, {
-      type: "doc",
-      content: [paragraph("Hello again")],
-    });
+    const changed = saveBlocks(source, projected, [paragraph("Hello again")]);
     expect(changed?.source).toBe(source.replace("Hello", "Hello again"));
   });
 
@@ -30,33 +27,26 @@ describe("Visual text and hidden comments", () => {
     ["Hello % ignored\r\n  world", "Hello world"],
     ["50\\% complete", "50% complete"],
   ])("projects %s as %s", (source, text) => {
-    const projected = projectLatexVisualDocument(source);
-    expect(projected.rawBlocks).toBe(0);
+    const projected = openWhole(source);
     expect(visibleText(projected.content)).toBe(text);
   });
 
   it("preserves an inline comment exactly during edits on either side", () => {
     const source = "Hello % keep this\nworld";
     let projection = projectLatexVisualDocument(source);
-    const changed = applyLatexVisualDocumentChange(source, projection, {
-      type: "doc",
-      content: [paragraph("Hello earth")],
-    });
+    const changed = saveBlocks(source, projection, [paragraph("Hello earth")]);
     expect(changed?.source).toBe("Hello % keep this\nearth");
     projection = changed!.projection;
-    expect(
-      applyLatexVisualDocumentChange(changed!.source, projection, {
-        type: "doc",
-        content: [paragraph("Goodbye earth")],
-      })?.source,
-    ).toBe("Goodbye % keep this\nearth");
+    expect(saveBlocks(changed!.source, projection, [paragraph("Goodbye earth")])?.source).toBe(
+      "Goodbye % keep this\nearth",
+    );
   });
 
   it("keeps comments when the edited span crosses one or splits a paragraph", () => {
     const source = "First % keep this\nsecond";
     const projected = projectLatexVisualDocument(source);
     for (const content of [[paragraph("Replacement")], [paragraph("First"), paragraph("second")]]) {
-      const changed = applyLatexVisualDocumentChange(source, projected, { type: "doc", content });
+      const changed = saveBlocks(source, projected, content);
       expect(changed).not.toBeNull();
       expect(changed!.source).toContain("% keep this");
       expect(changed!.projection.rawBlocks).toBe(0);
@@ -81,8 +71,7 @@ Examples: caf\'e, na\"ive, fa\c{c}ade, Stra\ss e, \AA ngstr\"om.
 
 An unbreakable pair: Figure~1.\\
 This starts on a new line.`;
-    const projected = projectLatexVisualDocument(source);
-    expect(projected.rawBlocks).toBe(0);
+    const projected = openWhole(source);
     expect(projected.blocks.every((block) => block.editable)).toBe(true);
     const first = projected.blocks[0]!.node.content!;
     for (const [text, type] of [

@@ -1,4 +1,4 @@
-import { EnvironmentId, MessageId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, RunId } from "@t3tools/contracts";
 
 import type { LegendListRef } from "@legendapp/list/react";
 import { createRef, type ComponentProps, type ReactElement } from "react";
@@ -161,6 +161,58 @@ function renderTimeline(entries: ReadonlyArray<Entry>, props: Partial<TimelinePr
 async function click(element: HTMLElement) {
   await act(async () => element.click());
 }
+
+it("opens an interrupted run's work, and closes it when a newer run starts", async () => {
+  const runId = RunId.make("run-stopped");
+  const nextRunId = RunId.make("run-next");
+  const message = (id: string, role: "user" | "assistant", text: string, run = runId) =>
+    ({
+      id,
+      kind: "message",
+      createdAt: CREATED_AT,
+      message: {
+        id: MessageId.make(id),
+        role,
+        text,
+        runId: run,
+        createdAt: CREATED_AT,
+        updatedAt: CREATED_AT,
+        streaming: false,
+      },
+    }) as Entry;
+  const entries = [
+    message("ask", "user", "Check the data."),
+    message("progress", "assistant", "Reading the files first."),
+    work("step", { label: "Read data.csv", tone: "tool", runId }),
+    message("answer", "assistant", "Two rows are missing."),
+  ];
+  const props = baseProps();
+  const run = (id: RunId, status: "running" | "interrupted") => ({
+    isWorking: status === "running",
+    runningRunId: status === "running" ? id : null,
+    latestRun: {
+      runId: id,
+      status,
+      startedAt: CREATED_AT,
+      completedAt: status === "running" ? null : CREATED_AT,
+    },
+  });
+  const timeline = (state: ReturnType<typeof run>, shown = entries) => (
+    <MessagesTimeline {...props} {...state} timelineEntries={shown} />
+  );
+  await using screen = await renderElement(timeline(run(runId, "running")));
+  const fold = () =>
+    screen.container
+      .querySelector(`[data-timeline-row-id="turn-fold:${runId}"] [aria-expanded]`)
+      ?.getAttribute("aria-expanded");
+
+  await screen.rerender(timeline(run(runId, "interrupted")));
+  await vi.waitFor(() => expect(fold()).toBe("true"));
+
+  const next = message("ask-next", "user", "Fix them.", nextRunId);
+  await screen.rerender(timeline(run(nextRunId, "running"), [...entries, next]));
+  await vi.waitFor(() => expect(fold()).toBe("false"));
+});
 
 describe("MessagesTimeline work rows", () => {
   // regression: da7c4f234d test(web): chat markdown and timeline tests run in a real browser (#20905)

@@ -159,4 +159,23 @@ it.layer(testLayer)("CursorDriver (Scient)", (it) => {
       if (!enabled) expect((yield* instance.snapshot.refresh).status).toBe("disabled");
     }).pipe(Effect.scoped),
   );
+
+  it.effect("exposes podcast writing before its text generation loads", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "scient-cursor-podcast-" });
+      const instance = yield* CursorDriver.create({
+        instanceId: ProviderInstanceId.make("cursor-podcast"),
+        displayName: "Cursor test",
+        enabled: true,
+        environment: [
+          { name: "PATH", value: root, sensitive: false },
+          { name: "HOME", value: root, sensitive: false },
+        ],
+        config: CursorDriver.defaultConfig(),
+      });
+      // The registry advertises podcast writing from the presence of this operation.
+      expect(typeof instance.textGeneration.generatePodcastText).toBe("function");
+    }).pipe(Effect.scoped),
+  );
 });

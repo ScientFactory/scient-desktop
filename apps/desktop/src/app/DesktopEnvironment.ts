@@ -17,6 +17,7 @@ import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
 import { isBetaDesktopVersion, isNightlyDesktopVersion } from "../updates/updateChannels.ts";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
+import { CLIENT_SETTINGS_FILE_NAME } from "@t3tools/shared/clientSettingsFile";
 import type { OtlpProtocol } from "@t3tools/shared/observability";
 
 export interface MakeDesktopEnvironmentInput {
@@ -40,12 +41,15 @@ export class DesktopEnvironment extends Context.Service<
     readonly processArch: string;
     readonly isPackaged: boolean;
     readonly isDevelopment: boolean;
+    // SCIENT-FORK: only the dev runner requests a quiet launch.
+    readonly quietDevLaunch: boolean;
     readonly appVersion: string;
     readonly appPath: string;
     readonly resourcesPath: string;
     readonly homeDirectory: string;
     readonly appDataDirectory: string;
     readonly baseDir: string;
+    readonly configuredT3Home: Option.Option<string>;
     readonly stateDir: string;
     readonly desktopSettingsPath: string;
     readonly clientSettingsPath: string;
@@ -237,15 +241,20 @@ const make = Effect.fn("desktop.environment.make")(function* (
     processArch: input.processArch,
     isPackaged: input.isPackaged,
     isDevelopment,
+    // SCIENT-FORK: a packaged app never inherits a candidate's launch behavior.
+    quietDevLaunch: !input.isPackaged && Option.contains(config.quietDevLaunch, "1"),
     appVersion: input.appVersion,
     appPath: input.appPath,
     resourcesPath,
     homeDirectory,
     appDataDirectory,
     baseDir,
+    // SCIENT-FORK:START desktop-state-isolation — desktop state never follows T3CODE_HOME.
+    configuredT3Home: Option.none(),
+    // SCIENT-FORK:END desktop-state-isolation
     stateDir,
     desktopSettingsPath: path.join(stateDir, "desktop-settings.json"),
-    clientSettingsPath: path.join(stateDir, "client-settings.json"),
+    clientSettingsPath: path.join(stateDir, CLIENT_SETTINGS_FILE_NAME),
     savedEnvironmentRegistryPath: path.join(stateDir, "saved-environments.json"),
     serverSettingsPath: path.join(stateDir, "settings.json"),
     logDir: path.join(stateDir, "logs"),

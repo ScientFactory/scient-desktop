@@ -1,5 +1,6 @@
 import { AccountId, BrowserProfileId, type AccountSummary } from "@t3tools/contracts";
 import * as Redacted from "effect/Redacted";
+import { singleAuthenticatorEntry } from "@t3tools/shared/scientAuthenticatorExport";
 import { URI } from "otpauth";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -48,6 +49,15 @@ const exportOf = (...entries: number[][]) =>
 const SECRET = [0x48, 0x65, 0x6c, 0x6c, 0x6f, 0x21, 0xde, 0xad, 0xbe, 0xef];
 
 describe("Google Authenticator import", () => {
+  it("counts every key before forwarding a single-login export, even an unsupported one", () => {
+    const own = entry({ secret: SECRET, name: "HUJI:sample" });
+    expect(singleAuthenticatorEntry(exportOf(own))).toBe(true);
+    expect(
+      singleAuthenticatorEntry(exportOf(own, entry({ secret: SECRET, name: "other", type: 1 }))),
+    ).toBe(false);
+    expect(singleAuthenticatorEntry(exportOf(own, number(3, 2)))).toBe(false);
+    expect(singleAuthenticatorEntry("otpauth-migration://offline?data=invalid")).toBe(false);
+  });
   it("reads each TOTP key with its issuer and account, leaving HOTP keys out", () => {
     const content = exportOf(
       entry({ secret: SECRET, name: "ada@example.com", issuer: "GitHub", digits: 2 }),

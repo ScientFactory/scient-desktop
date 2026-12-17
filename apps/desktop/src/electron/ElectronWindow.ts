@@ -13,6 +13,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
+// SCIENT-FORK: update snapshots can be recovered independently by each window.
+import { UPDATE_NOTICE, UPDATE_STATE_CHANNEL } from "../ipc/channels.ts";
 
 import {
   activateWindowsForeground,
@@ -362,22 +364,43 @@ export const make = Effect.gen(function* () {
     sendAll:
       /* Window broadcasts run for streamed updates; avoid a span per broadcast. */
       Effect.fnUntraced(function* (channel, ...args) {
+        // SCIENT-FORK:START — a closing window must not deprive later windows of an update.
+        const update = channel === UPDATE_STATE_CHANNEL || channel === UPDATE_NOTICE;
+        let noticeFailure: ElectronWindowOperationError | undefined;
         for (const window of yield* listWindows) {
-          if (yield* isWindowDestroyed(window)) {
-            continue;
-          }
-          yield* Effect.try({
-            try: () => window.webContents.send(channel, ...args),
+          if (!update && (yield* isWindowDestroyed(window))) continue;
+          let windowId: number | null = null;
+          const send = Effect.try({
+            try: () => {
+              if (update && window.isDestroyed()) return;
+              windowId = window.id;
+              const contents = window.webContents;
+              if (update && contents.isDestroyed()) return;
+              contents.send(channel, ...args);
+            },
             catch: (cause) =>
               new ElectronWindowOperationError({
                 operation: "send-window-message",
                 platform,
-                windowId: window.id,
+                windowId,
                 channel,
                 cause,
               }),
-          }).pipe(Effect.orDie);
+          });
+          if (!update) {
+            yield* send.pipe(Effect.orDie);
+            continue;
+          }
+          const result = yield* Effect.result(send);
+          if (result._tag === "Failure") {
+            const error = result.failure;
+            yield* Effect.logWarning(error.message, error.cause);
+            if (channel === UPDATE_NOTICE) noticeFailure ??= error;
+          }
         }
+        // Snapshots can be recovered independently. A missed restart warning vetoes this attempt.
+        if (noticeFailure) return yield* Effect.die(noticeFailure);
+        // SCIENT-FORK:END
       }),
     destroyAll: Effect.gen(function* () {
       let firstFailure: Cause.Cause<never> | undefined;

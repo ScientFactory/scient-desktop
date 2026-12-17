@@ -1,3 +1,4 @@
+import { previewOwner } from "../scient/multiWindow/previewHostWindows.ts";
 import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -224,7 +225,7 @@ export const make = Effect.gen(function* () {
     pasteAndMatchStyle: Effect.sync(() => {
       const focused = Electron.webContents.getFocusedWebContents();
       // A mounted guest can report focus while the host owns the focused frame.
-      const target = focused?.hostWebContents ?? focused;
+      const target = previewOwner(focused) ?? focused;
       if (target && !target.isDestroyed()) {
         target.pasteAndMatchStyle();
       }

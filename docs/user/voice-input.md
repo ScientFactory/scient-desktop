@@ -15,7 +15,7 @@ to a named environment on that phone, open **Settings → Voice → Transcribe o
 On web and desktop, turn on **Settings → Voice & Transcription → Raw audio**.
 On mobile, look under **Settings → Voice**. The choice applies to this device.
 
-With a model that accepts audio, stop recording to attach the audio to your
+With a model that accepts audio, press **Send** while recording to stop and send in one step. You can also stop recording to attach the audio to your
 draft. You can remove it or keep typing. The recording may upload to the
 environment as soon as you attach it. The agent receives it with your text
 when you send. It skips transcription and cleanup and stays in the thread

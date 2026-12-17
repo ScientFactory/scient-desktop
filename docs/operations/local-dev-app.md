@@ -41,7 +41,7 @@ its own port preferences. Check the actual resolved paths and ports in output.
 ### Verify and hand off
 
 Before reporting ready, record the worktree, branch, exact commit, dirty status,
-state root, and selected ports. Confirm the desktop window opens, the backend
+state root, and selected ports. Confirm the desktop renderer loads (it can stay hidden on macOS), the backend
 is ready, and the web origin and backend `/.well-known/t3/environment` endpoint
 respond on the ports reported for this run. Check that the processes/listeners
 belong to this candidate, not another app. A running window or status message
@@ -52,6 +52,26 @@ platform's procedure only when requested or review is finished; verify its
 processes and listeners have exited without affecting other candidates. Report
 startup, feature tests, and manual acceptance separately. Microphone access,
 OAuth callbacks, and packaged-release behavior need their own checks.
+
+## Testing without taking focus
+
+Candidate starts and automatic restarts leave DevTools closed. On macOS,
+`pnpm dev:app:start` loads the window out of sight. Select the candidate in
+the Dock or use Command-Tab to show it. Opening the app yourself brings it
+forward once. Later rebuilds stay quiet. On Windows and Linux, `pnpm dev:desktop` shows the
+window without requesting focus. The window manager controls placement and
+may still activate it, especially on Wayland.
+
+For parallel tests, use one worktree per candidate. Give each a different
+free `T3CODE_DESKTOP_REMOTE_DEBUGGING_PORT` at launch. Connect automation
+to that candidate's page and capture the page directly. Avoid activating
+the app, using the system keyboard or capturing the whole desktop. For
+web-only checks use a headless browser.
+
+For tests of native focus, keyboard shortcuts or on-screen capture, start
+with `SCIENT_DEV_FOREGROUND=1` in the launch environment. This restores
+foreground startup and detached DevTools for that run. You can also open
+DevTools from the View menu. The stable review app retains its usual behavior.
 
 ## Agent-Assisted Development
 
@@ -269,13 +289,12 @@ after changing either one.
 
 ## One Identity For Every Dev App
 
-Every candidate dev app on a Mac starts signed in as its owner. One dev app, the
+Each developer can share one local identity across trusted worktrees. One dev app, the
 **identity home**, keeps the owner's Accounts & secrets, custom models, provider
 settings, connectors, Overleaf token and website sign-ins in
-`~/.scient-next/dev-identity`. Each candidate copies that identity when
-`pnpm dev:app:start` launches it, before Electron or the server start. The copy
-goes one way: the home is the only writer, and candidates never read its
-Keychain items.
+`~/.scient-next/dev-identity`. The original file-based setup copies the identity
+when a candidate starts. Protected copies use explicit sync and reuse their
+own local state at launch. Changes in a candidate never sync back to the home.
 
 Set it up once, from an up-to-date checkout:
 
@@ -289,9 +308,9 @@ cd ~/scient-desktop-identity && pnpm install && pnpm dev:app:start
   that has `scripts/dev-identity.mjs`), named so the app shows as
   `Scient (Dev) · identity`. Its `.scient-next` is a link to
   `~/.scient-next/dev-identity`, so removing or recreating that checkout keeps
-  the home. To update it, stop the home app, check out a newer `origin/main`
-  there and start it again; `seed` refuses a home checkout older than its own
-  dev identity version.
+  the home. Use [the update and rollback commands](#maintain-the-identity-home)
+  to change its code. Running `setup` again keeps the existing checkout at its
+  current commit.
   Only that registered checkout may run on the home: any other checkout whose
   app data, or the state folder inside it, leads into the home is refused by
   `pnpm dev:app:*` before it touches anything, and by `pnpm dev:desktop` and
@@ -301,19 +320,51 @@ cd ~/scient-desktop-identity && pnpm install && pnpm dev:app:start
   still has the home's databases open. `setup` will not move the home to
   another checkout while the home app runs, and never gives the home a new key
   over records its old key sealed.
-- `seed` fills a stopped home from the installed app, which it only reads.
-  macOS asks once for each of two Keychain items: the installed app's accounts
-  key and its website-cookie key. Allow both. Without the first, the seed copies
-  nothing and the home stays as it was; without the second, it skips website
-  sign-ins and says so. The home app does not start while a seed runs. The
-  home's accounts are kept under a key in its own `secrets/` folder, the only
-  kind another dev app can open without the Keychain. `seed --force` repeats it
-  and replaces the home's accounts, keeping the home's own key.
-- Add or change accounts in the identity app. A candidate replaces its copy of
-  Accounts, custom models, provider settings and connectors with the home's on
-  every start. On its first start it also takes the home's other settings,
-  keybindings, themes, personal skills and website sign-ins. A browser profile
-  that already exists in a candidate keeps its own website sign-ins.
+- Run `seed` only from a checkout you trust. For an installed Keychain vault,
+  Scient Development Import asks you to confirm the transfer with macOS
+  (Touch ID or the Mac login). If Keychain asks about this helper, choose
+  **Allow** for this import. The helper re-encrypts a snapshot without giving
+  Node the installed master key. Cancelling leaves the previous home intact.
+  The command skips website sessions that would require a Safe Storage
+  prompt. Sign in again inside the app for any missing sessions.
+- To refresh an existing home, run `pnpm dev:identity refresh` in an updated
+  checkout. It shows the last import date and installed provider and profile
+  counts without opening Keychain. After a week, candidate startup also reminds
+  you when you last imported. Nothing reads production secrets on a timer.
+  Stop the identity app in its registered checkout, run
+  `pnpm dev:identity refresh --apply`, then restart the home and candidates.
+  The installed app is read only. Each developer uses their own Mac account.
+- Refresh replaces the shared providers, model and agent configuration,
+  connectors and matching saved secrets. Preferences and browser profile
+  details follow the source while unchanged. Local edits and existing website
+  sessions stay. A copy made before preference tracking keeps existing values.
+  To take the installed values even for edited settings, add
+  `--replace-preferences` to the home refresh. To do the same in a candidate,
+  use `SCIENT_DEV_IDENTITY=replace-preferences pnpm dev:app:start` for one
+  launch. Both options overwrite matching local preferences. Keybindings,
+  themes and personal skills copy at first setup or a full `seed --force`.
+- For protected sync on macOS, update both checkouts to protocol 4. In a
+  fresh candidate run `SCIENT_DEV_IDENTITY=off pnpm dev:app:start`. Open
+  Accounts & secrets. If the vault uses a file or legacy key, choose **macOS Keychain →
+  Manage → Use Scient Credentials**. You can do the same in the identity home.
+  Each protected vault has a separate key. Older checkouts cannot open it.
+  The identity home and its copies omit the standard Keychain move because
+  identity sync cannot use that format.
+- Stop the candidate with `pnpm dev:app:stop` there. From the registered
+  identity checkout run `pnpm dev:identity trust /path/to/candidate`, then
+  `pnpm dev:identity sync /path/to/candidate`. Check the destination in the
+  Mac confirmation each time. The signed development tool uses a temporary
+  transfer key over private pipes. Restart the candidate. Repeat only the
+  stop, sync and start steps for later updates. After the first grant the
+  launcher skips automatic copies for all candidates using this home.
+- Run `pnpm dev:identity revoke /path/to/candidate` in the home to stop
+  future syncs. Revocation preserves data already copied. Review existing
+  sign-ins and connector access separately. Trust extends to anyone who can
+  edit the checkout or run code as your Mac user. The registry prevents
+  accidental copies and cannot contain malicious code running as you.
+- File-based copies keep a key in each app's own `secrets/` folder. Use
+  `SCIENT_DEV_IDENTITY=off pnpm dev:app:start` in a **fresh** checkout for
+  signed-out testing. Turning off future imports leaves earlier copies in place.
 - Website sign-ins travel as cookies. A site that keeps its sign-in in local
   storage asks again in a new dev app.
 - Not copied: Scient account sign-in (dev builds carry no Clerk key), the
@@ -324,9 +375,8 @@ cd ~/scient-desktop-identity && pnpm install && pnpm dev:app:start
   browser profiles only it has. An account whose changed password still waits
   to be copied to a password store stays the dev app's, password included,
   until that copy is written. The home's records are re-encrypted under the dev
-  app's key. A dev app whose accounts
-  data has no file key to open it (a Keychain key, or a missing key) is left as
-  it is; move its `.scient-next` aside to start it with the identity. Connector folders
+  app's key. If a key is missing, keep the original
+  data intact and recover access before syncing. Connector folders
   inside the home are copied with the connector; a folder elsewhere is used in
   place and never deleted by a dev app.
 - Website sign-ins are read and decrypted only in a private
@@ -356,6 +406,57 @@ cd ~/scient-desktop-identity && pnpm install && pnpm dev:app:start
   sign-in per connector. Older checkouts still copy grants until they update.
 - `SCIENT_DEV_IDENTITY=off pnpm dev:app:start` starts a candidate with only its
   own accounts. `pnpm dev:identity status` shows the home.
+
+### Maintain the identity home
+
+Use a separate, up-to-date worktree of the same repository. Start with a preview.
+
+```sh
+git fetch origin main
+pnpm dev:identity status
+pnpm dev:identity check
+pnpm dev:identity update
+```
+
+`status` shows the registered checkout, commits, identity protocols, database
+migration, vault format, copy mode and last import from the installed app.
+Run it in a candidate to see its last copy from this home. Pending database
+writes can hide the migration number until the home stops.
+`check` compares the home with the last fetched `origin/main`. The launcher
+checks protocol compatibility after an import or a protected start. A newer
+commit alone appears only in `check` and `status`. Neither command fetches or
+updates code. If protocols differ, automatic copies pause and candidates
+keep their existing accounts. Use matching versions for seed, refresh, trust
+and protected sync.
+
+1. In the registered home checkout, run `pnpm dev:app:stop`. Close any other
+   home runners. Keep the checkout detached and preserve any tracked edits first.
+2. In the separate worktree, run `pnpm dev:identity update --apply`. This
+   verifies a private copy of `scient-next-dev` before advancing the checkout
+   to the local `origin/main`. Allow space for a full copy and time for several
+   reads of large attachments and profiles. The backup skips transient sockets
+   and named pipes. An untracked runtime download can stay unless a tracked file would replace it.
+3. In the home checkout, run `pnpm install --frozen-lockfile` and
+   `pnpm dev:app:start`. Check the home and run `pnpm dev:identity status`
+   again. Refresh accounts and change vault protection separately, after
+   confirming the update works.
+
+Starting newer code can migrate the database. To undo the latest update,
+stop the home and run `pnpm dev:identity rollback` in the separate worktree.
+Review the paths, then run `pnpm dev:identity rollback --apply` there.
+Repeat step 3 with the restored checkout. If Git reports a file collision,
+move the local file aside and retry. If rollback stops partway through, leave
+the app stopped and resume with the same rollback command. A changed checkout, vault format
+or switch to protected sync can prevent automatic rollback.
+
+Treat `~/.scient-next/dev-identity/identity-backup-*` as private app data.
+These folders can contain sign-ins and local keys. Keep them out of Git
+and shared storage. Rollback keeps the newer state under `after-update`.
+Older backups stay on disk. Rollback leaves sibling `worktrees/`, `workflows/`
+and `caches/` folders in place. The restored database may lack records created
+after the backup. Check those folders before removing anything that appears
+unused. Keychain items, worktree grants, other apps and external files stay
+in place. Rollback cannot undo remote account changes or renew an expired sign-in.
 
 ### Optional shared ChatGPT sign-in for Scient Agent
 

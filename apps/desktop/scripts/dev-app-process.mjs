@@ -30,11 +30,13 @@ export function makeMacDevelopmentAppLaunchCommand({
   args,
   environmentFilePath,
   pidFilePath,
+  quiet = false,
 }) {
   return {
     command: "/usr/bin/open",
     args: [
       "-W",
+      ...(quiet ? ["-g"] : []),
       "--env",
       `SCIENT_NEXT_DEV_RUNNER_ACTIVE=1`,
       "--env",

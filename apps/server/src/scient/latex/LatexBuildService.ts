@@ -67,6 +67,7 @@ import {
   latexVisualNeedsRequalification,
   latexVisualSourceRevisions,
   probeLatexEvidence,
+  restoredLatexSourceRevisions,
   UNVERIFIED_FILE_DIGEST,
   type LatexBuildEvidence,
   type LatexEvidenceMarks,
@@ -1241,17 +1242,9 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  /**
-   * Without a recorder, root plus one-level inputs is explicitly narrower evidence: it omits
-   * bibliographies, images, and package-loaded files. Do not present it as a full dependency
-   * manifest.
-   */
+  /** First-pass candidates only. TeX may skip a literal include or discover other inputs. */
   const preambleDependencies = Effect.fn("LatexBuildService.preambleDependencies")(
-    function* (input: {
-      readonly workspaceRoot: string;
-      readonly rootRelativePath: string;
-      readonly rootAbsolutePath: string;
-    }) {
+    function* (input: { readonly workspaceRoot: string; readonly rootAbsolutePath: string }) {
       const head = yield* readSourceHead(input.rootAbsolutePath, PREAMBLE_SCAN_HEAD_BYTES).pipe(
         Effect.orElseSucceed(() => ""),
       );
@@ -1277,7 +1270,6 @@ export const make = Effect.gen(function* () {
       readonly key: string;
       readonly workspaceRoot: string;
       readonly rootRelativePath: string;
-      readonly rootAbsolutePath: string;
       readonly compileDirectory: string;
       readonly workDirectory: string;
       readonly dependencyManifest: {
@@ -1312,27 +1304,14 @@ export const make = Effect.gen(function* () {
         parsedManifest.dependencies.includes(input.rootRelativePath)
           ? parsedManifest
           : null;
-      // Unusable recorder output leaves the preamble scan, which is useful for
-      // freshness but explicitly incomplete for Visual authorization.
-      const dependencies =
-        manifest === null
-          ? yield* preambleDependencies({
-              workspaceRoot: input.workspaceRoot,
-              rootRelativePath: input.rootRelativePath,
-              rootAbsolutePath: input.rootAbsolutePath,
-            })
-          : manifest.dependencies;
       const nowEpochMs = yield* Clock.currentTimeMillis;
       const collected = yield* withPlatform(
         collectLatexBuildEvidence({
           workspaceRoot: input.workspaceRoot,
           rootRelativePath: input.rootRelativePath,
-          dependencies,
-          // The fallback scan is intentionally incomplete (no bibliography,
-          // images, or package-discovered inputs), so it may keep ordinary
-          // build-currentness evidence but can never authorize direct Visual
-          // source writes.
-          truncated: manifest?.truncated ?? true,
+          // Incomplete evidence tracks only the root and cannot qualify Visual.
+          dependencies: manifest?.dependencies ?? [],
+          truncated: manifest === null,
           nowEpochMs,
         }),
       );
@@ -1695,7 +1674,6 @@ export const make = Effect.gen(function* () {
       // Every package this build has already asked for, so one no repository
       // has cannot send the same document round the loop again.
       const attempted = new Set<string>();
-      let visualQualificationRetried = false;
 
       // One fetch for everything the document already says it wants, so the
       // reactive loop below only has to cover what a package pulls in.
@@ -1720,25 +1698,24 @@ export const make = Effect.gen(function* () {
         }
       }
 
+      let retryEvidence: LatexBuildEvidence | null = null;
       for (let round = 0; ; round += 1) {
-        // Include the previous recorder's dependencies and statically visible
-        // inputs. Newly discovered inputs deliberately disable Visual until a
-        // subsequent build has observed them on both sides of compilation.
-        const previousEvidence = yield* loadEvidence(key);
-        const declaredDependencies = yield* preambleDependencies({
-          workspaceRoot: entry.workspaceRoot,
-          rootRelativePath: entry.rootRelativePath,
-          rootAbsolutePath,
-        });
+        // On the single qualification retry, rehash exactly what the first run read.
+        // Re-adding skipped candidates (e.g. \includeonly) would mimic input removal.
+        const previous = retryEvidence ?? (yield* loadEvidence(key)).evidence;
+        const declaredDependencies =
+          retryEvidence === null
+            ? yield* preambleDependencies({ workspaceRoot: entry.workspaceRoot, rootAbsolutePath })
+            : [];
         const beforeCompile = yield* withPlatform(
           collectLatexBuildEvidence({
             workspaceRoot: entry.workspaceRoot,
             rootRelativePath: entry.rootRelativePath,
             dependencies: [
               ...declaredDependencies,
-              ...(previousEvidence.evidence?.dependencies.map((item) => item.path) ?? []),
+              ...(previous?.dependencies.map((item) => item.path) ?? []),
             ],
-            truncated: previousEvidence.evidence?.truncated ?? false,
+            truncated: previous?.truncated ?? false,
             nowEpochMs: yield* Clock.currentTimeMillis,
           }),
         );
@@ -1882,7 +1859,6 @@ export const make = Effect.gen(function* () {
           key,
           workspaceRoot: entry.workspaceRoot,
           rootRelativePath: entry.rootRelativePath,
-          rootAbsolutePath,
           compileDirectory,
           workDirectory,
           dependencyManifest: invocation.dependencyManifest,
@@ -1898,18 +1874,14 @@ export const make = Effect.gen(function* () {
           return;
         }
         if (
-          !visualQualificationRetried &&
+          retryEvidence === null &&
           latexVisualNeedsRequalification(beforeCompile.evidence, evidence)
         ) {
-          // The recorder found workspace inputs the pre-compile snapshot could
-          // not know yet. Re-run once inside the same production so the exact
-          // dependency set is observed both before and after compilation; do
-          // not publish a permanently read-only intermediate revision.
-          visualQualificationRetried = true;
+          retryEvidence = evidence;
           continue;
         }
         if (
-          visualQualificationRetried &&
+          retryEvidence !== null &&
           latexBuildInputsChangedDuringCompile(beforeCompile.evidence, evidence)
         ) {
           // A second pass is the bounded stabilization opportunity. If an
@@ -2258,7 +2230,10 @@ export const make = Effect.gen(function* () {
         ...(cached.compiledBibliography === undefined
           ? {}
           : { compiledBibliography: cached.compiledBibliography }),
-        visualSourceRevisions: latexVisualSourceRevisions(cached.evidence, cached.evidence),
+        visualSourceRevisions: restoredLatexSourceRevisions(
+          cached.evidence,
+          cached.sourceRevisions,
+        ),
       };
     },
   );

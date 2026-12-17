@@ -1,3 +1,4 @@
+import { fieldsOf } from "@t3tools/shared/scientAuthenticatorExport";
 /**
  * Google Authenticator's export: `otpauth-migration://offline?data=…`, a protobuf list of keys
  * (about ten per QR). Each TOTP key goes on the saved login it belongs to, by issuer and account
@@ -23,36 +24,6 @@ export interface AuthenticatorKey {
   readonly account: string;
   /** The key as an `otpauth://totp/` address. */
   readonly uri: string;
-}
-
-/** Protobuf fields of one message: varints as numbers, length-delimited ones as bytes. */
-function fieldsOf(bytes: Uint8Array) {
-  const fields: Array<{ field: number; value: number | Uint8Array }> = [];
-  let at = 0;
-  const varint = () => {
-    let value = 0;
-    for (let shift = 0; ; shift += 7) {
-      const byte = bytes[at++];
-      if (byte === undefined || shift > 63) throw new Error("Truncated export.");
-      value += (byte & 0x7f) * 2 ** shift;
-      if (byte < 0x80) return value;
-    }
-  };
-  while (at < bytes.length) {
-    const tag = varint();
-    const field = Math.floor(tag / 8);
-    const wire = tag % 8;
-    if (wire === 0) fields.push({ field, value: varint() });
-    else if (wire === 2) {
-      const length = varint();
-      if (at + length > bytes.length) throw new Error("Truncated export.");
-      fields.push({ field, value: bytes.subarray(at, at + length) });
-      at += length;
-    } else if (wire === 1) at += 8;
-    else if (wire === 5) at += 4;
-    else throw new Error("Unknown field.");
-  }
-  return fields;
 }
 
 const ALGORITHMS: Record<number, string> = { 0: "SHA1", 1: "SHA1", 2: "SHA256", 3: "SHA512" };

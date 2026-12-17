@@ -1,3 +1,6 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NetService from "@t3tools/shared/Net";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -167,8 +170,13 @@ const runSetup = (host: {
   const { spawner, commands } = fakeSpawner(host);
   const fs = FileSystem.makeNoop({
     exists: (path) => Effect.succeed(path === "/usr/bin/apt-get" || path === BROWSER),
-    readDirectory: (path) =>
-      Effect.succeed(path.endsWith("chrome-headless-shell") ? ["linux64"] : ["154"]),
+    readDirectoryEntries: (path) =>
+      Effect.succeed([
+        {
+          name: path.endsWith("chrome-headless-shell") ? "linux64" : "154",
+          type: "Directory" as const,
+        },
+      ]),
   });
   return Effect.gen(function* () {
     yield* Command.runWith(browserCommand, { version: "0.0.0" })(["setup", "--base-dir", "/t3"]);
@@ -180,7 +188,15 @@ const runSetup = (host: {
     Effect.provideService(HostProcess.UserId, host.root ? 0 : 1000),
     // Root through sudo from a regular user, so setup reports ready instead of the root warning.
     Effect.provideService(HostProcess.Environment, host.root ? { SUDO_USER: "alice" } : {}),
-    Effect.provide(Layer.mergeAll(NodeServices.layer, TestConsole.layer)),
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        FetchHttpClient.layer,
+        TestConsole.layer,
+      ),
+    ),
   );
 };
 

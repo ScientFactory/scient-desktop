@@ -3,7 +3,7 @@
 Status: Draft
 Owner: Yaacov
 Created: 2026-08-14
-Last updated: 2026-11-10
+Last updated: 2026-12-17
 Purpose: Explain creating, editing, compiling and reviewing LaTeX documents in Scient Desktop.
 Doc type: Operational procedure
 
@@ -129,17 +129,31 @@ Contents entry navigates to its heading. Clicking a generated Contents heading
 keeps your existing caret, and clicking a statement heading places the caret in
 its editable body.
 
+In Visual's main text, press Ctrl+Home or Ctrl+End to move to the first or
+last editable text. On a Mac, use Command+Up or Command+Down. Hold Shift to
+select to that point. Inside a table cell, the keys stay within the cell.
+
 Visual tries to reopen at your reading position during the current session. The
-initial screen loads first, and the rest of the document loads around it in steps. Editing and the writing toolbar become available after the complete
-projection is loaded. Large or complex documents can take longer; loading speed
+initial screen loads first, and the rest of the document loads around it in steps. Typing,
+pasting or entering a field before then loads the rest at once, so nothing you type is lost;
+in a long document that first key can take a moment. The writing toolbar becomes available
+once the whole document is loaded. Large or complex documents can take longer; loading speed
 is not guaranteed by a particular page count. Formulas render in the background,
 visible ones first; a formula that cannot render shows its LaTeX. Visual adjusts scrolling to
 retain the reading line as formulas, images and edited content change size.
-Complex layout and delayed restoration can still move the view.
+On a single-column page, Visual tries to hold the line you're typing on when
+the spacing above it changes. If you can still see the previous page, Visual
+keeps that page steady. Complex layouts and delayed restoration can still move the view.
 
 Use the minus and plus controls for five-percentage-point zoom steps between
 25% and 500%. Click the percentage to fit the page to the pane width; the fit
 follows pane resizing. Zoom affects only the screen, not LaTeX paper dimensions.
+Fit never sets body text smaller than about 12 pixels: in a narrow pane the page
+on screen becomes as wide as the pane, its margins shrink first and the text
+then wraps to the narrower page. The PDF keeps the document's paper. A landscape
+page is drawn turned only when the pane shows it at that size; otherwise the
+portrait pages keep their fit and the landscape content takes a page of its own
+at their width.
 
 In Visual, pinch a trackpad or hold Ctrl while scrolling to zoom around the
 pointer. Ordinary two-finger scrolling moves through the document. Formula
@@ -176,15 +190,88 @@ Subscript, superscript and small caps are written `\textsubscript{…}`,
 Monospace apply. Clear formatting removes character styles, sizes, fonts and
 colours, and keeps links, language and direction.
 
+Older papers written with `{\bf …}`, `{\it …}`, `{\em …}` and the other two-letter
+switches (`\rm`, `\sc`, `\sl`, `\tt`, `\sf`) show their formatting and stay
+editable, also in table cells. Typing keeps them as written; new formatting uses the
+commands above. Removing a style from a whole group removes that group. An edit that
+would rewrite another group in the paragraph is refused.
+
 **Text > Paragraph style** contains Paragraph,
 the heading levels, Quote and Long quotation, plus Part and Chapter where
 supported. **Text > Alignment** contains Left-aligned text and Right-aligned text.
-Quote is unavailable inside a list item.
+Quote is unavailable inside a list item. Backspace at the start of a paragraph
+inside a quote joins it to the paragraph before, as in the Markdown editor. A new
+empty paragraph made with Enter, at the top level or inside a quote or theorem, is
+on the page only: once you type in it, the file gains a blank line and your text
+right after the block before it, and the lines after, comment lines included, stay
+as they were. A paragraph put between a display and the text that continues below
+it makes that text a new paragraph, which TeX may indent. With only
+spaces after the caret, as before a line comment, Enter starts the new paragraph
+after that line. Enter followed by Backspace, typing in the new paragraph and then
+erasing it, or splitting a paragraph (also inside formatting) and joining it
+again gives back the file's own bytes, while nothing beside that place changed
+and no other program changed the file in between. Clearing a paragraph usually removes
+one paragraph break with it. You can type in the space it leaves. If you clear
+the first paragraph of a list item, it stays empty and ready for typing. The
+next paragraph keeps its spacing and indentation.
+
+A typed `'` in prose shows as `’` and is saved as `'`. Visual separates two
+adjacent apostrophes with `{}` so TeX prints both. In a list, Enter adds an item
+at once. Enter on an empty last item leaves the list.
+
+Long quotation and the two alignments format the current paragraph, or the
+selected paragraphs, by wrapping them in `quotation`, `flushleft` or
+`flushright`; the text itself is written unchanged. The menu marks the current
+choice. Choosing it again, or Paragraph, removes the wrapper, and choosing
+another of the three replaces it. Where removing the wrapper would join its
+text to the paragraph before or after, its lines are left empty so the
+paragraphs stay apart. Part still inserts a new part heading. To add an empty
+block instead, use **Insert**.
+
+These choices are unavailable when Visual could not show the result exactly:
+Long quotation for a paragraph with math, formatting, citations or footnotes
+(Visual shows a long quotation as plain text), paragraphs produced by a loop,
+a selection that ends inside a list or another block, text that continues
+into another included file or another copy of the same file, and removing a
+wrapper whose last line ends in a comment that would hide the text after it.
+In a heading or list inside an aligned block, Paragraph changes that heading
+or list and the alignment stays.
 
 **Numbered headings**, below the heading levels, changes numbering for the current
 heading or the next heading selected from ordinary text. Changing heading level
 retains that choice; Paragraph and Quote are unaffected. Ctrl/Cmd+Alt+0 selects
 Paragraph, and Ctrl/Cmd+Alt+1, 2 or 3 selects the first three heading levels.
+
+Imported headings stay editable when they have a short title for the contents
+(`\section[Short]{Long title}`), a space or line break before the title, or a
+`\label` on the same or the next line. You edit the long title; the short title
+keeps its text and is the entry the table of contents shows. Changing the level,
+numbering or label changes only that part of the command, so the line break
+before a label and the title's spelling stay as written. Copying, cutting and
+pasting a heading keeps its short title and label line. A heading with a short
+title keeps its number, because `\section*[Short]{Long}` does not work in standard
+classes; such an imported heading stays in Source. Pressing Enter inside a
+heading with a short title or a label is refused, because only one of the two
+headings could keep them, and formatting across a comment in a title is refused
+rather than moving the comment.
+
+As in the Markdown editor, typing a prefix and a space at the start of an
+ordinary paragraph changes its style: `# `, `## ` and `### ` make the first
+three heading levels in **Paragraph style** (Section, Subsection and
+Subsubsection in an article; Chapter, Section and Subsection in a report or
+book), `- `, `* ` or `+ ` a bullet list, `1. ` a numbered list and `> ` a quote.
+Backspace or Undo straight after gives the typed characters back. Prefixes stay
+ordinary text inside quotes, lists, tables, captions, titles and formulas, for
+deeper heading levels, for a list starting at another number (including `01. `),
+after other spacing, and when typed as code or other formatting.
+
+The heading levels, Quote and the bullet and numbered lists keep a paragraph's
+LaTeX exactly as written, including commands, `~`, `--`, spacing, comments and
+line endings: the paragraph goes inside `\section{…}`, `quote` or a list with
+`\item`, and a typed prefix is the only text removed. When that cannot be done
+exactly, for example when a comment at the end of the paragraph would hide a
+heading's closing brace, the menu item is unavailable and a typed prefix stays
+as text.
 
 Use **Document > Keyboard shortcuts** to open **All writing shortcuts**. Search
 or filter its Write, Math and Tables areas to see the effective bindings. The
@@ -203,21 +290,53 @@ items. Choosing the active type leaves it unchanged. No list
 keeps the content, including supported equations and description terms.
 
 In bulleted and numbered lists, Enter creates an item; Enter on an empty item
-leaves that level. Tab and Shift+Tab indent and outdent. Description lists have
+leaves that level, and Enter on an empty last item leaves the list, as in the
+Markdown editor. Tab and Shift+Tab indent and outdent. Description lists have
 editable term and body fields: Enter in a term moves to its body, Enter in the
 body starts another item, and Enter in an empty item returns to ordinary text.
 There is no description-list creation item in the current Lists menu; add a new
 description environment in Source. Custom source-only lists also remain editable
 there.
 
+Items with their own label, such as `\item[(a)]`, show that label instead of a
+bullet or number and keep it when you edit, reorder, indent, outdent or convert
+the item to another kind of list; numbering after it continues as in the PDF.
+Comments after, between or before items stay where they are and no longer turn
+the list into source. When you split an item, the paragraphs
+that move to the new item keep the comments between them. Visual can refuse a
+split if it cannot place a comment or the item's own label. A list whose label
+follows a comment on the `\item` line stays in Source.
+
 Nested bulleted and numbered lists remain editable with ordinary enumitem labels
 such as `label=\alph*)`, including bold or italic item text. Supported decimal,
 alphabetic and Roman labels, `start` and `resume` options keep their source
-spelling during content edits. Custom label macros retain exact-source fallback.
+spelling during content edits, as do the spacing switches `nosep`, `noitemsep`
+and `nolistsep`. Labels with text or a font around the counter, such as
+`label=\textbf{Aim \arabic*.}`, draw that marker, and a bulleted list's mark such
+as `label=--` or `label=$\bullet$` replaces the bullet. Templates of the
+`enumerate` package, such as `[(a)]`, `[i.]` or `[(1)]`, and Beamer's
+`[<+->]` draw as the list they print; their numbering has no option to change,
+so the **Numbering** menu is unavailable for them. Spacing such as
+`\setlength{\itemsep}{2pt}` or `\setcounter{enumi}{6}` written before the first
+`\item` stays as written and sets the drawn spacing or first number. Custom label
+macros, lists declared with `\newlist`, inline `enumerate*` lists and unknown
+options retain exact-source fallback.
 The list footer has a **Numbering** menu for the format, starting number and
-continuing a previous list. Description lists have an **Items** menu for inserting
+continuing a previous list. A numbering change rewrites only that option; the
+other options, their order and the spaces and line breaks between them stay as written. Description lists have an **Items** menu for inserting
 or deleting the current item. Common enumitem layout such as `style=nextline`
 and literal `leftmargin` settings is reflected in the canvas.
+
+Nested lists show LaTeX's standard markers: –, ∗ and · for the second to fourth
+bullet levels, and (a), i. and A. for numbered ones. Each kind counts its own
+depth, so a bullet list inside a numbered list starts with •. Visual reads plain
+enumitem labels such as `label=\alph*)` in the preamble or before the first
+list they affect. A new `\setlist` replaces earlier settings for the same
+kind and level. Use `\setlist*` to add to them. If Visual cannot determine
+the marker, for example when a global setting includes `start=5` or the
+document redefines `\theenumi`, it shows the label command. Hebrew documents
+using Polyglossia number in Hebrew letters where the PDF does.
+A description term keeps a small gap before its text in either direction.
 
 ### Title, authors, date and abstract
 
@@ -227,13 +346,48 @@ When no title is shown, **Add a title** is offered where the source supports it;
 a title block is never added silently. There is no separate title footer.
 
 Standard `\title`, `\author` and `\date` metadata appears at `\maketitle`.
-Edit it directly on paper; fields grow with their text. Clear the author field
-to remove its text. The date can be automatic, custom or hidden. Typing in an
-automatic date makes it custom; an omitted declaration follows LaTeX's current-date
-default, and `\date{}` hides it. Placeholders appear only while the block is active.
-Standard report metadata declared inside `document` is also supported.
+Edit it directly on paper; fields grow with their text. Editing one line of a
+title with a line break changes only that line. Clearing a field empties its
+declaration, and typing in it again fills the same one. A date appears only when
+the document declares one: `\date{}` prints nothing, so its field shows only while
+you edit it, and `\date{\today}` is shown as written. Placeholders appear only while
+the block is active. Standard report metadata declared inside `document` is also
+supported.
 
-Abstracts support ordinary paragraphs and inline or display math. **Insert >
+Title blocks appear in the order they are declared. Every `\title`, `\author`,
+`\date`, affiliation, address, email or note is its own line, including repeated,
+equal and empty ones; authblk labels (`\author[1]`, `\affil[1]`) show as
+superscripts and commented text is not shown. In a line or a title, the text is
+editable and everything else is shown as written and locked: commands such as
+`\thanks{…}`, maths, formatting, and the options of commands inside the text. A few commands show as
+they print instead: the LaTeX logos by name, `\\` and `\and` between authors as
+line breaks, `\sep` in Elsevier keywords as a comma, and LNCS `\inst{1}` as a
+superscript. So the names in `\author{Ann\inst{1} \and Bo\inst{2}}`, an acmart
+`\institution{…}` or an Elsevier city can be edited, and typing changes only the
+text typed in. A command with no text, such as `\noaffiliation`, is
+shown as written. A value declared before an Elsevier `frontmatter` environment
+is shown locked. A declaration's own short form, such as the short title in
+`\title[Short]{Long}` or Beamer's `\author[Short]{…}`, is not shown: you edit the
+long form, and the short form stays in the source as written, comments and line
+breaks included. Shift+Enter in a title, author, affiliation or address starts a
+new line (`\\`). A declaration Visual cannot read, or one inside a group such as
+`{\title{…}}`, is shown as written and locked, and no field adds a second one.
+A star or option after `\maketitle` that the class does not read is shown as
+source.
+
+REVTeX, Elsevier (`frontmatter`), acmart and LNCS title blocks appear where they
+are declared, with `\subtitle` and acmart's address parts. Beamer's `\maketitle`
+shows `\subtitle`, `\institute` and `\titlegraphic` too. `\keywords` and the
+`keyword` and `IEEEkeywords` environments show a labelled keyword line with each
+keyword editable, and acmart's CCS concepts show under their heading, editable the
+same way. Keywords declared among the title declarations appear with them. Running heads, `\preprint` and `\received` show as
+small locked pieces. An abstract, figure or `\pacs` line between the title
+declarations and `\maketitle` stays where it is, and the abstract stays editable.
+**Add a title** adds
+only the declarations that are missing and leaves existing ones as written.
+
+Abstracts support ordinary paragraphs and inline or display math, written as
+the `abstract` environment or as `\abstract{…}`. **Insert >
 Document blocks > Abstract** visits an existing abstract in the open file before
 creating another.
 
@@ -265,13 +419,19 @@ Babel or Polyglossia in the document root. Hebrew documents use right-to-left
 flow; formulas and source fields retain left-to-right entry. Supported English,
 Hebrew, LTR and RTL environments and inline language switches remain editable,
 including `\textenglish`, `\texthebrew`, `\LR`, `\RL` and
-`\foreignlanguage`. Existing language wrappers survive supported edits.
+`\foreignlanguage`. An `otherlanguage` passage in a common language reads in
+that language's direction; one in a language Visual does not recognise, or with
+options, stays as source. Existing language wrappers survive supported edits.
 In Visual, **Text > Direction** offers compact **LTR** and **RTL** controls for
 the current paragraph or selected paragraphs. They save explicit `LTR`/`RTL`
 environments, preserving inline formatting and math, and support Undo. Existing
 language blocks retain their language and font when a paragraph's direction is
 overridden. If the root has no bidi support, the first direction action adds
-`bidi` and selects XeLaTeX, or adds `luabidi` when LuaLaTeX is already selected.
+`bidi` and selects XeLaTeX, or adds `luabidi` when LuaLaTeX is already selected;
+Undo removes the setup together with the direction. A compiler the document
+already names is never changed: with XeLaTeX, LuaLaTeX or Tectonic only the
+package is added, and with pdfLaTeX or a compiler Scient does not recognise the
+direction is refused.
 The document's language and fonts are retained. Controls are disabled in object
 fields and unsupported paragraph containers; a separate root must be editable
 when its setup needs updating.
@@ -283,6 +443,9 @@ including after you have written in the body. Apply preserves the body and
 explicit language passages, updates the root preamble, and can be undone with
 the document's Undo command. Existing Hebrew fonts are retained; first enabling
 Hebrew uses Times New Roman and selects a Unicode compiler when needed.
+Number ranges such as `18--65` follow the text's own direction, as in the PDF.
+An article's bibliography is headed in the document's language,
+as Figure and Table are.
 Babel and custom language setups show their current language but stay controlled
 in Source. Compiler and font configuration can also be edited there. Changing a
 document's language does not change the language default for new documents.
@@ -292,9 +455,11 @@ for this document's compiler.
 ### Find and replace
 
 Click the header search field or press Ctrl/Cmd+F. Type a query to show the
-match count and navigation arrows; Enter advances and Escape clears the search.
-Visual's **Document > Find and replace** opens the full bar under the writing
-toolbar, with Replace and Replace all.
+match count and navigation arrows; Enter advances, and Escape clears the search
+and returns to the text. Visual's **Document > Find & Replace** opens the full
+bar under the writing toolbar, with Replace and Replace all. The menu items
+**Find & Replace** and **Symbols & structures** have the same names and shortcuts
+as in the Markdown editor.
 
 Visual search covers text in the main document editor. It does not search every
 visible field: titles, captions, table cells and other nested object fields are
@@ -418,7 +583,20 @@ pan with horizontal trackpad gestures or Shift-wheel after clicking into them,
 without a scroll bar. Moving the caret follows the part being edited. Selection
 highlights stay attached to their contents during vertical and horizontal scrolling.
 
-Supported numbered equations show their number at the right edge. A reference
+Besides `equation`, `align` and `gather`, you can edit `multline`, `multline*`,
+`flalign`, `flalign*` and `displaymath` displays. An edit changes only the
+characters you typed; spacing, line breaks and other rows stay as written. A
+`multline` can switch between numbered and unnumbered but cannot become inline
+or another kind of display. `alignat`, `eqnarray`, displays with a `%` comment
+inside, displays with `\intertext`, and a `subequations` group holding one display
+are shown with their numbers, but only Source changes them. Selecting one selects
+it for copying or deleting; it does not open the equation editor. A `subequations`
+group with more than one display stays as source. `$$ … $$` inside a paragraph
+shows as its own display when it closes in the same paragraph.
+
+Supported numbered equations show their number at the right edge. A `multline`
+takes one number on its last line; `subequations` numbers its rows 2a, 2b, and
+its own label refers to 2. A reference
 such as `\eqref{eq:sum}` shows the matching number in parentheses; `\ref` omits
 the parentheses. Click a resolved reference to jump to the equation and briefly
 highlight it. Its target remains editable in the existing footer. Unnumbered
@@ -553,6 +731,79 @@ included file. Optional/default arguments, conditional or recursive definitions,
 paired-delimiter declarations and commands requiring TeX execution remain
 controlled in Source and PDF.
 
+A definition in the body, after `\begin{document}`, no longer turns the rest of
+the paper into source. This covers a line, or a run of lines, of `\newcommand`,
+`\renewcommand`, `\providecommand`, `\def`, `\let`, `\DeclareMathOperator`,
+`\setcounter` or `\addtocounter`, also between `\makeatletter` and
+`\makeatother`. The run shows as one small piece that prints nothing, as in the
+PDF, and the passages after it draw as before. Visual edits never change or
+remove it: Backspace next to it selects it, and Enter shows its source, where you
+can change or delete it. Names that only shape the printed page, such as
+`\thesection`, `\chaptername`, running heads or page styles, change nothing in
+Visual. A name defined as plain text or an operator shows as a piece where it is
+used; from the first use of any other name it defines, such as
+`\newcommand{\strong}{\bfseries}`, the rest of the paper shows as source. A
+command without arguments that only draws a picture or a box makes just the
+passage that uses it source. A use
+counts wherever the name runs: inside another of your macros, through
+`\csname`, or as an environment's `\begin` and `\end`. After a counter change or
+a redefined `\the…` number, Visual numbers no later headings or equations; the PDF
+shows them. Definitions that change TeX syntax, such as `\catcode`, an unclosed
+`\makeatletter`, a definition inside a `\begingroup` or inside an argument, a
+definition whose replacement itself defines, copies or changes a counter (from
+its first use when `\newcommand` creates the name), an
+internal `@` command the run does not save and restore, or one that redefines a
+command Visual reads, such as `\section`, still show everything after them as
+source. So do `\obeylines` and `\obeyspaces` outside a
+group, since every later line end or space then prints.
+
+A command Visual cannot draw no longer turns its whole paragraph into source when
+its arguments are known: a call such as `\SI{3}{\metre}`, `\qty{4}{\second}`,
+`\todo{…}`, `\gls{…}`, `\ac{…}`, `\hl{…}`, `\added{…}` or a command your
+preamble defines with a fixed number of arguments shows as a small piece of its
+exact LaTeX inside an editable paragraph. Text around it edits normally. The piece
+itself changes only on purpose: Backspace or Delete next to it selects it and a
+second press deletes it; Enter (or clicking it again) opens its LaTeX, where
+Ctrl/Cmd+Enter or Apply writes it and Escape or Cancel discards it. **Open Source**
+in a selected piece's footer shows its exact LaTeX in Source. A piece moves
+whole: select it, then cut it and paste it elsewhere, or drag it. Only its own
+LaTeX moves, and the text it passes keeps its spelling, spaces and comments; of
+two identical pieces, the selected one moves. Pasted LaTeX may bring new pieces
+when it reads back exactly as pasted. A whole list item moves the same way:
+select one item, or from the start of one item to the start of a later one, and
+cut, copy, paste or drag it between the items of a list of the same kind. Each
+item keeps its own opening, such as `\item[…]`, `\question[5]` or
+`\CorrectChoice`; into a list of another kind nothing is written. Visual still
+refuses an edit that would change a piece inside, format across it or join text
+to it (a cut or drag that would join a command such as `\LaTeX` to the word
+after it included), a paste that would define a label key a second time (by
+`\label`, `\label[type]` or a listing's `label=`), a table pasted into a table
+cell or caption, and pasted LaTeX it would keep as source; make those in Source.
+A label key defined twice numbers no reference to it, and while the project has
+an `\input` Visual cannot follow, references show their keys, not numbers. Replace skips matches that include a
+piece. Copying whole paragraphs copies their exact LaTeX, comments included. A command whose package is not
+loaded, whose arguments cannot be bounded, or that is redefined elsewhere keeps
+its paragraph as source. Pieces appear in body paragraphs and list items; in
+headings, captions, notes and table cells the field stays source. Apply and
+Delete work in two-column papers. Where the same LaTeX appears more than once in a
+paragraph Visual cannot fully read, such as one with an inline listing, Apply and
+Delete are refused when another copy could be the one changed; edit it in Source.
+
+Kernel and package commands inside a paragraph are read the same way: `\mbox`,
+`\makebox`, `\raisebox`, `\linebreak`, `\nocite`, the `cleveref`, `varioref`,
+`natbib` and `biblatex` reference and citation forms, `\enquote` and the like show
+as pieces, and a command the document class provides, such as `\fillin` in `exam`,
+counts as loaded. `\figurename`, `\tablename` and the other English names show
+their text, or the text your preamble gives them; when the document declares
+another language, which it can switch to, they stay pieces. `\TeX`, `\LaTeX`, `\LaTeXe`, `\@`, `\/` and `\-` print as they do
+in the PDF. As in the PDF, the space after a command name is skipped: with
+`\newcommand{\foo}{Foo}`, `\foo test` reads "Footest". A space typed there is
+saved as `\foo {} test`, so that it prints. A preamble command with arguments whose definition is plain text, such
+as `\newcommand{\en}[1]{\textenglish{#1}}`, shows its text in place, protected
+like a piece; `\lr{…}` and `\rl{…}` set their text left to right or right to left.
+A definition with an optional argument or one Visual cannot read keeps the call as
+a piece.
+
 <a id="insert-document-elements"></a>
 
 <a id="configure-objects"></a>
@@ -581,11 +832,32 @@ and explicitly chosen templates retain their content.
 
 ### Tables
 
-Common `tabular`, `tabularx`, `tabulary` and `longtable` structures have visual
-editors. Click a cell, including its blank space, to edit it. Clicking existing
+Tables in `tabular`, `tabular*`, `tabularx`, `tabulary`, `longtable`,
+`xltabular` and `supertabular` open in Visual, including tables inside
+`\resizebox`, `\scalebox`, `adjustbox`, `threeparttable`, `sidewaystable`,
+`table*` or `\begin{center}`, with size and spacing declarations around them.
+Column types such as siunitx `S`, `*{3}{c}`, `@{}`, `>{…}`, `p{…}`, `X`, `D` and
+letters defined with `\newcolumntype` are read as written; booktabs rules,
+`\cmidrule`, `\hhline`, `\hline`, `\cline`, `\multicolumn` and `\multirow`
+are drawn over the columns they cover, with any rule width written, and kept.
+Row spacing such as `\\[4pt]` and `\addlinespace` is kept but not drawn. A
+table whose rule runs through part of a merged cell, or that prints text
+between rows, stays in Source. Notes of a `threeparttable` appear under the
+table, with their markers raised. A cell that holds something Visual cannot
+edit in place, such as a comment, an unknown command, literal code such as
+`\verb` or a nested table, is shown read-only while the other cells stay
+editable; edit it in Source. `&` and `\\` inside braces, maths, literal code
+or a comment do not split cells. Editing a cell, or adding, deleting or moving
+a row or column, changes only those bytes of the source. When LaTeX would read
+the table differently after such a change, or a locked cell would move, the
+change is refused and the source is unchanged. Click a cell, including its blank space, to edit it. Clicking existing
 text keeps normal caret placement and selection. Type directly in cells and use
-Tab to move through the grid. At the last cell, Tab adds a row when
-structural editing is available; otherwise it leaves the table. The
+Tab to move through the grid. In a wide table, the table scrolls sideways
+to show the cell you move to. At the last cell, Tab adds a row when
+structural editing is available; otherwise it leaves the table. Up and Down
+move between lines inside a cell, and from its first or last line to the cell
+above or below in the same column, past covered and read-only cells. Above the
+first row or below the last they leave the table; they never add a row. The
 footer offers **Rows & columns**, **Cells**, **Appearance**, and **Caption**
 directly. Rows & columns inserts, deletes and moves rows or columns;
 Cells merges or splits cells, retaining supported cell content. Appearance uses standard menus for rules, widths,
@@ -631,7 +903,7 @@ calls. Structural changes to these imported tables remain in Source. Exact
 break positions and more complex template expansion require the compiled PDF.
 
 Ordinary supported cell, caption and label edits target their corresponding
-source ranges. Structural operations deliberately normalize only the supported table's
+source ranges. Width, style and header changes deliberately normalize only the supported table's
 `tabular` region so that its dimensions, column specification, and rules remain
 consistent; surrounding source outside the supported operation is retained. Imported `tabular` tables
 with simple `l`, `c`, and `r` columns can also edit plain cell contents inside
@@ -692,11 +964,24 @@ not delete its image file. Standard image figures show **Replace**, **Appearance
 **Caption**, and a compact **Label** field for captioned figures directly in the
 footer. Replace chooses a project image or imports a PNG/JPEG while preserving
 the caption and settings. Appearance groups width, alignment, caption position
-and page placement. Caption adds or focuses its text on paper; clearing it
-removes the caption command, figure number and label, and both can be added again.
+and page placement. Caption adds or focuses its text on paper. Deleting all of
+a figure caption's text leaves an empty caption; Backspace or Delete in the
+already-empty caption then removes the caption command, figure number and label,
+closes its editing area and returns focus to the figure. Both can be added again.
+Removing a caption or clearing a label cuts only that command. A caption with
+math, `\ref`, `\cite` or formatting is edited on paper, and only the typed text
+changes in source. A caption that contains a comment or a command Visual cannot
+draw is shown read-only; the image and label stay editable. A label written
+inside the caption stays there; rename it in Source. A comment after
+`\includegraphics` no longer turns the figure into source.
 Labels commit on Enter or blur and reject invalid or duplicate keys.
-Backspace or Delete in an already-empty caption closes its editing area and
-returns focus to the figure; the same behavior returns to a table from its caption.
+A figure or table caption with a short version for the list of figures
+(`\caption[Short]{Long}`) edits its long caption and keeps the short one, which
+the list of figures or tables shows. Width, alignment, placement and label
+changes leave the caption as written; moving such a caption above or below the
+image is done in Source.
+Backspace or Delete in an already-empty table caption closes its editing area and
+returns focus to the table.
 
 Imported figures can also display editable framed text, literal rotations, and
 side-by-side `subfigure` panels. A one-argument preamble command wrapping a
@@ -741,7 +1026,9 @@ Block insertion preserves the surrounding text. Selecting ordinary prose before
 choosing a theorem wraps that selection; with a caret inside an existing theorem,
 a new theorem is inserted after it. Unsupported selections ask you to use ordinary
 text or Source. Edit statement prose, math and references on paper, with title and
-structural options in the footer. Missing standard statement declarations are
+structural options in the footer. A formula that uses a command Visual cannot
+edit is shown as usual but changes only in Source; it can be deleted, and the rest
+of the statement stays editable. Missing standard statement declarations are
 added using the existing source adapter; custom definitions remain in Source.
 
 Theorem bodies use the same root macro setup, including commands such as `\R`
@@ -770,6 +1057,17 @@ Simple zero-argument `\newenvironment` quote wrappers, such as a `note` containi
 content while preserving the custom environment name. More complex definitions
 retain exact-source editing and compiler rendering in PDF.
 
+Other environments Visual has no rule for, such as an `exercise`, `explain` or a
+size environment like `\begin{small}`, open as a quiet box: a thin line at the
+side and the environment's name as a small label. Its text edits on paper like
+any other text, and Enter at its end stays inside. The `\begin` and `\end` lines,
+with their options, never change in Visual; change them in Source. Select the box
+to delete it or copy its source whole; cut and paste it in Source. An environment whose content is not ordinary text,
+such as a table-like grid or rows ended by `\\`, verbatim text, text inside a
+condition, or a definition that changes TeX's rules, stays as source. So do
+solution and answer environments, which a class such as exam may print as blank
+lines or leave out.
+
 Grouped legacy math-font commands such as `K_{\rm LQR}` remain usable in
 supported statement bodies. References in proof headings can navigate to their
 targets. Some rich objects whose content depends on root-only declarations can display
@@ -778,18 +1076,38 @@ cannot preserve the object's setup.
 
 ### Code and literal text
 
-Inline `\verb` text and `verbatim` blocks are editable directly on the page.
+Inline `\verb`, `\lstinline` and `\mintinline` text and `verbatim`, `Verbatim`
+(fancyvrb) and `minted` blocks are editable directly on the page.
 Their contents remain literal: commands, percent signs and braces are printed,
 without creating headings, equations or comments. Code edits preserve the
-surrounding LaTeX delimiters.
+surrounding LaTeX delimiters and change only the lines you edit, each keeping its
+own line ending. Text that would end the block early, such as its own
+`\end{verbatim}`, is refused, and a brace-delimited `\lstinline` never gains a
+`}`. Inline code in a heading, caption or other command argument keeps its
+delimiter; an edit that would need a new one is refused.
+
+Code in which TeX still reads commands (escape characters, `escapeinside`,
+`mathescape`, `texcl`, fancyvrb `commandchars`, from local options, a style, or
+`\lstset`, `\fvset` or `\setminted` settings, including ones earlier in the body) is
+shown on the page but locked: its text cannot be edited in Visual, while the text
+around it can. Only blocks that print some of their lines (`firstline`, `lastline`,
+`linerange`) open as source, because the page would show lines the PDF leaves out.
+Inline code whose end Visual cannot find leaves label renaming and Visual page
+loading to Source.
 
 `lstlisting` code and plain captions are also editable on the page. Visual reads
 supported root-preamble `\lstset` settings and local listing options for language,
 font size, syntax colors, frames, wrapping and line numbers. Captions appear as
 **Listing 1: …** above or below the code according to `captionpos`. Highlighting
 uses the editor's existing language parsers; no external highlighter is launched.
-Unsupported listing styles retain exact-source fallback. Visual approximates
-the listing layout; the compiled PDF remains authoritative.
+Listing styles and options Visual does not model are kept in the source and the
+code is shown with the options it does model. `minted` blocks show
+their language's highlighting, line numbers and frame; inside a `listing` float
+they show the float's numbered caption. A caption Visual cannot edit exactly,
+such as one with a formula, is shown but locked. Code included from a file with
+`\inputminted`, `\lstinputlisting` or `\VerbatimInput` shows the file's path; an
+included listing with a caption shows its numbered caption too.
+Visual approximates the listing layout; the compiled PDF remains authoritative.
 
 The code footer shows **Language**, **Appearance**, **Caption**, and a compact
 **Label** for captioned listings. Language has search and retains the imported
@@ -799,15 +1117,22 @@ focuses editing on paper; clearing it removes the listing number and label, and
 another Backspace/Delete in the empty caption returns to the code. Labels use
 the shared duplicate checks and single-file reference renaming; references navigate
 to the listing. Literal `verbatim` blocks remain editable without listing controls.
+Copying a whole code block copies its exact LaTeX source.
 
 ### Algorithms
 
-Standard `algorithm` / `algpseudocode` blocks show their caption, line numbers,
-indentation, keywords and comments. Edit prose, formulas, comments and captions
+Standard `algorithm` / `algpseudocode` blocks, uppercase `algorithmic` (`\STATE`)
+and `algorithm2e` blocks show their caption, line numbers, indentation, keywords
+and comments. Procedures, functions and calls are shown too. Edit prose, formulas, comments and captions
 directly on paper. Press Enter in a step, or use **Steps → Insert** in the footer,
-to add a step, return, input/output, condition or loop. Insert creates new content;
+to add a step, return, input/output, condition or loop. `\Input` and `\Output`
+lines declared in the preamble with `\algnewcommand` show as unnumbered
+"Input:" and "Output:" lines. Insert creates new content;
 Wrap encloses existing steps. Steps also groups comments, branches, movement and
-Delete step; opening and closing lines stay paired. Backspace or Delete on an empty
+Delete step; opening and closing lines stay paired, including a procedure or function
+with its end. Steps acts on exactly the steps you selected, even when two read the
+same, and leaves comments, blank lines and indentation where they are. Keywords
+and other locked pieces cannot be removed by editing the text around them. Backspace or Delete on an empty
 opening or closing line removes its wrapper while retaining the contents, including
 conditions and comments. Appearance contains a Line numbers toggle and placement.
 Turning line numbers on numbers every line. Caption focuses its text
@@ -816,7 +1141,13 @@ another delete in the empty field returns the caret to the body. Captioned float
 show a compact Label field with duplicate checking and single-file reference
 renaming. Existing algorithm references navigate to the numbered float.
 Standalone `algorithmic` blocks show Steps and Appearance with line-number settings,
-without float placement, captions or labels. Unsupported pseudocode remains available in Source.
+without float placement, captions or labels. In `algorithm2e` blocks you edit the
+text of each line, the caption and the placement; add or remove lines in Source.
+They show `end` lines and semicolons only where the compiled PDF prints them
+(`noend`, `vlined`, `\DontPrintSemicolon`), `\tcc` comments as `/* … */`, and a
+program declared with `\SetKwProg` with its own keyword, punctuation and end text.
+Unsupported pseudocode remains available in Source. Copying a whole algorithm
+copies its exact LaTeX source.
 
 Algorithms can retain a size declaration such as `\small` before their steps.
 
@@ -871,6 +1202,62 @@ alignment. Side-by-side panel rows expose **Layout** with width ratios and spaci
 Spacing edits preserve panel widths; width edits preserve their original gaps.
 Imported mixed width units stay editable per panel instead of guessing ratios.
 
+### Slides and posters
+
+Beamer decks open in Visual with one card per frame. The card has the
+frame's shape: 4:3 by default, or the `aspectratio` class option such as
+`aspectratio=169`. It grows when a frame holds more than fits. Frame titles
+and subtitles are editable, whether they are written as `{Title}{Subtitle}`
+after `\begin{frame}`, with `\frametitle` and `\framesubtitle`, or inside
+`\frame{…}`. Editing a title changes only its text and keeps the form you used.
+Frame options such as `[fragile]`, `[t]` or `[plain]` are kept, and `[t]`
+places the content at the top of the card as it does on the slide.
+
+Inside a frame you can edit text, lists and code as elsewhere in Visual.
+`columns` appear side by side at their widths, and `block`, `alertblock` and
+`exampleblock` appear as boxes with an editable title and body. `\alert` text
+is red, `\structure` text is emphasized, and speaker notes written with
+`\note{…}` appear as quiet editable text in their frame.
+
+Overlays are kept exactly. Content of `\only`, `\uncover`, `\visible` and
+overlay environments such as `overprint` stays visible and editable, with a
+faint dotted underline. `\pause` and `\onslide` show as small markers, and
+`\alt` shows its alternatives side by side. Item specifications such as
+`\item<2->` stay with their item, a list's default such as `[<+->]` stays with
+the list, and a block's specification may come before or after its title. Visual never moves or rewrites these commands, and it
+refuses an edit that would delete one, move one past the text around it, or
+join two reveals written side by side. A frame, block or column the
+presentation does not print, such as one marked `<article>`, shows as locked
+source.
+
+`\titlepage` and `\tableofcontents` show the title page and the list of
+sections but are not edited there. Edit `\title`, `\author` and the other
+title fields, or the section headings, instead. Theme and set-up commands such
+as `\usetheme`, `\setbeamertemplate` and `\mode` appear as short locked source
+lines. A frame wrapper defined in the same file, such as
+`\newenvironment{myframe}{\begin{frame}}{\end{frame}}`, opens as a frame too,
+with any overlay specification its definition gives the frame.
+Posters made with `beamerposter` open as one card with their columns and
+blocks. The card is landscape A0 unless the package options say
+`orientation=portrait`, or give both sides with `size=custom`.
+
+Something Visual cannot read inside a frame, such as a theme's own command,
+is locked by itself and the rest of the frame stays editable.
+
+Theorems, lemmas, definitions, examples and proofs inserted in a deck use the
+environments Beamer already provides, so Visual adds no declarations for them.
+The class option `notheorems` leaves out Beamer's theorems but keeps its proof,
+and `noamsthm` leaves out both; inserting one of those then adds its
+declaration as in other documents.
+
+### Letters
+
+A `letter` in the letter class shows the sender's `\address` and the date on
+the right, the recipient below, then the letter. `\opening`, `\closing` with the
+`\signature` under it, `\cc`, `\encl` and `\ps` appear where they stand; type in
+one to change only its text. A line holding commands is shown and locked, and
+the recipient and the `\begin{letter}` line are edited in Source.
+
 ### Repeated document content
 
 Visual can display a simple document-level counter loop with up to 100 iterations,
@@ -899,14 +1286,27 @@ configured. A known citation key or reference label can also be entered directly
 The compiler determines final citation text and reference numbers.
 
 For a standard manual `thebibliography`, Visual displays a References heading
-and bracketed entry labels, preserving supported emphasis and punctuation.
+and bracketed entry labels, preserving supported emphasis and punctuation. Type
+in an entry to change its text; its `\bibitem` label, key, spacing and the
+comments around it stay as written. An entry with a comment inside its text, or
+content Visual cannot edit in place, is shown and locked.
 Ordinary `\cite` commands display linked labels, including multiple keys and a
-plain optional note. Click a citation number to visit its entry. Citation keys
+plain optional note. natbib and biblatex forms such as `\citealp`, `\autocite`,
+`\footcite` and starred commands like `\citep*` are shown the same way. Click a
+citation number to visit its entry. Citation keys
 remain editable through the footer's **References** menu; search to add entries,
 reorder them, or remove a key from a multi-entry citation. **Form** offers styles
 supported by the document's packages; **Note** edits a plain prefix/page note.
-Cross-references have a searchable **Target** menu. Package-specific citation styles
+Each of these changes only its own part of the command: the star, spacing, the
+other note and the separators between keys stay as written.
+Cross-references, including `\cref` and `\Cref`, have a searchable **Target**
+menu for a reference with one key. A reference to several targets, or with a
+comment in its argument, keeps its source and has no **Target** choice. Package-specific citation styles
 remain compiler-owned. Bibliographies have no separate footer.
+`\printbibliography` shows the bibliography heading; its biblatex entries appear
+only in the PDF. With options such as `heading=none` or `title=`, it is kept for
+the compiler, like `\printindex`, `\printglossary` and `\appendix`, without a
+box of source on the page.
 Open **Document > References** to search, add, edit and remove entries in a side
 panel. It reads the first 24 explicitly linked `.bib` files and existing `\bibitem` lists;
 use Source for bibliography files beyond that panel limit. These files remain
@@ -968,13 +1368,21 @@ workflow. See [Library](./sources.md).
 
 ### Links and document references
 
-Links use `\href` and the document's hyperlink setup. Click an existing link to
+Links use `\href` and the document's hyperlink setup; a link inserted without
+its own text is written `\url{…}`, which needs no package when `url` or
+`hyperref` is loaded. A label with formatting is kept as the `\href` text. In
+ordinary text an address may contain `#` and `%`, written as typed inside
+`\url`. Links look as in the PDF: coloured with `colorlinks`, framed (cyan for
+addresses, red for internal links and green for citations) with plain
+`hyperref`, and plain with `hidelinks` or `draft`. Frame colours set with options
+such as `allbordercolors` are followed, and a frame is as many pixels wide as the
+width `pdfborder` gives, so `pdfborder={0 0 4}` draws 4 px. Click an existing link to
 edit its plain label on paper. **Text** activates the same editor, and **Address**
 opens a compact field with Apply; incomplete addresses remain local drafts. Formatted labels keep their LaTeX and are edited in Source. Imported `\hyperref[label]{text}` and
 `\hyperlink{name}{text}` navigate to a labelled section or other supported target,
 including a literal `\hypertarget{name}{text}`. Section references display their
 number, and `\pageref` displays the target's page in the last matching PDF
-build, or the label in brackets without one. These commands retain their source syntax during supported edits. Links read as ordinary document text.
+build, or the label in brackets without one. These commands retain their source syntax during supported edits.
 
 ### Footnotes
 
@@ -987,6 +1395,14 @@ paragraph. Enter or Escape finishes editing and returns to surrounding text.
 Unsupported note bodies remain editable in Source. Prose formatting such
 as emphasis is shown in the note. Custom counters and unsupported note bodies
 remain approximate or show source fallback; PDF pagination remains authoritative.
+
+A numbered footnote such as `\footnote[2]{…}` shows its own number and keeps it
+when you edit its text; later footnotes continue as in the PDF. A value that is
+not a plain number shows no number. `\footnotemark`, `\footnotetext` and
+`\marginpar` appear as small note pieces in the paragraph; the text around them
+stays editable, and their own text is edited in Source. A note piece moves
+whole by cut and paste or by drag, taking its comments with it. Formatting one
+is refused, and so is renaming a label used inside one.
 
 Visual does not split an oversized note across pages like TeX. For long notes,
 minipage-specific notes or custom counters, inspect the compiled PDF and edit the
@@ -1056,27 +1472,65 @@ Visual; selecting another view does not create another document. In Split with
 PDF selected, double-click a source line to locate it in the compiled PDF.
 
 Supported edits try to retain the original commands, include boundaries and
-unchanged source. Custom heading macros, formatting groups, paragraph boxes and
+unchanged source. An edit in a caption, table cell, description item, footnote,
+citation note or title changes only the text you changed, including on a later
+edit to the same field. When Visual cannot make the change that exactly, the edit
+is refused and the field keeps its text. A field whose text contains a comment
+opens read-only. Custom heading macros, formatting groups, paragraph boxes and
 supported float contents can retain their wrappers. This is a bounded LaTeX
 editor, not a complete interpreter or a guarantee of byte-for-byte preservation
 for every operation. Editing a range containing comments can move the comments
-within that range; deleting whitespace after an unknown control word can also
-change its TeX meaning. Check Source after edits around custom commands, comments
-or generated material.
+within that range. Deleting the space after a known command, or typing a letter
+right after it, adds `{}` so the command keeps its meaning, and Visual keeps
+text from joining a source piece. Check Source after edits around custom
+commands, comments or generated material.
+
+Layout commands standing on their own, such as `\footnotesize`, `\centering`,
+`\vspace{1ex}` or `\setlength{\parindent}{0pt}`, show as a small grey piece in
+place, and the text after them stays editable. Visual shows a size or alignment
+only where it certainly applies, such as a size command at the start of an environment or
+one that runs to the end of a document without headings. Elsewhere the text keeps its normal
+size, and the PDF shows the result. A layout command right after
+`\begin{document}`, such as `\setlength{\parskip}{1em}`, is such a piece too: the
+title, headings and text after it stay separate and editable.
+
+Commands that print nothing get the same small piece: `\linenumbers`,
+`\FloatBarrier`, `\nobreak`, `\medbreak` and the other break hints,
+`\selectlanguage`, `\hypersetup`, `\definecolor`, `\nocite`, `\pdfbookmark`,
+`\allowdisplaybreaks`, `\frontmatter`, `\mainmatter` and `\backmatter`, also with
+a comment after them. `\cleardoublepage` shows as a page break, like `\clearpage`.
+A `comment` environment (from the `comment` or `verbatim` package) shows as one
+folded piece; if the preamble makes it print, with `\includecomment` or a
+definition of its own, it stays source. So does one whose `\end{comment}` shares
+its line with other text, up to the line that holds `\end{comment}` alone.
 
 Visual can keep unsupported nested content as source while leaving separable
 surrounding text editable. Unsupported structures appear as protected source
 blocks. A document selection cannot delete across a protected preview/source
 block or an included-file boundary; use the owning Source file for that change.
+Typing at the very start or end of an included file, with or without a final
+line break, is saved to that file, also when it is the file you opened.
+Protected layout also keeps its order: an edit that would move a protected block
+or layout command past another, repeat one, or move text past a layout command is
+not applied. Inline pieces such as `\todo{…}` or `\marginpar{…}` are not layout:
+cutting, pasting or dragging one moves it, also past another piece, and an
+identical one can be pasted beside it. A selection that
+crosses the first or last line of a box, quote, column layout, centred group or
+slide is not applied either; select the whole box to delete it.
 Protection applies to those specific regions, not every possible unsupported
 TeX program.
 
 Click a source-only block to edit its source in place. **Apply LaTeX** and
-**Cancel** appear inside it; Ctrl/Cmd+Enter applies and Escape cancels. Apply
-checks whether the document changed underneath the draft. **Delete** in the
-block header explicitly removes the block and any open draft, with document
-undo. Resize its field down to one line when needed; longer text remains
+**Cancel** appear inside it; Ctrl/Cmd+Enter applies and Escape cancels, also
+after you have clicked back into the text. Apply checks whether the document
+changed underneath the draft. **Delete** in the block header explicitly removes
+the block and any open draft, with document undo. The arrow keys select a block,
+and Backspace or Delete then removes it, also undoable. Copying a selected block
+copies its LaTeX source, also into apps that paste rich text. Resize its field down to one line when needed; longer text remains
 scrollable. **Source** opens the owning file. These blocks have no object footer.
+Their LaTeX is shown left to right in a monospace face and one size, also on a
+title page or in right-to-left text; hold the pointer over a block to see why
+Visual keeps it as source.
 
 Edits that cannot be written back remain local and are marked unsaved. Resolve
 that state before building, exporting or leaving the document. Block insertion
@@ -1090,12 +1544,15 @@ Source and Visual use the same per-file document session and save queue, includi
 a chapter also open in another tab. Source updates from object/math fields are
 coalesced while typing and finished when leaving the field. Ctrl/Cmd+S requests
 an immediate save and, according to the compilation preference, a PDF build.
-Changing views does not create a separate saved document. Accepted source edits
-autosave. A failed save retries automatically; choosing Save requests another
-attempt without waiting for the retry delay. You can continue writing while an
-ordinary save retries. Visible text is not proof that it has reached the file.
+Changing views does not create a separate saved document. Scient saves accepted edits
+automatically. If an ordinary save fails, Scient keeps trying while you write.
+Choose **Save** to try immediately.
 
-The shared save notice explains a lasting failure and offers **Save a copy**.
+A save for a build or export stops on the first failure or conflict. Earlier
+files may already be saved. Open the affected file to check the draft and any
+outside changes. After a failed write, choose **Retry** in the save notice,
+save the file yourself or continue editing to resume saving. **Save a copy**
+lets you keep your work separately.
 It copies the accepted source; preserve any refused or unfinished field text
 separately. Use it while the original save problem is unresolved.
 **File status** in the file toolbar points you to that notice for its options.
@@ -1106,13 +1563,17 @@ independent backup; review a version before relying on it.
 If the file changes outside Scient while you have unsaved edits, Scient's
 ordinary save keeps your current accepted text and preserves the displaced
 version in file history. A document with no unsaved edits adopts the new file.
-**Use the other version** offers the displaced alternative. LaTeX does not use
+Choose **Review changes** to compare the two. **Use the other version** restores the previous text. LaTeX does not use
 Markdown's automatic block merge. This automatic choice is separate from
 Overleaf sync, where conflicts stop for an explicit decision.
 
 If the current file was deleted while the editor held unsaved text, the notice
-can offer **Save it again** to recreate it. Check the intended folder before
+can offer **Recreate file**. Check the intended folder before
 choosing that action. A failed recreation leaves the text in the editor.
+
+If Visual cannot save an edit in the middle of a burst of typing, choose
+**View** under **Unsaved text** to copy the later text too. If recovery storage
+is full, copy it before you close the document.
 
 If a Visual edit cannot synchronize to LaTeX, its notice can offer **Open Source**,
 **Keep draft** and **Discard draft**. Try correcting the edit or Undo while the
@@ -1133,11 +1594,22 @@ recovered copy beside the file; **Use recovered** replaces it only after that
 comparison. **Discard** removes the recovered copy. In a narrow footer, use the
 unsaved-work button to open the same comparison. When the recovered source can be
 parked safely, you can keep writing while the offer remains. Other recovery
-states pause editing until you use or discard it.
+states pause editing until you use or discard the recovered copy.
 
-For a document assembled from several files, recovery offers comparison and Copy;
-it cannot apply the recovered assembled document to all files automatically.
-Source and Split provide recovery for the individual file being edited. Linked
+If two paragraphs look the same but have different source comments, Visual
+may be unable to tell which one you edited. In that case, use **View** to
+copy the recovered text. The original file stays unchanged.
+
+If storage is full, Visual may show **Unsaved text** with editing paused.
+Choose **View** and copy the text you need. Once storage has room, choose
+**Retry** to bring the text back with its formatting. If storage is still full,
+nothing changes and you can try again. Check that you have saved the text
+elsewhere before choosing **Discard**. The document stays unchanged.
+
+For a document with several files, compare the recovered text and copy the
+parts you want to keep. If the project has changed, **View** may show each
+recovered file by name instead. You can still copy its text. To restore a
+single file, open it in Source or Split. Linked
 `.bib` source and References form drafts have no ordinary recovery offer after an
 app restart.
 
@@ -1180,17 +1652,45 @@ You can also state the root explicitly near the top of the included file:
 The path is relative to the file containing the comment. Scient compiles
 `main.tex` when you request Rebuild PDF. If no root can be found, open the main
 document or add the comment; Scient leaves the fragment unbuilt rather than
-compiling the wrong file.
+compiling the wrong file. If Scient cannot tell which documents include the file,
+for example because a document uses an input form the dependency scan does not
+read, the toolbar lists every document of the project.
+
+Until a root is chosen, Visual shows the file on its own. Its text is editable and
+saves to that file. Its includes stay in place as locked source, because which file
+they name depends on where the document is compiled.
 
 <a id="editing-included-chapters"></a>
 
 ### Edit included chapters
 
 Visual shows the assembled document from the same resolved root as PDF, even when
-Source is showing a chapter. Literal `\input`, `\include`, `\subfile`, `\import`
-and `\subimport` references are expanded in order, including nested files.
-Literal top-level `\includeonly` is supported and `\include` retains its page breaks. Edits save
-back to the file that owns the content; the original include commands stay intact.
+Source is showing a chapter. These commands are expanded in order, including nested
+files:
+
+- `\input`, braced or bare; a quoted bare name is read whole.
+- `\include`, `\subfile` and `\subfileinclude`.
+- The `import` package's `\import`, `\subimport`, their starred forms and the
+  `\inputfrom`/`\includefrom` family.
+
+Visual looks for a file in the project folder the way TeX does:
+
+- For `\input`, `name.tex` comes before the bare name; `\include` reads only `.tex`.
+- Files are found from the folder the document is compiled in. Inside an imported
+  file, the import folders come first, innermost first.
+- Names with spaces or non-Latin characters work. Paths are matched as written.
+- Folders TeX searches outside the project, such as the TeX distribution or
+  `TEXINPUTS`, are not read; an include of such a file stays in place.
+
+A chapter is editable only when Visual can tell from the text which file TeX reads:
+the path is written out, and exactly one file in the folders searched matches it.
+
+`\includeonly` chooses which chapters a build prints; it never changes which file
+`\include` reads, so Visual shows and edits every included chapter whatever it
+says. Edits save back to the file that owns the content; the original include commands
+stay intact. An edit that could equally belong to the end of one file and the start
+of another, such as deleting one of a run of equal letters at a chapter boundary, is
+refused rather than guessed.
 
 Visual uses the selected root document for page settings and image paths. If a
 supported insertion would need to change both a chapter and the root preamble,
@@ -1200,12 +1700,56 @@ revision check; save conflicts are reported, and build/export wait for pending
 file saves. Switching views keeps those saves active. A selection spanning multiple
 source files must be edited one file at a time.
 
-Detected missing files, cycles and unsupported includes can block Visual with an
-explanation. Arbitrary custom macros and packages loaded through external
-class/style files are not expanded by the visual editor.
+An include Visual cannot follow stays in its place as locked source and the rest
+of the document opens. This covers:
 
-Visual's include scanner is independent from TeX execution. Some inactive
-`\includeonly`, document-ending commands inside conditionals and commands inside
+- A file that is not there, or one the workspace cannot read.
+- A file with inline code Visual cannot read exactly.
+- A cycle.
+- An include inside a group, a loop or a condition other than a literal `\iftrue` or
+  `\iffalse`, up to the condition's `\fi`. An include in an `\iffalse` branch is not
+  read at all. The chapters after it still open, unless its file changes how includes
+  are read, cannot be read, or reads text Visual cannot follow.
+- A path that uses a macro.
+- A name that matches files in more than one of the folders searched.
+- A bare `\input name` inside an imported file, where TeX does not search the import
+  folders.
+- A chapter that one of the project's own packages also reads.
+- Every include of a project that may read includes differently: one that loads a
+  project package Visual cannot read, or where the document, a project package or a
+  file one reads sets `\input@path` or redefines or patches an include command. For a
+  `subfiles` chapter, its main document counts too. Packages installed with TeX are
+  not read, as TeX's own files are not, and do not count. Until every project package
+  is read, the chapters wait in place.
+- Includes past Visual's limits in a very large project.
+
+An `\end{document}` inside an included file ends the document there; later chapters
+are not shown.
+
+A file created later is read once it exists, including one TeX tries before the
+file it found. A chapter deleted while open, with nothing unsaved, is treated as not
+there and the rest of the document stays editable; one with unsaved edits keeps
+them. A root file too large to load, or one with inline code Visual cannot
+read exactly, keeps Visual from opening. Save always writes the file you are
+editing. Besides it, preparing a build saves only the root, the chapters Visual
+follows and the project packages the root preamble loads outright, and it stops at a
+file that cannot be read.
+
+Theorem-like environments and simple macros declared in the root preamble, in files
+it inputs before `\begin{document}`, in the main document of a `subfiles` chapter,
+and in `.sty` or `.cls` files of the project that the root loads apply to every
+chapter, including a chapter opened on its own. Visual reads those files for their
+declarations only and never changes them. `\newtheorem`, `\declaretheorem`,
+`\newmdtheoremenv` and their names, shared counters and styles are recognized when
+written literally; `\newtcbtheorem` statements stay locked. A statement numbered within a counter other
+than section or chapter is shown without a number. Only declarations a package
+makes plainly are read; its other code, such as conditional definitions or a
+redefined `abstract`, does not change what Visual shows. If the package later changes
+a name it declared in a way Visual does not read, Visual no longer takes that name
+from the package. A theorem titled with a macro, such as `\newtheorem{claim}{\claimname}`,
+shows the macro's value at the end of the preamble, where LaTeX reads it.
+
+Visual's include scanner is independent from TeX execution. Commands inside
 `filecontents` bodies can be misread: content may be omitted from Visual or a
 literal file-writing example can be mistaken for a dependency. The saved source
 is not necessarily truncated when the canvas is. For these projects, use Source
@@ -1376,13 +1920,15 @@ edits in included files, and waits for a running build to finish before requesti
 the latest source. On save is the default: Ctrl/Cmd+S saves and rebuilds from any
 view, and opening a stale PDF requests a build. Manual saves without compiling
 until you choose Rebuild. These preferences are remembered on this device.
-Before building, Scient asks
-open document fields to finish and waits for the root and included files to save,
-even if you have only used Source. Unresolved field input, save errors or conflicts
-must be resolved first. Preparation refuses while linked bibliography changes
-are unsaved; save them in References or their Source tab before continuing.
-Preparation does not save those bibliography files. The last successful PDF stays
-readable while building.
+
+Before building, Scient asks open fields to finish and saves the selected file,
+the root and the files it can identify as part of the document. It stops if a
+field still needs your attention. Save linked bibliography edits in References
+or Source. If Scient cannot tell exactly which files the compiler needs, an
+unsaved file elsewhere in the workspace can also delay the build. This can
+happen with figures, bibliographies and computed file names.
+The last successful PDF stays readable while building.
+
 A failed unchanged revision is not retried automatically; change the source or
 choose Rebuild. Compile errors leave the last successful PDF readable.
 

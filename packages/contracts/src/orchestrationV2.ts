@@ -75,6 +75,9 @@ export {
 // SCIENT-FORK:START — a notice can offer an Antigravity plugin sign-in.
 import { OrchestrationV2PluginSignIn } from "./scient/pluginSignIn.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — a thread move can carry only the conversation.
+import { ThreadHandoffConversationOnlyState } from "./scient/threadHandoff.ts";
+// SCIENT-FORK:END
 import {
   makeMessageForkItems,
   makeTurnItemBaseFields,
@@ -249,6 +252,9 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     continuationPrompt: Schema.optional(Schema.String),
     /** When the user accepted, as ISO text; a message after it keeps the thread here. */
     acceptedAt: Schema.optional(Schema.String),
+    // SCIENT-FORK:START
+    conversationOnly: ThreadHandoffConversationOnlyState,
+    // SCIENT-FORK:END
   }),
   Schema.Struct({
     state: Schema.Literal("departing"),
@@ -259,6 +265,9 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     continuationPrompt: Schema.optional(Schema.String),
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
     sentBundle: Schema.optionalKey(OrchestrationV2ThreadHandoffBundle),
+    // SCIENT-FORK:START
+    conversationOnly: ThreadHandoffConversationOnlyState,
+    // SCIENT-FORK:END
   }),
   Schema.Struct({
     state: Schema.Literal("departed"),
@@ -273,6 +282,9 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     environmentId: EnvironmentId,
     label: Schema.String,
     lastError: Schema.String,
+    // SCIENT-FORK:START — Try again offers the same kind of move.
+    conversationOnly: ThreadHandoffConversationOnlyState,
+    // SCIENT-FORK:END
   }),
 ]);
 export type OrchestrationV2ThreadHandoff = typeof OrchestrationV2ThreadHandoff.Type;
@@ -1462,8 +1474,9 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
     Schema.Struct({ ...PendingBackgroundTaskFields, kind: Schema.Literal("background_task") }),
   ],
   (kind) => Schema.Struct({ ...PendingBackgroundTaskFields, kind }),
-  ({ taskId, description, parentTaskId }) => ({
+  ({ taskId, runId, description, parentTaskId }) => ({
     taskId,
+    ...(runId === undefined ? {} : { runId }),
     ...(description === undefined ? {} : { description }),
     ...(parentTaskId === undefined ? {} : { parentTaskId }),
     kind: "background_task",
@@ -1565,6 +1578,7 @@ export const OrchestrationV2HistoricalMessage = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   runStatus: Schema.optional(Schema.String),
+  usageLimitResume: Schema.optional(Schema.Boolean),
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
   itemId: TurnItemId,
@@ -2120,6 +2134,8 @@ export const OrchestrationV2TurnItemStatus = Schema.Literals([
 
 export type OrchestrationV2TurnItemStatus = typeof OrchestrationV2TurnItemStatus.Type;
 
+export const OrchestrationV2FileOperation = Schema.Literals(["create", "edit", "delete", "move"]);
+
 export const OrchestrationV2FileChangeDetail = Schema.Struct({
   operation: TrimmedNonEmptyString,
   path: TrimmedNonEmptyString,
@@ -2457,12 +2473,15 @@ function turnItemSchema<
       diffStr: Schema.optional(Schema.String),
       oldStr: Schema.optional(Schema.String),
       newStr: Schema.optional(Schema.String),
+      /** Explicit single-file operation from tools without a per-file changes list. */
+      operation: Schema.optional(OrchestrationV2FileOperation),
       changes: Schema.optional(Schema.Array(OrchestrationV2FileChangeDetail)),
     }),
     Schema.Struct({
       ...base,
       type: Schema.Literal("command_execution"),
       input: Schema.String,
+      description: Schema.optional(Schema.String),
       output: Schema.optional(Schema.String),
       /** Set on the wire when output was withheld; fetch it with getTurnItem. */
       outputOmitted: Schema.optional(Schema.Boolean),
@@ -3824,6 +3843,7 @@ export const OrchestrationV2Command = Schema.Union([
         titleSeed: Schema.optional(TrimmedNonEmptyString),
         scheduledTaskId: Schema.optional(ScheduledTaskId),
         senderThreadId: Schema.optional(ThreadId),
+        linkedSender: Schema.optional(OrchestrationV2LinkedSender),
         // SCIENT-FORK:START — the opening turn's skill selection and source plan.
         selectedScientSkillNames: Schema.optional(SelectedScientSkillNames),
         sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
@@ -4273,6 +4293,8 @@ export const OrchestrationV2Command = Schema.Union([
     decision: Schema.optional(ProviderApprovalDecision),
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
+    /** Applies only when a message-mode answer starts a turn on an idle thread. */
+    modelSelection: Schema.optional(ModelSelection),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),
     /** Who answered, stamped by the server. Absent when the responder is unknown. */
     createdBy: Schema.optional(OrchestrationV2Actor),
@@ -4460,6 +4482,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     type: Schema.Literal("thread.pull-request-watch.checks-reopen"),
     commandId: CommandId,
     threadId: ThreadId,
+    /** A push may change the head. A CI rerun keeps it. */
+    afterPush: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request-watch.sync"),
@@ -4473,6 +4497,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
      * makes the read's answer describe the old head, so the cleared answer stays.
      */
     checksPendingBefore: Schema.optional(Schema.Boolean),
+    /** A second push can replace the first while checks are still unanswered. */
+    pushedAtBefore: Schema.optional(IsoDateTime),
     /** With `watch: null`, the state the ended watch keeps instead of its last saved one. */
     endedWatch: Schema.optional(ThreadPullRequestWatch),
     /** More watches of this thread recorded together, which `wake` also reports on. */
@@ -4483,6 +4509,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
           startedAt: IsoDateTime,
           watch: Schema.NullOr(ThreadPullRequestWatch),
           checksPendingBefore: Schema.optional(Schema.Boolean),
+          pushedAtBefore: Schema.optional(IsoDateTime),
           endedWatch: Schema.optional(ThreadPullRequestWatch),
           includesRemarks: Schema.optional(Schema.Boolean),
         }),
@@ -5229,6 +5256,8 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
       latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
       historyGapCursor: Schema.optionalKey(TrimmedNonEmptyString),
       turnItemsOmitLocalVisible: Schema.optionalKey(Schema.Literal(true)),
+      /** For linked thread views that opt in to reusing an unchanged snapshot. */
+      snapshotHash: Schema.optionalKey(Schema.String),
       idTable: IdTableMarker,
     }),
     Schema.Struct({

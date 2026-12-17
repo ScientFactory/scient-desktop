@@ -809,3 +809,99 @@ it.effect("a limit page after the password is a limit, never a refused password"
     expect(result.outcome).toBe("limited");
   }),
 );
+
+it.effect("stops pressing a sign-in link that keeps leading back to itself", () =>
+  Effect.gen(function* () {
+    const landing = { signInLink: "#link", signInLinkName: "log in" };
+    const signedIn = { signedIn: true };
+    // regression: Facebook's remembered-login page got ten presses of one link over a minute.
+    expect(yield* pressesLinks([landing])).toEqual({ outcome: "failed", presses: 2 });
+    // regression: the same loop behind a passkey prompt was never noticed.
+    expect(
+      yield* pressesLinks([
+        { challenge: "passkey", signInLink: "#link", signInLinkName: "enter your password" },
+      ]),
+    ).toEqual({ outcome: "failed", presses: 2 });
+    // One address and one place on the page, but another question each time: that goes on.
+    expect(
+      yield* pressesLinks([
+        landing,
+        landing,
+        { signInLink: "#link", signInLinkName: "use another account" },
+        signedIn,
+      ]),
+    ).toEqual({ outcome: "signed-in", presses: 3 });
+  }),
+);
+
+/** A sign-in on pages that only ever offer links: each press shows the next, the last one stays. */
+const pressesLinks = (pages: ReadonlyArray<object>) =>
+  Effect.gen(function* () {
+    const account: AccountSummary = {
+      accountId: AccountId.make("acc_fixture7"),
+      name: "Fixture",
+      details: { kind: "website", sites: ["example.com"], username: "fixture-user" },
+      secrets: { password: { source: { type: "scient" } } },
+      controls: defaultAccountControls("website"),
+      status: "ready",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const profileId = BrowserProfileId.make("default");
+    const status: PreviewAutomationStatus = {
+      available: true,
+      visible: false,
+      tabId: "tab-fixture",
+      url: "https://example.com",
+      title: null,
+      loading: false,
+      defaultProfileId: profileId,
+      profiles: [{ id: profileId, name: "Default" }],
+      tabs: [{ tabId: "tab-fixture", url: null, profileId, ownedByCaller: true }],
+    };
+    let presses = 0;
+    const broker = PreviewAutomationBroker.of({
+      connect: () => Effect.succeed(Stream.empty),
+      focusHost: () => Effect.void,
+      respond: () => Effect.void,
+      invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
+        Effect.sync(() => {
+          if (request.operation === "click") presses++;
+          if (request.operation !== "evaluate") return status as A;
+          return {
+            origin: "https://example.com",
+            url: `https://example.com/?try=${presses}`,
+            username: null,
+            password: null,
+            otp: null,
+            submit: null,
+            challenge: null,
+            signedIn: false,
+            ...pages[Math.min(presses, pages.length - 1)],
+          } as A;
+        }),
+    });
+    const scope = {
+      threadId: ThreadId.make("thread-fixture"),
+      projectId: ProjectId.make("project-fixture"),
+      unattended: true,
+    };
+    const { outcome } = yield* signIn(scope, account, {
+      password: Redacted.make("synthetic-password"),
+    }).pipe(
+      Effect.provideService(
+        AccountsService,
+        fakeAccounts({ profiles: [defaultBrowserProfileRecord(profileId)] }).service,
+      ),
+      Effect.provideService(PreviewAutomationBroker, broker),
+      Effect.provideService(AgentInvocationContext, {
+        ...scope,
+        environmentId: EnvironmentId.make("env-fixture"),
+        providerSessionId: "session-fixture",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        capabilities: new Set(["preview", "accounts"] as const),
+        issuedAt: 0,
+      }),
+    );
+    return { outcome, presses };
+  });

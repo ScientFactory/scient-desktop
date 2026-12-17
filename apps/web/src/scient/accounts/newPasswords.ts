@@ -21,6 +21,7 @@ import { toastManager } from "~/components/ui/toast";
 import { readThreadPreviewState } from "~/previewStateStore";
 import { runtimeTab, stillShows } from "./accountAutofill";
 import { accountsState } from "./accountsState";
+import { agentControlsTab } from "./accountsView";
 import { runQuietly } from "./quietCommands";
 
 export interface HeldPassword {
@@ -202,7 +203,7 @@ export async function fillStrongPassword(
   if (!(await stillShows(form.tabId, form.documentId, form.url))) return false;
   // The last check before typing: an agent that took the tab meanwhile gets nothing.
   const threadRef = { environmentId, threadId: ThreadId.make(tab.threadId) };
-  if (readThreadPreviewState(threadRef).sessions[tab.tabId]?.automationOwner !== undefined)
+  if (agentControlsTab(tab.threadId, readThreadPreviewState(threadRef).sessions[tab.tabId]))
     return false;
   // Accounts holds it before it is typed: against the login's password as it is now, and with
   // room for it (when too many wait, nothing is filled, and the person is told).

@@ -6,6 +6,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, onTestFinished, vi } from "vite-plus/test";
 import { it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
+import { TestClock } from "effect/testing";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -29,6 +31,7 @@ import {
   fill,
   fillMainHandler,
   forwardCapturedSignIn,
+  requestVaultMove,
   signedInSites,
   signOutKept,
   undoDeadlines,
@@ -294,6 +297,32 @@ function freshState() {
   onTestFinished(() => dir.remove());
   return dir.path;
 }
+
+it.effect("starts the restart deadline at confirmation and keeps the confirmed marker", () =>
+  Effect.gen(function* () {
+    const dir = freshState();
+    const file = NodePath.join(dir, "accounts-vault.bin");
+    const request = NodePath.join(dir, ".move-accounts-request");
+    const marker = Buffer.alloc(30, 1);
+    NodeFS.writeFileSync(file, marker);
+    expect(yield* requestVaultMove(file, request, () => Effect.succeed(false))).toBe(false);
+    expect(NodeFS.existsSync(request)).toBe(false);
+    const approved = yield* requestVaultMove(file, request, (legacy) =>
+      Effect.gen(function* () {
+        expect(legacy).toBe(true);
+        yield* TestClock.adjust("3 minutes");
+        // A later marker must not inherit approval for this one.
+        NodeFS.writeFileSync(file, Buffer.alloc(30));
+        return true;
+      }),
+    );
+    expect(approved).toBe(true);
+    const expires = (yield* Clock.currentTimeMillis) + 120000;
+    const hash = NodeCrypto.createHash("sha256").update(marker).digest("hex");
+    expect(yield* requestVaultMove(file, request, () => Effect.succeed(true))).toBe(false);
+    expect(NodeFS.readFileSync(request, "utf8")).toBe(String(expires) + " " + hash);
+  }),
+);
 
 /** Jars kept in memory behind a fake debugger, with faults a test can set. */
 function fillFixture(stateDir = freshState()) {

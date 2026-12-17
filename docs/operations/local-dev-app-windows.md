@@ -35,6 +35,10 @@ git status --short
 pnpm dev:desktop
 ```
 
+The terminal stays attached. The app leaves keyboard focus alone and keeps
+DevTools closed. See [testing without taking focus](./local-dev-app.md#testing-without-taking-focus)
+for parallel screenshots and the foreground option.
+
 Keep that terminal open; it owns the foreground runner and its logs. Read the
 selected ports and `baseDir` from the `[dev-runner]` output, and confirm the
 state belongs to this worktree before testing. Do not launch a second runner

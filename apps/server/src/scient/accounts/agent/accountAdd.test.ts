@@ -23,6 +23,8 @@ import { addSignIn, askForAccountKey, askForLoginSecret, cardEndedNote } from ".
 import { fakeAccounts } from "../Accounts.testkit.ts";
 
 const signIns = vi.hoisted(() => ({
+  /** The agent's call ended while its card was open. */
+  abandoned: false,
   calls: [] as unknown[],
   outcome: { outcome: "signed-in", message: undefined as string | undefined },
   universities: [] as Array<{ name: string; entityId: string; domain: string }>,
@@ -31,10 +33,16 @@ vi.mock("./guardedSignIn.ts", async () => {
   const { Effect: effects } = await import("effect");
   return {
     guardedSignIn: (request: unknown) =>
-      effects.sync(() => {
-        signIns.calls.push(request);
-        return { ...signIns.outcome, tabId: "tab-private" };
-      }),
+      effects
+        .sync(() => {
+          signIns.calls.push(request);
+          return { ...signIns.outcome, tabId: "tab-private" };
+        })
+        .pipe(
+          effects.andThen((ended) =>
+            signIns.abandoned ? effects.interrupt : effects.succeed(ended),
+          ),
+        ),
   };
 });
 vi.mock("../../papers/universityDirectory.ts", async () => {
@@ -309,6 +317,41 @@ it.effect("asks no one when nobody can answer, and keeps nothing when declined",
   }),
 );
 
+it.effect("drops the row it made for a sign-in the agent gave up on, as it made it", () =>
+  Effect.gen(function* () {
+    const dropped: string[] = [];
+    const fake = fakeAccounts();
+    const service = AccountsService.of({
+      ...fake.service,
+      save: (input) =>
+        fake.service.save(input).pipe(
+          Effect.andThen(fake.service.snapshot),
+          Effect.map(({ accounts }) => ({
+            accountId: accounts.at(-1)!.accountId,
+            account: accounts.at(-1)!,
+          })),
+        ),
+      // Renamed as soon as it was there.
+      snapshot: fake.service.snapshot.pipe(
+        Effect.map((now) => ({
+          ...now,
+          accounts: now.accounts.map((row) => ({ ...row, updatedAt: "2026-01-02T00:00:00.000Z" })),
+        })),
+      ),
+      discard: (accountId, seenAt) =>
+        Effect.sync(() => void dropped.push(`${accountId} ${seenAt}`)),
+    });
+    signIns.abandoned = true;
+    const input = { kind: "website", name: "GitHub", site: "github.com", reason: "r" } as const;
+    // regression: it was removed with an Undo, whatever it had become.
+    yield* signInWith({ ...fake, service }, input).pipe(
+      Effect.exit,
+      Effect.ensuring(Effect.sync(() => void (signIns.abandoned = false))),
+    );
+    expect(dropped).toEqual(["acc_saved_0001 2026-01-01T00:00:00.000Z"]);
+  }),
+);
+
 const signInWith = (
   fake: ReturnType<typeof fakeAccounts>,
   input: Parameters<typeof addSignIn>[1],
@@ -337,7 +380,7 @@ it.effect("uses the row already there, and reports one turned off or signed in",
     const input = { kind: "website", name: "GitHub", site: "github.com", reason: "r" } as const;
     yield* signInWith(fakeAccounts({ accounts: [session] }), input);
     expect(signIns.calls[0]).toMatchObject({ signIn: { accountId: session.accountId } });
-    expect(signIns.calls[0]).not.toMatchObject({ caller: { discardIfUnfinished: true } });
+    expect(signIns.calls[0]).not.toHaveProperty("caller.discardIfUnfinished");
     const signedIn = {
       ...session,
       signIn: { state: "signed-in", at: "2026-01-01T00:00:00Z" },

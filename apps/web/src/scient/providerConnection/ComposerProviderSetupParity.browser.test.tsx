@@ -62,7 +62,7 @@ const DRIVERS = [
   },
   {
     driver: "cursor",
-    name: "Cursor",
+    name: "Grok Build",
     methods: ["cursor_browser"],
     auth: { status: "authenticated", required: true, email: "me@example.com" },
   },
@@ -77,17 +77,6 @@ const DRIVERS = [
     name: "Droid",
     methods: ["droid_device_pairing"],
     auth: { status: "authenticated", required: true, email: "me@example.com" },
-  },
-  {
-    driver: "grok",
-    name: "Grok",
-    methods: ["grok_account", "grok_device_code"],
-    auth: {
-      status: "authenticated",
-      required: true,
-      type: "grok_account",
-      email: "me@example.com",
-    },
   },
   { driver: "pi", name: "Pi", methods: [], auth: { status: "unknown", required: false } },
 ] as const satisfies ReadonlyArray<{
@@ -340,7 +329,7 @@ describe.each(DRIVERS)("$name composer setup", (entry) => {
     const element = await view(_fixture, needsRepair(entry));
 
     expect(element.textContent).toContain(
-      entry.driver === "cursor" ? "Cursor needs attention" : `${runtimeName} needs repair`,
+      entry.driver === "cursor" ? "Grok Build needs attention" : `${runtimeName} needs repair`,
     );
     expect(element.textContent).toContain(SERVER_ERROR);
     expect(statusIcons(element)).toEqual(["warning"]);

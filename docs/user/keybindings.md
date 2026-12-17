@@ -344,6 +344,8 @@ focus. See [Organizing threads](./thread-sidebar.md) for how pinned threads are 
 - `thread.stop` (`Escape`): Interrupts the running turn when no dialog, menu, Find bar, or text input (except an empty composer) has focus.
 - `thread.popout` (desktop only) opens the thread in its own window or returns it to the main window. Enable **Settings → Labs → Thread pop-out windows** and assign a shortcut to use it.
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
+- `thread.previousTurn` / `thread.nextTurn` (unbound by default): Jumps to the previous or next prompt in the open thread, like the minimap arrows.
+- `thread.toggleRead` (unbound by default): Marks the focused thread's latest result read or unread.
 - `chat.citeSelection`: Cites the text selected in an assistant message, like clicking **Cite** (unbound by default).
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
 - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
@@ -409,9 +411,11 @@ closes the browser tab; rebind `rightPanel.close` and `terminal.close` to an ava
 shortcut such as `alt+w`.
 
 `mod+shift+t` reopens the last closed tab across the app, including files,
-diffs, pull requests, browsers, and devices, in the order you closed them.
+diffs, pull requests, browsers, and devices. Repeat for earlier tabs. In Scient
+Desktop, the focused window receives the tab. Right-click a tab to choose
+**Reopen closed tab** or pick an entry from **Recently closed**.
 A browser opens in a fresh session without its old page history. Incognito tabs
-can reopen until you reload or quit the app. This shortcut does not undo deleted work.
+can reopen in their original window until you reload or close it. This shortcut does not undo deleted work.
 Browsers also use it to reopen browser tabs; choose another binding in Settings
 if the browser takes it first.
 

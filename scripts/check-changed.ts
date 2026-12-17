@@ -29,6 +29,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -195,11 +196,10 @@ export const git = Effect.fn("checkChanged.git")(function* (
 });
 export const gitLines = (cwd: string, args: ReadonlyArray<string>) =>
   git(cwd, args).pipe(Effect.map((stdout) => stdout.toString().split("\n").filter(Boolean)));
-// SCIENT-FORK:START literal-git-paths
-// Paths listed with -z, split on NUL, so a filename containing a newline stays one path.
-export const gitPaths = (cwd: string, args: ReadonlyArray<string>) =>
-  git(cwd, args).pipe(Effect.map((stdout) => stdout.toString().split("\0").filter(Boolean)));
-// SCIENT-FORK:END literal-git-paths
+const gitPaths = (cwd: string, command: "diff" | "ls-files", args: ReadonlyArray<string>) =>
+  git(cwd, [command, "-z", ...args]).pipe(
+    Effect.map((stdout) => stdout.toString().split("\0").filter(Boolean)),
+  );
 
 // Ignored files that checks read: generated sources, declarations, and env files.
 const generatedInput = /(^|\/)\.(generated|astro)\//;
@@ -242,10 +242,7 @@ export const changedInputCategories = (
 export const ignoredCheckInputs = Effect.fn("checkChanged.ignoredCheckInputs")(function* (
   root: string,
 ) {
-  const list = (args: ReadonlyArray<string>) =>
-    git(root, ["ls-files", "-z", ...args]).pipe(
-      Effect.map((stdout) => stdout.toString().split("\0").filter(Boolean)),
-    );
+  const list = (args: ReadonlyArray<string>) => gitPaths(root, "ls-files", args);
   const ignored = ["--others", "--ignored", "--exclude-standard"];
   // `--directory` hides a directory where the index has a file; `-k` lists those.
   const [listed, replaced] = yield* Effect.all(
@@ -307,9 +304,11 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.(?:test|spec|story)\.[cm]?[jt]sx?$/;
 // CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
-const NODE_TEST = /^\.github[/\\]scripts[/\\]/;
-export const splitTests = (tests: Iterable<string>) => {
-  const all = [...new Set([...tests].map((file) => file.replaceAll("\\", "/")))];
+const NODE_TEST = /^\.github\/scripts\//;
+export const splitTests = (tests: Iterable<string>, platform: NodeJS.Platform) => {
+  const paths =
+    platform === "win32" ? Array.from(tests, (file) => file.replaceAll("\\", "/")) : tests;
+  const all = [...new Set(paths)];
   return {
     vitestTests: all.filter((file) => !NODE_TEST.test(file)),
     nodeTests: all.filter((file) => NODE_TEST.test(file)),
@@ -430,16 +429,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     () => 900,
   );
 
-  // SCIENT-FORK:START literal-git-paths
-  const lines = (...args: Array<string>) => gitPaths(root, args);
-  // SCIENT-FORK:END literal-git-paths
-
   const { ref, base } = yield* comparisonBase(root, input.ref);
   // --no-renames lists a rename as its old and new path, as CI does.
-  // SCIENT-FORK:START literal-git-paths
-  const changedFiles = lines("diff", "--name-only", "--no-renames", "-z", base, "--");
-  const untrackedFiles = lines("ls-files", "--others", "--exclude-standard", "-z");
-  // SCIENT-FORK:END literal-git-paths
+  const changedFiles = gitPaths(root, "diff", ["--name-only", "--no-renames", base, "--"]);
+  const untrackedFiles = gitPaths(root, "ls-files", ["--others", "--exclude-standard"]);
   const listChangedFiles = Effect.gen(function* () {
     return [...new Set([...(yield* changedFiles), ...(yield* untrackedFiles)])].sort();
   });
@@ -590,7 +583,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     const prefix = `${path.basename(file).replace(CODE, "")}.`;
     for (const entry of yield* fs.readDirectory(inRoot(dir))) {
       if (entry.startsWith(prefix) && TEST.test(entry)) {
-        tests.add(path.join(dir, entry).replaceAll("\\", "/"));
+        tests.add(path.join(dir, entry));
       }
     }
   }
@@ -604,7 +597,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // SCIENT-FORK:END
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
-  const scriptTests = new Set(splitTests(tests).nodeTests);
+  const scriptTests = new Set(splitTests(tests, platform).nodeTests);
 
   // React Compiler coverage compiles every client source file, so run only the
   // changed files' cases, in one extra step: a -t filter in the main test step
@@ -676,7 +669,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       for (const pkg of packages) yield* copy(`${pkg.dir}/package.json`);
       const modulesDir = "apps/mobile/modules";
       if (yield* fs.exists(inRoot(modulesDir))) {
-        for (const entry of yield* fs.readDirectory(inRoot(modulesDir))) {
+        for (const entry of directoryCandidateNames(
+          yield* fs.readDirectoryEntries(inRoot(modulesDir)),
+        )) {
           const manifest = `${modulesDir}/${entry}/package.json`;
           if (yield* fs.exists(inRoot(manifest))) yield* copy(manifest);
         }
@@ -757,6 +752,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
+    ...(affected.includes("@t3tools/shared") || files.includes("scripts/generate-html-render.ts")
+      ? [command("HTML preview assets", ["run", "html-render:generate", "--check"])]
+      : []),
     ...(runI18n ? [command("i18n", ["run", "i18n:check"])] : []),
     ...(affected.length > 0
       ? [

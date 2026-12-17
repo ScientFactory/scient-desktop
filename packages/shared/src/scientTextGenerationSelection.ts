@@ -16,7 +16,6 @@ const TEXT_GENERATION_FALLBACK_DRIVERS = [
   "claudeAgent",
   "cursor",
   "droid",
-  "grok",
   "muse",
   "pi",
   "opencode",

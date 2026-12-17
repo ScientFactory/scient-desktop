@@ -24,6 +24,7 @@ const EXACT = new Set([
   "scripts/document-lab-office.mjs",
   "scripts/local-dev-app.mjs",
   "scripts/dev-app/host.mjs",
+  "scripts/dev-identity-transfer.mjs",
   "scripts/dev-identity.mjs",
   "scripts/stage-file-exchange.ts",
   "apps/desktop/scripts/dev-app-bundle.mjs",

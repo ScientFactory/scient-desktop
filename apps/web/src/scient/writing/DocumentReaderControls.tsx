@@ -35,7 +35,7 @@ import { cn } from "~/lib/utils";
 import { Popover, PopoverPopup } from "~/components/ui/popover";
 import { PanelTabNewWindowItem } from "../multiWindow/PanelTabNewWindowItem";
 import { ScientTooltip } from "../presentation/ScientTooltip";
-import { formatPdfZoom, parsePdfPageInput, stepPdfZoom } from "../pdf/pdfReaderModel";
+import { formatPdfZoom, parsePdfPageInput, applyPdfZoomStep } from "../pdf/pdfReaderModel";
 import { ReaderBarHostContext } from "./readerBarHost";
 import "./documentReaderControls.css";
 
@@ -90,6 +90,8 @@ export interface ReaderSearch {
   readonly onNavigate: (backwards: boolean) => void;
   /** Escape: forget the search. */
   readonly onClear: () => void;
+  /** Escape: give focus back to the document; without it the field only lets go of focus. */
+  readonly onLeave?: (() => void) | undefined;
   readonly onFocus?: (() => void) | undefined;
 }
 
@@ -151,7 +153,8 @@ function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
               event.stopPropagation();
               setExplained(false);
               if (searching) props.onClear();
-              else input.current?.blur();
+              if (props.onLeave) props.onLeave();
+              else if (!searching) input.current?.blur();
             }
           }}
         />
@@ -347,7 +350,7 @@ export function DocumentReaderControls(props: {
             : gt`Zoom out`
         }
         disabled={!props.ready}
-        onClick={() => props.onZoom(stepPdfZoom(props.scale, "out"))}
+        onClick={() => applyPdfZoomStep(props.scale, "out", props.onZoom)}
       >
         <Minus />
       </ReaderButton>
@@ -370,7 +373,7 @@ export function DocumentReaderControls(props: {
             : gt`Zoom in`
         }
         disabled={!props.ready}
-        onClick={() => props.onZoom(stepPdfZoom(props.scale, "in"))}
+        onClick={() => applyPdfZoomStep(props.scale, "in", props.onZoom)}
       >
         <Plus />
       </ReaderButton>
@@ -457,13 +460,13 @@ export function DocumentReaderControls(props: {
             <IfRowHidden selector=".scient-pdf-action-zoom-step">
               <DropdownMenuItem
                 disabled={!props.ready}
-                onClick={() => props.onZoom(stepPdfZoom(props.scale, "out"))}
+                onClick={() => applyPdfZoomStep(props.scale, "out", props.onZoom)}
               >
                 <ZoomOut /> <T>Zoom out</T>
               </DropdownMenuItem>
               <DropdownMenuItem
                 disabled={!props.ready}
-                onClick={() => props.onZoom(stepPdfZoom(props.scale, "in"))}
+                onClick={() => applyPdfZoomStep(props.scale, "in", props.onZoom)}
               >
                 <ZoomIn /> <T>Zoom in</T>
               </DropdownMenuItem>

@@ -1,6 +1,16 @@
 import {
+  Enrollment,
+  enrollHuji,
+  finishHujiTrial,
+  hujiClosedAt,
+  type HujiStage,
+} from "./hujiEnrollment.ts";
+import { previewOwner } from "../multiWindow/previewHostWindows.ts";
+// @effect-diagnostics nodeBuiltinImport:off -- Local restart request binds the vault marker to a native confirmation.
+import {
   AccountPageOffer,
   AccountSetupPage,
+  HujiTrialStop,
   BrowserProfileId,
   BrowserImportSourceId,
   ProfileOperationId,
@@ -11,6 +21,8 @@ import {
   type DesktopCapturedSignIn,
 } from "@t3tools/contracts";
 import * as Electron from "electron";
+import * as NodeFS from "node:fs";
+import * as NodeCrypto from "node:crypto";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -100,6 +112,7 @@ import { accountsOwner } from "./accountsOwner.ts";
 import { onGoogleActivity, readGoogleSessions } from "./googleSessions.ts";
 import { isPublicHttps, quietVisit } from "./quietVisit.ts";
 import * as Channels from "./protocol.ts";
+import { hasMacPermissionBundle, MacPermissions } from "../../permissions/MacPermissions.ts";
 import { appBundleOf, askForMessages, FULL_DISK_ACCESS_URL } from "./fullDiskAccess.ts";
 import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
 
@@ -134,6 +147,14 @@ const Capture = Schema.Struct({
   newPassword: Schema.optional(Value),
 });
 
+const decodeTrialResult = Schema.decodeUnknownOption(
+  Schema.Struct({
+    trialId: Schema.String,
+    success: Schema.Boolean,
+    stop: Schema.optionalKey(HujiTrialStop),
+  }),
+);
+const decodeEnrollment = Schema.decodeUnknownOption(Enrollment);
 const decodeFill = Schema.decodeUnknownOption(Fill);
 const decodeSites = Schema.decodeUnknownOption(Sites);
 const SignOut = Schema.Struct({
@@ -847,7 +868,7 @@ const browserConnection = Effect.fn("DesktopAccounts.browserConnection")(functio
 
 /**
  * Sign-in codes' one-click way to Full Disk Access, on the Mac that reads them: Messages is asked
- * once so macOS lists Scient, the pane opens, and Finder shows the app to drag in if it isn't.
+ * first so macOS lists Scient. The helper closes once Messages is readable.
  */
 const openFullDiskAccess = Effect.fn("DesktopAccounts.openFullDiskAccess")(function* (
   _raw: unknown,
@@ -855,15 +876,20 @@ const openFullDiskAccess = Effect.fn("DesktopAccounts.openFullDiskAccess")(funct
 ) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   if (!(yield* appWindowSender(event)) || environment.platform !== "darwin") return false;
-  yield* Effect.sync(() => askForMessages());
+  const owner = Electron.BrowserWindow.getFocusedWindow();
+  yield* Effect.promise(() => askForMessages());
   const opened = yield* Effect.promise(() =>
     Electron.shell.openExternal(FULL_DISK_ACCESS_URL).then(
       () => true,
       () => false,
     ),
   );
-  const bundle = appBundleOf(process.execPath);
-  if (bundle !== undefined) yield* Effect.sync(() => Electron.shell.showItemInFolder(bundle));
+  if (opened && hasMacPermissionBundle(environment)) {
+    yield* (yield* MacPermissions).showHelper("full-disk-access", owner, () => askForMessages());
+  } else {
+    const bundle = appBundleOf(process.execPath);
+    if (bundle !== undefined) yield* Effect.sync(() => Electron.shell.showItemInFolder(bundle));
+  }
   return opened;
 });
 
@@ -916,6 +942,33 @@ const decodeSite = Schema.decodeUnknownOption(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(253)),
 );
 
+export const requestVaultMove = Effect.fn("DesktopAccounts.requestVaultMove")(function* (
+  file: string,
+  request: string,
+  confirm: (legacy: boolean) => Effect.Effect<boolean>,
+) {
+  const marker = yield* Effect.try({
+    try: () => NodeFS.readFileSync(file),
+    catch: unavailable,
+  }).pipe(Effect.option);
+  if (Option.isNone(marker) || marker.value.length !== 30) return false;
+  const version = marker.value[0];
+  if (version !== 0 && version !== 1) return false;
+  if (!(yield* confirm(version === 1))) return false;
+  // The restart window begins at confirmation, even if the dialog sat open for minutes.
+  const now = yield* Clock.currentTimeMillis;
+  const hash = NodeCrypto.createHash("sha256").update(marker.value).digest("hex");
+  return yield* Effect.try({
+    try: () =>
+      NodeFS.writeFileSync(request, String(now + 120000) + " " + hash, {
+        mode: 0o600,
+        flag: "wx",
+        flush: true,
+      }),
+    catch: unavailable,
+  }).pipe(Effect.isSuccess);
+});
+
 export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(function* () {
   const ipc = yield* DesktopIpc;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -950,6 +1003,42 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
   yield* ipc.handle({ channel: Channels.BROWSER_CONNECTION, handler: browserConnection });
   yield* ipc.handle({ channel: Channels.OPEN_FULL_DISK_ACCESS, handler: openFullDiskAccess });
   yield* ipc.handle({ channel: Channels.RELAUNCH, handler: relaunch });
+  yield* ipc.handle({
+    channel: Channels.MOVE_VAULT,
+    handler: Effect.fn("DesktopAccounts.moveVault")(function* (
+      _raw: unknown,
+      event?: AccountsInvokeEvent,
+    ) {
+      if (!(yield* appWindowSender(event)) || (yield* HostProcess.Platform) !== "darwin")
+        return false;
+      const owner = Electron.BrowserWindow.getFocusedWindow();
+      if (!owner || owner.webContents.id !== event?.sender.id) return false;
+      const file = environment.path.join(environment.stateDir, "secrets", "accounts-vault.bin");
+      const request = environment.path.join(environment.stateDir, ".move-accounts-request");
+      const accepted = yield* requestVaultMove(file, request, (legacy) =>
+        Effect.tryPromise({
+          try: async () => {
+            const answer = await Electron.dialog.showMessageBox(owner, {
+              type: "question",
+              message: legacy
+                ? "Restart Scient and switch this vault to Scient Credentials?"
+                : "Restart Scient and move this file vault to Scient Credentials?",
+              detail:
+                "Your Mac will ask you to confirm. Scient will encrypt this vault with a new Keychain key and verify the copy before replacing the original. Older versions of Scient and the CLI can’t open the upgraded vault. Existing backups keep their original protection.",
+              buttons: ["Cancel", legacy ? "Restart and switch" : "Restart and move"],
+              defaultId: 0,
+              cancelId: 0,
+            });
+            return answer.response === 1 && !owner.isDestroyed();
+          },
+          catch: () => false,
+        }).pipe(Effect.orElseSucceed(() => false)),
+      );
+      if (!accepted) return false;
+      yield* (yield* DesktopLifecycle.DesktopLifecycle).relaunch("accounts-keychain");
+      return true;
+    }),
+  });
   yield* ipc.handle({ channel: Channels.SIGNED_IN_SITES, handler: signedInSites });
   yield* ipc.handle({ channel: Channels.COOKIE_METADATA, handler: cookieMetadata });
   yield* ipc.handle({ channel: Channels.GOOGLE_SESSIONS, handler: googleSessions });
@@ -1004,6 +1093,69 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
   yield* ipc.handle({ channel: Channels.FILL, handler: fill });
   yield* ipc.handle({ channel: Channels.LOGIN_FORM, handler: inspectLoginForm });
   yield* ipc.handle({ channel: Channels.SIGN_IN_PAGE, handler: inspectSignInPage });
+  yield* ipc.handle({
+    channel: Channels.ENROLL_HUJI,
+    handler: Effect.fn("DesktopAccounts.enrollHuji")(function* (
+      raw: unknown,
+      event?: AccountsInvokeEvent,
+    ) {
+      if (!(yield* appWindowSender(event))) return null;
+      const owner = Electron.BrowserWindow.getFocusedWindow();
+      const input = decodeEnrollment(raw);
+      if (!owner || owner.webContents.id !== event?.sender.id || Option.isNone(input)) return null;
+      const config = yield* (yield* (yield* DesktopBackendPool.DesktopBackendPool).primary)
+        .currentConfig;
+      const secret = Option.isSome(config)
+        ? config.value.bootstrap.desktopPageSealSecret
+        : undefined;
+      if (!secret) return null;
+      const clock = yield* Clock.Clock;
+      const platform = yield* HostProcess.Platform;
+      const stages = new Set<HujiStage>();
+      let lastStage: HujiStage | undefined;
+      return yield* Effect.tryPromise({
+        try: () =>
+          enrollHuji(
+            owner,
+            input.value,
+            pageSealKey(secret),
+            () => clock.currentTimeMillisUnsafe(),
+            (stage) => {
+              stages.add(stage);
+              lastStage = stage;
+            },
+            platform,
+          ),
+        catch: unavailable,
+      }).pipe(
+        // Older renderers expect null on close.
+        Effect.map((result) =>
+          result === null && input.value.reportClose
+            ? { closedAt: hujiClosedAt(lastStage) }
+            : result,
+        ),
+        Effect.ensuring(
+          Effect.suspend(() =>
+            Effect.annotateCurrentSpan({
+              "huji.stages": [...stages].join(","),
+              "huji.lastStage": lastStage ?? "starting",
+            }),
+          ),
+        ),
+      );
+    }),
+  });
+  yield* ipc.handle({
+    channel: Channels.FINISH_HUJI_TRIAL,
+    handler: Effect.fn("DesktopAccounts.finishHujiTrial")(function* (
+      raw: unknown,
+      event?: AccountsInvokeEvent,
+    ) {
+      if (!event || !(yield* appWindowSender(event))) return;
+      const result = decodeTrialResult(raw);
+      if (Option.isSome(result)) finishHujiTrial(event.sender.id, result.value);
+    }),
+  });
   yield* ipc.handle({ channel: Channels.PAGE_SECRETS, handler: readPageSecrets });
   yield* ipc.handle({ channel: Channels.SEEK_PASSWORD_PAGE, handler: seekPasswordPage });
   if (!Electron.app.isPackaged)
@@ -1116,7 +1268,7 @@ export const forwardCapturedSignIn = Effect.fn("DesktopAccounts.forwardCapturedS
   const manager = yield* PreviewManager;
   const windows = yield* ElectronWindow;
   const tabId = yield* manager.accountsTabIdForWebContents(event.sender.id);
-  const hostWindow = yield* appWindowForSender(windows, event.sender.hostWebContents?.id);
+  const hostWindow = yield* appWindowForSender(windows, previewOwner(event.sender)?.id);
   if (tabId === null || Option.isNone(hostWindow)) return;
   const contents = yield* manager.accountsWebContents(tabId);
   if (contents !== event.sender || !isCaptureGuest(event)) return;
@@ -1389,7 +1541,7 @@ const forwardLoginForm = Effect.fn("DesktopAccounts.forwardLoginForm")(function*
   const manager = yield* PreviewManager;
   const windows = yield* ElectronWindow;
   const tabId = yield* manager.accountsTabIdForWebContents(event.sender.id);
-  const hostWindow = yield* appWindowForSender(windows, event.sender.hostWebContents?.id);
+  const hostWindow = yield* appWindowForSender(windows, previewOwner(event.sender)?.id);
   if (tabId === null || Option.isNone(hostWindow)) return;
   if ((yield* manager.accountsWebContents(tabId)) !== event.sender) return;
   const form = yield* readLoginForm(tabId);

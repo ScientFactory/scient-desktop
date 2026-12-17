@@ -8,7 +8,7 @@ import { FileExplorerPane } from "~/components/files/FileExplorerPane";
 import { Button } from "~/components/ui/button";
 import { Kbd } from "~/components/ui/kbd";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
-import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useWindowPreference } from "~/scient/multiWindow/windowPreferences";
 import { shortcutLabelForCommand } from "~/keybindings";
 import type { OpenFileOptions, RightPanelSurface } from "~/rightPanelStore";
 import {
@@ -18,6 +18,7 @@ import {
 } from "~/scient/fileOpening/fileOpeningPolicy";
 
 import { ScientFilesIcon } from "./ScientRightPanelSurfaceIcon";
+import { SurfaceErrorBoundary } from "./SurfaceErrorBoundary";
 
 const FileBrowserPanel = lazy(() => import("~/components/files/FileBrowserPanel"));
 
@@ -28,7 +29,7 @@ const FileBrowserPanel = lazy(() => import("~/components/files/FileBrowserPanel"
 const PANEL_FILES_STORAGE_KEY = "t3code.fileExplorerOpen";
 
 export function usePanelFilesOpen() {
-  return useLocalStorage(
+  return useWindowPreference(
     PANEL_FILES_STORAGE_KEY,
     SCIENT_DEFAULT_FILE_EXPLORER_OPEN,
     Schema.Boolean,
@@ -105,8 +106,21 @@ export function PanelFilesLayout(props: {
   readonly children: ReactNode;
 }) {
   const [open] = usePanelFilesOpen();
+  // A tab whose page throws fails alone; the tab strip, the file list and chat keep working.
+  const page = (
+    <SurfaceErrorBoundary
+      resetKeys={[
+        props.environmentId,
+        props.cwd,
+        props.surface?.id,
+        props.surface?.kind === "file" ? props.surface.relativePath : null,
+      ]}
+    >
+      {props.children}
+    </SurfaceErrorBoundary>
+  );
   // The file viewer's Markdown view choice, so Open preview opens the file rendered.
-  const [, setRenderMarkdownPreferred] = useLocalStorage(
+  const [, setRenderMarkdownPreferred] = useWindowPreference(
     RENDER_MARKDOWN_STORAGE_KEY,
     SCIENT_DEFAULT_RENDER_MARKDOWN,
     Schema.Boolean,
@@ -117,13 +131,13 @@ export function PanelFilesLayout(props: {
     !props.cwd ||
     props.projectName === null
   ) {
-    return props.children;
+    return page;
   }
   // The file viewer's resizable explorer, so every tab shares the file list's width.
   return (
     <div className="@container/panel-files flex min-h-0 flex-1">
       <div className="flex min-h-0 min-w-0 flex-1 @max-[30rem]/panel-files:[&>aside]:hidden">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{props.children}</div>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{page}</div>
         <FileExplorerPane resizable>
           <Suspense fallback={null}>
             <FileBrowserPanel

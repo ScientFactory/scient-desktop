@@ -95,6 +95,8 @@ export interface ProjectFileQueryState extends ProjectQueryState<ProjectReadFile
   /** The operating system's own error code for a failed read, when the server gave one. */
   readonly failureOsErrorCode: string | null;
   readonly isFile: boolean;
+  /** The server reported that nothing exists at this path. */
+  readonly isMissing?: boolean;
 }
 
 function getProjectEntriesQueryAtom(
@@ -357,14 +359,15 @@ export function useProjectFileQuery(
   const result = useAtomValue(atom);
   const refreshAtom = useAtomRefresh(atom);
   const refresh = () => refreshAtom();
-  const readData = AsyncResult.getOrElse(result, () => null);
+  const cause = failureCause(result);
+  const readError = isProjectReadFileError(cause) ? cause : null;
+  // The host rejected this path (gone, renamed, now a folder); kept contents would autosave it back.
+  const readData = readError ? null : AsyncResult.getOrElse(result, () => null);
   const isMissing = readData?.exists === false;
   const optimisticResult = useAtomValue(
     optimisticFileAtom(environmentId, cwd, relativePath ?? EMPTY_PROJECT_FILE_PATH),
   );
   const optimisticFile = relativePath === null ? null : optimisticResult;
-  const cause = failureCause(result);
-  const readError = isProjectReadFileError(cause) ? cause : null;
   const data = canReadFiles ? (optimisticFile?.data ?? (isMissing ? null : readData)) : null;
   const isNotFile = readError?.failure === "path_not_file";
 
@@ -381,7 +384,7 @@ export function useProjectFileQuery(
     isPending: isQueryEnabled && (fileAccess.isPending || result.waiting),
     readError,
     isNotFile,
-    // A folder error overrides cached contents retained across failed refreshes.
+    isMissing: isMissing && !optimisticFile,
     isFile: !isNotFile && (data !== null || readError?.failure === "binary_file"),
     // The file as last read, which your unsaved draft in `data` must not hide.
     authoritativeData: canReadFiles && !isMissing ? readData : null,

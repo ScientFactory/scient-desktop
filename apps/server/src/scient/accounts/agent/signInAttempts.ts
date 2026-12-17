@@ -54,6 +54,14 @@ export interface Typed {
   submitted: number;
   /** Set once the sign-in worked: what arrives after can't be the password it followed. */
   signedIn: boolean;
+  /** A quiet page reached during a manual website handoff. A concurrent check may
+   * confirm only this visit. Leaving it discards the object, including late replies. */
+  returnPage?: {
+    readonly origin: string;
+    readonly document: number;
+    readonly version: string;
+    confirmed: boolean;
+  };
   candidate?: {
     readonly origin: string;
     readonly username: string;
@@ -151,6 +159,13 @@ export class SignInAttempts extends Context.Service<
     readonly browserSignIns?: Queue.Queue<AccountId>;
     /** By tab: the person's tabs whose history may still show a code Scient typed. */
     readonly privateHistory: Map<PreviewTabId, PrivateHistory>;
+    /** The sign-ins waiting on a person, each told when the browser says its tab closed. */
+    readonly tabWaits: Set<{
+      readonly tabId: PreviewTabId;
+      readonly closed: Deferred.Deferred<void>;
+    }>;
+    /** Earliest retry after submitting a HUJI setup test, per login. */
+    readonly hujiRetryAt: Map<string, number>;
     /** By account: when its sign-in attempts of the last hour began. */
     readonly attemptTimes: Map<string, Array<number>>;
     /** Runs `effect` as the only attempt on `key`; others on that key wait their turn. */
@@ -192,6 +207,8 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     usedCodes,
     keptFailures,
     privateHistory: new Map(),
+    tabWaits: new Set(),
+    hujiRetryAt: new Map(),
     attemptTimes,
     exclusive: Effect.fn("SignInAttempts.exclusive")(function* <A, E, R>(
       key: string,

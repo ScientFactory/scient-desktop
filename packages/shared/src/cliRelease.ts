@@ -92,10 +92,11 @@ export function updateFeedFileName(
 export function cliReleaseIndexPageUrl(
   page: number,
   channel: CliReleaseChannel = "stable",
+  pageSize = 100,
 ): string {
   const repository =
     channel === "beta" ? SCIENT_DESKTOP_BETA_RELEASE_REPOSITORY : SCIENT_DESKTOP_RELEASE_REPOSITORY;
-  return `https://api.github.com/repos/${repository}/releases?per_page=100&page=${page}`;
+  return `https://api.github.com/repos/${repository}/releases?per_page=${pageSize}&page=${page}`;
 }
 
 /** Draft assets are not downloadable. */

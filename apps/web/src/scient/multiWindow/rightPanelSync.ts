@@ -1,5 +1,6 @@
 import type { StoreApi } from "zustand";
 
+import { layoutStorage } from "./windowPreferences";
 import type { StateStorage } from "../../lib/storage";
 import type { ThreadPanelVisibility, ThreadRightPanelState } from "../../rightPanelStore";
 import {
@@ -155,6 +156,10 @@ export function createRightPanelWindowSync(options: {
   readonly version: number;
   readonly storage: StateStorage;
 }) {
+  // Desktop windows have independent strips. Web clients keep their existing cross-tab merge.
+  if (typeof window !== "undefined" && window.desktopBridge?.additionalAppWindow !== undefined) {
+    return { storage: layoutStorage(), attach: () => {} };
+  }
   const read = (): PersistedRightPanelState | null => {
     const state: Partial<PersistedRightPanelState> | null = readStoredState(
       options.storage,

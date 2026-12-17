@@ -1,13 +1,17 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Opaque attempt ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
 import {
+  ACCOUNT_CONNECTION_THREAD,
   AccountsError,
   BrowserProfileId,
   DEFAULT_BROWSER_PROFILE_ID,
+  type HujiTrialStop,
   type AccountHandoff,
   type AccountId,
   type AccountKeepTypedInput,
   type AccountSignInAttempt,
+  INCOGNITO_BROWSER_PROFILE_ID,
+  type AccountSignInEnd,
   type AccountSignInOutcome,
   type AccountSummary,
   type AutomaticSignInBlock,
@@ -19,13 +23,20 @@ import {
 import {
   attemptKeys,
   automaticSignInBlocks,
+  hujiSignInBlock,
   loginSignIn,
   matchingSignIns,
   pageIdentityMatches,
   signedOutOnPurpose,
   signInsForPage,
 } from "@t3tools/shared/scientAccountSignIn";
-import { loginCopies } from "@t3tools/shared/scientLoginIdentity";
+import {
+  loginCopies,
+  HUJI_SIGN_IN_FIELDS,
+  universityPassword,
+  hujiSetupDetails,
+  withHujiEmail,
+} from "@t3tools/shared/scientLoginIdentity";
 import { accountHandoffInstruction } from "@t3tools/shared/scientSignInPage";
 import {
   manualUniversityLogin,
@@ -37,7 +48,11 @@ import {
   signInReturn,
   universityDetails,
 } from "@t3tools/shared/scientPaperLinks";
+import { HujiTrial } from "../hujiDiagnostics.ts";
+import { type PreparedSignIn, checkHujiCapture, consumeHujiCapture } from "../hujiSetup.ts";
+import { parseTotp } from "../signIn/totp.ts";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -124,20 +139,33 @@ export type SignInCaller =
   /** The user's own press, in the invocation's thread: they see the tab and finish what's left. */
   | {
       readonly kind: "person";
+      readonly hujiSetup?: PreparedSignIn["hujiSetup"];
+      readonly hujiSetupVersion?: string;
       /** The agent that asked the user to sign in (`scient_account_add`): its access applies. */
       readonly agent?: AccountSessionScope;
       /** Why the agent asked, for the card. */
       readonly reason?: string;
-      /** A row made just for this sign-in goes again if nothing comes of it. */
-      readonly discardIfUnfinished?: boolean;
+      /** A row made just for this sign-in, by its revision then, goes again if nothing comes of it. */
+      readonly discardIfUnfinished?: string;
       readonly onInteraction?: (tabId: PreviewTabId) => Effect.Effect<void>;
       readonly onResume?: (owner: Invocation["threadId"]) => void;
       /** After a sign-in that worked: papers waiting for it go on. */
       readonly afterSignIn?: Effect.Effect<void>;
     };
 
+const hujiStopMessage: Record<HujiTrialStop, string> = {
+  form: "Scient couldn’t identify HUJI’s “With OTP” form. No code was sent. Sign in manually for now.",
+  interaction:
+    "HUJI needs an extra step in the browser. No code was sent. Sign in manually for now.",
+  loading: "HUJI’s sign-in page didn’t load. No code was sent. Check your connection.",
+  redirect: "HUJI redirected to a different site. Scient stopped before sending a code.",
+  limited: "HUJI is limiting sign-ins. No code was sent. Try again later.",
+};
+
 /** How one attempt on one row ended. */
 export interface SignInAttempt {
+  readonly hujiTrialStop?: HujiTrialStop;
+  readonly hujiSetupVersion?: string;
   readonly outcome: AccountSignInOutcome;
   readonly message?: string;
   readonly tabId?: PreviewTabId;
@@ -151,6 +179,7 @@ export interface SignInAttempt {
   /** It waits for a one-time code sent after this time. */
   readonly codeSince?: number;
   /** The person's own failed sign-in: its last page and what that said, for them alone. */
+  readonly passwordUpdate?: NonNullable<AccountSignInEnd["passwordUpdate"]>;
   readonly siteSaid?: { readonly host: string; readonly text: string };
   /** Why Scient didn't sign in by itself, when the one rule stopped it before anything was typed. */
   readonly block?: AutomaticSignInBlock;
@@ -325,14 +354,16 @@ const keepCandidate = Effect.fn("AccountsAgent.keepCandidate")(function* (
 ) {
   const typed = (yield* (yield* AccountsService).signInAttempts).typed.get(attemptId);
   const candidate = typed && typedCandidate(typed);
-  if (!typed || !candidate) return;
-  yield* (yield* AccountsService)
+  if (!typed || !candidate)
+    return typed?.submitted && typed.submitted > 1 ? ("multiple" as const) : ("ambiguous" as const);
+  const kept = yield* (yield* AccountsService)
     .keepTyped(typed.accountId, {
       ...candidate,
       version,
       ...(learnedSites ? { learnedSites } : {}),
     })
-    .pipe(Effect.ignore);
+    .pipe(Effect.orElseSucceed(() => "failed" as const));
+  return kept === "dropped" ? ("failed" as const) : kept;
 });
 
 const browserOf = Effect.fn("AccountsAgent.browserOf")(function* (
@@ -359,15 +390,21 @@ const settle = Effect.fn("AccountsAgent.settleKept")(function* (key: string) {
   yield* endAttempt(kept.attemptId);
 });
 
-/** Ends the kept attempts of each tab the browser says closed, however it went; forgets its codes. */
+/**
+ * Ends the kept attempts of each tab the browser says closed, however it went, and the waits for a
+ * person in it; forgets its codes.
+ */
 export const settleKeptOnClose = (events: PubSub.Subscription<PreviewEvent>) =>
   PubSub.take(events).pipe(
     Effect.flatMap((event) =>
       event.type !== "closed"
         ? Effect.void
         : Effect.gen(function* () {
-            const { pending, privateHistory } = yield* (yield* AccountsService).signInAttempts;
+            const { pending, privateHistory, tabWaits } = yield* (yield* AccountsService)
+              .signInAttempts;
             privateHistory.delete(event.tabId);
+            for (const wait of tabWaits)
+              if (wait.tabId === event.tabId) yield* Deferred.succeed(wait.closed, undefined);
             for (const [key, kept] of pending) if (kept.tabId === event.tabId) yield* settle(key);
           }),
     ),
@@ -704,12 +741,34 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     typed: typedIn,
     pending: pendingAttempts,
     keptFailures,
+    hujiRetryAt,
     privateSignIns,
   } = yield* accounts.signInAttempts;
   const { accounts: rows, agentAccess } = yield* accounts.snapshot;
   const account = rows.find((row) => row.accountId === accountId);
   if (!account)
     return { outcome: "failed", message: "The account no longer exists." } satisfies SignInAttempt;
+  const setupVersion =
+    caller.kind === "person" && !caller.agent ? caller.hujiSetupVersion : undefined;
+  const setupChanged = () =>
+    new AccountsError({
+      reason: "conflict",
+      message: "This account changed during setup. Check it before signing in.",
+    });
+  const setupPeriod = account.details.kind === "website" ? account.details.hujiOtp : undefined;
+  const verified = account.secrets.hujiKey?.verifiedAt;
+  // University Sign out records an action without changing the credential revision.
+  const signedOutAfter = (row: AccountSummary, since: number) =>
+    row.signIn && signedOutOnPurpose(row.signIn) && Date.parse(row.signIn.at) >= since;
+  const sameSetup = (row: AccountSummary | undefined) =>
+    row &&
+    row.updatedAt === setupVersion &&
+    setupPeriod &&
+    verified &&
+    row.secrets.hujiKey?.verifiedAt === verified &&
+    !row.secrets.hujiKey.refusedAt &&
+    !signedOutAfter(row, Date.parse(verified));
+  if (setupVersion && !sameSetup(account)) return yield* setupChanged();
   // The person presses again: the tab their last failure left open there has done its job,
   // unless they have taken it elsewhere since.
   const leftOpen = caller.kind === "person" ? keptFailures.get(accountId) : undefined;
@@ -725,10 +784,19 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const key = attemptKeys(rows)(account);
   const username = account.details.kind === "website" ? account.details.username : undefined;
   const { newest, oneSession } = loginSignIn(rows, account);
+  // The setup may have changed while Check was looking at the site.
+  const checkBlock = caller.kind === "check" && hujiSignInBlock(account, newest);
+  if (checkBlock)
+    return {
+      outcome: "needs-user",
+      accountId,
+      message: "Choose Sign in to try the saved HUJI codes.",
+      block: checkBlock,
+    } satisfies SignInAttempt;
   const now = yield* Clock.currentTimeMillis;
   // During a limit Scient submits nothing; the person's own Sign in still opens the page by hand.
   const limiting = siteLimiting({ signIn: newest }, now);
-  if (limiting && caller.kind !== "person")
+  if (limiting && (caller.kind !== "person" || caller.hujiSetup))
     return {
       outcome: "limited",
       accountId: account.accountId,
@@ -746,6 +814,11 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       outcome: "failed",
       message: `${account.name} signed in moments ago, so something keeps ending it. Scient won't repeat it by itself.`,
     } satisfies SignInAttempt;
+  if (caller.kind === "person" && caller.hujiSetup && (pendingAttempts.has(key) || oneSession))
+    return yield* new AccountsError({
+      reason: "conflict",
+      message: "Finish the current sign-in or use manual setup for a single-session account.",
+    });
   const waiting = yield* resumable(key, caller, origin, request.code, account);
   // The person's press on a tab they chose stays on that tab, not one an earlier attempt kept.
   const resume =
@@ -883,7 +956,8 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   // A new attempt on the site ends the one waiting there.
   if (!resume) yield* dropPending(key);
   // The person's own sign-in is newer than a sign-out of this row still clearing: it stops there.
-  if (caller.kind === "person") yield* accounts.supersedeSignOuts(account.accountId);
+  if (caller.kind === "person" && !caller.hujiSetup)
+    yield* accounts.supersedeSignOuts(account.accountId);
   const session: AccountSessionScope =
     "scope" in caller
       ? caller.scope
@@ -895,7 +969,9 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         };
   const attemptId = resume?.attemptId ?? NodeCrypto.randomUUID();
   const university = universityDetails(account.details);
-  const manual = caller.kind === "person" && manualUniversityLogin(account);
+  const huji = account.details.kind === "website" && account.details.hujiOtp !== undefined;
+  const fieldsToRead = huji ? [...HUJI_SIGN_IN_FIELDS] : ["password", "totp"];
+  const manual = !huji && caller.kind === "person" && manualUniversityLogin(account);
   let visible = caller.kind !== "person" || !caller.onInteraction;
   /** The attempt tab's profile, as the engine opened it. */
   let tabProfile: string | undefined;
@@ -963,6 +1039,184 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         ...(tabProfile === undefined ? {} : { profileId: BrowserProfileId.make(tabProfile) }),
       });
     });
+  const onTyped = (origin: string, password: string) => {
+    const typed = typedIn.get(attemptId);
+    if (!typed) return;
+    const passwords = typed.scientTyped.get(origin) ?? [];
+    typed.scientTyped.set(origin, [...passwords, Redacted.make(password)]);
+  };
+  if (caller.kind === "person" && caller.hujiSetup) {
+    const draft = caller.hujiSetup;
+    const setupDetails = hujiSetupDetails(account.details);
+    if (!draft.pin || !draft.key || account.updatedAt !== draft.updatedAt || !setupDetails)
+      return yield* new AccountsError({
+        reason: "conflict",
+        resetHujiSetup: true,
+        message: "Reopen the HUJI login and try setup again.",
+      });
+    const expired = checkHujiCapture(draft.capture, now);
+    if (expired) return yield* expired;
+    for (const [login, until] of hujiRetryAt) if (until <= now) hujiRetryAt.delete(login);
+    if (hujiRetryAt.has(key))
+      return yield* new AccountsError({
+        reason: "conflict",
+        message:
+          "Wait a minute after the last HUJI test and check your ID and PIN before retrying.",
+      });
+    const period = parseTotp(draft.key).period;
+    if (period !== 30 && period !== 60)
+      return yield* new AccountsError({
+        reason: "invalid-input",
+        message: "Unsupported code interval.",
+      });
+    const details = { ...setupDetails, hujiOtp: period as 30 | 60 };
+    const trial = { ...account, details: { ...details, profileId: INCOGNITO_BROWSER_PROFILE_ID } };
+    const values = {
+      hujiId: Redacted.make(draft.id),
+      hujiPin: Redacted.make(draft.pin),
+      hujiKey: Redacted.make(draft.key),
+    };
+    let opened: PreviewTabId | undefined;
+    let submitted = false;
+    const diagnostic = yield* HujiTrial;
+    if (diagnostic) diagnostic.interval = period;
+    let previousDocument: number | undefined;
+    const result = yield* signIn(session, trial, values, undefined, {
+      userRun: true,
+      newTab: true,
+      onPage: (page) => {
+        if (!diagnostic) return;
+        if (!submitted) {
+          previousDocument = page.document;
+          diagnostic.refusalBefore = page.refused;
+          return;
+        }
+        diagnostic.stage = "checking";
+        diagnostic.response = page.captcha
+          ? "challenge"
+          : page.refused
+            ? "refusal"
+            : page.password
+              ? "form"
+              : "other";
+        if (previousDocument !== undefined && page.document !== undefined)
+          diagnostic.navigation = page.document === previousDocument ? "same" : "changed";
+      },
+      beforeHujiSubmit: Effect.gen(function* () {
+        const at = yield* Clock.currentTimeMillis;
+        const error = consumeHujiCapture(draft.capture, at);
+        if (error) return yield* error;
+        if (hujiRetryAt.has(key))
+          return yield* new AccountsError({
+            reason: "conflict",
+            message: "Scient already tried this setup.",
+          });
+        submitted = true;
+        if (diagnostic) diagnostic.stage = "dispatch";
+        hujiRetryAt.set(key, at + 60000);
+      }),
+      stopAtCode: true,
+      codeWaitMs: 0,
+      onTab: (id, profile) => {
+        opened = id;
+        tabProfile = profile;
+        if (profile !== INCOGNITO_BROWSER_PROFILE_ID)
+          return Effect.fail(
+            new AccountsError({
+              reason: "unavailable",
+              message: "Could not open a private tab to test HUJI codes.",
+            }),
+          );
+        return register(id, "typing");
+      },
+      onTyped,
+      personSubmitted: () => (typedIn.get(attemptId)?.submitted ?? 0) > 0,
+    }).pipe(
+      Effect.provideService(AgentInvocationContext, invocation),
+      // Allow a slow redirect after dispatch to finish without sending a second code.
+      Effect.raceFirst(
+        Effect.gen(function* () {
+          yield* Effect.sleep("30 seconds");
+          if (submitted) yield* Effect.sleep("30 seconds");
+          if (diagnostic) diagnostic.stage = submitted ? "timeout" : "open_timeout";
+          return yield* new AccountsError({
+            reason: "unavailable",
+            message: submitted
+              ? "HUJI did not answer in time. Nothing was saved. Wait a minute before trying again."
+              : "The HUJI page took too long to open. Check your connection and try again.",
+          });
+        }),
+      ),
+      Effect.ensuring(
+        Effect.suspend(() => (opened ? closeTab(invocation, opened) : Effect.void)).pipe(
+          Effect.ensuring(endAttempt(attemptId)),
+        ),
+      ),
+    );
+    if (result.outcome !== "signed-in" || !("savedHujiUsed" in result) || !result.savedHujiUsed) {
+      if (!submitted) {
+        const stop =
+          result.outcome === "limited"
+            ? "limited"
+            : "hujiStop" in result
+              ? result.hujiStop
+              : undefined;
+        if (!stop)
+          return {
+            outcome: "failed",
+            message:
+              "The private HUJI sign-in could not start. No code was sent. Nothing was saved.",
+          };
+        if (diagnostic) diagnostic.stage = stop;
+        yield* Effect.annotateCurrentSpan("huji.trialStop", stop);
+        return { outcome: "failed", hujiTrialStop: stop, message: hujiStopMessage[stop] };
+      }
+      if (diagnostic)
+        diagnostic.stage =
+          result.outcome === "limited"
+            ? "limited"
+            : result.outcome === "password-rejected"
+              ? "refused"
+              : "passwordReturned" in result && result.passwordReturned
+                ? "form_returned"
+                : "unconfirmed";
+      return {
+        outcome: "failed",
+        message:
+          result.outcome === "password-rejected"
+            ? "HUJI didn’t accept the sign-in. Scient couldn’t tell which detail failed. Nothing was saved."
+            : "HUJI didn’t confirm the sign-in. Nothing was saved.",
+      };
+    }
+    hujiRetryAt.delete(key);
+    if (diagnostic) diagnostic.stage = "saving";
+    const { account: saved } = yield* accounts.save(
+      {
+        accountId,
+        name: account.name,
+        details: withHujiEmail(details, draft.email, account.secrets["password"] !== undefined),
+        secrets: {
+          hujiId: { type: "scient", value: draft.id },
+          hujiPin: { type: "scient", value: draft.pin },
+          hujiKey: { type: "scient", value: draft.key },
+        },
+      },
+      draft.updatedAt,
+    );
+    if (diagnostic) diagnostic.stage = "saved";
+    const needsSignIn =
+      saved &&
+      saved.signIn?.state !== "signed-in" &&
+      !signedOutAfter(saved, now) &&
+      !(yield* signedOutSince(saved, signOutMark).pipe(Effect.orElseSucceed(() => true)));
+    return {
+      outcome: "signed-in",
+      tabId: result.tabId,
+      accountId,
+      ...(needsSignIn ? { hujiSetupVersion: saved.updatedAt } : {}),
+    };
+  }
+
   // A sign-in Scient starts by itself may send a code: it says so first, published before anything
   // is typed, whenever the site has asked for one, or nobody is at a window to expect it. Upkeep
   // signs a quiet row in silently: a code step it meets anyway is explained then (`onCodeStep`).
@@ -1036,6 +1290,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   /** Every code box of the run and who filled it, apart from the one-shot notice. */
   const boxes = codeBoxes();
   /** The last page the sign-in looked at: a failure keeps where it ended and what it said. */
+  let sawUniversityRejection = false;
   let lastPage: Parameters<NonNullable<SignInOptions["onPage"]>>[0] | undefined;
   let sawCodeBox = false;
   /** When the run first met a code step, and the last code that went in: its source and arrival. */
@@ -1046,6 +1301,9 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const arrived = Clock.currentTimeMillis.pipe(
     Effect.map((at) => void (delivered = { source: "code", at })),
   );
+  // The private test may have used this interval's code. An existing session
+  // can finish immediately. Only a form that needs another code must wait.
+  const intervalMs = setupPeriod && setupPeriod * 1000;
   const options: SignInOptions = {
     ...(bindings?.keyed
       ? {
@@ -1100,6 +1358,26 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
             });
             return personal;
           },
+        }
+      : {}),
+    ...(verified && intervalMs && Date.parse(verified) <= now
+      ? { hujiCodeReadyAt: (Math.floor(Date.parse(verified) / intervalMs) + 1) * intervalMs }
+      : {}),
+    ...(setupVersion
+      ? {
+          beforeType: Effect.fn("AccountsAgent.checkHujiSetup")(
+            function* () {
+              const latest = (yield* accounts.snapshot).accounts.find(
+                (row) => row.accountId === accountId,
+              );
+              if (
+                !sameSetup(latest) ||
+                (yield* signedOutSince(account, signOutMark, tabProfileId()))
+              )
+                return yield* setupChanged();
+            },
+            Effect.provideService(AccountsService, accounts),
+          ),
         }
       : {}),
     askCode: (asked) => codes.askCode(asked).pipe(Effect.tap(() => arrived)),
@@ -1182,7 +1460,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       ? {}
       : {
           saved: accounts
-            .resolveSecrets(accountId, ["password", "totp"])
+            .resolveSecrets(accountId, fieldsToRead)
             .pipe(Effect.orElseSucceed(() => ({}))),
         }),
     ...(caller.kind === "person"
@@ -1219,6 +1497,8 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     },
     onPage: (page) => {
       lastPage = page;
+      sawUniversityRejection ||=
+        page.password && !!page.refused && !!university?.sites.includes(page.origin);
       const typed = typedIn.get(attemptId);
       if (!typed) return;
       if (page.fields) typed.fieldsSeen.set(page.origin, typed.seen);
@@ -1244,12 +1524,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       typed.seen++;
       notePage(typed, page, page.document);
     },
-    onTyped: (origin, password) => {
-      const typed = typedIn.get(attemptId);
-      if (!typed) return;
-      const passwords = typed.scientTyped.get(origin) ?? [];
-      typed.scientTyped.set(origin, [...passwords, Redacted.make(password)]);
-    },
+    onTyped,
     onSavedCode: () => void (typedKey = true),
     onCodeBox: (box, by) => {
       sawCodeBox = true;
@@ -1304,7 +1579,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     const values =
       manual || handOver || resume || !permitted || limiting || offAtStart
         ? {}
-        : yield* accounts.resolveSecrets(account.accountId, ["password", "totp"]);
+        : yield* accounts.resolveSecrets(account.accountId, fieldsToRead);
     if (pinnedUrl && resume?.sessionStart?.passwordVersion === version && version !== undefined)
       beforeSession = resume?.sessionStart?.digests;
     submitted = {
@@ -1316,22 +1591,27 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     const ran = yield* signIn(session, account, values, resume?.tabId ?? request.page?.tabId, {
       ...options,
       onPasswordReturn: (refused) =>
-        accounts.recordUse(
-          {
-            target,
-            action: "sign-in",
-            ...where,
-            outcome: "error",
-            byPerson: true,
-            signInOutcome: refused ? "password-rejected" : "failed",
-            ...(!refused ? { passwordReturned: true } : {}),
-            ...endedOn(lastPage, username),
-            version: account.updatedAt,
-            ...(submitted.passwordVersion ? { passwordVersion: submitted.passwordVersion } : {}),
-          },
-          undefined,
-          true,
-        ),
+        huji && (!refused || options.personSubmitted?.())
+          ? Effect.void
+          : accounts.recordUse(
+              {
+                target,
+                action: "sign-in",
+                ...where,
+                outcome: "error",
+                byPerson: true,
+                signInOutcome: huji ? "code-rejected" : refused ? "password-rejected" : "failed",
+                ...(huji ? { savedHujiUsed: true } : {}),
+                ...(!refused ? { passwordReturned: true } : {}),
+                ...endedOn(lastPage, username),
+                version: account.updatedAt,
+                ...(submitted.passwordVersion
+                  ? { passwordVersion: submitted.passwordVersion }
+                  : {}),
+              },
+              undefined,
+              true,
+            ),
     }).pipe(Effect.provideService(AgentInvocationContext, invocation));
     if (ran.outcome === "signed-in" && gate) {
       if (personal && !personal.active())
@@ -1373,7 +1653,16 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       });
     // The person signed out while Scient was signing in by itself: their sign-out stands, and a
     // session the late answer left in the tab's jar goes with the tab.
-    if (byItself(caller) && (yield* endedBySignOut)) {
+    const setupSignedOut =
+      setupVersion &&
+      ((yield* signedOutSince(account, signOutMark, tabProfileId()).pipe(
+        Effect.orElseSucceed(() => true),
+      )) ||
+        signedOutAfter(
+          (yield* accounts.snapshot).accounts.find((row) => row.accountId === accountId) ?? account,
+          now,
+        ));
+    if (setupSignedOut || (byItself(caller) && (yield* endedBySignOut))) {
       unrecorded = true;
       // Shared Chrome keeps the user's cookie jar and tab. It cannot perform a scoped cookie clear.
       if (account.details.kind === "website" && !ran.tabId.startsWith("chrome:")) {
@@ -1434,18 +1723,30 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
               ...where,
               ...(unrecorded || (exit.value.outcome === "code-rejected" && !submitted.totp)
                 ? {}
-                : { signInOutcome: exit.value.outcome }),
+                : {
+                    signInOutcome:
+                      huji && exit.value.outcome === "password-rejected"
+                        ? "savedHujiUsed" in exit.value
+                          ? "code-rejected"
+                          : "failed"
+                        : exit.value.outcome,
+                  }),
               outcome: exit.value.outcome === "signed-in" ? "ok" : "error",
-              ...("passwordReturned" in exit.value && exit.value.passwordReturned === true
+              ...(!huji && "passwordReturned" in exit.value && exit.value.passwordReturned === true
                 ? { passwordReturned: true }
                 : {}),
               ...(pinnedSession ? { pinnedSession } : {}),
               ...("savedPasswordUsed" in exit.value ? { savedPasswordUsed: true } : {}),
+              ...("savedHujiUsed" in exit.value ? { savedHujiUsed: true } : {}),
               ...(userPress(caller) ? { byPerson: true } : {}),
               ...(exit.value.outcome === "signed-in" ? {} : endedOn(lastPage, username)),
               ...(tabProfile === undefined ? {} : { profileId: BrowserProfileId.make(tabProfile) }),
               // Settled against the row the sign-in started from, inside the outcome's own write.
               version: account.updatedAt,
+              // On a row made for this sign-in, anything that saw it signed in is news.
+              ...(caller.kind === "person"
+                ? { since: caller.discardIfUnfinished === undefined ? now : 0 }
+                : {}),
               // Bound to the saved password only as Scient typed it: a sign-in the person finished
               // with a password of their own says nothing of the saved one.
               ...(submitted.passwordVersion === undefined ||
@@ -1510,13 +1811,15 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   });
   if (!("tabId" in result)) return result;
   const other =
-    !(university && caller.kind === "person") &&
+    !huji &&
     // A task chose one row in one profile. Retrying a different copy can cross that
     // boundary even if the two rows belong to the same person.
     gatedBy(caller) === undefined &&
     !("find" in request.signIn && request.signIn.expected !== undefined) &&
     !fallback &&
     result.outcome === "password-rejected" &&
+    !university &&
+    !universityPassword(rows, account.accountId) &&
     permitted &&
     !handOver &&
     !resume
@@ -1526,6 +1829,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     yield* endAttempt(attemptId);
     return yield* attempt({ ...request, page: { tabId: result.tabId } }, other, true);
   }
+  let passwordUpdate: AccountSignInEnd["passwordUpdate"];
   let kept = "pending" in result ? result.pending : undefined;
   if (kept) {
     // One kept attempt per site and identity, and a few in all: the oldest gives way.
@@ -1565,12 +1869,22 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   } else {
     if (pendingAttempts.get(key)?.attemptId === attemptId) pendingAttempts.delete(key);
     // Evidence first, then recorded, then kept: only a sign-in that worked keeps what was typed.
-    if (result.outcome === "signed-in")
-      yield* keepCandidate(
+    // A combined one-time code is never a password correction, even when entered by hand.
+    if (result.outcome === "signed-in" && !huji && !("sessionOnly" in result)) {
+      const keptPassword = yield* keepCandidate(
         attemptId,
         account.updatedAt,
         university ? withSignInService(university.sites, new Set(result.learned)) : undefined,
       );
+      const submitted = typedIn.get(attemptId)?.submitted;
+      if (
+        university &&
+        caller.kind === "person" &&
+        keptPassword !== "kept" &&
+        (submitted || (visible && !("savedPasswordUsed" in result) && sawUniversityRejection))
+      )
+        passwordUpdate = keptPassword;
+    }
   }
   const ended = "ended" in result ? result.ended : undefined;
   const finalUrl = yield* tabUrl(invocation, result.tabId, persistentKey);
@@ -1598,12 +1912,13 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   // press an agent asked for keeps its tab too, its words shown to nobody.
   const failure = result.outcome !== "signed-in" && result.outcome !== "needs-user";
   const said = failure && personAction(caller) ? siteSaid(lastPage, username) : undefined;
+  // Retry may replace a failed dialog after a reload. Retire only the same account's
+  // previous tab, provided it still shows the site where this attempt ended.
   if (
     caller.kind === "person" &&
-    university &&
-    failure &&
-    visible &&
-    said === undefined &&
+    (university
+      ? failure && visible && said === undefined
+      : invocation.threadId === ACCOUNT_CONNECTION_THREAD && result.outcome !== "signed-in") &&
     !kept &&
     finalUrl !== undefined
   )
@@ -1619,7 +1934,9 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       : result.outcome === "signed-in"
         ? epilogue(account, result, invocation, caller.afterSignIn)
         : Effect.all([
-            discardUnfinished(account.accountId, caller.discardIfUnfinished),
+            caller.discardIfUnfinished === undefined
+              ? Effect.void
+              : accounts.discard(account.accountId, caller.discardIfUnfinished).pipe(Effect.ignore),
             kept ||
             (returnedTo !== undefined && finalUrl === undefined) ||
             !university ||
@@ -1671,6 +1988,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   }
   return {
     outcome: result.outcome,
+    ...(passwordUpdate ? { passwordUpdate } : {}),
     tabId: result.tabId,
     accountId: account.accountId,
     ...("message" in result && result.message !== undefined ? { message: result.message } : {}),
@@ -1842,8 +2160,10 @@ const epilogue = Effect.fn("AccountsAgent.signInEpilogue")(function* (
   const accounts = yield* AccountsService;
   const invoke = yield* browserOf(invocation);
   const university = universityDetails(account.details);
-  if (university) {
+  // Only a dedicated connection owns its website tab. An existing browsing tab stays open.
+  if (university || invocation.threadId === ACCOUNT_CONNECTION_THREAD)
     yield* invoke("close", {}, result.tabId).pipe(Effect.ignore);
+  if (university) {
     const current = (yield* accounts.snapshot).accounts.find(
       (row) => row.accountId === account.accountId,
     );
@@ -1868,16 +2188,4 @@ const epilogue = Effect.fn("AccountsAgent.signInEpilogue")(function* (
     }
   }
   if (afterSignIn) yield* afterSignIn;
-});
-
-/** A row made just for an unfinished sign-in goes, while it still holds nothing. */
-const discardUnfinished = Effect.fn("AccountsAgent.discardUnfinished")(function* (
-  accountId: AccountId,
-  discard: boolean | undefined,
-) {
-  if (!discard) return;
-  const accounts = yield* AccountsService;
-  const row = (yield* accounts.snapshot).accounts.find((item) => item.accountId === accountId);
-  if (row && Object.keys(row.secrets).length === 0 && row.signIn?.state !== "signed-in")
-    yield* accounts.remove(accountId).pipe(Effect.ignore);
 });

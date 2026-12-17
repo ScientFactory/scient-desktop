@@ -65,10 +65,18 @@ old conversations archived. Scient compresses large tool results and handoff rec
 unchanged history between forks and removes verified duplicate import records. It keeps the
 original V1 database, recovered versions and conversations available.
 
-Open **Settings → Storage** to check progress for each environment. If you manage the environment,
-you can choose **Optimize now**, **Pause** or **Resume**. Pausing takes effect between batches and
-survives a restart. If disk space is low or another reader is holding up cleanup, Scient tries
-again automatically. Space marked **available for reuse** is already available to new history.
+Open **Settings → Storage** to check progress for each environment. Scient speeds up when the
+computer storing your history is idle and plugged in. If the speed stays steady, you may see
+an estimate for the current step. A later step can take more time.
+
+If you manage the environment, choose **Optimize now** to speed up this pass from where it is.
+**Return to automatic** restores the usual pace. The extra speed also ends when the pass
+finishes, you pause, or the server restarts. Power settings and heavy use can limit the speed.
+**Pause** takes effect between batches and survives a restart. Choose **Resume** to continue.
+Once the scan finishes, **Rescan** checks previously skipped records again.
+
+If disk space is low or another reader is holding up cleanup, Scient tries again automatically.
+Space marked **available for reuse** is already available to new history.
 The file can take longer to shrink. Some older databases need the separate restart action to
 return that space to the operating system.
 

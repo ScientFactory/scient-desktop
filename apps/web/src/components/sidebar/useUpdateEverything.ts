@@ -1,4 +1,4 @@
-import { getMessages, msg, useMessages } from "gt-react";
+import { getMessages, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
 
@@ -12,7 +12,10 @@ import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
 import { environmentSessionStatesAtom } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { getProviderUpdateRunOutcome } from "../ProviderUpdateLaunchNotification.logic";
+import {
+  getProviderUpdateRunOutcome,
+  type ProviderUpdateRunOutcome,
+} from "../ProviderUpdateLaunchNotification.logic";
 import { useProviderUpdates } from "../ProviderUpdatesAction";
 import { canUpdateServer, type ServerUpdateOutcome, useServerUpdate } from "../ServerUpdateAction";
 import {
@@ -21,6 +24,8 @@ import {
   collectServerUpdateTargets,
   collectUpdateEverythingResult,
   describeUpdateEverything,
+  finishMachineProviders,
+  machineProviderFailure,
   runUpdateEverything,
   type UpdateRunMachine,
   type SkippedMachine,
@@ -175,8 +180,8 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
       // This app restarts at the end only when nothing here is working; otherwise Restart waits.
       localWorkBlocksRestart = () => true,
     }: {
-      downloadLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
-      installLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
+      downloadLocal?: (reportError: ReportLocalUpdateError) => Promise<string | null>;
+      installLocal?: (reportError: ReportLocalUpdateError, version: string) => Promise<boolean>;
       admitServer?: (target: ServerUpdateTarget) => boolean;
       localWorkBlocksRestart?: () => boolean;
       // SCIENT-FORK:END
@@ -221,39 +226,42 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
         restartAt: null,
         machines: Array.from(machinesById.values()),
       }));
-      const providerFailures = new Map<UpdateRunMachine["environmentId"], string>();
+      const providerResults = new Map<
+        UpdateRunMachine["environmentId"],
+        { outcomes: ProviderUpdateRunOutcome[]; failure: string | null }
+      >();
       const finishedServers: Array<{ label: string; outcome: ServerUpdateOutcome }> = [];
       try {
         const outcome = await runUpdateEverything({
-          ...(downloadLocal ? { downloadLocal: () => downloadLocal(reportLocalError) } : {}),
+          prepareLocal: () =>
+            downloadLocal ? downloadLocal(reportLocalError) : Promise.resolve(localVersion),
           updateProviders: async () => {
             // SCIENT-FORK:START — managed runtimes update beside the providers; one staged to
             // switch when idle is handed off, so servers need not wait for its running turns.
-            const [runs, managedRuns] = await Promise.all([
-              providers.updateAll({ quiet: true }),
-              managedRuntimes.update(managedRuntimes.targets, { inPass: true }),
-            ]);
+            const managedUpdate = managedRuntimes.update(managedRuntimes.targets, { inPass: true });
             // SCIENT-FORK:END
-            const outcomes = runs.map((run) => {
-              const runOutcome = getProviderUpdateRunOutcome(run, resolve);
-              if (runOutcome.status !== "updated") {
-                providerFailures.set(
-                  run.environmentId,
-                  runOutcome.status === "failed"
-                    ? runOutcome.line
-                    : resolve(msg("Provider update interrupted")),
+            await providers.updateAll({
+              quiet: true,
+              onMachineFinished(environmentId, completed) {
+                const batch = completed.map((run) => getProviderUpdateRunOutcome(run, resolve));
+                const failure = machineProviderFailure(batch, resolve);
+                providerResults.set(environmentId, { outcomes: batch, failure });
+                setUpdateEverythingRun(
+                  (run) =>
+                    run && {
+                      ...run,
+                      machines: run.machines.map((machine) =>
+                        machine.environmentId === environmentId
+                          ? finishMachineProviders(machine, failure)
+                          : machine,
+                      ),
+                    },
                 );
-              }
-              return runOutcome;
+              },
             });
-            for (const machine of machinesById.values()) {
-              if (machine.server === null) {
-                settleUpdateRunMachine(
-                  machine.environmentId,
-                  providerFailures.get(machine.environmentId) ?? null,
-                );
-              }
-            }
+            // SCIENT-FORK:START — servers start once the managed runtimes are handed off too.
+            const managedRuns = await managedUpdate;
+            // SCIENT-FORK:END
             const serversStartedAt = Date.now();
             setUpdateEverythingRun(
               (run) =>
@@ -266,7 +274,12 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
                 },
             );
             // SCIENT-FORK:START — managed runtimes are part of the pass.
-            return [...outcomes, ...managedRuntimeRunOutcomes(managedRuns)];
+            return [
+              ...providers.machines.flatMap(
+                ({ environmentId }) => providerResults.get(environmentId)?.outcomes ?? [],
+              ),
+              ...managedRuntimeRunOutcomes(managedRuns),
+            ];
             // SCIENT-FORK:END
           },
           ...(providers.machines.length > 0
@@ -302,7 +315,7 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
             const withdrawnRuns = withdrawn.map((server) => {
               const message = "Not updated; it was no longer eligible when servers updated.";
               settleUpdateRunMachine(server.environmentId, message, {
-                providerFailure: providerFailures.get(server.environmentId) ?? null,
+                providerFailure: providerResults.get(server.environmentId)?.failure ?? null,
               });
               const finished = {
                 label: server.serverLabel,
@@ -321,20 +334,19 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
               if (!admitted.includes(server)) {
                 releaseUpdateRunServer(
                   server.environmentId,
-                  providerFailures.get(server.environmentId) ?? null,
+                  providerResults.get(server.environmentId)?.failure ?? null,
                 );
               }
             }
             const runs = admitted.map(async (server) => {
               const serverOutcome = await updateServer(server, { quiet: true });
+              const providerFailure = providerResults.get(server.environmentId)?.failure ?? null;
               settleUpdateRunMachine(
                 server.environmentId,
-                serverOutcome.status === "failed"
-                  ? serverOutcome.message
-                  : (providerFailures.get(server.environmentId) ?? null),
+                serverOutcome.status === "failed" ? serverOutcome.message : providerFailure,
                 {
                   serverUpdated: serverOutcome.status !== "failed",
-                  providerFailure: providerFailures.get(server.environmentId) ?? null,
+                  providerFailure,
                 },
               );
               const finished = { label: server.serverLabel, outcome: serverOutcome };
@@ -360,14 +372,17 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
             },
             resolve,
           );
-        if (outcome.localReady && installLocal) {
+        if (outcome.localVersion !== null && installLocal) {
           // SCIENT-FORK: replaces upstream's restart countdown with an idle check.
           if (!localWorkBlocksRestart()) {
             setUpdateEverythingRun(
               (run) => run && { ...run, phase: "installing", restartAt: null },
             );
-            saveUpdateEverythingResult({ ...result(finishedServers), localVersion });
-            if (await installLocal(reportLocalError)) return;
+            saveUpdateEverythingResult({
+              ...result(finishedServers),
+              localVersion: outcome.localVersion,
+            });
+            if (await installLocal(reportLocalError, outcome.localVersion)) return;
             clearSavedUpdateEverythingResult();
           }
         }

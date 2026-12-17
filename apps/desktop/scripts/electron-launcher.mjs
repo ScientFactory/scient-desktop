@@ -13,6 +13,7 @@ import {
   SCIENT_DEV_APP_ENV_FILE_ENV,
   SCIENT_DEV_APP_PID_FILE_ENV,
 } from "./dev-app-process.mjs";
+import { buildCredentials, credentialsRevision } from "./build-credentials.mjs";
 import { ensureElectronRuntime } from "./ensure-electron-runtime.mjs";
 import {
   macConversationDocumentTypes,
@@ -54,7 +55,7 @@ const APP_BUNDLE_ID = isDevelopment
   ? `com.scientfactory.scient.next.dev.${devBundleIdSuffix || "local"}`
   : "com.scientfactory.scient.next";
 const APP_PROTOCOL_SCHEMES = isDevelopment ? ["scient-next-dev"] : ["scient-next"];
-const LAUNCHER_VERSION = 25;
+const LAUNCHER_VERSION = 27;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",
@@ -250,6 +251,34 @@ export function hasValidDevelopmentCodeIdentity(
   return verification.status === 0;
 }
 
+// A custom local certificate can sign Electron without providing the Apple team
+// that Protocol.swift requires. Decide from the staged signature, never its label.
+export function verifyDevelopmentCredentials(app, id, spawnSync = NodeChildProcess.spawnSync) {
+  const inspect = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=4", app], { encoding: "utf8" });
+  if (inspect.status !== 0) throw new Error("Cannot inspect the development app signature.");
+  const team = /^TeamIdentifier=(.+)$/mu.exec(inspect.stderr + inspect.stdout)?.[1];
+  if (!team || team === "not set") return false;
+  const service = NodePath.join(app, "Contents/XPCServices", id + ".credentials.xpc");
+  for (const [file, peer] of [
+    [app, id],
+    [service, id + ".credentials"],
+  ]) {
+    const check = spawnSync(
+      "/usr/bin/codesign",
+      [
+        "--verify",
+        "--strict",
+        "--test-requirement",
+        `=anchor apple generic and identifier ${JSON.stringify(peer)} and certificate leaf[subject.OU] = ${JSON.stringify(team)}`,
+        file,
+      ],
+      { encoding: "utf8" },
+    );
+    if (check.status !== 0) throw new Error(`Unexpected Scient Credentials signature for ${file}.`);
+  }
+  return true;
+}
+
 function signDevelopmentAppBundle(appBundlePath, identity) {
   if (identity === "-") {
     console.warn(
@@ -263,6 +292,16 @@ function signDevelopmentAppBundle(appBundlePath, identity) {
   });
   signInForeground(appBundlePath, () => {
     runChecked(signing.command, signing.args);
+    if (identity !== "-" && !verifyDevelopmentCredentials(appBundlePath, APP_BUNDLE_ID)) {
+      // Keep the platform adapter for team-less development builds. Only the
+      // fresh staging copy is changed. Re-seal it before it can replace the app.
+      const contents = NodePath.join(appBundlePath, "Contents");
+      NodeFS.rmSync(NodePath.join(contents, "XPCServices", APP_BUNDLE_ID + ".credentials.xpc"), {
+        recursive: true,
+      });
+      NodeFS.unlinkSync(NodePath.join(contents, "Frameworks/ScientCredentials.dylib"));
+      runChecked(signing.command, signing.args);
+    }
     if (!hasValidDevelopmentCodeIdentity(appBundlePath)) {
       throw new Error(`Failed to establish a valid development identity for ${appBundlePath}.`);
     }
@@ -302,6 +341,7 @@ function makeDevelopmentCommandScript({ desktopRoot, environment }) {
     `export PATH=${shellSingleQuote(nodeBinDir)}:"$PATH"`,
     `cd ${shellSingleQuote(launcherRepoRoot)}`,
     roleExport,
+    "export SCIENT_DEV_FOREGROUND=once",
     homeExport,
     'if [ "$#" -gt 0 ]; then',
     "  umask 077",
@@ -575,8 +615,8 @@ function patchMainBundleInfoPlist(appBundlePath, iconPath, executableName) {
   for (const [key, value] of Object.entries(resolveMacBundleInfoPlistStrings(executableName))) {
     setPlistString(infoPlistPath, key, value);
   }
-  // macOS 26 offers Messages/Mail codes in every text field unless opted out.
-  setPlistJson(infoPlistPath, "NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac", true);
+  // SCIENT-FORK: Match packaged builds. Browser fields may lack a native one-time code type.
+  setPlistJson(infoPlistPath, "NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac", false);
   setPlistJson(infoPlistPath, "CFBundleURLTypes", [
     {
       CFBundleURLName: APP_BUNDLE_ID,
@@ -668,6 +708,7 @@ function buildMacLauncher(electronBinaryPath) {
 
   const expectedMetadata = {
     launcherVersion: LAUNCHER_VERSION,
+    credentials: isDevelopment && signingIdentity !== "-" ? credentialsRevision() : undefined,
     sourceAppBundlePath,
     sourceAppMtimeMs: NodeFS.statSync(sourceAppBundlePath).mtimeMs,
     iconMtimeMs: NodeFS.statSync(iconPath).mtimeMs,
@@ -713,6 +754,14 @@ function buildMacLauncher(electronBinaryPath) {
     if (isDevelopment) {
       writeDevelopmentBootstrapEnvironment();
       writeDevelopmentBootstrap(stagedAppBundlePath);
+      if (signingIdentity && signingIdentity !== "-") {
+        buildCredentials(
+          NodePath.join(stagedAppBundlePath, "Contents"),
+          // oxlint-disable-next-line t3code/no-global-process-runtime -- Match the local development Electron build.
+          NodeOS.arch(),
+          APP_BUNDLE_ID,
+        );
+      }
       signDevelopmentAppBundle(stagedAppBundlePath, signingIdentity ?? "-");
     }
     if (!isDevelopment) signMacLauncherBundle(stagedAppBundlePath);

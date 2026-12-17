@@ -419,6 +419,8 @@ export const ComputeToolNotebookCell = Schema.Struct({
   count: Schema.NullOr(Schema.Number),
   folded: Schema.optional(Schema.Array(Schema.Literals(["source", "outputs", "section"]))),
   parameterRole: Schema.optional(Schema.Literal("scient-injected-parameters")),
+  /** After a run: the status of the run asked for, whatever run the saved output came from. */
+  thisRun: Schema.optional(Schema.String),
   output: Schema.String,
   figures: Schema.Int,
 });

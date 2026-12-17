@@ -17,17 +17,7 @@ import type * as AcpCompat from "effect-acp/compat";
 
 import { beginAcpMockPrompt } from "./acpMockCancellationState.ts";
 
-// Grok uses the same executable for both its long-running ACP server and its
-// short-lived skill catalog probe. Keep the test double faithful to that CLI
-// contract so provider initialization cannot accidentally start a second ACP
-// server while running `grok inspect --json`.
-if (process.argv.slice(2).join(" ") === "inspect --json") {
-  process.stdout.write('{"skills":[]}\n');
-  process.exit(0);
-}
-
 const requestLogPath = process.env.T3_ACP_REQUEST_LOG_PATH;
-const grokProbeAuthState = process.env.T3_ACP_GROK_PROBE_AUTH_STATE;
 const sessionListNextCursor = process.env.T3_ACP_SESSION_LIST_NEXT_CURSOR;
 const listedAdditionalDirectory = process.env.T3_ACP_LIST_ADDITIONAL_DIRECTORY;
 const antigravityProfile = process.env.T3_ACP_ANTIGRAVITY === "1";
@@ -68,8 +58,7 @@ const emitBackgroundToolDuringAnswer =
   process.env.T3_ACP_EMIT_BACKGROUND_TOOL_DURING_ANSWER === "1";
 const emitMcpToolApprovalElicitation =
   process.env.T3_ACP_EMIT_MCP_TOOL_APPROVAL_ELICITATION === "1";
-// SCIENT-FORK:START — fixtures driven by Scient's Grok and Droid tests.
-const emitXAiPromptCompleteThenHang = process.env.T3_ACP_EMIT_XAI_PROMPT_COMPLETE_THEN_HANG === "1";
+// SCIENT-FORK:START — driven by Scient's Droid tests.
 const emitContentThenHang = process.env.T3_ACP_EMIT_CONTENT_THEN_HANG === "1";
 // SCIENT-FORK:END
 const emitElicitation = process.env.T3_ACP_EMIT_ELICITATION === "1";
@@ -78,8 +67,6 @@ const decodeElicitationSchema = Schema.decodeUnknownSync(
   Schema.fromJsonString(AcpSchema.ElicitationSchema),
 );
 const elicitationResponseLogPath = process.env.T3_ACP_ELICITATION_RESPONSE_LOG_PATH;
-const grokKillTaskShape = process.env.T3_ACP_GROK_KILL_TASK_SHAPE;
-const emitGrokBackgroundTaskPoll = process.env.T3_ACP_GROK_BACKGROUND_TASK_COMPLETION === "poll";
 const emitForeignSessionUpdates = process.env.T3_ACP_EMIT_FOREIGN_SESSION_UPDATES === "1";
 const omitInitializeModelState = process.env.T3_ACP_OMIT_INITIALIZE_MODEL_STATE === "1";
 const completeFirstPromptOnCancel = process.env.T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL === "1";
@@ -242,17 +229,6 @@ let promptCount = 0;
 const cancelledSessions = new Set<string>();
 const sessionsLoading = new Set<string>();
 let configuredProvider: AcpSchema.ProviderCurrentConfig | null = null;
-
-function promptIdFromRequestMeta(
-  request: Pick<AcpSchema.PromptRequest, "_meta">,
-): string | undefined {
-  const meta = request._meta;
-  if (meta === null || typeof meta !== "object") {
-    return undefined;
-  }
-  const promptId = meta.promptId ?? meta.requestId;
-  return typeof promptId === "string" && promptId.length > 0 ? promptId : undefined;
-}
 
 function writeJsonRpcNotification(method: string, params: unknown): void {
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`);
@@ -626,71 +602,6 @@ function modelState(): AcpCompat.SessionModelState {
   };
 }
 
-function emitGrokKillTaskScenario(
-  sessionId: string,
-  promptId: string | undefined,
-  shape: string,
-): void {
-  const taskId = "call-fb9d0000-0000-0000-0000-000000000026-29";
-  const outcome =
-    shape === "already_exited" || shape === "known_failure" ? "already_exited" : "killed";
-  writeJsonRpcNotification("session/update", {
-    sessionId,
-    update: {
-      sessionUpdate: "tool_call_update",
-      toolCallId: "kill-target-command",
-      title: "run_terminal_command",
-      kind: "execute",
-      status: "in_progress",
-      rawInput: { command: "sleep 40" },
-    },
-  });
-  writeJsonRpcNotification("session/update", {
-    sessionId,
-    update: {
-      sessionUpdate: "tool_call_update",
-      toolCallId: "kill-target-command",
-      status: "completed",
-      rawOutput: {
-        type: "BackgroundTaskStarted",
-        task_id: taskId,
-        task_type: "bash",
-        command: "sleep 40",
-      },
-    },
-  });
-  if (shape === "known_failure") {
-    writeJsonRpcNotification("_x.ai/task_completed", {
-      sessionId,
-      update: {
-        sessionUpdate: "task_completed",
-        task_snapshot: { task_id: taskId, kind: "bash", exit_code: 7, output: "known failure\n" },
-      },
-    });
-  }
-  writeJsonRpcNotification("session/update", {
-    sessionId,
-    update: {
-      sessionUpdate: "tool_call_update",
-      toolCallId: "kill-command",
-      title: `kill ${taskId} (${outcome})`,
-      kind: "other",
-      status: "completed",
-      rawInput: {
-        task_id: taskId,
-        ...(shape === "output_only" ? {} : { variant: "KillTask" }),
-      },
-      ...(shape === "variant_only" ? {} : { rawOutput: { type: "KillTask", outcome } }),
-    },
-  });
-  writeJsonRpcNotification("_x.ai/session/prompt_complete", {
-    sessionId,
-    promptId,
-    stopReason: "end_turn",
-    agentResult: null,
-  });
-}
-
 const program = Effect.gen(function* () {
   const agent = yield* EffectAcpAgent.AcpAgent;
   const nativeCancelRequested = yield* Deferred.make<void>();
@@ -761,31 +672,9 @@ const program = Effect.gen(function* () {
           ],
         };
       }
-      const authMethods =
-        grokProbeAuthState === "account" ||
-        grokProbeAuthState === "account-no-metadata" ||
-        grokProbeAuthState === "account-stale-subscription"
-          ? [
-              { id: "cached_token", name: "Connected Grok account" },
-              { id: "grok.com", name: "Grok account" },
-            ]
-          : grokProbeAuthState === "api_key"
-            ? [{ id: "xai.api_key", name: "xAI API key" }]
-            : grokProbeAuthState === "unauthenticated"
-              ? [{ id: "grok.com", name: "Grok account" }]
-              : undefined;
       return {
         protocolVersion: 2,
         info: { name: "t3-acp-mock-agent", version: agentVersion },
-        ...(authMethods
-          ? {
-              authMethods: authMethods.map((method) => ({
-                type: "agent" as const,
-                methodId: method.id,
-                name: method.name,
-              })),
-            }
-          : {}),
         ...(omitInitializeModelState ? {} : { _meta: { modelState: modelState() } }),
         capabilities: {
           session: {
@@ -1234,48 +1123,6 @@ const program = Effect.gen(function* () {
       }
       beginAcpMockPrompt(cancelledSessions, requestedSessionId);
       promptCount += 1;
-      if (idleError === "grok-background" && promptCount === 1) {
-        // The structured completion lands before the prompt settles, so it is buffered.
-        const taskId = "call-idle-error-background";
-        writeJsonRpcNotification("session/update", {
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call",
-            toolCallId: taskId,
-            title: "run_terminal_command",
-            kind: "execute",
-            status: "in_progress",
-            rawInput: { command: "sleep 1; echo done" },
-          },
-        });
-        writeJsonRpcNotification("session/update", {
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call_update",
-            toolCallId: taskId,
-            status: "completed",
-            rawOutput: {
-              type: "BackgroundTaskStarted",
-              task_id: taskId,
-              task_type: "bash",
-              status: "running",
-              command: "sleep 1; echo done",
-            },
-          },
-        });
-        writeJsonRpcNotification("_x.ai/task_completed", {
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "task_completed",
-            task_snapshot: { task_id: taskId, kind: "bash", exit_code: 0, output: "done\n" },
-          },
-        });
-        writeJsonRpcNotification("session/update", {
-          sessionId: requestedSessionId,
-          update: { sessionUpdate: "state_update", state: "idle", stopReason: "error" },
-        });
-        return {};
-      }
       if (idleError !== undefined && promptCount === 1) {
         const toolCallId = "tool-call-idle-error-1";
         writeJsonRpcNotification("session/update", {
@@ -2013,16 +1860,6 @@ const program = Effect.gen(function* () {
         return yield* Effect.never;
       }
 
-      if (grokKillTaskShape !== undefined) {
-        emitGrokKillTaskScenario(
-          requestedSessionId,
-          promptIdFromRequestMeta(request),
-          grokKillTaskShape,
-        );
-        // Keep the prompt RPC and peer alive after the kill result.
-        return yield* Effect.never;
-      }
-
       if (emitEmptySuccessfulBash || (emitEmptySuccessfulBashThenHang && promptCount === 1)) {
         const update = {
           sessionId: requestedSessionId,
@@ -2040,141 +1877,6 @@ const program = Effect.gen(function* () {
         yield* Effect.sleep("25 millis");
         yield* agent.client.sessionUpdate(update);
         return yield* finishPrompt(requestedSessionId, "end_turn");
-      }
-
-      // SCIENT-FORK:START — Grok native selection tests end a prompt only by notification.
-      if (emitXAiPromptCompleteThenHang) {
-        writeJsonRpcNotification("session/update", {
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            messageId: "mock-agent-message",
-            content: { type: "text", text: "hello from" },
-          },
-        });
-
-        if (emitForeignSessionUpdates) {
-          writeJsonRpcNotification("session/update", {
-            sessionId: "mock-child-session-1",
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              messageId: "mock-agent-message",
-              content: { type: "text", text: "child before completion" },
-            },
-          });
-        }
-
-        writeJsonRpcNotification("_x.ai/session/prompt_complete", {
-          sessionId: requestedSessionId,
-          promptId: promptIdFromRequestMeta(request) ?? "mock-xai-prompt-1",
-          stopReason: "end_turn",
-          agentResult: null,
-        });
-
-        if (emitForeignSessionUpdates) {
-          writeJsonRpcNotification("session/update", {
-            sessionId: "mock-child-session-1",
-            update: {
-              sessionUpdate: "tool_call_update",
-              toolCallId: "child-tool-call-1",
-              title: "Child-only tool",
-              kind: "other",
-              status: "pending",
-              rawInput: {},
-            },
-          });
-          writeJsonRpcNotification("session/update", {
-            sessionId: "mock-child-session-1",
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              messageId: "mock-agent-message",
-              content: { type: "text", text: "child after completion" },
-            },
-          });
-        }
-
-        for (const text of [" ", "mo", "ck"]) {
-          writeJsonRpcNotification("session/update", {
-            sessionId: requestedSessionId,
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              messageId: "mock-agent-message",
-              content: { type: "text", text },
-            },
-          });
-        }
-
-        return yield* Effect.never;
-      }
-      // SCIENT-FORK:END
-
-      if (emitGrokBackgroundTaskPoll) {
-        const toolCallId = "call-fb9d0000-0000-0000-0000-000000000026-29";
-        const command = "sleep 40; echo done-a";
-        writeJsonRpcNotification("session/update", {
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call_update",
-            toolCallId,
-            title: "run_terminal_command",
-            kind: "execute",
-            status: "in_progress",
-            rawInput: { command },
-          },
-        });
-        writeJsonRpcNotification("session/update", {
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call_update",
-            toolCallId,
-            status: "completed",
-            rawOutput: {
-              type: "BackgroundTaskStarted",
-              task_id: toolCallId,
-              task_type: "bash",
-              status: "running",
-              command,
-            },
-          },
-        });
-        writeJsonRpcNotification("session/update", {
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call_update",
-            toolCallId: "call-background-poll",
-            title: "get_command_or_subagent_output",
-            kind: "other",
-            status: "completed",
-            rawOutput: {
-              type: "TaskOutput",
-              Result: {
-                task_id: toolCallId,
-                command,
-                status: "completed",
-                exit_code: 0,
-                output: "done-a",
-              },
-            },
-          },
-        });
-
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "The background command finished." },
-          },
-        });
-        writeJsonRpcNotification("_x.ai/session/update", {
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "turn_completed",
-            prompt_id: promptIdFromRequestMeta(request),
-            stop_reason: "end_turn",
-          },
-        });
-        // Neither the prompt RPC nor the process ends, matching the Grok incident.
-        return yield* Effect.never;
       }
 
       if (emitBackgroundToolDuringAnswer) {
@@ -2576,43 +2278,6 @@ const program = Effect.gen(function* () {
   );
 
   yield* agent.handleUnknownExtRequest((method, params) => {
-    if (method === "_x.ai/auth/info" && grokProbeAuthState === "account") {
-      return Effect.succeed({
-        methodId: "cached_token",
-        email: "scientist@example.com",
-      });
-    }
-
-    if (method === "_x.ai/auth/info" && grokProbeAuthState === "account-stale-subscription") {
-      return Effect.succeed({
-        methodId: "cached_token",
-        email: "current@example.com",
-      });
-    }
-
-    if (method === "_x.ai/auth/check_subscription" && grokProbeAuthState === "account") {
-      return Effect.succeed({
-        authenticated: true,
-        meta: {
-          email: "scientist@example.com",
-          subscription_tier: "SuperGrok",
-        },
-      });
-    }
-
-    if (
-      method === "_x.ai/auth/check_subscription" &&
-      grokProbeAuthState === "account-stale-subscription"
-    ) {
-      return Effect.succeed({
-        authenticated: false,
-        meta: {
-          email: "stale@example.com",
-          subscription_tier: "Stale tier",
-        },
-      });
-    }
-
     if (method === "_test/environment") {
       return Effect.succeed({
         inherited: process.env.T3_ACP_RUNTIME_AMBIENT === "sentinel",
@@ -2724,7 +2389,20 @@ const program = Effect.gen(function* () {
         : Effect.void,
   );
 
-  return yield* Effect.never;
+  // Exit when stdin closes so a parent that dies without killing us doesn't leave an orphan.
+  return yield* Effect.callback<void>((resume) => {
+    const done = () => resume(Effect.void);
+    if (process.stdin.readableEnded || process.stdin.destroyed) {
+      done();
+      return;
+    }
+    process.stdin.once("end", done);
+    process.stdin.once("close", done);
+    return Effect.sync(() => {
+      process.stdin.off("end", done);
+      process.stdin.off("close", done);
+    });
+  });
 }).pipe(
   Effect.provide(
     EffectAcpAgent.layerStdio(

@@ -130,7 +130,9 @@ describe("managed runtime artifact hydration", () => {
 
   it("cannot widen provider, target, source path, or checksum policy", () => {
     const receipt = managedRuntimeArtifactReceipt(policy);
-    expect(hydrateManagedRuntimeArtifact(policy, { ...receipt, provider: "grok" })).toBeUndefined();
+    expect(
+      hydrateManagedRuntimeArtifact(policy, { ...receipt, provider: "droid" }),
+    ).toBeUndefined();
     expect(
       hydrateManagedRuntimeArtifact(policy, {
         ...receipt,

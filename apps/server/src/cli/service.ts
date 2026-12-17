@@ -446,6 +446,7 @@ const serviceProtectCommand = Command.make("protect", {
             return yield* Console.log(unsupported);
           }
           const userUnitDir = (yield* Path.Path).dirname(unitPath);
+          const restart = yield* resolveHostCliHint("service restart", flags.baseDir);
 
           if (flags.undo) {
             const installed = yield* ServiceProtection.installedProtection(
@@ -470,7 +471,7 @@ const serviceProtectCommand = Command.make("protect", {
             if (!(yield* confirm(flags.yes, "Remove Scient service protection?"))) return;
             yield* ServiceProtection.removeProtection(installed);
             return yield* Console.log(
-              "Removed Scient service protection. The server's OOM score returns to normal after `scient service restart`.",
+              `Removed Scient service protection. The server's OOM score returns to normal after \`${restart}\`.`,
             );
           }
 
@@ -510,8 +511,8 @@ const serviceProtectCommand = Command.make("protect", {
           yield* ServiceProtection.applyProtection(plan);
           yield* Console.log(
             memoryController
-              ? "Protected Scient. Memory protection applies now; the server takes its OOM score after `scient service restart`. Undo with `scient service protect --undo`."
-              : "Protected Scient's OOM score; the server takes it after `scient service restart`. Memory protection applies once the kernel's memory controller is enabled. Undo with `scient service protect --undo`.",
+              ? `Protected Scient. Memory protection applies now; the server takes its OOM score after \`${restart}\`. Undo with \`scient service protect --undo\`.`
+              : `Protected Scient's OOM score; the server takes it after \`${restart}\`. Memory protection applies once the kernel's memory controller is enabled. Undo with \`scient service protect --undo\`.`,
           );
         }).pipe(Effect.provide(ProcessRunner.layer)),
       );

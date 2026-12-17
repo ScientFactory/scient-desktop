@@ -57,7 +57,6 @@ const PUBLIC_PROVIDER_METRIC_LABELS: ReadonlySet<string> = new Set([
   "antigravity",
   "droid",
   "cursor",
-  "grok",
   "opencode",
   "pi",
 ]);

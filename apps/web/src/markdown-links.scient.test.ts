@@ -222,3 +222,26 @@ describe("home-relative file links", () => {
     ).toBeNull();
   });
 });
+
+// ChatMarkdown finds a message's links without the workspace root, as T3 does.
+describe("the workspace root", () => {
+  it.each([
+    "notes.md",
+    "./src/app.ts:12",
+    "../outside.md",
+    "/work/src/app.ts",
+    "/elsewhere/data.csv#L3",
+    "~/notes.md",
+    "file:///work/paper.pdf",
+    "C:\\work\\paper.pdf",
+    "https://example.org/notes.md",
+    "#heading",
+    "git status",
+  ])("never decides whether %s is a file link", (target) => {
+    for (const resolve of [resolveMarkdownFileLinkMeta, resolveInlineCodeFileLinkMeta]) {
+      const linked = resolve(target, "/work", "/work/docs", "/home/me") !== null;
+      expect(resolve(target, "/work", "/work/docs", "/home/me", null) !== null).toBe(linked);
+      expect(resolve(target, "/work", "/work/docs", "/home/me", "/other") !== null).toBe(linked);
+    }
+  });
+});

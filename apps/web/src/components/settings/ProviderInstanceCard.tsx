@@ -1151,9 +1151,9 @@ export function ProviderInstanceCard({
           : (readConfigString(instance.config, "registryIconUrl") ?? undefined)
       }
       showBadge={Boolean(accentColor)}
-      className="size-5"
+      className="h-5 min-w-5"
+      size="compact"
       iconClassName="size-4 text-foreground/80"
-      badgeClassName="end-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
     />
   );
 
@@ -1432,7 +1432,11 @@ export function ProviderInstanceCard({
           <ManagedControl reason={enabled ? undefined : managedDriverReason}>
             <Switch
               checked={enabled}
-              disabled={readOnly || (projectOverride !== undefined && !canWriteSettings)}
+              disabled={
+                instance.driver === "grok" ||
+                readOnly ||
+                (projectOverride !== undefined && !canWriteSettings)
+              }
               onCheckedChange={(checked) => updateEnabled(Boolean(checked))}
               aria-label={gt`Enable ${{ provider: displayName }}`}
             />
@@ -1444,7 +1448,8 @@ export function ProviderInstanceCard({
 
   const editorHeaderAction = (
     <div className="flex min-w-0 items-center gap-1.5">
-      {onManageConnection && liveProvider ? (
+      {/* A driver this build cannot run has nothing to install, connect or enable. */}
+      {onManageConnection && liveProvider && liveProvider.availability !== "unavailable" ? (
         <ProviderSettingsLifecycleAction
           displayName={displayName}
           environmentId={environmentId}
@@ -1551,15 +1556,17 @@ export function ProviderInstanceCard({
     <SettingsRow
       title={gt`Driver`}
       description={
-        <span>
-          <T>
-            This instance uses{" "}
-            <code className="text-foreground">
-              <Var>{String(instance.driver)}</Var>
-            </code>
-            , which is not available in this build. Its configuration is preserved.
-          </T>
-        </span>
+        (instance.driver === "grok" ? liveProvider?.unavailableReason : undefined) ?? (
+          <span>
+            <T>
+              This instance uses{" "}
+              <code className="text-foreground">
+                <Var>{String(instance.driver)}</Var>
+              </code>
+              , which is not available in this build. Its configuration is preserved.
+            </T>
+          </span>
+        )
       }
     />
   );

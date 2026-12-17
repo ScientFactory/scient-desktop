@@ -35,7 +35,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { layerNoProjectClones } from "../../testkit/ScientHarnessLayers.ts"; // SCIENT-FORK
 import * as ServerConfig from "../config.ts";
 import * as ToolFailures from "../mcp/ToolFailures.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";

@@ -2,8 +2,10 @@ import { useNavigate } from "@tanstack/react-router";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  ACCOUNT_CONNECTION_THREAD,
   ACCOUNTS_PROTOCOL_1,
   type AccountId,
+  type AccountSaveResult,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -16,18 +18,16 @@ import { useAccountCommand, useAccounts } from "./useAccounts";
 import { showBackgroundBrowser } from "./BackgroundBrowser";
 import { useScratchThread } from "./useScratchThread";
 
-/**
- * The user's own sign-in to a row, beside the conversation or in a new one. Scient types what it
- * may, resumes a sign-in already waiting at a code, and the person finishes in the tab it shows.
- */
 const backgroundThread = (id: string) =>
   [
+    ACCOUNT_CONNECTION_THREAD,
     "scient-paper-get",
     "scient-accounts-renewal",
     "scient-accounts-check",
     "scient-connector-sessions",
   ].includes(id);
 
+/** Explicit connections only. Browsing and autofill stay in the tab that requested them. */
 export function useSignIn(environmentId: EnvironmentId) {
   const current = useAccountCommand(accountsState.signInAsPerson, environmentId);
   const older = useAccountCommand(accountsState.universitySignIn, environmentId);
@@ -39,30 +39,34 @@ export function useSignIn(environmentId: EnvironmentId) {
     accountId: AccountId,
     options: {
       readonly university?: true;
+      readonly hujiSetupVersion?: string;
       readonly threadId?: ThreadId;
-      readonly discardIfUnfinished?: true;
+      /** The save that made the row just for this sign-in: it goes again if nothing comes of it. */
+      readonly made?: AccountSaveResult;
     } = {},
   ) => {
     const row = snapshot?.accounts.find((item) => item.accountId === accountId);
-    // A scratch conversation navigates immediately. Keep its loading browser in
-    // place, so an automatic sign-in never strands the person on an empty draft.
+    const dialog = snapshot?.supportsSignInDialog && signIn === current;
     const quiet =
       signIn === current &&
-      options.threadId !== undefined &&
+      (dialog || options.threadId !== undefined) &&
       (options.university || (row && universityDetails(row.details)));
+    const present = (threadId: ThreadId, tabId: string) =>
+      showBackgroundBrowser({
+        environmentId,
+        threadId,
+        tabId,
+        name: row?.name ?? "",
+        ...(dialog ? { accountId } : {}),
+      });
     const active = snapshot?.attempts?.find(
       (item) => item.accountId === accountId && item.state === "person",
     );
     if (active) {
       if (row && universityDetails(row.details) && !universityHandoff(accountId, snapshot))
         return true;
-      if (backgroundThread(active.threadId) && snapshot?.supportsPaperHandoff) {
-        showBackgroundBrowser({
-          environmentId,
-          threadId: active.threadId,
-          tabId: active.tabId,
-          name: row?.name ?? "",
-        });
+      if (backgroundThread(active.threadId) && (dialog || snapshot?.supportsPaperHandoff)) {
+        present(active.threadId, active.tabId);
         return true;
       }
       const owner = scopeThreadRef(environmentId, active.threadId);
@@ -74,61 +78,58 @@ export function useSignIn(environmentId: EnvironmentId) {
     const pending =
       snapshot?.supportsPaperHandoff &&
       snapshot.attempts?.find((item) => item.accountId === accountId && item.state === "pending");
-    const thread = options.threadId
-      ? scopeThreadRef(environmentId, options.threadId)
-      : pending
-        ? scopeThreadRef(environmentId, pending.threadId)
-        : await scratchThread();
+    // The server resumes a pending attempt in its original tab and returns that owner.
+    // Only a legacy server needs a conversation to host a new connection.
+    const thread = dialog
+      ? scopeThreadRef(environmentId, ACCOUNT_CONNECTION_THREAD)
+      : options.threadId
+        ? scopeThreadRef(environmentId, options.threadId)
+        : pending
+          ? scopeThreadRef(environmentId, pending.threadId)
+          : await scratchThread();
     if (!thread) return false;
     const panels = useRightPanelStore.getState();
     // Where the person pressed Sign in, beside the conversation: the panel goes back there after.
-    const startedFrom = options.threadId
-      ? selectActiveRightPanelSurface(panels.byThreadKey, thread)?.id
-      : undefined;
+    const startedFrom =
+      !dialog && options.threadId
+        ? selectActiveRightPanelSurface(panels.byThreadKey, thread)?.id
+        : undefined;
     // A new conversation opens straight onto its browser, loading, rather than an empty chat.
-    if (!options.threadId && !pending) {
+    const placeholder = !dialog && !options.threadId && !pending;
+    if (placeholder) {
       panels.requestMaximize(thread);
       panels.openBrowser(thread, null);
     }
     const started = await signIn({
       accountId,
       ...(quiet ? { quietUniversity: true as const } : {}),
+      ...(options.hujiSetupVersion ? { hujiSetupVersion: options.hujiSetupVersion } : {}),
       threadId: thread.threadId,
-      ...(options.discardIfUnfinished ? { discardIfUnfinished: true } : {}),
+      ...(options.made ? { discardIfUnfinished: true } : {}),
+      ...(options.made?.account ? { madeAt: options.made.account.updatedAt } : {}),
     });
     if (!started.ok) {
-      if (!options.threadId) panels.closeSurface(thread, "browser:new");
+      if (placeholder) panels.closeSurface(thread, "browser:new");
       return false;
     }
     if (started.value.finished) return true;
+    const owner = started.value.threadId ?? thread.threadId;
+    const resumed = owner !== thread.threadId;
+    if (placeholder && (resumed || backgroundThread(owner)))
+      panels.closeSurface(thread, "browser:new");
     if (
-      started.value.threadId &&
-      (backgroundThread(started.value.threadId) ||
-        (pending && started.value.threadId !== options.threadId))
+      backgroundThread(owner) ||
+      (!dialog && started.value.threadId && pending && owner !== options.threadId)
     ) {
-      if (!options.threadId && !pending) panels.closeSurface(thread, "browser:new");
-      showBackgroundBrowser({
-        environmentId,
-        threadId: started.value.threadId,
-        tabId: started.value.tabId,
-        name: row?.name ?? "",
-      });
+      present(owner, started.value.tabId);
       return true;
     }
-    if (started.value.threadId && started.value.threadId !== thread.threadId) {
-      if (!options.threadId) panels.closeSurface(thread, "browser:new");
-      await navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(scopeThreadRef(environmentId, started.value.threadId)),
-      });
+    // A simultaneous start can return a tab already open in a normal conversation.
+    const ref = scopeThreadRef(environmentId, owner);
+    if (resumed && owner !== options.threadId) {
+      await navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
     }
-    panels.openBrowser(
-      scopeThreadRef(environmentId, started.value.threadId ?? thread.threadId),
-      started.value.tabId,
-      started.value.threadId === undefined || started.value.threadId === thread.threadId
-        ? startedFrom
-        : undefined,
-    );
+    panels.openBrowser(ref, started.value.tabId, resumed ? undefined : startedFrom);
     return true;
   };
 }

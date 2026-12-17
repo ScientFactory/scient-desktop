@@ -55,6 +55,8 @@ import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
+// SCIENT-FORK: media device settings across desktop platforms.
+import { mediaAccess, openMediaSettings } from "../../scient/permissions/mediaSettings.ts";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
 import { safariPermissionCheck } from "../../preview/BrowserImport/SafariPermission.ts";
 import { m } from "../../i18n/messages.ts";
@@ -662,14 +664,30 @@ export const openSystemSettings = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.openSystemSettings")(function* (pane) {
     const shell = yield* ElectronShell.ElectronShell;
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
-    if (environment.platform !== "darwin") return false;
     const owner = Electron.BrowserWindow.getFocusedWindow();
-    // SCIENT-FORK:START — computer control panes: macOS lists Scient itself, so no drag helper.
-    if (isComputerControlPermission(pane))
-      return yield* Effect.promise(() => openComputerControlPermissionPane(pane));
+    // SCIENT-FORK:START — media devices and computer control.
+    if (pane === "microphone" || pane === "camera") {
+      const desktop = (yield* HostProcess.Environment).XDG_CURRENT_DESKTOP;
+      return yield* Effect.promise(() =>
+        openMediaSettings(environment.platform, pane, owner, desktop),
+      );
+    }
+    if (environment.platform !== "darwin") return false;
+    if (isComputerControlPermission(pane)) {
+      const opened = yield* Effect.promise(() => openComputerControlPermissionPane(pane));
+      if (opened) {
+        const permissions = yield* MacPermissions.MacPermissions;
+        yield* permissions.showHelper(pane, owner, () => computerControlPermissionGranted(pane));
+      }
+      return opened;
+    }
     // SCIENT-FORK:END
     const opened = yield* shell.openSystemSettings(pane);
-    if (opened && environment.isPackaged && pane === "full-disk-access") {
+    if (
+      opened &&
+      pane === "full-disk-access" &&
+      MacPermissions.hasMacPermissionBundle(environment)
+    ) {
       const permissions = yield* MacPermissions.MacPermissions;
       const isGranted = yield* safariPermissionCheck;
       yield* permissions.showHelper(pane, owner, isGranted);
@@ -900,10 +918,12 @@ export const checkSystemPermission = DesktopIpc.makeIpcMethod({
   result: Schema.Boolean,
   handler: Effect.fn("desktop.ipc.window.checkSystemPermission")(function* (pane) {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
-    if (environment.platform !== "darwin") return false;
-    if (pane === "microphone") {
-      return Electron.systemPreferences.getMediaAccessStatus("microphone") === "granted";
+    // SCIENT-FORK:START — only a positive system result confirms access.
+    if (pane === "microphone" || pane === "camera") {
+      return mediaAccess(environment.platform, pane) === "granted";
     }
+    // SCIENT-FORK:END
+    if (environment.platform !== "darwin") return false;
     // SCIENT-FORK:START — computer control panes.
     if (isComputerControlPermission(pane))
       return yield* Effect.promise(() => computerControlPermissionGranted(pane));

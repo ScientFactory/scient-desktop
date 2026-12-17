@@ -12,6 +12,7 @@ import {
   isActiveProviderRuntimeOperation,
   isManagedRuntimeBypassed,
   isUserFacingRuntimeFailure,
+  isProviderRuntimeOptional,
   isProviderRuntimePresentedAsInstalled,
   needsManagedRuntimeRecovery,
 } from "./providerConnectionPresentation";
@@ -197,7 +198,7 @@ export function providerSettingsLifecyclePresentation(
   }
   if (
     !isProviderRuntimePresentedAsInstalled(provider) ||
-    provider.connection?.runtime?.source === "missing"
+    (provider.connection?.runtime?.source === "missing" && !isProviderRuntimeOptional(provider))
   ) {
     const canInstall = provider.connection?.runtime?.actions.includes("install") ?? false;
     return {

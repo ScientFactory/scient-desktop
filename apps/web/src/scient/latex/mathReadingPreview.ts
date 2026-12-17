@@ -86,12 +86,14 @@ type PreviewJob = {
     }
   >;
 };
-const pending = new Map<number, PreviewJob>();
+// The worker processes messages in order. A short queue keeps it converting
+// while Chromium lays out the paper, and limits the backlog ahead of new input.
+const inFlight: PreviewJob[] = [];
+const LOOKAHEAD = 8;
 const requests = new Map<string, PreviewJob>();
 const markupCache = latexReadingCacheBudget.cache<string | null>("formula");
 let worker: Worker | undefined;
 let ready = false;
-let active: PreviewJob | undefined;
 let sequence = 0;
 let deadline: ReturnType<typeof setTimeout> | undefined;
 let idle: ReturnType<typeof setTimeout> | undefined;
@@ -152,6 +154,7 @@ function stopWorker() {
   worker = undefined;
   ready = false;
   sentContexts.clear();
+  inFlight.length = 0;
 }
 
 function remember(key: string, markup: string | null, reading: boolean) {
@@ -177,7 +180,7 @@ export function retainMathReadingPreview(
 }
 
 function deliver(job: PreviewJob, markup: string | null, transient = false) {
-  requests.delete(job.key);
+  if (requests.get(job.key) === job) requests.delete(job.key);
   for (const [id, subscriber] of job.subscribers) {
     job.subscribers.delete(id);
     try {
@@ -190,30 +193,43 @@ function deliver(job: PreviewJob, markup: string | null, transient = false) {
   }
 }
 
-function finish(markup: string | null, transient = false) {
+function unavailable() {
+  stopWorker();
+  const jobs = [...requests.values()];
+  requests.clear();
+  for (const job of jobs) deliver(job, null, true);
+}
+
+function watchFirst() {
   clearTimeout(deadline);
-  const job = active;
-  active = undefined;
+  const job = inFlight[0];
+  if (job)
+    deadline = setTimeout(() => {
+      stopWorker();
+      deliver(job, null, true);
+      pump();
+    }, 3000);
+}
+
+function finish(markup: string | null) {
+  const job = inFlight.shift()!;
+  watchFirst();
   try {
-    if (job) {
-      if (markup !== null)
-        remember(
-          job.key,
-          markup,
-          [...job.subscribers.values()].some((subscriber) => subscriber.priority() >= 2),
-        );
-      deliver(job, markup, transient);
-    }
+    if (job.subscribers.size && markup !== null)
+      remember(
+        job.key,
+        markup,
+        [...job.subscribers.values()].some((subscriber) => subscriber.priority() >= 2),
+      );
+    deliver(job, markup);
   } finally {
     pump();
   }
 }
 
-function pump() {
-  if (active) return;
+function pump(): void {
   clearTimeout(idle);
-  if (pending.size === 0) {
-    // Keep the converter warm across ordinary view switches, then release it.
+  if (!requests.size) {
     idle = setTimeout(stopWorker, 30_000);
     return;
   }
@@ -231,69 +247,60 @@ function pump() {
             clearTimeout(deadline);
             ready = true;
             pump();
-          } else if (event.data.id === active?.id) finish(event.data.markup ?? null);
+          } else if (inFlight.length && event.data.id === inFlight[0]!.id)
+            finish(event.data.markup ?? null);
         },
       );
-      const unavailable = () => {
-        if (worker !== owner) return;
-        stopWorker();
-        const jobs = [...pending.values()];
-        pending.clear();
-        const current = active;
-        active = undefined;
-        if (current) deliver(current, null, true);
-        for (const job of jobs) deliver(job, null, true);
+      const failed = () => {
+        if (worker === owner) unavailable();
       };
       worker.addEventListener("error", (event) => {
         event.preventDefault();
-        unavailable();
+        failed();
       });
-      deadline = setTimeout(unavailable, import.meta.env.DEV ? 60_000 : 15_000);
+      deadline = setTimeout(failed, import.meta.env.DEV ? 60_000 : 15_000);
     } catch {
-      stopWorker();
-      const jobs = [...pending.values()];
-      pending.clear();
-      for (const job of jobs) deliver(job, null, true);
+      unavailable();
     }
     return;
   }
   if (!ready) return;
-  let maximum = -Infinity;
-  for (const job of pending.values()) {
-    let priority = -Infinity;
-    for (const subscriber of job.subscribers.values())
-      priority = Math.max(priority, subscriber.priority());
-    if (priority > maximum) {
-      active = job;
-      maximum = priority;
+  while (inFlight.length < LOOKAHEAD) {
+    let active: PreviewJob | undefined;
+    let maximum = -Infinity;
+    for (const job of requests.values()) {
+      if (inFlight.includes(job)) continue;
+      let priority = -Infinity;
+      for (const subscriber of job.subscribers.values())
+        priority = Math.max(priority, subscriber.priority());
+      if (priority > maximum) {
+        active = job;
+        maximum = priority;
+      }
     }
-  }
-  if (!active) return;
-  pending.delete(active.id);
-  // Bound a pathological formula without blocking the renderer or losing its
-  // source. The remaining formulas resume in a fresh worker.
-  deadline = setTimeout(() => {
-    stopWorker();
-    finish(null, true);
-  }, 3000);
-  try {
-    const resetContexts = sentContexts.size >= 16 && !sentContexts.has(active.contextId);
-    // Send a document's dictionary once per worker, rather than cloning the
-    // full dictionary hundreds of times while its formulas open.
-    const input: MathPreviewRequest = {
-      id: active.id,
-      source: active.source,
-      display: active.display,
-      contextId: active.contextId,
-      ...(resetContexts ? { resetContexts: true } : {}),
-      ...(!sentContexts.has(active.contextId) ? { context: active.context } : {}),
-    };
-    worker.postMessage(input, []);
-    if (resetContexts) sentContexts.clear();
-    sentContexts.add(active.contextId);
-  } catch {
-    stopWorker();
-    finish(null, true);
+    if (!active) return;
+    try {
+      const resetContexts = sentContexts.size >= 16 && !sentContexts.has(active.contextId);
+      // Send a document's dictionary once per worker, rather than cloning the
+      // full dictionary hundreds of times while its formulas open.
+      const input: MathPreviewRequest = {
+        id: active.id,
+        source: active.source,
+        display: active.display,
+        contextId: active.contextId,
+        ...(resetContexts ? { resetContexts: true } : {}),
+        ...(!sentContexts.has(active.contextId) ? { context: active.context } : {}),
+      };
+      worker.postMessage(input, []);
+      if (resetContexts) sentContexts.clear();
+      sentContexts.add(active.contextId);
+      inFlight.push(active);
+      if (inFlight.length === 1) watchFirst();
+    } catch {
+      stopWorker();
+      deliver(active, null, true);
+      return pump();
+    }
   }
 }
 
@@ -325,7 +332,6 @@ export function mathReadingPreview(
       subscribers: new Map(),
     };
     requests.set(key, job);
-    pending.set(job.id, job);
   }
   const subscriber = Symbol();
   job.subscribers.set(subscriber, { complete, priority });
@@ -333,15 +339,10 @@ export function mathReadingPreview(
   return () => {
     if (!job.subscribers.delete(subscriber)) return;
     if (job.subscribers.size) return;
-    pending.delete(job.id);
     if (requests.get(key) === job) requests.delete(key);
-    if (active === job) {
-      // A converter cannot process a cancellation while stuck in synchronous
-      // expansion. Release its owner and resume other views in a fresh worker;
-      // late responses from the terminated worker are already owner-guarded.
-      active = undefined;
-      stopWorker();
-      pump();
-    } else if (pending.size === 0 && !active) pump();
+    // Only the first expansion can block the queue. Drain later replies in
+    // order without restarting the worker or disturbing other subscribers.
+    if (inFlight[0] === job) stopWorker();
+    pump();
   };
 }

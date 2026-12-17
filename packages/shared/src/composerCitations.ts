@@ -1,4 +1,6 @@
 import {
+  BrowserCitation,
+  isBrowserCitation,
   FileCitation,
   isComputeCitation,
   isFileCitation,
@@ -41,6 +43,15 @@ import {
   serializePdfCitation,
 } from "./pdfCitations.ts";
 
+export const BROWSER_CITATION_PROTOCOL = "scient-browser-citation";
+const browserCitationLink = citationLinkCodec(
+  BROWSER_CITATION_PROTOCOL,
+  "Browser",
+  Schema.decodeUnknownOption(BrowserCitation),
+);
+export const { format: formatBrowserCitationHref, parse: parseBrowserCitationHref } =
+  browserCitationLink;
+
 export const FILE_CITATION_PROTOCOL = "scient-file-citation";
 const fileCitationLink = citationLinkCodec(
   FILE_CITATION_PROTOCOL,
@@ -51,6 +62,14 @@ export const { format: formatFileCitationHref, parse: parseFileCitationHref } = 
 
 /** Visible quote-chip label, shared by rendering and conversation search. */
 export function composerCitationLabel(citation: ComposerCitation): string {
+  if (isBrowserCitation(citation)) {
+    const excerpt = (citation.comment?.trim() || citation.text).replace(/\s+/g, " ");
+    return (
+      (citation.title || citation.source).slice(0, 48) +
+      " · " +
+      (excerpt.length > 64 ? excerpt.slice(0, 64) + "…" : excerpt)
+    );
+  }
   if (isPdfCitation(citation)) return pdfCitationLabel(citation);
   if (isComputeCitation(citation)) return computeCitationLabel(citation);
   if (isOfficeCitation(citation)) return officeCitationLabel(citation);
@@ -64,6 +83,7 @@ export function composerCitationLabel(citation: ComposerCitation): string {
 export function parseComposerCitationHref(href: string): ComposerCitation | null {
   return (
     parseAssistantCitationHref(href) ??
+    parseBrowserCitationHref(href) ??
     parseFileCitationHref(href) ??
     parsePdfCitationHref(href) ??
     parseComputeCitationHref(href) ??
@@ -72,6 +92,7 @@ export function parseComposerCitationHref(href: string): ComposerCitation | null
 }
 
 export function serializeComposerCitation(citation: ComposerCitation): string {
+  if (isBrowserCitation(citation)) return browserCitationLink.serialize(citation);
   if (isPdfCitation(citation)) return serializePdfCitation(citation);
   if (isComputeCitation(citation)) return serializeComputeCitation(citation);
   if (isOfficeCitation(citation)) return serializeOfficeCitation(citation);
@@ -91,7 +112,13 @@ export function withComposerCitationComment(
 const QUOTE_LINKS: readonly {
   readonly link: RegExp;
   readonly parse: (href: string) => ComposerCitation | null;
-}[] = [fileCitationLink, pdfCitationLink, computeCitationLink, officeCitationLink];
+}[] = [
+  browserCitationLink,
+  fileCitationLink,
+  pdfCitationLink,
+  computeCitationLink,
+  officeCitationLink,
+];
 
 export function collectComposerCitations(text: string) {
   const matches: { citation: ComposerCitation; source: string; start: number; end: number }[] =

@@ -132,7 +132,7 @@ export function useRoomComposerPost(input: {
     }
     if (text === "" && images.length === 0 && files.length === 0) return;
     // The composer is free for the next message at once; what was posted returns only on failure.
-    store.clearComposerContent(target);
+    store.clearComposerContent(target, { sent: true });
     const restore = (message: string) => {
       const current = useComposerDraftStore.getState().getComposerDraft(target);
       const untouched =

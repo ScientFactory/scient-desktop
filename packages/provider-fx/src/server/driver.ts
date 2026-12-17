@@ -11,7 +11,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import { type FxAdapterDriverEnv, makeFxAdapterDriver } from "./adapter.ts";
+import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
+import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import type { FxAdapterDriverEnv } from "./adapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialFxProviderSnapshot,
@@ -40,7 +42,7 @@ import {
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import { FX_DRIVER_KIND } from "./acpSupport.ts";
+import { FX_DRIVER_KIND, FxProviderCapabilities } from "./constants.ts";
 // SCIENT-FORK:START App-owned ACP prompt and runtime-instruction bridge
 import type { AcpAdapterV2ApplicationBridge } from "@t3tools/provider-acp/server/adapter";
 // SCIENT-FORK:END App-owned ACP prompt and runtime-instruction bridge
@@ -180,32 +182,33 @@ export const makeFxDriver = (
       ),
     );
 
-    const orchestrationAdapter = yield* makeFxAdapterDriver(
-      (cwd) =>
-        readFxDefaultChoice(effectiveConfig, processEnv, cwd).pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        ),
-      options.application,
-    )
-      .create({
-        instanceId,
-        displayName,
-        accentColor,
-        environment,
-        enabled,
-        config: effectiveConfig,
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProviderDriverError({
-              driver: FX_DRIVER_KIND,
-              instanceId,
-              detail: "Failed to build the fx orchestration adapter.",
-              cause,
-            }),
-        ),
-      );
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
+      instanceId,
+      driver: FX_DRIVER_KIND,
+      // SCIENT-FORK:START — the adapter accepts the host MCP session before it loads.
+      mcpSessionInjection: true,
+      // SCIENT-FORK:END
+      getCapabilities: () => Effect.succeed(FxProviderCapabilities),
+      planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
+      loadModule: () => import("./adapter.ts"),
+      create: ({ makeFxAdapterDriver }) =>
+        makeFxAdapterDriver(
+          (cwd) =>
+            readFxDefaultChoice(effectiveConfig, processEnv, cwd).pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            ),
+          // SCIENT-FORK:START App-owned ACP prompt and runtime-instruction bridge
+          options.application,
+          // SCIENT-FORK:END App-owned ACP prompt and runtime-instruction bridge
+        ).create({
+          instanceId,
+          displayName,
+          accentColor,
+          environment,
+          enabled,
+          config: effectiveConfig,
+        }),
+    });
 
     return {
       instanceId,

@@ -20,16 +20,20 @@ import { ChildProcessSpawner } from "effect/process";
 import type * as Scope from "effect/Scope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { makeCursorTextGeneration } from "./textGeneration.ts";
 import {
-  makeCursorAdapter,
-  type CursorAdapterDriverEnv,
+  makeLazyProviderAdapter,
+  makeLazyProviderTextGeneration,
+} from "@t3tools/provider-core/server/lazyAdapter";
+import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import type {
+  CursorAdapterDriverEnv,
   // SCIENT-FORK:START — type the optional host copy passed through the runtime resolver.
-  type CursorAdapterOptions,
+  CursorAdapterOptions,
   // SCIENT-FORK:END
-  type CursorTurnStartErrorMapper,
+  CursorTurnStartErrorMapper,
 } from "./adapter.ts";
+import { CursorProviderCapabilities } from "./capabilities.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { buildInitialCursorProviderSnapshot, checkCursorProviderStatus } from "./status.ts";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
@@ -55,6 +59,7 @@ import {
 } from "@t3tools/provider-core/server/snapshotSettings";
 import { makeCursorMachineSkillCatalog, probeCursorSkills } from "./skills.ts";
 import { makeCursorCommandCatalog } from "./commandCatalog.ts";
+import { cursorRuntimeModeLimits } from "./windowsSandbox.ts"; // SCIENT-FORK
 import { makeCursorAuth } from "./auth.ts";
 import * as CursorCredentialStore from "./credentialStore.ts";
 import { cursorRateModel } from "./accountUsage.ts";
@@ -149,7 +154,7 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
   return {
     driverKind: DRIVER_KIND,
     metadata: {
-      displayName: "Cursor",
+      displayName: "Grok Build",
       supportsMultipleInstances: true,
     },
     configSchema: CursorSettings,
@@ -177,6 +182,7 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
       const httpClient = yield* HttpClient.HttpClient;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const sdkRunner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+      const platform = yield* HostProcess.Platform; // SCIENT-FORK
       const hostEnvironment = yield* HostProcess.Environment;
       const processEnv = yield* mergeProviderInstanceEnvironment(
         input.environment,
@@ -207,7 +213,7 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
       const stampIdentity = withInstanceIdentity({
         instanceId: input.instanceId,
         driverKind: DRIVER_KIND,
-        displayName: input.displayName ?? "Cursor",
+        displayName: input.displayName ?? "Grok Build",
         accentColor: input.accentColor,
         continuationGroupKey: continuationIdentity.continuationKey,
       });
@@ -226,14 +232,14 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
             new ProviderDriverError({
               driver: DRIVER_KIND,
               instanceId: input.instanceId,
-              detail: "Could not open the Cursor credential store.",
+              detail: "Could not open the Grok Build credential store.",
               cause,
             }),
         ),
       );
       const auth = yield* makeCursorAuth({
         instanceId: input.instanceId,
-        displayName: input.displayName ?? "Cursor",
+        displayName: input.displayName ?? "Grok Build",
         enabled: input.enabled,
         ...(processEnv.CURSOR_API_KEY ? { apiKey: processEnv.CURSOR_API_KEY } : {}),
         store: credentials.store,
@@ -247,7 +253,8 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
                     new ProviderSetupError({
                       instanceId: input.instanceId,
                       operation: "start",
-                      detail: provider.message ?? "Could not verify the Cursor sign-in. Try again.",
+                      detail:
+                        provider.message ?? "Could not verify the Grok Build sign-in. Try again.",
                     }),
                   ),
             ),
@@ -270,70 +277,81 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
       // The status check needs api.cursor.com, so a failure Cursor did not answer with a 4xx
       // (a network outage, timeout or 5xx) is retried soon, not after a full interval.
       let catalogRejected = false;
-      const orchestrationAdapter = yield* makeCursorAdapter({
+      const orchestrationAdapter = yield* makeLazyProviderAdapter({
         instanceId: input.instanceId,
-        environment: effectiveEnvironment,
-        ...(runtime.turnStartError ? { turnStartError: runtime.turnStartError } : {}),
-        ...(runtime.orchestrationPromptForFirstRun === undefined
-          ? {}
-          : { orchestrationPromptForFirstRun: runtime.orchestrationPromptForFirstRun }),
-        ...(runtime.runtimeInstructions === undefined
-          ? {}
-          : { runtimeInstructions: runtime.runtimeInstructions }),
-        getModels: () => catalogModels,
-        getSdkModels: () => catalogSdkModels,
-      }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-          ...sdkRunner,
-          open: (openInput) =>
-            auth.requireApiKey.pipe(
-              Effect.flatMap((apiKey) =>
-                Effect.acquireRelease(
-                  sdkRunner
-                    .open({
-                      ...openInput,
-                      options: { ...openInput.options, apiKey },
-                    })
-                    .pipe(
-                      Effect.flatMap((session) =>
-                        Effect.cached(session.close).pipe(
-                          Effect.map((close) => ({ ...session, close })),
+        driver: DRIVER_KIND,
+        // SCIENT-FORK:START — the adapter accepts the host MCP session before it loads.
+        mcpSessionInjection: true,
+        // SCIENT-FORK:END
+        getCapabilities: () => Effect.succeed(CursorProviderCapabilities),
+        planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+        loadModule: () => import("./adapter.ts"),
+        create: ({ makeCursorAdapter }) =>
+          makeCursorAdapter({
+            instanceId: input.instanceId,
+            environment: effectiveEnvironment,
+            ...(runtime.turnStartError ? { turnStartError: runtime.turnStartError } : {}),
+            ...(runtime.orchestrationPromptForFirstRun === undefined
+              ? {}
+              : { orchestrationPromptForFirstRun: runtime.orchestrationPromptForFirstRun }),
+            ...(runtime.runtimeInstructions === undefined
+              ? {}
+              : { runtimeInstructions: runtime.runtimeInstructions }),
+            getModels: () => catalogModels,
+            getSdkModels: () => catalogSdkModels,
+          }).pipe(
+            Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+              ...sdkRunner,
+              open: (openInput) =>
+                auth.requireApiKey.pipe(
+                  Effect.flatMap((apiKey) =>
+                    Effect.acquireRelease(
+                      sdkRunner
+                        .open({
+                          ...openInput,
+                          options: { ...openInput.options, apiKey },
+                        })
+                        .pipe(
+                          Effect.flatMap((session) =>
+                            Effect.cached(session.close).pipe(
+                              Effect.map((close) => ({ ...session, close })),
+                            ),
+                          ),
                         ),
-                      ),
+                      (session) => session.close.pipe(Effect.ignore),
                     ),
-                  (session) => session.close.pipe(Effect.ignore),
+                  ),
+                  auth.withAccess,
+                  Effect.mapError((cause) =>
+                    isSdkRunnerError(cause)
+                      ? cause
+                      : new CursorAgentSdk.CursorAgentSdkRunnerError({
+                          method: "open",
+                          cause,
+                        }),
+                  ),
                 ),
-              ),
-              auth.withAccess,
-              Effect.mapError((cause) =>
-                isSdkRunnerError(cause)
-                  ? cause
-                  : new CursorAgentSdk.CursorAgentSdkRunnerError({
-                      method: "open",
-                      cause,
-                    }),
-              ),
-            ),
-        }),
-        Effect.mapError(
-          (cause) =>
-            new ProviderDriverError({
-              driver: DRIVER_KIND,
-              instanceId: input.instanceId,
-              detail: "Failed to build Cursor orchestration adapter.",
-              cause,
             }),
+          ),
+      });
+      const textGeneration = yield* makeLazyProviderTextGeneration({
+        driver: DRIVER_KIND,
+        // SCIENT-FORK: the loaded Cursor text generation writes podcast scripts.
+        podcastText: true,
+        load: Effect.promise(() => import("./textGeneration.ts")).pipe(
+          Effect.flatMap(({ makeCursorTextGeneration }) =>
+            makeCursorTextGeneration(
+              effectiveConfig,
+              effectiveEnvironment,
+              auth.requireApiKey,
+              auth.withAccess,
+              () => catalogModels,
+              () => catalogSdkModels,
+              sdkRunner,
+            ),
+          ),
         ),
-      );
-      const textGeneration = yield* makeCursorTextGeneration(
-        effectiveConfig,
-        effectiveEnvironment,
-        auth.requireApiKey,
-        auth.withAccess,
-        () => catalogModels,
-        () => catalogSdkModels,
-        sdkRunner,
-      );
+      });
       const readMachineSkills = (yield* makeCursorMachineSkillCatalog(effectiveEnvironment).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -448,7 +466,7 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
             new ProviderDriverError({
               driver: DRIVER_KIND,
               instanceId: input.instanceId,
-              detail: `Failed to build Cursor snapshot: ${cause.message ?? String(cause)}`,
+              detail: `Failed to build Grok Build snapshot: ${cause.message ?? String(cause)}`,
               cause,
             }),
         ),
@@ -477,12 +495,14 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
                       new ProviderDriverError({
                         driver: DRIVER_KIND,
                         instanceId: input.instanceId,
-                        detail: `Failed to discover Cursor skills for '${cwd}'`,
+                        detail: `Failed to discover Grok Build skills for '${cwd}'`,
                         cause,
                       }),
                   ),
                 ),
               ]).pipe(Effect.flatMap(([, skills]) => commandCatalog.snapshotForCwd(cwd, skills))),
+        // SCIENT-FORK: a mode Windows refuses stays listed with the reason, never replaced by another.
+        runtimeModeLimitsForCwd: () => Effect.succeed(cursorRuntimeModeLimits(platform)),
         orchestrationAdapter,
         textGeneration,
       } satisfies ProviderInstance;

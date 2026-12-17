@@ -293,7 +293,7 @@ describe("ConnectorSessionDelivery.make", () => {
         ["codex", "skipped"],
         ["opencode", "skipped"],
         // HTTP settings servers reach an ACP agent only once it accepts HTTP MCP.
-        ["grok", "negotiated"],
+        ["kiro", "negotiated"],
         // Scient Agent receives them through its extension.
         ["scient", "skipped"],
         ["pi", "skipped"],

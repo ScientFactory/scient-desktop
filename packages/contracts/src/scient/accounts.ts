@@ -155,14 +155,15 @@ export const AccountSecretSummary = Schema.Struct({
   copies: Schema.optional(Schema.Array(AccountValueSource)),
   /** Last four characters of a token-like value held by Scient; never for passwords. */
   hint: Schema.optional(Schema.String.check(Schema.isMaxLength(4))),
-  /** Passwords only: when a sign-in with this value last worked. A new value starts without it. */
+  /** Password or HUJI setup (on hujiKey): when this method last worked. A new value starts without it. */
   verifiedAt: Schema.optional(IsoDateTime),
-  /** Passwords only: when the browser it was imported from last changed it. */
+  /** Password change time. Unknown for undated imports. */
   changedAt: Schema.optional(IsoDateTime),
+  passwordOrigin: Schema.optional(Schema.Literals(["import", "scient"])),
   /** Passwords only: when a newer password replaced the one kept for recovery. */
   previousAt: Schema.optional(IsoDateTime),
   /**
-   * Passwords only: when the site refused this value as Scient typed it. Bound to the value: a new
+   * Password or HUJI setup (on hujiKey): when the site refused this method. Bound to the value: a new
    * one starts without it, and only a sign-in where Scient types it again clears it.
    */
   refusedAt: Schema.optional(IsoDateTime),
@@ -259,6 +260,20 @@ const WebsiteFields = {
   profileId: Schema.optional(BrowserProfileId),
   /** The university this sign-in belongs to. */
   institution: Schema.optional(Institution),
+  /** Explicit password sharing. Only the selected website rows, never their sessions. */
+  passwordPeers: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        accountId: AccountId,
+        origin: HttpsUrl,
+        tenant: Schema.String.check(Schema.isMaxLength(2048)),
+        username: Schema.String.check(Schema.isMaxLength(256)),
+        profileId: BrowserProfileId,
+      }),
+    ).check(Schema.isMaxLength(100)),
+  ),
+  /** HUJI's authenticator form takes a PIN and a fresh code together. */
+  hujiOtp: Schema.optional(Schema.Literals([30, 60])),
   /** A library's link containing `{url}`, for a university outside the directory. */
   proxyUrl: Schema.optional(HttpsUrl.check(Schema.isIncluding("{url}"))),
   /** Recorded from a browser profile's session rather than typed in, so there is nothing to fill. */
@@ -1255,8 +1270,20 @@ export const OnePasswordStatus = Schema.Union([
 export type OnePasswordStatus = typeof OnePasswordStatus.Type;
 
 export const AccountStoresStatus = Schema.Struct({
-  /** `file`: no system keychain on this host, so the store key sits in an owner-only file. */
-  scient: Schema.Struct({ protection: Schema.Literals(["keychain", "file"]) }),
+  scient: Schema.Struct({
+    /** A development identity can use an owner-only file even on a Mac with a Keychain. */
+    protection: Schema.Literals(["keychain", "file"]),
+    /** Whether this backend is configured for the signed macOS helper. Omitted by older servers. */
+    credentialsHelper: Schema.optional(Schema.Boolean),
+    /** Present only on the response to an explicit access test. */
+    verified: Schema.optional(Schema.Boolean),
+    usesHelper: Schema.optional(Schema.Boolean),
+    developmentIdentity: Schema.optional(Schema.Boolean),
+    moveFailed: Schema.optional(Schema.Boolean),
+    keychainCheck: Schema.optional(
+      Schema.Literals(["verified", "missing", "interaction", "denied", "failed"]),
+    ),
+  }),
   keychain: Schema.Struct({
     available: Schema.Boolean,
     platform: Schema.Literals(["macos", "windows", "linux"]),
@@ -1331,6 +1358,9 @@ export const AccountHandoff = Schema.Struct({
 });
 export type AccountHandoff = typeof AccountHandoff.Type;
 
+/** Browser owner for explicit connections. No conversation is created for these tabs. */
+export const ACCOUNT_CONNECTION_THREAD = ThreadId.make("scient-account-connection");
+
 /** A sign-in under way in a tab: Scient typing, a person finishing, or waiting for a second factor. */
 export const AccountSignInAttempt = Schema.Struct({
   attemptId: TrimmedNonEmptyString,
@@ -1345,6 +1375,17 @@ export type AccountSignInAttempt = typeof AccountSignInAttempt.Type;
 
 /** How the person's last sign-in to a row ended, kept for the server's life. No values. */
 export const AccountSignInEnd = Schema.Struct({
+  passwordUpdate: Schema.optional(
+    Schema.Literals([
+      "offered",
+      "linked",
+      "ambiguous",
+      "unchanged",
+      "failed",
+      "multiple",
+      "partial",
+    ]),
+  ),
   accountId: AccountId,
   outcome: Schema.Literals(["signed-in", "needs-you", "cancelled", "failed", "timed-out"]),
   message: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
@@ -1674,13 +1715,30 @@ export type PaperQueueContinueInput = typeof PaperQueueContinueInput.Type;
 export const UniversitySearchInput = Schema.Struct({
   query: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
 });
-/** The user's own sign-in to any website row, a university's included, in a tab beside `threadId`. */
+/** The user's own sign-in to any website row, a university's included, in a tab owned by `threadId`. */
 export const AccountSignInAsPersonInput = Schema.Struct({
+  /** Continue a successful private HUJI test in this exact saved account revision. */
+  hujiSetupVersion: Schema.optional(IsoDateTime),
+  hujiSetup: Schema.optional(
+    Schema.Struct({
+      updatedAt: IsoDateTime,
+      id: Schema.String.check(Schema.isPattern(/^\d{9}$/)),
+      pin: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{4}$/))),
+      key: Schema.optional(Schema.String.check(Schema.isMaxLength(8192))),
+      sealed: Schema.optional(Schema.String.check(Schema.isMaxLength(100_000))),
+      sample: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{6}$/))),
+      /** The address the enrollment used, kept with the login once the setup works. */
+      email: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
+    }),
+  ),
   accountId: AccountId,
-  /** The conversation it opens beside. */
+  /** The conversation or dedicated connection that owns the tab. */
   threadId: ThreadId,
   /** A row made just for this sign-in goes again if it ends with nothing kept. */
   discardIfUnfinished: Schema.optional(Schema.Literal(true)),
+  /** With it, the `updatedAt` the row was made with: one edited since stays. Older servers read
+   * the row as this call finds it. */
+  madeAt: Schema.optional(IsoDateTime),
   /** A new university tab need only be shown when the person has a step to finish. */
   quietUniversity: Schema.optional(Schema.Literal(true)),
   /** Sign in on this tab of the conversation, which the server runs, instead of a new one. */
@@ -1961,7 +2019,7 @@ export const AccountConnectedCodeSource = Schema.Struct({
 export type AccountConnectedCodeSource = typeof AccountConnectedCodeSource.Type;
 
 export const AccountCodeSourcesResult = Schema.Struct({
-  /** macOS refused to open Messages; Scient needs Full Disk Access. */
+  /** Neither local source is readable on this Mac. */
   messagesNeedAccess: Schema.Boolean,
 });
 
@@ -1971,7 +2029,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; later
  * changes are listed by version below.
  */
-export const ACCOUNTS_PROTOCOL = 7;
+export const ACCOUNTS_PROTOCOL = 11;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -1999,6 +2057,14 @@ export const ACCOUNTS_PROTOCOL_5 = 5;
 export const ACCOUNTS_PROTOCOL_6 = 6;
 /** 7 adds the simple secret editor. Earlier clients see a single command-line variable. */
 export const ACCOUNTS_PROTOCOL_7 = 7;
+/** University password sharing and HUJI authenticator credentials. */
+export const ACCOUNTS_PROTOCOL_8 = 8;
+/** Test a HUJI setup before committing it. */
+export const ACCOUNTS_PROTOCOL_9 = 9;
+/** HUJI setup from a new directory row and reuse of the same login's ID. */
+export const ACCOUNTS_PROTOCOL_10 = 10;
+/** Continue a successful HUJI trial in the selected profile with a fresh code. */
+export const ACCOUNTS_PROTOCOL_11 = 11;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,
@@ -2089,7 +2155,12 @@ export const AccountsSnapshot = Schema.Struct({
   codeNotices: Schema.optional(Schema.Array(AccountCodeNotice)),
   /** The server's Mac, where codes are read; absent when the server isn't a Mac. */
   codeSourcesHost: Schema.optional(
-    Schema.Struct({ computer: TrimmedNonEmptyString, readable: Schema.Boolean }),
+    Schema.Struct({
+      computer: TrimmedNonEmptyString,
+      readable: Schema.Boolean,
+      messages: Schema.optional(Schema.Boolean),
+      mail: Schema.optional(Schema.Boolean),
+    }),
   ),
   /** Mailboxes and WhatsApp on the server's computer, whatever it runs on; absent when none. */
   connectedCodeSources: Schema.optional(Schema.Array(AccountConnectedCodeSource)),
@@ -2191,6 +2262,8 @@ export const AccountsSnapshot = Schema.Struct({
   accountsProtocol: Schema.optional(Schema.Int),
   supportsVerificationCheckbox: Schema.optional(Schema.Boolean),
   supportsPaperHandoff: Schema.optional(Schema.Boolean),
+  /** This server closes successful connection tabs while retaining their browser profile. */
+  supportsSignInDialog: Schema.optional(Schema.Boolean),
   /** Sign-ins Scient is running, by tab; no values. Agents can't read these tabs meanwhile. */
   attempts: Schema.optional(Schema.Array(AccountSignInAttempt)),
   /**
@@ -2227,6 +2300,8 @@ export const AccountSecretInput = Schema.Union([
 export type AccountSecretInput = typeof AccountSecretInput.Type;
 
 export const AccountSaveInput = Schema.Struct({
+  /** Older editors omit unknown details. Require intent before discarding the PIN and key. */
+  removeHujiOtp: Schema.optional(Schema.Literal(true)),
   /** A phone replacing a rejected key. Both the visible row and the request must still match. */
   keyRepair: Schema.optional(Schema.Struct({ updatedAt: IsoDateTime, since: IsoDateTime })),
   /** Omit to create. */
@@ -2651,18 +2726,24 @@ export const AccountNeverAskInput = Schema.Struct({
 
 /**
  * The person's own Show or Copy of a saved website password, the one it replaced, or one of its
- * earlier versions (`version`, from `AccountSecretSummary.history`).
+ * earlier versions (`version`, from `AccountSecretSummary.history`). For HUJI enrollment,
+ * `version` must match the account's updatedAt before the settings form can display its ID.
  */
 export const AccountRevealInput = Schema.Struct({
   accountId: AccountId,
-  field: Schema.Literals(["password", "previous", "version"]),
+  field: Schema.Literals(["password", "previous", "version", "verification", "huji-enrollment"]),
   version: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
 });
-export const AccountRevealResult = Schema.Struct({ value: Schema.String });
+export const AccountRevealResult = Schema.Struct({
+  value: Schema.String,
+  remainingMs: Schema.optional(Schema.Number),
+});
 
 /** The person puts one of a login's earlier passwords (`version`) back as its password. */
 export const AccountUsePasswordInput = Schema.Struct({
   accountId: AccountId,
+  /** The other logins shown for a university restore. The server rechecks the whole set. */
+  sharedWith: Schema.optional(Schema.Array(AccountId).check(Schema.isMaxLength(100))),
   version: Schema.String.check(Schema.isMaxLength(64)),
 });
 export type AccountUsePasswordInput = typeof AccountUsePasswordInput.Type;
@@ -2790,6 +2871,16 @@ export const ConnectorToolFailureClass = Schema.Literals([
 ]);
 export type ConnectorToolFailureClass = typeof ConnectorToolFailureClass.Type;
 
+/** Why a private HUJI setup check stopped before submitting a code. */
+export const HujiTrialStop = Schema.Literals([
+  "form",
+  "interaction",
+  "loading",
+  "redirect",
+  "limited",
+]);
+export type HujiTrialStop = typeof HujiTrialStop.Type;
+
 export class AccountsError extends Schema.TaggedError<AccountsError>()("AccountsError", {
   reason: Schema.Literals([
     "not-found",
@@ -2800,6 +2891,9 @@ export class AccountsError extends Schema.TaggedError<AccountsError>()("Accounts
     "denied",
   ]),
   message: TrimmedNonEmptyString,
+  /** A HUJI setup capture can no longer be submitted. */
+  resetHujiSetup: Schema.optional(Schema.Literal(true)),
+  hujiTrialStop: Schema.optional(HujiTrialStop),
   /** A connector tool's own reason, so analytics keep the real cause. */
   failureClass: Schema.optional(ConnectorToolFailureClass),
 }) {}

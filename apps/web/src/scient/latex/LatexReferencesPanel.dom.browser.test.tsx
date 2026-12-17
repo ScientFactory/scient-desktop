@@ -1,4 +1,4 @@
-import { render as _fixtureRender, type Screen, act } from "../../../test/render";
+import { render as _fixtureRender, act } from "../../../test/render";
 import { EnvironmentId } from "@t3tools/contracts";
 
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -70,7 +70,8 @@ describe("References bibliography session", () => {
   const unchangedFailure = new Error("Synthetic refusal without a native publication");
   let sequence = 0;
 
-  async function _setupFixture0(_fixture: _Fixture) {
+  type _Fixture = Awaited<ReturnType<typeof setup>>;
+  async function setup() {
     localStorage.clear();
     onSaved.mockReset();
     onClose.mockReset();
@@ -109,18 +110,21 @@ describe("References bibliography session", () => {
         truncated: false,
       },
     )!;
-    _fixture.host = document.createElement("div");
-    document.body.append(_fixture.host);
-    _fixture.root0 = _fixture.stack.use(
-      await _fixtureRender(null, { container: _fixture.host, router: false }),
-    );
-  }
-  async function _cleanupFixture1(_fixture: _Fixture) {
-    await act(async () => await _fixture.root0.unmount());
-    await act(() => tab.release());
-    _fixture.host.remove();
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
+    await using resources = new AsyncDisposableStack();
+    resources.defer(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+    resources.defer(() => act(() => tab.release()));
+    // The tab owns the file lease. No router is involved.
+    const screen = resources.use(await _fixtureRender(null, { router: false }));
+    const stack = resources.move();
+    return {
+      host: screen.container,
+      screen,
+      stack,
+      [Symbol.asyncDispose]: () => stack.disposeAsync(),
+    };
   }
   const mount = async (
     _fixture: _Fixture,
@@ -130,7 +134,7 @@ describe("References bibliography session", () => {
   ) =>
     await act(
       async () =>
-        await _fixture.root0.rerender(
+        await _fixture.screen.rerender(
           <LatexReferencesPanel
             open={options.open ?? true}
             request={options.request ?? { key: "known", sequence: 1 }}
@@ -174,9 +178,7 @@ describe("References bibliography session", () => {
     );
 
   it("closes without discarding an unsaved entry and restores it on reopening", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     await mount(_fixture);
     await type(_fixture, "Keep my edits");
@@ -199,9 +201,7 @@ describe("References bibliography session", () => {
   });
 
   it("can close during a save while publication continues in the same session", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     await mount(_fixture);
     const open = vi.spyOn(markdownPersistenceRegistry, "open");
@@ -227,9 +227,7 @@ describe("References bibliography session", () => {
   });
 
   it("shares one saver with a tab and clears the form only after publication", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     await mount(_fixture);
     expect(field(_fixture)?.value).toBe("Original");
@@ -265,9 +263,7 @@ describe("References bibliography session", () => {
   });
 
   it("keeps refsA's draft when the document switches its resource to refsB", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     await mount(_fixture);
     await type(_fixture, "Draft for A");
@@ -297,9 +293,7 @@ describe("References bibliography session", () => {
   });
 
   it("retains a manual draft when its document ID is reused for a different file path", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     const apply = vi.fn(() => true);
     const original: BibliographyDocument = {
@@ -333,9 +327,7 @@ describe("References bibliography session", () => {
   it.each(["repair unrelated duplicate", "introduce unrelated malformed entry"])(
     "confirms the submitted entry when a pending save is followed by: %s",
     async (change) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
+      await using _fixture = await setup();
 
       if (change === "repair unrelated duplicate") {
         await act(async () => {
@@ -381,9 +373,7 @@ describe("References bibliography session", () => {
   it.each(["original", "concurrent"])(
     "refuses a duplicated submitted key before writing (%s)",
     async (when) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
+      await using _fixture = await setup();
 
       const duplicate = "@misc{known, title = {Duplicate}}\n";
       if (when === "original") {
@@ -412,9 +402,7 @@ describe("References bibliography session", () => {
   );
 
   it("retains failed input across remount without checkpointing or replaying an unknown result", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     await mount(_fixture);
     await type(_fixture, "Keep this draft");
@@ -428,10 +416,10 @@ describe("References bibliography session", () => {
     expect(readPersistedVisualDraft(draftKey)).toBeNull();
     expect(readStoredRecovery(draftKey)).toBeNull();
     // Unmount used to flush the unoffered bibliography checkpoint to storage.
-    await act(async () => await _fixture.root0.unmount());
+    await act(async () => await _fixture.screen.unmount());
     expect(readPersistedVisualDraft(draftKey)).toBeNull();
     expect(readStoredRecovery(draftKey)).toBeNull();
-    _fixture.root0 = _fixture.stack.use(
+    _fixture.screen = _fixture.stack.use(
       await _fixtureRender(null, { container: _fixture.host, router: false }),
     );
     await mount(_fixture);
@@ -453,9 +441,7 @@ describe("References bibliography session", () => {
   });
 
   it("keeps entry A when an earlier write and superseding entry B leave a clean lane", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     await mount(_fixture);
     await type(_fixture, "Entry A");
@@ -494,9 +480,7 @@ describe("References bibliography session", () => {
   });
 
   it("retains a refused entry edit without overwriting a tab's conflicting edit", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using _fixture = await setup();
 
     await mount(_fixture);
     await type(_fixture, "Form edit");
@@ -516,22 +500,3 @@ describe("References bibliography session", () => {
     expect(_fixture.host.textContent).not.toContain("Reference saved.");
   });
 });
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    host: undefined! as HTMLDivElement,
-    stack,
-    cleanup,
-    root0: undefined! as Screen,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;

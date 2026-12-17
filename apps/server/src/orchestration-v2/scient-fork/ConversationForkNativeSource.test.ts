@@ -28,7 +28,7 @@ import {
   frozenForkPortableReason,
   frozenForkRunStarted,
 } from "./ConversationForkNativeSource.ts";
-import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapterSupport.ts";
 import type { ConversationForkSource } from "./ConversationForkPlan.ts";
 
 const now = DateTime.makeUnsafe("2026-10-04T00:00:00.000Z");

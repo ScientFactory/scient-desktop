@@ -5,7 +5,19 @@ interface Edge {
   at: number;
   from: number;
   to: number;
-  real: boolean;
+}
+
+type Segment = [number, number];
+
+/** Both printed borders and page gaps cut intervals out of a guide. */
+function subtract(parts: Segment[], start: number, end: number) {
+  return parts.flatMap<Segment>(([from, to]) => {
+    if (end <= from || start >= to) return [[from, to]];
+    const remaining: Segment[] = [];
+    if (start > from) remaining.push([from, start]);
+    if (end < to) remaining.push([end, to]);
+    return remaining;
+  });
 }
 
 /** Fill only missing rendered borders, including partially ruled merged cells. */
@@ -42,27 +54,31 @@ export function installLatexTableEditingGuides(root: HTMLElement): () => void {
       (viewport.left - bounds.left) / bounds.width,
     ].map((value) => `${Math.max(0, value) * 100}%`);
     svg.style.clipPath = `inset(${inset.join(" ")})`;
-    const edges: Edge[] = [];
+    const tolerance = Math.max(0.5, (bounds.width / (root.offsetWidth || 1)) * 0.5);
+    const key = (edge: Edge, bucket = Math.round(edge.at / tolerance)) =>
+      `${edge.horizontal ? "h" : "v"}:${bucket}`;
+    const real = new Map<string, Edge[]>();
+    const candidates: Edge[] = [];
     const add = (element: HTMLElement) => {
       const rect = element.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
       const style = getComputedStyle(element);
       const sides = [
-        ["Top", true, rect.top, rect.left, rect.right],
-        ["Bottom", true, rect.bottom, rect.left, rect.right],
-        ["Left", false, rect.left, rect.top, rect.bottom],
-        ["Right", false, rect.right, rect.top, rect.bottom],
+        ["top", true, rect.top, rect.left, rect.right],
+        ["bottom", true, rect.bottom, rect.left, rect.right],
+        ["left", false, rect.left, rect.top, rect.bottom],
+        ["right", false, rect.right, rect.top, rect.bottom],
       ] as const;
       for (const [side, horizontal, at, from, to] of sides) {
-        const borderStyle = style.getPropertyValue(`border-${side.toLowerCase()}-style`);
-        const width = parseFloat(style.getPropertyValue(`border-${side.toLowerCase()}-width`));
-        edges.push({
-          horizontal,
-          at,
-          from,
-          to,
-          real: width > 0 && borderStyle !== "none" && borderStyle !== "hidden",
-        });
+        const borderStyle = style.getPropertyValue(`border-${side}-style`);
+        const width = parseFloat(style.getPropertyValue(`border-${side}-width`));
+        const edge = { horizontal, at, from, to };
+        if (width > 0 && borderStyle !== "none" && borderStyle !== "hidden") {
+          const bucket = key(edge);
+          const borders = real.get(bucket) ?? [];
+          borders.push(edge);
+          real.set(bucket, borders);
+        } else if (element !== table) candidates.push(edge);
       }
     };
     for (const cell of table.querySelectorAll<HTMLElement>("td,th")) {
@@ -76,33 +92,15 @@ export function installLatexTableEditingGuides(root: HTMLElement): () => void {
       add(cell);
     }
     // A border on the table itself also supplies the corresponding outer edge.
-    const cellCount = edges.length;
     add(table);
-    const tolerance = Math.max(0.5, (bounds.width / (root.offsetWidth || 1)) * 0.5);
-    const key = (edge: Edge, bucket = Math.round(edge.at / tolerance)) =>
-      `${edge.horizontal ? "h" : "v"}:${bucket}`;
-    const real = new Map<string, Edge[]>();
-    for (const edge of edges) {
-      if (!edge.real) continue;
-      const list = real.get(key(edge)) ?? [];
-      list.push(edge);
-      real.set(key(edge), list);
-    }
-    const missing = new Map<string, { edge: Edge; parts: [number, number][] }>();
-    for (const edge of edges.slice(0, cellCount)) {
-      if (edge.real) continue;
-      let parts: [number, number][] = [[edge.from, edge.to]];
+    const missing = new Map<string, { edge: Edge; parts: Segment[] }>();
+    for (const edge of candidates) {
+      let parts: Segment[] = [[edge.from, edge.to]];
       const bucket = Math.round(edge.at / tolerance);
       const adjacent = [-1, 0, 1].flatMap((delta) => real.get(key(edge, bucket + delta)) ?? []);
       for (const border of adjacent) {
         if (Math.abs(border.at - edge.at) > tolerance) continue;
-        parts = parts.flatMap(([from, to]) => {
-          if (border.to <= from || border.from >= to) return [[from, to] as [number, number]];
-          const remaining: [number, number][] = [];
-          if (border.from > from) remaining.push([from, border.from]);
-          if (border.to < to) remaining.push([border.to, to]);
-          return remaining;
-        });
+        parts = subtract(parts, border.from, border.to);
       }
       const group = missing.get(key(edge)) ?? { edge, parts: [] };
       group.parts.push(...parts);
@@ -115,28 +113,18 @@ export function installLatexTableEditingGuides(root: HTMLElement): () => void {
     for (const { edge, parts } of missing.values()) {
       // Shared missing edges paint once, so their opacity stays uniform.
       parts.sort((a, b) => a[0] - b[0]);
-      const merged: [number, number][] = [];
+      const merged: Segment[] = [];
       for (const part of parts) {
         const previous = merged.at(-1);
         if (previous && part[0] <= previous[1] + tolerance)
           previous[1] = Math.max(previous[1], part[1]);
         else merged.push([...part]);
       }
-      const printable = edge.horizontal
-        ? pageGaps.some((gap) => edge.at > gap.top && edge.at < gap.bottom)
-          ? []
-          : merged
-        : pageGaps.reduce(
-            (parts, gap) =>
-              parts.flatMap(([from, to]) => {
-                if (gap.bottom <= from || gap.top >= to) return [[from, to] as [number, number]];
-                const result: [number, number][] = [];
-                if (gap.top > from) result.push([from, gap.top]);
-                if (gap.bottom < to) result.push([gap.bottom, to]);
-                return result;
-              }),
-            merged,
-          );
+      let printable = merged;
+      for (const gap of pageGaps) {
+        if (!edge.horizontal) printable = subtract(printable, gap.top, gap.bottom);
+        else if (edge.at > gap.top && edge.at < gap.bottom) printable = [];
+      }
       for (const [from, to] of printable) {
         if (to - from < tolerance) continue;
         const at = edge.at - (edge.horizontal ? bounds.top : bounds.left);

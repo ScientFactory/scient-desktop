@@ -25,11 +25,13 @@ export function HandoffCodeButtons({
   handoff,
   canWrite,
   inToolbar = false,
+  subtle = false,
 }: {
   environmentId: EnvironmentId;
   handoff: AccountHandoff;
   canWrite: boolean;
   inToolbar?: boolean;
+  subtle?: boolean;
 }) {
   const insert = useAccountCommand(accountsState.insertHandoffCode, environmentId);
   const gt = useGT();
@@ -48,7 +50,7 @@ export function HandoffCodeButtons({
     const button = (
       <Button
         size="xs"
-        variant={codes.length === 1 ? "default" : "outline"}
+        variant={!subtle && codes.length === 1 ? "default" : "outline"}
         disabled={!canWrite}
         onClick={() => void insert({ handoffId: handoff.handoffId, codeId: code.codeId })}
       >
@@ -74,7 +76,7 @@ export function HandoffCodeButtons({
     <Button
       key={SAVED_KEY_CODE_ID}
       size="xs"
-      variant={codes.length === 0 ? "default" : "outline"}
+      variant={!subtle && codes.length === 0 ? "default" : "outline"}
       disabled={!canWrite}
       onClick={() => void insert({ handoffId: handoff.handoffId, codeId: SAVED_KEY_CODE_ID })}
     >

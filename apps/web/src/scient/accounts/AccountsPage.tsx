@@ -1,7 +1,10 @@
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { useAtomValue } from "@effect/atom-react";
+import { LegendList } from "@legendapp/list/react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import {
+  ACCOUNTS_PROTOCOL_9,
+  ACCOUNTS_PROTOCOL_10,
   ACCOUNTS_PROTOCOL_1,
   ACCOUNTS_PROTOCOL_2,
   AuthOrchestrationReadScope,
@@ -22,14 +25,18 @@ import {
 } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  CheckIcon,
   ChevronRightIcon,
   EllipsisIcon,
+  GraduationCapIcon,
+  SmartphoneIcon,
   KeyRoundIcon,
   LinkIcon,
   MessageSquareIcon,
   PlusIcon,
+  SearchIcon,
 } from "lucide-react";
-import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import {
   SettingsPageContainer,
@@ -56,12 +63,13 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { Input } from "~/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { Switch } from "~/components/ui/switch";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useClientSettings } from "~/hooks/useSettings";
-import { isMacPlatform } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { ExtensionIcon } from "~/scient/extensions/ExtensionRow";
 import { extensionsInventory } from "~/scient/extensions/extensionsState";
@@ -74,7 +82,9 @@ import { providersIgnoringCheckedAtAtom, serverEnvironment } from "~/state/serve
 import { useEnvironmentScope, usePreparedConnection } from "~/state/session";
 import { formatRelativeTimeLabel, formatShortTimestamp } from "~/timestampFormat";
 import { orderSavedLogins, possibleDuplicates, savedLogins, type SavedLogin } from "./savedLogins";
-import { loginSiteKey } from "@t3tools/shared/scientLoginIdentity";
+import { HujiSetup } from "./HujiSetup";
+import { VerificationCode } from "./VerificationCode";
+import { hujiAccount, hujiSetupDetails, loginSiteKey } from "@t3tools/shared/scientLoginIdentity";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { signInStopped } from "@t3tools/shared/scientAccountSignIn";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
@@ -122,7 +132,12 @@ import {
   steadyProviderRows,
   signedIntoUniversity,
 } from "./accountsView";
-import { UniversityIcon, UniversityRowMenu, useRemoveUniversity } from "./University";
+import {
+  UniversityPicker,
+  UniversityIcon,
+  UniversityRowMenu,
+  useRemoveUniversity,
+} from "./University";
 import { groupOf, manualUniversityLogin } from "@t3tools/shared/scientUniversityGroups";
 import {
   UNIVERSITY_STATUS_LABELS,
@@ -248,6 +263,7 @@ function AccountRow({
         interrupted,
         snapshot ? readyToSignIn(account, snapshot, nowMs) : false,
       );
+  const showSignedIn = university && !working && account.signIn?.state === "signed-in";
   const lastSeen =
     university && account.signIn?.state === "signed-in"
       ? formatRelativeTimeLabel(account.signIn.at, undefined, messages)
@@ -331,7 +347,39 @@ function AccountRow({
             </span>
           )}
           <span className="grid min-w-0 gap-1">
-            <span className="truncate text-start">{account.name}</span>
+            <span
+              className={
+                showSignedIn
+                  ? "flex min-w-0 items-baseline gap-2"
+                  : "flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5"
+              }
+            >
+              <span className="truncate text-start">{account.name}</span>
+              {statusLabel ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1.5 text-xs font-normal text-muted-foreground",
+                          showSignedIn && "shrink-0 whitespace-nowrap",
+                        )}
+                      />
+                    }
+                  >
+                    {showSignedIn && (
+                      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-success" />
+                    )}
+                    {statusLabel}
+                  </TooltipTrigger>
+                  {waiting || account.signIn?.detail || lastSeen ? (
+                    <TooltipPopup>
+                      {[waiting, account.signIn?.detail, lastSeen].filter(Boolean).join(". ")}
+                    </TooltipPopup>
+                  ) : null}
+                </Tooltip>
+              ) : null}
+            </span>
             <span className="truncate text-xs text-muted-foreground">
               {detail ??
                 (details.kind === "website" && (university || !account.secrets.password)
@@ -373,18 +421,6 @@ function AccountRow({
                         .join(" · "))}
             </span>
           </span>
-          {statusLabel ? (
-            <Tooltip>
-              <TooltipTrigger render={<span className="shrink-0 text-xs text-muted-foreground" />}>
-                {statusLabel}
-              </TooltipTrigger>
-              {waiting || account.signIn?.detail || lastSeen ? (
-                <TooltipPopup>
-                  {[waiting, account.signIn?.detail, lastSeen].filter(Boolean).join(". ")}
-                </TooltipPopup>
-              ) : null}
-            </Tooltip>
-          ) : null}
           {finding ? (
             <span className="shrink-0 text-xs text-muted-foreground">
               {passwordFindingLabel(finding, messages)}
@@ -407,7 +443,7 @@ function AccountRow({
         </span>
       }
       control={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-2">
           {(university && !working && (continuing || !signedIntoUniversity(account))) ||
           (!university &&
             (held || waiting !== undefined) &&
@@ -571,7 +607,14 @@ function AccountRow({
                     void controls({ target, visibility: readable ? "readable" : "hidden" })
                   }
                 >
-                  <T>Agents can read it</T>
+                  {details.kind === "website" ? (
+                    <span className="grid gap-0.5">
+                      <T>Allow agents to read password</T>
+                      <span className="text-xs text-muted-foreground">{gt`Agents can sign in with this off.`}</span>
+                    </span>
+                  ) : (
+                    <T>Agents can read it</T>
+                  )}
                 </MenuCheckboxItem>
                 {details.kind !== "website" ? (
                   <MenuItem
@@ -852,119 +895,128 @@ export function SavedPasswordsDialog({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
-            <div className="max-h-[60vh] overflow-y-auto rounded-lg border">
-              {shown.map((login) => {
-                const { account, copies } = login;
-                const username =
-                  account.details.kind === "website" ? account.details.username : undefined;
-                const expanded = isOpen(account.accountId);
-                const openLogin = () =>
-                  toggle(
-                    account.accountId,
-                    shown.map((item) => item.account.accountId),
-                  );
-                return (
-                  <Fragment key={account.accountId}>
-                    <AccountRow
-                      account={account}
-                      login={login}
-                      environmentId={environmentId}
-                      canWrite={canWrite}
-                      onEdit={() => onEdit(account)}
-                      onOpen={openLogin}
-                      expanded={expanded}
-                      onActivity={onActivity}
-                      detail={[
-                        username,
-                        login.profileIds.map(profileName).filter(Boolean).join(", "),
-                        // The password's own state, apart from each copy's session.
-                        copies.some(
-                          (copy) =>
-                            copy.secrets.password?.refusedAt !== undefined ||
-                            copy.signIn?.state === "password-rejected",
-                        )
-                          ? gt`Password refused`
-                          : login.workedAt
-                            ? gt`Worked ${{ time: formatRelativeTimeLabel(login.workedAt, undefined, messages) }}`
-                            : undefined,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                      aside={
-                        duplicates.has(account.accountId) ? (
-                          <span className="flex items-center gap-1">
-                            <span className="text-xs text-muted-foreground">
-                              <T>Possible duplicate</T>
-                            </span>
-                            {undo ? (
-                              <Button
-                                size="xs"
-                                variant="ghost"
-                                disabled={!canWrite}
-                                aria-label={gt`Remove ${{ name: username ?? account.name }}`}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  void removeAccounts(copies, username ?? account.name);
-                                }}
-                              >
-                                <T>Remove</T>
-                              </Button>
-                            ) : null}
-                          </span>
-                        ) : copies.length > 1 ? (
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            aria-expanded={expanded}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              openLogin();
-                            }}
-                          >
-                            {gt`${{ count: copies.length }} copies`}
-                          </Button>
-                        ) : undefined
-                      }
-                    />
-                    {expanded ? (
-                      <SavedLoginDetails
-                        environmentId={environmentId}
+            {/* Only the rows in view: hundreds of them froze the window on each account update. */}
+            <div role={shown.length > 0 ? "list" : undefined}>
+              <LegendList
+                className="max-h-[60vh] rounded-lg border"
+                data={shown}
+                extraData={{ open, shown, canWrite, profiles }}
+                keyExtractor={(login) => login.account.accountId}
+                estimatedItemSize={60}
+                recycleItems={false}
+                ListEmptyComponent={
+                  <div className="px-3 py-6 text-center text-sm text-muted-foreground">
+                    <T>No saved passwords match</T>
+                  </div>
+                }
+                renderItem={({ item: login, index }) => {
+                  const { account, copies } = login;
+                  const username =
+                    account.details.kind === "website" ? account.details.username : undefined;
+                  const expanded = isOpen(account.accountId);
+                  const openLogin = () =>
+                    toggle(
+                      account.accountId,
+                      shown.map((item) => item.account.accountId),
+                    );
+                  return (
+                    <div role="listitem" aria-posinset={index + 1} aria-setsize={shown.length}>
+                      <AccountRow
+                        account={account}
                         login={login}
-                        profileName={profileName}
+                        environmentId={environmentId}
                         canWrite={canWrite}
                         onEdit={() => onEdit(account)}
+                        onOpen={openLogin}
+                        expanded={expanded}
+                        onActivity={onActivity}
+                        detail={[
+                          username,
+                          login.profileIds.map(profileName).filter(Boolean).join(", "),
+                          // The password's own state, apart from each copy's session.
+                          copies.some(
+                            (copy) =>
+                              copy.secrets.password?.refusedAt !== undefined ||
+                              copy.signIn?.state === "password-rejected",
+                          )
+                            ? gt`Password refused`
+                            : login.workedAt
+                              ? gt`Worked ${{ time: formatRelativeTimeLabel(login.workedAt, undefined, messages) }}`
+                              : undefined,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                        aside={
+                          duplicates.has(account.accountId) ? (
+                            <span className="flex items-center gap-1">
+                              <span className="text-xs text-muted-foreground">
+                                <T>Possible duplicate</T>
+                              </span>
+                              {undo ? (
+                                <Button
+                                  size="xs"
+                                  variant="ghost"
+                                  disabled={!canWrite}
+                                  aria-label={gt`Remove ${{ name: username ?? account.name }}`}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    void removeAccounts(copies, username ?? account.name);
+                                  }}
+                                >
+                                  <T>Remove</T>
+                                </Button>
+                              ) : null}
+                            </span>
+                          ) : copies.length > 1 ? (
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              aria-expanded={expanded}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                openLogin();
+                              }}
+                            >
+                              {gt`${{ count: copies.length }} copies`}
+                            </Button>
+                          ) : undefined
+                        }
                       />
-                    ) : null}
-                    {expanded && copies.length > 1
-                      ? copies.map((copy) => (
-                          <AccountRow
-                            key={copy.accountId}
-                            account={copy}
-                            environmentId={environmentId}
-                            canWrite={canWrite}
-                            onEdit={() => onEdit(copy)}
-                            onActivity={onActivity}
-                            detail={[
-                              copy.details.kind === "website" ? copy.details.username : undefined,
-                              profileName(
-                                copy.details.kind === "website"
-                                  ? (copy.details.profileId ?? "")
-                                  : "",
-                              ),
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          />
-                        ))
-                      : null}
-                  </Fragment>
-                );
-              })}
-              {shown.length === 0 ? (
-                <div className="px-3 py-6 text-center text-sm text-muted-foreground">
-                  <T>No saved passwords match</T>
-                </div>
-              ) : null}
+                      {expanded ? (
+                        <SavedLoginDetails
+                          environmentId={environmentId}
+                          login={login}
+                          profileName={profileName}
+                          canWrite={canWrite}
+                          onEdit={() => onEdit(account)}
+                        />
+                      ) : null}
+                      {expanded && copies.length > 1
+                        ? copies.map((copy) => (
+                            <AccountRow
+                              key={copy.accountId}
+                              account={copy}
+                              environmentId={environmentId}
+                              canWrite={canWrite}
+                              onEdit={() => onEdit(copy)}
+                              onActivity={onActivity}
+                              detail={[
+                                copy.details.kind === "website" ? copy.details.username : undefined,
+                                profileName(
+                                  copy.details.kind === "website"
+                                    ? (copy.details.profileId ?? "")
+                                    : "",
+                                ),
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            />
+                          ))
+                        : null}
+                    </div>
+                  );
+                }}
+              />
             </div>
           </div>
         </DialogPanel>
@@ -1095,7 +1147,7 @@ function ListRow({
   title,
   openLabel,
   detail,
-  description,
+  longDetail,
   onOpen,
 }: {
   /** Settings search scrolls to this. */
@@ -1105,7 +1157,7 @@ function ListRow({
   /** The row's accessible name, for example "Show saved passwords". */
   openLabel: string;
   detail: string;
-  description?: string;
+  longDetail?: boolean;
   onOpen: () => void;
 }) {
   return (
@@ -1113,20 +1165,30 @@ function ListRow({
       id={id}
       {...clickableAccountRow(onOpen)}
       aria-label={openLabel}
-      description={description}
-      descriptionSize="compact"
+      className="accounts-inline cursor-pointer hover:bg-accent/40"
       title={
         <span className="flex min-w-0 items-center gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-[25%] bg-muted [&_svg]:size-4 [&_svg]:text-muted-foreground">
+          <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
             {icon}
           </span>
-          <span className="grid min-w-0 gap-1">
-            <span className="truncate text-start">{title}</span>
-            <span className="truncate text-xs text-muted-foreground">{detail}</span>
+          <span>
+            {title}
+            {longDetail && (
+              <span className="block text-xs font-normal wrap-anywhere text-muted-foreground @min-[28rem]/settings-row:hidden">
+                {detail}
+              </span>
+            )}
           </span>
         </span>
       }
-      control={<ChevronRightIcon className="size-4 text-muted-foreground" />}
+      control={
+        <span className="flex min-w-0 items-center justify-end gap-2 text-end text-xs text-muted-foreground">
+          <span className={cn("wrap-anywhere", longDetail && "@max-[28rem]/settings-row:hidden")}>
+            {detail}
+          </span>
+          <ChevronRightIcon className="size-4 shrink-0" />
+        </span>
+      }
     />
   );
 }
@@ -1614,8 +1676,10 @@ export function SignInCodesDialog({
   const change = async (next: AccountCodeSources) => {
     setChosen(next);
     const result = await set(next);
-    if (result.ok) setSwitched(result.value.messagesNeedAccess);
-    else setChosen(sources);
+    if (result.ok) {
+      setSwitched(result.value.messagesNeedAccess);
+      refresh();
+    } else setChosen(sources);
   };
   const relaunch = window.desktopBridge?.accounts?.relaunch;
   const title = host ? gt`Codes from ${{ computer: host.computer }}` : gt`Codes from this Mac`;
@@ -1634,11 +1698,23 @@ export function SignInCodesDialog({
   // A server that predates the others, or a Mac without them, has only the Mac's row.
   const macRow = host !== undefined || connected.length === 0;
   return (
-    <ListDialog title={gt`Sign-in codes`} onClose={onClose}>
+    <ListDialog title={gt`Codes from messages and mail`} onClose={onClose}>
       {macRow ? (
         <SettingsRow
           title={title}
-          description={gt`Messages and Mail. Needs Full Disk Access.`}
+          description={
+            !chosen.messages || !host
+              ? gt`Messages and Mail`
+              : needsAccess
+                ? gt`Messages and Mail. Needs Full Disk Access.`
+                : host.messages === false && host.mail
+                  ? gt`Mail is available. Messages is unavailable.`
+                  : host.mail === false && host.messages
+                    ? gt`Messages is available. Mail is unavailable.`
+                    : host.mail && host.messages
+                      ? gt`Messages and Mail are available.`
+                      : gt`Messages and Mail`
+          }
           control={
             <Switch
               aria-label={title}
@@ -1715,9 +1791,41 @@ function AccountsContent({
         ? ("passwords" as const)
         : null;
   const [dialog, setDialog] = useState<
-    "add" | "import" | "1password" | "passwords" | "apps" | "sign-in-codes" | "api-keys" | null
+    | "university"
+    | "verification"
+    | "add"
+    | "import"
+    | "1password"
+    | "passwords"
+    | "apps"
+    | "sign-in-codes"
+    | "api-keys"
+    | null
   >(linkedDialog);
   const [editing, setEditing] = useState<AccountSummary | null>(linked);
+  const [guidedId, setGuided] = useState<AccountId | null>(null);
+  const [hujiReady, setHujiReady] = useState<AccountId | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel the confirmation timer when the university changes or the page unmounts.
+  useEffect(() => {
+    if (!hujiReady) return;
+    const timer = window.setTimeout(() => setHujiReady(null), 4_000);
+    return () => window.clearTimeout(timer);
+  }, [hujiReady]);
+  const expandedHuji = (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_10;
+  const setupEligible = expandedHuji ? hujiSetupDetails : hujiAccount;
+  const guided = snapshot.accounts.find(
+    (row) => row.accountId === guidedId && setupEligible(row.details),
+  );
+  const localEnrollment =
+    useAtomValue(sameHostEnvironmentIdsAtom).has(environmentId) &&
+    !!window.desktopBridge?.accounts?.enrollHuji &&
+    !!snapshot.pendingFeatures?.includes("page-seal");
+  const supportsCodes = (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_9;
+  const codeAccounts = snapshot.accounts.filter(
+    (row) =>
+      row.details.kind === "website" &&
+      (row.details.hujiOtp ? row.secrets.hujiKey : row.secrets.totp)?.source.type === "scient",
+  );
   // A new link on the open page opens its item, as following it from elsewhere does.
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
@@ -1727,12 +1835,15 @@ function AccountsContent({
     shownLink.show !== link.show ||
     shownLink.site !== link.site
   ) {
+    setGuided(null);
     setShownLink(link);
     setSearch("");
     setDialog(linkedDialog);
     setEditing(linked);
   }
-  const [checking, setChecking] = useState(false);
+  // Outlives the page: a full check takes minutes, and the person may look elsewhere meanwhile.
+  const checking = useAtomValue(accountsState.checkingAll(environmentId));
+  const setChecking = useAtomSet(accountsState.checkingAll(environmentId));
   const [plainKeys, setPlainKeys] = useState<ReadonlyArray<AccountPlainKey>>([]);
   const projectRoots = useProjects()
     .filter((project) => project.environmentId === environmentId)
@@ -1927,34 +2038,62 @@ function AccountsContent({
         id="accounts-list"
         title={gt`Accounts`}
         headerAction={
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={!canWrite || checking}
-            onClick={async () => {
-              setChecking(true);
-              window.dispatchEvent(new Event("scient-accounts-session-changed"));
-              const result = await checkAll({});
-              setChecking(false);
-              if (result.ok)
-                toastManager.add({
-                  type: "success",
-                  title: result.value.alreadyRunning
-                    ? messages(msg("Already checking your accounts"))
-                    : result.value.checked
-                      ? result.value.skipped
-                        ? messages(
-                            msg`${plural({ count: result.value.checked }, { one: part`Checked ${{ count: result.value.checked }} sign-in`, other: part`Checked ${{ count: result.value.checked }} sign-ins` })} · skipped ${{ skipped: result.value.skipped }}`,
-                          )
-                        : messages(
-                            msg`${plural({ count: result.value.checked }, { one: part`Checked ${{ count: result.value.checked }} sign-in`, other: part`Checked ${{ count: result.value.checked }} sign-ins` })}`,
-                          )
-                      : messages(msg("No sign-ins to check yet")),
-                });
-            }}
-          >
-            {checking ? gt`Checking…` : gt`Check my accounts`}
-          </Button>
+          <div className="flex w-full min-w-0 items-center justify-end gap-2">
+            <InputGroup className="max-w-44">
+              <InputGroupAddon>
+                <SearchIcon aria-hidden className="size-3.5" />
+              </InputGroupAddon>
+              <InputGroupInput
+                size="sm"
+                type="search"
+                autoComplete="off"
+                aria-label={gt`Search saved accounts, keys and secrets`}
+                placeholder={gt`Search`}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </InputGroup>
+            <Button
+              size="compact"
+              variant="outline"
+              disabled={!canWrite || checking}
+              onClick={async () => {
+                setChecking(true);
+                window.dispatchEvent(new Event("scient-accounts-session-changed"));
+                const result = await checkAll({}).finally(() => setChecking(false));
+                if (result.ok)
+                  toastManager.add({
+                    type: "success",
+                    title: result.value.alreadyRunning
+                      ? messages(msg("Already checking your accounts"))
+                      : result.value.checked
+                        ? result.value.skipped
+                          ? messages(
+                              msg`${plural({ count: result.value.checked }, { one: part`Checked ${{ count: result.value.checked }} sign-in`, other: part`Checked ${{ count: result.value.checked }} sign-ins` })} · skipped ${{ skipped: result.value.skipped }}`,
+                            )
+                          : messages(
+                              msg`${plural({ count: result.value.checked }, { one: part`Checked ${{ count: result.value.checked }} sign-in`, other: part`Checked ${{ count: result.value.checked }} sign-ins` })}`,
+                            )
+                        : messages(msg("No sign-ins to check yet")),
+                  });
+              }}
+            >
+              <span className="grid place-items-center">
+                <span
+                  className="col-start-1 row-start-1 aria-[hidden=true]:invisible"
+                  aria-hidden={checking}
+                >
+                  {gt`Check my accounts`}
+                </span>
+                <span
+                  className="col-start-1 row-start-1 aria-[hidden=true]:invisible"
+                  aria-hidden={!checking}
+                >
+                  {gt`Checking…`}
+                </span>
+              </span>
+            </Button>
+          </div>
         }
         titleAction={
           <Menu>
@@ -1974,6 +2113,9 @@ function AccountsContent({
               <MenuItem onClick={() => setDialog("add")}>
                 <T>Add an account…</T>
               </MenuItem>
+              <MenuItem onClick={() => setDialog("university")}>
+                <T>Add university</T>
+              </MenuItem>
               <MenuItem onClick={() => passwordFileRef.current?.click()}>
                 <T>Import passwords…</T>
               </MenuItem>
@@ -1982,33 +2124,7 @@ function AccountsContent({
         }
       >
         <AccountsStatusLine environmentId={environmentId} />
-        <SettingsRow
-          id="accounts-agent-access"
-          title={gt`Let agents use your accounts`}
-          control={
-            <Switch
-              aria-label={gt`Let agents use your accounts`}
-              checked={snapshot.agentAccess}
-              disabled={!canWrite}
-              onCheckedChange={(enabled) => void setAccess({ enabled })}
-            />
-          }
-        />
-        {snapshot.renewAutomatically === undefined ? null : (
-          <SettingsRow
-            id="accounts-renew-automatically"
-            title={gt`Renew sign-ins automatically`}
-            control={
-              <Switch
-                aria-label={gt`Renew sign-ins automatically`}
-                checked={snapshot.renewAutomatically}
-                disabled={!canWrite}
-                onCheckedChange={(enabled) => void setRenew({ enabled })}
-              />
-            }
-          />
-        )}
-        {!snapshot.accounts.length ? (
+        {!snapshot.accounts.length && !query ? (
           <SettingsRow
             title={gt`No accounts`}
             control={
@@ -2023,18 +2139,6 @@ function AccountsContent({
             }
           />
         ) : null}
-        {search || listedAccounts.length || logins.length || keys.length || appsMatch ? (
-          <div className="px-3 py-2">
-            <Input
-              autoComplete="off"
-              type="search"
-              aria-label={gt`Search saved accounts, keys and secrets`}
-              placeholder={gt`Search`}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </div>
-        ) : null}
         {query &&
         !listedAccounts.length &&
         !matchingLogins.length &&
@@ -2044,6 +2148,18 @@ function AccountsContent({
             <T>No matching saved accounts, keys or secrets</T>
           </EmptySearch>
         ) : null}
+        {!query && canWrite && !universities.length && (
+          <SettingsRow
+            className="accounts-inline"
+            title={gt`University access`}
+            control={
+              <Button size="xs" variant="ghost-muted" onClick={() => setDialog("university")}>
+                <GraduationCapIcon />
+                {gt`Connect university`}
+              </Button>
+            }
+          />
+        )}
         {listedAccounts.map((account) => {
           const university = groupOf(universities, account.accountId);
           const selected = university
@@ -2062,6 +2178,32 @@ function AccountsContent({
               environmentId={environmentId}
               canWrite={canWrite}
               onEdit={() => setEditing(selected)}
+              detail={
+                university?.rows.some((row) => row.accountId === hujiReady) ? (
+                  <span
+                    role="status"
+                    className="flex items-center gap-1 whitespace-normal text-foreground"
+                  >
+                    <CheckIcon aria-hidden className="size-3.5 shrink-0 text-success" />
+                    {gt`Automatic sign-in is ready`}
+                  </span>
+                ) : undefined
+              }
+              aside={
+                university && supportsCodes && setupEligible(selected.details) && canWrite ? (
+                  <Button
+                    size="xs"
+                    variant="ghost-primary"
+                    onClick={() => setGuided(selected.accountId)}
+                  >
+                    {selected.secrets.hujiKey?.refusedAt
+                      ? gt`Fix sign-in`
+                      : selected.secrets.hujiKey?.verifiedAt
+                        ? gt`Manage sign-in`
+                        : gt`Sign in automatically`}
+                  </Button>
+                ) : undefined
+              }
               onActivity={setActivity}
               {...(university
                 ? {
@@ -2126,34 +2268,75 @@ function AccountsContent({
             onOpen={() => setDialog("api-keys")}
           />
         ) : null}
-        {!query &&
-        (snapshot.codeSourcesHost ||
-          snapshot.connectedCodeSources?.length ||
-          // A server older than protocol 2 doesn't say where it runs; a Mac viewer is the best guess.
-          ((snapshot.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_2 &&
-            isMacPlatform(navigator.platform))) ? (
+        {!query && supportsCodes && canWrite && (
           <ListRow
-            id="accounts-sign-in-codes"
-            icon={<MessageSquareIcon />}
-            title={gt`Sign-in codes`}
-            openLabel={gt`Show sign-in codes`}
-            detail={signInCodesDetail(snapshot, gt)}
-            onOpen={() => setDialog("sign-in-codes")}
+            icon={<SmartphoneIcon />}
+            title={gt`Verification codes`}
+            openLabel={gt`Show verification codes`}
+            detail={
+              codeAccounts.length
+                ? gt`${plural({ count: codeAccounts.length }, { one: part`${{ count: codeAccounts.length }} login`, other: part`${{ count: codeAccounts.length }} logins` })}`
+                : gt`Set up`
+            }
+            onOpen={() => setDialog("verification")}
           />
-        ) : null}
+        )}
         {appsMatch ? (
           <ListRow
             icon={<LinkIcon />}
             title={gt`Apps and connectors`}
             openLabel={gt`Show apps and connectors`}
-            detail={[
-              signedOut.length ? gt`${{ count: signedOut.length }} signed out` : undefined,
-              ...githubRows.map((row) => row.login),
-              ...managedRows.map((row) => row.name),
-            ]
-              .filter(Boolean)
-              .join(", ")}
+            detail={
+              signedOut.length
+                ? gt`${{ count: signedOut.length }} signed out`
+                : String(githubRows.length + managedRows.length)
+            }
             onOpen={() => setDialog("apps")}
+          />
+        ) : null}
+      </SettingsSection>
+      <SettingsSection title={gt`Sign-in settings`}>
+        <SettingsRow
+          className="accounts-inline"
+          id="accounts-agent-access"
+          title={gt`Let agents use your accounts`}
+          control={
+            <Switch
+              aria-label={gt`Let agents use your accounts`}
+              checked={snapshot.agentAccess}
+              disabled={!canWrite}
+              onCheckedChange={(enabled) => void setAccess({ enabled })}
+            />
+          }
+        />
+        {snapshot.renewAutomatically === undefined ? null : (
+          <SettingsRow
+            className="accounts-inline"
+            id="accounts-renew-automatically"
+            title={gt`Renew sign-ins automatically`}
+            control={
+              <Switch
+                aria-label={gt`Renew sign-ins automatically`}
+                checked={snapshot.renewAutomatically}
+                disabled={!canWrite}
+                onCheckedChange={(enabled) => void setRenew({ enabled })}
+              />
+            }
+          />
+        )}
+        {snapshot.codeSourcesHost ||
+        snapshot.connectedCodeSources?.length ||
+        // A server older than protocol 2 doesn't say where it runs; a Mac viewer is the best guess.
+        ((snapshot.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_2 &&
+          isMacPlatform(navigator.platform)) ? (
+          <ListRow
+            id="accounts-sign-in-codes"
+            longDetail
+            icon={<MessageSquareIcon />}
+            title={gt`Codes from messages and mail`}
+            openLabel={gt`Show sign-in codes`}
+            detail={signInCodesDetail(snapshot, gt)}
+            onOpen={() => setDialog("sign-in-codes")}
           />
         ) : null}
       </SettingsSection>
@@ -2205,6 +2388,63 @@ function AccountsContent({
         canWrite={canWrite}
         inputRef={passwordFileRef}
       />
+      {guided && (
+        <HujiSetup
+          key={guided.accountId}
+          account={guided}
+          snapshot={snapshot}
+          accountsProtocol={snapshot.accountsProtocol ?? 0}
+          environmentId={environmentId}
+          canEnroll={localEnrollment}
+          onClose={() => setGuided(null)}
+          onSaved={() => {
+            setGuided(null);
+            setHujiReady(guided.accountId);
+          }}
+        />
+      )}
+      {dialog === "university" && (
+        <ListDialog title={gt`Connect university`} onClose={() => setDialog(null)}>
+          <div className="p-3">
+            <UniversityPicker
+              environmentId={environmentId}
+              autoFocus
+              onChosen={() => setDialog(null)}
+            />
+          </div>
+        </ListDialog>
+      )}
+      {dialog === "verification" && (
+        <ListDialog title={gt`Verification codes`} onClose={() => setDialog(null)}>
+          {codeAccounts.map((row) => (
+            <VerificationCode
+              key={row.accountId + row.updatedAt}
+              account={row}
+              environmentId={environmentId}
+              profileName={
+                profiles.find(
+                  (p) =>
+                    p.id ===
+                    ((row.details.kind === "website" ? row.details.profileId : undefined) ??
+                      DEFAULT_BROWSER_PROFILE_ID),
+                )?.name
+              }
+            />
+          ))}
+          <div className="grid gap-2 p-3 text-sm">
+            <p className="text-muted-foreground">{gt`Open the site’s two-factor setup in Scient or add a setup key to a saved login.`}</p>
+            {canWrite && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setDialog(savedPasswords.length ? "passwords" : "add")}
+              >
+                {savedPasswords.length ? gt`Choose a saved login` : gt`Add an account`}
+              </Button>
+            )}
+          </div>
+        </ListDialog>
+      )}
       {dialog === "add" || editing ? (
         <AccountDialog
           environmentId={environmentId}
@@ -2217,6 +2457,7 @@ function AccountsContent({
               : null
           }
           canWrite={canWrite}
+          onHujiReady={setHujiReady}
           onClose={() => {
             setEditing(null);
             // Editing from a list returns to it.

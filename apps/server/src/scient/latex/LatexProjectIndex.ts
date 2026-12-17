@@ -12,6 +12,12 @@ import type {
   ScientLatexRootEvidenceKind,
 } from "@t3tools/contracts";
 
+import {
+  latexFileName,
+  latexFileSpelling,
+  latexOpensConditional,
+} from "@scientfactory/scient-document/latex";
+
 import { isLatexSourcePath, resolveLatexRoot } from "./latexRoot.ts";
 
 const MAX_INDEX_FILES = 2_000;
@@ -49,6 +55,10 @@ interface LatexDependencyDirective {
   readonly command: "input" | "include" | "subfile" | "import" | "subimport";
   readonly directory: string | null;
   readonly target: string;
+  /** A bare `\input name`: TeX's primitive reads it from where TeX runs, never an import's. */
+  readonly primitive?: true;
+  /** The name as written, when TeX reads a run of spaces in it as one. */
+  readonly spelled?: string;
 }
 
 interface IndexedLatexSource {
@@ -155,7 +165,8 @@ function latexDependencySource(source: string): string {
     const escaped = environment.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
     visible = visible.replace(
       new RegExp(`\\\\begin\\s*\\{${escaped}\\}[\\s\\S]*?(?:\\\\end\\s*\\{${escaped}\\}|$)`, "gu"),
-      (match) => " ".repeat(match.length),
+      // Spaces in place of the text, its line breaks kept: lines still match the source's.
+      (match) => match.replace(/[^\n]/gu, " "),
     );
   }
   return visible;
@@ -171,22 +182,77 @@ export function parseLatexDependencyDirectives(source: string): {
   const matchedCommands: Array<{ readonly from: number; readonly to: number }> = [];
   const incompleteReasons = new Set<ScientLatexResolutionIncompleteReason>();
   let directiveLimitReached = false;
+  // Where each line of the visible text starts; its columns are the source's up to a comment.
+  const lineStarts = [0];
+  for (let index = 0; index < visible.length; index++)
+    if (visible[index] === "\n") lineStarts.push(index + 1);
+  const sourceLines = source.split(/\r?\n/u);
+  const sourceStarts = [0];
+  for (let index = 0; index < source.length; index++)
+    if (source[index] === "\n") sourceStarts.push(index + 1);
+  /** The source offset of a visible one standing before any comment on its line. */
+  const sourceOffset = (offset: number) => {
+    let low = 0;
+    for (let high = lineStarts.length - 1; low < high;) {
+      const middle = (low + high + 1) >> 1;
+      if (lineStarts[middle]! <= offset) low = middle;
+      else high = middle - 1;
+    }
+    return sourceStarts[low]! + offset - lineStarts[low]!;
+  };
+  // Conditions open before an offset: any `\if…` but `\iff` and an argument test before its
+  // arguments, as the web readers decide, the flag `\newif` names excepted.
+  const conditionals = [...visible.matchAll(/\\(newif|if[A-Za-z@]*|fi)(?![A-Za-z@])/gu)];
+  let conditional = 0;
+  let depth = 0;
+  let line = 0;
+  const openAt = (offset: number) => {
+    for (; conditional < conditionals.length && conditionals[conditional]!.index < offset;) {
+      const match = conditionals[conditional++]!;
+      const name = match[1]!;
+      if (name === "newif") conditional++;
+      else if (name === "fi") depth = Math.max(0, depth - 1);
+      else if (
+        latexOpensConditional(
+          name,
+          source,
+          sourceOffset(match.index + match[0].length),
+          () => source,
+        )
+      )
+        depth++;
+    }
+    return depth > 0;
+  };
   const pattern =
-    /\\(?:(input|include|subfile)\s*\{([^{}]+)\}|(import|subimport)\s*\{([^{}]+)\}\s*\{([^{}]+)\})/gu;
+    /\\(?:(input|include|subfile)\s*\{([^{}]+)\}|(import|subimport)\s*\{([^{}]+)\}\s*\{([^{}]+)\}|input[ \t]+([^\s{}\\%~"]+)(?=[\s{}]|$))/dgu;
   for (const match of visible.matchAll(pattern)) {
     if (matchedCommands.length >= MAX_DEPENDENCY_DIRECTIVES_PER_SOURCE) {
       incompleteReasons.add("scan-limit");
       directiveLimitReached = true;
       break;
     }
-    const simple = match[1] as LatexDependencyDirective["command"] | undefined;
+    const bare = match[6];
+    const simple = (bare === undefined ? match[1] : "input") as
+      | LatexDependencyDirective["command"]
+      | undefined;
     const imported = match[3] as LatexDependencyDirective["command"] | undefined;
     const command = simple ?? imported;
     if (command === undefined) continue;
-    const directory = imported === undefined ? null : (match[4] ?? "").trim();
-    const target = (simple === undefined ? (match[5] ?? "") : (match[2] ?? "")).trim();
+    const spelling = (index: number) => {
+      const [from, to] = match.indices![index]!;
+      return latexFileSpelling(source.slice(sourceOffset(from), sourceOffset(to)));
+    };
+    const directory = imported === undefined ? null : latexFileName(spelling(4));
+    const written = (bare ?? spelling(simple === undefined ? 5 : 2)).trim();
+    const target = latexFileName(written);
     matchedCommands.push({ from: match.index, to: match.index + match[0].length });
+    const end = match.index + match[0].length;
+    while (line + 1 < lineStarts.length && lineStarts[line + 1]! <= end) line++;
     if (
+      // A bare name may be skipped by a condition, or run on past a comment into the next line.
+      (bare !== undefined &&
+        (openAt(match.index) || sourceLines[line]?.[end - lineStarts[line]!] === "%")) ||
       target.includes("\\") ||
       target.includes("#") ||
       directory?.includes("\\") === true ||
@@ -199,6 +265,8 @@ export function parseLatexDependencyDirectives(source: string): {
       command,
       directory,
       target,
+      ...(bare === undefined ? {} : { primitive: true as const }),
+      ...(written === target ? {} : { spelled: written }),
     });
   }
 
@@ -432,7 +500,9 @@ function dependencyTargets(
       return null;
     return { absolutePath, importBase: directory };
   }
-  const base = input.importBase ?? input.rootDirectory;
+  const base = directive.primitive
+    ? input.rootDirectory
+    : (input.importBase ?? input.rootDirectory);
   const absolutePath = candidatePath(base, directive.target);
   if (absolutePath === null || workspaceRelative(input.workspaceRoot, absolutePath) === null)
     return null;
@@ -451,6 +521,8 @@ async function traverseLatexDocument(input: {
   readonly load: (
     relativePath: string,
   ) => IndexedLatexSource | undefined | Promise<IndexedLatexSource | undefined>;
+  /** Whether a file is there, read or not. */
+  readonly exists: (relativePath: string) => boolean | Promise<boolean>;
 }): Promise<ReadonlySet<ScientLatexResolutionIncompleteReason>> {
   const { workspaceRoot, budget } = input;
   const rootDirectory = NodePath.dirname(NodePath.resolve(workspaceRoot, input.rootRelativePath));
@@ -488,6 +560,20 @@ async function traverseLatexDocument(input: {
         incompleteReasons.add("unsupported-command");
         continue;
       }
+      // A file spelled with the run of spaces TeX reads as one is beside it: which one is meant
+      // is not proved.
+      const alias =
+        directive.spelled === undefined
+          ? null
+          : dependencyTargets(
+              { workspaceRoot, rootDirectory, importBase },
+              { ...directive, target: directive.spelled },
+            );
+      const aliasRelative = alias && workspaceRelative(workspaceRoot, alias.absolutePath);
+      if (aliasRelative && (await input.exists(aliasRelative))) {
+        incompleteReasons.add("dynamic-input");
+        continue;
+      }
       let ancestor = targetRelative;
       let usesSkippedSymlink = false;
       while (ancestor !== ".") {
@@ -523,6 +609,7 @@ async function rootContainsSource(
     rootRelativePath: root.relativePath,
     skippedSymlinkPaths: index.skippedSymlinkPaths,
     budget,
+    exists: (relativePath) => index.sources.has(relativePath),
     load: (relativePath) => {
       if (relativePath !== sourceRelativePath) return index.sources.get(relativePath);
       contains = true;
@@ -563,6 +650,9 @@ export async function readLatexDocumentSources(input: {
     rootRelativePath,
     skippedSymlinkPaths: new Set(),
     budget: { steps: 0 },
+    exists: async (relativePath) =>
+      reader.sources.has(relativePath) ||
+      (await workspaceFileState(workspaceRoot, relativePath)) === "file",
     load: async (relativePath) => {
       if (!reader.sources.has(relativePath)) {
         // A missing include may be generated later and use anything, so it is unread too.
@@ -611,8 +701,13 @@ function renderedCandidates(
     { evidence: ReadonlySet<ScientLatexRootEvidenceKind>; self: boolean }
   >,
 ): ReadonlyArray<ScientLatexRootCandidate> {
+  // Documents proved to read the file come before those listed only as project documents.
+  const proved = (candidate: { evidence: ReadonlySet<ScientLatexRootEvidenceKind> }) =>
+    [...candidate.evidence].some((kind) => kind !== "project-document");
   return [...candidates.entries()]
-    .toSorted(([left], [right]) => left.localeCompare(right))
+    .toSorted(
+      ([left, a], [right, b]) => Number(proved(b)) - Number(proved(a)) || left.localeCompare(right),
+    )
     .slice(0, MAX_CANDIDATES)
     .map(([rootRelativePath, candidate]) => ({
       rootRelativePath,

@@ -17,10 +17,21 @@ export interface PreviewHostClaim {
 }
 
 const takeOverOnShow = new Set<string>();
+const shownClaims = new Map<string, PreviewHostClaim>();
+export function trackShownClaim(tabId: string, claim: PreviewHostClaim) {
+  shownClaims.set(tabId, claim);
+  return () => {
+    if (shownClaims.get(tabId) === claim) shownClaims.delete(tabId);
+  };
+}
+export function recoverPreviewHost(tabId: string) {
+  shownClaims.get(tabId)?.showHere();
+}
 
 /** The next time this window shows the tab, it takes the page from the window hosting it. */
 export function takeOverPreviewTabWhenShown(tabId: string): void {
-  takeOverOnShow.add(tabId);
+  if (shownClaims.has(tabId)) recoverPreviewHost(tabId);
+  else takeOverOnShow.add(tabId);
 }
 
 /** Whether this window should take the tab now that it shows it; asks once per request. */

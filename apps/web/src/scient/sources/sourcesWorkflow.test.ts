@@ -1,3 +1,4 @@
+import { scientSourceSummaryFromRecord } from "@scientfactory/scient-sources";
 import type {
   ScientSourceImportOperation,
   ScientSourcesOverviewResult,
@@ -5,6 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { filterScientSourceSearchIndex, indexScientSourceSummaries } from "./filterSources";
 import { projectKeys } from "./libraryActions";
 import {
   importOutcomeFromOperation,
@@ -349,22 +351,67 @@ describe("sources workflow data consistency", () => {
     expect(Object.keys(refreshed.sourceDetails).toSorted()).toEqual(["current"]);
   });
 
-  it("accepts an edited record into details and the overview projection", () => {
-    const started = sourcesWorkflowReducer(initialSourcesWorkflowState, {
-      type: "overviewRequestStarted",
-      request: 1,
-    });
-    const withOverview = sourcesWorkflowReducer(started, {
-      type: "overviewArrived",
-      request: 1,
-      overview: overviewWith([{ sourceId: "source-1", title: "Old title" }]),
-    });
-    const accepted = sourcesWorkflowReducer(withOverview, {
-      type: "sourceRecordAccepted",
-      record: detail({ sourceId: "source-1", revision: 2 }),
-    });
+  it("rebuilds an edited row as a fresh overview lists it, with the categories it still has", () => {
+    const doi = { scheme: "doi", value: "10.1000/retracted" };
+    const categories = { studyDesign: "randomized-trial" as const };
+    const withOverview = reduceAll(
+      initialSourcesWorkflowState,
+      { type: "overviewRequestStarted", request: 1 },
+      {
+        type: "overviewArrived",
+        request: 1,
+        overview: overviewWith([
+          { sourceId: "source-1", title: "Old title", identifiers: [doi], categories },
+        ]),
+      },
+    );
+    const checkedAt = "2026-08-14T00:00:00.000Z";
+    const record = {
+      ...detail({ sourceId: "source-1", revision: 2 }),
+      citationKey: "lovelace2024",
+      identifiers: [doi],
+      publisher: "A publisher",
+      tags: ["to-cite"],
+      origin: {
+        actor: "agent" as const,
+        intake: "identifier" as const,
+        operationId: "operation-1",
+        review: "none" as const,
+      },
+      verification: { state: "verified" as const, identifier: doi, checkedAt },
+      editorialStatus: {
+        state: "retracted" as const,
+        notices: [{ kind: "retraction" as const, date: "2026-08-01" }],
+        checkedAt,
+      },
+      updatedAt: checkedAt,
+    };
+    const accepted = sourcesWorkflowReducer(withOverview, { type: "sourceRecordAccepted", record });
     expect(accepted.sourceDetails["source-1"]?.revision).toBe(2);
-    expect(accepted.overview?.records[0]?.revision).toBe(2);
+    // The project server's overview row: the record's summary with its current categories.
+    expect(accepted.overview?.records[0]).toEqual({
+      ...scientSourceSummaryFromRecord(record),
+      categories,
+    });
+    const rows = accepted.overview!.records;
+    expect(
+      filterScientSourceSearchIndex(indexScientSourceSummaries(rows), "", {
+        tags: ["to-cite"],
+        studyDesign: "randomized-trial",
+      }),
+    ).toEqual(rows);
+
+    // Categories were looked up by the old identifiers; a fresh overview no longer shows them.
+    const moved = {
+      ...record,
+      revision: 3,
+      identifiers: [{ scheme: "doi", value: "10.1000/other" }],
+    };
+    const reidentified = sourcesWorkflowReducer(accepted, {
+      type: "sourceRecordAccepted",
+      record: moved,
+    });
+    expect(reidentified.overview?.records[0]).toEqual(scientSourceSummaryFromRecord(moved));
   });
 
   it("removes a deleted source from details, records, and diagnostics together", () => {
@@ -448,9 +495,18 @@ describe("sources workflow on a personal Library", () => {
   });
 
   it("keeps My note and the row's Library fields when a project note save answers without them", () => {
+    const categories = { topics: [{ scheme: "openalex" as const, name: "Computing" }] };
     const base = sourcesWorkflowReducer(
       library([
-        { sourceId: "a", revision: 4, readingStatus: "unread", starred: true, pinned: true },
+        {
+          sourceId: "a",
+          revision: 4,
+          citationKey: "ada2026",
+          readingStatus: "unread",
+          starred: true,
+          pinned: true,
+          categories,
+        },
       ]),
       {
         type: "sourceDetailArrived",
@@ -475,7 +531,13 @@ describe("sources workflow on a personal Library", () => {
       readingStatus: "unread",
       starred: true,
     });
-    expect(next.overview?.records[0]).toMatchObject({ readingStatus: "unread", starred: true });
+    expect(next.overview?.records[0]).toMatchObject({
+      citationKey: "ada2026",
+      readingStatus: "unread",
+      starred: true,
+      pinned: true,
+      categories,
+    });
   });
   it("takes this project's keys from the latest overview row alone, so Remove unpins only those", () => {
     const keys = { citationKey: "ada2026", alsoCitedAs: ["ada2026a"], pinned: true };

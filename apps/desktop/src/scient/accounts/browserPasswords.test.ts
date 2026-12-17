@@ -67,6 +67,12 @@ it.effect(
           '"login.example.test","https://login.example.test/path","synthetic-user","synthetic-password,""\nvalue","2022-04-11T15:47:37.507Z"',
         );
         expect(result.content).toContain('"realm.example.test"');
+        yield* sql`update logins set date_password_modified=0, date_last_used=date_created`;
+        const undated = yield* readPasswordDatabase(database, { cbcV10: key }, "darwin").pipe(
+          Effect.scoped,
+        );
+        expect(undated.content).toContain('"realm.example.test"');
+        expect(undated.content).not.toContain("2022-04-11");
         expect(JSON.stringify(logs.mock.calls)).not.toContain("synthetic-password");
         const entries = yield* fs.readDirectory(directory + "/..");
         expect(

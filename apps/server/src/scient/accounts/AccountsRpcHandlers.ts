@@ -17,7 +17,6 @@ import {
   type PaperQueueContinueInput,
   type PaperQueueRequestInput,
   type Institution,
-  type AccountSignInAsPersonInput,
   type AccountTabCodeInput,
   type UniversityBrowseInput,
   type UniversitySignOutInput,
@@ -55,6 +54,8 @@ import { makeSignInAttempts } from "./agent/signInAttempts.ts";
 import type { SignInDevice } from "./agent/PrivateSignIns.ts";
 import { AccountsService, type AccountsServiceShape } from "./AccountsService.ts";
 import { checkKey } from "./keyCheck.ts";
+import { observeHujiTrial } from "./hujiDiagnostics.ts";
+import { prepareHuji, reportHujiFailure, type PreparedSignIn } from "./hujiSetup.ts";
 import { keepFromPage } from "./twoFactorSetup.ts";
 import { RemoteSessions, type AccountsCallerSession } from "./remoteSessions.ts";
 import type { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
@@ -202,10 +203,13 @@ export const makeAccountsRpcHandlers = ({
     readonly list: (
       input: PaperQueueInput,
     ) => Effect.Effect<ReadonlyArray<PaperItem>, AccountsError>;
-    readonly signInAsPerson: (
-      input: AccountSignInAsPersonInput,
-    ) => Effect.Effect<
-      { readonly tabId: PreviewTabId; readonly threadId: ThreadId; readonly finished?: true },
+    readonly signInAsPerson: (input: PreparedSignIn) => Effect.Effect<
+      {
+        readonly tabId: PreviewTabId;
+        readonly threadId: ThreadId;
+        readonly finished?: true;
+        readonly hujiSetupVersion?: string;
+      },
       AccountsError
     >;
     /** A code box in the person's own tab: the code handler answers it there. */
@@ -241,6 +245,18 @@ export const makeAccountsRpcHandlers = ({
     return speechConsumers
       ? Effect.map(speechConsumers, (consumers) => ({ ...snapshot, speechConsumers: consumers }))
       : Effect.succeed(snapshot);
+  };
+  const signInAsPerson = (input: PreparedSignIn) => {
+    const attempt = prepareHuji(input, pageSealKey).pipe(
+      Effect.flatMap((ready) =>
+        papers
+          .signInAsPerson(ready)
+          .pipe(Effect.mapError((error) => reportHujiFailure(ready, error))),
+      ),
+    );
+    return input.hujiSetup
+      ? observeHujiTrial(analytics, input.hujiSetup.sealed ? "guided" : "import", attempt)
+      : attempt;
   };
   const observedSessions = new Set<string>();
   const attributes = { "rpc.aggregate": "accounts" };
@@ -345,22 +361,33 @@ export const makeAccountsRpcHandlers = ({
                   })),
                   Effect.orElseSucceed(() => value),
                 );
-          if (ended.length === 0) {
-            return yield* withSpeechConsumers(snapshot).pipe(
-              Effect.flatMap(withCompatibilityManagedElsewhere),
+          if (ended.length > 0) {
+            // Kept like any other look at the site, so every reader sees the session end.
+            yield* Effect.forEach(
+              ended,
+              (accountId) =>
+                accounts.recordCheck(accountId, { state: "signed-out" }).pipe(Effect.ignore),
+              { discard: true },
             );
           }
-          // Kept like any other look at the site, so every reader sees the session end.
-          yield* Effect.forEach(
-            ended,
-            (accountId) =>
-              accounts.recordCheck(accountId, { state: "signed-out" }).pipe(Effect.ignore),
-            { discard: true },
-          );
-          return yield* accounts.snapshot.pipe(
-            Effect.flatMap(withSpeechConsumers),
+          const current = ended.length > 0 ? yield* accounts.snapshot : snapshot;
+          const result = yield* withSpeechConsumers(current).pipe(
             Effect.flatMap(withCompatibilityManagedElsewhere),
           );
+          if (!input.verifyVault) return result;
+          const verified = yield* accounts.verifyVault;
+          const keychainCheck = accounts.probeVault ? yield* accounts.probeVault : undefined;
+          return {
+            ...result,
+            stores: {
+              ...result.stores,
+              scient: {
+                ...result.stores.scient,
+                verified,
+                ...(keychainCheck ? { keychainCheck } : {}),
+              },
+            },
+          };
         }),
       ),
     [WS_METHODS.accountsExternalIdentities]: () =>
@@ -488,7 +515,7 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsSignInAsPerson]: (input) =>
       observe(
         WS_METHODS.accountsSignInAsPerson,
-        feature("university.sign_in", "as_person")(papers.signInAsPerson(input)),
+        feature("university.sign_in", "as_person")(signInAsPerson(input)),
       ),
     [WS_METHODS.accountsTabCode]: (input) =>
       observe(WS_METHODS.accountsTabCode, papers.tabCode(input)),
@@ -502,7 +529,7 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsUniversitySignIn]: (input) =>
       observe(
         WS_METHODS.accountsUniversitySignIn,
-        feature("university.sign_in", "legacy_rpc")(papers.signInAsPerson(input)),
+        feature("university.sign_in", "legacy_rpc")(signInAsPerson(input)),
       ),
     [WS_METHODS.accountsUniversitySignOut]: (input) =>
       observe(WS_METHODS.accountsUniversitySignOut, papers.universitySignOut(input)),
@@ -744,9 +771,9 @@ export const makeAccountsRpcHandlers = ({
         accounts.reveal(input.accountId, input.field, input.version),
       ),
     [WS_METHODS.accountsUsePassword]: (input) =>
-      observeEmpty(
+      observe(
         WS_METHODS.accountsUsePassword,
-        accounts.usePassword(input.accountId, input.version),
+        accounts.usePassword(input.accountId, input.version, input.sharedWith),
       ),
     [WS_METHODS.accountsRemovePasswordVersion]: (input) =>
       observe(
@@ -870,7 +897,7 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
         ),
       ),
     papers: {
-      signInAsPerson: (input: AccountSignInAsPersonInput) =>
+      signInAsPerson: (input: PreparedSignIn) =>
         Option.isNone(agent)
           ? Effect.fail(
               new AccountsError({ reason: "unavailable", message: "The browser is unavailable." }),
@@ -910,6 +937,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         signInAttempts: Effect.succeed(makeSignInAttempts()),
         passwordStore: unavailable,
         snapshot: missingService,
+        verifyVault: Effect.succeed(false),
         apiKeys: missingService,
         openWithoutPrompt: missingService,
         unattendedWaitsForPerson: Effect.succeed(false),
@@ -917,6 +945,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         changes: Stream.empty,
         save: unavailable,
         remove: unavailable,
+        discard: unavailable,
         restore: unavailable,
         agentRestore: unavailable,
         test: unavailable,

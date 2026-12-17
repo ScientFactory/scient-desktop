@@ -489,16 +489,25 @@ export interface AccountsServiceShape {
   ) => Effect.Effect<CliPasswordStoreResult, AccountsError>;
   readonly migrateCustomModelKeys?: Effect.Effect<void>;
   readonly snapshot: Effect.Effect<AccountsSnapshot, AccountsError>;
+  readonly verifyVault: Effect.Effect<boolean>;
+  readonly probeVault?:
+    | Effect.Effect<import("./AccountVault.ts").KeychainCheck | undefined>
+    | undefined;
   /** The API-key rows as the snapshot lists them, without its reads of other services. */
   readonly apiKeys: Effect.Effect<ReadonlyArray<AccountSummary>, AccountsError>;
   readonly externalIdentities: Effect.Effect<AccountsExternalIdentitiesResult, AccountsError>;
   readonly changes: Stream.Stream<AccountsSnapshot>;
-  readonly save: (input: AccountSaveInput) => Effect.Effect<AccountSaveResult, AccountsError>;
+  readonly save: (
+    input: AccountSaveInput,
+    verifiedHujiVersion?: string,
+  ) => Effect.Effect<AccountSaveResult, AccountsError>;
   readonly remove: (
     accountId: AccountId,
     seenAt?: string | undefined,
     operationId?: string | undefined,
   ) => Effect.Effect<{ readonly removalId: string }, AccountsError>;
+  /** Drops a row made for a sign-in that came to nothing, unchanged since `seenAt`: no Undo. */
+  readonly discard: (accountId: AccountId, seenAt: string) => Effect.Effect<void, AccountsError>;
   /** Undo of that removal, for an hour: the row comes back with its id, values and controls. */
   readonly restore: (accountId: AccountId, removalId: string) => Effect.Effect<void, AccountsError>;
   /** An agent's Undo of its own removal, where it may still use the row; recorded with its chat. */
@@ -755,7 +764,10 @@ export interface AccountsServiceShape {
       readonly learnedSites?: readonly string[];
       readonly version?: string;
     },
-  ) => Effect.Effect<"kept" | "linked" | "dropped" | "offered", AccountsError>;
+  ) => Effect.Effect<
+    "kept" | "linked" | "dropped" | "unchanged" | "offered" | "partial",
+    AccountsError
+  >;
   /**
    * Keeps values Scient found itself (a 2FA key from a setup page or an authenticator's export) on
    * their logins, or on a new login where none is named, with one Undo for all of them. Returns
@@ -874,18 +886,20 @@ export interface AccountsServiceShape {
   }) => Effect.Effect<void, AccountsError>;
   /**
    * The person's own Show or Copy of a website password, of the one it replaced, or of an earlier
-   * one in its history (`version`); recorded.
+   * one in its history (`version`), or a verification code. The HUJI form may request the verified
+   * ID for its current account revision. Each request is recorded.
    */
   readonly reveal: (
     accountId: AccountId,
-    field: "password" | "previous" | "version",
+    field: "password" | "previous" | "version" | "verification" | "huji-enrollment",
     version?: string,
-  ) => Effect.Effect<{ readonly value: string }, AccountsError>;
+  ) => Effect.Effect<{ readonly value: string; readonly remainingMs?: number }, AccountsError>;
   /** The person puts an earlier password from the login's history (`version`) back as its own. */
   readonly usePassword: (
     accountId: AccountId,
     version: string,
-  ) => Effect.Effect<void, AccountsError>;
+    sharedWith?: readonly AccountId[],
+  ) => Effect.Effect<Pick<AccountSaveResult, "warnings">, AccountsError>;
   /**
    * The person removes an earlier password from the login's history (`version`): the only way
    * one leaves it, short of clearing or removing the login. Undo for the hour by `undoId`.
@@ -1058,6 +1072,8 @@ export interface AccountsServiceShape {
   readonly recordUse: (
     entry: Omit<AccountActivityEntry, "at" | "decision"> & {
       readonly savedPasswordUsed?: boolean;
+      /** This attempt submitted the stored HUJI combination. Never proof of the password. */
+      readonly savedHujiUsed?: boolean;
       /**
        * The person's own sign-in: the only outcome that replaces their university sign-out; signed
        * in, it also ends their sign-out of the site.
@@ -1067,6 +1083,8 @@ export interface AccountsServiceShape {
       readonly profileId?: BrowserProfileId;
       /** The row's `updatedAt` the sign-in started from: an outcome about a value since changed is dropped. */
       readonly version?: string;
+      /** When the attempt began (ms): a check that saw the row signed in since then stands. */
+      readonly since?: number;
       /**
        * The saved password the attempt typed (`passwordVersion`); a refusal is bound to it, and
        * a refusal or sign-in with it orders the login's password history.

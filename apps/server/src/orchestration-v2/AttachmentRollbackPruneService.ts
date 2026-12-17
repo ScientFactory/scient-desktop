@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
   parseThreadSegmentFromAttachmentId,
+  removeAttachmentFiles,
   resolveAttachmentPathById,
   toSafeThreadAttachmentSegment,
 } from "../attachmentStore.ts";
@@ -179,8 +180,7 @@ export const layer = Layer.effect(
                     nativeOwned = true;
                   }
                   if (!nativeOwned) {
-                    yield* fs.remove(`${path}.txt`, { force: true });
-                    yield* fs.remove(path, { force: true });
+                    yield* removeAttachmentFiles(fs, path);
                   }
                 }
                 if (deferred.length > 0)

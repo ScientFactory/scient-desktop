@@ -22,7 +22,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { layerFromPath, layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
-import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../CommandReceiptStore.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";

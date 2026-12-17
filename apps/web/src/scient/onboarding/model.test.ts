@@ -5,8 +5,6 @@ import {
   completeScientOnboarding,
   dismissScientOnboarding,
   EMPTY_SCIENT_ONBOARDING_STATE,
-  hasSavedScientPreferences,
-  moveScientOnboarding,
   profileChoices,
   startScientOnboarding,
   ScientPersonalizationProfileSchema,
@@ -17,7 +15,7 @@ const decodePersonalizationProfile = Schema.decodeUnknownSync(ScientPersonalizat
 
 describe("Scient onboarding presentation state", () => {
   it("starts once and keeps the original presentation timestamp while resuming", () => {
-    const started = startScientOnboarding(EMPTY_SCIENT_ONBOARDING_STATE, "agent", now);
+    const started = startScientOnboarding(EMPTY_SCIENT_ONBOARDING_STATE, now);
     expect(started).toEqual({
       schemaVersion: 1,
       status: "in-progress",
@@ -27,9 +25,9 @@ describe("Scient onboarding presentation state", () => {
     });
 
     const later = "2026-08-23T10:01:00.000Z";
-    expect(moveScientOnboarding(started, "preferences", later)).toMatchObject({
+    expect(startScientOnboarding({ ...started, lastStep: "start" }, later)).toMatchObject({
       status: "in-progress",
-      lastStep: "preferences",
+      lastStep: "agent",
       firstPresentedAt: now,
       updatedAt: later,
     });
@@ -47,27 +45,6 @@ describe("Scient onboarding presentation state", () => {
   });
 });
 
-describe("hasSavedScientPreferences", () => {
-  it("requires an actual selection or topic", () => {
-    expect(
-      hasSavedScientPreferences({
-        schemaVersion: 1,
-        workKinds: [],
-        fieldOrTopic: "   ",
-        updatedAt: now,
-      }),
-    ).toBe(false);
-    expect(
-      hasSavedScientPreferences({
-        schemaVersion: 1,
-        workKinds: ["academic"],
-        fieldOrTopic: "",
-        updatedAt: now,
-      }),
-    ).toBe(true);
-  });
-});
-
 describe("Scient onboarding storage schemas", () => {
   it("keeps legacy selections and respects clearing a multi-select", () => {
     const old = decodePersonalizationProfile({
@@ -79,7 +56,7 @@ describe("Scient onboarding storage schemas", () => {
       role: "student",
     });
     expect(profileChoices(old)).toEqual({ fields: ["medicine"], roles: ["student"] });
-    expect(hasSavedScientPreferences({ ...old, fields: [], roles: [] })).toBe(false);
+    expect(profileChoices({ ...old, fields: [], roles: [] })).toEqual({ fields: [], roles: [] });
     const current = decodePersonalizationProfile({
       ...old,
       fields: ["medicine", "biology"],

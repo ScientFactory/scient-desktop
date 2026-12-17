@@ -16,6 +16,12 @@ import {
   SCHEDULED_TASK_SEND_MODE_COPY,
   SCHEDULED_TASK_SEND_MODES,
 } from "@t3tools/client-runtime/scheduled-task-send-mode";
+// SCIENT-FORK:START — a save is refused if the task changed after the form last took it.
+import {
+  isScheduledTaskChangedElsewhere,
+  scheduledTaskEditRevision,
+} from "@t3tools/client-runtime/scient-scheduled-task-edits";
+// SCIENT-FORK:END
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -33,6 +39,7 @@ import {
   MAX_WEBHOOK_FILTERS,
   ProjectId,
   resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   trimAsciiWhitespace,
   type EnvironmentId,
   type ScheduledTask,
@@ -125,7 +132,7 @@ export function ScheduledTasksScreen() {
     return () => clearInterval(timer);
   }, []);
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {targets.length === 0 ? (
         <Note>{m(msg("Connect an environment to view and create scheduled tasks."))}</Note>
       ) : null}
@@ -289,7 +296,7 @@ export function ScheduledTaskScreen() {
   const data = AsyncResult.getOrElse(result, () => null);
   if (data === null) {
     return (
-      <SettingsPage>
+      <SettingsPage lazy>
         <Note>
           {result._tag === "Failure"
             ? m(msg("Could not load scheduled tasks."))
@@ -301,7 +308,7 @@ export function ScheduledTaskScreen() {
   const task = taskId === null ? null : (data.tasks.find((entry) => entry.id === taskId) ?? null);
   if (taskId !== null && task === null) {
     return (
-      <SettingsPage>
+      <SettingsPage lazy>
         <Note tone="danger">{m(msg("This task no longer exists."))}</Note>
       </SettingsPage>
     );
@@ -660,6 +667,9 @@ function ScheduledTaskEditor(props: {
     }
     const input: ScheduledTaskUpsertInput = {
       ...(task === null ? {} : { id: task.id, requireExisting: true }),
+      // SCIENT-FORK:START — the live task the form last merged, which the server checks.
+      ...scheduledTaskEditRevision(currentDraft.task),
+      // SCIENT-FORK:END
       title: currentDraft.title.trim(),
       prompt: currentDraft.prompt.trim(),
       enabled: currentDraft.enabled,
@@ -676,16 +686,18 @@ function ScheduledTaskEditor(props: {
       ...(currentDraft.sendMode === (task?.sendMode ?? "queue")
         ? {}
         : { sendMode: currentDraft.sendMode }),
+      // SCIENT-FORK:START — the checkout path names an existing folder, so it is kept as given.
       workspaceStrategy:
         currentDraft.workspace === "root"
           ? { type: "root" }
           : currentDraft.workspace === "existing_worktree"
-            ? { type: "existing_worktree", worktreePath: currentDraft.checkoutPath.trim() }
+            ? { type: "existing_worktree", worktreePath: currentDraft.checkoutPath }
             : {
                 type: "worktree",
                 baseRef: worktreeBaseRef,
                 startFromOrigin: currentDraft.startFromOrigin,
               },
+      // SCIENT-FORK:END
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
         currentDraft.runtimeMode,
@@ -704,6 +716,18 @@ function ScheduledTaskEditor(props: {
     setSaving(false);
     if (result._tag === "Failure") {
       submissionPending.current = false;
+      // SCIENT-FORK:START — the form takes the change as it arrives; the user reviews it.
+      if (
+        !isAtomCommandInterrupted(result) &&
+        isScheduledTaskChangedElsewhere(squashAtomCommandFailure(result))
+      ) {
+        void showAlert(
+          m(msg("This task just changed elsewhere")),
+          m(msg("Review its latest settings, then save again.")),
+        );
+        return;
+      }
+      // SCIENT-FORK:END
       alertFailure(m(msg("Could not save task")), result);
       return;
     }
@@ -752,7 +776,7 @@ function ScheduledTaskEditor(props: {
             );
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {canOperate ? null : (
         <Note>{m(msg("This connection can view scheduled tasks but can't change them."))}</Note>
       )}
@@ -828,15 +852,24 @@ function ScheduledTaskEditor(props: {
                   const project = projects.find((item) => item.id === id);
                   if (!project) return;
                   updateDraft((current) => {
+                    const selectedProvider = config?.providers.find(
+                      (provider) => provider.instanceId === current.modelSelection?.instanceId,
+                    );
                     const keepsExplicitModel =
                       current.modelSelectionIsExplicit &&
                       (current.modelSelection === null ||
                         !config?.settings ||
-                        resolveProjectProviderInstanceEnabled(
-                          config.settings,
-                          project.id,
-                          current.modelSelection.instanceId,
-                        ));
+                        (selectedProvider
+                          ? resolveReportedProviderEnabled(
+                              config.settings,
+                              project.id,
+                              selectedProvider,
+                            )
+                          : resolveProjectProviderInstanceEnabled(
+                              config.settings,
+                              project.id,
+                              current.modelSelection.instanceId,
+                            )));
                     return {
                       ...changeDraftProject(current, project.id),
                       modelSelection: keepsExplicitModel

@@ -233,3 +233,100 @@ describe("CLIProxyAPI Antigravity accounts (Scient)", () => {
     }),
   );
 });
+
+// These billing cases moved here when the Grok CLI provider, which shared the parsing, was retired.
+describe("CLIProxyAPI Grok billing periods (Scient)", () => {
+  const weekly = {
+    type: "USAGE_PERIOD_TYPE_WEEKLY",
+    start: "2026-09-11T03:10:30.159171+00:00",
+    end: "2026-09-18T03:10:30.159171+00:00",
+  };
+  const monthly = {
+    type: "USAGE_PERIOD_TYPE_MONTHLY",
+    start: "2026-09-01T00:00:00.000Z",
+    end: "2026-10-01T00:00:00.000Z",
+  };
+  const readWindows = Effect.fnUntraced(function* (body: unknown) {
+    const test = fixture({
+      accounts: [{ id: "xai.json", auth_index: "x", provider: "xai", email: "x@example.com" }],
+      upstream: () => ({ status: 200, body }),
+    });
+    const { accounts: result } = yield* (yield* test.api).readAccounts(config);
+    expect(result).toHaveLength(1);
+    expect(result[0]?.usageLimits.unavailable).toBeUndefined();
+    return result[0]?.usageLimits.windows;
+  });
+
+  it.effect.each([
+    [
+      "weekly",
+      weekly,
+      {
+        kind: "weekly",
+        label: "Weekly",
+        resetsAt: "2026-09-18T03:10:30.159Z",
+        windowDurationMins: 7 * 24 * 60,
+      },
+    ],
+    [
+      "monthly",
+      monthly,
+      {
+        kind: "monthly",
+        label: "Monthly",
+        resetsAt: "2026-10-01T00:00:00.000Z",
+        windowDurationMins: 30 * 24 * 60,
+      },
+    ],
+  ] as const)(
+    "shows zero use for a complete %s period with no percentage",
+    ([, currentPeriod, window]) =>
+      Effect.gen(function* () {
+        expect(yield* readWindows({ config: { currentPeriod } })).toEqual([
+          { id: "subscription", usedPercent: 0, ...window },
+        ]);
+      }),
+  );
+
+  it.effect.each([
+    ["missing", undefined],
+    ["untyped", { ...weekly, type: undefined }],
+    ["daily", { ...weekly, type: "USAGE_PERIOD_TYPE_DAILY" }],
+    ["open start", { ...weekly, start: undefined }],
+    ["open end", { ...weekly, end: undefined }],
+    ["invalid start", { ...weekly, start: "invalid" }],
+    ["invalid end", { ...weekly, end: "invalid" }],
+    ["empty", { ...weekly, start: weekly.end }],
+    ["reversed", { ...weekly, start: weekly.end, end: weekly.start }],
+    [
+      "impossible start",
+      { ...weekly, start: "2026-02-30T00:00:00.000Z", end: "2026-03-09T00:00:00.000Z" },
+    ],
+    [
+      "impossible end",
+      { ...weekly, start: "2026-02-23T00:00:00.000Z", end: "2026-02-30T00:00:00.000Z" },
+    ],
+  ] as const)("reports no use for a period that is %s", ([, currentPeriod]) =>
+    Effect.gen(function* () {
+      expect(yield* readWindows({ config: { currentPeriod } })).toEqual([]);
+    }),
+  );
+
+  it.effect("does not invent an allowance or reset date when billing omits them", () =>
+    Effect.gen(function* () {
+      expect(yield* readWindows({})).toEqual([]);
+      expect(yield* readWindows({ config: {} })).toEqual([]);
+      expect(yield* readWindows({ config: { creditUsagePercent: 0 } })).toEqual([
+        { id: "subscription", kind: "other", label: "Subscription", usedPercent: 0 },
+      ]);
+      expect(
+        yield* readWindows({
+          config: {
+            creditUsagePercent: 120,
+            currentPeriod: { type: "USAGE_PERIOD_TYPE_MONTHLY", end: "invalid" },
+          },
+        }),
+      ).toEqual([{ id: "subscription", kind: "monthly", label: "Monthly", usedPercent: 100 }]);
+    }),
+  );
+});

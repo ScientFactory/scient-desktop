@@ -51,6 +51,7 @@ const BACKGROUND_ENVIRONMENT_KEYS = [
   "SCIENT_DEV_CODESIGN_IDENTITY",
   "SCIENT_DEV_IDENTITY",
   "SCIENT_DEV_FRESH_USER",
+  "SCIENT_DEV_FOREGROUND",
   "T3CODE_DESKTOP_REMOTE_DEBUGGING_PORT",
   // A loopback feedback service for live checks (infra/scient-feedback/scripts/dev.ts).
   "SCIENT_FEEDBACK_TEST_ENDPOINT",
@@ -845,6 +846,10 @@ export async function shareDevelopmentIdentity(
   }
   const line = identity.describeImport(result);
   if (line) writeLine(line);
+  if (["home", "imported", "protected"].includes(result.status)) {
+    const notice = await identity.identityUpdateNotice?.();
+    if (notice) writeLine(notice);
+  }
 }
 
 async function runApp() {

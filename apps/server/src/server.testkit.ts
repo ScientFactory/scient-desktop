@@ -82,6 +82,7 @@ import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.t
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as HomeWidgets from "./homeWidgets.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
@@ -126,7 +127,7 @@ import { layer as orchestrationEventStoreLayer } from "./persistence/Orchestrati
 import { OrchestrationEventStore } from "./persistence/OrchestrationEventStore.ts";
 import { type ProviderVoiceTranscriptCorrection } from "./provider/ScientProviderInstanceSeams.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
-import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { makeNativeSessionAdapterV2 } from "./orchestration-v2/Adapters/NativeSessionAdapterV2.ts";
 import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ModelManifest from "./provider/ModelManifest.ts";
@@ -915,6 +916,8 @@ export const buildAppUnderTest = (options?: {
               setProviderAuthenticationFailure: () => Effect.succeed([]),
               // SCIENT-FORK: a model account's sign-in proven again by a turn.
               clearProviderAccountAuthenticationFailure: () => Effect.succeed([]),
+              // Opening a thread loads its provider's adapter ahead of the first turn.
+              preloadAdapter: () => Effect.void,
               streamChanges: Stream.empty,
               ...options?.layers?.providerRegistry,
             }),
@@ -1054,6 +1057,8 @@ export const buildAppUnderTest = (options?: {
         Layer.provide(gitWorkflowLayer),
         Layer.provide(reviewLayer),
         Layer.provide(vcsProvisioningLayer),
+        // Opening a draft prepares the project's first checkpoint.
+        Layer.provide(CheckpointStore.layer.pipe(Layer.provide(vcsDriverRegistryLayer))),
         Layer.provide(
           Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({
             ...options?.layers?.sourceControlRepositoryService,
@@ -1160,7 +1165,7 @@ export const buildAppUnderTest = (options?: {
         Layer.provide(SecretResolver.layer.pipe(Layer.provide(serverSettingsLayer))),
       )
       .pipe(
-        Layer.provide(DocumentText.layer),
+        Layer.provide(Layer.merge(DocumentText.layer, HomeWidgets.layer)),
         Layer.provide(CloudLink.layer),
         Layer.provide(
           Layer.mock(ConnectReachability.ConnectReachability)({

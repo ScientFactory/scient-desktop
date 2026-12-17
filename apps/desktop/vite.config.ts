@@ -10,7 +10,7 @@ import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-ex
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
 const repoEnv = loadRepoEnv();
-const domTests = ["src/preview/PickPreload.test.ts"];
+const domTests = ["src/preview/PickPreload.test.ts", "src/preview/BrowserQuotes.scient.test.ts"];
 
 // Install only bundle externals; the server bundle already carries its dependency tree.
 const isMainProcessExternal = (id: string) =>
@@ -41,6 +41,7 @@ const publicConfigDefine = {
 };
 const preloadTests = [
   "src/scient/spelling/preloadSampler.test.ts",
+  "src/scient/permissions/macGuide.test.ts",
   // SCIENT-FORK:START — Scient Accounts: exercise login forms in the guest preload environment.
   "src/scient/accounts/loginForm.test.ts",
   // SCIENT-FORK:END

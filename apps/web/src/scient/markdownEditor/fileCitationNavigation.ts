@@ -1,11 +1,19 @@
 import {
+  isBrowserCitation,
+  type BrowserCitation,
   isComputeCitation,
   isOfficeCitation,
   isPdfCitation,
   type FileCitation,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { formatFileCitationHref, parseFileCitationHref } from "@t3tools/shared/composerCitations";
+import { openBrowserQuote } from "~/scient/chat/browserQuote";
+import {
+  formatFileCitationHref,
+  parseFileCitationHref,
+  formatBrowserCitationHref,
+  parseBrowserCitationHref,
+} from "@t3tools/shared/composerCitations";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 import type { ParsedLocation } from "@tanstack/react-router";
@@ -36,24 +44,28 @@ declare module "@tanstack/react-router" {
 }
 
 const PREFIX = "file-citation=";
-export function fileCitationHash(citation: FileCitation): string {
+export function fileCitationHash(citation: FileCitation | BrowserCitation): string {
+  if (isBrowserCitation(citation))
+    return PREFIX + Base64Url.encode(formatBrowserCitationHref(citation));
   return PREFIX + Base64Url.encode(formatFileCitationHref(citation));
 }
 
 export function fileCitationFromLocation(href: string): FileCitation | null {
+  return readDocumentLink(href, parseFileCitationHref);
+}
+
+function readDocumentLink<T>(href: string, parse: (link: string) => T | null): T | null {
   const index = href.indexOf("#");
   const hash = index < 0 ? "" : href.slice(index + 1);
   if (!hash.startsWith(PREFIX) || hash.length > 330_000) return null;
   try {
-    return parseFileCitationHref(
-      Result.getOrThrow(Base64Url.decodeString(hash.slice(PREFIX.length))),
-    );
+    return parse(Result.getOrThrow(Base64Url.decodeString(hash.slice(PREFIX.length))));
   } catch {
     return null;
   }
 }
 
-export function fileCitationNavigation(citation: FileCitation) {
+export function fileCitationNavigation(citation: FileCitation | BrowserCitation) {
   return {
     to: "/$environmentId/$threadId" as const,
     params: { environmentId: citation.environmentId, threadId: citation.threadId },
@@ -114,7 +126,10 @@ export function openFileCitation(
 
 function locationFileCitation(href: string) {
   return (
-    fileCitationFromLocation(href) ??
+    readDocumentLink(
+      href,
+      (link) => parseFileCitationHref(link) ?? parseBrowserCitationHref(link),
+    ) ??
     pdfCitationFromLocation(href) ??
     computeCitationFromLocation(href) ??
     officeCitationFromLocation(href)
@@ -198,7 +213,9 @@ export function useFileCitationTarget(
     } else {
       // A later quote supersedes a PDF quote still waiting for its document.
       supersedePdfCitationNavigation();
-      if (isComputeCitation(citation)) {
+      if (isBrowserCitation(citation)) {
+        openBrowserQuote(citation, runAfterPendingSave, m);
+      } else if (isComputeCitation(citation)) {
         openComputeCitation(citation, currentCwd, runAfterPendingSave, m);
       } else if (isOfficeCitation(citation)) {
         openOfficeCitation(citation, currentCwd, runAfterPendingSave);

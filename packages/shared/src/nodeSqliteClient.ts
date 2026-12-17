@@ -63,6 +63,16 @@ export const readOnly = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect
     restore(Effect.provideService(effect, ReadOnly, restore)),
   );
 
+// SCIENT-FORK:START — optional per-operation timing, independent of SQL tracing.
+export const MaintenanceTiming = Context.Reference<
+  | {
+      waitMs: number;
+      writerMs: number;
+    }
+  | undefined
+>("@t3tools/shared/nodeSqliteClient/MaintenanceTiming", { defaultValue: () => undefined });
+// SCIENT-FORK:END
+
 interface Acquired {
   readonly connection: "writer" | "reader";
   readonly lockWaitMs: number;
@@ -1226,7 +1236,17 @@ const make = Effect.fn("makeWithDatabase")(function* (
       const clock = fiber.getRef(Clock.Clock);
       const ownerAtWaitStart = target.name === "writer" ? activeWriter : undefined;
       const owner = target.name === "writer" ? connectionOwner(fiber) : undefined;
+      // SCIENT-FORK:START
+      const timing = fiber.getRef(MaintenanceTiming);
+      let held: bigint | undefined;
+      // SCIENT-FORK:END
       const useConnection = Effect.suspend(() => {
+        // SCIENT-FORK:START
+        if (timing) {
+          held = clock.monotonicTimeNanosUnsafe();
+          timing.waitMs += Number(held - start) / 1e6;
+        }
+        // SCIENT-FORK:END
         if (target.name === "writer") activeWriter = owner;
         if (
           fiber.getRef(References.TracerEnabled) &&
@@ -1240,6 +1260,10 @@ const make = Effect.fn("makeWithDatabase")(function* (
         target.name === "writer"
           ? Effect.onExit(useConnection, () =>
               Effect.sync(() => {
+                // SCIENT-FORK:START
+                if (timing && held !== undefined)
+                  timing.writerMs += Number(clock.monotonicTimeNanosUnsafe() - held) / 1e6;
+                // SCIENT-FORK:END
                 if (activeWriter === owner) activeWriter = undefined;
               }),
             )
@@ -1263,6 +1287,11 @@ const make = Effect.fn("makeWithDatabase")(function* (
         const owner = target.name === "writer" ? connectionOwner(fiber) : undefined;
         const acquire = Effect.tap(restore(target.lock.take(1)), () => {
           if (target.name === "writer") activeWriter = owner;
+          // SCIENT-FORK:START
+          const timing = fiber.getRef(MaintenanceTiming);
+          const held = timing ? clock.monotonicTimeNanosUnsafe() : 0n;
+          if (timing) timing.waitMs += Number(held - start) / 1e6;
+          // SCIENT-FORK:END
           if (pending !== undefined) {
             pending.acquired = acquired(target, clock, start);
             pending.ownerAtWaitStart = ownerAtWaitStart;
@@ -1270,6 +1299,10 @@ const make = Effect.fn("makeWithDatabase")(function* (
           return Scope.addFinalizer(
             scope,
             Effect.sync(() => {
+              // SCIENT-FORK:START
+              if (timing && target.name === "writer")
+                timing.writerMs += Number(clock.monotonicTimeNanosUnsafe() - held) / 1e6;
+              // SCIENT-FORK:END
               if (target.name === "writer" && activeWriter === owner) activeWriter = undefined;
             }).pipe(Effect.andThen(target.lock.release(1))),
           );

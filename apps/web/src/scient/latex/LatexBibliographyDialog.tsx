@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { LatexSelect } from "./LatexSelect";
@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogPanel,
 } from "~/components/ui/dialog";
+import { useFocusOnOpen } from "../writing/menuCommand";
 import { withoutComments } from "./latexAuthoringModel";
 import { T, useGT } from "gt-react";
 
@@ -17,8 +18,10 @@ export function LatexBibliographyDialog(props: {
   open: boolean;
   source: string;
   onClose: () => void;
-  onCancel: () => void;
+  /** In the task that closes the dialog; `outside` when a press elsewhere closed it. */
+  onCancel: (outside: boolean) => void;
   onInsert: (source: string) => void;
+  onClosed: () => void;
 }) {
   const gt = useGT();
   const source = withoutComments(props.source);
@@ -32,27 +35,30 @@ export function LatexBibliographyDialog(props: {
   const [mode, setMode] = useState("file");
   const [file, setFile] = useState("");
   const [style, setStyle] = useState(natbib ? "plainnat" : "plain");
-  const pending = useRef<string | null>(null);
   const fileKey = file.trim().replace(/\.bib$/iu, "");
   const valid = biblatex
     ? linked
     : mode === "manual" ||
       Boolean(fileKey && !fileKey.startsWith("/") && !/[{}\\%#:\s]/u.test(fileKey));
+  // In the opening command's task, so the next keys reach the dialog.
+  const [, fieldRef] = useFocusOnOpen<HTMLElement>(props.open);
+  // The insertion or the return to the editor happens in the task that closes the dialog.
+  const close = (outside: boolean, value?: string) => {
+    if (value !== undefined) props.onInsert(value);
+    else props.onCancel(outside);
+    props.onClose();
+  };
   return (
     <Dialog
       open={props.open}
-      onOpenChange={(open) => {
-        if (!open) props.onClose();
+      onOpenChange={(open, details) => {
+        if (!open) close(details.reason === "outside-press" || details.reason === "focus-out");
       }}
       onOpenChangeComplete={(open) => {
-        if (open) return;
-        const value = pending.current;
-        pending.current = null;
-        if (value !== null) props.onInsert(value);
-        else props.onCancel();
+        if (!open) props.onClosed();
       }}
     >
-      <DialogPopup finalFocus={false} data-dock-command-scope="latex">
+      <DialogPopup initialFocus={false} finalFocus={false} data-dock-command-scope="latex">
         <DialogHeader>
           <DialogTitle>
             <T>Insert bibliography</T>
@@ -69,14 +75,14 @@ export function LatexBibliographyDialog(props: {
             onSubmit={(event) => {
               event.preventDefault();
               if (!valid) return;
-              pending.current = biblatex
+              const value = biblatex
                 ? String.raw`\printbibliography`
                 : mode === "manual"
                   ? "\\begin{thebibliography}{99}\n\\bibitem{reference1} \n\\end{thebibliography}"
                   : (/\\bibliographystyle\b/u.test(source)
                       ? ""
                       : `\\bibliographystyle{${style}}\n`) + `\\bibliography{${fileKey}}`;
-              props.onClose();
+              close(false, value);
             }}
           >
             {!biblatex && (
@@ -98,6 +104,7 @@ export function LatexBibliographyDialog(props: {
                     <label>
                       <T>File path (relative to the root document)</T>
                       <Input
+                        ref={fieldRef}
                         value={file}
                         placeholder="references.bib"
                         onChange={(event) => setFile(event.target.value)}
@@ -132,7 +139,12 @@ export function LatexBibliographyDialog(props: {
               </p>
             )}
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={props.onClose}>
+              <Button
+                ref={biblatex || mode === "manual" ? fieldRef : undefined}
+                type="button"
+                variant="outline"
+                onClick={() => close(false)}
+              >
                 <T>Cancel</T>
               </Button>
               <Button type="submit" disabled={!valid}>

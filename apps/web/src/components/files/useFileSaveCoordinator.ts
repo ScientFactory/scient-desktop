@@ -74,6 +74,12 @@ export interface FileSaveOptions {
   onSaveFailure: (relativePath: string, error: unknown, contents?: string) => void;
   onSaveConfirmed: (relativePath: string, contents: string, revision: string) => void;
   onSaveResolutionApplied: (action: FileSaveResolutionAction) => void;
+  /** The latest read found the file gone. */
+  readMissing?: boolean;
+  /** A complete, successful read in the owning panel. Never the last readable fallback. */
+  readableRevision?: string | undefined;
+  /** Unsaved text came back after a restart with a refused save that needs a choice. */
+  onSaveRefusalRestored?: ((relativePath: string) => void) | undefined;
   saveResolution: FileSaveResolution | null;
 }
 
@@ -124,6 +130,9 @@ export function useFileSaveCoordinator({
   onSaveFailure,
   onSaveConfirmed,
   onSaveResolutionApplied,
+  onSaveRefusalRestored,
+  readMissing = false,
+  readableRevision,
   saveResolution,
 }: FileSaveOptions): FileSaveSessionActions {
   const writeFile = useProjectFileWriter();
@@ -148,6 +157,7 @@ export function useFileSaveCoordinator({
     onSaveConfirmed,
     onSaveFailure,
     onSaveResolutionApplied,
+    onSaveRefusalRestored,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latestCallbacks current so the save session reaches the latest handlers
   useLayoutEffect(() => {
@@ -156,8 +166,15 @@ export function useFileSaveCoordinator({
       onSaveConfirmed,
       onSaveFailure,
       onSaveResolutionApplied,
+      onSaveRefusalRestored,
     };
-  }, [onPendingChange, onSaveConfirmed, onSaveFailure, onSaveResolutionApplied]);
+  }, [
+    onPendingChange,
+    onSaveConfirmed,
+    onSaveFailure,
+    onSaveResolutionApplied,
+    onSaveRefusalRestored,
+  ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latestRevision in step with the revision prop for the imperative save session
   useEffect(() => {
     latestRevision.current = revision;
@@ -209,6 +226,17 @@ export function useFileSaveCoordinator({
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- feeds publication attention into the imperative file-save session
   useEffect(() => session.observeAttention(publicationAttention), [session, publicationAttention]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the imperative file-save session that a read found the file gone
+  useEffect(() => {
+    if (readMissing) session.checkMissing();
+  }, [session, readMissing]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconcile a verified file with the shared save session after a refusal
+  useEffect(() => {
+    if (!enabled || !readableRevision || (!currentMissing && !reviewRequired)) return;
+    // On remount the missing-file hold can outlive the original conflict notice.
+    if (currentMissing) session.requestReturnedFileReview();
+    session.reconcileMatchingFile(readableRevision);
+  }, [enabled, session, readableRevision, currentMissing, reviewRequired]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies an external save resolution to the imperative file-save session
   useEffect(() => {
     if (saveResolution?.relativePath === relativePath) session.resolve(saveResolution);
@@ -261,7 +289,11 @@ function createFileSaveSession({
   readAttention: () => ProjectFilePublicationAttention | undefined;
   readCallbacks: () => Pick<
     FileSaveOptions,
-    "onPendingChange" | "onSaveConfirmed" | "onSaveFailure" | "onSaveResolutionApplied"
+    | "onPendingChange"
+    | "onSaveConfirmed"
+    | "onSaveFailure"
+    | "onSaveResolutionApplied"
+    | "onSaveRefusalRestored"
   >;
   setRetainedAttention: (value: ProjectFilePublicationAttention | null) => void;
   setRenameIntent: (value: DocumentRenameIntent | null) => void;
@@ -289,6 +321,9 @@ function createFileSaveSession({
     setSuspended: (suspended: boolean) => leaseRef.current?.setSuspended(suspended),
     syncRevision: (value: string, source: string) =>
       leaseRef.current?.syncConfirmedFileRevision(value, source),
+    checkMissing: () => leaseRef.current?.checkMissing(),
+    requestReturnedFileReview: () => readCallbacks().onSaveRefusalRestored?.(relativePath),
+    reconcileMatchingFile: (revision: string) => leaseRef.current?.reconcileMatchingFile(revision),
     observeAttention: (value: ProjectFilePublicationAttention | undefined) =>
       leaseRef.current?.observePublicationAttention(value),
     resolveRetainedAttention: (recoveryId: string, currentRevision: string | null) =>
@@ -301,8 +336,9 @@ function createFileSaveSession({
     noteMutationFailure: (error: unknown, mutationId: string) =>
       leaseRef.current?.noteMutationFailure(error, mutationId),
     resolve: (resolution: FileSaveResolution) => {
-      if (resolution.action === "discard") leaseRef.current?.discardPending(resolution.revision);
-      else leaseRef.current?.retryPending(resolution.revision);
+      if (resolution.action === "discard")
+        leaseRef.current?.discardPending(resolution.revision, resolution.id);
+      else leaseRef.current?.retryPending(resolution.revision, resolution.id);
     },
     setup: () => {
       const initialAttention = readAttention();
@@ -372,6 +408,7 @@ function createFileSaveSession({
           onReviewRequiredChange: setReviewRequired,
           onCurrentMissingChange: setCurrentMissing,
           onResolutionApplied: (action) => readCallbacks().onSaveResolutionApplied(action),
+          onRestoredRefusal: () => readCallbacks().onSaveRefusalRestored?.(relativePath),
         },
       });
       leaseRef.current = lease;

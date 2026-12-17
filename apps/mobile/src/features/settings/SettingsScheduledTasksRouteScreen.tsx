@@ -7,6 +7,7 @@ import {
   AuthOrchestrationOperateScope,
   clampManagedRuntimeMode,
   resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
 } from "@t3tools/contracts";
 import { readEnvironmentScope } from "../../state/session";
 import type {
@@ -105,6 +106,14 @@ import {
   discardScheduledTaskEditor,
   markScheduledTaskEditorSaved,
 } from "./scheduled-task-editor-state";
+// SCIENT-FORK:START — an edit of a task changed elsewhere is reviewed, not saved over it.
+import {
+  isScheduledTaskChangedElsewhere,
+  rebaseScheduledTaskEditor,
+  scheduledTaskChangedSince,
+  scheduledTaskEditRevision,
+} from "./scientScheduledTaskEdits";
+// SCIENT-FORK:END
 import {
   formatNextScheduledTaskRun,
   formatScheduledTaskInterval,
@@ -824,6 +833,18 @@ function TaskForm({
       return;
     // Preserve signatures edited on other clients by sending the task's current value.
     const liveTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
+    // SCIENT-FORK:START — a task changed since the form opened shows as it is now, with the
+    // user's changes kept, before it can be saved.
+    const changedTask = scheduledTaskChangedSince(draft.task, liveTask);
+    if (changedTask !== null) {
+      rebaseScheduledTaskEditor(changedTask);
+      Dialog.alert(
+        gt`This task changed elsewhere`,
+        gt`The form now shows its latest settings, with your changes kept. Review them and save again.`,
+      );
+      return;
+    }
+    // SCIENT-FORK:END
     const schedule = scheduleFromDraft(
       draft.schedule.mode === "webhook" && liveTask?.schedule.type === "webhook"
         ? { ...draft.schedule, signature: liveTask.schedule.signature }
@@ -878,6 +899,9 @@ function TaskForm({
     }
     const input: ScheduledTaskUpsertInput = {
       ...(draft.task ? { id: draft.task.id, requireExisting: true } : {}),
+      // SCIENT-FORK:START — the server refuses the save if the task changed after this read.
+      ...scheduledTaskEditRevision(draft.task),
+      // SCIENT-FORK:END
       title: draft.title.trim(),
       prompt: draft.prompt.trim(),
       projectId: draft.projectId,
@@ -888,16 +912,18 @@ function TaskForm({
       ...(draft.threadId === null && draft.task?.threadId != null ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
       ...(draft.sendMode === (draft.task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
+      // SCIENT-FORK:START — the checkout path names an existing folder, so it is kept as given.
       workspaceStrategy:
         draft.workspace === "root"
           ? { type: "root" }
           : draft.workspace === "existing_worktree"
-            ? { type: "existing_worktree", worktreePath: draft.checkoutPath.trim() }
+            ? { type: "existing_worktree", worktreePath: draft.checkoutPath }
             : {
                 type: "worktree",
                 baseRef: worktreeBaseRef,
                 startFromOrigin: draft.startFromOrigin,
               },
+      // SCIENT-FORK:END
       // Tasks have no mode picker; a mode above the administrator's ceiling is refused.
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode,
@@ -911,6 +937,18 @@ function TaskForm({
     setSaving(false);
     if (result._tag === "Failure") {
       submissionPending.current = false;
+      // SCIENT-FORK:START — changed after the check above; the next save shows the change.
+      if (
+        !isAtomCommandInterrupted(result) &&
+        isScheduledTaskChangedElsewhere(squashAtomCommandFailure(result))
+      ) {
+        Dialog.alert(
+          gt`This task just changed elsewhere`,
+          gt`Save again to review its latest settings.`,
+        );
+        return;
+      }
+      // SCIENT-FORK:END
       failure(gt`Could not save task`, result);
       return;
     }
@@ -993,15 +1031,24 @@ function TaskForm({
               const project = projects.find((item) => item.id === id);
               if (!project) return;
               setEnvironmentDraft((current) => {
+                const selectedProvider = config?.providers.find(
+                  (provider) => provider.instanceId === current.modelSelection?.instanceId,
+                );
                 const keepsExplicitModel =
                   current.modelSelectionIsExplicit &&
                   (current.modelSelection === null ||
                     !config?.settings ||
-                    resolveProjectProviderInstanceEnabled(
-                      config.settings,
-                      project.id,
-                      current.modelSelection.instanceId,
-                    ));
+                    (selectedProvider
+                      ? resolveReportedProviderEnabled(
+                          config.settings,
+                          project.id,
+                          selectedProvider,
+                        )
+                      : resolveProjectProviderInstanceEnabled(
+                          config.settings,
+                          project.id,
+                          current.modelSelection.instanceId,
+                        )));
                 return {
                   ...changeDraftProject(current, project.id),
                   modelSelection: keepsExplicitModel

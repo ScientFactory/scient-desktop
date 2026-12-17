@@ -119,6 +119,7 @@ function makeFakeWindow(id: number, session: ReturnType<typeof makeFakeSession>[
     setTitle: vi.fn(),
     setWindowButtonPosition: vi.fn(),
     show: vi.fn(),
+    showInactive: vi.fn(),
     webContents,
   };
   const listener = (event: string) => {
@@ -138,35 +139,46 @@ function makeFakeWindow(id: number, session: ReturnType<typeof makeFakeSession>[
     loadURL: window.loadURL,
     getBounds: window.getBounds,
     maximize: window.maximize,
+    showInactive: window.showInactive,
+    setBackgroundThrottling: webContents.setBackgroundThrottling,
+    openDevTools: webContents.openDevTools,
     listener,
     contentsListener,
+    firstFocus: () => {
+      const call = window.once.mock.calls.find(([name]) => name === "focus");
+      if (!call) throw new Error("no focus listener");
+      (call[1] as () => void)();
+    },
   };
 }
 
-const layerDesktopEnvironment = DesktopEnvironment.layer({
-  dirname: "/repo/apps/desktop/dist-electron",
-  homeDirectory: "/Users/alice",
-  platform: "darwin",
-  processArch: "arm64",
-  appVersion: "1.2.3",
-  appPath: "/repo",
-  isPackaged: false,
-  resourcesPath: "/repo/resources",
-  runningUnderArm64Translation: false,
-}).pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      NodeServices.layer,
-      DesktopConfig.layerTest({
-        T3CODE_PORT: "3773",
-        VITE_DEV_SERVER_URL: "http://127.0.0.1:5733",
-      }),
+const layerDesktopEnvironment = (quietPlatform?: NodeJS.Platform) =>
+  DesktopEnvironment.layer({
+    dirname: "/repo/apps/desktop/dist-electron",
+    homeDirectory: "/Users/alice",
+    platform: quietPlatform ?? "darwin",
+    processArch: "arm64",
+    appVersion: "1.2.3",
+    appPath: "/repo",
+    isPackaged: false,
+    resourcesPath: "/repo/resources",
+    runningUnderArm64Translation: false,
+  }).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        DesktopConfig.layerTest({
+          SCIENT_DEV_QUIET_LAUNCH: quietPlatform ? "1" : undefined,
+          T3CODE_PORT: "3773",
+          VITE_DEV_SERVER_URL: "http://127.0.0.1:5733",
+        }),
+      ),
     ),
-  ),
-);
+  );
 
 const makeHarness = Effect.fnUntraced(function* (
   settings: DesktopAppSettings.DesktopSettings = DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+  quietPlatform?: NodeJS.Platform,
 ) {
   const session = makeFakeSession();
   const fakes = [
@@ -198,6 +210,7 @@ const makeHarness = Effect.fnUntraced(function* (
     syncAllAppearance: () => Effect.void,
   } satisfies ElectronWindow.ElectronWindow["Service"];
 
+  const appListeners = new Map<string, () => void>();
   const settingsLayer = DesktopAppSettings.layerTest(settings);
   const layer = DesktopWindow.layer.pipe(
     Layer.provide(
@@ -215,11 +228,17 @@ const makeHarness = Effect.fnUntraced(function* (
           recordMetrics: () => Effect.void,
           shutdown: Effect.void,
         }),
-        layerDesktopEnvironment,
+        layerDesktopEnvironment(quietPlatform),
         settingsLayer,
         Layer.mock(DesktopClientSettings.DesktopClientSettings)({ get: Effect.succeedNone }),
         DesktopState.layer,
-        Layer.mock(ElectronApp.ElectronApp)({ quit: Effect.void }),
+        Layer.mock(ElectronApp.ElectronApp)({
+          quit: Effect.void,
+          on: (name, listener) =>
+            Effect.sync(() => {
+              appListeners.set(name, listener as () => void);
+            }),
+        }),
         Layer.mock(ElectronMenu.ElectronMenu)({}),
         Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor)({ onSimpleEvent: () => Effect.void }),
         Layer.mock(ElectronShell.ElectronShell)({}),
@@ -241,7 +260,95 @@ const makeHarness = Effect.fnUntraced(function* (
     Layer.merge(Layer.mergeAll(DesktopState.layer, settingsLayer)),
   );
 
-  return { fakes, session, createdOptions, mainWindow, revealed, layer } as const;
+  return { fakes, session, createdOptions, mainWindow, revealed, layer, appListeners } as const;
+});
+
+describe("candidate startup", () => {
+  it.effect.each(["darwin", "win32", "linux"] as const)(
+    "leaves focus alone on %s until the window is requested",
+    (platform) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness(
+          {
+            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+            mainWindowMaximized: true,
+          },
+          platform,
+        );
+        const [main] = harness.fakes;
+        yield* Effect.gen(function* () {
+          const windows = yield* DesktopWindow.DesktopWindow;
+          yield* windows.showConnectingSplash;
+          yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          assert.equal((yield* Ref.get(harness.createdOptions)).length, 1);
+          assert.equal(main.loadURL.mock.calls.length, 1);
+          main.listener("ready-to-show")();
+          yield* windows.flushMainWindowBounds;
+          assert.deepEqual(yield* Ref.get(harness.revealed), []);
+          assert.equal(main.maximize.mock.calls.length, 0);
+          assert.equal(main.openDevTools.mock.calls.length, 0);
+          assert.equal(main.showInactive.mock.calls.length, platform === "darwin" ? 0 : 1);
+          assert.isTrue(
+            (yield* (yield* DesktopAppSettings.DesktopAppSettings).get).mainWindowMaximized,
+          );
+          yield* windows.activate;
+          assert.deepEqual(main.setBackgroundThrottling.mock.lastCall, [false]);
+          main.firstFocus();
+          assert.deepEqual(main.setBackgroundThrottling.mock.lastCall, [true]);
+          assert.equal(main.maximize.mock.calls.length, 1);
+          assert.deepEqual(yield* Ref.get(harness.revealed), [main.window]);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect("reveals the hidden candidate on Command-Tab only once", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(undefined, "darwin");
+      const [main] = harness.fakes;
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        main.listener("ready-to-show")();
+        const activate = harness.appListeners.get("did-become-active");
+        assert.isDefined(activate);
+        activate();
+        yield* TestClock.adjust(1);
+        activate();
+        yield* TestClock.adjust(1);
+        assert.deepEqual(yield* Ref.get(harness.revealed), [main.window]);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("shows startup progress only when requested before the backend is ready", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(undefined, "darwin");
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.showConnectingSplash;
+        assert.equal((yield* Ref.get(harness.createdOptions)).length, 0);
+        yield* windows.activate;
+        assert.equal((yield* Ref.get(harness.createdOptions)).length, 1);
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        assert.equal((yield* Ref.get(harness.createdOptions)).length, 2);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("honors a Dock click before the candidate paints", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(undefined, "darwin");
+      const [main] = harness.fakes;
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        yield* windows.activate;
+        assert.deepEqual(yield* Ref.get(harness.revealed), []);
+        main.listener("ready-to-show")();
+        assert.deepEqual(yield* Ref.get(harness.revealed), [main.window]);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
 });
 
 describe("DesktopWindow.openNewWindow", () => {
@@ -256,6 +363,8 @@ describe("DesktopWindow.openNewWindow", () => {
         assert.strictEqual(Option.getOrThrow(yield* Ref.get(harness.mainWindow)), main.window);
 
         assert.isTrue(yield* windows.openNewWindow("/settings/general"));
+        assert.deepEqual(main.openDevTools.mock.calls, [[{ mode: "detach" }]]);
+        assert.equal(added.openDevTools.mock.calls.length, 0);
 
         const created = yield* Ref.get(harness.createdOptions);
         assert.equal(created.length, 2);

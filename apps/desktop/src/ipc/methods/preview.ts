@@ -1,4 +1,5 @@
 import {
+  BrowserQuoteOptionsSchema,
   DesktopPreviewAnnotationSendEnabledInputSchema,
   DesktopPreviewAnnotationThemeInputSchema,
   DesktopPreviewAnnotationVoiceStateSchema,
@@ -97,9 +98,9 @@ const setForwardedShortcuts = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_SET_FORWARDED_SHORTCUTS_CHANNEL,
   payload: Schema.Array(PreviewForwardedShortcut).check(Schema.isMaxLength(MAX_KEYBINDINGS_COUNT)),
   result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.preview.setForwardedShortcuts")(function* (shortcuts) {
+  handler: Effect.fn("desktop.ipc.preview.setForwardedShortcuts")(function* (shortcuts, event) {
     const manager = yield* PreviewManager.PreviewManager;
-    yield* manager.setForwardedShortcuts(shortcuts);
+    yield* manager.setForwardedShortcuts(shortcuts, event?.sender.id);
   }),
 });
 
@@ -566,6 +567,16 @@ const updateAnnotationVoice = DesktopIpc.makeIpcMethod({
   }),
 });
 
+const setBrowserQuoteOptions = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_QUOTE_OPTIONS_CHANNEL,
+  payload: BrowserQuoteOptionsSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.preview.setBrowserQuoteOptions")(function* (options) {
+    const manager = yield* PreviewManager.PreviewManager;
+    yield* manager.setBrowserQuoteOptions(options);
+  }),
+});
+
 const setAnnotationSendEnabled = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_SET_ANNOTATION_SEND_ENABLED_CHANNEL,
   payload: DesktopPreviewAnnotationSendEnabledInputSchema,
@@ -696,6 +707,7 @@ export const methods = [
   listPortForwards,
   sharesLoopback,
   setAnnotationTheme,
+  setBrowserQuoteOptions,
   setAnnotationSendEnabled,
   pickElement,
   cancelPickElement,

@@ -1,0 +1,171 @@
+import { render as _fixtureRender } from "../../../test/render";
+import { EnvironmentId } from "@t3tools/contracts";
+import type { Editor } from "@tiptap/core";
+import { NodeSelection } from "@tiptap/pm/state";
+import { useLayoutEffect, useState, type ReactNode } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vitest/browser";
+
+import { isMacPlatform } from "~/lib/utils";
+
+const mocks = vi.hoisted(() => ({ readScientSources: vi.fn() }));
+
+vi.mock("~/scient/presentation/ScientTooltip", () => ({
+  ScientTooltip: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
+vi.mock("../sources/client", () => ({ readScientSources: mocks.readScientSources }));
+
+import { LatexVisualEditor } from "./LatexVisualEditor";
+import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
+import { readStoredRecovery } from "./visualRecovery";
+import { clearVisualDraft } from "./visualDrafts";
+import "./scient-latex.css";
+
+const KEY = "browser-source-piece-draft";
+const environmentId = EnvironmentId.make("latex-source-piece-draft");
+const document_ = (body: string) => String.raw`\documentclass{article}
+\usepackage{todonotes}
+\begin{document}
+${body}
+\end{document}
+`;
+const SOURCE = document_(String.raw`Alpha \todo{check this} beta.`);
+const OUTSIDE = document_(String.raw`Alpha \todo{outside} beta.`);
+let latest = SOURCE;
+/** Delivers a source change from outside Visual, as the file owner would. */
+const outside: { deliver: (source: string) => void } = { deliver: () => {} };
+const deliver = (source: string) => outside.deliver(source);
+
+function Harness() {
+  const [source, setSource] = useState(SOURCE);
+  const owner = useLatexVisualTestOwner(source);
+  useLayoutEffect(() => {
+    outside.deliver = (next) => {
+      latest = next;
+      setSource(next);
+    };
+  }, []);
+  return (
+    <LatexVisualEditor
+      sourceSnapshot={owner.snapshot}
+      draftKey={KEY}
+      fileRevision="r1"
+      source={source}
+      disabled={false}
+      environmentId={environmentId}
+      cwd="/project"
+      onEditingChange={() => {}}
+      onOpenSource={() => {}}
+      onEdit={(request) => {
+        const result = owner.edit(request);
+        if (result.accepted) {
+          latest = result.snapshot.source;
+          setSource(result.snapshot.source);
+        }
+        return result;
+      }}
+    />
+  );
+}
+
+async function renderHarness(stack: AsyncDisposableStack) {
+  latest = SOURCE;
+  localStorage.clear();
+  mocks.readScientSources.mockReset().mockResolvedValue({
+    projectState: "initialized",
+    issues: [],
+    recordDiagnostics: [],
+    activeOperation: null,
+    records: [],
+  });
+  clearVisualDraft(KEY);
+  await page.viewport(1400, 900);
+  const container = document.createElement("div");
+  Object.assign(container.style, { width: "1200px", height: "900px" });
+  document.body.append(container);
+  stack.defer(() => container.remove());
+  stack.use(await _fixtureRender(<Harness />, { container, router: false }));
+  await expect.element(page.getByRole("button", { name: /^LaTeX source / })).toBeVisible();
+  const editor = (
+    container.querySelector(".scient-latex-visual-document") as HTMLElement & { editor: Editor }
+  ).editor;
+  return { editor };
+}
+
+/** Selects the chip and opens its field with Enter. */
+async function openChip(editor: Editor) {
+  let piece = -1;
+  editor.state.doc.descendants((node, position) => {
+    if (node.type.name === "latexInlineCommand" && node.attrs.name === "source") piece = position;
+  });
+  editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, piece)));
+  editor.view.focus();
+  await userEvent.keyboard("{Enter}");
+  const field = page.getByRole("textbox", { name: "Piece LaTeX source" });
+  await expect.element(field).toHaveFocus();
+  return field;
+}
+
+const applyKeys = () =>
+  userEvent.keyboard(
+    isMacPlatform(navigator.platform) ? "{Meta>}{Enter}{/Meta}" : "{Control>}{Enter}{/Control}",
+  );
+
+it("never applies a draft over a chip that changed after it was opened", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { editor } = await renderHarness(stack);
+  const field = await openChip(editor);
+  await userEvent.fill(field, "draft");
+  // The review's probe: the chip changes outside, then Apply.
+  deliver(OUTSIDE);
+  await applyKeys();
+  await expect
+    .element(page.getByText("This LaTeX changed. Copy your draft, then open it again."))
+    .toBeVisible();
+  expect(latest).toBe(OUTSIDE);
+  await expect.element(field).toHaveValue("draft");
+  // Changing away and back is still a change.
+  deliver(SOURCE);
+  await applyKeys();
+  expect(latest).toBe(SOURCE);
+  await expect.element(field).toHaveValue("draft");
+});
+
+it("opens a chip with its current source, also after an outside change and Undo", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { editor } = await renderHarness(stack);
+  deliver(OUTSIDE);
+  const outsideChip = page.getByRole("button", { name: String.raw`LaTeX source \todo{outside}` });
+  await expect.element(outsideChip).toBeVisible();
+  let field = await openChip(editor);
+  await expect.element(field).toHaveValue(String.raw`\todo{outside}`);
+  await userEvent.fill(field, String.raw`\todo{new}`);
+  await applyKeys();
+  await vi.waitFor(() => expect(latest).toBe(document_(String.raw`Alpha \todo{new} beta.`)));
+  await expect.element(field).not.toBeInTheDocument();
+  editor.commands.undo();
+  await vi.waitFor(() => expect(latest).toBe(OUTSIDE));
+  await expect.element(outsideChip).toBeVisible();
+  field = await openChip(editor);
+  await expect.element(field).toHaveValue(String.raw`\todo{outside}`);
+});
+
+it("keeps an unapplied draft when the source changes before its paragraph", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { editor } = await renderHarness(stack);
+  const field = await openChip(editor);
+  await userEvent.fill(field, "draft");
+  deliver(
+    document_(String.raw`Other.
+
+Alpha \todo{check this} beta.`),
+  );
+  // The draft is still shown, and stored for View and Copy.
+  await expect.element(field).toHaveValue("draft");
+  expect(readStoredRecovery(KEY)?.text).toBe("draft");
+  // Cancel discards it and its stored copy.
+  await userEvent.keyboard("{Escape}");
+  await expect.element(field).not.toBeInTheDocument();
+  expect(readStoredRecovery(KEY)).toBeNull();
+});

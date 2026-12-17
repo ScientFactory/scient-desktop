@@ -63,6 +63,7 @@ import { LatexAuthoringContext } from "./latexObjectAuthoring";
 import { latexDocumentMathSetup } from "./latexDocumentMacros";
 import { latexPackageInventory } from "./latexPackages";
 import { msg, T, useGT, useMessages } from "gt-react";
+import { useFocusOnOpen } from "../writing/menuCommand";
 
 const STORAGE_KEY = "scient.latex.math-palette.v1";
 const byId = new Map(MATH_SYMBOLS.map((symbol) => [symbol.id, symbol]));
@@ -253,7 +254,8 @@ export function LatexMathPalette({
   const panelPosition = useRef({ x: 0, y: 0 });
   const [portalHost, setPortalHost] = useState<Element | null>(null);
   const root = useRef<HTMLDivElement>(null);
-  const search = useRef<HTMLInputElement>(null);
+  // In the opening command's task, so the next keys type into the search.
+  const [search, searchRef] = useFocusOnOpen<HTMLInputElement>(open);
   const grid = useRef<HTMLDivElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- finds the footer portal host DOM node after mount
   useLayoutEffect(() => {
@@ -443,12 +445,6 @@ export function LatexMathPalette({
     document.addEventListener("pointerdown", outside, true);
     return () => document.removeEventListener("pointerdown", outside, true);
   }, [open, onDismiss]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the search input DOM node on the next animation frame after opening
-  useEffect(() => {
-    if (!open) return;
-    const frame = requestAnimationFrame(() => search.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, [open]);
   const symbols = query.trim()
     ? searchMathPalette(catalog, query)
     : category === "recent" || category === "favorites"
@@ -558,7 +554,7 @@ export function LatexMathPalette({
             <Search aria-hidden="true" />
           </InputGroupAddon>
           <InputGroupInput
-            ref={search}
+            ref={searchRef}
             nativeInput
             size="compact"
             type="search"
@@ -699,8 +695,8 @@ export function LatexMathPalette({
           onKeyDown={(event) => {
             if (event.key === "ArrowUp" || event.key === "ArrowDown") {
               event.preventDefault();
-              show(category);
-              requestAnimationFrame(() => search.current?.focus());
+              if (open) search.current?.focus();
+              else show(category);
             }
           }}
         >

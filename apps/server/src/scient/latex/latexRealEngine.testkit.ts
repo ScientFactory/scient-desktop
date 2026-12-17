@@ -181,11 +181,13 @@ export const compilesNestedRootFromFragment = (options: LatexRealEngineOptions =
         "\\begin{document}",
         "\\input{sections/intro}",
         "\\include{appendix}",
+        "\\iffalse\\input{excluded}\\fi",
         "\\end{document}",
         "",
       ].join("\n"),
       "paper/sections/intro.tex": "The introduction.\n",
       "paper/appendix.tex": "The appendix.\n",
+      "paper/excluded.tex": "\\errmessage{Excluded chapter was compiled}\n",
     },
     options,
     (workspaceRoot) =>

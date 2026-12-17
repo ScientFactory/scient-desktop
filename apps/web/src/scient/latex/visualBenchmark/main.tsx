@@ -1,8 +1,11 @@
+import "~/i18n/initializeI18n";
 import { useLayoutEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { Editor } from "@tiptap/core";
+import { GTProvider } from "gt-react";
 
 import "~/index.css";
+import { DEFAULT_LOCALE } from "~/i18n/locales";
 import "../scient-latex.css";
 import { LatexVisualEditor } from "../LatexVisualEditor";
 import { useLatexVisualTestOwner } from "../latexVisualTestOwner";
@@ -50,7 +53,11 @@ const benchmark = {
     benchmark.published = source;
     const host = document.getElementById("root")!;
     root = createRoot(host);
-    root.render(<BenchmarkEditor source={source} draftKey={key} />);
+    root.render(
+      <GTProvider locale={DEFAULT_LOCALE}>
+        <BenchmarkEditor source={source} draftKey={key} />
+      </GTProvider>,
+    );
   },
   /** Several documents open at once, each in its own pane. */
   openMany(source: string, keys: readonly string[]) {
@@ -60,13 +67,13 @@ const benchmark = {
     const host = document.getElementById("root")!;
     root = createRoot(host);
     root.render(
-      <>
+      <GTProvider locale={DEFAULT_LOCALE}>
         {keys.map((key) => (
           <div key={key} style={{ display: "flex", flexDirection: "column", height: 300 }}>
             <BenchmarkEditor source={source} draftKey={key} />
           </div>
         ))}
-      </>,
+      </GTProvider>,
     );
   },
   close() {

@@ -17,6 +17,7 @@ import { ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import { processOutput } from "./latexProcess.testkit.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
 import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
@@ -58,17 +59,6 @@ const secondRevisionId = ArtifactRevisionId.make("revision-latex-synctex-second"
 const rootSource = "\\input{chapters/body}";
 const sourceRevision = `sha256:${NodeCrypto.createHash("sha256").update("Body").digest("hex")}`;
 const rootRevision = `sha256:${NodeCrypto.createHash("sha256").update(rootSource).digest("hex")}`;
-
-const processOutput = (stdout: string): ProcessRunner.ProcessRunOutput => ({
-  stdout,
-  stderr: "",
-  code: ChildProcessSpawner.ExitCode(0),
-  timedOut: false,
-  stdoutTruncated: false,
-  stderrTruncated: false,
-  stdoutInvalidUtf8: false,
-  stderrInvalidUtf8: false,
-});
 
 const revisionKey = (revisionId: ArtifactRevisionId) => `${artifactId}/${revisionId}`;
 
@@ -255,7 +245,25 @@ SyncTeX result end`);
   const navigationDirectory = (revisionId: ArtifactRevisionId) =>
     path.join(baseDir, "userdata", "latex", "synctex", artifactId, revisionId);
 
+  yield* publish(firstRevisionId);
+  const identity = {
+    workspaceRoot,
+    rootRelativePath: "main.tex",
+    artifactId,
+    revisionId: firstRevisionId,
+  };
   return {
+    identity,
+    forwardRequest: {
+      ...identity,
+      sourceRelativePath: "chapters/body.tex",
+      sourceRevision,
+      line: 17,
+    },
+    inverseRequest: { ...identity, page: 2, x: 18, y: 72 },
+    navigator: LatexSyncTex.pipe(Effect.provide(serviceLayer)),
+    fileSystem,
+    path,
     workspaceRoot,
     bodyPath,
     compileDirectory,
@@ -269,61 +277,38 @@ SyncTeX result end`);
     mutationEpochError,
     duringQuery,
     evidencePath: path.join(baseDir, "userdata", "latex", "evidence", "fixture.json"),
-    serviceLayer,
     publish,
     navigationDirectory,
+    indexExists: (revision: ArtifactRevisionId) => fileSystem.exists(navigationDirectory(revision)),
   };
 });
 
+const navigationTest =
+  <E, R>(test: () => Effect.gen.Return<void, E, R>) =>
+  () =>
+    Effect.gen(test).pipe(
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
+      Effect.scoped,
+    );
+
 describe("LatexSyncTex", () => {
-  it.effect("publishes an exact-revision index and runs forward and inverse navigation", () =>
-    Effect.gen(function* () {
+  it.effect(
+    "publishes an exact-revision index and runs forward and inverse navigation",
+    navigationTest(function* () {
       const harness = yield* makeHarness;
-      yield* harness.publish(firstRevisionId);
-      const service = yield* LatexSyncTex.pipe(Effect.provide(harness.serviceLayer));
+      const service = yield* harness.navigator;
 
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const navigationDirectory = path.join(
-        harness.baseDir,
-        "userdata",
-        "latex",
-        "synctex",
-        artifactId,
-        firstRevisionId,
+      const pdf = harness.path.join(
+        harness.navigationDirectory(firstRevisionId),
+        "main-revision-latex-synctex-first.pdf",
       );
-      expect(
-        yield* fileSystem.exists(
-          path.join(navigationDirectory, "main-revision-latex-synctex-first.pdf"),
-        ),
-      ).toBe(true);
-      expect(
-        (yield* fileSystem.stat(
-          path.join(navigationDirectory, "main-revision-latex-synctex-first.pdf"),
-        )).size,
-      ).toBe(0n);
+      expect(yield* harness.fileSystem.exists(pdf)).toBe(true);
+      expect((yield* harness.fileSystem.stat(pdf)).size).toBe(0n);
 
-      const forward = yield* service.forward({
-        workspaceRoot: harness.workspaceRoot,
-        rootRelativePath: "main.tex",
-        sourceRelativePath: "chapters/body.tex",
-        sourceRevision,
-        artifactId,
-        revisionId: firstRevisionId,
-        line: 17,
-        column: 4,
-      });
+      const forward = yield* service.forward({ ...harness.forwardRequest, column: 4 });
       expect(forward).toEqual({ _tag: "found", page: 2, x: 18, y: 72 });
 
-      const inverse = yield* service.inverse({
-        workspaceRoot: harness.workspaceRoot,
-        rootRelativePath: "main.tex",
-        artifactId,
-        revisionId: firstRevisionId,
-        page: 2,
-        x: 18,
-        y: 72,
-      });
+      const inverse = yield* service.inverse(harness.inverseRequest);
       expect(inverse).toEqual({
         _tag: "found",
         relativePath: "chapters/body.tex",
@@ -343,33 +328,23 @@ describe("LatexSyncTex", () => {
         "-d",
         expect.stringMatching(/revision-latex-synctex-first$/u),
       ]);
-    }).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-      Effect.scoped,
-    ),
+    }),
   );
 
-  it.effect("maps each page of the build to the source file and line it begins in", () =>
-    Effect.gen(function* () {
+  it.effect(
+    "maps each page of the build to the source file and line it begins in",
+    navigationTest(function* () {
       const harness = yield* makeHarness;
-      yield* harness.publish(firstRevisionId);
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
       // A three-page index: one sheet record per page.
-      yield* fileSystem.writeFile(
-        path.join(
+      yield* harness.fileSystem.writeFile(
+        harness.path.join(
           harness.navigationDirectory(firstRevisionId),
           "main-revision-latex-synctex-first.synctex.gz",
         ),
         NodeZlib.gzipSync("SyncTeX Version:1\n{1\n}1\n{2\n}2\n{3\n}3\n"),
       );
-      const request = {
-        workspaceRoot: harness.workspaceRoot,
-        rootRelativePath: "main.tex",
-        artifactId,
-        revisionId: firstRevisionId,
-      };
-      const service = yield* LatexSyncTex.pipe(Effect.provide(harness.serviceLayer));
+      const request = harness.identity;
+      const service = yield* harness.navigator;
       expect(yield* service.pageAnchors(request)).toEqual({
         _tag: "found",
         pageCount: 3,
@@ -390,7 +365,7 @@ describe("LatexSyncTex", () => {
 
       // Requests that arrive together share one batch.
       yield* Ref.set(harness.invocations, []);
-      const together = yield* LatexSyncTex.pipe(Effect.provide(harness.serviceLayer));
+      const together = yield* harness.navigator;
       const [first, second] = yield* Effect.all(
         [together.pageAnchors(request), together.pageAnchors(request)],
         { concurrency: 2 },
@@ -405,8 +380,11 @@ describe("LatexSyncTex", () => {
 
       // Pages beginning in another workspace file carry that file and the
       // revision the build compiled.
-      yield* Ref.set(harness.inverseInputPath, path.join(harness.workspaceRoot, "main.tex"));
-      const fresh = yield* LatexSyncTex.pipe(Effect.provide(harness.serviceLayer));
+      yield* Ref.set(
+        harness.inverseInputPath,
+        harness.path.join(harness.workspaceRoot, "main.tex"),
+      );
+      const fresh = yield* harness.navigator;
       expect(yield* fresh.pageAnchors(request)).toMatchObject({
         _tag: "found",
         anchors: [1, 2, 3].map((page) => ({ page, relativePath: "main.tex" })),
@@ -414,95 +392,64 @@ describe("LatexSyncTex", () => {
 
       // A failed query never reads as a document without anchors.
       yield* Ref.set(harness.navigationOutput, "spawn-error");
-      const failing = yield* LatexSyncTex.pipe(Effect.provide(harness.serviceLayer));
+      const failing = yield* harness.navigator;
       expect(yield* failing.pageAnchors(request)).toMatchObject({
         _tag: "unavailable",
         reason: "navigator-failed",
       });
-    }).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-      Effect.scoped,
-    ),
+    }),
   );
 
-  it.effect("refuses stale revisions and removes their orphaned index", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
+  it.effect(
+    "refuses stale revisions and removes their orphaned index",
+    navigationTest(function* () {
       const harness = yield* makeHarness;
-      yield* harness.publish(firstRevisionId);
       yield* Ref.set(harness.liveRevisions, new Set());
-      const service = yield* LatexSyncTex.pipe(Effect.provide(harness.serviceLayer));
+      const service = yield* harness.navigator;
 
       const result = yield* service.forward({
-        workspaceRoot: harness.workspaceRoot,
-        rootRelativePath: "main.tex",
+        ...harness.identity,
         sourceRelativePath: "main.tex",
         sourceRevision: rootRevision,
-        artifactId,
-        revisionId: firstRevisionId,
         line: 1,
       });
       expect(result).toMatchObject({ _tag: "unavailable", reason: "revision-unavailable" });
-      expect(
-        yield* fileSystem.exists(
-          path.join(harness.baseDir, "userdata", "latex", "synctex", artifactId, firstRevisionId),
-        ),
-      ).toBe(false);
-    }).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-      Effect.scoped,
-    ),
+      expect(yield* harness.indexExists(firstRevisionId)).toBe(false);
+    }),
   );
 
-  it.effect("confines forward and inverse source paths to the workspace", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
+  it.effect(
+    "confines forward and inverse source paths to the workspace",
+    navigationTest(function* () {
       const harness = yield* makeHarness;
-      yield* harness.publish(firstRevisionId);
-      const service = yield* LatexSyncTex.pipe(Effect.provide(harness.serviceLayer));
+      const service = yield* harness.navigator;
 
       const forward = yield* service.forward({
-        workspaceRoot: harness.workspaceRoot,
-        rootRelativePath: "main.tex",
+        ...harness.identity,
         sourceRelativePath: "../outside.tex",
         sourceRevision,
-        artifactId,
-        revisionId: firstRevisionId,
         line: 1,
       });
       expect(forward).toMatchObject({ _tag: "unavailable", reason: "invalid-source" });
       expect(yield* Ref.get(harness.invocations)).toHaveLength(0);
 
-      yield* Ref.set(harness.inverseInputPath, path.join(harness.baseDir, "outside.tex"));
-      const inverse = yield* service.inverse({
-        workspaceRoot: harness.workspaceRoot,
-        rootRelativePath: "main.tex",
-        artifactId,
-        revisionId: firstRevisionId,
-        page: 2,
-        x: 18,
-        y: 72,
-      });
+      yield* Ref.set(harness.inverseInputPath, harness.path.join(harness.baseDir, "outside.tex"));
+      const inverse = yield* service.inverse(harness.inverseRequest);
       expect(inverse).toMatchObject({ _tag: "unavailable", reason: "invalid-source" });
-    }).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-      Effect.scoped,
-    ),
+    }),
   );
 
-  it.effect("uses the first workspace-contained inverse candidate in helper order", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
+  it.effect(
+    "uses the first workspace-contained inverse candidate in helper order",
+    navigationTest(function* () {
       const harness = yield* makeHarness;
-      yield* harness.publish(firstRevisionId);
-      const service = yield* LatexSyncTex.pipe(Effect.provide(harness.serviceLayer));
+      const service = yield* harness.navigator;
 
       yield* Ref.set(
         harness.navigationOutput,
         processOutput(`SyncTeX result begin
 Output:main.pdf
-Input:${path.join(harness.baseDir, "texmf", "article.cls")}
+Input:${harness.path.join(harness.baseDir, "texmf", "article.cls")}
 Line:900
 Column:-1
 Output:main.pdf
@@ -517,10 +464,7 @@ SyncTeX result end`),
       );
       expect(
         yield* service.inverse({
-          workspaceRoot: harness.workspaceRoot,
-          rootRelativePath: "main.tex",
-          artifactId,
-          revisionId: firstRevisionId,
+          ...harness.identity,
           page: 1,
           x: 100,
           y: 600,
@@ -532,126 +476,70 @@ SyncTeX result end`),
         line: 51,
         column: null,
       });
-    }).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-      Effect.scoped,
-    ),
+    }),
   );
 
-  it.effect("uses the bundled runtime and ignores legacy persisted command paths", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
+  it.effect(
+    "uses the bundled runtime and ignores legacy persisted command paths",
+    navigationTest(function* () {
       const harness = yield* makeHarness;
-      yield* harness.publish(firstRevisionId);
-      const service = yield* LatexSyncTex.pipe(Effect.provide(harness.serviceLayer));
+      const service = yield* harness.navigator;
 
-      yield* service.forward({
-        workspaceRoot: harness.workspaceRoot,
-        rootRelativePath: "main.tex",
-        sourceRelativePath: "chapters/body.tex",
-        sourceRevision,
-        artifactId,
-        revisionId: firstRevisionId,
-        line: 17,
-      });
+      yield* service.forward(harness.forwardRequest);
       expect((yield* Ref.get(harness.invocations)).at(-1)?.command).toBe("/bundled/synctex");
 
       // Old indexes cannot prove any compiled source revision, even with a current PDF.
       const navigationDirectory = harness.navigationDirectory(firstRevisionId);
       const outputFileName = "main-revision-latex-synctex-first.pdf";
-      yield* fileSystem.writeFileString(
-        path.join(navigationDirectory, "navigation.json"),
+      yield* harness.fileSystem.writeFileString(
+        harness.path.join(navigationDirectory, "navigation.json"),
         `${encodeLegacyNavigationMetadata({
           schemaVersion: 1,
           workspaceRoot: harness.workspaceRoot,
           rootRelativePath: "main.tex",
           compileDirectory: harness.compileDirectory,
           outputFileName,
-          command: path.join(harness.baseDir, "outside", "synctex"),
-          binDirectory: path.join(harness.baseDir, "outside"),
+          command: harness.path.join(harness.baseDir, "outside", "synctex"),
+          binDirectory: harness.path.join(harness.baseDir, "outside"),
         })}\n`,
       );
-      const legacyResult = yield* service.forward({
-        workspaceRoot: harness.workspaceRoot,
-        rootRelativePath: "main.tex",
-        sourceRelativePath: "chapters/body.tex",
-        sourceRevision,
-        artifactId,
-        revisionId: firstRevisionId,
-        line: 17,
-      });
+      const legacyResult = yield* service.forward(harness.forwardRequest);
       expect(legacyResult).toMatchObject({ _tag: "unavailable", reason: "index-invalid" });
       expect(yield* Ref.get(harness.invocations)).toHaveLength(1);
-    }).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-      Effect.scoped,
-    ),
+    }),
   );
 
-  it.effect("sweeps indexes after the PDF store evicts their revision", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
+  it.effect(
+    "sweeps indexes after the PDF store evicts their revision",
+    navigationTest(function* () {
       const harness = yield* makeHarness;
-      yield* harness.publish(firstRevisionId);
       yield* Ref.set(harness.liveRevisions, new Set([revisionKey(secondRevisionId)]));
       yield* harness.publish(secondRevisionId);
 
-      const indexRoot = path.join(harness.baseDir, "userdata", "latex", "synctex", artifactId);
-      expect(yield* fileSystem.exists(path.join(indexRoot, firstRevisionId))).toBe(false);
-      expect(yield* fileSystem.exists(path.join(indexRoot, secondRevisionId))).toBe(true);
-    }).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-      Effect.scoped,
-    ),
+      expect(yield* harness.indexExists(firstRevisionId)).toBe(false);
+      expect(yield* harness.indexExists(secondRevisionId)).toBe(true);
+    }),
   );
 
-  it.effect("reports each native navigation failure without collapsing its cause", () =>
-    Effect.gen(function* () {
+  it.effect(
+    "reports each native navigation failure without collapsing its cause",
+    navigationTest(function* () {
       const harness = yield* makeHarness;
-      yield* harness.publish(firstRevisionId);
-      const service = yield* LatexSyncTex.pipe(Effect.provide(harness.serviceLayer));
-      const request = {
-        workspaceRoot: harness.workspaceRoot,
-        rootRelativePath: "main.tex",
-        sourceRelativePath: "chapters/body.tex",
-        sourceRevision,
-        artifactId,
-        revisionId: firstRevisionId,
-        line: 17,
-      } as const;
+      const service = yield* harness.navigator;
+      const request = harness.forwardRequest;
 
-      yield* Ref.set(harness.navigationOutput, {
-        ...processOutput(""),
-        code: null,
-        timedOut: true,
-      });
-      expect(yield* service.forward(request)).toMatchObject({
-        _tag: "unavailable",
-        reason: "query-timed-out",
-      });
-
-      yield* Ref.set(harness.navigationOutput, {
-        ...processOutput(""),
-        code: ChildProcessSpawner.ExitCode(2),
-      });
-      expect(yield* service.forward(request)).toMatchObject({
-        _tag: "unavailable",
-        reason: "navigator-failed",
-      });
-
-      yield* Ref.set(harness.navigationOutput, processOutput("not a SyncTeX result"));
-      expect(yield* service.forward(request)).toMatchObject({
-        _tag: "unavailable",
-        reason: "position-unmapped",
-      });
-
-      yield* Ref.set(harness.navigationOutput, "spawn-error");
-      expect(yield* service.forward(request)).toMatchObject({
-        _tag: "unavailable",
-        reason: "navigator-failed",
-      });
+      for (const [scenario, output, reason] of [
+        ["timeout", processOutput({ code: null, timedOut: true }), "query-timed-out"],
+        ["exit 2", processOutput({ code: ChildProcessSpawner.ExitCode(2) }), "navigator-failed"],
+        ["malformed output", processOutput("not a SyncTeX result"), "position-unmapped"],
+        ["spawn error", "spawn-error", "navigator-failed"],
+      ] as const) {
+        yield* Ref.set(harness.navigationOutput, output);
+        expect(yield* service.forward(request), scenario).toMatchObject({
+          _tag: "unavailable",
+          reason,
+        });
+      }
 
       yield* Ref.set(harness.navigationOutput, null);
       yield* Ref.set(
@@ -666,88 +554,58 @@ SyncTeX result end`),
         reason: "navigator-unavailable",
         message: expect.stringContaining("integrity check"),
       });
-    }).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-      Effect.scoped,
-    ),
+    }),
   );
-  it.effect("rejects externally saved source changes despite a still-live PDF", () =>
-    Effect.gen(function* () {
+  it.effect(
+    "rejects externally saved source changes despite a still-live PDF",
+    navigationTest(function* () {
       const harness = yield* makeHarness;
-      yield* harness.publish(firstRevisionId);
-      const fileSystem = yield* FileSystem.FileSystem;
-      yield* fileSystem.writeFileString(harness.bodyPath, "Inserted line\nBody");
-      const service = yield* LatexSyncTex.pipe(Effect.provide(harness.serviceLayer));
-      expect(
-        yield* service.inverse({
-          workspaceRoot: harness.workspaceRoot,
-          rootRelativePath: "main.tex",
-          artifactId,
-          revisionId: firstRevisionId,
-          page: 2,
-          x: 18,
-          y: 72,
-        }),
-      ).toMatchObject({ _tag: "unavailable", reason: "source-stale" });
+      yield* harness.fileSystem.writeFileString(harness.bodyPath, "Inserted line\nBody");
+      const service = yield* harness.navigator;
+      expect(yield* service.inverse(harness.inverseRequest)).toMatchObject({
+        _tag: "unavailable",
+        reason: "source-stale",
+      });
       expect(yield* Ref.get(harness.invocations)).toEqual([]);
-    }).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-      Effect.scoped,
-    ),
+    }),
   );
 
-  it.effect("drops forward and inverse results when their source changes during the query", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
+  it.effect(
+    "drops forward and inverse results when their source changes during the query",
+    navigationTest(function* () {
       for (const direction of ["forward", "inverse"] as const) {
         const harness = yield* makeHarness;
-        yield* harness.publish(firstRevisionId);
         yield* Ref.set(
           harness.duringQuery,
-          fileSystem.writeFileString(harness.bodyPath, "Inserted\nBody").pipe(Effect.orDie),
+          harness.fileSystem.writeFileString(harness.bodyPath, "Inserted\nBody").pipe(Effect.orDie),
         );
-        const service = yield* LatexSyncTex.pipe(Effect.provide(harness.serviceLayer));
-        const identity = {
-          workspaceRoot: harness.workspaceRoot,
-          rootRelativePath: "main.tex",
-          artifactId,
-          revisionId: firstRevisionId,
-        };
+        const service = yield* harness.navigator;
         const result =
           direction === "forward"
-            ? yield* service.forward({
-                ...identity,
-                sourceRelativePath: "chapters/body.tex",
-                sourceRevision,
-                line: 17,
-              })
-            : yield* service.inverse({ ...identity, page: 2, x: 18, y: 72 });
-        expect(result).toMatchObject({ _tag: "unavailable", reason: "source-stale" });
+            ? yield* service.forward(harness.forwardRequest)
+            : yield* service.inverse(harness.inverseRequest);
+        expect(result, direction).toMatchObject({ _tag: "unavailable", reason: "source-stale" });
         expect((yield* Ref.get(harness.invocations)).map((call) => call.args[0])).toEqual([
           direction === "forward" ? "view" : "edit",
         ]);
       }
-    }).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-      Effect.scoped,
-    ),
+    }),
   );
 
-  it.effect("rejects source ABA and replacement receipts even when source bytes match again", () =>
-    Effect.gen(function* () {
+  it.effect(
+    "rejects source ABA and replacement receipts even when source bytes match again",
+    navigationTest(function* () {
       for (const replacement of ["epoch", "receipt"] as const) {
         const harness = yield* makeHarness;
-        yield* harness.publish(firstRevisionId);
-        const fileSystem = yield* FileSystem.FileSystem;
         const duringQuery =
           replacement === "epoch"
             ? Ref.set(harness.mutationEpoch, "another-source-publication")
             : Effect.gen(function* () {
                 const receipt = decodePublishedLatexBuildEvidence(
-                  yield* fileSystem.readFileString(harness.evidencePath),
+                  yield* harness.fileSystem.readFileString(harness.evidencePath),
                 );
                 if (receipt === null) return yield* Effect.die("Missing fixture receipt");
-                yield* fileSystem.writeFileString(
+                yield* harness.fileSystem.writeFileString(
                   harness.evidencePath,
                   encodePublishedLatexBuildEvidence({
                     ...receipt,
@@ -756,63 +614,42 @@ SyncTeX result end`),
                 );
               }).pipe(Effect.orDie);
         yield* Ref.set(harness.duringQuery, duringQuery);
-        const service = yield* LatexSyncTex.pipe(Effect.provide(harness.serviceLayer));
-        expect(
-          yield* service.forward({
-            workspaceRoot: harness.workspaceRoot,
-            rootRelativePath: "main.tex",
-            sourceRelativePath: "chapters/body.tex",
-            sourceRevision,
-            artifactId,
-            revisionId: firstRevisionId,
-            line: 17,
-          }),
-        ).toMatchObject({ _tag: "unavailable", reason: "source-stale" });
+        const service = yield* harness.navigator;
+        expect(yield* service.forward(harness.forwardRequest), replacement).toMatchObject({
+          _tag: "unavailable",
+          reason: "source-stale",
+        });
       }
-    }).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-      Effect.scoped,
-    ),
+    }),
   );
 
-  it.effect("does not grant navigation from legacy hash-only evidence", () =>
-    Effect.gen(function* () {
+  it.effect(
+    "does not grant navigation from legacy hash-only evidence",
+    navigationTest(function* () {
       const harness = yield* makeHarness;
-      yield* harness.publish(firstRevisionId);
-      const fileSystem = yield* FileSystem.FileSystem;
       const receipt = decodePublishedLatexBuildEvidence(
-        yield* fileSystem.readFileString(harness.evidencePath),
+        yield* harness.fileSystem.readFileString(harness.evidencePath),
       );
       if (receipt === null) return yield* Effect.die("Missing fixture receipt");
       const { sourceRevisions: _unqualified, ...legacy } = receipt;
-      yield* fileSystem.writeFileString(
+      yield* harness.fileSystem.writeFileString(
         harness.evidencePath,
         encodePublishedLatexBuildEvidence(legacy),
       );
-      const service = yield* LatexSyncTex.pipe(Effect.provide(harness.serviceLayer));
-      expect(
-        yield* service.inverse({
-          workspaceRoot: harness.workspaceRoot,
-          rootRelativePath: "main.tex",
-          artifactId,
-          revisionId: firstRevisionId,
-          page: 2,
-          x: 18,
-          y: 72,
-        }),
-      ).toMatchObject({ _tag: "unavailable", reason: "source-stale" });
+      const service = yield* harness.navigator;
+      expect(yield* service.inverse(harness.inverseRequest)).toMatchObject({
+        _tag: "unavailable",
+        reason: "source-stale",
+      });
       expect(yield* Ref.get(harness.invocations)).toEqual([]);
-    }).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-      Effect.scoped,
-    ),
+    }),
   );
 
-  it.effect("refuses navigation when publication proof fails before or during the query", () =>
-    Effect.gen(function* () {
+  it.effect(
+    "refuses navigation when publication proof fails before or during the query",
+    navigationTest(function* () {
       for (const phase of ["before", "during"] as const) {
         const harness = yield* makeHarness;
-        yield* harness.publish(firstRevisionId);
         const failure = Ref.set(
           harness.mutationEpochError,
           new WorkspaceFileSystem.WorkspaceFileSystemOperationError({
@@ -826,25 +663,15 @@ SyncTeX result end`),
         );
         if (phase === "before") yield* failure;
         else yield* Ref.set(harness.duringQuery, failure);
-        const service = yield* LatexSyncTex.pipe(Effect.provide(harness.serviceLayer));
-        expect(
-          yield* service.forward({
-            workspaceRoot: harness.workspaceRoot,
-            rootRelativePath: "main.tex",
-            sourceRelativePath: "chapters/body.tex",
-            sourceRevision,
-            artifactId,
-            revisionId: firstRevisionId,
-            line: 17,
-          }),
-        ).toMatchObject({ _tag: "unavailable", reason: "source-stale" });
+        const service = yield* harness.navigator;
+        expect(yield* service.forward(harness.forwardRequest), phase).toMatchObject({
+          _tag: "unavailable",
+          reason: "source-stale",
+        });
         expect((yield* Ref.get(harness.invocations)).map((call) => call.args[0])).toEqual(
           phase === "before" ? [] : ["view"],
         );
       }
-    }).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-      Effect.scoped,
-    ),
+    }),
   );
 });

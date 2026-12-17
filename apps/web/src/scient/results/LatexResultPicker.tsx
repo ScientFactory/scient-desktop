@@ -26,7 +26,7 @@ export function LatexResultPicker(props: {
   readonly ensurePreambleLine: (line: string, present: RegExp) => boolean;
   readonly insertMacro: (macro: { name: string; definition: string; source: string }) => boolean;
   readonly insertBlock: (source: string) => boolean;
-  readonly onClose: () => void;
+  readonly onClose: (outside?: boolean) => void;
 }) {
   const canPlace = useAtomValue(
     computeEnvironment.resultsPlaceLatex.permissionAtom(props.environmentId),
@@ -101,6 +101,7 @@ export function LatexResultPicker(props: {
 
   return (
     <ResultPicker
+      focusSearchOnOpen
       environmentId={props.environmentId}
       cwd={props.cwd}
       figures={(output) => !/\.svg$/iu.test(output)}

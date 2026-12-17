@@ -126,7 +126,10 @@ export function latexPageLayoutOpening(source: string, setup?: LatexLanguageSetu
 
 export function latexLayoutSpacing(source: string) {
   if (/^\\columnbreak(?:[\t ]*\[4\])?\s*$/u.test(source.trim())) return "columnbreak";
-  return /^\\(smallskip|medskip|bigskip|vfill|hfill|noindent)$/u.exec(source.trim())?.[1] ?? null;
+  return (
+    /^\\(smallskip|medskip|bigskip|vfill|hfill|noindent)(?:\{\})?$/u.exec(source.trim())?.[1] ??
+    null
+  );
 }
 
 /** Common fancyhdr slots and geometry offsets, scoped to the literal root preamble. */

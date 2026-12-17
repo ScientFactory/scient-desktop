@@ -33,6 +33,7 @@ import { SCIENT_SOURCE_TYPE_LABELS } from "./sourceLabels";
 import {
   CITATION_KEY_SYNTAX_MESSAGE,
   SCIENT_SOURCE_MORE_FIELDS,
+  editableMetadataFromRecord,
   isValidCitationKey,
 } from "@scientfactory/scient-sources";
 
@@ -109,30 +110,6 @@ function InlineTextarea({ className, ...props }: ComponentProps<"textarea">) {
   );
 }
 
-function metadataFromRecord(record: SourceRecord): Metadata {
-  return {
-    ...(record.citationKey ? { citationKey: record.citationKey } : {}),
-    type: record.type,
-    customType: record.customType ?? null,
-    title: record.title,
-    creators: record.creators,
-    incompleteCreatorRoles: record.incompleteCreatorRoles ?? [],
-    issuedRaw: record.issuedRaw,
-    issuedYear: record.issuedYear,
-    identifiers: record.identifiers,
-    abstract: record.abstract,
-    containerTitle: record.containerTitle,
-    publisher: record.publisher,
-    volume: record.volume,
-    issue: record.issue,
-    pages: record.pages,
-    language: record.language,
-    url: record.url,
-    tags: record.tags,
-    more: record.more ?? {},
-  };
-}
-
 function emptyCreator(): Creator {
   return { creatorType: "author", givenName: null, familyName: null, literalName: null };
 }
@@ -182,7 +159,7 @@ export function SourceEditor(props: {
     const label = creatorRoleLabel(token, m);
     return locale === "en" ? label.toLowerCase() : label;
   };
-  const originalMetadata = metadataFromRecord(props.record);
+  const originalMetadata = editableMetadataFromRecord(props.record);
   // An uncommon type the source already has is offered too, before Other source.
   const sourceTypeItems = (
     COMMON_SOURCE_TYPES.includes(props.record.type)

@@ -1489,7 +1489,7 @@ export const make = Effect.gen(function* () {
       const owner = Electron.BrowserWindow.getFocusedWindow();
       if (action === "allow-accessibility") {
         const granted = Electron.systemPreferences.isTrustedAccessibilityClient(true);
-        if (!granted && environment.isPackaged) {
+        if (!granted && MacPermissions.hasMacPermissionBundle(environment)) {
           yield* Effect.promise(() =>
             Electron.shell
               .openExternal(MAC_PERMISSION_SETTINGS_URLS.accessibility)

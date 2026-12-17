@@ -153,6 +153,8 @@ import {
   retryAttachmentUpload,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
+// SCIENT-FORK: read the live thread if a send loses its receipt.
+import { readThreadProjection } from "../../state/entities";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   countPreparingComposerImages,
@@ -198,6 +200,25 @@ import type { useUsageLimitsPanel } from "./useUsageLimitsPanel";
 import type { useWorktreeSetup } from "./useWorktreeSetup";
 
 const ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE = 3;
+
+// SCIENT-FORK:START — the thread stream can confirm a send before its command reply is lost.
+function readStreamedAdmission(ref: ScopedThreadRef, messageId: MessageId) {
+  const projection = readThreadProjection(ref)?.projection;
+  if (!projection) return null;
+  // A queued message has a run before it has a turn item. A steer can join an existing run.
+  const run = projection.runs.find((candidate) => candidate.userMessageId === messageId);
+  if (run) return { queued: run.status === "queued" };
+  if (
+    projection.messages.some((message) => message.role === "user" && message.id === messageId) ||
+    projection.turnItems.some(
+      (item) => item.type === "user_message" && item.messageId === messageId,
+    )
+  ) {
+    return { queued: false };
+  }
+  return null;
+}
+// SCIENT-FORK:END
 
 function readEnvironmentPresentation(environmentId: EnvironmentId) {
   return appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId);
@@ -651,7 +672,11 @@ export function useComposerSend(input: ComposerSendInput) {
     if ((isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current) {
       if (directAnnotation) {
         notifyDirectAnnotationAttached();
-      } else {
+      } else if (
+        promptAtSend.trim().length > 0 ||
+        draftHasNonPromptContent(composerDraftTarget) ||
+        countPreparingComposerImages(composerTargetKey(composerDraftTarget)) > 0
+      ) {
         toastManager.add(
           stackedThreadToast({
             type: "info",
@@ -802,7 +827,7 @@ export function useComposerSend(input: ComposerSendInput) {
       if (capabilities.supportsAttachmentUploads) startDraftAttachmentUploads(snapshot.attachments);
       // Cleared at send, like a regular message, so nothing in it can change or vanish mid-start.
       if (sendsDraft) {
-        clearComposerDraftContent(composerDraftTarget);
+        clearComposerDraftContent(composerDraftTarget, { sent: true }); // SCIENT-FORK: side chat send.
         if (isCurrentRouteThread()) {
           promptRef.current = "";
           composerRef.current?.resetCursorState();
@@ -1573,7 +1598,7 @@ export function useComposerSend(input: ComposerSendInput) {
             !composerRef.current?.hasPendingAttachments()
           ) {
             promptRef.current = "";
-            clearComposerDraftContent(composerDraftTarget);
+            clearComposerDraftContent(composerDraftTarget, { sent: true }); // SCIENT-FORK: approval feedback.
             composerRef.current?.resetCursorState();
           }
           return;
@@ -1801,7 +1826,10 @@ export function useComposerSend(input: ComposerSendInput) {
           // SCIENT-FORK:START — the draft clears as the message shows, like upstream.
           if (directPrompt === null) {
             optimisticBlobPreviews.track(optimisticMessage);
-            clearComposerDraftContent(composerDraftTarget);
+            clearComposerDraftContent(composerDraftTarget, {
+              sent: true,
+              keepSavedUntil: turnAttachmentsPromise,
+            });
             if (isCurrentRouteThread()) {
               promptRef.current = "";
               composerRef.current?.resetCursorState();
@@ -2130,8 +2158,17 @@ export function useComposerSend(input: ComposerSendInput) {
               }
             }
             const startResult = await startPromise;
-            if (startResult._tag === "Failure") {
+            // SCIENT-FORK:START — only restore a failed send if the server hasn't shown it.
+            const streamed =
+              startResult._tag === "Failure"
+                ? readStreamedAdmission(
+                    scopeThreadRef(environmentId, threadIdForSend),
+                    messageIdForSend,
+                  )
+                : null;
+            if (startResult._tag === "Failure" && !streamed) {
               failure = startResult;
+              // SCIENT-FORK:END
             } else {
               turnStartSucceeded = true;
               if (isSkillReloadCommand(trimmed)) {
@@ -2155,7 +2192,10 @@ export function useComposerSend(input: ComposerSendInput) {
               // SCIENT-FORK:START — an admitted send persists its cleared draft and releases its
               // submission identity.
               requestAccepted = true;
-              const queued = "queued" in startResult.value && startResult.value.queued === true;
+              const queued =
+                startResult._tag === "Success"
+                  ? "queued" in startResult.value && startResult.value.queued === true
+                  : streamed?.queued === true;
               if (draftClearedForSend) flushComposerDraftPersistence();
               if (submissionId) {
                 try {

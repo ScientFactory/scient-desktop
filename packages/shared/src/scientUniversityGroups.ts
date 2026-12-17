@@ -224,6 +224,7 @@ export function glanceKey(account: AccountSummary) {
 /** A new press opens the form for correction without repeating the saved submission. */
 export const manualUniversityLogin = (row: AccountSummary) =>
   universityDetails(row.details) !== undefined &&
+  !row.secrets.hujiKey &&
   (row.signIn?.state === "password-rejected" ||
     row.secrets.password?.refusedAt !== undefined ||
     Boolean(row.secrets.password?.silentReturns));

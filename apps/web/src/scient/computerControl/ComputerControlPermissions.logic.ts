@@ -4,8 +4,8 @@ import { msg, type Msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 
 export const COMPUTER_CONTROL_PERMISSIONS: ReadonlyArray<ToolHostPermission> = [
-  "screen-recording",
   "accessibility",
+  "screen-recording",
 ];
 
 export const COMPUTER_CONTROL_PERMISSION_COPY: Record<
@@ -18,7 +18,7 @@ export const COMPUTER_CONTROL_PERMISSION_COPY: Record<
   },
   accessibility: {
     title: msg({ context: "macOS privacy setting name" })`Accessibility`,
-    description: msg("Lets the agent read windows and click and type in them."),
+    description: msg("Lets the agent read controls, click and type."),
   },
 };
 
@@ -27,10 +27,7 @@ export const COMPUTER_CONTROL_PERMISSION_COPY: Record<
  * offers Quit & Reopen, but Scient sees the grant without a restart.
  */
 const SCREEN_LIST_HINT = msg(
-  "Turn on Scient in the top list, not in System Audio Recording Only. If macOS asks, choose Later.",
-);
-const SCREEN_STILL_OFF = msg(
-  "Still off. That pane has two lists: System Audio Recording Only does not let the agent see windows. Turn on Scient in the top list, Screen & System Audio Recording. If macOS asks, choose Later.",
+  "Use the top list, Screen & System Audio Recording. If macOS asks to restart, choose Later.",
 );
 
 export const computerControlPermissionDescription = (
@@ -39,6 +36,6 @@ export const computerControlPermissionDescription = (
   resolve: MessageResolver,
 ): string => {
   const base = resolve(COMPUTER_CONTROL_PERMISSION_COPY[permission].description);
-  if (state.granted || permission !== "screen-recording") return base;
-  return state.requested ? resolve(SCREEN_STILL_OFF) : `${base} ${resolve(SCREEN_LIST_HINT)}`;
+  if (state.granted || !state.requested || permission !== "screen-recording") return base;
+  return resolve(SCREEN_LIST_HINT);
 };

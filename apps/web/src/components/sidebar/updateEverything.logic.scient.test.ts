@@ -154,9 +154,9 @@ describe("Scient's one desktop installer", () => {
       },
     };
     const outcome = await runUpdateEverything({
-      downloadLocal: async () => {
+      prepareLocal: async () => {
         calls.push("download");
-        return true;
+        return downloadedState.downloadedVersion;
       },
       updateProviders: async () => {
         calls.push("providers");
@@ -165,7 +165,7 @@ describe("Scient's one desktop installer", () => {
         calls.push("servers");
       },
     });
-    expect(outcome.localReady).toBe(true);
+    expect(outcome.localVersion).toBe("0.6.2");
     const reported: string[] = [];
     const bulkInstall = installDesktopUpdateNow(shell, (title, description) => {
       reported.push(`${title}: ${description}`);

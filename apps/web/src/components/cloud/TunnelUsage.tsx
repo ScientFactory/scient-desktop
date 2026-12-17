@@ -19,10 +19,17 @@ export const T3CHAT_SUBSCRIPTION_URL = "https://t3.chat/settings/subscription";
 export function tunnelUpgradeCopy(
   upgrade: Exclude<ManagedTunnelUpgrade, null>,
   resolve: MessageResolver = mSource,
+  // SCIENT-FORK:START — plans that raise this account's cap; under a high default Pro may not.
+  raisingPlans: ReadonlyArray<keyof typeof T3CHAT_PLAN_TUNNEL_LIMITS> = ["pro", "premier"],
+  // SCIENT-FORK:END
 ): string {
   const { pro, premier } = T3CHAT_PLAN_TUNNEL_LIMITS;
   switch (upgrade) {
     case "link":
+      // SCIENT-FORK:START — offer Premier alone when Pro would not raise the cap.
+      if (!raisingPlans.includes("pro"))
+        return resolve(msg`Link T3 Chat Premier for up to ${{ premier }} tunnels.`);
+      // SCIENT-FORK:END
       return resolve(
         msg`Link T3 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,
       );

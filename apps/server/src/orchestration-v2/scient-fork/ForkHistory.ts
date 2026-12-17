@@ -20,6 +20,8 @@ import { decodeTurnItemRow } from "./projectionRowJson.ts";
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 export interface ForkHistoryEntry {
+  /** Admission only. Identify the exact snapshot when an interleaved turn was removed. */
+  readonly parentPosition?: number;
   /** The conversation that stores the item. */
   readonly sourceThreadId: ThreadId;
   readonly sourceItemId: TurnItemId;
@@ -155,6 +157,15 @@ export const writeForkHistory = (
   entries.length === 0
     ? Effect.void
     : Effect.gen(function* () {
+        const [parent] = yield* sql<{ id: string; lastBase: number | null; frozen: number }>`
+          WITH parent AS (
+            SELECT json_extract(payload_json, '$.lineage.parentThreadId') AS id
+            FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+          )
+          SELECT id, (SELECT MAX(base) FROM scient_fork_spans WHERE thread_id = parent.id) AS lastBase,
+            EXISTS(SELECT 1 FROM scient_fork_frozen_items WHERE thread_id = parent.id) AS frozen
+          FROM parent WHERE id IS NOT NULL
+        `;
         yield* writeMembership(
           sql,
           threadId,
@@ -166,23 +177,56 @@ export const writeForkHistory = (
             entry.turnStart ? 1 : 0,
             entry.userTurn ? 1 : 0,
           ]),
+          parent,
         );
-        yield* sql`
+        // Probe the parent by frozen slot, including both its tail and full
+        // blocks. Expanding the entire parent view is expensive for short cuts.
+        if (parent?.frozen === 1) {
+          const moved = entries.flatMap((entry, at) =>
+            entry.parentPosition === undefined ? [] : [[at, entry.parentPosition]],
+          );
+          yield* sql`
           INSERT OR IGNORE INTO scient_fork_frozen_items (thread_id, position, item_json, message_json)
+          WITH inherited AS MATERIALIZED (
+            SELECT p.source_thread_id, p.source_item_id, k.position
+            FROM scient_fork_frozen_items k
+            CROSS JOIN scient_fork_history p ON p.thread_id=k.thread_id AND p.position=k.position
+            WHERE k.thread_id=${parent.id}
+            UNION ALL
+            SELECT m.source_thread_id, m.source_item_id, k.position
+            FROM scient_fork_frozen_items k
+            CROSS JOIN scient_fork_spans s ON s.thread_id=k.thread_id AND s.base=k.position/32*32
+            CROSS JOIN scient_fork_members m ON m.block=s.block AND m.position=k.position
+            WHERE k.thread_id=${parent.id}
+          ), shifted AS MATERIALIZED (
+            -- Integer affinity lets SQLite index the join instead of scanning
+            -- every shifted position for each frozen item.
+            SELECT CAST(json_extract(value,'$[0]') AS INTEGER) AS child, json_extract(value,'$[1]') AS original
+            FROM json_each(${encodeJson(moved)})
+          )
           SELECT fork.thread_id, fork.position, kept.item_json, kept.message_json
           FROM scient_read_fork_history AS fork
-          JOIN scient_read_fork_history AS parent
-            ON parent.source_thread_id = fork.source_thread_id
-            AND parent.source_item_id = fork.source_item_id
-          JOIN scient_fork_frozen_items AS kept
-            ON kept.thread_id = parent.thread_id AND kept.position = parent.position
+          CROSS JOIN inherited ON inherited.source_thread_id = fork.source_thread_id
+            AND inherited.source_item_id = fork.source_item_id
+          CROSS JOIN scient_fork_frozen_items AS kept
+            ON kept.thread_id = ${parent.id} AND kept.position = inherited.position
+          LEFT JOIN shifted ON shifted.child=fork.position
           WHERE fork.thread_id = ${threadId}
-            AND parent.thread_id = (
-              SELECT json_extract(payload_json, '$.lineage.parentThreadId')
-              FROM orchestration_v2_projection_threads
-              WHERE thread_id = ${threadId}
-            )
+            -- An explicit cut always names its original slot. For older plans
+            -- allow an identity match only when a different item held this slot.
+            AND CASE WHEN shifted.original IS NOT NULL THEN inherited.position=shifted.original
+              ELSE inherited.position=fork.position OR NOT EXISTS (
+                SELECT 1 FROM scient_fork_history p
+                WHERE p.thread_id=${parent.id} AND p.position=fork.position
+                  AND p.source_thread_id=fork.source_thread_id AND p.source_item_id=fork.source_item_id
+                UNION ALL
+                SELECT 1 FROM scient_fork_spans s
+                CROSS JOIN scient_fork_members m ON m.block=s.block AND m.position=fork.position
+                WHERE s.thread_id=${parent.id} AND s.base=fork.block_start
+                  AND m.source_thread_id=fork.source_thread_id AND m.source_item_id=fork.source_item_id
+              ) END
         `;
+        }
         // The shown history is frozen from here: its latest user times are fixed.
         yield* sql`
           INSERT OR REPLACE INTO scient_fork_inherited_activity

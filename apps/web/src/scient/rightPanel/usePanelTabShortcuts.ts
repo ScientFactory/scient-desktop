@@ -1,4 +1,4 @@
-import type { PreviewSessionSnapshot, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 
 import type { OpenPreviewMutation } from "~/browser/openFileInPreview";
 import type { ChatShortcutCommands } from "~/components/chat/useChatShortcuts";
@@ -28,7 +28,6 @@ export function usePanelTabShortcuts<E>(input: {
   readonly browserAvailable: boolean;
   readonly runAfterPendingFileSave: TabDepartureGuard;
   readonly openPreview: OpenPreviewMutation<E>;
-  readonly previewSessions: Readonly<Record<string, PreviewSessionSnapshot>>;
   readonly addTerminal: () => void;
 }) {
   const { threadRef, panelOpen, activeSurface } = input;
@@ -43,7 +42,6 @@ export function usePanelTabShortcuts<E>(input: {
         surface,
         threadRef,
         openPreview: input.openPreview,
-        previewSessions: input.previewSessions,
         addTerminal: input.addTerminal,
       });
     });
@@ -52,7 +50,7 @@ export function usePanelTabShortcuts<E>(input: {
   // The new window reads the file from disk, so a pending save lands first.
   const openSurfaceInNewWindow = (
     surface: RightPanelSurface,
-    options?: { readonly atCursor?: boolean },
+    options?: { readonly atCursor?: boolean; readonly dropPoint?: { x: number; y: number } },
   ) => {
     if (!threadRef) return;
     input.runAfterPendingFileSave(null, () => {

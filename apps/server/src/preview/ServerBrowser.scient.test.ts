@@ -3,6 +3,7 @@ import {
   ProducingOperationId,
   LogicalDocumentKey,
 } from "@scientfactory/document-artifacts";
+import { HUJI_TRIAL_THREAD } from "../scient/accounts/hujiTrial.ts";
 import * as NodeEvents from "node:events";
 import * as NodeVM from "node:vm";
 
@@ -819,6 +820,39 @@ const pdfInput = {
   producerId: ArtifactProducerId.make("scient.browser-pdf"),
 };
 
+it.effect("opens each HUJI trial in its own context even with a desktop attached", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      yield* browserHostReady;
+      const trial = { ...scope, threadId: HUJI_TRIAL_THREAD };
+      desktopRendersNext = true;
+      for (let i = 0; i < 2; i++) {
+        const opened = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: trial,
+          operation: "open",
+          input: { reuseExistingTab: false, open: false, profileId: "incognito" },
+        });
+        const snapshot = yield* manager.list({ threadId: HUJI_TRIAL_THREAD });
+        expect(snapshot.sessions).toContainEqual(
+          expect.objectContaining({ tabId: opened.tabId, headless: true, profileId: "incognito" }),
+        );
+        expect(desktopRendersNext).toBe(true);
+        yield* broker.invoke({
+          scope: trial,
+          operation: "close",
+          tabId: PreviewTabId.make(opened.tabId!),
+          input: {},
+        });
+      }
+      expect(contextRequests).toEqual([
+        { profileId: "incognito", isolated: true },
+        { profileId: "incognito", isolated: true },
+      ]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
 it.effect("reopens a tab still being set up when a Clear rolls the profile over (round 6d)", () =>
   Effect.scoped(
     Effect.gen(function* () {

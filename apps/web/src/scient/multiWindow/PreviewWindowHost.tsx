@@ -8,7 +8,11 @@ import { Button } from "~/components/ui/button";
 
 import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
 import { acquireDesktopTab } from "~/browser/desktopTabLifetime";
-import { consumePreviewTakeover, createPreviewHostClaim } from "./previewHostOwnership";
+import {
+  trackShownClaim,
+  consumePreviewTakeover,
+  createPreviewHostClaim,
+} from "./previewHostOwnership";
 import { usePreviewTabShownHere } from "./previewTabShown";
 import { desktopWindowLocks } from "./windowLocks";
 
@@ -68,6 +72,7 @@ function CoordinatedPreviewWindowHost({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the other app windows through Web Locks whether this window shows the tab
   useEffect(() => {
+    const stop = displayed ? trackShownClaim(tabId, claim) : undefined;
     void claim.setDisplayed(displayed).then(
       () => {
         // A window opened for this tab takes it even from a window that shows it.
@@ -75,6 +80,7 @@ function CoordinatedPreviewWindowHost({
       },
       () => undefined,
     );
+    return stop;
   }, [claim, displayed, tabId]);
 
   if (role === "host") {

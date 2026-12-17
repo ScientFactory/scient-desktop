@@ -278,7 +278,7 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
     case "evaluate":
       return Page.evaluate(cdp, input as Preview.PreviewAutomationEvaluateInput, timeout, check);
     case "click": {
-      const dispatched = account && accountsWorldDispatch(page, cdp, input, check);
+      const dispatched = account && accountsWorldDispatch(page, cdp, input, undefined, check);
       if (dispatched) return dispatched;
       await Page.click(
         page,
@@ -333,7 +333,7 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
       );
       break;
     case "press": {
-      const dispatched = account && accountsWorldDispatch(page, cdp, input, check);
+      const dispatched = account && accountsWorldDispatch(page, cdp, input, undefined, check);
       if (dispatched) return dispatched;
       await Page.press(page, input as Preview.PreviewAutomationPressInput);
       break;

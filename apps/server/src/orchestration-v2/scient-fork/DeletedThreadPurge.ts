@@ -9,6 +9,15 @@ export const scientHoldsDeletedThreadContent = (sql: SqlClient.SqlClient) => sql
  OR EXISTS (SELECT 1 FROM scient_fork_inherited_activity WHERE thread_id=thread.thread_id))
 `;
 
+const forkTables = [
+  "scient_fork_frozen_items",
+  "scient_fork_history",
+  "scient_fork_spans",
+] as const;
+const activityTable = "scient_fork_inherited_activity";
+// Offline compaction has exclusive access and can remove all rows for each eligible thread.
+export const scientThreadContentTables = [...forkTables, activityTable] as const;
+
 /** The graph can change while an earlier batch yields. Recheck it in each delete.
  * A span drops its immutable block only after the last owner releases it. */
 export const purgeScientThreadBatches = (
@@ -17,13 +26,13 @@ export const purgeScientThreadBatches = (
   batchSize: number,
   eligible: Statement.Fragment,
 ) => [
-  ...["scient_fork_frozen_items", "scient_fork_history", "scient_fork_spans"].map((name) => {
+  ...forkTables.map((name) => {
     const key = sql(name === "scient_fork_spans" ? "base" : "position");
     return sql`DELETE FROM ${sql(name)} WHERE thread_id=${threadId}
       AND ${key} IN (SELECT ${key} FROM ${sql(name)} WHERE thread_id=${threadId} LIMIT ${batchSize})
       AND ${threadId} IN (${eligible}) RETURNING 1 AS purged`;
   }),
-  sql`DELETE FROM scient_fork_inherited_activity WHERE thread_id=${threadId}
+  sql`DELETE FROM ${sql(activityTable)} WHERE thread_id=${threadId}
       AND ${threadId} IN (${eligible}) RETURNING 1 AS purged`,
 ];
 
@@ -68,4 +77,45 @@ export const scientHandoffShownThreads = (sql: SqlClient.SqlClient) => sql`
   WHERE body_id IS NULL AND fork_position IS NOT NULL
   UNION
   SELECT view_thread_id FROM scient_handoff_history_ranges
+`;
+
+/**
+ * Discovery walks from every live owner to its sources once on a reader.
+ * On the writer, invert the same edges for just the candidate. UNION breaks
+ * cycles, and a deleted intermediate owner can itself still have a live viewer.
+ * Handoffs and pending merge-backs are roots, not recursive edges.
+ */
+export const scientBatchGraph = (sql: SqlClient.SqlClient, threadId: string) => sql`
+  WITH RECURSIVE candidate(thread_id) AS (SELECT ${threadId}),
+  owners(thread_id) AS (
+    SELECT thread_id FROM candidate
+    UNION
+    SELECT fork.thread_id FROM owners o
+    JOIN orchestration_v2_projection_threads fork
+      ON json_extract(fork.payload_json,'$.forkedFrom.threadId') = o.thread_id
+    WHERE CASE WHEN json_valid(fork.payload_json) THEN json_extract(fork.payload_json,'$.forkedFrom.type') END='run'
+    UNION
+    SELECT history.thread_id FROM owners o
+    JOIN scient_fork_history history ON history.source_thread_id=o.thread_id
+    UNION
+    SELECT span.thread_id FROM owners o
+    JOIN scient_fork_block_sources member ON member.source_thread_id=o.thread_id
+    JOIN scient_fork_spans span ON span.block=member.block
+  ),
+  shown(thread_id) AS (
+    SELECT thread_id FROM candidate WHERE EXISTS (
+      SELECT 1 FROM owners o WHERE
+        EXISTS (SELECT 1 FROM orchestration_v2_projection_threads
+          WHERE thread_id=o.thread_id AND deleted_at IS NULL)
+        OR EXISTS (SELECT 1 FROM orchestration_v2_projection_context_transfers transfer
+          JOIN orchestration_v2_projection_threads target ON target.thread_id=transfer.target_thread_id
+          WHERE transfer.source_thread_id=o.thread_id AND transfer.type='merge_back'
+            AND transfer.status='pending' AND target.deleted_at IS NULL)
+        OR EXISTS (SELECT 1 FROM scient_handoff_history
+          WHERE source_thread_id=o.thread_id AND body_id IS NULL)
+        OR EXISTS (SELECT 1 FROM scient_handoff_history
+          WHERE view_thread_id=o.thread_id AND body_id IS NULL AND fork_position IS NOT NULL)
+        OR EXISTS (SELECT 1 FROM scient_handoff_history_ranges WHERE view_thread_id=o.thread_id)
+    )
+  )
 `;

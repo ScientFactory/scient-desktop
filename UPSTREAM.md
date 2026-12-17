@@ -777,6 +777,30 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`51c6141ec4cea07d399ae36befd7e3f4fb0b8e1d` is recorded in
+[the 2026-12-17 51c6141ec4c receipt](docs/internals/t3-upstream-sync-20261217-51c6141ec4c.md), Scient PR #1467.
+Literal merge `5bba8b21cad590cb58f9b39d7f6cf8f693f6f692` retains the 419 official commits after
+`e783df705d0` from owned base `d4d6708e321f1ca8d2b71b0ac6dc4797218414e5`.
+T3's lazy provider wrappers carry Scient's MCP session, podcast and pooled-workspace capabilities
+only when stated, so Scient's driver wrappers state them. T3's migration 150 is 159 here.
+
+The previous committed alignment through
+`e783df705d01577366c19e6bb2743c1386b07261` is recorded in
+[the 2026-12-16 e783df705d0 receipt](docs/internals/t3-upstream-sync-20261216-e783df705d0.md), Scient PR #1437.
+Literal merge `eadfb3f3016564e82c63e18e0bf650bb50112775` retains the 293 official commits after
+`ba20e03593a` from owned base `b5a1a65a8736ff04cce1bf258bf6643d58445166`.
+Keep Scient's fork and import ownership rules in both maintenance paths and carry hidden
+side-chat ancestry through switches and promotion. T3's widget migrations are 157 and 158 here.
+
+The previous committed alignment through
+`ba20e03593aacdeedf79df00619551dfe682c8bf` is recorded in
+[the 2026-12-15 ba20e03593a receipt](docs/internals/t3-upstream-sync-20261215-ba20e03593a.md), Scient PR #1422.
+Literal merge `fd39fc29d826a8c3eac9ecea11b7e5867e8fd017` retains the 111 official commits after
+`ebd704cacd7` from owned base `445ff18532c9b291f7b17f7f878a96978e192fba`.
+It adds opt-in provider updates, project-scoped Codex tool approvals, staged service
+updates and a read/unread shortcut. Scient retains its workspace save and installer handoff.
+
+The previous committed alignment through
 `ebd704cacd718e79e4d211eab29fa52c63daa8ce` is recorded in
 [the 2026-12-15 ebd704cacd7 receipt](docs/internals/t3-upstream-sync-20261215-ebd704cacd7.md), Scient PR #1414.
 Literal merge `0d1c9ff27a9f0fc4da0ab71ac1a36548298aa2e2` retains the 59 official commits after
@@ -2391,6 +2415,15 @@ Visual mode reuses the existing controlled file editor and save coordinator;
 preserve the controlled-editor export and optional save debounce rather than
 forking persistence. Its interaction host stays in the source-neutral PDF reader.
 
+The workspace pins and patches `prosemirror-view@1.42.3`. Visual creates
+thousands of block decorations on long papers. The patch skips repeated
+inline scans on sets without inline decorations and reuses the child index
+for ordered validation on large immutable parents. It affects Markdown and
+other ProseMirror views too. When upgrading, check both JS entry points,
+backwards lookups, mixed inline and block decorations, table navigation,
+and the Visual typing benchmark. Remove the patch when upstream handles
+both scans within the same interaction budget.
+
 Browser HTML-to-PDF export prints the selected live tab through its physical owner:
 `apps/desktop/src/scient/documentExport` for native desktop tabs, or the environment's
 `ServerBrowser` for streamed server tabs. Publication remains under
@@ -2622,10 +2655,23 @@ this is accepted to keep one shared rule. A keyboard selection keeps T3's left e
 LaTeX, Markdown and Compute surfaces share this through `SelectionCitationToolbar`, and
 the PDF reader through `PdfQuoteLayer`.
 
+## Finding words across PDF lines
+
+Scient keeps PDF.js Find for native and OCR text. The legacy viewer patch calls
+`ScientPdfFindController.prepareFindText` once per page before PDF.js removes
+line ends. A soft hyphen stands for a wrapped word's hyphen, so either spelling
+matches while the text layer keeps the original offsets. A zero-width space
+lets Latin text and numbers wrap into Japanese or Chinese with either query
+spacing. Explicit blank lines stop a match. PDF.js sometimes emits only one
+line end for a visual gap, which Find treats as an ordinary wrap. Keep these
+rules when updating PDF.js. Check `pdfFindController.browser.test.ts`,
+`pdfRuntime.find.browser.test.ts` and `pdfOcrFind.browser.test.ts` against the
+installed viewer.
+
 ## Typing beside an open PDF
 
-The web client's PDF.js 6.4.299 carries `patches/pdfjs-dist@6.4.299.patch`, a
-single condition in the legacy viewer that Scient imports. On every `keyup` and
+The web client's PDF.js 6.4.299 carries `patches/pdfjs-dist@6.4.299.patch`.
+It also guards a DOM update in the legacy viewer that Scient imports. On every `keyup` and
 `selectionchange` in the app, TextLayerBuilder re-appended each text layer's
 `endOfContent`. PDF.js's DrawLayer observes that move and reads
 `Selection.isCollapsed`, which forces a full layout, so typing in chat beside a long
@@ -2806,7 +2852,8 @@ When aligning, check:
   concerns the most recently used window.
 - **Window construction.** T3 changes to `createWindow` (options, load, DevTools,
   bounds persistence) apply to every app window. Keep the route and cascade
-  options, and keep DevTools opening only for the first window.
+  options. Only the first foreground development window opens DevTools. Preserve
+  quiet candidate startup and explicit activation.
 - **Persisted stores.** A T3 change to a merged store's persisted shape or
   version must keep its sync module's fields in step: `uiStateSync.ts` lists UI
   state fields, `rightPanelSync.ts` reads `byThreadKey` and
@@ -2902,9 +2949,8 @@ subagents all use it. A copy carried Scient's own thread state into every subage
 forked conversation claimed to be that fork, so `delegate_task` from a fork failed and fork, import,
 rollback and usage-limit readers misjudged the subagent. `SCIENT_DERIVED_THREAD_RESETS`
 (`scientDerivedThread.ts`) is spread after the copy inside the `derived-thread-fields` seam. It also
-resets the parent's opens, list position and snooze wake, as T3's own fork does. The seam's other
-line drops `delegatedFrom`, matching T3's open pingdotgg/t3code#30334 word for word; once T3 merges
-it, that line gives way to T3's. The field table in `scient-fork/DelegatedTaskFromFork.test.ts`
+resets the parent's opens, list position and snooze wake, as T3's own fork does. T3 now drops
+`delegatedFrom` itself. The field table in `scient-fork/DelegatedTaskFromFork.test.ts`
 decides every thread field for subagents, so an alignment that adds one fails typecheck until it
 is classified.
 
@@ -3058,6 +3104,12 @@ refusals T3 also has, the non-Git destination message, and the clean check on tr
 before a conversation-only move. Do not bring back `requireSingleCheckout` or the nested-checkout
 refusals.
 
+An explicit **Move conversation only** (`conversationOnly` on `threadHandoff.options` and
+`threadHandoff.start`, kept on the move's state for retries and Try again) packs no checkout and
+sends no Git bundle or subagent branch, so it skips that clean check and the missing-checkout
+refusal. A move without it keeps both. Clients send the flag only to a server whose options reply
+echoes it, because an older server would drop it and move the code.
+
 On the same day the owner had Accounts, connectors and WhatsApp turned on for full-access links. A
 link paired with full access gets the `whatsapp` grant (`McpOAuth.ts`), and WhatsApp tools forward
 over links with `environmentId`, as long as the caller also holds `whatsapp` on its own machine.
@@ -3178,9 +3230,53 @@ decided on 2026-12-13 that Scient opens Labs without that warning. `labsWarningA
 to `true` in `packages/contracts/src/settings.ts`, and the mobile Labs screen shows the warning
 only for a stored `false`, which Scient never writes. T3's warning code stays in place.
 
+## Stale scheduled-task edits
+
+A scheduled-task form opened before the task was paused or edited elsewhere used to save its
+old values back, turning a paused task on again. Scient's server names each task's settings
+with a `revision` (`apps/server/src/scient/scheduledTasks/ScheduledTaskRevision.ts`); runs,
+their history and a first run's thread binding leave it unchanged. Web, mobile and Nitro edits
+send it back as `expectedRevision`, and the server refuses a save whose task changed since
+(`ScheduledTaskError.reason` `changed_elsewhere`), checking again inside the write so a change
+that lands mid-save still refuses it. A save that read a since-deleted task is not found, never
+recreated. Saves without a revision, from older clients and agents, are not checked. Web and
+mobile then show the task as it is now with the user's changes kept and ask for another save;
+Nitro already merges live updates into an open form.
+
+T3 #21791 and #21792 address the same race with field patches and are not merged. When T3
+lands its version, compare it with these seams instead of keeping both: the marked
+`decodeTask`, `withStoredRevision`, `upsertNow` and `setEnabled` regions of
+`ScheduledTaskService.ts`; `revision`, `expectedRevision` and `reason` in `scheduledTask.ts`;
+and the marked save paths of `ScheduledTasksSettings.tsx`,
+`SettingsScheduledTasksRouteScreen.tsx` and Nitro's `ScheduledTasksScreen.tsx`.
+
+Tests: `ScheduledTaskService.revision.scient.test.ts`,
+`packages/contracts/src/scient/scheduledTaskRevision.test.ts`,
+`packages/client-runtime/src/scientScheduledTaskEdits.test.ts`,
+`ScheduledTasksSettings.revision.scient.browser.test.tsx`,
+`SettingsScheduledTasksRouteScreen.revision.scient.test.tsx` and Nitro's
+`scheduledTaskDraft.revision.scient.test.ts`.
+
 ## Stop holds a steer that missed its turn
 
 Since T3 #54053 every late steer follow-up names its source run, and T3 drops it once Stop reached
 that run. Scient keeps it: a steer sent before Stop, declined or arriving after the turn ended,
 waits held in its place ahead of later queued messages until Send or Resume. It never starts a run
 on a stopped thread. The seam is the `steerFollowUpOfRunId` branch of `Orchestrator.ts`.
+
+## Background activity power switches
+
+T3's Background Activity dialog offers "Pause on host low power" and "Pause on client low power",
+and its profile copy promises pauses for low power mode and for a client on battery. Nothing
+reports those signals: no web, desktop or mobile client sends `lowPowerMode` in its activity
+report, which has no battery field, and the desktop app reports the host's `lowPowerMode` as
+`unknown` (Electron exposes none). Only the desktop app reports the host's lock and battery state;
+a server started without it reports neither. The `background-activity power signals` seam in
+`apps/web/src/components/settings/BackgroundActivitySettings.tsx` shows only the host lock and
+host battery switches and describes only those pauses. The low-power settings, their presets and
+`BackgroundPolicy`'s handling stay, so stored choices round-trip and a client or host that starts
+reporting low power is honored at once; give the switch back then. Tests:
+`BackgroundActivitySettings.scient.test.ts`, the low-power cases in
+`SettingsPanels.logic.scient.test.ts` and
+`apps/server/src/background/BackgroundPolicy.scient.test.ts`. When T3 changes these switches or
+this copy, compare, then take its version and drop the seam.

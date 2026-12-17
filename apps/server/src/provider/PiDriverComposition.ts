@@ -14,14 +14,11 @@ import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   makePiDriver,
-  makePiAdapter,
-  type PiAdapterOptions,
-  piContinuationRequestsIfProvided,
   piMaintenanceResolver,
   type PiDriverEnv,
   type PiRuntimeResolution,
   type PiRuntimeResolverInput,
-} from "@t3tools/provider-pi/server";
+} from "@t3tools/provider-pi/server/driver";
 import type { PiSettings } from "@t3tools/provider-pi/settings";
 import * as Effect from "effect/Effect";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -40,7 +37,10 @@ import { makePiManagedRuntimeResolution } from "../scient/providerLifecycle/PiMa
 import { turnStartErrorKeepingReceipt } from "../orchestration-v2/scient-provider/NativeTurnReceipts.ts";
 import { buildScientAwareness } from "./ScientAwareness.ts";
 import { scientToolProjectionForProvider } from "./ScientToolProjection.ts";
-import { SCIENT_ORCHESTRATION_INSTRUCTIONS } from "./ScientProviderInstructions.ts";
+import {
+  SCIENT_ORCHESTRATION_INSTRUCTIONS,
+  scientOrchestrationSections,
+} from "./ScientProviderInstructions.ts";
 import type { ScientProviderDriver, ScientProviderInstance } from "./ScientProviderInstance.ts";
 
 const PI_DRIVER = ProviderDriverKind.make("pi");
@@ -78,25 +78,14 @@ export const mapPiTurnStartError = (
   cause: unknown,
 ): ProviderAdapterTurnStartError => turnStartErrorKeepingReceipt(PI_DRIVER, input)(cause);
 
-const scientPiAdapterOptions = {
+/** Application policy for every Pi adapter. The driver loads the adapter itself on first use. */
+export const scientPiAdapterOptions = {
   runtimeGuidance: buildPiRuntimeGuidance,
   orchestrationInstructions: SCIENT_ORCHESTRATION_INSTRUCTIONS,
+  delegateOnlyInstructions: scientOrchestrationSections(false).join("\n\n"),
   // Omit toolNameMap: Pi's MCP extension defaults to each canonical tool name.
   mapTurnStartError: mapPiTurnStartError,
 } satisfies NonNullable<PiRuntimeResolution["adapterOptions"]>;
-
-/** Native sessions use the same application policy as the production driver. */
-export const makeScientPiAdapterV2 = Effect.fn("makeScientPiAdapterV2")(function* (
-  options: Omit<PiAdapterOptions, keyof typeof scientPiAdapterOptions>,
-) {
-  const continuationRequests =
-    options.continuationRequests ?? (yield* piContinuationRequestsIfProvided);
-  return yield* makePiAdapter({
-    ...options,
-    ...scientPiAdapterOptions,
-    ...(continuationRequests === undefined ? {} : { continuationRequests }),
-  });
-});
 
 const resolvePiRuntime = Effect.fn("PiDriverComposition.resolvePiRuntime")(function* (
   input: PiRuntimeResolverInput,

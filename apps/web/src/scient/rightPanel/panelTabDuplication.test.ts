@@ -3,6 +3,7 @@ import { type EnvironmentId, type PreviewSessionSnapshot, ThreadId } from "@t3to
 import * as Cause from "effect/Cause";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { resetPreviewStateForTests, updatePreviewServerSnapshot } from "~/previewStateStore";
 import { type RightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 
 import { duplicatePanelSurface } from "./panelTabDuplication";
@@ -27,11 +28,13 @@ const session = {
 
 afterEach(() => {
   vi.clearAllMocks();
+  resetPreviewStateForTests();
   useRightPanelStore.setState({ byThreadKey: {} });
 });
 
 describe("duplicatePanelSurface", () => {
   it("opens the same page, profile and viewport beside its source", async () => {
+    updatePreviewServerSnapshot(ref, session);
     useRightPanelStore.getState().openBrowser(ref, "page-1");
     useRightPanelStore.getState().openBrowser(ref, "page-3");
     openPreviewSession.mockResolvedValue({ _tag: "Success", value: { tabId: "page-2" } });
@@ -39,7 +42,6 @@ describe("duplicatePanelSurface", () => {
       surface: previewTab as unknown as RightPanelSurface,
       threadRef: ref,
       openPreview: vi.fn(),
-      previewSessions: { "page-1": session },
       addTerminal: vi.fn(),
     });
     expect(openPreviewSession).toHaveBeenCalledWith(
@@ -57,6 +59,7 @@ describe("duplicatePanelSurface", () => {
   });
 
   it("says so when the copy could not open", async () => {
+    updatePreviewServerSnapshot(ref, session);
     openPreviewSession.mockResolvedValue({
       _tag: "Failure",
       cause: Cause.fail(new Error("closed")),
@@ -65,7 +68,6 @@ describe("duplicatePanelSurface", () => {
       surface: previewTab as unknown as RightPanelSurface,
       threadRef: ref,
       openPreview: vi.fn(),
-      previewSessions: { "page-1": session },
       addTerminal: vi.fn(),
     });
     await vi.waitFor(() => expect(addToast).toHaveBeenCalledTimes(1));

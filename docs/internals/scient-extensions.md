@@ -335,8 +335,11 @@ every successful sign-in (even to the same issuer, scopes and client, since it
 may be another account), a sign-in probe that finds the server no longer needs
 auth, and a loss of the grant (a move out of `connected` into needs-auth or
 needs-credential, for example a refresh failure, revocation or an unusable
-stored credential). Token refresh of the same grant, enable/disable, renames,
-availability changes and Test leave it unchanged. Clients key anything derived
+stored credential). If OAuth storage was unavailable during agent discovery,
+the next eligible delivery that can read it advances the revision once so the
+agent discards its empty tool list. Recovery from a false missing-sign-in
+report also advances the revision. Otherwise token refresh of the same grant,
+enable/disable, renames, availability changes and Test leave it unchanged. Clients key anything derived
 from the credential, such as a Test tool list, on `connectorId + authRevision`
 and drop results captured under an older revision. Adding the field did not
 change the file format: a record without it decodes as 0.
@@ -366,7 +369,13 @@ backed by the credential port, following MCP authorization 2025-11-25:
 6. Refresh: single-flight per connector, 60 s leeway, one forced refresh after an
    upstream 401, `invalid_grant`/`invalid_client`/`unauthorized_client` mark
    `needs-auth`; transient failures keep the connection. Rotated refresh tokens
-   are kept in memory if persisting fails.
+   are kept in memory if persisting fails. A failed read of the saved sign-in
+   because storage is unavailable leaves the connection intact, including
+   during Undo. Once the vault opens, a record that fails decryption or
+   decoding requires a new sign-in. Older versions
+   could mark an unreadable sign-in as missing. Only that specific error can
+   clear after a successful scheduled renewal for the same grant or a
+   successful Test. Other sign-in requests still require the person.
 7. Disconnect commits removal first. The person's or an agent's removal keeps the grant for
    Undo (see Removed connectors); plugin uninstall and a failed authoring rollback revoke at once,
    best-effort under RFC 7009.
@@ -565,15 +574,15 @@ connector reaches sessions issued afterwards.
 
 Adapters map the list into their native formats:
 
-| Adapter                                             | Delivery                                                                                                                                                                                                                                                    |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude                                              | additional `mcpServers` record entries (`type: "http"`)                                                                                                                                                                                                     |
-| Codex                                               | additional `config.mcp_servers.<name>` entries with `http_headers`                                                                                                                                                                                          |
-| Cursor                                              | additional `mcpServers` record entries                                                                                                                                                                                                                      |
-| OpenCode                                            | one `mcp.add` remote entry per connector                                                                                                                                                                                                                    |
-| ACP (Grok, Droid, Antigravity, fx, registry agents) | one stdio bridge entry per connector, exactly like Scient's own entry, even when the agent advertises `mcpCapabilities.http` (some ACP agents, e.g. codex-acp and pi-acp, silently drop http servers, and a receipt must never claim a delivery that fails) |
-| Pi                                                  | JSON list in the extension bootstrap; extension registers each server's tools as `<server>__<tool>`                                                                                                                                                         |
-| OMP                                                 | bootstrap list; extension registers each server's tools as `<server>__<tool>`                                                                                                                                                                               |
+| Adapter                                       | Delivery                                                                                                                                                                                                                                                    |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude                                        | additional `mcpServers` record entries (`type: "http"`)                                                                                                                                                                                                     |
+| Codex                                         | additional `config.mcp_servers.<name>` entries with `http_headers`                                                                                                                                                                                          |
+| Cursor                                        | additional `mcpServers` record entries                                                                                                                                                                                                                      |
+| OpenCode                                      | one `mcp.add` remote entry per connector                                                                                                                                                                                                                    |
+| ACP (Droid, Antigravity, fx, registry agents) | one stdio bridge entry per connector, exactly like Scient's own entry, even when the agent advertises `mcpCapabilities.http` (some ACP agents, e.g. codex-acp and pi-acp, silently drop http servers, and a receipt must never claim a delivery that fails) |
+| Pi                                            | JSON list in the extension bootstrap; extension registers each server's tools as `<server>__<tool>`                                                                                                                                                         |
+| OMP                                           | bootstrap list; extension registers each server's tools as `<server>__<tool>`                                                                                                                                                                               |
 
 Settings servers reach agents through the same per-thread resolution as the
 others (`resolveAgentTools`: project settings, then the thread's own switches,

@@ -162,6 +162,74 @@ describe("DocumentPersistenceCoordinator with an injected reconciliation", () =>
   });
 });
 
+describe("DocumentPersistenceCoordinator flushes that stop on a conflict", () => {
+  it.each(["terminal", "transient", "disconnected"] as const)(
+    "leaves a failed preparation pending through timers and reconnect (%s)",
+    async (failure) => {
+      installSaveClock();
+      const h = fixture({
+        keepLocalOverConflicts: true,
+        classifyFailure: (error) => (error === "conflict" ? "conflict" : failure),
+      });
+      h.coordinator.change("a=mine\nb=1\n");
+      h.write.mockRejectedValueOnce("failed");
+      const prepared = h.coordinator.flushNow({ stopOnConflict: true });
+      await vi.advanceTimersByTimeAsync(0);
+      h.setDisk("a=theirs\nb=1\n");
+      await vi.advanceTimersByTimeAsync(30_000);
+      h.coordinator.setConnected(false);
+      h.coordinator.setConnected(true);
+      h.coordinator.noteFreshnessHint();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(h.write).toHaveBeenCalledTimes(1);
+      expect(await prepared).toBe(false);
+      expect(h.disk().source).toBe("a=theirs\nb=1\n");
+      expect(h.coordinator.getSnapshot()).toMatchObject({
+        draftSource: "a=mine\nb=1\n",
+        pending: true,
+        error: "failed",
+      });
+      expect(await h.coordinator.flushNow({ stopOnConflict: true })).toBe(false);
+      expect(h.write).toHaveBeenCalledTimes(1);
+      void h.coordinator.flushNow();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(h.disk().source).toBe("a=mine\nb=1\n");
+      expect(h.coordinator.getSnapshot().recoverySource).toBe("a=theirs\nb=1\n");
+    },
+  );
+
+  it("verifies the failed intent before publishing a later edit", async () => {
+    installSaveClock();
+    const h = fixture();
+    h.coordinator.change("a=mine\nb=1\n");
+    h.write.mockRejectedValueOnce("failed");
+    expect(await h.coordinator.flushNow({ stopOnConflict: true })).toBe(false);
+    expect(h.coordinator.getSnapshot().publicationIntent).toBe(h.write.mock.calls[0]?.[0]);
+    h.coordinator.change("a=latest\nb=1\n");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.read).toHaveBeenCalledTimes(1);
+    expect(h.write).toHaveBeenCalledTimes(2);
+    expect(h.disk().source).toBe("a=latest\nb=1\n");
+  });
+
+  it("ends unsaved on a conflict, which then waits for the next ordinary save", async () => {
+    const h = fixture({ keepLocalOverConflicts: true });
+    h.coordinator.change("a=mine\nb=1\n");
+    h.setDisk("a=theirs\nb=1\n");
+    expect(await h.coordinator.flushNow({ stopOnConflict: true })).toBe(false);
+    expect(h.disk().source).toBe("a=theirs\nb=1\n");
+    expect(h.write).toHaveBeenCalledTimes(1);
+    // The review's step (M3): nothing is written once the flush has ended.
+    for (let turn = 0; turn < 50; turn++) await Promise.resolve();
+    expect(h.write).toHaveBeenCalledTimes(1);
+    expect(h.coordinator.getSnapshot().conflict).not.toBeNull();
+    // The next ordinary save keeps the local text, with what it replaced kept.
+    void h.coordinator.flushNow();
+    await vi.waitFor(() => expect(h.disk().source).toBe("a=mine\nb=1\n"));
+    expect(h.coordinator.getSnapshot().recoverySource).toBe("a=theirs\nb=1\n");
+  });
+});
+
 describe("DocumentPersistenceCoordinator pending-input holds", () => {
   it("defers an in-flight clean refresh and re-reads the latest disk after release", async () => {
     const firstRead = Promise.withResolvers<DocumentPersistenceReadResult>();

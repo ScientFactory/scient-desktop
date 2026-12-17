@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_CONNECTION_THREAD,
   DEFAULT_BROWSER_PROFILE_ID,
   AccountId,
   BrowserProfileId,
@@ -13,6 +14,7 @@ import {
   type AccountsSnapshot,
 } from "@t3tools/contracts";
 import { it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -25,6 +27,8 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
 import { signInStopScript } from "../signIn/detection.ts";
+import { HujiTrial, observeHujiTrial } from "../hujiDiagnostics.ts";
+import { AnalyticsService } from "../../../telemetry/AnalyticsService.ts";
 import { CredentialAnalytics } from "../../../telemetry/CredentialAnalytics.ts";
 import { BackgroundPolicy } from "../../../background/BackgroundPolicy.ts";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
@@ -220,7 +224,7 @@ const world = (
             yield* Deferred.await(gate.open);
           }
         }
-        if (request.operation === "evaluate") return { ...shown(), url } as A;
+        if (request.operation === "evaluate") return { url, ...shown() } as A;
         const other = request.tabId !== undefined && request.tabId !== "tab-fixture";
         return {
           tabId: "tab-fixture",
@@ -243,12 +247,14 @@ const world = (
     signIn: AccountSummary | { readonly find: string },
     caller: SignInCaller,
     accounts = service,
+    threadId = scope.threadId,
   ) =>
     guardedSignIn({ page: { tabId: "tab-fixture" }, signIn, caller }).pipe(
       Effect.provideService(AccountsService, accounts),
       Effect.provideService(PreviewAutomationBroker, broker),
       Effect.provideService(AgentInvocationContext, {
         ...scope,
+        threadId,
         environmentId: EnvironmentId.make("env-fixture"),
         providerSessionId: "session-fixture",
         providerInstanceId: ProviderInstanceId.make("scient"),
@@ -955,6 +961,53 @@ it.effect("a connector signs in again once its session outlived the short pause"
   }),
 );
 
+it.effect(
+  "a website sharing a university password never retries a different profile on rejection",
+  () =>
+    Effect.gen(function* () {
+      const lab = row("lab");
+      const other = row("home", {
+        details: {
+          kind: "website",
+          sites: ["example.com"],
+          username: "Fixture-User",
+          profileId: "home",
+        },
+      });
+      const membership = row("uni", {
+        details: {
+          kind: "website",
+          sites: ["example.com", "https://example.com"],
+          username: "Fixture-User",
+          institution: {
+            domain: "example.com",
+            name: "Example",
+            entityId: "https://example.com/idp",
+          },
+          passwordPeers: [
+            {
+              accountId: lab.accountId,
+              origin: "https://example.com",
+              username: "fixture-user",
+              tenant: "/",
+              profileId: "default",
+            },
+          ],
+        },
+      });
+      // The extra profile pauses sharing. Its stale password must not be tried as a fallback.
+      const { run, resolved } = world([lab, other, membership], undefined, new Set(), {
+        [lab.accountId]: "synthetic-current",
+        [other.accountId]: "synthetic-older",
+      });
+      expect(yield* run(lab, check)).toMatchObject({
+        outcome: "password-rejected",
+        accountId: lab.accountId,
+      });
+      expect(resolved).not.toContain(other.accountId);
+    }),
+);
+
 it.effect("a refused password falls back once to a copy whose password differs, once a day", () =>
   Effect.gen(function* () {
     const copy = (id: string, profileId: string) =>
@@ -1221,6 +1274,40 @@ const codeSite = (rows: Array<AccountSummary>) => {
   };
 };
 
+it.effect("only a failed connection leaves a website tab to retire on retry", () =>
+  Effect.gen(function* () {
+    for (const owner of [scope.threadId, ACCOUNT_CONNECTION_THREAD]) {
+      const login = row("retry");
+      const fixture = world([login], undefined, new Set(["click"]));
+      const run = () => fixture.run(login, { kind: "person" }, fixture.service, owner);
+      const result = yield* run();
+      expect(result.outcome).toBe("failed");
+      const { keptFailures } = yield* fixture.service.signInAttempts;
+      const previous = keptFailures.get(login.accountId);
+      expect(previous !== undefined).toBe(owner === ACCOUNT_CONNECTION_THREAD);
+      if (!previous) continue;
+      keptFailures.set(login.accountId, { ...previous, tabId: PreviewTabId.make("tab-earlier") });
+      yield* run();
+      expect(fixture.operations.filter((op) => op === "close")).toHaveLength(1);
+    }
+  }),
+);
+
+it.effect(
+  "a successful website connection closes its dialog tab but leaves browsing tabs open",
+  () =>
+    Effect.gen(function* () {
+      for (const owner of [scope.threadId, ACCOUNT_CONNECTION_THREAD]) {
+        const login = row("connected");
+        const { site, run } = codeSite([login]);
+        site.phase = "done";
+        const result = yield* run(login, { kind: "person" }, undefined, owner);
+        expect(result.outcome).toBe("signed-in");
+        expect(site.gone).toBe(owner === ACCOUNT_CONNECTION_THREAD);
+      }
+    }),
+);
+
 it.effect("a paper stopped at a code waits there; the press resumes it, one password in all", () =>
   Effect.gen(function* () {
     const rows = [row("code")];
@@ -1481,8 +1568,14 @@ const universityVisit = (
   checkSees: string,
   startAt: "idp" | "back" = "idp",
   scenario?: "correct" | "challenge" | "unanswered",
+  madeAt?: string,
 ) => {
+  const details = rows[0]?.details;
+  const huji = details?.kind === "website" && details.hujiOtp;
+  const origin = huji ? "https://idp.cc.huji.ac.il" : "https://idp.example.edu";
+  const login = origin + (huji ? "/simplesaml/module.php/hujicc/login" : "/login");
   const seen = {
+    hujiResults: [] as string[],
     phase: startAt,
     sends: 0,
     trusted: false,
@@ -1491,6 +1584,7 @@ const universityVisit = (
     corrected: false,
     closed: [] as string[],
     saved: [] as unknown[],
+    discarded: [] as string[],
     /** Whether the person tab's attempt was still registered when the tab closed. */
     attemptWhenClosed: [] as boolean[],
     /** The profile each hidden check opened in. */
@@ -1500,11 +1594,13 @@ const universityVisit = (
   };
   const fake = fakeAccounts({
     accounts: rows,
-    ...(scenario === "unanswered"
-      ? { values: { totp: "JBSWY3DPEHPK3PXP" } }
-      : scenario
-        ? { values: { password: "synthetic" } }
-        : {}),
+    ...(huji
+      ? { values: { hujiId: "123456789", hujiPin: "synthetic-pin", hujiKey: "JBSWY3DPEHPK3PXP" } }
+      : scenario === "unanswered"
+        ? { values: { totp: "JBSWY3DPEHPK3PXP" } }
+        : scenario
+          ? { values: { password: "synthetic" } }
+          : {}),
   });
   const write = (accountId: string, state: "signed-in" | "signed-out" | "needs-you") => {
     const index = rows.findIndex((account) => account.accountId === accountId);
@@ -1520,11 +1616,13 @@ const universityVisit = (
         seen.saved.push(input.details);
         return { accountId: input.accountId! };
       }),
+    discard: (_accountId, seenAt) => Effect.sync(() => void seen.discarded.push(seenAt)),
     recordCheck: (accountId, check) =>
       Effect.sync(() => write(accountId, check.state as "signed-in" | "signed-out")),
     recordUse: (entry) =>
       Effect.sync(() => {
         if (entry.savedPasswordUsed) seen.trusted = true;
+        if (entry.savedHujiUsed && entry.signInOutcome) seen.hujiResults.push(entry.signInOutcome);
         if (entry.target.type === "account" && entry.signInOutcome)
           write(
             entry.target.accountId,
@@ -1579,7 +1677,10 @@ const universityVisit = (
               ? { finalUrl: checkSees, title: "", passwordField: false, deniedText: false }
               : seen.phase === "idp"
                 ? {
-                    ...signInPage("https://idp.example.edu"),
+                    ...signInPage(origin),
+                    ...(huji
+                      ? { url: login, hujiForm: true, document: 1, submitInstance: "huji-submit" }
+                      : {}),
                     ...(seen.sends ? { refused: true } : {}),
                   }
                 : {
@@ -1601,8 +1702,7 @@ const universityVisit = (
           seen.order.push("check");
           return { tabId: "tab-check", tabs: [] } as A;
         }
-        const shown =
-          seen.phase === "idp" ? "https://idp.example.edu/login" : "https://www.nature.com/";
+        const shown = seen.phase === "idp" ? login : "https://www.nature.com/";
         // The browser's default for new tabs is Work; the sign-in's tab opened in Main. A closed
         // tab is gone from the list.
         return {
@@ -1631,7 +1731,12 @@ const universityVisit = (
   const start = Effect.gen(function* () {
     const agent = yield* AccountAgentService;
     return yield* agent.signInAsPerson(
-      { accountId: rows[0]!.accountId, threadId: scope.threadId, quietUniversity: true },
+      {
+        accountId: rows[0]!.accountId,
+        threadId: scope.threadId,
+        quietUniversity: true,
+        ...(madeAt ? { discardIfUnfinished: true, madeAt } : {}),
+      },
       EnvironmentId.make("env-fixture"),
     );
   }).pipe(
@@ -1664,10 +1769,18 @@ it.effect("the quiet RPC completes without opening a closed tab, or hands back t
     const returned = universityVisit(connected(), "https://www.nature.com/", "back");
     expect(yield* returned.start).toMatchObject({ finished: true, threadId: scope.threadId });
     expect(returned.seen.closed).toContain("tab-person");
-    const failed = universityVisit(connected(), "https://idp.example.edu/login", "back");
+    const failed = universityVisit(
+      connected(),
+      "https://idp.example.edu/login",
+      "back",
+      undefined,
+      iso(7),
+    );
     expect(yield* Effect.flip(failed.start)).toMatchObject({
       message: "Couldn't confirm the sign-in.",
     });
+    // regression: the row as the sign-in found it went, renamed since it was made or not.
+    expect(failed.seen.discarded).toEqual([iso(7)]);
     expect(failed.seen.closed).toContain("tab-person");
     const form = universityVisit(connected(), "https://www.nature.com/");
     expect(yield* form.start).toEqual({ threadId: scope.threadId, tabId: "tab-person" });
@@ -1721,12 +1834,35 @@ it.effect(
     Effect.gen(function* () {
       const rows = connected("password");
       const visit = universityVisit(rows, "https://www.nature.com/", "idp", "correct");
-      expect((yield* visit.run).outcome).toBe("signed-in");
+      // No correction reached the desktop capture. The session and the password have separate outcomes.
+      expect(yield* visit.run).toMatchObject({ outcome: "signed-in", passwordUpdate: "ambiguous" });
       expect(visit.seen.opened[0]).toBe(false);
       expect(visit.seen.reveals).toEqual(["tab-person"]);
       expect(visit.seen).toMatchObject({ sends: 1, corrected: true, trusted: false });
       expect(visit.continued()).toBe(true);
     }),
+);
+
+it.effect("a manual finish after HUJI refusal proves the session only", () =>
+  Effect.gen(function* () {
+    const base = university("handback", "https://idp.cc.huji.ac.il/entity");
+    if (base.details.kind !== "website") throw new Error("fixture");
+    const field = { source: { type: "scient" as const } };
+    const visit = universityVisit(
+      [
+        {
+          ...base,
+          details: { ...base.details, username: "reader@example.org", hujiOtp: 60 },
+          secrets: { hujiId: field, hujiPin: field, hujiKey: field },
+        },
+      ],
+      "https://www.nature.com/",
+      "idp",
+      "correct",
+    );
+    expect((yield* visit.run).outcome).toBe("signed-in");
+    expect(visit.seen).toMatchObject({ sends: 1, hujiResults: ["code-rejected"], trusted: false });
+  }),
 );
 
 it.effect("a link back that the check can't confirm is no sign-in", () =>
@@ -1806,6 +1942,7 @@ const typedVisit = (
   });
   const kept: string[] = [];
   const removed: string[] = [];
+  const recorded: Array<number | undefined> = [];
   let attemptId = "";
   let look = 0;
   const service = AccountsService.of({
@@ -1818,12 +1955,8 @@ const typedVisit = (
         kept.push(Redacted.value(candidate.password));
         return "kept" as const;
       }),
-    recordUse: () => Effect.void,
-    remove: (accountId) =>
-      Effect.sync(() => {
-        removed.push(accountId);
-        return { removalId: "synthetic-removal" };
-      }),
+    recordUse: (entry) => Effect.sync(() => void recorded.push(entry.since)),
+    discard: (accountId, seenAt) => Effect.sync(() => void removed.push(`${accountId} ${seenAt}`)),
     setAttempt: (attempt) =>
       Effect.sync(() => {
         attemptId = attempt.attemptId;
@@ -1864,7 +1997,7 @@ const typedVisit = (
   const run = guardedSignIn({ signIn: rows[0]!, caller }).pipe((effect) =>
     withFixture(effect, service, broker),
   );
-  return { run, kept, removed, send, attempts: fake.attempts };
+  return { run, kept, removed, recorded, send, attempts: fake.attempts };
 };
 
 it.effect("keeps the one password typed on a sign-in page that then hands back", () =>
@@ -2014,14 +2147,20 @@ it.effect("a row made for a sign-in that never finished goes again", () =>
       {},
       {
         kind: "person",
-        discardIfUnfinished: true,
+        discardIfUnfinished: "as-it-was-made",
       },
     );
     expect((yield* visit.run).outcome).toBe("needs-user");
-    expect(visit.removed).toEqual(["acc_fixture_typed"]);
+    // regression: the row as it was after the sign-in went, an edit made meanwhile included.
+    expect(visit.removed).toEqual(["acc_fixture_typed as-it-was-made"]);
+    // regression: a check that saw it signed in before this attempt was written over, and it went.
+    expect(visit.recorded).toEqual([0]);
+    yield* TestClock.adjust("1 second");
     const kept = typedVisit([signInPage(), publicPage], {}, { kind: "person" });
     yield* kept.run;
     expect(kept.removed).toEqual([]);
+    // Any other row's earlier sign-in is no news: only one since the attempt began stands.
+    expect(kept.recorded[0]).toBeGreaterThan(0);
   }),
 );
 
@@ -2291,6 +2430,357 @@ it.effect("a returned university form stays private and editable until the perso
   }),
 );
 
+it.effect("guided HUJI setup only saves after its own submission succeeds", () =>
+  Effect.gen(function* () {
+    const origin = "https://idp.cc.huji.ac.il";
+    const known = university("trial", origin + "/entity");
+    if (known.details.kind !== "website") throw Error("fixture");
+    const fresh = { ...known, details: { ...known.details, sites: ["huji.ac.il"] } };
+    // The same login with an ordinary password beside the codes.
+    const withPassword = {
+      ...fresh,
+      details: { ...fresh.details, username: "old@mail.huji.ac.il" },
+      secrets: { password: { source: { type: "scient" as const } } },
+    };
+    for (const scenario of [
+      "accepted",
+      "already-signed-in",
+      "with-password",
+      "declined",
+      "returned",
+      "existing",
+      "manual",
+      "challenge",
+      "broken",
+      "limited",
+    ]) {
+      const saved: string[] = [];
+      const accepted = ["accepted", "already-signed-in", "with-password"].includes(scenario);
+      const base = scenario === "with-password" ? withPassword : accepted ? fresh : known;
+      const attempt = world([base], undefined, new Set(), undefined, "incognito", () => {
+        const sent = attempt.operations.includes("click");
+        return scenario === "existing" || (sent && accepted)
+          ? { ...signedInPage, origin, document: 2 }
+          : {
+              ...signInPage(origin),
+              url: origin + "/simplesaml/module.php/hujicc/login",
+              hujiForm: scenario === "manual" ? undefined : true,
+              submitInstance: "huji-submit",
+              ...(scenario === "challenge" ? { challenge: "captcha" as const } : {}),
+              ...(scenario === "broken" ? { broken: true as const } : {}),
+              ...(scenario === "limited" ? { limited: true as const } : {}),
+              document: sent ? 2 : 1,
+              refused: sent && scenario !== "returned",
+              ...(sent ? { notice: "synthetic private notice" } : {}),
+            };
+      });
+      const caller: SignInCaller = {
+        kind: "person",
+        hujiSetup: {
+          id: "123456789",
+          updatedAt: base.updatedAt,
+          pin: "1234",
+          key: "otpauth://totp/HUJI?secret=JBSWY3DPEHPK3PXP&period=60",
+          sample: "",
+          email: "reader@mail.huji.ac.il",
+        },
+      };
+      const events: unknown[] = [];
+      const analytics = AnalyticsService.of({
+        recordOwners: () => Effect.void,
+        flush: Effect.void,
+        record: (name, properties) =>
+          Effect.sync(() => {
+            events.push({ name, properties });
+            return true;
+          }),
+      });
+      const result = yield* observeHujiTrial(
+        analytics,
+        "guided",
+        Effect.gen(function* () {
+          const trial = yield* HujiTrial;
+          if (trial) {
+            trial.stage = "preflight";
+            trial.timing = "explicit";
+          }
+          return yield* attempt.run(
+            base,
+            caller,
+            AccountsService.of({
+              ...attempt.service,
+              save: (input, version) =>
+                Effect.sync(() => {
+                  expect(version).toBe(base.updatedAt);
+                  expect(input.secrets.hujiId).toEqual({ type: "scient", value: "123456789" });
+                  expect(input.details).toMatchObject({
+                    hujiOtp: 60,
+                    sites: ["huji.ac.il", origin],
+                    // regression: setup asked for the address again every time.
+                    // regression: it then named an old password, which another address opens.
+                    username:
+                      scenario === "with-password"
+                        ? "old@mail.huji.ac.il"
+                        : "reader@mail.huji.ac.il",
+                  });
+                  saved.push(input.name);
+                  return {
+                    accountId: base.accountId,
+                    account: {
+                      ...base,
+                      ...at(scenario === "already-signed-in" ? "signed-in" : "signed-out"),
+                      updatedAt: iso(1234),
+                    },
+                  };
+                }),
+            }),
+          );
+        }),
+      );
+      expect(result.outcome, scenario).toBe(accepted ? "signed-in" : "failed");
+      expect("hujiSetupVersion" in result ? result.hujiSetupVersion : undefined, scenario).toBe(
+        accepted && scenario !== "already-signed-in" ? iso(1234) : undefined,
+      );
+      const stop = new Map([
+        ["manual", "form"],
+        ["challenge", "interaction"],
+        ["broken", "loading"],
+        ["limited", "limited"],
+      ]).get(scenario);
+      const dispatched = !stop && scenario !== "existing";
+      expect(events, scenario).toEqual([
+        {
+          name: "feature.used",
+          properties: {
+            feature: "accounts.huji_trial",
+            variant: "guided",
+            timing: "explicit",
+            interval: 60,
+            outcome: accepted ? "ok" : "error",
+            stage:
+              stop ??
+              (accepted
+                ? "saved"
+                : scenario === "declined"
+                  ? "refused"
+                  : scenario === "returned"
+                    ? "form_returned"
+                    : "preflight"),
+            refusalBefore: false,
+            navigation: dispatched ? "changed" : "unknown",
+            response: !dispatched
+              ? "none"
+              : scenario === "declined"
+                ? "refusal"
+                : scenario === "returned"
+                  ? "form"
+                  : "other",
+          },
+        },
+      ]);
+      if (stop) {
+        expect(result).toMatchObject({
+          hujiTrialStop: stop,
+          message: expect.stringContaining("No code was sent"),
+        });
+        expect(attempt.operations).not.toContain("type");
+      } else expect(result).not.toHaveProperty("hujiTrialStop");
+      if (scenario === "manual") {
+        expect(attempt.operations.filter((op) => op === "evaluate").length).toBeLessThan(6);
+        expect(result).toMatchObject({ message: expect.stringContaining("With OTP") });
+      }
+      if (scenario === "declined") {
+        expect(result).toMatchObject({ message: expect.stringContaining("couldn’t tell") });
+        const retry = yield* Effect.result(attempt.run(base, caller));
+        expect(retry._tag).toBe("Failure");
+        if (retry._tag === "Failure") expect(retry.failure.message).toContain("Wait a minute");
+      }
+      expect(saved).toHaveLength(accepted ? 1 : 0);
+      expect(attempt.operations.filter((op) => op === "click")).toHaveLength(
+        scenario === "existing" || stop ? 0 : 1,
+      );
+      expect(attempt.operations).toContain("close");
+    }
+  }),
+);
+it.effect(
+  "a verified HUJI setup waits for a fresh code in the account profile and rechecks changes",
+  () =>
+    Effect.gen(function* () {
+      const origin = "https://idp.cc.huji.ac.il";
+      const base = university("afterSetup", origin + "/entity");
+      if (base.details.kind !== "website") throw Error("fixture");
+      const field = { source: { type: "scient" as const } };
+      for (const scenario of [
+        "success",
+        "ordinary",
+        "edited",
+        "signed-out",
+        "signed-out-late",
+        "click-timeout",
+        "stale",
+        "signed-out-before",
+      ]) {
+        const period = scenario === "success" ? 30 : 60;
+        const start = yield* Clock.currentTimeMillis;
+        const account: AccountSummary = {
+          ...base,
+          ...at("signed-out"),
+          details: { ...base.details, hujiOtp: period },
+          secrets: { hujiId: field, hujiPin: field, hujiKey: { ...field, verifiedAt: iso(start) } },
+        };
+        const rows = [account];
+        if (scenario === "signed-out-before")
+          rows[0] = { ...account, signIn: { state: "signed-out", by: "action", at: iso(start) } };
+        const attempt = world(
+          rows,
+          undefined,
+          new Set(scenario === "click-timeout" ? ["click"] : []),
+          undefined,
+          "default",
+          () =>
+            attempt.operations.includes("click")
+              ? {
+                  ...signedInPage,
+                  origin,
+                  document: 2,
+                  finalUrl: "https://www.nature.com/",
+                  title: "",
+                  passwordField: false,
+                  deniedText: false,
+                }
+              : {
+                  ...signInPage(origin),
+                  url: origin + "/simplesaml/module.php/hujicc/login",
+                  hujiForm: true,
+                  submitInstance: "huji-submit",
+                  document: 1,
+                },
+        );
+        let signedOut = false;
+        const service = AccountsService.of({
+          ...attempt.service,
+          signOutsSince: () =>
+            Effect.sync(() =>
+              signedOut || (scenario === "signed-out-late" && attempt.operations.includes("click"))
+                ? [{ profileId: DEFAULT_BROWSER_PROFILE_ID, site: "huji.ac.il" }]
+                : [],
+            ),
+          resolveSecrets: () =>
+            Effect.succeed({
+              hujiId: Redacted.make("123456789"),
+              hujiPin: Redacted.make("1234"),
+              hujiKey: Redacted.make("JBSWY3DPEHPK3PXP"),
+            }),
+        });
+        const caller = {
+          kind: "person",
+          ...(scenario === "ordinary"
+            ? {}
+            : { hujiSetupVersion: scenario === "stale" ? iso(10) : account.updatedAt }),
+          onInteraction: () => Effect.void,
+        } as const;
+        if (scenario === "stale" || scenario === "signed-out-before") {
+          expect((yield* Effect.flip(attempt.run(account, caller, service))).reason).toBe(
+            "conflict",
+          );
+          expect(attempt.operations).toEqual([]);
+          continue;
+        }
+        const signing = yield* attempt.run(account, caller, service).pipe(Effect.forkChild);
+        const interval = period * 1000;
+        yield* TestClock.adjust(interval - (start % interval) - 1);
+        expect(attempt.operations).toContain("evaluate");
+        expect(attempt.operations).not.toContain("type");
+        expect(rows[0]?.signIn?.state).toBe("signed-out");
+        if (scenario === "edited") rows[0] = { ...account, updatedAt: iso(500) };
+        if (scenario === "signed-out") signedOut = true;
+        yield* TestClock.adjust(1);
+        const result = yield* Fiber.join(signing);
+        if (scenario === "click-timeout") {
+          expect(result).toMatchObject({ outcome: "needs-user", pending: true });
+          expect(attempt.operations.filter((op) => op === "click")).toHaveLength(1);
+          expect(attempt.operations).not.toContain("close");
+          expect(rows[0]?.signIn?.state).not.toBe("signed-in");
+          continue;
+        }
+        const success = scenario === "success" || scenario === "ordinary";
+        expect(result.outcome, scenario).toBe(success ? "signed-in" : "failed");
+        expect(attempt.operations.filter((op) => op === "click")).toHaveLength(
+          success || scenario === "signed-out-late" ? 1 : 0,
+        );
+        if (success) expect(rows[0]?.signIn?.state).toBe("signed-in");
+        else if (scenario === "signed-out-late") {
+          expect(attempt.operations).toContain("accountClearCookies");
+          expect(rows[0]?.signIn?.state).toBe("signed-out");
+        } else expect(attempt.operations).not.toContain("type");
+      }
+    }),
+);
+
+it.effect("a refused HUJI code records a code rejection without another password attempt", () =>
+  Effect.gen(function* () {
+    const origin = "https://idp.cc.huji.ac.il";
+    const base = university("codes", origin + "/entity");
+    if (base.details.kind !== "website") throw new Error("fixture");
+    const field = { source: { type: "scient" as const } };
+    const codes = { hujiId: field, hujiPin: field, hujiKey: field };
+    const rows: AccountSummary[] = [
+      {
+        ...base,
+        details: { ...base.details, username: "reader@example.org", hujiOtp: 60 as const },
+        secrets: codes,
+      },
+      row("copy"),
+    ];
+    const attempt = world(rows, undefined, new Set(), undefined, "default", () => ({
+      ...signInPage(origin),
+      url: origin + "/simplesaml/module.php/hujicc/login",
+      hujiForm: true,
+      submitInstance: "huji-submit",
+      document: 1,
+      refused: true,
+    }));
+    const reads: string[][] = [];
+    const recorded: Array<Parameters<AccountsService["Service"]["recordUse"]>[0]> = [];
+    const service = AccountsService.of({
+      ...attempt.service,
+      recordUse: (entry, message, wait) => {
+        recorded.push(entry);
+        return attempt.service.recordUse(entry, message, wait);
+      },
+      resolveSecrets: (id, fields) =>
+        Effect.sync(() => {
+          expect(id).toBe(base.accountId);
+          reads.push([...fields]);
+          return {
+            hujiId: Redacted.make("123456789"),
+            hujiPin: Redacted.make("synthetic-pin"),
+            hujiKey: Redacted.make("JBSWY3DPEHPK3PXP"),
+          };
+        }),
+    });
+    for (const caller of [paper("user"), { kind: "check" } as const]) {
+      expect(yield* attempt.run(rows[0]!, caller, service)).toMatchObject({ block: "needs-you" });
+    }
+    expect(reads).toEqual([]);
+    yield* TestClock.adjust("60 seconds");
+    rows[0] = { ...rows[0]!, secrets: { ...codes, hujiKey: { ...field, verifiedAt: iso(0) } } };
+    yield* attempt.run(rows[0]!, paper("user"), service);
+    expect(rows[0]?.signIn?.state).toBe("code-rejected");
+    for (const caller of [paper("user"), { kind: "check" } as const]) {
+      expect(yield* attempt.run(rows[0]!, caller, service)).toMatchObject({
+        block: "code-rejected",
+      });
+    }
+    expect(recorded).toContainEqual(
+      expect.objectContaining({ savedHujiUsed: true, signInOutcome: "code-rejected" }),
+    );
+    expect(reads).toEqual([["hujiId", "hujiPin", "hujiKey"]]);
+    expect(attempt.operations.filter((op) => op === "click")).toHaveLength(1);
+  }),
+);
+
 it.effect("a sign-in page's words keep no number, email or username, in any script", () =>
   Effect.gen(function* () {
     const said = (notice: string, username = "Fixture-User") => {
@@ -2317,5 +2807,65 @@ it.effect("a sign-in page's words keep no number, email or username, in any scri
     // Redacted whole, then cut: the detector leaves the cut to this.
     const kept = yield* said(`${"x".repeat(190)} fixture.user@mail.example.edu`);
     expect(kept).toBe(`${"x".repeat(190)} …`);
+  }),
+);
+
+it.effect("an expired HUJI session renews only with verified codes and renewal enabled", () =>
+  Effect.gen(function* () {
+    const origin = "https://idp.cc.huji.ac.il";
+    yield* TestClock.adjust("30 seconds");
+    const base = university("renewHUJI", origin + "/entity");
+    if (base.details.kind !== "website") throw Error("fixture");
+    const field = { source: { type: "scient" as const } };
+    const account: AccountSummary = {
+      ...base,
+      details: { ...base.details, hujiOtp: 30 },
+      secrets: { hujiId: field, hujiPin: field, hujiKey: { ...field, verifiedAt: iso(0) } },
+      signIn: { state: "signed-out", at: iso(0), by: "look" },
+    };
+    const rows = [account];
+    const attempt = world(rows, undefined, new Set(), undefined, "default", () =>
+      attempt.operations.includes("click")
+        ? {
+            ...signedInPage,
+            origin,
+            document: 2,
+            // The independent library check must also reach the publisher.
+            finalUrl: "https://www.nature.com/",
+            title: "",
+            passwordField: false,
+            deniedText: false,
+          }
+        : {
+            ...signInPage(origin),
+            url: origin + "/simplesaml/module.php/hujicc/login",
+            hujiForm: true,
+            submitInstance: "huji-submit",
+            document: 1,
+          },
+    );
+    const service = AccountsService.of({
+      ...attempt.service,
+      signInFactors: Effect.succeed({ [account.accountId]: "none" }),
+      resolveSecrets: (_id, fields) =>
+        Effect.sync(() => {
+          expect(fields).toEqual(["hujiId", "hujiPin", "hujiKey"]);
+          return {
+            hujiId: Redacted.make("123456789"),
+            hujiPin: Redacted.make("1234"),
+            hujiKey: Redacted.make("JBSWY3DPEHPK3PXP"),
+          };
+        }),
+    });
+    const caller = { kind: "renewal" } as const;
+    expect(
+      yield* attempt.run(account, caller, {
+        ...service,
+        renewAutomatically: Effect.succeed(false),
+      }),
+    ).toMatchObject({ block: "renewal-off" });
+    expect(attempt.operations).not.toContain("click");
+    expect(yield* attempt.run(account, caller, service)).toMatchObject({ outcome: "signed-in" });
+    expect(attempt.operations.filter((op) => op === "click")).toHaveLength(1);
   }),
 );

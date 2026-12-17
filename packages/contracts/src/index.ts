@@ -174,6 +174,10 @@ export * from "./previewAutomation.ts";
 export * from "./previewCapture.ts";
 export * from "./usage.ts";
 export * from "./scheduledTask.ts";
+// SCIENT-FORK:START — scheduled task revisions (new file, no upstream edits).
+export * from "./scient/scheduledTaskRevision.ts";
+// SCIENT-FORK:END
+export * from "./homeWidget.ts";
 export * from "./milestones.ts";
 export * from "./workflow.ts";
 export * from "./worktreeMcp.ts";

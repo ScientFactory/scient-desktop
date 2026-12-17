@@ -10,6 +10,8 @@ import { formatRelativeTimeLabel } from "~/timestampFormat";
 
 export interface SignInKeyRow {
   readonly accountId: string;
+  /** An active server sign-in already owns this login. */
+  readonly signingIn?: boolean;
   readonly username: string;
   /** The profile it belongs to, named only where that tells rows apart. */
   readonly profile?: string | undefined;
@@ -191,7 +193,7 @@ export function SignInKey({
                     type="button"
                     size="xs"
                     variant="outline"
-                    disabled={busy}
+                    disabled={busy || row.signingIn}
                     aria-label={gt`Fill ${{ account: rowLabel(row, messages) }}`}
                     onClick={() => onFill(row.accountId)}
                   >

@@ -1,3 +1,9 @@
+import {
+  activePreviewWindow,
+  deferAgentFocusReturn,
+  previewOwner,
+  returnPreviewFocus,
+} from "../scient/multiWindow/previewHostWindows.ts";
 // CDP input follows shared window focus; send directly to unfocused guests to avoid typing into the app.
 
 import * as Effect from "effect/Effect";
@@ -140,6 +146,23 @@ const releaseObject = (debuggee: Electron.Debugger, objectId?: string, sessionId
   debuggee.sendCommand("Runtime.releaseObject", { objectId }, sessionId).catch(() => {});
 };
 
+const HOST_COMPOSITION = "globalThis.__t3PreviewComposition";
+
+/** A first press may arrive mid-composition, before we have ever captured focus. */
+export const trackHostComposition = (host: Electron.WebContents) =>
+  host.executeJavaScript(`(() => {
+    const finish = () => {
+      ${HOST_COMPOSITION}?.resolve();
+      delete ${HOST_COMPOSITION};
+    };
+    document.addEventListener("compositionstart", () => {
+      finish();
+      ${HOST_COMPOSITION} = Promise.withResolvers();
+    }, true);
+    document.addEventListener("compositionend", finish, true);
+    document.addEventListener("blur", finish, true);
+  })()`);
+
 /** Host focus shared by the presses in flight in one window, so a later press keeps the field an earlier one saved. */
 const HOST_FOCUS = "globalThis.__t3PreviewFocus";
 
@@ -148,10 +171,42 @@ const sendPointerPress = async (
   webContents: Electron.WebContents,
   dispatch: () => Promise<unknown>,
 ) => {
-  const host = webContents.hostWebContents;
-  if (!host || host.isDestroyed() || webContents.focusedFrame) return dispatch();
+  const host = previewOwner(webContents);
+  if (!host || host.isDestroyed()) return dispatch();
+  // A native guest belongs to another renderer, so document.activeElement in
+  // the app can remain on the composer after Chromium transfers keyboard focus.
+  const nativeHost = webContents.hostWebContents !== host;
+  if (nativeHost && !activePreviewWindow(webContents)) {
+    // Leave an already-focused page alone when the user switches windows.
+    if (webContents.focusedFrame || webContents.hostWebContents?.focusedFrame) return dispatch();
+    try {
+      return await dispatch();
+    } finally {
+      if (!webContents.isDestroyed() && !activePreviewWindow(webContents)) {
+        deferAgentFocusReturn(webContents, host);
+      }
+    }
+  }
+  if (nativeHost ? !host.isFocused() : webContents.focusedFrame) return dispatch();
   // Focus in a webview with a press in flight came from that press, so keep the earlier save.
-  await host.executeJavaScript(`(() => {
+  // Restoring focus cannot undo an IME commit caused by blur. Wait inside the pointer
+  // queue, but never replay a timed-out press after the user eventually finishes typing.
+  await host.executeJavaScript(`(async () => {
+    const composition = ${HOST_COMPOSITION};
+    if (composition) {
+      const field = document.activeElement;
+      let timer;
+      try {
+        await Promise.race([composition.promise, new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Text composition is still active. Retry the pointer action.")), 3000);
+        })]);
+      } finally {
+        clearTimeout(timer);
+      }
+      if (document.activeElement !== field || ${HOST_COMPOSITION}) {
+        throw new Error("The active input changed. Retry the pointer action.");
+      }
+    }
     const state = (${HOST_FOCUS} ??= { saved: null, presses: [] });
     const active = document.activeElement;
     let pressed = false;
@@ -167,6 +222,10 @@ const sendPointerPress = async (
     return await dispatch();
   } finally {
     if (!host.isDestroyed()) {
+      if (nativeHost && !webContents.isDestroyed()) {
+        if (activePreviewWindow(webContents)) returnPreviewFocus(webContents, host);
+        else deferAgentFocusReturn(webContents, host);
+      }
       // Membership check: a host reload starts a new state without this press.
       await host.executeJavaScript(`(() => {
         const state = ${HOST_FOCUS};
