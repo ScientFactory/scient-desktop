@@ -4387,6 +4387,11 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   padding: 4px 8px;
   border-bottom: 1px solid var(--border);
 }
+/* A line of their own: from a basis of zero they would fit, at no width, beside the notice. */
+.scient-latex-reader-footer:not(.scient-document-footer)[data-recovery]
+  > .scient-document-controls {
+  flex-basis: 100%;
+}
 
 /* Pilot: one height in every mode, and Rebuild and More at the same place. */
 .scient-latex-toolbar {
