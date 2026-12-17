@@ -2136,7 +2136,11 @@ The browser's own `overflow-anchor` is disabled. `latexReadingAnchor.ts` maps a
 visible line/block anchor through transactions and compensates for resized
 content above it, including formulas/fonts/images and prepended loading blocks.
 Appends below do not require correction. Caret reveal establishes a new anchor;
-zoom re-captures it. Shared visible-target hit testing accounts for margins and
+zoom re-captures it. While typing on a single-column page with no earlier page
+visible, Visual anchors the first visible line of the edited block on that page
+when the block's first line on the page is in view. This keeps changes in equation
+spacing from moving the writing line. A wheel scroll releases this anchor.
+Shared visible-target hit testing accounts for margins and
 column gutters. This resize anchor is distinct from remembered reopening position.
 
 ### Compiler page evidence

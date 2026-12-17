@@ -141,7 +141,9 @@ once the whole document is loaded. Large or complex documents can take longer; l
 is not guaranteed by a particular page count. Formulas render in the background,
 visible ones first; a formula that cannot render shows its LaTeX. Visual adjusts scrolling to
 retain the reading line as formulas, images and edited content change size.
-Complex layout and delayed restoration can still move the view.
+On a single-column page, Visual tries to hold the line you're typing on when
+the spacing above it changes. If you can still see the previous page, Visual
+keeps that page steady. Complex layouts and delayed restoration can still move the view.
 
 Use the minus and plus controls for five-percentage-point zoom steps between
 25% and 500%. Click the percentage to fit the page to the pane width; the fit

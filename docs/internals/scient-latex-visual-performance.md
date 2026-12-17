@@ -172,6 +172,10 @@ hit testing. Capturing a new anchor uses the page geometry to find visible text
 before falling back to browser hit testing. Resize deliveries share one anchor
 correction before paint and ignore blocks entirely below the reading line;
 page layout, zoom and edits above the anchor retain their correction paths.
+For typing, the anchor uses the page plan to identify the block and page.
+Only the first key needs layout to decide whether to hold that line. Paging
+reads the paper origin and block positions in the same frame so a scroll
+during a yield cannot change their relative positions.
 Paging reads repeated-table heights before writing intrinsic sizes, and checks
 footnote sizes after writing the complete group of positions.
 
