@@ -110,6 +110,8 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
       switch (event.type) {
         case "cdp": {
           const queue = inbound.get(id);
+          // SCIENT-FORK: A refused key never reaches the page, so nothing waits for its echo.
+          activities.get(id)?.answered(event.message);
           return queue ? Queue.offer(queue, event.message).pipe(Effect.asVoid) : Effect.void;
         }
         case "attached":

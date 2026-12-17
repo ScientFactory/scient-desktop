@@ -16,13 +16,13 @@ export interface PersistentOpen {
 
 const supported = (id: string) => id !== INCOGNITO_BROWSER_PROFILE_ID && !isChromeProfileId(id);
 
-/** Resolve the job once, before a profile list, approval or browser operation can suspend. */
+/**
+ * Only a request from the person's own WhatsApp chat is keyed, so it keeps its profile and tabs across
+ * a restart. Resolve it once, before a profile list, approval or browser operation can suspend.
+ */
 const keyFor = Effect.fn("AccountsAgent.keyFor")(function* (scope: AccountSessionScope) {
-  const task = scope.scheduledTaskId;
-  // This marker denies permission when a run can't be identified. It's never a durable task id.
-  if (task === UNKNOWN_RUN) return undefined;
-  // A scheduled task's preflight has no project attached. Its execution must resolve the same key.
-  if (task) return (profileId: string) => "task:" + bindingKey([task, profileId]);
+  // A scheduled task browses like any other work: in the open desktop window, else on the server.
+  if (scope.scheduledTaskId) return undefined;
   const selfJob =
     scope.selfJob ??
     (scope.runId

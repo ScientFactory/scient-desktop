@@ -998,9 +998,9 @@ const make = Effect.gen(function* () {
 
   // SCIENT-FORK:START — Scient Browser: a task's signed-in browsing stays in one persistent store.
   /**
-   * A request keyed by its server caller (task, environment and profile) browses only in the
-   * server profile store the key first used, never in the desktop's own store for that profile,
-   * whether or not a window is open. Kept across restarts; checked, never re-chosen.
+   * A request keyed by its server caller keeps its own tabs and one profile. An open desktop window
+   * draws them, with the sign-ins the person already has there. Without one they run in the server
+   * profile store the key first used, kept across restarts; checked, never re-chosen.
    */
   const persistentBindings = new PersistentBindingStore(
     NodePath.join(config.stateDir, "server-browser", "persistent-bindings.json"),
@@ -1029,7 +1029,7 @@ const make = Effect.gen(function* () {
   };
   const checkTabBinding = async (tab: ServerTab, request: PreviewAutomationRequest) => {
     const bound = bindingForRequest(tab, request);
-    if (bound) await contexts.checkBinding(bound.binding);
+    if (bound && !tab.desktop) await contexts.checkBinding(bound.binding);
   };
   /** The key's store, recorded on its first use; the profile asked for must be the one it holds. */
   const bindPersistentKey = async (key: string, requested: string | undefined) => {
@@ -1648,7 +1648,8 @@ const make = Effect.gen(function* () {
     void NodeFSP.rm(downloadDir(tab), { recursive: true, force: true }).catch(constVoid);
     reportLiveTabs();
     // SCIENT-FORK:START — Scient Browser: a task's signed-in browsing stays in one persistent store.
-    if (!reopening) tabBindings.delete(key);
+    // A window that closes leaves the session open: its next page takes the key's server store.
+    if (closeSession || !(reopening || (tab.desktop && sessionOpen(tab)))) tabBindings.delete(key);
     // SCIENT-FORK:END
     if (closeSession) {
       runFork(manager.close({ threadId: tab.threadId, tabId: tab.tabId }).pipe(Effect.ignore));
@@ -1735,13 +1736,10 @@ const make = Effect.gen(function* () {
   ): Promise<ServerTab> => {
     const adopted = adoptedPages.get(tabKey(snapshot.threadId, snapshot.tabId));
     adoptedPages.delete(tabKey(snapshot.threadId, snapshot.tabId));
-    // SCIENT-FORK:START — Scient Browser: a keyed tab is made only in its bound server store.
-    const bound = tabBindings.get(tabKey(snapshot.threadId, snapshot.tabId));
     const desktop =
-      adopted === undefined && bound === undefined && (await desktopRenders(snapshot))
+      adopted === undefined && (await desktopRenders(snapshot))
         ? await connectDesktop(snapshot)
         : null;
-    // SCIENT-FORK:END
     if (desktop) opened.push(desktop.close);
     // Attaching over CDP emulates a light scheme; a tab on System follows the desktop's.
     if (desktop) await desktop.page.emulateMedia({ colorScheme: null });
@@ -1762,7 +1760,8 @@ const make = Effect.gen(function* () {
     if (adopted === undefined && desktop === null && !isolatedContext)
       await rollovers.get(snapshot.profileId ?? "default");
     // SCIENT-FORK:END
-    // SCIENT-FORK:START — Scient Browser: a keyed tab is made only in its bound server store.
+    // SCIENT-FORK:START — Scient Browser: a keyed tab without a window is made only in its store.
+    const bound = desktop ? undefined : tabBindings.get(tabKey(snapshot.threadId, snapshot.tabId));
     const context =
       isolatedSignIns.get(snapshot.threadId) ??
       adopted?.page.context() ??
@@ -1831,10 +1830,7 @@ const make = Effect.gen(function* () {
       },
       isolatedContext,
       desktop: desktop === null ? null : { close: desktop.close },
-      // SCIENT-FORK: a keyed tab is in the server's store by design, not for want of a window.
-      desktopMissed:
-        bound === undefined &&
-        (adopted?.desktopMissed ?? (desktopChannel.available && desktop === null)),
+      desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
       openerTabId: adopted?.openerTabId,
       downloads: [],
@@ -3360,7 +3356,7 @@ const make = Effect.gen(function* () {
         }
         // SCIENT-FORK:START — A replaced store still stops capturing but exports nothing.
         const bound = tabBindingOf(tab);
-        if (bound) await contexts.checkBinding(bound.binding);
+        if (bound && !tab.desktop) await contexts.checkBinding(bound.binding);
         recording.view.signal.throwIfAborted();
         // SCIENT-FORK:END
         await Promise.all(recording.framesInFlight);
@@ -3462,9 +3458,10 @@ const make = Effect.gen(function* () {
   const retireRecording = async (tab: ServerTab, recording: Recording) => {
     // SCIENT-FORK:START — A private sign-in may have discarded it already.
     if (tab.recording !== recording) return;
-    recording.view.close();
     // SCIENT-FORK:END
     tab.recording = null;
+    // SCIENT-FORK: Closing the view calls back here, so the recording is already gone.
+    recording.view.close();
     await settleScreencasts([
       recording.session.detach().catch(constVoid),
       recording.encoder.close().catch(constVoid),
@@ -3633,7 +3630,7 @@ const make = Effect.gen(function* () {
                   }),
                 ),
               )) ?? undefined);
-        // A desktop tab assigned earlier cannot stand in for a background session.
+        // Another request's tab can't stand in for this one's.
         const key = persistentKeyOf(input);
         if (current && key !== undefined) {
           if (!request.tabIdExplicit && tabBindingOf(current)?.key !== key)
@@ -3657,7 +3654,7 @@ const make = Effect.gen(function* () {
         const open = input as PreviewAutomationOpenInput;
         const url = open.url === undefined ? undefined : normalizePreviewUrl(open.url);
         const reuse = open.reuseExistingTab ?? true;
-        // SCIENT-FORK:START — Scient Browser: a keyed open uses only the key's bound server store.
+        // SCIENT-FORK:START — Scient Browser: a keyed open keeps the key's profile and tabs.
         const persistentKey = persistentKeyOf(input);
         const binding =
           persistentKey === undefined
@@ -3736,7 +3733,7 @@ const make = Effect.gen(function* () {
                 reveal: false,
                 automationOwner: request.agentSessionId,
                 // SCIENT-FORK:START — Scient Browser: a keyed open uses only the key's bound server store.
-                ...(binding === undefined ? {} : { headless: true, binding }),
+                ...(binding === undefined ? {} : { binding }),
                 // SCIENT-FORK:END
               },
               { reclaimIdleSlot: true },
@@ -3865,9 +3862,9 @@ const make = Effect.gen(function* () {
       }
     }
     const tab = await requireTab(request);
-    // SCIENT-FORK:START — A streamed gesture reserves control synchronously like
-    // an explicit takeover. Only the former can expire, and only the owner can
-    // release it with a new snapshot. Drain the viewer before generating new refs.
+    // SCIENT-FORK:START — A person at a streamed view reserves control synchronously. It
+    // expires once they pause or leave, and only the owner can release it with a new
+    // snapshot. Drain the viewer before generating new refs.
     const assertCurrent = writeGuard(tab, request);
     // Internal history bookkeeping, load waits and expected-value cleanup are safe
     // while the private viewer edits. Only an actual inspection can resume sign-in.
@@ -4967,7 +4964,7 @@ const make = Effect.gen(function* () {
             lastFrameData = null;
             const stopping = viewer.pause();
             const releasing =
-              // SCIENT-FORK:START — Hiding a page ends a gesture, never a manual takeover.
+              // SCIENT-FORK:START — Hiding a page leaves it. Only a tab with no agent stays the person's.
               tab.temporaryViewer === viewer
                 ? viewer.returnControl().catch(constVoid)
                 : tab.control.controller === viewer.id
@@ -5026,8 +5023,8 @@ const make = Effect.gen(function* () {
           if (!message) return;
           try {
             if (message.type === "takeControl") {
-              // SCIENT-FORK:START — Never replace another person's lease or an explicit
-              // takeover with an automatic one. Reserve before the incoming press queues.
+              // SCIENT-FORK:START — Never replace another person's lease with an automatic one.
+              // Reserve before the incoming press queues.
               const temporary = message.temporary === true;
               if (
                 temporary &&
@@ -5040,10 +5037,12 @@ const make = Effect.gen(function* () {
                 return;
               }
               const taking = tab.control.take(viewer.id);
-              if (temporary) {
+              // Taking over an agent's tab ends by itself, like any gesture: nobody has to hand it
+              // back. The button alone says nothing about what comes next, so it waits longer.
+              if (tab.control.agentId !== null) {
                 tab.temporaryViewer = viewer;
-                tab.human.input();
-              } else if (tab.temporaryViewer === viewer) tab.temporaryViewer = null;
+                tab.human.input(temporary ? {} : { editable: true });
+              }
               // SCIENT-FORK:END
               broadcastControl(tab);
               await taking;
@@ -5228,12 +5227,7 @@ const make = Effect.gen(function* () {
 
   const clearProfile = (profileId: string) =>
     Effect.tryPromise({
-      // SCIENT-FORK:START — Reset scheduled bindings only after an explicit successful Clear.
-      try: async () => {
-        await contexts.clearProfile(profileId);
-        await persistentBindings.resetSchedules(profileId);
-      },
-      // SCIENT-FORK:END
+      try: () => contexts.clearProfile(profileId),
       catch: (cause) => new PreviewClearProfileError({ profileId, cause }),
     });
 
@@ -5561,10 +5555,7 @@ const make = Effect.gen(function* () {
     ),
     closeProfile: Effect.fn("ServerBrowser.closeProfile")((profileId: string) =>
       Effect.tryPromise({
-        try: async () => {
-          await reopenProfileTabs(profileId);
-          await persistentBindings.resetSchedules(profileId);
-        },
+        try: () => reopenProfileTabs(profileId),
         catch: (cause) => new ProfileCookiesError({ profileId, cause }),
       }),
     ),

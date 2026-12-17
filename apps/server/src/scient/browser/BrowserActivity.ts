@@ -100,7 +100,7 @@ const PRELOAD = `(() => {
   }
 })()`;
 
-type Dispatch = { kind: "keydown" | "pointerdown"; stamp: number };
+type Dispatch = { kind: "keydown" | "pointerdown"; stamp: number; id?: number };
 
 /** One instance per debugger connection. Both the installed Chrome relay and the
  * desktop WebSocket see the actual Playwright dispatches, including individual keys.
@@ -141,7 +141,7 @@ export class BrowserActivity {
       params?: Record<string, unknown>;
     };
     try {
-      const params = this.command(command.method, command.params ?? {});
+      const params = this.command(command.method, command.params ?? {}, command.id);
       return { message: params === command.params ? raw : JSON.stringify({ ...command, params }) };
     } catch (error) {
       return {
@@ -157,8 +157,19 @@ export class BrowserActivity {
     }
   }
 
+  /** A key the page refused leaves no event behind, so the next key is the person's. */
+  answered(raw: string) {
+    const key = this.pendingKey;
+    if (key?.id === undefined || !raw.includes('"error"')) return;
+    const answer = JSON.parse(raw) as { id?: number; error?: unknown };
+    if (answer.id !== key.id || !answer.error) return;
+    this.pendingKey = undefined;
+    const index = this.sent.indexOf(key);
+    if (index >= 0) this.sent.splice(index, 1);
+  }
+
   /** Key/button releases finish an already dispatched press. Never strand the modifiers. */
-  command(method: string, params: Record<string, unknown>) {
+  command(method: string, params: Record<string, unknown>, id?: number) {
     if (!this.human) return params;
     const type = params.type;
     if (
@@ -176,7 +187,7 @@ export class BrowserActivity {
           : undefined;
     if (!kind) return params;
     const stamp = Date.now();
-    const dispatch = { kind, stamp } as const;
+    const dispatch: Dispatch = { kind, stamp, ...(id === undefined ? {} : { id }) };
     if (this.desktop && kind === "keydown") this.pendingKey = dispatch;
     this.sent.push(dispatch);
     if (this.sent.length > 16) this.sent.shift();

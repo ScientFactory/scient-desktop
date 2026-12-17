@@ -43,15 +43,12 @@ const setup = (
     const { privateSignIns } = yield* service.signInAttempts;
     if (kind === "self")
       privateSignIns.jobs([{ threadId, runId, self: "own-chat", storeId: "linked-owner" }]);
-    const key =
-      kind === "scheduled"
-        ? 'task:["daily-report","default"]'
-        : JSON.stringify([
-            "self",
-            projectId,
-            privateSignIns.jobTag({ threadId, runId }),
-            profileId,
-          ]);
+    const key = JSON.stringify([
+      "self",
+      projectId,
+      privateSignIns.jobTag({ threadId, runId }),
+      profileId,
+    ]);
     const calls: PreviewAutomationInvokeInput[] = [];
     const issued: string[] = [];
     const invoke = <A>(request: PreviewAutomationInvokeInput) =>
@@ -142,49 +139,50 @@ const setup = (
     return { service, layer, calls, issued, key, accountId };
   });
 
-it.effect.each(["scheduled", "self"] as const)(
-  "keeps %s session exports, checks and discovery in the same bound store",
-  (kind) =>
-    Effect.gen(function* () {
-      const { layer, accountId, calls, issued, key } = yield* setup(kind);
-      yield* tools.scient_account_browser_session({ url, accountId }).pipe(Effect.provide(layer));
-      expect(issued[0]).toContain("sid\tserver");
-      expect(calls.map(({ operation }) => operation)).toEqual([
-        "status",
-        "open",
-        "accountCookies",
-        "close",
-      ]);
-      const result = yield* tools.scient_account_check({ accountId }).pipe(Effect.provide(layer));
-      expect(result.state).toBe("signed-in");
-      const found = yield* tools
-        .scient_account_find_profile({ url, profileIds: [profileId] })
-        .pipe(Effect.provide(layer));
-      expect(found.best).toBe(profileId);
-      expect(calls.filter(({ operation }) => operation === "open")).toHaveLength(3);
-      for (const call of calls) {
-        if (call.operation === "status") continue;
-        expect(call.input).toMatchObject({ scientPersistentKey: key });
-        if (call.operation === "open")
-          expect(call.input).toMatchObject({ profileId, reuseExistingTab: false });
-        else expect(call.tabId).toBe("server");
-      }
-    }).pipe(Effect.scoped),
+it.effect("keeps a self-chat job's session exports, checks and discovery under its own key", () =>
+  Effect.gen(function* () {
+    const { layer, accountId, calls, issued, key } = yield* setup("self");
+    yield* tools.scient_account_browser_session({ url, accountId }).pipe(Effect.provide(layer));
+    expect(issued[0]).toContain("sid\tserver");
+    expect(calls.map(({ operation }) => operation)).toEqual([
+      "status",
+      "open",
+      "accountCookies",
+      "close",
+    ]);
+    const result = yield* tools.scient_account_check({ accountId }).pipe(Effect.provide(layer));
+    expect(result.state).toBe("signed-in");
+    const found = yield* tools
+      .scient_account_find_profile({ url, profileIds: [profileId] })
+      .pipe(Effect.provide(layer));
+    expect(found.best).toBe(profileId);
+    expect(calls.filter(({ operation }) => operation === "open")).toHaveLength(3);
+    for (const call of calls) {
+      if (call.operation === "status") continue;
+      expect(call.input).toMatchObject({ scientPersistentKey: key });
+      if (call.operation === "open")
+        expect(call.input).toMatchObject({ profileId, reuseExistingTab: false });
+      else expect(call.tabId).toBe("server");
+    }
+  }).pipe(Effect.scoped),
 );
 
-it.effect("keeps an interactive export in the user's existing desktop tab", () =>
-  Effect.gen(function* () {
-    const { layer, calls, issued } = yield* setup("interactive");
-    yield* tools.scient_account_browser_session({ url, profileId }).pipe(Effect.provide(layer));
-    expect(issued[0]).toContain("sid\tdesktop");
-    expect(calls.map(({ operation }) => operation)).toEqual(["status", "accountCookies"]);
-    expect(calls[1]?.input).toEqual({ urls: [url] });
-  }).pipe(Effect.scoped),
+// regression: a scheduled task used a background browser the person had never signed in to.
+it.effect.each(["interactive", "scheduled"] as const)(
+  "keeps an %s export in the user's existing desktop tab",
+  (kind) =>
+    Effect.gen(function* () {
+      const { layer, calls, issued } = yield* setup(kind);
+      yield* tools.scient_account_browser_session({ url, profileId }).pipe(Effect.provide(layer));
+      expect(issued[0]).toContain("sid\tdesktop");
+      expect(calls.map(({ operation }) => operation)).toEqual(["status", "accountCookies"]);
+      expect(calls[1]?.input).toEqual({ urls: [url] });
+    }).pipe(Effect.scoped),
 );
 
 it.effect("a bound job still needs the profile's permission to export cookies", () =>
   Effect.gen(function* () {
-    const { service, layer, accountId, calls, issued } = yield* setup("scheduled");
+    const { service, layer, accountId, calls, issued } = yield* setup("self");
     yield* service.setControls({ target: { type: "profile", profileId }, scriptSignIn: false });
     const denied = yield* tools
       .scient_account_browser_session({ url, accountId })
@@ -197,7 +195,7 @@ it.effect("a bound job still needs the profile's permission to export cookies", 
 
 it.effect("a refused binding never falls back to desktop cookies or cached signed-in state", () =>
   Effect.gen(function* () {
-    const { service, layer, accountId, calls, issued } = yield* setup("scheduled", "open");
+    const { service, layer, accountId, calls, issued } = yield* setup("self", "open");
     yield* service.recordCheck(accountId, { state: "signed-in", username: "synthetic-user" });
     const denied = yield* tools
       .scient_account_browser_session({ url, profileId })
@@ -241,7 +239,7 @@ it.effect("checks the binding before reading a field and again when typing", () 
       expect(request.input).toMatchObject({ scientPersistentKey: key });
     }
 
-    const refused = yield* setup("scheduled", "evaluate");
+    const refused = yield* setup("self", "evaluate");
     yield* tools
       .scient_account_fill({ accountId: refused.accountId, tabId: "desktop", field: "password" })
       .pipe(Effect.provide(refused.layer), Effect.flip);

@@ -157,8 +157,16 @@ it("drops queued work and does not type the remaining pieces after intervention"
   const started = Promise.withResolvers<void>();
   const next = Promise.withResolvers<void>();
   const typed: string[] = [];
+  const typing = { lost: new Promise<void>(() => {}), ready: () => true, stop: () => false };
+  const handle = <A>(value: A) => ({
+    asElement: () => value,
+    evaluate: async <B>(read: (value: A) => B) => read(value),
+    evaluateHandle: async () => handle(typing),
+    [Symbol.asyncDispose]: async () => {},
+  });
   const page = {
-    evaluate: async () => true,
+    evaluateHandle: async () => handle({}),
+    frames: () => [{}],
     keyboard: {
       type: async (piece: string) => {
         typed.push(piece);

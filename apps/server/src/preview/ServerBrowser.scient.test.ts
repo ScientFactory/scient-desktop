@@ -1144,7 +1144,7 @@ it.live("the agent that owns a tab still reads it while a person drives", () =>
         input: {},
       });
       expect(status.control).toMatchObject({ owner: "human", ownedByCaller: true });
-      expect(status.control?.intervention).toBeUndefined();
+      expect(status.control?.intervention).toBe("waiting");
       const snapshot = yield* broker.invoke<PreviewAutomationSnapshot>({
         scope,
         tabId,
@@ -1240,7 +1240,7 @@ it.live(
 );
 
 it.live(
-  "an owner waiting for a streamed gesture sees a leave immediately but cannot take over a manual lease",
+  "an owner waiting for a person sees them leave immediately, however they took the tab",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1276,11 +1276,23 @@ it.live(
         expect((yield* status()).control?.owner).toBe("agent");
         yield* viewer.setPaused(false);
         yield* take;
+        // regression: the Take over button kept the agent out until someone chose Hand back.
         yield* viewer.input({ type: "takeControl" });
         yield* viewer.setPaused(true);
-        expect((yield* status(true)).control?.intervention).toBeUndefined();
+        expect((yield* status(true)).control?.intervention).toBe("ready");
+        yield* resume;
+        expect((yield* status()).control?.owner).toBe("agent");
+        yield* viewer.setPaused(false);
+        using clock = vi.spyOn(performance, "now").mockReturnValue(0);
+        yield* viewer.input({ type: "takeControl" });
+        clock.mockReturnValue(14_999);
         yield* resume.pipe(Effect.flip);
         expect((yield* status()).control?.owner).toBe("human");
+        clock.mockReturnValue(15_000);
+        yield* resume;
+        expect((yield* status()).control?.owner).toBe("agent");
+        // Hand back only skips the wait.
+        yield* viewer.input({ type: "takeControl" });
         yield* viewer.input({ type: "releaseControl" });
         yield* resume;
         expect((yield* status()).control?.owner).toBe("agent");
@@ -1922,96 +1934,63 @@ const reportWorkAndHome = (browser: ServerBrowser.ServerBrowser["Service"]) =>
     });
   });
 
-it.effect(
-  "keeps a keyed task in its server profile store even when a desktop window could take it",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const browser = yield* ServerBrowser.ServerBrowser;
-        const broker = yield* Broker.PreviewAutomationBroker;
-        yield* browserHostReady;
-        yield* reportWorkAndHome(browser);
-        const events: PreviewEvent[] = [];
-        onManagerEventHandled = (event) => Effect.sync(() => events.push(event));
-        // An ordinary open is unchanged: a desktop window that takes the tab renders it.
-        desktopRendersNext = true;
-        const interactive = yield* broker.invoke<PreviewAutomationStatus>({
+it.effect("draws a keyed task in the open desktop window, and keeps its tab without one", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      yield* browserHostReady;
+      yield* reportWorkAndHome(browser);
+      const open = (input: Record<string, unknown>) =>
+        broker.invoke<PreviewAutomationStatus>({
           scope,
           operation: "open",
-          input: { reuseExistingTab: false, show: false, profileId: "profile-work" },
+          input: { reuseExistingTab: false, show: false, profileId: "profile-work", ...input },
         });
-        expect(desktopConnections).toHaveLength(1);
-        // regression: the keyed open went to the desktop's own store whenever a window was open.
-        desktopRendersNext = true;
-        const bound = yield* broker.invoke<PreviewAutomationStatus>({
-          scope,
-          operation: "open",
-          input: keyed({ reuseExistingTab: false, show: false, profileId: "profile-work" }),
-        });
-        desktopRendersNext = false;
-        expect(desktopConnections).toHaveLength(1);
-        expect(contextRequests).toEqual([{ profileId: "profile-work", isolated: false }]);
-        // Headless from its first event, so no client tries to render it in the desktop meanwhile.
-        yield* Effect.promise(() =>
-          expect
-            .poll(() =>
-              events.find((event) => event.type === "opened" && event.tabId === bound.tabId),
-            )
-            .toBeTruthy(),
-        );
-        const opened = events.find(
-          (event) => event.type === "opened" && event.tabId === bound.tabId,
-        );
-        expect(opened?.type === "opened" && opened.snapshot.headless).toBe(true);
-        expect(bound.profileWarning).toBeUndefined();
-        // The key acts only in its own tab; the desktop-rendered one is another store.
-        const desktopTab = PreviewTabId.make(interactive.tabId!);
-        const boundTab = PreviewTabId.make(bound.tabId!);
-        expect(
-          yield* refusalOf(
-            broker.invoke({ scope, tabId: desktopTab, operation: "status", input: keyed({}) }),
-          ),
-        ).toContain("This tab isn't in");
-        expect(
-          (yield* broker.invoke<PreviewAutomationStatus>({
-            scope,
-            tabId: boundTab,
-            operation: "status",
-            input: keyed({}),
-          })).tabId,
-        ).toBe(boundTab);
-        expect(
-          yield* refusalOf(
-            broker.invoke({ scope, tabId: desktopTab, operation: "snapshot", input: keyed({}) }),
-          ),
-        ).toContain("This tab isn't in");
+      desktopRendersNext = true;
+      const interactive = yield* open({});
+      // regression: a keyed task opened a background browser the person had never signed in to.
+      desktopRendersNext = true;
+      const drawn = yield* open(keyed({}));
+      expect(desktopConnections).toHaveLength(2);
+      expect(contextRequests).toEqual([]);
+      // Nobody at a window: the server's own browser takes it.
+      desktopRendersNext = false;
+      const background = yield* open(keyed({}));
+      expect(desktopConnections).toHaveLength(2);
+      expect(contextRequests).toEqual([{ profileId: "profile-work", isolated: false }]);
+      // The key acts only in the tabs it opened, wherever they are drawn.
+      const other = PreviewTabId.make(interactive.tabId!);
+      for (const operation of ["status", "snapshot", "open"] as const)
         expect(
           yield* refusalOf(
             broker.invoke({
               scope,
-              tabId: desktopTab,
-              operation: "open",
-              input: keyed({ profileId: "profile-work" }),
+              tabId: other,
+              operation,
+              input: keyed(operation === "open" ? { profileId: "profile-work" } : {}),
             }),
           ),
-        ).toContain("isn't in browser profile");
+        ).toContain("isn't one this task opened");
+      for (const { tabId } of [drawn, background]) {
+        const target = { scope, tabId: PreviewTabId.make(tabId!) };
         const reused = yield* broker.invoke<PreviewAutomationStatus>({
-          scope,
-          tabId: boundTab,
+          ...target,
           operation: "open",
           input: keyed({ profileId: "profile-work", show: false }),
         });
-        expect(reused.tabId).toBe(bound.tabId);
-        expect(contextRequests).toHaveLength(1);
-        const snapshot = yield* broker.invoke<PreviewAutomationSnapshot>({
-          scope,
-          tabId: boundTab,
-          operation: "snapshot",
-          input: keyed({}),
-        });
-        expect(snapshot).toBeTruthy();
-      }),
-    ).pipe(Effect.provide(layer)),
+        expect(reused.tabId).toBe(tabId);
+        expect(
+          yield* broker.invoke<PreviewAutomationSnapshot>({
+            ...target,
+            operation: "snapshot",
+            input: keyed({}),
+          }),
+        ).toBeTruthy();
+      }
+      expect(contextRequests).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect(
@@ -2117,21 +2096,19 @@ it.effect("honors a binding an earlier server run recorded, and records its own 
       const earlier = new PersistentBindingStore(file);
       const work = { engine: "server" as const, profileId: "profile-work", generation: 2 };
       yield* Effect.promise(() =>
-        earlier.bind("scheduled:kept", async () => ({ ...work, storeId: "store-kept" })),
+        earlier.bind("job:kept", async () => ({ ...work, storeId: "store-kept" })),
       );
       yield* Effect.promise(() =>
-        earlier.bind("scheduled:lost", async () => ({ ...work, generation: 1, storeId: "old" })),
+        earlier.bind("job:lost", async () => ({ ...work, generation: 1, storeId: "old" })),
       );
-      desktopRendersNext = true;
       const kept = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
         operation: "open",
         input: keyed(
           { reuseExistingTab: false, show: false, profileId: "profile-work" },
-          "scheduled:kept",
+          "job:kept",
         ),
       });
-      desktopRendersNext = false;
       expect(kept.tabId).toBeTruthy();
       expect(desktopConnections).toHaveLength(0);
       expect(contextRequests).toEqual([{ profileId: "profile-work", isolated: false }]);
@@ -2142,7 +2119,7 @@ it.effect("honors a binding an earlier server run recorded, and records its own 
             operation: "open",
             input: keyed(
               { reuseExistingTab: false, show: false, profileId: "profile-work" },
-              "scheduled:lost",
+              "job:lost",
             ),
           }),
         ),
@@ -2186,15 +2163,6 @@ it.effect("closes a keyed tab on a Clear instead of reopening it in the new data
         operation: "open",
         input: keyed({ reuseExistingTab: false, show: false, profileId: "profile-work" }),
       });
-      const scheduled = broker.invoke<PreviewAutomationStatus>({
-        scope,
-        operation: "open",
-        input: keyed(
-          { reuseExistingTab: false, show: false, profileId: "profile-work" },
-          "task:work",
-        ),
-      });
-      const previous = yield* scheduled;
       serverStores.set("profile-work", { generation: 2, storeId: "after-clearing" });
       yield* browser.closeProfile!("profile-work");
       const tabIds = (yield* manager.list({ threadId: scope.threadId })).sessions.map(
@@ -2202,8 +2170,6 @@ it.effect("closes a keyed tab on a Clear instead of reopening it in the new data
       );
       expect(tabIds).toContain(ordinary.tabId);
       expect(tabIds).not.toContain(bound.tabId);
-      expect(tabIds).not.toContain(previous.tabId);
-      expect((yield* scheduled).tabId).not.toBe(previous.tabId);
       expect(
         yield* refusalOf(
           broker.invoke({

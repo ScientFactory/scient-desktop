@@ -97,35 +97,6 @@ describe("PersistentBindingStore", () => {
     expect(expired).toHaveBeenCalledOnce();
   });
 
-  it("only retires schedules of the profile the person cleared, including after restart", async () => {
-    const origin = new PersistentBindingStore(filePath);
-    await origin.bind("task:work", async () => binding("work"));
-    await origin.bind("task:home", async () => binding("home"));
-    await origin.bind("paper:work", async () => binding("work"));
-    await origin.resetSchedules("work");
-    const next = new PersistentBindingStore(filePath);
-    const fresh = vi.fn(async () => binding("work", "replacement"));
-    expect(await next.bind("task:work", fresh)).toEqual(binding("work", "replacement"));
-    expect(await next.bind("task:home", fresh)).toEqual(binding("home"));
-    expect(await next.bind("paper:work", fresh)).toEqual(binding("work"));
-    expect(fresh).toHaveBeenCalledOnce();
-  });
-
-  it("keeps a schedule bound across a long gap and heavy one-off use", async () => {
-    let now = 1;
-    const options = { maxEntries: 1, maxAgeMs: 10, now: () => now };
-    const store = new PersistentBindingStore(filePath, options);
-    await store.bind("task:weekly", async () => binding("work"));
-    now = 100;
-    await store.bind("a", async () => binding("a"));
-    await store.bind("b", async () => binding("b"));
-    const restarted = new PersistentBindingStore(filePath, options);
-    const create = vi.fn(async () => binding("wrong"));
-    expect(await restarted.bind("task:weekly", create)).toEqual(binding("work"));
-    expect(await restarted.bind("b", create)).toEqual(binding("b"));
-    expect(create).not.toHaveBeenCalled();
-  });
-
   it("leaves unreadable bindings in place and refuses to select another store", async () => {
     await NodeFSP.mkdir(NodePath.dirname(filePath), { recursive: true });
     await NodeFSP.writeFile(filePath, "{ not json");

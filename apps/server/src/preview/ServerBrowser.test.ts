@@ -1840,7 +1840,7 @@ it.effect("a new frame cap restarts the screencast for the same viewer, which ke
 );
 
 it.effect(
-  "pausing a controlling viewer releases held keys and mouse buttons in order while keeping control",
+  "pausing a controlling viewer releases held keys and mouse buttons in order and leaves the page",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1881,12 +1881,11 @@ it.effect(
         const keyDown = yield* viewer
           .input({ type: "key", action: "down", key: "Shift", code: "ShiftLeft" })
           .pipe(Effect.forkScoped({ startImmediately: true }));
-        const pausing = yield* viewer
-          .setPaused(true)
-          .pipe(Effect.forkScoped({ startImmediately: true }));
-
+        // SCIENT-FORK:START — Hiding an agent's page leaves it, and drops input still waiting.
         finish.resolve();
-        yield* Effect.forEach([running, mouseDown, keyDown, pausing], Fiber.join);
+        yield* Effect.forEach([running, mouseDown, keyDown], Fiber.join);
+        yield* viewer.setPaused(true);
+        // SCIENT-FORK:END
 
         const dispatched = session.send.mock.calls.flatMap(([method, input]) =>
           method.startsWith("Input.") ? [input] : [],
@@ -1913,11 +1912,11 @@ it.effect(
         ]);
         expect(session.send).toHaveBeenCalledWith("Page.stopScreencast");
 
-        // Pausing keeps the viewer attached and preserves its control ownership.
-        const controlEvents = (yield* Queue.clear(viewer.output)).filter(
-          (item) => item._tag === "control",
-        );
-        expect(controlEvents).toEqual([]);
+        // SCIENT-FORK:START — The viewer stays attached, and nobody has to hand the page back.
+        expect(
+          (yield* Queue.clear(viewer.output)).findLast((item) => item._tag === "control"),
+        ).toMatchObject({ controller: "agent" });
+        // SCIENT-FORK:END
         const blocked = yield* broker
           .invoke<void>({ scope, tabId, operation: "press", input: { key: "Enter" } })
           .pipe(Effect.flip);
@@ -1926,8 +1925,12 @@ it.effect(
           reason: "humanControl",
         });
 
-        // Resuming keeps control and requested viewport size; pausing after explicit release is idempotent.
+        // Pausing again after the keys and buttons are up releases nothing twice.
         yield* viewer.setPaused(false);
+        // SCIENT-FORK:START
+        yield* viewer.input({ type: "takeControl" });
+        yield* viewer.input({ type: "resize", width: 1000, height: 700 });
+        // SCIENT-FORK:END
         yield* viewer.input({
           type: "viewport",
           setting: { _tag: "freeform", width: 390, height: 844 },
@@ -2498,9 +2501,12 @@ it.effect(
               input: { locator: `aria-ref=${staleRef}` },
             })
             .pipe(Effect.flip);
-          expect(stale._tag).toBe("PreviewAutomationInvalidSelectorError");
+          // SCIENT-FORK: The agent reads the page again before it acts on it.
+          expect(stale).toMatchObject({ reason: "humanControl" });
         }
         expect(contexts[0]!.page.locator).not.toHaveBeenCalled();
+        // SCIENT-FORK
+        yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
         expect(
           yield* broker.invoke({
             scope,

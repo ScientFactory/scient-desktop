@@ -13,8 +13,8 @@ import * as NodePath from "node:path";
 import { ServerBrowserOperationError } from "../../preview/ServerBrowserPage.ts";
 
 /**
- * The one store a task's signed-in browsing uses: a server Chromium profile's folder, by its
- * generation and the id stamped in that folder. Electron's partitions never qualify: they are a
+ * The server store a job's signed-in browsing uses when no desktop window draws it: a server Chromium
+ * profile's folder, by its generation and the id stamped in that folder. Electron's partitions are a
  * different store under the same profile id, present only while a window is.
  */
 export const PersistentBrowserBinding = Schema.Struct({
@@ -56,13 +56,13 @@ const refusalMessage = (reason: PersistentBindingRefusal, profileId: string | un
     case "unsupported":
       return "This task needs a persistent signed-in browser profile, and a private or unprofiled tab keeps nothing. Name a persistent profile.";
     case "cleared":
-      return `The data in ${profile} changed since this task first used it. Start a new request. For a schedule, choose another profile and check its sign-in in Accounts.`;
+      return `The data in ${profile} changed since this task first used it. Start a new request.`;
     case "quarantined":
       return `${profile[0]!.toUpperCase()}${profile.slice(1)} is unavailable until the server restarts.`;
     case "profileMismatch":
       return `This task already uses ${profile} and can't switch to another profile.`;
     case "otherStore":
-      return `This tab isn't in ${profile} in Scient's server browser, which this task uses. Omit tabId to open a tab there.`;
+      return `This tab isn't one this task opened in ${profile}. Omit tabId to open its own tab.`;
     case "unsaved":
       return "Scient couldn't record which browser profile this task uses, so it opened nothing. Try again.";
   }
@@ -105,7 +105,6 @@ const Entry = Schema.Struct({
   key: TrimmedNonEmptyString,
   binding: PersistentBrowserBinding,
   usedAt: NonNegativeInt,
-  scheduled: Schema.Boolean,
 });
 const StoreFile = Schema.fromJsonString(
   Schema.Struct({ version: Schema.Literal(1), entries: Schema.Array(Entry) }),
@@ -117,7 +116,7 @@ type Entry = typeof Entry.Type;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface StoreOptions {
-  /** Keep the least recent one-off jobs only while room remains. Schedules must survive long gaps. */
+  /** Keep the least recent jobs only while room remains. */
   readonly maxEntries?: number;
   /** Keys unused this long are forgotten, like a session cookie Scient keeps (90 days). */
   readonly maxAgeMs?: number;
@@ -160,30 +159,14 @@ export class PersistentBindingStore {
     return run;
   }
 
-  /** An explicit Clear or Undo starts a new store for future scheduled runs.
-   * Never transfer a one-off job or an existing tab to the replacement store. */
-  resetSchedules(profileId: string) {
-    const run = this.queue.then(async () => {
-      const entries = await this.load();
-      const next = new Map(entries);
-      for (const [key, row] of entries)
-        if (row.scheduled && row.binding.profileId === profileId) next.delete(key);
-      if (next.size === entries.size) return;
-      await this.save(next);
-      this.entries = Promise.resolve(next);
-    });
-    this.queue = run.catch(() => undefined);
-    return run;
-  }
-
   private async bindNow(key: string, create: () => Promise<PersistentBrowserBinding>) {
     const entries = await this.load();
     const hashed = NodeCrypto.createHash("sha256").update(key).digest("hex");
     const now = this.now();
     const found = entries.get(hashed);
-    if (found && (found.scheduled || now - found.usedAt <= this.maxAgeMs)) {
+    if (found && now - found.usedAt <= this.maxAgeMs) {
       // A daily touch keeps an active task's key without a write per tab.
-      if (!found.scheduled && now - found.usedAt > DAY_MS) {
+      if (now - found.usedAt > DAY_MS) {
         const next = new Map(entries).set(hashed, { ...found, usedAt: now });
         await this.save(next).then(
           () => (this.entries = Promise.resolve(next)),
@@ -193,12 +176,7 @@ export class PersistentBindingStore {
       return found.binding;
     }
     const binding = await create();
-    const next = new Map(entries).set(hashed, {
-      key: hashed,
-      binding,
-      usedAt: now,
-      scheduled: key.startsWith("task:"),
-    });
+    const next = new Map(entries).set(hashed, { key: hashed, binding, usedAt: now });
     await this.save(next).catch((cause) => {
       throw persistentBindingRefused("unsaved", binding.profileId, cause);
     });
@@ -230,19 +208,12 @@ export class PersistentBindingStore {
   /** Writes `entries`, first dropping from it the keys past their age or over the limit. */
   private async save(entries: Map<string, Entry>) {
     const now = this.now();
-    const kept: Entry[] = [];
-    const recent: Entry[] = [];
-    for (const entry of entries.values()) {
-      if (entry.scheduled) kept.push(entry);
-      else if (now - entry.usedAt <= this.maxAgeMs) recent.push(entry);
-    }
     // The newest addition must survive even if the clock didn't advance between two writes.
-    kept.push(
-      ...recent
-        .reverse()
-        .sort((left, right) => right.usedAt - left.usedAt)
-        .slice(0, this.maxEntries),
-    );
+    const kept = [...entries.values()]
+      .filter((entry) => now - entry.usedAt <= this.maxAgeMs)
+      .toReversed()
+      .sort((left, right) => right.usedAt - left.usedAt)
+      .slice(0, this.maxEntries);
     const keptKeys = new Set(kept.map((entry) => entry.key));
     for (const key of entries.keys()) if (!keptKeys.has(key)) entries.delete(key);
     const directory = NodePath.dirname(this.filePath);
