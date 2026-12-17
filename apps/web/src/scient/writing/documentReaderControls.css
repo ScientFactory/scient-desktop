@@ -19,6 +19,23 @@
   background: color-mix(in srgb, var(--background) 96%, var(--muted));
 }
 
+/* The free room in a hosted row, between the reader's controls and the host's
+   trailing controls. */
+.scient-pdf-toolbar-space {
+  min-width: 4px;
+  flex: 1;
+}
+
+/* A host's trailing controls and More: one block at the end of a hosted row. */
+.scient-pdf-toolbar-end {
+  display: flex;
+  min-width: 0;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+
 .scient-pdf-toolbar-button {
   display: inline-flex;
   width: 28px;

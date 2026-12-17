@@ -80,7 +80,7 @@ service is required for the writing workflow.
 ### Save and manage personal templates
 
 Open the document's main `.tex` file, then choose **Document > Save as template…**
-in Visual, or **More > Save as template…** in the other views. Enter a name and
+in Visual, or **More > Save as template…** in any view. Enter a name and
 choose **Save**. If that name already exists, the action becomes **Replace**.
 The saved template clears its supported title field for the next document.
 When this file is associated with a personal template, **Update “name”** replaces
@@ -118,10 +118,12 @@ change the right pane, and drag the divider to resize it. Choosing a view also
 updates the device preference used when opening other LaTeX files. Newly created
 LaTeX documents open in Visual.
 
-PDF, Visual and Split share one header row: build status and search, the view
-switch, sidebar/page/zoom controls, then Rebuild and More. Split also offers its
-PDF/Visual selector. In narrow panes some controls move into More. Source keeps
-the view switch in the same position.
+PDF, Visual and Split share one header row. On the left: the view switch,
+Split's PDF/Visual selector beside it, then search and the sidebar, page and
+zoom controls. At the right end: the build messages, Rebuild and More. Source
+shows the view switch, the build messages, Rebuild and More in the same places.
+A longer build message moves nothing else, and selecting a count opens the
+messages under it, at the right. In narrow panes some controls move into More.
 
 The sidebar's **Outline** navigates document headings. Visual's page controls use
 its current browser layout; PDF's controls use the compiled PDF. Clicking a
@@ -449,7 +451,7 @@ as Figure and Table are.
 Babel and custom language setups show their current language but stay controlled
 in Source. Compiler and font configuration can also be edited there. Changing a
 document's language does not change the language default for new documents.
-Use **Document > Compiler** in Visual, or **More > Compiler** in the other views,
+Use **Document > Compiler** in Visual, or **More > Compiler** in any view,
 for this document's compiler.
 
 ### Find and replace
@@ -1962,8 +1964,8 @@ were read, not visual identity between PDF and Visual.
 
 ### Save a PDF copy
 
-Choose **Document > Export > PDF** in Visual or **More > Export > PDF** in the
-other views. The file-header download action offers the same export. Export first
+Choose **Document > Export > PDF** in Visual or **More > Export > PDF** in any
+view. The file-header download action offers the same export. Export first
 finishes pending document input and saves, then rechecks the build; update the PDF
 if the action is unavailable or asks for a rebuild. Export does not turn an old
 PDF into a current one.
@@ -2044,7 +2046,7 @@ the update without discarding your place.
 
 ## Choose a LaTeX engine
 
-**Document > Compiler** in Visual, or **More > Compiler** in the other views,
+**Document > Compiler** in Visual, or **More > Compiler** in any view,
 offers **Automatic**, **Tectonic**, **pdfLaTeX**, **XeLaTeX** (recommended for Hebrew), and **LuaLaTeX**.
 Choosing an engine first saves pending document edits, updates
 the root's portable compiler directive, saves it, and rebuilds:

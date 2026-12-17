@@ -12,15 +12,7 @@ export interface ReaderBarHost {
   readonly slot: HTMLElement | null;
   /** Drawn first in the row, before the search field. */
   readonly leading?: ReactNode;
-  /** Drawn after the search field, before the row's free space. */
-  readonly afterSearch?: ReactNode;
-  /** Drawn after the row's free space, before the page controls. */
-  readonly beforeTrailing?: ReactNode;
-  /** Drawn between the page controls and the zoom controls. */
-  readonly afterPage?: ReactNode;
-  /** Drawn after the zoom controls. */
-  readonly afterZoom?: ReactNode;
-  /** Drawn between Search and More. */
+  /** Drawn after the row's free space, before More. */
   readonly trailing?: ReactNode;
   /** Added to the More menu after the reader's own actions. */
   readonly moreActions?: ReactNode;

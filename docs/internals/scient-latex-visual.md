@@ -500,12 +500,20 @@ its reader controls in its own footer.
 | Error/warning counts                 | Toggle a floating diagnostic card without moving paper. Without an error count, a failed-build message opens the same card; an error count alone says the build failed. |
 | More                                 | Retains controls hidden as the header narrows; other views also expose format-specific export/actions here.                                                             |
 
-The row does not horizontally scroll. Zoom steps, arrows and sidebar yield first;
-labels compress, the Split preview selector moves into More, and search/zoom/page
-fields yield later. Hidden commands remain available in More. Reader shortcuts
-also attach to the hosted header slot, so a focused header control still owns its
-zoom/find actions. Changing Split's preview returns focus to the new view switch.
-Diagnostics close on outside interaction or Escape.
+The view switch, with Split's preview selector beside it, starts the row in
+every view; the build messages and Rebuild end it, before More. Each of these
+two groups is one element the surface draws in both layouts of the row: hosted
+in the reader's toolbar (`leading` and `trailing`, around the reader's search,
+page and zoom controls and its free space) or directly in the header. Neither
+the length of a build message nor the reader controls can move them, and the
+diagnostic card opens under the messages, aligned to the row's end. The row
+does not horizontally scroll; its fit measures each group against the row's
+content edge, padding excluded. Zoom steps, arrows and sidebar yield first; labels compress, the Split
+preview selector moves into More, and search/zoom/page fields yield later.
+Hidden commands remain available in More. Reader shortcuts also attach to the hosted header
+slot, so a focused header control still owns its zoom/find actions. Changing
+Split's preview returns focus to the new view switch. Diagnostics close on
+outside interaction or Escape.
 
 ### Writing row
 
@@ -2319,8 +2327,8 @@ moves use expected revisions/shared owners. They are coordinated operations,
 not an atomic directory transaction. Partial/uncertain results retain a review or
 repair outcome and compensation is limited to confirmed owned files.
 
-Save as template is hosted in Visual's Document menu and the other views' More
-menu. An associated personal template also offers Update. The name dialog detects
+Save as template is hosted in Visual's Document menu and in the header's More
+menu in every view. An associated personal template also offers Update. The name dialog detects
 trimmed names case-insensitively and offers Save/Replace. Capture flushes the
 selected physical lease and recognized includes, clears the selected title and
 stores source, included text and an optional sanitized page picture in device-local
