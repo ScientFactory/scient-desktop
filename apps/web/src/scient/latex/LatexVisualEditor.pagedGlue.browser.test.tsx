@@ -1,6 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
@@ -142,4 +142,122 @@ it("restores offscreen blocks after batching and places the same lines as indivi
   editor.view.dom.dispatchEvent(new Event("scient-latex-layout-config"));
   await settled(editor, container);
   expect(geometry()).toEqual(batched);
+});
+
+it("reveals blocks at their reserved size without paging again, but follows one that grew", async () => {
+  // Prose only: a display's preview can still arrive after its paging pass has read it.
+  const body = Array.from({ length: 90 }, (_, i) =>
+    i % 15 === 0
+      ? `\\section{Part ${i}}`
+      : `${"Words about a bounded interval. ".repeat(10 + (i % 7) * 3)}${i}`,
+  );
+  // Whether each block is skipped, from its first state on, and what each scroll revealed.
+  const skipped = new Map<EventTarget, boolean>();
+  let revealed: EventTarget[] = [];
+  let reveals = 0;
+  const changed = (event: Event) => {
+    const now = (event as Event & { skipped: boolean }).skipped;
+    skipped.set(event.target!, now);
+    if (now) return;
+    revealed.push(event.target!);
+    reveals++;
+  };
+  document.addEventListener("contentvisibilityautostatechange", changed, { capture: true });
+  onTestFinished(() =>
+    document.removeEventListener("contentvisibilityautostatechange", changed, { capture: true }),
+  );
+  await using visual = await mount(doc(body.join("\n\n")));
+  const { editor, container } = visual;
+  container.style.cssText += ";display:flex;flex-direction:column";
+  await settled(editor, container);
+  const view = editor.view;
+  const scroll = view.dom.closest<HTMLElement>(".scient-latex-visual-scroll")!;
+  const blocks: HTMLElement[] = [];
+  view.state.doc.forEach((_node, offset) => blocks.push(view.nodeDOM(offset) as HTMLElement));
+  const reserved = blocks.filter((block) => block.style.containIntrinsicBlockSize);
+  expect(reserved.length).toBeGreaterThan(40);
+  // ProseMirror rewrites a block's style text when its decorations change.
+  const heights = () => reserved.map((block) => block.getBoundingClientRect().height);
+  const before = heights();
+  const observer = (view as unknown as { domObserver: { stop(): void; start(): void } })
+    .domObserver;
+  observer.stop();
+  for (const block of reserved) {
+    const size = block.style.containIntrinsicBlockSize;
+    block.style.containIntrinsicBlockSize = size;
+  }
+  observer.start();
+  expect(heights()).toEqual(before);
+  /** How far each block's top is from the top its page geometry places it at. */
+  const misplaced = () => {
+    const state = latexPagedKey.getState(editor.state)!;
+    const scale = view.dom.getBoundingClientRect().width / view.dom.offsetWidth;
+    const root = view.dom.getBoundingClientRect().top;
+    const found: string[] = [];
+    view.state.doc.forEach((node, offset, index) => {
+      const part = state.geometry.find(
+        (part) => part.from >= offset && part.from < offset + node.nodeSize,
+      )!;
+      const top = (blocks[index]!.getBoundingClientRect().top - root) / scale;
+      // Positions read back from layout drift by fractions of a pixel (see republishing).
+      if (Math.abs(top - part.top) >= 1) found.push(`${index}: ${(top - part.top).toFixed(2)}`);
+    });
+    return found;
+  };
+  let passes = 0;
+  view.dom.addEventListener("scient-latex-layout", () => passes++);
+  // A block split by a page break reserves its planned span, which can round one
+  // 1/64 px unit away from its truncated spacers: its first reveal may page again.
+  const split = blocks.filter((block) => block.querySelector(".scient-latex-pagination-gap"));
+  expect(split.length).toBeLessThan(blocks.length / 4);
+  /** Scroll positions whose reveals paged again without revealing a split block. */
+  const repaged: string[] = [];
+  /** Scrolls to a position, waits until the blocks in view are revealed and paged. */
+  const scrollTo = async (top: number) => {
+    revealed = [];
+    const before = passes;
+    scroll.scrollTop = top;
+    const { top: from, bottom: to } = scroll.getBoundingClientRect();
+    await vi.waitFor(() => {
+      for (const block of blocks) {
+        const box = block.getBoundingClientRect();
+        if (box.bottom > from && box.top < to) expect(skipped.get(block)).not.toBe(true);
+      }
+    });
+    await settled(editor, container);
+    if (passes > before && !revealed.some((block) => split.includes(block as HTMLElement)))
+      repaged.push(`${top}: ${revealed.map((block) => blocks.indexOf(block as HTMLElement))}`);
+  };
+  const scrollThrough = async () => {
+    for (let top = 0; top < scroll.scrollHeight; top += 400) await scrollTo(top);
+    for (let top = scroll.scrollHeight; top >= 0; top -= 400) await scrollTo(top);
+  };
+  await scrollThrough();
+  expect(reveals).toBeGreaterThan(reserved.length);
+  expect(repaged).toEqual([]);
+  expect(misplaced()).toEqual([]);
+  passes = 0;
+  await scrollThrough();
+  expect(passes).toBe(0);
+
+  // Wider letters wrap to more lines once it renders; skipped, it keeps its size.
+  const grown = blocks[61]!;
+  const height = grown.getBoundingClientRect().height;
+  grown.animate([{ letterSpacing: "3px" }], { fill: "forwards" });
+  expect(grown.getBoundingClientRect().height).toBe(height);
+  grown.scrollIntoView({ block: "center" });
+  await vi.waitFor(() => expect(skipped.get(grown)).toBe(false));
+  await settled(editor, container);
+  expect(grown.getBoundingClientRect().height).toBeGreaterThan(height + 10);
+  expect(passes).toBeGreaterThan(0);
+  expect(misplaced()).toEqual([]);
+
+  // Still shown, it grows again without an edit, as when a late image or a page gap arrives.
+  passes = 0;
+  const shown = grown.getBoundingClientRect().height;
+  grown.animate([{ letterSpacing: "6px" }], { fill: "forwards" });
+  expect(grown.getBoundingClientRect().height).toBeGreaterThan(shown + 10);
+  await expect.poll(() => passes, { timeout: 5000 }).toBeGreaterThan(0);
+  await settled(editor, container);
+  expect(misplaced()).toEqual([]);
 });

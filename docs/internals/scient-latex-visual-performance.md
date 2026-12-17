@@ -228,18 +228,43 @@ document on every transaction or frame:
 - attribute writes to ProseMirror-owned blocks without pausing its DOM observer,
   which makes it redraw the block;
 - a layout pass for every `content-visibility` reveal. A reveal now starts one
-  only when the block's rendered size differs from its skipped size (Chromium
-  reports that resize before the reveal event);
+  only when the block's rendered size differs from its skipped size. Observing
+  a block reports its size once, which at its reservation is no change.
+  Chromium reports the resize before or after the reveal event, so a block
+  revealed unchanged still pages if its first render reports a resize within
+  two frames. A block that paged pages again on each later resize until its
+  next hide or edit, at most eight times, which restores the passive page gaps
+  its reveal dropped;
 - republishing spacers from positions read back from layout, which drift by
   fractions of a pixel: within the 1 px that needs no spacer, a pass keeps the
   published value, so an unchanged layout publishes identical decorations;
 - comparing intrinsic sizes as strings, which never matched the style's
-  six-digit serialization and rewrote every block's style on every pass;
+  six-digit serialization and rewrote every block's style on every pass.
+  Reservations are now whole 1/64 px layout units written rounded up: Chromium
+  truncates lengths to units and ProseMirror rewrites a block's style text when
+  its decorations change, so a rounded-down copy shrank skipped blocks;
 - reading block origins across work slices: a block revealed between slices
   moved the blocks read after it, misplacing whole pages until the next pass.
 
 Scrolling the 61-page synthetic manuscript at 4× CPU throttle, these took long
 frames from about 13 s to about 1 s per 15 s, and at 1× from about 4 s to none.
+
+Wheeling 24,000 px down the 60-page synthetic manuscript and back up (Chromium,
+device scale 2, 1×), the reveal changes with same-frame origin reads took paging
+passes from 118–124 to 3, long frames from 22–32 (62–133 ms blocking) to 0–2
+(at most 5 ms), and frames over 50 ms from 2–7 to none (3 runs before, 8
+after). Scrolling back up pages nothing. Before, 4–9 prose blocks in the
+scrolled range ended away from their planned tops; now none do, and a paragraph
+that grows while skipped pages twice once revealed and leaves every block in
+place. Opening publishes the same geometry and decorations, and typing produces
+the same document and geometry.
+
+Remaining limits: a block split by a page break can page once on its first
+reveal, because its reservation is the planned span rounded to a unit while its
+spacers are truncated. Beyond 10,000 px a six-digit style cannot hold a unit.
+A late display preview can still move later blocks after its pass has read
+them, and a cold relayout of that manuscript still places 41 prose blocks
+differently from the incremental one.
 
 Sibling `:has(+ …)` rules on document blocks made each top-level insertion or
 removal restyle every block Chromium marked as affected by `:has()`, up to about

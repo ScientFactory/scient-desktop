@@ -527,11 +527,26 @@ function measured(
 
 /** Reserves a skipped block's height in Chromium's 1/64 px layout units. */
 function reserveBlockSize(element: HTMLElement, height: number) {
-  const size = Math.round(Math.max(0, height) * 64) / 64;
-  // Styles serialize six significant digits; rewriting an equal size restyles the block.
-  const current = parseFloat(element.style.containIntrinsicBlockSize.replace("auto", ""));
-  if (!(Math.abs(current - size) < 1 / 128 + size * 1e-5))
+  const units = Math.round(Math.max(0, height) * 64);
+  // Inline styles serialize six significant digits, and ProseMirror rewrites a block's
+  // style text when its decorations change. Chromium truncates lengths to whole units,
+  // so round up: below 10,000 px the last digit is finer than a unit and the copy keeps it.
+  const scale = 10 ** Math.max(0, 5 - Math.floor(Math.log10(Math.max(units / 64, 1))));
+  const size = Math.ceil((units / 64) * scale) / scale;
+  // Rewriting an equal size restyles the block.
+  if (reservedBlockSize(element) !== size)
     element.style.containIntrinsicBlockSize = `auto ${size}px`;
+}
+
+function reservedBlockSize(element: HTMLElement) {
+  return parseFloat(element.style.containIntrinsicBlockSize.replace("auto", ""));
+}
+
+/** Whether a block reports the height its reservation gives it while skipped. */
+function reportsReservedSize(record: ResizeObserverEntry) {
+  const reserved = record.target instanceof HTMLElement ? reservedBlockSize(record.target) : NaN;
+  const height = record.contentBoxSize[0]?.blockSize ?? NaN;
+  return Math.floor(reserved * 64) === Math.round(height * 64);
 }
 
 function flowOffsetDecoration(from: number, to: number, offset: number) {
@@ -644,12 +659,30 @@ export const LatexPagedPresentation = Extension.create<{
           const dirty = new WeakSet<DocumentNode>();
           let visibilityChangedFrom = Infinity;
           let visibilityRevision = 0;
-          // Chromium reports a revealed block's resize before its reveal event. Until
-          // its next hide, a block counts as resized from its first report on.
+          // Until its next hide, a block counts as resized from its first report on.
+          // Observing reports the current size once: at the reserved size it is no
+          // change, and any other size may come from a reveal in the same frame.
           const sized = new Map<Element, () => void>();
           const resized = new WeakSet<Element>();
+          const reported = new WeakSet<Element>();
+          // Chromium can report a revealed block's first render in the frame after its
+          // reveal event. A block revealed unchanged waits that long for a late report.
+          const rendering = new WeakSet<Element>();
+          // A revealed block can keep changing once paged, as when the pass restores its
+          // passive page gaps. Until the next edit or hide, each change pages it again;
+          // the count stops content that never settles from paging every frame.
+          let settling = new WeakMap<Element, number>();
           const markResized = (records: readonly ResizeObserverEntry[]) => {
-            for (const { target } of records) resized.add(target);
+            for (const record of records) {
+              const first = !reported.has(record.target);
+              reported.add(record.target);
+              if (first && reportsReservedSize(record)) continue;
+              resized.add(record.target);
+              const left = settling.get(record.target);
+              if (rendering.delete(record.target)) pageRevealed(record.target);
+              else if (!first && left && pageAgainFrom(record.target))
+                settling.set(record.target, left - 1);
+            }
           };
           const observeSizes = (elements: ReadonlySet<Element>) => {
             for (const [element, stop] of sized)
@@ -658,8 +691,10 @@ export const LatexPagedPresentation = Extension.create<{
                 sized.delete(element);
               }
             for (const element of elements)
-              if (!sized.has(element))
+              if (!sized.has(element)) {
+                reported.delete(element);
                 sized.set(element, observeResize(element, markResized, { box: "border-box" }));
+              }
           };
           const measurementContexts = new WeakMap<
             DocumentNode,
@@ -1842,6 +1877,28 @@ export const LatexPagedPresentation = Extension.create<{
             };
             resume();
           }
+          /** Lays out the blocks from a revealed one again. False if it left the document. */
+          const pageAgainFrom = (element: Element) => {
+            try {
+              const at = view.state.doc.resolve(view.posAtDOM(element, 0));
+              visibilityChangedFrom = Math.min(
+                visibilityChangedFrom,
+                at.depth ? at.before(1) : at.pos,
+              );
+              visibilityRevision++;
+              progress.visibility.set(element, { skipped: false, reveal: visibilityRevision });
+              schedule(false);
+              return true;
+            } catch {
+              /* A replaced view no longer owns a document position. */
+              return false;
+            }
+          };
+          // Revealing a skipped block can replace its intrinsic-size estimate.
+          // Re-anchor the suffix, retaining cached natural measurements.
+          const pageRevealed = (element: Element) => {
+            if (pageAgainFrom(element)) settling.set(element, 8);
+          };
           const listeners = new AbortController();
           const { signal } = listeners;
           view.dom.addEventListener("scient-latex-math-preview", invalidate, { signal });
@@ -1854,6 +1911,8 @@ export const LatexPagedPresentation = Extension.create<{
             if (event.target.classList.contains("ProseMirror-widget")) return;
             if (skipped === true) {
               resized.delete(event.target);
+              rendering.delete(event.target);
+              settling.delete(event.target);
               progress.visibility.set(event.target, { skipped, reveal: visibilityRevision });
             }
             if (skipped !== false) return;
@@ -1863,22 +1922,12 @@ export const LatexPagedPresentation = Extension.create<{
                 skipped,
                 reveal: progress.laidOutReveals,
               });
+              const revealed = event.target;
+              rendering.add(revealed);
+              requestAnimationFrame(() => requestAnimationFrame(() => rendering.delete(revealed)));
               return;
             }
-            try {
-              const at = view.state.doc.resolve(view.posAtDOM(event.target, 0));
-              visibilityChangedFrom = Math.min(
-                visibilityChangedFrom,
-                at.depth ? at.before(1) : at.pos,
-              );
-              visibilityRevision++;
-              progress.visibility.set(event.target, { skipped, reveal: visibilityRevision });
-              // Revealing a skipped block can replace its intrinsic-size estimate.
-              // Re-anchor the suffix, retaining cached natural measurements.
-              schedule(false);
-            } catch {
-              /* A replaced view no longer owns a document position. */
-            }
+            pageRevealed(event.target);
           };
           view.dom.addEventListener("contentvisibilityautostatechange", visibilityChanged, {
             capture: true,
@@ -1908,7 +1957,10 @@ export const LatexPagedPresentation = Extension.create<{
           schedule();
           return {
             update(_view, before) {
-              if (view.state.doc !== before.doc) schedule();
+              if (view.state.doc === before.doc) return;
+              // An edit pages its own blocks again.
+              settling = new WeakMap();
+              schedule();
             },
             destroy() {
               pagedLayoutProgress.delete(view);
