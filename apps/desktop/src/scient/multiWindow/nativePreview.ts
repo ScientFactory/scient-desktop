@@ -76,6 +76,7 @@ function createSurface(
   lease: string,
   partition: string,
   src: string,
+  layout: Request["layout"],
 ): Surface {
   const view = new Electron.WebContentsView({
     webPreferences: {
@@ -87,6 +88,16 @@ function createSurface(
     },
   });
   view.setVisible(false);
+  // Electron can freeze the initial viewport until the first visible frame.
+  // Size the hidden host before attachment so even a never-shown guest can
+  // hit-test its page. Use the unscaled page, not its clipped on-screen slot.
+  const zoom = owner.webContents.getZoomFactor();
+  view.setBounds({
+    x: 0,
+    y: 0,
+    width: Math.max(1, Math.round((layout?.pageWidth || 1280) * zoom)),
+    height: Math.max(1, Math.round((layout?.pageHeight || 800) * zoom)),
+  });
   const frame = view.webContents;
   const closed = () => disposePreviewSurface(tabId);
   const { promise, resolve, reject } = Promise.withResolvers<Electron.WebContents>();
@@ -167,7 +178,7 @@ export async function updatePreviewSurface(
       current = undefined;
     }
     watchRenderer(owner);
-    current ??= createSurface(owner, tabId, lease, partition, src);
+    current ??= createSurface(owner, tabId, lease, partition, src, layout);
     clearTimeout(current.expiry);
     current.lease = lease;
     if (current.owner !== owner) {

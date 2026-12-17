@@ -73,3 +73,36 @@ it("places the agent cursor relative to a scaled device page inside its slot", a
     container.remove();
   }
 });
+
+it("sends the full page size on mount before a hidden tab has ever been shown", async () => {
+  const viewport = document.createElement("div");
+  viewport.dataset.previewViewport = "hidden";
+  viewport.style.cssText = "position:fixed;left:-100000px;top:-100000px;visibility:hidden";
+  const node = document.createElement("div");
+  node.setAttribute("aria-hidden", "true");
+  node.style.cssText = "width:720px;height:480px;transform:scale(.5)";
+  viewport.append(node);
+  document.body.append(viewport);
+  const requests: unknown[] = [];
+  const surface = attachNativePreview(
+    async (request) => {
+      requests.push(request);
+      return 1;
+    },
+    node,
+    "hidden",
+    "test",
+    "about:blank",
+  );
+  try {
+    await surface.ready;
+    expect(requests[0]).toMatchObject({
+      action: "mount",
+      layout: { visible: false, pageWidth: 720, pageHeight: 480, scale: 0.5 },
+    });
+    expect(requests[1]).toMatchObject({ action: "layout", layout: { visible: false } });
+  } finally {
+    surface.release();
+    viewport.remove();
+  }
+});

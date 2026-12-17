@@ -140,3 +140,41 @@ it("moves a single guest and ignores the old window's delayed release and close"
   disposePreviewSurface("page");
   expect(view.webContents.close).toHaveBeenCalledOnce();
 });
+
+it("sizes the hidden page before attaching it at the owner's zoom", async () => {
+  const owner = appWindow();
+  const ready = updatePreviewSurface(owner, {
+    tabId: "hidden",
+    lease: "a",
+    action: "mount",
+    partition: "test",
+    src: "about:blank",
+    layout: {
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      visible: false,
+      drawing: false,
+      pageWidth: 720,
+      pageHeight: 480,
+      width: 360,
+      height: 240,
+      scale: 0.5,
+    },
+  });
+  const view = mocks.views.at(-1)!;
+  try {
+    view.webContents.emit(
+      "did-attach-webview",
+      {},
+      Object.assign(new NodeEvents.EventEmitter(), { id: 48, isDestroyed: () => false }),
+    );
+    await ready;
+    expect(view.setVisible).toHaveBeenLastCalledWith(false);
+    expect(view.setBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 1080, height: 720 });
+    expect(view.setBounds).toHaveBeenCalledBefore(vi.mocked(owner.contentView.addChildView));
+  } finally {
+    disposePreviewSurface("hidden");
+  }
+});
