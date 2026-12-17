@@ -7,6 +7,7 @@ import {
 } from "../markdownEditor/persistence/documentInputCheckpoint";
 import { serializedVisualDocumentParts } from "./visualDocumentJson";
 import {
+  parkUnconvertedInput,
   parkVisualTypingSnapshot,
   readableSnapshotText,
   type LatexVisualRecovery,
@@ -46,7 +47,13 @@ export async function prepareVisualTypingRecovery(key: string): Promise<JournalO
     // Leave that exact token in place and let the user read and copy the text.
     let installed = false;
     try {
-      installed = installSnapshot(key, retained.snapshot);
+      installed = retained.checkpoint.copyOnly
+        ? parkUnconvertedInput(
+            key,
+            readableSnapshotText(draft.content),
+            storedTypingSnapshot(retained.snapshot, "parked"),
+          ).parked
+        : installSnapshot(key, retained.snapshot);
     } catch {
       // A quota or storage error has the same fallback as a failed readback.
     }
@@ -100,9 +107,20 @@ export function createVisualTypingJournal(key: string) {
       return accepted;
     });
   return {
-    checkpoint(baseSource: string, doc: DocumentNode): Promise<boolean> {
+    checkpoint(
+      baseSource: string,
+      doc: DocumentNode,
+      purpose: "live" | "copy" = "live",
+    ): Promise<boolean> {
       return enqueue(async () => {
-        if (document === doc && baseline === baseSource && owned?.pending) return true;
+        const copyOnly = purpose === "copy" ? true : undefined;
+        if (
+          document === doc &&
+          baseline === baseSource &&
+          owned?.pending &&
+          owned.copyOnly === copyOnly
+        )
+          return true;
         const { envelope, content } = serializedVisualDocumentParts(doc);
         const blocks: string[] = [],
           changed = new Map<string, string>();
@@ -121,6 +139,7 @@ export function createVisualTypingJournal(key: string) {
           envelope,
           blocks,
           pending: true,
+          ...(copyOnly ? { copyOnly } : {}),
           bytes:
             2 *
             (baseSource.length +

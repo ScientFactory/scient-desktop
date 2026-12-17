@@ -463,8 +463,8 @@ const compressed = "deflate-v1:";
 const maxDecodedBytes = 32 * 1024 * 1024;
 const digest = (data: Uint8Array) => strFromU8(sha256(data), true);
 
-export function storedTypingSnapshot(raw: string): string {
-  if (raw.length < 2 * 1024 * 1024) return raw;
+export function storedTypingSnapshot(raw: string, purpose: "live" | "parked" = "live"): string {
+  if (raw.length < (purpose === "parked" ? 8192 : 2 * 1024 * 1024)) return raw;
   const data = strToU8(raw);
   if (data.length > maxDecodedBytes) return raw;
   const packed = deflateSync(data, { level: 1 });
@@ -507,9 +507,14 @@ export function parseTypingDraft(stored: string): TypingDraft | null {
   }
 }
 
-export function typingSnapshot(baseSource: string, doc: DocumentNode): string {
+export function typingSnapshot(
+  baseSource: string,
+  doc: DocumentNode,
+  purpose: "live" | "parked" = "live",
+): string {
   return storedTypingSnapshot(
     `{"baseSource":${JSON.stringify(baseSource)},"content":${serializedVisualDocument(doc)}}`,
+    purpose,
   );
 }
 

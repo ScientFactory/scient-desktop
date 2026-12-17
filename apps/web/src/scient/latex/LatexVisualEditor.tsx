@@ -7812,6 +7812,7 @@ function LatexVisualEditorReady(
 
   // Recovered typing not yet written: a refusal parks it rather than dropping it.
   const recoveryUnpublished = useRef(false);
+  const journalBackedCopy = useRef<LatexVisualRecovery | null>(null);
   /**
    * Typing the writer refused is taken back: the view returns to what the source holds, after
    * the transaction being filtered or applied, in the same task. Nothing stays unsaved on screen.
@@ -7824,13 +7825,16 @@ function LatexVisualEditorReady(
     if (latest && pendingTypingEvents.current.length) {
       // Later steps include the refused one. Keep the complete burst for copying without
       // reapplying it to source or replacing another window's live draft.
-      setRecovery(
-        parkUnconvertedInput(
-          props.draftKey,
-          readableSnapshotText(visualDocumentJson(latest)),
-          typingSnapshot(currentSource.current, latest),
-        ),
+      const copy = parkUnconvertedInput(
+        props.draftKey,
+        readableSnapshotText(visualDocumentJson(latest)),
+        typingSnapshot(currentSource.current, latest, "parked"),
       );
+      if (!copy.parked) {
+        journalBackedCopy.current = copy;
+        void typingJournal.checkpoint(currentSource.current, latest, "copy");
+      }
+      setRecovery(copy);
     } else if (recoveryUnpublished.current)
       setRecovery(parkUninstalledTypingDraft(props.draftKey, undefined, props.projectRecovery));
     recoveryUnpublished.current = false;
@@ -7841,7 +7845,7 @@ function LatexVisualEditorReady(
       accepted.current = null;
     };
     revert();
-    discardOwnTyping();
+    if (!journalBackedCopy.current) discardOwnTyping();
     reportDraft("ordinary-text", false);
     setUnsynced(false);
     setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
@@ -11658,6 +11662,10 @@ function LatexVisualEditorReady(
     }
     // Remove only the record this bar shows; any other waiting work is shown next.
     const removed = removeRecovery(props.draftKey, recovery);
+    if (removed && recovery === journalBackedCopy.current) {
+      journalBackedCopy.current = null;
+      discardOwnTyping();
+    }
     if (removed && rawInputRecovery.current?.identity === recovery.identity) {
       if (rawInputPersistedRecovery.current !== null)
         removeRecovery(props.draftKey, rawInputPersistedRecovery.current);

@@ -17,6 +17,12 @@ import {
 } from "./latexVisualTestOwner";
 import { clearVisualDraft } from "./visualDrafts";
 import { clearTypingDraft } from "./visualTyping";
+import {
+  indexedDbDocumentInputs,
+  visualInputKey,
+} from "../markdownEditor/persistence/documentInputCheckpoint";
+import { prepareVisualTypingRecovery } from "./visualTypingJournal";
+import { readStoredRecovery } from "./visualRecovery";
 import { isMacKeyboard } from "../keyboard/keys";
 
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
@@ -350,12 +356,11 @@ describe("typing in LaTeX Visual", () => {
     },
   );
 
-  it.each(["available", "full"])(
+  it.each(["available", "full", "discard"])(
     "keeps later keys after a refused undo step with storage %s",
     async (storage) => {
       using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
-      await using mounted = await mountAt(document_("Alpha."), "Alpha");
-      const { view } = mounted.editor;
+      const read = () => indexedDbDocumentInputs.read(visualInputKey(KEY));
       const parked = `scient:latex-visual-draft:recovered:${KEY}`;
       const write = Storage.prototype.setItem;
       using _storage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
@@ -363,28 +368,53 @@ describe("typing in LaTeX Visual", () => {
         key,
         value,
       ) {
-        if (storage === "full" && key === parked)
+        if (storage !== "available" && key === parked)
           throw new DOMException("Full", "QuotaExceededError");
         write.call(this, key, value);
       });
-      publication.held = true;
       try {
-        for (const key of ["x", "Q", "zz"]) {
-          await act(() => view.dispatch(closeHistory(view.state.tr)));
-          await userEvent.keyboard(key);
+        {
+          await using mounted = await mountAt(document_("Alpha."), "Alpha");
+          const { view } = mounted.editor;
+          publication.held = true;
+          for (const key of ["x", "Q", "zz"]) {
+            await act(() => view.dispatch(closeHistory(view.state.tr)));
+            await userEvent.keyboard(key);
+          }
+          await act(() => expect(mounted.save()).toBe(false));
+          expect(mounted.shown).toEqual({ source: document_("Alphax."), edits: 1 });
+          const button = document.querySelector<HTMLButtonElement>(
+            '.scient-latex-visual-recovery [data-closed-label="View"]',
+          );
+          expect(button).not.toBeNull();
+          await act(() => button!.click());
+          expect(document.querySelector('[aria-label="Recovered writing"]')?.textContent).toBe(
+            "AlphaxQzz.",
+          );
+          if (storage === "available") expect(localStorage.getItem(parked)).toContain("AlphaxQzz.");
+          else {
+            expect(mounted.editor.isEditable).toBe(false);
+            await expect.poll(async () => (await read())?.snapshot).toContain("AlphaxQzz.");
+            if (storage === "discard") {
+              const discard = [
+                ...document.querySelectorAll<HTMLButtonElement>(
+                  ".scient-latex-visual-recovery button",
+                ),
+              ].find((b) => b.textContent === "Discard");
+              await act(() => discard!.click());
+              await expect.poll(read).toBeUndefined();
+            }
+          }
         }
-        await act(() => expect(mounted.save()).toBe(false));
-        expect(mounted.shown).toEqual({ source: document_("Alphax."), edits: 1 });
-        const button = document.querySelector<HTMLButtonElement>(
-          '.scient-latex-visual-recovery [data-closed-label="View"]',
-        );
-        expect(button).not.toBeNull();
-        await act(() => button!.click());
-        expect(document.querySelector('[aria-label="Recovered writing"]')?.textContent).toBe(
-          "AlphaxQzz.",
-        );
-        if (storage === "available") expect(localStorage.getItem(parked)).toContain("AlphaxQzz.");
-        else expect(mounted.editor.isEditable).toBe(false);
+        if (storage === "full") {
+          // Opening again while storage is full still offers the refused writing for copying.
+          const offer = await prepareVisualTypingRecovery(KEY);
+          expect(offer?.recovery.text).toBe("AlphaxQzz.");
+          _storage.mockRestore();
+          expect(await prepareVisualTypingRecovery(KEY)).toBeUndefined();
+          expect(readStoredRecovery(KEY)).toMatchObject({ text: "AlphaxQzz.", source: null });
+          expect(await read()).toBeUndefined();
+        }
       } finally {
         releasePublication();
         localStorage.removeItem(parked);

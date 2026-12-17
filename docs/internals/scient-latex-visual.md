@@ -429,8 +429,10 @@ Publication drains those steps in order so Undo can restore each one. Saving
 or closing the editor also drains the queue. If the writer refuses an intermediate
 step, each later document still includes the refused edit. Visual preserves
 the latest full snapshot for copying at that point, without writing a draft on
-each successful flush. If the recovery store is full, the copy is available
-only in the open editor.
+each successful flush. When local storage is full, Visual also checkpoints
+the copy in IndexedDB. The copy-only flag prevents it from being installed
+as an editable draft on reopening. Explicit Discard retires the matching
+journal token. If neither store is available, only the open editor holds it.
 
 Text/math fields use a 180 ms quiet period;
 rich cells use 120 ms, also with a maximum batching wait. Composition and

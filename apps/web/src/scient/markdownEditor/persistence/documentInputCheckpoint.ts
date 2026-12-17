@@ -10,6 +10,8 @@ export interface DocumentInputCheckpoint {
   readonly blocks: readonly string[];
   readonly bytes: number;
   readonly pending: boolean;
+  /** Input refused by the writer must only be offered for copying. */
+  readonly copyOnly?: true;
 }
 export interface DocumentInputCheckpointUpdate {
   readonly checkpoint: DocumentInputCheckpoint;
