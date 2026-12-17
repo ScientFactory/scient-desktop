@@ -591,8 +591,11 @@ The [provider lifecycle architecture](./provider-lifecycle.md) owns the shared m
 ### Pi driver
 
 [`PiDriverComposition.ts`](../../apps/server/src/provider/PiDriverComposition.ts) supplies
-Scient's production `PiDriver` and direct-session `makeScientPiAdapterV2` factory. Both
-share the same orchestration instructions, capability-aware guidance and native receipt
+Scient's production `PiDriver`, which loads the Pi adapter on first use. Production code
+must not import the `@t3tools/provider-pi/server` barrel as a value, because that loads the
+adapter at server start. Native and replay harnesses open sessions directly through
+[`makeScientPiAdapterV2`](../../apps/server/src/orchestration-v2/Adapters/ScientPiAdapter.testkit.ts).
+Both share the same orchestration instructions, capability-aware guidance and native receipt
 error mapping. Package defaults remain generic; application native and replay harnesses
 use this composition rather than constructing an unconfigured package adapter.
 The [package adapter](../../packages/provider-pi/src/server/adapter.ts) runs Pi's own

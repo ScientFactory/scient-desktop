@@ -216,8 +216,8 @@ import {
   buildGroupMenuItems,
   buildSidebarThreadMenuItems,
   canMarkLatestRunUnread,
-  isThreadTriageAction,
   joinMenuGroups,
+  isThreadTriageAction,
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
@@ -4186,13 +4186,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           `${thread.environmentId}:${thread.projectId}`,
                         )}
                         projectDisplayName={
-                          // SCIENT-FORK:START — projectless threads have no project name.
-                          thread.projectId === null
-                            ? null
-                            : (projectDisplayNameByKey.get(
-                                `${thread.environmentId}:${thread.projectId}`,
-                              ) ?? null)
-                          // SCIENT-FORK:END
+                          projectDisplayNameByKey.get(
+                            `${thread.environmentId}:${thread.projectId}`,
+                          ) ?? null
                         }
                         environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
                         environmentMachine={
@@ -4534,13 +4530,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             `${thread.environmentId}:${thread.projectId}`,
                           )}
                           projectDisplayName={
-                            // SCIENT-FORK:START — projectless threads have no project name.
-                            thread.projectId === null
-                              ? null
-                              : (projectDisplayNameByKey.get(
-                                  `${thread.environmentId}:${thread.projectId}`,
-                                ) ?? null)
-                            // SCIENT-FORK:END
+                            projectDisplayNameByKey.get(
+                              `${thread.environmentId}:${thread.projectId}`,
+                            ) ?? null
                           }
                           providerEntryByInstanceId={
                             providerEntriesByEnvironment.get(thread.environmentId) ??

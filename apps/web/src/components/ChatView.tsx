@@ -21,13 +21,6 @@ import {
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  resolveNewThreadModelSelection,
-  // SCIENT-FORK:START — quota freshness deadlines.
-  newThreadFallbackInstanceIds,
-  usageEvaluationDeadlines,
-  // SCIENT-FORK:END
-} from "@t3tools/shared/usageLimits";
 import { readThreadProjection } from "../state/entities";
 import { deriveTimelineEntriesFromVisibleTurnItemsWithState } from "../session-logic";
 import { Button } from "./ui/button";
@@ -322,7 +315,6 @@ import {
 } from "../rightPanelStore";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
 // SCIENT-FORK:START
-import { useThreadPreviewState } from "../previewStateStore";
 import { useBrowserHistoryProjectLink } from "~/scient/browser/useBrowserHistoryProjectLink";
 import { renameInTabHistory, useRightPanelTabHistory } from "~/scient/rightPanel/tabHistory";
 import { PanelFilesLayout } from "~/scient/rightPanel/PanelFilesColumn";
@@ -387,9 +379,10 @@ import {
   useClientSettingsHydrated,
   useEnvironmentSettings,
 } from "../hooks/useSettings";
-import { useDeadlinePassed, useNowAfterDeadlines } from "../hooks/useDeadline";
+import { useDeadlinePassed } from "../hooks/useDeadline";
 // SCIENT-FORK:START
 import { useNowMinute } from "../hooks/useNowMinute";
+import { useDraftModelResolution } from "~/scient/chat/useDraftModelResolution";
 import { resolveAppModelSelectionForInstance } from "../modelSelection";
 // SCIENT-FORK:END
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
@@ -621,7 +614,6 @@ const EMPTY_RUNS: ThreadStructure["runs"] = [];
 const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [];
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
 const EMPTY_THREAD_CONTEXTS: ReadonlyArray<ThreadContextRecord> = [];
-const EMPTY_DEADLINES: ReadonlyArray<number> = [];
 
 const EMPTY_PENDING_FILE_SURFACE_IDS: ReadonlySet<string> = new Set();
 
@@ -1188,94 +1180,20 @@ function ChatViewContent(props: ChatViewProps) {
       });
     }
   }
-  // SCIENT-FORK:START — the project's own fallback, and a sticky provider skips the implicit default.
-  // nowMinute times the usage-limit recovery banner's continue-with choice.
-  const nowMinute = useNowMinute();
-  const stickyActiveProvider = useComposerDraftStore((store) => store.stickyActiveProvider);
-  const draftProjectSettings = draftThread
-    ? resolveProjectSettings(
-        settings,
-        fallbackDraftProject?.id ?? null,
-        fallbackDraftProject ?? undefined,
-      ).settings
-    : null;
-  const draftDefaultModelSelection = draftProjectSettings?.defaultModelSelection ?? null;
-  const draftFallbackModelSelection = draftProjectSettings?.fallbackModelSelection ?? null;
-  // SCIENT-FORK:END
   const draftProviders = draftThread
     ? (providersByEnvironment.get(draftThread.environmentId) ?? EMPTY_PROVIDERS)
     : EMPTY_PROVIDERS;
-  // SCIENT-FORK:START
-  const draftImplicitDefaultModelSelection =
-    draftThread && draftDefaultModelSelection === null && stickyActiveProvider === null
-      ? resolveProjectDefaultProviderModelSelection(draftProviders, settings, draftThread.projectId)
-      : null;
-  const draftResolvedDefaultSelection =
-    draftDefaultModelSelection ?? draftImplicitDefaultModelSelection;
-  const draftExplicitModelSelection = composerModelSelectionExplicit
-    ? composerSelectedModelSelection
-    : null;
+  // SCIENT-FORK:START — Scient's start-model rules (scient/chat/useDraftModelResolution.ts).
+  const { draftDefaultModelSelection, draftImplicitDefaultModelSelection, draftFallback } =
+    useDraftModelResolution({
+      draftThread,
+      project: fallbackDraftProject,
+      providers: draftProviders,
+      settings,
+      composerSelection: composerSelectedModelSelection,
+      composerSelectionExplicit: composerModelSelectionExplicit,
+    });
   // SCIENT-FORK:END
-  const draftFallbackResetDeadlines = (() => {
-    // SCIENT-FORK:START — an explicit pick is never replaced; Scient also looks for an automatic
-    // alternative, so the quota of every instance it may search can change the start model.
-    if (!draftThread || !draftResolvedDefaultSelection || draftExplicitModelSelection !== null) {
-      return EMPTY_DEADLINES;
-    }
-    const fallbackInstanceIds = newThreadFallbackInstanceIds(
-      draftFallbackModelSelection,
-      draftProviders,
-    );
-    // SCIENT-FORK:END
-    const deadlines: number[] = [];
-    for (const instanceId of [
-      draftResolvedDefaultSelection.instanceId,
-      // SCIENT-FORK: the instances above.
-      ...fallbackInstanceIds,
-    ]) {
-      const provider = draftProviders.find((entry) => entry.instanceId === instanceId);
-      for (const window of provider?.usageLimits?.windows ?? []) {
-        if ((window.usedPercent ?? 0) < 100 || !window.resetsAt) continue;
-        const resetsAtMs = Date.parse(window.resetsAt);
-        if (Number.isFinite(resetsAtMs)) deadlines.push(resetsAtMs);
-      }
-      // SCIENT-FORK: Scient's evaluation also changes when a reading goes stale or any window resets.
-      deadlines.push(...usageEvaluationDeadlines(provider));
-    }
-    return deadlines;
-  })();
-  const draftModelNowMs = useNowAfterDeadlines(draftFallbackResetDeadlines);
-  const draftModelResolution = draftThread
-    ? resolveNewThreadModelSelection({
-        defaultSelection: draftResolvedDefaultSelection,
-        // SCIENT-FORK:START
-        explicitSelection: draftExplicitModelSelection,
-        fallbackSelection: draftFallbackModelSelection,
-        // SCIENT-FORK:END
-        providers: draftProviders,
-        settings,
-        projectId: draftThread.projectId,
-        now: draftModelNowMs,
-      })
-    : null;
-  // A carried model from another thread on an unconfigured-default project stands rather than
-  // being replaced by an unrelated provider's implicit-default fallback.
-  const draftHasCarriedSelection =
-    draftDefaultModelSelection === null &&
-    composerSelectedModelSelection !== null &&
-    draftModelResolution?.fallback != null &&
-    !(
-      draftImplicitDefaultModelSelection !== null &&
-      composerSelectedModelSelection.instanceId === draftImplicitDefaultModelSelection.instanceId &&
-      composerSelectedModelSelection.model === draftImplicitDefaultModelSelection.model
-    ) &&
-    !(
-      draftModelResolution.selection !== null &&
-      composerSelectedModelSelection.instanceId === draftModelResolution.selection.instanceId &&
-      composerSelectedModelSelection.model === draftModelResolution.selection.model
-    );
-  const draftFallback =
-    draftModelResolution?.fallback && !draftHasCarriedSelection ? draftModelResolution : null;
   const localDraftThread = draftThread
     ? buildLocalDraftThread(
         threadId,
@@ -1664,8 +1582,6 @@ function ChatViewContent(props: ChatViewProps) {
   const shouldUsePlanSidebarSheet =
     rightPanelState.maximized !== true &&
     (recordingPanelActive ? !recordingSplitFits : prefersPlanSidebarSheet);
-  // Project-script auto-preview and duplicating a browser tab read the thread's preview sessions.
-  const activePreviewState = useThreadPreviewState(activeThreadRef);
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   // SCIENT-FORK:END
   const activePreviewMiniPlayer = usePreviewMiniPlayerStore((state) =>
@@ -1927,8 +1843,6 @@ function ChatViewContent(props: ChatViewProps) {
   // SCIENT-FORK:END
   const openProjectScriptPreview = useProjectScriptAutoPreview({
     activeThreadRef,
-    activeTabId: activePreviewState.activeTabId,
-    sessions: activePreviewState.sessions,
     openPreview,
     canFocusPreview: () =>
       (activeWorkspaceKey === null ||
@@ -4009,6 +3923,7 @@ function ChatViewContent(props: ChatViewProps) {
     setThreadError,
   });
   const failedModel = activeThread?.modelSelection;
+  const nowMinute = useNowMinute();
   const continueWith =
     limitRecoveryRun !== null && canResume && failedModel
       ? resolveUsageLimitContinueWith({
@@ -4252,7 +4167,6 @@ function ChatViewContent(props: ChatViewProps) {
     browserAvailable,
     runAfterPendingFileSave,
     openPreview,
-    previewSessions: activePreviewState.sessions,
     addTerminal: addTerminalSurfaceStable,
   });
   // SCIENT-FORK:END

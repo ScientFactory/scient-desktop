@@ -15,7 +15,7 @@ import {
   type PiRpcConnection,
   type PiRpcRecord,
   type PiRpcSpawnOptions as ConnectionSpawnOptions,
-} from "@t3tools/provider-pi/server";
+} from "@t3tools/provider-pi/server/rpc";
 import type { CustomModelSettingsSource } from "../../scientServerSettings.ts";
 import { makePiCustomModelsClientFactory } from "./PiCustomModels.ts";
 import {

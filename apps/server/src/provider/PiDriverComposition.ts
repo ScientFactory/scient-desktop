@@ -13,11 +13,6 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
-  makePiAdapter,
-  type PiAdapterOptions,
-  piContinuationRequestsIfProvided,
-} from "@t3tools/provider-pi/server";
-import {
   makePiDriver,
   piMaintenanceResolver,
   type PiDriverEnv,
@@ -83,26 +78,14 @@ export const mapPiTurnStartError = (
   cause: unknown,
 ): ProviderAdapterTurnStartError => turnStartErrorKeepingReceipt(PI_DRIVER, input)(cause);
 
-const scientPiAdapterOptions = {
+/** Application policy for every Pi adapter. The driver loads the adapter itself on first use. */
+export const scientPiAdapterOptions = {
   runtimeGuidance: buildPiRuntimeGuidance,
   orchestrationInstructions: SCIENT_ORCHESTRATION_INSTRUCTIONS,
   delegateOnlyInstructions: scientOrchestrationSections(false).join("\n\n"),
   // Omit toolNameMap: Pi's MCP extension defaults to each canonical tool name.
   mapTurnStartError: mapPiTurnStartError,
 } satisfies NonNullable<PiRuntimeResolution["adapterOptions"]>;
-
-/** Native sessions use the same application policy as the production driver. */
-export const makeScientPiAdapterV2 = Effect.fn("makeScientPiAdapterV2")(function* (
-  options: Omit<PiAdapterOptions, keyof typeof scientPiAdapterOptions>,
-) {
-  const continuationRequests =
-    options.continuationRequests ?? (yield* piContinuationRequestsIfProvided);
-  return yield* makePiAdapter({
-    ...options,
-    ...scientPiAdapterOptions,
-    ...(continuationRequests === undefined ? {} : { continuationRequests }),
-  });
-});
 
 const resolvePiRuntime = Effect.fn("PiDriverComposition.resolvePiRuntime")(function* (
   input: PiRuntimeResolverInput,

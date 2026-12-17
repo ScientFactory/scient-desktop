@@ -22,7 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { layerFromPath as makeSqlitePersistenceLive } from "../persistence/Sqlite.ts";
 import * as ServerConfig from "../config.ts";
-import { makeScientPiAdapterV2 } from "../provider/PiDriverComposition.ts";
+import { makeScientPiAdapterV2 } from "./Adapters/ScientPiAdapter.testkit.ts";
 import * as ScientTestProviderHost from "../../testkit/ScientTestProviderHost.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EventStore from "./EventStore.ts";

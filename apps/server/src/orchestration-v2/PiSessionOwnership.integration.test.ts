@@ -36,7 +36,7 @@ import * as ScientTestProviderHost from "../../testkit/ScientTestProviderHost.ts
 import * as McpRegistry from "../mcp/McpSessionRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { makeProviderRegistryMock } from "../provider/testUtils/providerRegistryMock.ts";
-import { makeScientPiAdapterV2 } from "../provider/PiDriverComposition.ts";
+import { makeScientPiAdapterV2 } from "./Adapters/ScientPiAdapter.testkit.ts";
 import { makePiRpcConnection } from "@t3tools/provider-pi/testing";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";

@@ -39,6 +39,10 @@
       "types": "./src/server/modelSelection.ts",
       "import": "./src/server/modelSelection.ts"
     },
+    "./server/rpc": {
+      "types": "./src/server/rpc.ts",
+      "import": "./src/server/rpc.ts"
+    },
     "./server/rpcClient": {
       "types": "./src/server/rpcClient.ts",
       "import": "./src/server/rpcClient.ts"
