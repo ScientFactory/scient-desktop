@@ -554,14 +554,17 @@ export function fakeAccounts(
     passwordVersion: () => Effect.undefined,
     rowVersion: () => Effect.undefined,
     signInBudget: () => Effect.undefined,
-    takeFallback: (() => {
+    ...(() => {
       const taken = new Set<string>();
-      return (key: string) =>
-        Effect.sync(() => {
-          if (taken.has(key)) return false;
-          taken.add(key);
-          return true;
-        });
+      return {
+        takeFallback: (key: string) =>
+          Effect.sync(() => {
+            if (taken.has(key)) return false;
+            taken.add(key);
+            return true;
+          }),
+        returnFallback: (key: string) => Effect.sync(() => void taken.delete(key)),
+      };
     })(),
     filledTab: () => Effect.succeed(options.filledTab),
     matchSignIn: () => unsupported,

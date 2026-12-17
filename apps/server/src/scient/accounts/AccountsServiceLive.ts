@@ -8044,6 +8044,14 @@ export const layer = Layer.effect(
           }),
         ).pipe(Effect.orElseSucceed(() => false)),
       ),
+      returnFallback: Effect.fn("AccountsService.returnFallback")((key) =>
+        locked(
+          Effect.gen(function* () {
+            const { [key]: taken, ...fallbacks } = state.fallbacks ?? {};
+            if (taken !== undefined) yield* commit({ ...state, fallbacks }, true);
+          }),
+        ).pipe(Effect.ignore),
+      ),
       passwordVersion: Effect.fn("AccountsService.passwordVersion")((accountId) =>
         locked(Effect.sync(() => findAccount(accountId)?.values["password"])).pipe(
           Effect.orElseSucceed(() => undefined),

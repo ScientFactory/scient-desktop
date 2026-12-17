@@ -5113,6 +5113,8 @@ const make = Effect.gen(function* () {
               tab.control.controller === viewer.id &&
               typeof message.accept === "boolean"
             ) {
+              // SCIENT-FORK: A page can ask for the code in a dialog.
+              if (viewer.privateSignIn) tab.guestDocument = true;
               await resolveDialog(tab, {
                 accept: message.accept,
                 ...(typeof message.promptText === "string"

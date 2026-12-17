@@ -4810,6 +4810,10 @@ describe("AccountsService profiles and evidence", () => {
       expect(yield* restarted.service.takeFallback("login-key")).toBe(false);
       yield* TestClock.adjust("25 hours");
       expect(yield* restarted.service.takeFallback("login-key")).toBe(true);
+      // Nothing was typed with it, so it is there for the next sign-in, after a restart too.
+      yield* restarted.service.returnFallback("login-key");
+      const again = yield* makeHarness({ storage });
+      expect(yield* again.service.takeFallback("login-key")).toBe(true);
     }),
   );
 

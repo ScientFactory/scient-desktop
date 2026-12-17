@@ -858,6 +858,8 @@ export interface AccountsServiceShape {
    * a caller that saw a lockout, rate-limit or CAPTCHA page doesn't.
    */
   readonly takeFallback: (key: string) => Effect.Effect<boolean>;
+  /** Undoes `takeFallback` for the sign-in that took it, when it ended without typing anything. */
+  readonly returnFallback: (key: string) => Effect.Effect<void>;
   /**
    * The hour a login's site shares across every sign-in by itself (`automaticSignInBlocks`'
    * `siteBudget`): a failed or limited one on its registrable domains, or a submit by itself

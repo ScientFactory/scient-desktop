@@ -1437,125 +1437,140 @@ it.live("protects the page as soon as the job begins sign-in, even before a phon
   ).pipe(Effect.provide(layer.pipe(Layer.provideMerge(SignInAttempts.layer)))),
 );
 
-it.live("what another device types and opens on a shared sign-in never reaches the agent", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { browser, broker, tabId } = yield* ready;
-      const context = contexts[0]!;
-      const { page } = context;
-      const { privateSignIns } = yield* SignInAttempts.SignInAttempts;
-      privateSignIns.configure(Effect.succeed("host.example.org"), "Lab Mac");
-      const request = (path: string, from?: object) => ({
-        url: () => `https://example.test/${path}`,
-        method: () => "POST",
-        postData: () => `code=${path}`,
-        headers: () => ({}),
-        allHeaders: async () => ({}),
-        resourceType: () => "fetch",
-        isNavigationRequest: () => false,
-        redirectedFrom: () => from ?? null,
-        frame: () => page,
-        failure: () => ({ errorText: "net::ERR_FAILED" }),
-      });
-      const respond = (sent: ReturnType<typeof request>) =>
-        page.emit("response", {
-          url: sent.url,
-          status: () => 200,
-          request: () => sent,
-          frame: () => page,
+it.live.each(["box", "prompt"])(
+  "what another device types in a %s on a shared sign-in never reaches the agent",
+  (place) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker, tabId } = yield* ready;
+        const context = contexts[0]!;
+        const { page } = context;
+        const { privateSignIns } = yield* SignInAttempts.SignInAttempts;
+        privateSignIns.configure(Effect.succeed("host.example.org"), "Lab Mac");
+        const request = (path: string, from?: object) => ({
+          url: () => `https://example.test/${path}`,
+          method: () => "POST",
+          postData: () => `code=${path}`,
           headers: () => ({}),
           allHeaders: async () => ({}),
-          finished: async () => null,
+          resourceType: () => "fetch",
+          isNavigationRequest: () => false,
+          redirectedFrom: () => from ?? null,
+          frame: () => page,
+          failure: () => ({ errorText: "net::ERR_FAILED" }),
         });
-      const log = (text: string) =>
-        page.emit("console", { type: () => "log", text: () => text, args: () => [] });
-      const snapshot = broker.invoke<PreviewAutomationSnapshot>({
-        scope,
-        tabId,
-        operation: "snapshot",
-        input: {},
-      });
-
-      const card = {
-        handoffId: "shared",
-        threadId: scope.threadId,
-        tabId,
-        accountId: AccountId.make("acc_example_test"),
-        accountName: "Work",
-        site: "example.test",
-        kind: "code" as const,
-        startedAt: "2026-12-17T00:00:00.000Z",
-        expiresAt: "2099-01-01T00:00:00.000Z",
-      };
-      yield* privateSignIns.shareCard(card, tabId, "Work", Effect.succeed(true));
-      const link = yield* privateSignIns.status(card.handoffId);
-      if (link.state !== "ready") throw new Error("Expected a link");
-      const locator = new URL(link.url).hash.slice(1);
-      const guest = (action: "claim") =>
-        privateSignIns.guest({ action, locator, browserKey: "b".repeat(43) });
-      const asked = yield* guest("claim");
-      if (asked.state !== "approval") throw new Error("Expected an approval");
-      yield* privateSignIns.approveCard(card.handoffId, asked.code);
-      expect(yield* guest("claim")).toMatchObject({ state: "claimed" });
-
-      const typed = request("111222");
-      page.emit("request", typed);
-      page.emit("request", request("333444", typed));
-      page.emit("requestfailed", request("ignored"));
-      log("code 111222");
-      const popup = makeContext();
-      popup.page.context = () => context;
-      page.emit("popup", popup.page);
-      yield* Effect.promise(() => vi.waitFor(() => expect(popup.page.close).toHaveBeenCalled()));
-      const cancel = vi.fn(async () => undefined);
-      page.emit("download", { cancel, suggestedFilename: () => "paper.pdf" });
-      expect(cancel).toHaveBeenCalled();
-
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const viewer = yield* browser.attachViewer({
-            ...viewerInput(tabId, true),
-            privateSignIn: () => privateSignIns.protected(tabId),
+        const respond = (sent: ReturnType<typeof request>) =>
+          page.emit("response", {
+            url: sent.url,
+            status: () => 200,
+            request: () => sent,
+            frame: () => page,
+            headers: () => ({}),
+            allHeaders: async () => ({}),
+            finished: async () => null,
           });
-          yield* viewer.input({ type: "takeControl" });
-          yield* viewer.input({ type: "text", text: "777888" });
-          yield* viewer.input({ type: "key", action: "up", key: "8", code: "Digit8" });
-        }),
-      );
-      privateSignIns.endCard(card.handoffId);
-      // Answered, and followed by its redirect, only after the sign-in is over.
-      respond(typed);
-      page.emit("request", request("555666", typed));
-      // The visitor left the code in its box, and it is sent on the original computer.
-      const sentLater = request("777888");
-      page.emit("request", sentLater);
-      respond(sentLater);
-      log("code 777888");
-      const navigated = (frame: object) =>
-        context.sessions[0]!.emit("Page.frameNavigated", { frame });
-      navigated({ id: "ad", parentId: "main" });
-      page.emit("request", request("777888"));
-      navigated({ id: "main" });
-      const later = request("later");
-      page.emit("request", later);
-      respond(later);
-      log("ready");
-      const seen = yield* snapshot;
-      const listed = yield* broker.invoke<ReadonlyArray<{ url: string }>>({
-        scope,
-        tabId,
-        operation: "networkList",
-        input: {},
-      });
-      expect(listed.map(({ url }) => url)).toEqual(["https://example.test/later"]);
-      expect(seen.consoleEntries.map(({ text }) => text)).toEqual(["ready"]);
-      expect(JSON.stringify(seen.networkEntries)).not.toMatch(/111222|333444|555666|777888/);
-      // A popup the page opens afterwards is an ordinary tab again.
-      const ordinary = makeContext();
-      page.emit("popup", ordinary.page);
-      expect(ordinary.page.close).not.toHaveBeenCalled();
-    }),
-  ).pipe(Effect.provide(layer.pipe(Layer.provideMerge(SignInAttempts.layer)))),
+        const log = (text: string) =>
+          page.emit("console", { type: () => "log", text: () => text, args: () => [] });
+        const snapshot = broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: {},
+        });
+
+        const card = {
+          handoffId: "shared",
+          threadId: scope.threadId,
+          tabId,
+          accountId: AccountId.make("acc_example_test"),
+          accountName: "Work",
+          site: "example.test",
+          kind: "code" as const,
+          startedAt: "2026-12-17T00:00:00.000Z",
+          expiresAt: "2099-01-01T00:00:00.000Z",
+        };
+        yield* privateSignIns.shareCard(card, tabId, "Work", Effect.succeed(true));
+        const link = yield* privateSignIns.status(card.handoffId);
+        if (link.state !== "ready") throw new Error("Expected a link");
+        const locator = new URL(link.url).hash.slice(1);
+        const guest = (action: "claim") =>
+          privateSignIns.guest({ action, locator, browserKey: "b".repeat(43) });
+        const asked = yield* guest("claim");
+        if (asked.state !== "approval") throw new Error("Expected an approval");
+        yield* privateSignIns.approveCard(card.handoffId, asked.code);
+        expect(yield* guest("claim")).toMatchObject({ state: "claimed" });
+
+        const typed = request("111222");
+        page.emit("request", typed);
+        page.emit("request", request("333444", typed));
+        page.emit("requestfailed", request("ignored"));
+        log("code 111222");
+        const popup = makeContext();
+        popup.page.context = () => context;
+        page.emit("popup", popup.page);
+        yield* Effect.promise(() => vi.waitFor(() => expect(popup.page.close).toHaveBeenCalled()));
+        const cancel = vi.fn(async () => undefined);
+        page.emit("download", { cancel, suggestedFilename: () => "paper.pdf" });
+        expect(cancel).toHaveBeenCalled();
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const viewer = yield* browser.attachViewer({
+              ...viewerInput(tabId, true),
+              privateSignIn: () => privateSignIns.protected(tabId),
+            });
+            yield* viewer.input({ type: "takeControl" });
+            if (place === "box") {
+              yield* viewer.input({ type: "text", text: "777888" });
+              yield* viewer.input({ type: "key", action: "up", key: "8", code: "Digit8" });
+              return;
+            }
+            const accept = vi.fn(async () => undefined);
+            page.emit("dialog", {
+              type: () => "prompt",
+              message: () => "Code",
+              defaultValue: () => "",
+              accept,
+              dismiss: async () => undefined,
+            });
+            yield* viewer.input({ type: "dialog", accept: true, promptText: "777888" });
+            expect(accept).toHaveBeenCalled();
+          }),
+        );
+        privateSignIns.endCard(card.handoffId);
+        // Answered, and followed by its redirect, only after the sign-in is over.
+        respond(typed);
+        page.emit("request", request("555666", typed));
+        // The visitor left the code on the page, and it is sent on the original computer.
+        const sentLater = request("777888");
+        page.emit("request", sentLater);
+        respond(sentLater);
+        log("code 777888");
+        const navigated = (frame: object) =>
+          context.sessions[0]!.emit("Page.frameNavigated", { frame });
+        navigated({ id: "ad", parentId: "main" });
+        page.emit("request", request("777888"));
+        navigated({ id: "main" });
+        const later = request("later");
+        page.emit("request", later);
+        respond(later);
+        log("ready");
+        const seen = yield* snapshot;
+        const listed = yield* broker.invoke<ReadonlyArray<{ url: string }>>({
+          scope,
+          tabId,
+          operation: "networkList",
+          input: {},
+        });
+        expect(listed.map(({ url }) => url)).toEqual(["https://example.test/later"]);
+        expect(seen.consoleEntries.map(({ text }) => text)).toEqual(["ready"]);
+        expect(JSON.stringify(seen.networkEntries)).not.toMatch(/111222|333444|555666|777888/);
+        // A popup the page opens afterwards is an ordinary tab again.
+        const ordinary = makeContext();
+        page.emit("popup", ordinary.page);
+        expect(ordinary.page.close).not.toHaveBeenCalled();
+      }),
+    ).pipe(Effect.provide(layer.pipe(Layer.provideMerge(SignInAttempts.layer)))),
 );
 
 it.live("a click still waiting to land keeps the tab from the agent, hidden or not", () =>

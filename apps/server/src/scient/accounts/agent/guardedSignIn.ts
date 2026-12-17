@@ -1393,9 +1393,9 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       : {
           codes: {
             ...codes.codes,
-            used: (candidate) =>
+            used: (candidate, sent) =>
               codes.codes
-                .used(candidate)
+                .used(candidate, sent)
                 .pipe(
                   Effect.tap(() =>
                     Effect.sync(
@@ -1407,6 +1407,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         }),
     // The login's one fallback, shared with another copy's password and a paper's other route.
     fallback: () => accounts.takeFallback(key),
+    returnFallback: accounts.returnFallback(key),
     attemptId,
     ...(byItself(caller) || governed
       ? {

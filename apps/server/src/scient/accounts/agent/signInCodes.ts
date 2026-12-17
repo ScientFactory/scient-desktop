@@ -217,10 +217,11 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
               : undefined;
         return codeIssue ? { ...choice, codeIssue } : choice;
       }),
-      used: (candidate: CodeCandidate) =>
+      /** One the person sent themselves, or replaced, says nothing about its sender. */
+      used: (candidate: CodeCandidate, sent: boolean) =>
         Clock.currentTimeMillis.pipe(
           Effect.map((now) => {
-            inserted = candidate;
+            inserted = sent ? candidate : undefined;
             for (const used of usedKeys(candidate)) attempts.usedCodes.set(used, now + USED_FOR_MS);
           }),
         ),

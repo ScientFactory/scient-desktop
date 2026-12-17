@@ -108,6 +108,8 @@ export class PrivateSignIns {
   }
   #jobs: readonly Job[] = [];
   readonly #tabs = new Map<string, ProtectedTab>();
+  /** The latest cards a person shared, by hand-off: what a visitor typed outlives their link. */
+  readonly #shared = new Set<string>();
   readonly #ordinary = new Map<string, Set<AbortController>>();
 
   jobs(jobs: readonly Job[]) {
@@ -307,8 +309,14 @@ export class PrivateSignIns {
       const attempt = this.protect(current);
       attempt.show(card.handoffId, card.site, Math.min(Date.parse(card.expiresAt), until));
       current.expiry = this.expire(card.handoffId);
+      if (this.#shared.size >= 256) this.#shared.delete(this.#shared.keys().next().value!);
+      this.#shared.add(card.handoffId);
     },
   );
+
+  wasShared(id: string) {
+    return this.#shared.has(id);
+  }
 
   endCard(id: string) {
     const tab = this.byId(id);

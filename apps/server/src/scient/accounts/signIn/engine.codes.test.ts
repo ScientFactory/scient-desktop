@@ -131,7 +131,11 @@ const run = (
     focusHost: () => Effect.void,
     respond: () => Effect.void,
     invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
-      Effect.suspend(() => {
+      Effect.suspend<
+        A,
+        PreviewAutomationControlInterruptedError | PreviewAutomationTimeoutError,
+        never
+      >(() => {
         if (request.operation === "close") closed.push(String(request.tabId));
         const landed =
           request.operation === "accountType" &&
@@ -328,28 +332,37 @@ it.effect("a code typed as the person reaches the page is left for them to send"
     expect(pressed).toEqual([]);
     expect(result.outcome).toBe("needs-user");
     // The person sends it, so no other sign-in may take the same message again.
-    expect(found.used).toEqual(["messages:111222"]);
+    expect(found).toMatchObject({ used: ["messages:111222"], sent: [] });
   }),
 );
 
-it.effect("a person's touch does not use up the one fallback of a code that never went in", () =>
+it.effect.each([
+  { fate: "spends it once it goes in", busyFills: 1, typed: ["999999", "111222"], returned: 0 },
+  { fate: "gives it back if it never does", busyFills: 999, typed: ["999999"], returned: 1 },
+])("a fallback code the person's touch holds up $fate", ({ busyFills, typed, returned }) =>
   Effect.gen(function* () {
     let fills = 0;
     let budget = 1;
-    const { result, typed } = yield* run(
+    let back = 0;
+    const ran = yield* run(
       {
         codes: finding(sure("999999"), sure("111222")).codes,
         fallback: () => Effect.sync(() => budget-- > 0),
+        returnFallback: Effect.sync(() => void back++),
       },
       "111222",
       undefined,
       scope,
       undefined,
       (sent) => (sent.includes("999999") ? { otp: "#otp-again" } : {}),
-      { inUse: (operation) => operation === "accountType" && ++fills === 2 },
+      {
+        inUse: (operation) => operation === "accountType" && ++fills > 1 && fills <= 1 + busyFills,
+      },
     );
-    expect(typed).toEqual(["999999", "111222"]);
-    expect(result.outcome).toBe("signed-in");
+    expect(ran.typed).toEqual(typed);
+    expect(ran.result.outcome).toBe(returned ? "needs-user" : "signed-in");
+    // Asked of the login's daily budget once, however often it is tried again.
+    expect({ budget, back }).toEqual({ budget: 0, back: returned });
   }),
 );
 
@@ -366,17 +379,14 @@ it.effect("a card shared while it waits keeps the visitor's half-typed code", ()
             Effect.gen(function* () {
               looks += 1;
               if (looks === 2) {
+                // Shared, used and stopped within one look: what they typed is still theirs.
                 const { privateSignIns } = yield* kit!.service.signInAttempts;
                 const card = [...kit!.handoffs.values()][0]!;
                 yield* privateSignIns.shareCard(card, card.tabId!, "Work", Effect.succeed(true));
                 touched = true;
+                privateSignIns.endCard(card.handoffId);
               }
-              // Ended again before the code arrives: what they typed is still theirs.
-              if (looks === 4)
-                (yield* kit!.service.signInAttempts).privateSignIns.endCard(
-                  [...kit!.handoffs.keys()][0]!,
-                );
-              return looks < 5 ? unsure() : sure("111222");
+              return looks < 2 ? unsure() : sure("111222");
             }),
         },
       },
@@ -386,7 +396,7 @@ it.effect("a card shared while it waits keeps the visitor's half-typed code", ()
       (made) => (kit = made),
       () => (touched ? { otpTouched: true } : {}),
     );
-    expect(looks).toBeGreaterThan(5);
+    expect(looks).toBeGreaterThan(2);
     expect(typed).toEqual([]);
   }),
 );
@@ -452,20 +462,26 @@ const finding = (
   }>
 ) => {
   const used: string[] = [];
+  const sent: string[] = [];
   let at = 0;
   return {
     used,
+    sent,
     codes: {
       enabled: Effect.succeed(true),
       look: () => Effect.sync(() => looks[Math.min(at++, looks.length - 1)]!),
-      used: (found: CodeCandidate) => Effect.sync(() => void used.push(found.key)),
+      used: (found: CodeCandidate, submitted: boolean) =>
+        Effect.sync(() => {
+          used.push(found.key);
+          if (submitted) sent.push(found.key);
+        }),
     },
   };
 };
 
 /** A sign-in asked for over WhatsApp: when the person's link is ready, in ms from the start. */
 const sharedAt = Effect.fnUntraced(function* (
-  codes: NonNullable<Parameters<typeof signIn>[4]["codes"]>,
+  codes: NonNullable<NonNullable<Parameters<typeof signIn>[4]>["codes"]>,
   adjust: ReadonlyArray<number>,
 ) {
   const shown = new Set<string>();
