@@ -73,6 +73,15 @@ document-level interaction are not part of this static figure view. Use an
 interactive chart format or the integrated browser when the content itself
 needs controls or application behavior.
 
+Scient keeps its own copy of each image an agent looked at or answered with, up
+to 25 MB per image. The image stays in the chat after its file is moved,
+deleted, or removed with its worktree. An image the agent looked at always
+shows what it saw, even if the file was overwritten later. An image in an
+answer follows its file while the file exists, so a regenerated figure updates
+in place. Deleting the chat deletes its copies, unless a fork of the chat still
+shows them. Videos are not copied, and images whose files were already gone
+before Scient kept copies cannot be recovered.
+
 Missing, incomplete, or undecodable images produce a local recovery card. The
 rest of the message remains readable, and you can retry after repairing or
 regenerating the file.

@@ -32,6 +32,9 @@ import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
   workEntryViewedImagePath,
+  // SCIENT-FORK: a viewed image is the server's kept copy.
+  viewedImageKey,
+  workEntryChatImageId,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
 import {
@@ -411,14 +414,16 @@ export function ViewedImagesTimelineRow({
   if (!threadRef) return null;
   return (
     <div className="flex flex-wrap items-start gap-2 px-0.5" data-image-gallery>
-      {row.images.map(({ path, pending }) => {
+      {/* SCIENT-FORK:START — one tile per kept copy, so an overwritten file keeps both looks. */}
+      {row.images.map(({ path, pending, chatImageId }) => {
         const image = resolveViewedImageAsset(path, {
           threadId: threadRef.threadId,
           workspaceRoot,
+          chatImageId,
         });
         return image ? (
           <ChatMarkdownAssetImage
-            key={path}
+            key={viewedImageKey({ path, chatImageId })}
             environmentId={threadRef.environmentId}
             resource={image.resource}
             pending={pending}
@@ -430,6 +435,7 @@ export function ViewedImagesTimelineRow({
           />
         ) : null;
       })}
+      {/* SCIENT-FORK:END */}
     </div>
   );
 }
@@ -668,6 +674,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ).preview
     : null;
   const viewedImagePath = workEntryViewedImagePath(workEntry);
+  const chatImageId = workEntryChatImageId(workEntry); // SCIENT-FORK
   const payload = workEntry.structuredPayload;
   // SCIENT-FORK: a connector lookup or check offers that connector's own recovery.
   const connectorTarget =
@@ -730,6 +737,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? resolveViewedImageAsset(viewedImagePath, {
           threadId: threadRef.threadId,
           workspaceRoot,
+          chatImageId, // SCIENT-FORK
         })
       : null;
   const groupViewedImages = groupView?.viewedImages;
@@ -737,8 +745,18 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const expandImage =
     viewedImage && groupViewedImages
       ? (preview: ExpandedImagePreview) =>
-          onImageExpand(workGroupImageGallery(groupViewedImages, viewedImagePath, preview))
-      : onImageExpand;
+          // SCIENT-FORK:START — the group's images are named by kept copy.
+          onImageExpand(
+            workGroupImageGallery(
+              groupViewedImages,
+              viewedImagePath === null
+                ? null
+                : viewedImageKey({ path: viewedImagePath, chatImageId }),
+              preview,
+            ),
+          )
+      : // SCIENT-FORK:END
+        onImageExpand;
   const canExpand =
     previewText.trim().length > 0 ||
     (workEntry.itemType === "dynamic_tool" && workEntry.toolData !== undefined) ||

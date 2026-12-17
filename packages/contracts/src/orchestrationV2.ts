@@ -2647,6 +2647,8 @@ function turnItemSchema<
       type: Schema.Literal("dynamic_tool"),
       toolName: Schema.NullOr(TrimmedNonEmptyString),
       viewedImagePath: Schema.optional(TrimmedNonEmptyString),
+      // SCIENT-FORK: the server's own copy of the viewed image, taken when the agent opened it.
+      chatImageId: Schema.optional(TrimmedNonEmptyString),
       input: Schema.Unknown,
       output: Schema.optional(Schema.Unknown),
       /** Set on the wire when output was withheld; fetch it with getTurnItem. */

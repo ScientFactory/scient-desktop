@@ -57,6 +57,8 @@ export const AssetResource = Schema.Union([
     disposition: Schema.optionalKey(Schema.Literal("attachment")),
     // Written relative to the thread's workspace, so only that host's file is meant.
     hostOnly: Schema.optionalKey(Schema.Literal(true)),
+    // SCIENT-FORK: the copy the server kept when the agent opened the image; it outlives the file.
+    chatImageId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
   }),
   Schema.TaggedStruct("draft-workspace-file", {
     cwd: TrimmedNonEmptyString.check(Schema.isMaxLength(ENVIRONMENT_ASSET_PATH_MAX_LENGTH)),

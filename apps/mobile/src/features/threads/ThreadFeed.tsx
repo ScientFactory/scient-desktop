@@ -134,6 +134,7 @@ import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import {
   contextCompactionTokenCounts,
   resolveViewedImageAsset,
+  viewedImageKey, // SCIENT-FORK
   viewedImageMarkdownSource,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
@@ -2526,8 +2527,9 @@ function renderFeedEntry(
     const thumbnailWidth = Math.floor((props.contentWidth - VIEWED_IMAGE_GAP) / 2);
     return (
       <View className="flex-row flex-wrap pb-2" style={{ gap: VIEWED_IMAGE_GAP }}>
-        {entry.images.map(({ path, pending }) => (
-          <View key={path} style={{ width: thumbnailWidth }}>
+        {/* SCIENT-FORK: one tile per kept copy, so an overwritten file keeps both looks. */}
+        {entry.images.map(({ path, pending, chatImageId }) => (
+          <View key={viewedImageKey({ path, chatImageId })} style={{ width: thumbnailWidth }}>
             {pending ? (
               // The running Read may not have written the file yet, so hold its frame unrequested.
               <ThreadMarkdownImageView
@@ -2538,7 +2540,7 @@ function renderFeedEntry(
                 onPressPreview={props.onPressPreview}
               />
             ) : (
-              props.renderViewedImage({ href: path, alt: null, title: null })
+              props.renderViewedImage({ href: path, alt: null, title: null, chatImageId })
             )}
           </View>
         ))}
@@ -4343,6 +4345,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const viewedImage = resolveViewedImageAsset(image.href, {
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
+      chatImageId: image.chatImageId, // SCIENT-FORK
     });
     const media = viewedImage
       ? resolveMarkdownMediaPreview(viewedImageMarkdownSource(image.href), {

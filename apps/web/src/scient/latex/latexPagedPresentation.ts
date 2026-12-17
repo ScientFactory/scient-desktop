@@ -681,8 +681,9 @@ export const LatexPagedPresentation = Extension.create<{
           const sized = new Map<Element, () => void>();
           const resized = new WeakSet<Element>();
           const reported = new WeakSet<Element>();
-          // Chromium can report a revealed block's first render in the frame after its
-          // reveal event. A block revealed unchanged waits that long for a late report.
+          // Chromium can report a revealed block's first render frames after its reveal
+          // event, later still on a busy machine. Until its next hide or an edit to it,
+          // the first report from a block revealed unchanged pages it as a reveal would.
           const rendering = new WeakSet<Element>();
           // A revealed block can keep changing once paged, as when the pass restores its
           // passive page gaps. Until the next edit or hide, each change pages it again;
@@ -1952,9 +1953,7 @@ export const LatexPagedPresentation = Extension.create<{
                 skipped,
                 reveal: progress.laidOutReveals,
               });
-              const revealed = event.target;
-              rendering.add(revealed);
-              requestAnimationFrame(() => requestAnimationFrame(() => rendering.delete(revealed)));
+              rendering.add(event.target);
               return;
             }
             pageRevealed(event.target);
@@ -1988,8 +1987,18 @@ export const LatexPagedPresentation = Extension.create<{
           return {
             update(_view, before) {
               if (view.state.doc === before.doc) return;
-              // An edit pages its own blocks again.
+              // An edit pages its own blocks again. Others still wait for a late report:
+              // the edit's pass reuses their measurements.
               settling = new WeakMap();
+              const { doc } = view.state;
+              const from = doc.content.findDiffStart(before.doc.content);
+              const end = doc.content.findDiffEnd(before.doc.content);
+              if (from != null && end)
+                doc.nodesBetween(from, Math.max(end.a, from), (_node, position) => {
+                  const element = view.nodeDOM(position);
+                  if (element instanceof Element) rendering.delete(element);
+                  return false;
+                });
               schedule();
             },
             destroy() {

@@ -12,6 +12,7 @@ import {
   createContext,
   memo,
   use,
+  useRef, // SCIENT-FORK
   useState,
   type ComponentProps,
   type CSSProperties,
@@ -256,6 +257,7 @@ export function ChatMarkdownImage(props: {
   readonly actionsSource: MediaActionSource;
   readonly originalUrl?: string | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
+  readonly onLoadFailed?: (() => void) | undefined; // SCIENT-FORK
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -284,6 +286,7 @@ export function ChatMarkdownImage(props: {
     onError: () => {
       setFailedSrc(loadingSrc);
       setLoadedSrc(null);
+      props.onLoadFailed?.(); // SCIENT-FORK
     },
   });
 
@@ -521,6 +524,14 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // SCIENT-FORK:START — reopening retries a cached failure; a cached URL is kept.
   useRetryCachedAssetFailure(assetUrl);
+  // A signed URL names one file. Once that file is gone, a new URL names the copy the chat kept.
+  const renewedResource = useRef<string | null>(null);
+  const renewUrlOnce = () => {
+    const key = JSON.stringify([props.environmentId, resource]);
+    if (renewedResource.current === key) return;
+    renewedResource.current = key;
+    liveAssetUrl.refresh();
+  };
   // A refused video names its reason.
   const reasonText = useMediaUnavailableReasonText();
   // SCIENT-FORK:END
@@ -611,6 +622,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       actionsSource={actionsSource}
       originalUrl={props.originalUrl}
       onImageExpand={props.onImageExpand}
+      onLoadFailed={renewUrlOnce} // SCIENT-FORK
     />
   );
 });

@@ -12,7 +12,10 @@ import { type ToolActivityIcon } from "@t3tools/contracts";
 import {
   liveThoughtLine,
   resolveViewedImageAsset,
-  workEntriesViewedImagePaths,
+  // SCIENT-FORK:START — viewed images are named by the server's kept copy.
+  viewedImageKey,
+  workEntriesViewedImages,
+  // SCIENT-FORK:END
 } from "@t3tools/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import { useAssetUrls } from "~/assets/assetUrls";
@@ -152,14 +155,18 @@ function useWorkGroupViewedImages(
   const gt = useGT();
   const fallbackName = gt({ context: "fallback name of an image without alt text" })`image`;
   const viewed = threadRef
-    ? workEntriesViewedImagePaths(groupedEntries).flatMap((path) => {
-        const asset = resolveViewedImageAsset(path, {
+    ? // SCIENT-FORK:START — `path` carries the image's key, which tells two looks at one file apart.
+      workEntriesViewedImages(groupedEntries).flatMap((image) => {
+        if (image.pending) return [];
+        const asset = resolveViewedImageAsset(image.path, {
           threadId: threadRef.threadId,
           workspaceRoot,
+          chatImageId: image.chatImageId,
         });
-        return asset ? [{ path, asset }] : [];
+        return asset ? [{ path: viewedImageKey(image), asset }] : [];
       })
-    : [];
+    : // SCIENT-FORK:END
+      [];
   const environmentId = threadRef?.environmentId ?? activeThreadEnvironmentId;
   const urls = useAssetUrls(
     environmentId,

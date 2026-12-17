@@ -247,9 +247,10 @@ it("reveals blocks at their reserved size without paging again, but follows one 
   expect(grown.getBoundingClientRect().height).toBe(height);
   grown.scrollIntoView({ block: "center" });
   await vi.waitFor(() => expect(skipped.get(grown)).toBe(false));
+  // Its new size can be reported frames after the reveal, once paging has settled.
+  await expect.poll(() => passes, { timeout: 5000 }).toBeGreaterThan(0);
   await settled(editor, container);
   expect(grown.getBoundingClientRect().height).toBeGreaterThan(height + 10);
-  expect(passes).toBeGreaterThan(0);
   expect(misplaced()).toEqual([]);
 
   // Still shown, it grows again without an edit, as when a late image or a page gap arrives.
@@ -257,6 +258,34 @@ it("reveals blocks at their reserved size without paging again, but follows one 
   const shown = grown.getBoundingClientRect().height;
   grown.animate([{ letterSpacing: "6px" }], { fill: "forwards" });
   expect(grown.getBoundingClientRect().height).toBeGreaterThan(shown + 10);
+  await expect.poll(() => passes, { timeout: 5000 }).toBeGreaterThan(0);
+  await settled(editor, container);
+  expect(misplaced()).toEqual([]);
+
+  // Revealed at its reserved size, a block can still change frames later, as when
+  // Chromium reports its render late or a font arrives: the pages still follow it.
+  const quiet = blocks[80]!;
+  expect(skipped.get(quiet)).toBe(true);
+  quiet.scrollIntoView({ block: "center" });
+  await vi.waitFor(() => expect(skipped.get(quiet)).toBe(false));
+  await settled(editor, container);
+  // An edit to another block meanwhile pages that block, not this one.
+  let inside = -1;
+  view.state.doc.forEach((_node, offset, index) => {
+    if (index === 83) inside = offset + 1;
+  });
+  view.dispatch(view.state.tr.insertText("x", inside));
+  await settled(editor, container);
+  // The document timeline advances once per rendered frame: several have rendered.
+  const times = new Set<number>();
+  await vi.waitFor(() => {
+    times.add(Number(document.timeline.currentTime));
+    expect(times.size).toBeGreaterThan(3);
+  });
+  passes = 0;
+  const quietHeight = quiet.getBoundingClientRect().height;
+  quiet.animate([{ letterSpacing: "3px" }], { fill: "forwards" });
+  expect(quiet.getBoundingClientRect().height).toBeGreaterThan(quietHeight + 10);
   await expect.poll(() => passes, { timeout: 5000 }).toBeGreaterThan(0);
   await settled(editor, container);
   expect(misplaced()).toEqual([]);
