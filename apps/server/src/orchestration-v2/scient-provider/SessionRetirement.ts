@@ -1,5 +1,6 @@
 import * as Cause from "effect/Cause";
 import * as Schedule from "effect/Schedule";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -77,16 +78,29 @@ export const interruptAndJoinRetirement = Effect.fn("SessionRetirement.interrupt
   },
 );
 
-/** Opening snapshots cannot make a known-unusable live owner eligible for reuse. */
+/** The session's process holds configuration, such as a model key, that was since replaced. */
+export const isReplacementRequested = (runtime: ProviderAdapterSessionRuntime) =>
+  runtime.replacementRequested === undefined
+    ? Effect.succeed(false)
+    : Deferred.isDone(runtime.replacementRequested);
+
+/**
+ * Opening snapshots cannot make a known-unusable live owner eligible for reuse. An `idle` owner
+ * with replaced configuration is retired too, unless its background work still runs.
+ */
 export const retireUnusableOwner = Effect.fn("SessionRetirement.retireUnusableOwner")(function* <
   E,
   R,
 >(
   runtime: ProviderAdapterSessionRuntime,
   retire: (reason: "runtime_error" | "manual_shutdown") => Effect.Effect<void, E, R>,
+  idle = false,
 ) {
   const status = runtime.providerSession.status;
-  if (status !== "error" && status !== "stopped") return false;
+  if (status !== "error" && status !== "stopped") {
+    if (!idle || !(yield* isReplacementRequested(runtime))) return false;
+    if (yield* runtime.hasPendingBackgroundWork ?? Effect.succeed(false)) return false;
+  }
   yield* retire(status === "error" ? "runtime_error" : "manual_shutdown");
   return true;
 });

@@ -57,7 +57,8 @@ Removing or rotating a loaded key, detaching a loaded model, or changing its end
 process. Pi and Droid stop it. A Scient Agent or Oh My Pi conversation first finishes its running
 turn and background work on the connections it loaded, then its session closes without an error and
 the next message resumes it in a fresh process (`replacementRequested`, the session manager's idle
-release). A dev server the agent left open does not delay that. Their one-shot processes, such as
+release). A message sent while background work still runs joins that process, because replacing it
+would end the work. A dev server the agent left open does not delay that. Their one-shot processes, such as
 provider checks, stop at once.
 
 A linked account's key has an opaque version (`accountKeyVersion`), and a different version means a
