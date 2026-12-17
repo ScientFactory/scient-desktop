@@ -2406,6 +2406,20 @@ backwards lookups, mixed inline and block decorations, table navigation,
 and the Visual typing benchmark. Remove the patch when upstream handles
 both scans within the same interaction budget.
 
+The same patch keeps a caret that a key moved when an update lands before the
+browser's `selectionchange` for it. Upstream only covers a mouse drag in this
+case, so a paging or preview pass that kept the document and the selection put
+back the caret the key replaced. The next character then went to the old
+place. For a visible text selection, the patched update reads that unread
+selection in document positions before redrawing, writes it back after, and
+has the observer read it in a microtask once the update is done: the event may
+have fired while the observer was stopped, and waiting longer lets the next
+redraw or the focus timer put the old selection back. An update that changes
+the document or the selection still writes its own.
+`latexUnreadCaret.browser.test.ts` covers a caret, an extended selection, text
+typed right after, a key right after focusing, and text redrawn around them.
+Drop this part when upstream keeps unread keyboard selection changes.
+
 Browser HTML-to-PDF export prints the selected live tab through its physical owner:
 `apps/desktop/src/scient/documentExport` for native desktop tabs, or the environment's
 `ServerBrowser` for streamed server tabs. Publication remains under
