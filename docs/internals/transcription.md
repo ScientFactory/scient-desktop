@@ -144,6 +144,8 @@ so notes stay visible when the user switches transcript versions. Ask drafts sto
 selection. Local jobs use the `local` engine and take an installed speech
 catalog model ID or an absolute path to a local GGUF. ChatGPT jobs use
 `chatgpt` for both engine and model and use the configured Codex instance.
+To identify speakers, pass one of the instance's models that accept audio as
+`model`; `scient_transcription_engines` lists them as `chatgpt.speakerModels`.
 Pass `providerInstanceId` to select an instance. Otherwise the server uses the
 first enabled Codex instance. The OpenAI engine uses `gpt-transcribe`, and the
 xAI engine uses `grok-voice-transcribe-2.0`. The OpenRouter engine uses a
@@ -155,6 +157,18 @@ The decoder uses the host's `ffmpeg` or the server's `SERVE_EMU_FFMPEG` override
 Silero gates all window rules. Local jobs default to `meetily` unless the model
 name identifies Cohere, which defaults to `fixed` at 28 seconds. Text-only
 providers can explicitly request `short` for finer window-level timestamps.
+Models that identify speakers use `long`, up to five minutes with pauses kept.
+
+`speakerRecognizer.ts` transcribes each long window in its own ephemeral Codex
+thread, with the user's MCP servers, plugins, apps, hooks and web search off.
+The model hears every window separately, so `speakers.ts` sends it up to ten
+seconds of each voice already heard, taken from that person's longest turns
+without overlap. A resumed job rebuilds those samples from the source. Segments
+carry the person's name when the recording makes it clear, otherwise
+`Speaker 1`, `Speaker 2` and so on, which the window shows in the interface
+language. A transcript that stops well before its window ends is requested once
+more, then its last segment is marked `needsReview`. Reaching the plan's usage
+limit pauses the job, and **Resume** continues it.
 
 Each revision has a directory under `Transcripts/`. `results.jsonl` is the
 synced checkpoint ledger. It stores sample mappings and text for completed

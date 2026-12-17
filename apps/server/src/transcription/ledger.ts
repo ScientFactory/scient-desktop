@@ -166,3 +166,17 @@ export function timestamp(seconds: number) {
     .map((part, index) => (index ? String(part).padStart(2, "0") : String(part)))
     .join(":");
 }
+
+/** The readable `transcript.md`, with the speaker where an engine or subtitle file named one. */
+export function transcriptMarkdown(
+  segments: readonly Pick<Segment, "start" | "text" | "speaker">[],
+) {
+  return (
+    segments
+      .map(
+        ({ start, text, speaker }) =>
+          `[${timestamp(start)}] ${speaker ? `${speaker}: ` : ""}${text}`,
+      )
+      .join("\n\n") + "\n"
+  );
+}

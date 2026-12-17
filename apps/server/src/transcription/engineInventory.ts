@@ -80,6 +80,8 @@ export const EngineInventory = Schema.Struct({
     model: Schema.Literal("chatgpt"),
     enabled: Schema.Boolean,
     signedIn: Schema.NullOr(Schema.Boolean),
+    /** Models that also name who is speaking; pass one as `model`. */
+    speakerModels: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
   agentsMayUseCloudEngines: Schema.Boolean,
   cloud: Schema.Array(

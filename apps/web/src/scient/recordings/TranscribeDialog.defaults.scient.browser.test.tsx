@@ -2,7 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import lectureVideoUrl from "../../../test/fixtures/recording-lecture.mp4?url";
 import "../../index.css";
-import type { ServerSettings } from "@t3tools/contracts";
+import type { ServerProvider, ServerSettings } from "@t3tools/contracts";
 import { TranscribeDialog } from "./TranscribeDialog";
 
 const fixtures = vi.hoisted(() => {
@@ -14,6 +14,7 @@ const fixtures = vi.hoisted(() => {
   };
   return {
     prepared: null as object | null,
+    providers: (): readonly ServerProvider[] => [],
     recordingDefaults: (): ServerSettings["recordingDefaults"] => undefined,
     job,
     projects: [
@@ -113,7 +114,7 @@ vi.mock("../../state/entities", () => ({
   useProjects: () => fixtures.projects,
 }));
 vi.mock("../../state/environments", () => ({
-  useEnvironmentProviders: () => new Map(),
+  useEnvironmentProviders: () => new Map([["test", fixtures.providers()]]),
   usePrimaryEnvironmentId: () => "test",
   readPrimaryEnvironmentId: () => "test",
   useEnvironmentHttpBaseUrl: () => window.location.origin,
@@ -175,6 +176,66 @@ it("starts a recording with the saved language-specific engine selected in Setti
       engine: "cloud",
       model: "Saved cloud model",
       cloudEngineId: "saved-cloud",
+    }),
+  );
+});
+
+it("offers a ChatGPT model that hears audio, with speaker names, and starts it", async () => {
+  using _providers = vi.spyOn(fixtures, "providers").mockReturnValue([
+    {
+      instanceId: "codex",
+      driver: "codex",
+      enabled: true,
+      auth: { status: "authenticated", type: "chatgpt" },
+      models: [
+        { slug: "synthetic-text", name: "Synthetic text", isCustom: false },
+        {
+          slug: "synthetic-audio",
+          name: "Synthetic audio",
+          isCustom: false,
+          supportsAudioInput: true,
+        },
+      ],
+    } as unknown as ServerProvider,
+  ]);
+  fixtures.command.mockImplementation(async (action: string) => {
+    if (action === "inventory")
+      return {
+        local: ["a", "b", "c"].map((id) => ({
+          id,
+          name: `Local ${id}`,
+          installed: true,
+          secondsPer30s: { accelerated: null },
+        })),
+        recommendations: { auto: { id: "a", installed: true } },
+        chatgpt: { enabled: true, signedIn: true },
+        cloud: [],
+      };
+    if (action === "sample-language") return { detectedLanguage: null };
+    if (action === "discover-subtitles") return { tracks: [], sidecars: [] };
+    return [];
+  });
+  await using screen = await render(
+    <TranscribeDialog
+      project="/class"
+      source={fixtures.job.source}
+      title="Lecture"
+      onClose={() => {}}
+      onStart={() => {}}
+    />,
+  );
+  await expect.element(screen.getByRole("radio", { name: "Local a" })).toBeChecked();
+  expect(screen.getByText("Synthetic text").query()).toBeNull();
+  await expect.element(screen.getByText("Identifies speakers", { exact: false })).toBeVisible();
+  await screen.getByRole("radio", { name: "Synthetic audio" }).click();
+  await screen.getByRole("button", { name: "Transcribe", exact: true }).click();
+  expect(fixtures.command).toHaveBeenCalledWith(
+    "start",
+    "/class",
+    expect.objectContaining({
+      engine: "chatgpt",
+      model: "synthetic-audio",
+      providerInstanceId: "codex",
     }),
   );
 });

@@ -43,6 +43,7 @@ import { recordingTime, segmentDirection, transcriptParagraphs } from "./recordi
 import { fileName, type Recording } from "./recordingTypes";
 import { TranscribeDialog } from "./TranscribeDialog";
 import { useRecordingMediaUrl } from "./useRecordingMediaUrl";
+import { useSpeakerLabel } from "./useSpeakerLabel";
 import { useRecordingRead } from "./useRecordingRead";
 import { andFinally } from "../../lib/compilerSafe";
 
@@ -68,6 +69,7 @@ export function RecordingView({
   onChange: () => void;
 }) {
   const gt = useGT();
+  const speakerLabel = useSpeakerLabel();
   const locale = useLocale();
   const recordingTitle = useRecordingTitle();
   const [version, setVersion] = useState(match?.version ?? "");
@@ -114,7 +116,9 @@ export function RecordingView({
       },
     );
   };
-  const segments = revision.data?.segments ?? [];
+  const segments = (revision.data?.segments ?? []).map((item) =>
+    item.speaker ? { ...item, speaker: speakerLabel(item.speaker) } : item,
+  );
   const [follow, setFollow] = useState(true);
   const [showFind, setShowFind] = useState(Boolean(match));
   const [find, setFind] = useState(match?.query ?? "");
@@ -710,9 +714,9 @@ export function RecordingView({
                       </Button>
                       <div className="text-start text-[15px] leading-relaxed [unicode-bidi:isolate]">
                         {paragraph.speaker && (
-                          <bdi className="block text-xs font-medium text-muted-foreground">
-                            {paragraph.speaker}
-                          </bdi>
+                          <div className="text-xs font-medium text-muted-foreground">
+                            <bdi>{paragraph.speaker}</bdi>
+                          </div>
                         )}
                         {segments.slice(paragraph.start, paragraph.end).map((item, cueIndex) => {
                           const index = paragraph.start + cueIndex;

@@ -24,6 +24,12 @@ export function recordingTime(seconds: number): string {
     : `${minutes}:${remainder}`;
 }
 
+/** The number in a "Speaker 2" label, which engines give people the recording does not name. */
+export function unnamedSpeaker(speaker: string | null | undefined) {
+  const number = /^Speaker (\d+)$/u.exec(speaker ?? "")?.[1];
+  return number === undefined ? undefined : Number(number);
+}
+
 export function transcriptParagraphs(
   cues: readonly { text: string; start: number; end: number; speaker?: string | null }[],
   directions: readonly ("ltr" | "rtl")[],
@@ -58,7 +64,8 @@ export function transcriptParagraphs(
         start: index,
         end: index + 1,
         text,
-        ...(speaker && !raw ? { speaker } : {}),
+        // Timed lines keep a name written in the text, and mark other speakers where they change.
+        ...(speaker && (!raw || (changed && cue.speaker)) ? { speaker } : {}),
       });
     } else {
       current.end = index + 1;

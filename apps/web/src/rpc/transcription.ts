@@ -21,7 +21,8 @@ type Job = {
     language: string;
     engine: string;
     model: string;
-    rule?: "meetily" | "fixed" | "short";
+    rule?: "meetily" | "fixed" | "short" | "long";
+    providerInstanceId?: ProviderInstanceId;
     rangeStart?: number;
     rangeEnd?: number;
   };

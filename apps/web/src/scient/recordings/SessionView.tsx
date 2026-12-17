@@ -26,6 +26,7 @@ import { recordingTime } from "./recordingPresentation";
 import { fileName, type Project } from "./recordingTypes";
 import { useSessionTypeOptions } from "./sessionTypeOptions";
 import { useRecordingRead } from "./useRecordingRead";
+import { useSpeakerLabel } from "./useSpeakerLabel";
 
 type Edit = Exclude<
   RecordingSessionCommand,
@@ -60,6 +61,7 @@ export function SessionView({
 }) {
   const gt = useGT();
   const types = useSessionTypeOptions();
+  const speakerLabel = useSpeakerLabel();
   const [tab, setTab] = useState<"transcript" | "notes" | "material">("transcript");
   const [rename, setRename] = useState<string>();
   const [locate, setLocate] = useState<{ partId: string; path: string }>();
@@ -119,8 +121,11 @@ export function SessionView({
   );
   const cues =
     transcript.data?.flatMap(({ part, segments }, index) =>
-      segments.map((segment) => ({
+      segments.map((segment, cue) => ({
         ...segment,
+        // Named where the speaker changes, so a long turn is not labelled on every line.
+        speaker:
+          segment.speaker !== segments[cue - 1]?.speaker ? speakerLabel(segment.speaker) : null,
         partId: part.id,
         partNumber: index + 1,
       })),
@@ -546,9 +551,14 @@ export function SessionView({
                       {item.partNumber > 1 ? `${item.partNumber} · ` : ""}
                       {recordingTime(item.start)}
                     </Button>
-                    <p className="min-w-0 flex-1 pt-1" dir="auto">
-                      {item.text}
-                    </p>
+                    <div className="min-w-0 flex-1 pt-1" dir="auto">
+                      {item.speaker && (
+                        <p className="text-xs font-medium text-muted-foreground">
+                          <bdi>{item.speaker}</bdi>
+                        </p>
+                      )}
+                      <p>{item.text}</p>
+                    </div>
                   </div>
                 )}
               />

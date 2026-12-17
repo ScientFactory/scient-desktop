@@ -1,7 +1,13 @@
 // @effect-diagnostics nodeBuiltinImport:off - Shares the transcription ledger's Promise boundary.
 import * as NodePath from "node:path";
 import * as NodeFSP from "node:fs/promises";
-import { atomicWrite, fingerprint, openLedger, timestamp, type Segment } from "./ledger.ts";
+import {
+  atomicWrite,
+  fingerprint,
+  openLedger,
+  transcriptMarkdown,
+  type Segment,
+} from "./ledger.ts";
 import { decodePcm } from "./media.ts";
 import { readSubtitles, SubtitleInputError, type SubtitleInput } from "./subtitleMedia.ts";
 import { alignSubtitles, assessSubtitles } from "./subtitleQuality.ts";
@@ -197,19 +203,7 @@ export async function publishSubtitles(
     NodePath.join(directory, "transcript.json"),
     JSON.stringify({ job, segments, subtitles: provenance }, null, 2),
   );
-  await atomicWrite(
-    NodePath.join(directory, "transcript.md"),
-    segments
-      .map(
-        (segment) =>
-          "[" +
-          timestamp(segment.start) +
-          "] " +
-          (segment.speaker ? segment.speaker + ": " : "") +
-          segment.text,
-      )
-      .join("\n\n") + "\n",
-  );
+  await atomicWrite(NodePath.join(directory, "transcript.md"), transcriptMarkdown(segments));
 }
 
 export function salientTerms(cues: readonly { text: string }[]) {

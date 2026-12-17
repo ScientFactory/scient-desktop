@@ -2,11 +2,23 @@
 import * as Schema from "effect/Schema";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import { atomicWrite, fingerprint, openLedger, timestamp, type Segment } from "./ledger.ts";
-import type { ModelSelection, RecordingSessionType, TranscriptionWord } from "@t3tools/contracts";
+import {
+  atomicWrite,
+  fingerprint,
+  openLedger,
+  transcriptMarkdown,
+  type Segment,
+} from "./ledger.ts";
+import type {
+  ModelSelection,
+  ProviderInstanceId,
+  RecordingSessionType,
+  TranscriptionWord,
+} from "@t3tools/contracts";
 import type { CorrectionMode, CorrectionEstimate, CorrectionOutcome } from "./correction.ts";
 import { recognitionTerms } from "./words.ts";
 import { decodePcm } from "./media.ts";
+import { openVoiceMemory, type KnownSpeakers, type VoiceMemory } from "./speakers.ts";
 import type { prepareSubtitles } from "./subtitleJob.ts";
 import {
   looksRepetitive,
@@ -33,6 +45,7 @@ export type Settings = {
   accountName?: string;
   endpointOrigin?: string;
   uploadConsent?: true;
+  providerInstanceId?: ProviderInstanceId;
   subtitleMode?: "transcribe-only" | "both" | "assess-subtitles";
 };
 
@@ -70,6 +83,8 @@ export function canResume(previous: Job, candidate: Pick<Job, "source" | "input"
     accountName: _name,
     endpointOrigin: _origin,
     uploadConsent: _consent,
+    // The engine fingerprint already holds the instance.
+    providerInstanceId: _instance,
     ...settings
   }: Settings) => settings;
   return (
@@ -86,11 +101,14 @@ export type Recognition = {
   language?: string;
   confidence?: number;
   needsReview?: boolean;
+  speaker?: string;
 };
 
 export type RecognitionHints = {
   readonly terms?: readonly string[];
   readonly prompt?: string;
+  /** Voices from earlier windows, for engines that identify speakers. */
+  readonly speakers?: KnownSpeakers;
 };
 
 export interface Engine {
@@ -99,6 +117,7 @@ export interface Engine {
   readonly recognitionHints?: boolean;
   readonly supportsLanguageDetection?: boolean;
   readonly supportsPrompt?: boolean;
+  readonly identifiesSpeakers?: boolean;
   recognize(
     pcm: Float32Array,
     retry: boolean,
@@ -153,13 +172,10 @@ export async function runJob(
         2,
       ),
     );
-    await atomicWrite(
-      NodePath.join(directory, "transcript.md"),
-      segments.map((segment) => "[" + timestamp(segment.start) + "] " + segment.text).join("\n\n") +
-        "\n",
-    );
+    await atomicWrite(NodePath.join(directory, "transcript.md"), transcriptMarkdown(segments));
   };
   let engine: Engine | undefined;
+  let voices: VoiceMemory | undefined;
   try {
     progress({ stage: "writing", completed: ledger.rows.length });
     await publish();
@@ -203,14 +219,28 @@ export async function runJob(
         ? [hints?.prompt, job.correction?.notes?.trim()].filter(Boolean).join("\n")
         : undefined;
       hintsUsed = terms.length > 0 || Boolean(prompt);
+      if (engine.identifiesSpeakers)
+        voices ??= await openVoiceMemory(
+          ledger.rows.flatMap((row) => row.segments),
+          decode,
+          offset,
+        );
+      const speakers = voices?.known();
       let recognized = await engine.recognize(
         window.pcm,
         false,
-        hintsUsed ? { terms, ...(prompt ? { prompt } : {}) } : undefined,
+        hintsUsed || speakers
+          ? {
+              ...(hintsUsed ? { terms } : {}),
+              ...(prompt ? { prompt } : {}),
+              ...(speakers ? { speakers } : {}),
+            }
+          : undefined,
       );
+      // Minutes of conversation repeat common words, so a long window is judged part by part.
       const repetitive = (parts: readonly Recognition[]) =>
         parts.some((part) => looksRepetitive(part.text)) ||
-        looksRepetitive(parts.map((part) => part.text).join(" "));
+        (rule !== "long" && looksRepetitive(parts.map((part) => part.text).join(" ")));
       if (engine.retryWithSplit && repetitive(recognized)) {
         recognized = await engine.recognize(window.pcm, true);
       }
@@ -229,7 +259,7 @@ export async function runJob(
             text: part.text.trim(),
             textRaw: part.text,
             language: [part.language, language].find((value) => value && value !== "auto") ?? "und",
-            speaker: null,
+            speaker: part.speaker ?? null,
             windowId: window.id,
             engine: job.settings.engine,
             model,
@@ -249,6 +279,7 @@ export async function runJob(
         segments,
         ...(hintsUsed ? { recognitionHints: true } : {}),
       });
+      voices?.hear(segments, window.pcm, window.start / 16_000 + offset);
       progress({ stage: "writing", completed: ledger.rows.length, ...plan });
       await publish();
       signal.throwIfAborted();

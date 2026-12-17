@@ -226,7 +226,13 @@ export function makeRecordingSessions() {
         };
         return {
           sessions,
-          segments: segments.map(({ id, start, end, text }) => ({ id, start, end, text })),
+          segments: segments.map(({ id, start, end, text, speaker }) => ({
+            id,
+            start,
+            end,
+            text,
+            ...(speaker ? { speaker } : {}),
+          })),
         };
       }
       return {

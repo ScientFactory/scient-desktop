@@ -460,7 +460,7 @@ it.effect("creates a new correction revision and preserves the completed parent"
     const transcript = JSON.stringify({
       segments: [
         { id: "0-0", start: 0, end: 1, text: "One  two.", textRaw: " One  two.", confidence: 0.4 },
-        { id: "0-1", start: 1, end: 2, text: "End.", textRaw: "End." },
+        { id: "0-1", start: 1, end: 2, text: "End.", textRaw: "End.", speaker: "Dana" },
       ],
       reviewItems: [
         { segmentId: "0-0", before: "One  two.", after: "One  three.", reason: "Number change" },
@@ -568,6 +568,11 @@ it.effect("creates a new correction revision and preserves the completed parent"
         expect.objectContaining({ revision: id, index: 1, decision: "rejected" }),
       ]),
     });
+    expect(
+      yield* Effect.promise(() =>
+        NodeFSP.readFile(NodePath.join(NodePath.dirname(file), "transcript.md"), "utf8"),
+      ),
+    ).toBe("[0:00:00] One  three.\n\n[0:00:01] Dana: End.\n");
     expect(
       yield* Effect.promise(() =>
         NodeFSP.readFile(NodePath.join(directory, "transcript.json"), "utf8"),

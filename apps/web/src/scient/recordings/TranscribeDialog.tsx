@@ -175,8 +175,26 @@ export function TranscribeDialog({
       ...connection,
       model: "chatgpt",
       engine: "chatgpt" as const,
+      identifiesSpeakers: false,
       destination: gt`Uses your ChatGPT sign-in`,
     })),
+    // Models that hear audio can tell who is speaking.
+    ...(inventory.data ? connections : []).flatMap((provider) =>
+      provider.models
+        .filter((model) => model.supportsAudioInput)
+        .map((model) => ({
+          id: `chatgpt:${provider.instanceId}:${model.slug}`,
+          providerInstanceId: provider.instanceId,
+          model: model.slug,
+          title:
+            connections.length === 1
+              ? model.name
+              : gt`${{ model: model.name }} (${{ connection: provider.displayName ?? provider.instanceId }})`,
+          engine: "chatgpt" as const,
+          identifiesSpeakers: true,
+          destination: gt`Uses your ChatGPT sign-in`,
+        })),
+    ),
     ...(inventory.data?.cloud ?? []).map(
       ({ id, provider, model, accountName, origin, audioHourUsd }) => ({
         id,
@@ -602,10 +620,14 @@ export function TranscribeDialog({
                       (left, right) =>
                         Number(right.id === recommended?.id) - Number(left.id === recommended?.id),
                     );
+                    const namesSpeakers = sorted.find(
+                      (option) => option.engine === "chatgpt" && option.identifiesSpeakers,
+                    );
                     const visible = [
                       sorted[0],
                       engine,
                       sorted.find((option) => option.engine === "cloud"),
+                      namesSpeakers,
                       ...sorted,
                     ]
                       .filter((option): option is (typeof engines)[number] => option !== undefined)
@@ -613,7 +635,7 @@ export function TranscribeDialog({
                         (option, index, all) =>
                           all.findIndex(({ id }) => id === option.id) === index,
                       )
-                      .slice(0, 3);
+                      .slice(0, namesSpeakers ? 4 : 3);
                     const hidden = sorted.filter(
                       (option) => !visible.some(({ id }) => id === option.id),
                     );
@@ -662,6 +684,7 @@ export function TranscribeDialog({
                             )}
                             {option.engine === "chatgpt" ? (
                               <span className="text-xs text-muted-foreground">
+                                {option.identifiesSpeakers && `${gt`Identifies speakers`} · `}
                                 {gt`Tap a sentence to seek`}
                               </span>
                             ) : option.engine === "cloud" ? (
@@ -717,6 +740,9 @@ export function TranscribeDialog({
                                           option.speed != null &&
                                           duration
                                             ? gt`About ${{ time: recordingTime((option.speed * duration) / 30) }}`
+                                            : undefined,
+                                          option.engine === "chatgpt" && option.identifiesSpeakers
+                                            ? gt`Identifies speakers`
                                             : undefined,
                                           option.engine === "cloud"
                                             ? audioCost(option.audioHourUsd)

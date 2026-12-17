@@ -140,5 +140,6 @@ export type RecordingSessionResult = {
     readonly start: number;
     readonly end: number;
     readonly text: string;
+    readonly speaker?: string | null;
   }[];
 };

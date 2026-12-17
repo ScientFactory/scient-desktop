@@ -414,10 +414,14 @@ export function RecordingsPage({
               source: current.job.source,
               language: settings.language,
               model: settings.model,
-              engine: "local",
+              engine: settings.engine === "chatgpt" ? "chatgpt" : "local",
+              ...(settings.providerInstanceId
+                ? { providerInstanceId: settings.providerInstanceId }
+                : {}),
               resume: current.job.id,
               revisionMode: "resume",
-              ...(settings.rule ? { rule: settings.rule } : {}),
+              // The server picks long windows itself for a model that names speakers.
+              ...(settings.rule && settings.rule !== "long" ? { rule: settings.rule } : {}),
               ...(settings.rangeStart !== undefined && settings.rangeEnd !== undefined
                 ? { range: { start: settings.rangeStart, end: settings.rangeEnd } }
                 : {}),
@@ -1531,7 +1535,7 @@ export function RecordingsPage({
                       {gt`Pause`}
                     </Button>
                   ) : (state.stage === "interrupted" || state.stage === "paused") &&
-                    job.settings.engine === "local" &&
+                    (job.settings.engine === "local" || job.settings.engine === "chatgpt") &&
                     job.correction?.mode !== "thorough" ? (
                     <Button
                       size="sm"

@@ -61,7 +61,7 @@ import {
   readCheckpoints,
   createRevision,
   fingerprint,
-  timestamp,
+  transcriptMarkdown,
   type Segment,
 } from "./ledger.ts";
 import { canResume, runJob, type Job, type State } from "./job.ts";
@@ -925,7 +925,12 @@ const make = Effect.gen(function* () {
     return {
       local,
       mediaAvailable,
-      chatgpt: { enabled: provider !== undefined, signedIn, model: "chatgpt" as const },
+      chatgpt: {
+        enabled: provider !== undefined,
+        signedIn,
+        model: "chatgpt" as const,
+        ...(provider?.speakerModels.length ? { speakerModels: provider.speakerModels } : {}),
+      },
       agentsMayUseCloudEngines: settings.transcription.agentsMayUseCloudEngines,
       cloud: cloudInventory.map((engine) => {
         const audioHourUsd = audioTranscriptionHourUsd(engine.provider, engine.model);
@@ -1849,9 +1854,7 @@ const make = Effect.gen(function* () {
         const publishTranscript = async (directory: string, job: Job, published: Published) => {
           await atomicWrite(
             NodePath.join(directory, "transcript.md"),
-            published.segments
-              .map((segment) => "[" + timestamp(segment.start) + "] " + segment.text)
-              .join("\n\n") + "\n",
+            transcriptMarkdown(published.segments),
           );
           await atomicWrite(
             NodePath.join(directory, "transcript.json"),
@@ -2466,7 +2469,9 @@ const make = Effect.gen(function* () {
               code: "model-unavailable",
               detail: "Install the local speech model first.",
             });
-          if (input.engine === "chatgpt" && model !== "chatgpt") {
+          const speakerModel =
+            input.engine === "chatgpt" && model !== "chatgpt" ? model : undefined;
+          if (speakerModel && !chatProvider?.speakerModels.includes(speakerModel)) {
             throw invalid("The selected provider does not expose that model.");
           }
           const settings = {
@@ -2480,13 +2485,16 @@ const make = Effect.gen(function* () {
                 }
               : {}),
             ...(selection && input.subtitleMode ? { subtitleMode: input.subtitleMode } : {}),
+            ...(chatProvider ? { providerInstanceId: chatProvider.id } : {}),
             model: input.model,
             language: input.language,
             rule:
               input.rule ??
               (input.engine === "local" && /cohere/i.test(catalog?.id ?? input.model)
                 ? "fixed"
-                : "meetily"),
+                : speakerModel
+                  ? "long"
+                  : "meetily"),
             ffmpeg,
             ...(input.range ? { rangeStart: input.range.start, rangeEnd: input.range.end } : {}),
             ...(opts?.scoped ? { standaloneMedia: true } : {}),
@@ -2690,6 +2698,28 @@ const make = Effect.gen(function* () {
                       if (engine === "chatgpt") {
                         if (!chatProvider)
                           throw invalid("Select an enabled Codex provider instance.");
+                        if (speakerModel) {
+                          const recognize = await run(
+                            chatProvider
+                              .openSpeakers(speakerModel, input.language)
+                              .pipe(Scope.provide(hold)),
+                            { signal },
+                          );
+                          return {
+                            identifiesSpeakers: true,
+                            recognitionHints: true,
+                            supportsPrompt: true,
+                            async recognize(pcm, _retry, hints) {
+                              await authorizeUpload();
+                              const result = await run(recognize(pcm, hints).pipe(Effect.result), {
+                                signal,
+                              });
+                              if (result._tag === "Failure") throw result.failure;
+                              return result.success;
+                            },
+                            async close() {},
+                          };
+                        }
                         const recognize = await run(
                           chatProvider
                             .open(NodePath.dirname(root), input.language)
@@ -2749,7 +2779,9 @@ const make = Effect.gen(function* () {
                     if (recipe?.trim() && !job.lesson) {
                       try {
                         const published = await readJson<Published>(directory, "transcript.json");
-                        const transcript = published.segments.map(({ text }) => text).join("\n");
+                        const transcript = published.segments
+                          .map(({ speaker, text }) => (speaker ? speaker + ": " : "") + text)
+                          .join("\n");
                         const notes = await run(
                           generation
                             .generateTranscriptionPostProcessing({

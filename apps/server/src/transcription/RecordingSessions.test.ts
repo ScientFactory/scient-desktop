@@ -37,7 +37,7 @@ it("combines recordings atomically and keeps the cited transcript through reorde
       );
     };
     const published = (text: string) =>
-      JSON.stringify({ segments: [{ id: "a", start: 1, end: 4, text }] });
+      JSON.stringify({ segments: [{ id: "a", start: 1, end: 4, text, speaker: "Dana" }] });
     await NodeFSP.writeFile(transcript, published("x = −2"));
     await Promise.all(sources.map((source) => NodeFSP.writeFile(source, "audio")));
     await writeNote(`Transcripts/${noteDirectories[0]}`, "Monday recording notes");
@@ -136,7 +136,7 @@ it("combines recordings atomically and keeps the cited transcript through reorde
           partId: snapshot!.parts[0]!.id,
         })
       ).segments,
-    ).toEqual([{ id: "a", start: 1, end: 4, text: "x = −2" }]);
+    ).toEqual([{ id: "a", start: 1, end: 4, text: "x = −2", speaker: "Dana" }]);
 
     const { session: trashed } = await execute(context, {
       kind: "trash",
