@@ -480,6 +480,59 @@ it.effect(
     }),
 );
 
+it.effect("an answer waiting since the first code left never types over the second", () =>
+  Effect.gen(function* () {
+    let kit: ReturnType<typeof fakeAccounts> | undefined;
+    let clicks = 0;
+    let looks = 0;
+    let waits = 0;
+    let tapped = false;
+    const fiber = yield* run(
+      {
+        codes: {
+          ...nothingFound,
+          look: () =>
+            Effect.gen(function* () {
+              if (looks++ === 0) return sure("111111");
+              const [handoffId, card] = [...kit!.handoffs.entries()][0]!;
+              const codeId = card.codes?.[0]?.codeId;
+              if (codeId && waits > 0 && !tapped) {
+                tapped = true;
+                expect(yield* kit!.service.claimHandoffCode(handoffId)).toBe(true);
+                kit!.chosen.set(handoffId, codeId);
+              }
+              return unsure("222222");
+            }),
+        },
+        askCode: () => Effect.succeed("333333").pipe(Effect.delay("5 seconds")),
+      },
+      "never",
+      undefined,
+      scope,
+      (made) => (kit = made),
+      undefined,
+      {
+        inUse: (operation, input) =>
+          operation === "click"
+            ? ++clicks <= 2
+            : operation === "accountType" &&
+              (input as { text: string }).text === "333333" &&
+              clicks < 2 &&
+              ++waits > 0,
+        loads: "2 seconds",
+      },
+    ).pipe(Effect.forkChild);
+    yield* TestClock.adjust("15 minutes");
+    const { typed, pressed } = yield* Fiber.join(fiber);
+    expect({ tapped, waited: waits > 0, typed: typed.filter(Boolean), pressed }).toEqual({
+      tapped: true,
+      waited: true,
+      typed: ["111111", "222222"],
+      pressed: [],
+    });
+  }),
+);
+
 it.effect("after a person interrupts, their own digits are neither replaced nor cleared", () =>
   Effect.gen(function* () {
     let fills = 0;

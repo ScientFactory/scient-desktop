@@ -1164,13 +1164,13 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             : Effect.succeed(true);
         /** This step's challenge: the attempt, the page and its code field, across resumes. */
         const challengeId = () => `${attemptKey}|${codeOrigin ?? ""}|${codeField ?? ""}`;
-        /** The challenge whose box holds a code Scient typed and left for the person to send. */
-        let left: string | undefined;
+        /** Whose box holds a code left for the person to send. Each time is its own object. */
+        let left: { readonly challenge: string } | undefined;
         /** A person used the page as a code was to go in: what they typed in its box stays. */
         let personCame = false;
         /** What was given before this and still waits would type over it; a later choice may. */
         const leaveForPerson = Effect.gen(function* () {
-          left = challengeId();
+          left = { challenge: challengeId() };
           textedCode = undefined;
           claimedId = undefined;
           yield* accounts.chosenHandoffCode(handoffId);
@@ -1339,7 +1339,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           since = left,
         ) =>
           Effect.suspend(() =>
-            over || (found ? left === challengeId() : left !== since)
+            over || (found ? left?.challenge === challengeId() : left !== since)
               ? Effect.succeed("spent" as const)
               : typeCode(code, found, pickedUnder, candidate),
           ).pipe(

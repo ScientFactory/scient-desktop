@@ -157,18 +157,7 @@ async function loan(identity: string) {
   }
 }
 
-const run = (
-  identity: string,
-  {
-    row = account(),
-    caller = scope,
-    navigate = false,
-  }: {
-    row?: AccountSummary;
-    caller?: typeof scope;
-    navigate?: boolean;
-  } = {},
-) =>
+const openTab = (identity: string) =>
   Effect.gen(function* () {
     const { page, submissions, lifetime } = yield* Effect.acquireRelease(
       Effect.promise(() => loan(identity)),
@@ -193,6 +182,23 @@ const run = (
     });
     const tabId = opened.tabId!;
     expect(tabId).toMatch(/^chrome:/);
+    return { page, submissions, broker, opened, tabId };
+  });
+
+const run = (
+  identity: string,
+  {
+    row = account(),
+    caller = scope,
+    navigate = false,
+  }: {
+    row?: AccountSummary;
+    caller?: typeof scope;
+    navigate?: boolean;
+  } = {},
+) =>
+  Effect.gen(function* () {
+    const { page, submissions, broker, opened, tabId } = yield* openTab(identity);
     const fake = fakeAccounts({
       accounts: [row],
       profiles: [defaultBrowserProfileRecord(profileId)],
@@ -299,4 +305,27 @@ it.live.each([
     expect(edits).toBe(0);
     expect(current).toBe(url);
   }),
+);
+
+it.live("a person using the Chrome tab is told apart from a failed step", () =>
+  Effect.gen(function* () {
+    const { page, broker, tabId } = yield* openTab(username);
+    // Nothing stamps this press, so it is the person's.
+    yield* Effect.promise(() => page.mouse.click(5, 5));
+    const refused = yield* Effect.flip(
+      broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "accountType",
+        tabId,
+        guardedSignIn: true,
+        input: { text: "123456" },
+      }),
+    );
+    // regression: a generic failure ended the sign-in and cleared what the person typed.
+    expect(refused).toMatchObject({
+      _tag: "PreviewAutomationControlInterruptedError",
+      reason: "humanControl",
+      tabId,
+    });
+  }).pipe(Effect.scoped),
 );

@@ -43,6 +43,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 // SCIENT-FORK:START — Scient callers pass the transport-neutral invocation scope.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ServerConfig } from "../config.ts";
+import { BrowserControlInterrupted } from "../preview/SessionControl.ts";
 import { chromeRegistries, sharedChrome } from "../scient/browser/ChromeRelay.ts";
 import { ChromeTabs, targetsChrome } from "../scient/browser/ChromeTabs.ts";
 import * as AgentInvocationContext from "../scient/operations/AgentInvocationContext.ts";
@@ -190,6 +191,8 @@ const hostAssignmentKey = (scope: AgentInvocationContext.AgentInvocationScope): 
 
 const isPreviewTabId = Schema.is(PreviewTabId);
 const decodeControlReason = Schema.decodeUnknownOption(PreviewAutomationControlReason);
+// SCIENT-FORK: shared Chrome refuses a step with this while a person uses the tab.
+const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
 
 const readResultTabId = (result: unknown): PreviewTabId | null | undefined => {
   if (typeof result !== "object" || result === null || !("tabId" in result)) return undefined;
@@ -568,8 +571,8 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       const requestId = yield* random.uuidV4();
       return yield* Effect.tryPromise({
         try: (signal) => chrome.invoke(input, signal) as Promise<A>,
-        catch: (error) =>
-          new PreviewAutomationExecutionError({
+        catch: (error) => {
+          const failure = {
             operation,
             environmentId: scope.environmentId,
             threadId: scope.threadId,
@@ -583,8 +586,17 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             remoteMessageLength: error instanceof Error ? error.message.length : 0,
             cause: error,
             timeoutMs: input.timeoutMs ?? PREVIEW_AUTOMATION_DEFAULT_TIMEOUT_MS,
-            reason: truncateReason(error instanceof Error ? error.message : "Chrome disconnected."),
-          }),
+          };
+          // A person using the tab is told apart from a failure, as in the server browser.
+          return isBrowserControlInterrupted(error)
+            ? new PreviewAutomationControlInterruptedError({ ...failure, reason: error.reason })
+            : new PreviewAutomationExecutionError({
+                ...failure,
+                reason: truncateReason(
+                  error instanceof Error ? error.message : "Chrome disconnected.",
+                ),
+              });
+        },
       });
     }
     // SCIENT-FORK:END
