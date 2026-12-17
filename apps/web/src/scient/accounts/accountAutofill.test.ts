@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_CONNECTION_THREAD,
   AccountId,
   EnvironmentId,
   type DesktopCapturedSignIn,
@@ -17,6 +18,7 @@ const environmentId = EnvironmentId.make("environment-fixture");
 const tabId = JSON.stringify([environmentId, "thread-fixture", 1, "tab-fixture"]);
 
 /** The saved login the snapshot lists: ada's, with no sign-in seen yet. */
+const preview = vi.hoisted(() => ({ owner: undefined as string | undefined }));
 const listed = vi.hoisted(() => ({ accounts: [] as unknown[], protocol: 3 }));
 // Mocks are hoisted above the imports, so each factory loads what it needs itself.
 vi.mock("./accountsState", async () => {
@@ -41,7 +43,9 @@ vi.mock("./accountsState", async () => {
 /** Each tab's close, as the preview store reports it. */
 const closeTab = vi.hoisted(() => new Map<string, () => void>());
 vi.mock("~/previewStateStore", () => ({
-  readThreadPreviewState: () => ({ sessions: {} }),
+  readThreadPreviewState: () => ({
+    sessions: preview.owner ? { "tab-fixture": { automationOwner: preview.owner } } : {},
+  }),
   whenPreviewTabClosed: (_ref: unknown, tabId: string, action: () => void) => {
     closeTab.set(tabId, action);
     return () => closeTab.delete(tabId);
@@ -58,6 +62,7 @@ vi.mock("~/state/threads", () => ({
 const server = vi.hoisted(() => ({
   sent: [] as Array<[string, unknown]>,
   passwords: [] as string[],
+  otp: undefined as string | undefined,
   fills: 0,
   failed: false,
 }));
@@ -79,6 +84,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
         username: "ada",
         password,
         attempt: `attempt-${turn + 1}`,
+        ...(server.otp ? { otp: server.otp } : {}),
         ...(args.input.autoSubmit && !server.failed ? { submit: true } : {}),
       });
     },
@@ -184,6 +190,8 @@ afterEach(() => {
   server.sent = [];
   server.fills = 0;
   server.failed = false;
+  server.otp = undefined;
+  preview.owner = undefined;
 });
 listed.accounts = [
   {
@@ -435,4 +443,20 @@ it("forgets a tab's sign-in form once the tab closes", async () => {
   expect(server.sent.filter(([command]) => command === "tabCode").map(([, sent]) => sent)).toEqual([
     { threadId: "thread-fixture", tabId: "tab-fixture", origin },
   ]);
+});
+
+it("leaves a code box beside the password to Scient's own sign-in in that tab", async () => {
+  server.otp = "123456";
+  const tab = shopTab();
+  await tab.shows(form("doc-1"));
+  expect(tab.fills[0]).toMatchObject({ password: "working-A", otp: "123456" });
+  preview.owner = "synthetic";
+  await tab.shows({
+    ...form("doc-2"),
+    tabId: JSON.stringify([environmentId, ACCOUNT_CONNECTION_THREAD, 1, "tab-fixture"]),
+  });
+  // regression: a connection's tab got the code typed here, beside the sign-in answering it.
+  expect(tab.fills[1]).toMatchObject({ password: "working-A" });
+  expect(tab.fills[1]).not.toHaveProperty("otp");
+  expect(tab.fills[1]).not.toHaveProperty("submit");
 });

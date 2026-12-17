@@ -2,6 +2,7 @@ import { msg, plural, part } from "gt-react";
 import { loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 import * as Schema from "effect/Schema";
 import {
+  ACCOUNT_CONNECTION_THREAD,
   type ServerProvider,
   type ProviderInstanceId,
   ProfilePictureDataUri,
@@ -89,6 +90,15 @@ export function sitesToKeep(
       : [],
   );
 }
+
+/**
+ * Whether an agent controls a tab, so nothing saved is offered there. A connection the person
+ * started runs under Scient's own name in its own thread, which no agent can open: it is theirs.
+ */
+export const agentControlsTab = (
+  threadId: string,
+  session: { readonly automationOwner?: string | undefined } | undefined,
+) => session?.automationOwner !== undefined && threadId !== ACCOUNT_CONNECTION_THREAD;
 
 /** UI autofill offers every website sign-in for the page, in the one shared order. */
 export const matchingAccounts = (

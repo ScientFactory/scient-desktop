@@ -215,6 +215,8 @@ it("signs in to a signed-in suggestion through Scient, in its profile, only wher
     .element(page.getByRole("button", { name: "Sign in with the browser", exact: true }))
     .not.toBeInTheDocument();
   await screen.rerender(dialog(1));
+  // regression: an empty name failed the save with no reason; the site is its name.
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("");
   await page.getByRole("button", { name: "Sign in with the browser", exact: true }).click();
   await vi.waitFor(() =>
     expect(browser.signIn).toHaveBeenCalledWith("acc_synthetic_added", {
@@ -223,6 +225,7 @@ it("signs in to a signed-in suggestion through Scient, in its profile, only wher
   );
   expect(browser.saved).toContainEqual(
     expect.objectContaining({
+      name: "synthetic.example.org",
       secrets: {},
       details: expect.objectContaining({
         kind: "website",

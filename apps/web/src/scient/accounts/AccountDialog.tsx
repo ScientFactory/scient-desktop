@@ -622,6 +622,10 @@ function MoreOptionsFields({
   );
 }
 
+/** A login left without a name is called by its site. */
+const nameOrSite = (name: string, details: AccountDetails) =>
+  name.trim() || (details.kind === "website" ? (details.sites[0] ?? "").slice(0, 80) : "");
+
 /** A new key's editor, pre-filled for the use that asked for it. */
 export interface InitialApiKey {
   readonly name: string;
@@ -875,7 +879,7 @@ export function AccountDialog({
         ? { controls: { ...defaultAccountControls("cli-login"), access: secretAccess } }
         : {}),
       ...(account ? { accountId: account.accountId } : {}),
-      name,
+      name: nameOrSite(name, details),
       details,
       secrets: Object.fromEntries(
         Object.entries(fieldSecrets).map(([field, input]) => [
@@ -1171,7 +1175,7 @@ export function AccountDialog({
                           setBusy(true);
                           // A row for the sign-in, which goes again if nothing comes of it.
                           const saved = await save({
-                            name,
+                            name: nameOrSite(name, details),
                             details: {
                               ...details,
                               profileId: details.profileId ?? newTabProfileId,

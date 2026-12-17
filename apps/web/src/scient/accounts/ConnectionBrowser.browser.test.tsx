@@ -66,6 +66,8 @@ vi.mock("~/previewStateStore", () => ({
               tabId,
               profileId: "school",
               runtime: "server",
+              // As the server marks every connection: Scient's own run, not an agent's.
+              automationOwner: `synthetic\0user-run:${ACCOUNT_CONNECTION_THREAD}\0${ACCOUNT_CONNECTION_THREAD}`,
               navStatus: { _tag: "Success", url: "https://idp.example.edu/login" },
             },
           }
@@ -341,4 +343,30 @@ it("does not offer a second server fill during the same sign-in", async () => {
     .toBeDisabled();
   await dismiss();
   await expect.element(dialog).not.toBeInTheDocument();
+});
+
+it("keeps the page's shape in a short window, with no empty bands beside it", async () => {
+  reset();
+  const { innerWidth, innerHeight } = window;
+  await using _screen = await render(app(), { router: false });
+  await connect();
+  const shown = page.getByText("University login page");
+  await expect.element(shown).toBeVisible();
+  try {
+    for (const [width, height] of [
+      [1280, 900],
+      [1280, 600],
+      [1024, 500],
+    ] as const) {
+      await page.viewport(width, height);
+      await vi.waitFor(() => {
+        const area = shown.element().closest(".relative.flex-col")!.getBoundingClientRect();
+        // regression: at 1280 by 600 the page area was 830 by 444, with bands at its sides.
+        expect(area.width / area.height).toBeCloseTo(1.6, 1);
+        expect(dialog.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(height);
+      });
+    }
+  } finally {
+    await page.viewport(innerWidth, innerHeight);
+  }
 });

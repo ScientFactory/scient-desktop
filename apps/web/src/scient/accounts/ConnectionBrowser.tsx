@@ -95,7 +95,7 @@ export function ConnectionBrowser({
       <DialogPopup
         padding="none"
         gap="none"
-        className="flex max-h-[90dvh] max-w-[52rem] flex-col overflow-hidden"
+        className="flex max-h-[90dvh] max-w-[min(52rem,118.4dvh)] flex-col overflow-hidden"
       >
         <header className="flex max-h-[40dvh] min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 overflow-y-auto border-b bg-muted/30 py-2 ps-4 pe-12 text-xs">
           <DialogTitle className="sr-only">{title}</DialogTitle>
@@ -167,7 +167,9 @@ export function ConnectionBrowser({
             </div>
           ) : null}
         </header>
-        <div className="relative flex h-[min(74dvh,40rem)] min-h-0 flex-col">
+        {/* The page is 1280 by 800: the same shape leaves no empty bands around it. In a short window
+            the dialog is narrower too, 1.6 times this height. */}
+        <div className="relative flex aspect-[8/5] max-h-[74dvh] min-h-0 flex-col">
           {cover ? (
             <UniversitySignInCover name={cover} />
           ) : (
