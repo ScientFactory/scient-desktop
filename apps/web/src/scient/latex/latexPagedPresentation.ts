@@ -1096,8 +1096,6 @@ export const LatexPagedPresentation = Extension.create<{
             }
             const decorations: Decoration[] = [];
             const geometry: PageGeometry[] = [];
-            const scale = view.dom.getBoundingClientRect().width / (view.dom.offsetWidth || 1);
-            const rootTop = view.dom.getBoundingClientRect().top;
             const offsets = new Map<
               Entry,
               { natural: number; placed: number; column: number; mirror: number; shift: number }
@@ -1282,7 +1280,10 @@ export const LatexPagedPresentation = Extension.create<{
                 ? (profile.marginRightIn - profile.marginLeftIn) * 96
                 : 0;
             // Every origin must come from one layout: a block revealed between
-            // slices would move the blocks read after it.
+            // slices would move the blocks read after it, and a scroll between
+            // slices moves the root they are read against.
+            const scale = view.dom.getBoundingClientRect().width / (view.dom.offsetWidth || 1);
+            const rootTop = view.dom.getBoundingClientRect().top;
             for (let index = 0; index < plan.placements.length; index++) {
               const owned = owners[index];
               if (!owned) continue;

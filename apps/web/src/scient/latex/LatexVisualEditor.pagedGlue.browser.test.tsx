@@ -82,6 +82,47 @@ it("keeps a display's measured height even near the end of a long paper", async 
   expect(formula?.height).toBeCloseTo(64.3125, 3);
 });
 
+it("keeps paragraphs in place while the reader scrolls between layout slices", async () => {
+  const prose = "A paragraph long enough to wrap over several lines of the page. ".repeat(10);
+  const body = Array.from({ length: 6 }, (_, index) => prose + index).join("\n\n");
+  await using visual = await mountVisual("browser-paged-scroll", doc(body), { height: 600 });
+  const { editor, container } = visual;
+  container.style.cssText += ";display:flex;flex-direction:column";
+  await settled(editor, container);
+  const { dom } = editor.view;
+  const pane = dom.closest<HTMLElement>(".scient-latex-visual-scroll")!;
+  const tops = () => {
+    const root = dom.getBoundingClientRect().top;
+    return Array.from(
+      dom.querySelectorAll(":scope > p"),
+      (p) => p.getBoundingClientRect().top - root,
+    );
+  };
+  const before = tops();
+  expect(before).toHaveLength(6);
+  expect(pane.scrollHeight - pane.clientHeight).toBeGreaterThan(80);
+  // Exhaust the layout budget on every check so a scroll separates successive slices.
+  const now = performance.now.bind(performance);
+  let skew = 0;
+  let moves = 0;
+  {
+    using _clock = vi.spyOn(performance, "now").mockImplementation(() => now() + (skew += 7));
+    dom.dispatchEvent(new Event("scient-latex-layout-config"));
+    while (!pagedLayoutSettled(editor.view) && moves < 300) {
+      // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- scroll on each layout slice until the editor reports completion.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      pane.scrollTop =
+        pane.scrollTop + 40 > pane.scrollHeight - pane.clientHeight ? 0 : pane.scrollTop + 40;
+      moves++;
+    }
+  }
+  expect(moves).toBeGreaterThan(1);
+  await settled(editor, container);
+  const after = tops();
+  expect(after).toHaveLength(before.length);
+  after.forEach((top, i) => expect(Math.abs(top - before[i]!)).toBeLessThan(1));
+});
+
 it("restores offscreen blocks after batching and places the same lines as individual reads", async () => {
   const prose = "A long paragraph about the measure of the interval. ".repeat(16);
   const body = Array.from({ length: 24 }, (_, i) => (i === 3 ? "\\section{Methods}" : prose + i));
