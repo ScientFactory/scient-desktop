@@ -197,7 +197,11 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     const decision = profileOpenDecision(result, {
       operation: options.operation,
       explicitProfile:
-        chrome || !!selected || googleChoice || options.input?.profileId !== undefined,
+        chrome ||
+        // A login autofill put into the page is no choice of profile.
+        selected?.pinned === true ||
+        googleChoice ||
+        options.input?.profileId !== undefined,
       targetsExistingTab: options.targetsExistingTab || !!persistent.scientPersistentKey,
     });
     if (decision.action === "nothing") return status;
@@ -213,7 +217,8 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
           return false;
       }
       const now = yield* selectedPageLogin(scope, input, invocation.environmentId);
-      return now !== null && now?.accountId === selected?.accountId;
+      // Autofill can put the saved login into the page meanwhile: it names one, it changes none.
+      return now !== null && (!selected || now?.accountId === selected.accountId);
     });
     const interrupted = note(
       "Browser control or the selected login changed. Check the tab before continuing.",

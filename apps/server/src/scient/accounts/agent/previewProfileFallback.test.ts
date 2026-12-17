@@ -154,6 +154,27 @@ it.effect(
     }).pipe(Effect.scoped),
 );
 
+// regression: autofill typing the saved login while the page was checked stopped the sign-in.
+it.effect("a login autofill puts into the page is neither a change nor a choice of profile", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const { accountId } = yield* saveWebsite(service, "Lab", "example.org", "work");
+    const filled = { accountId, url: "https://accounts.google.com/signin" };
+    for (const before of [1, 0]) {
+      let looks = 0;
+      const accounts = {
+        ...service,
+        filledTab: () => Effect.sync(() => (looks++ < before ? undefined : filled)),
+      };
+      const fake = browser((_, tabId) => tabId === "tab-home");
+      const result = yield* openThrough(accounts, fake, "https://example.org/data");
+      expect(looks).toBeGreaterThan(1);
+      expect(result.accountsNote).not.toContain("changed");
+      expect(result.tabId).toBe("tab-home");
+    }
+  }).pipe(Effect.scoped),
+);
+
 it.effect("checks the site's identities first, oldest first, before other profiles", () =>
   Effect.gen(function* () {
     const { service } = yield* makeHarness();
