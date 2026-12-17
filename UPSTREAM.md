@@ -765,6 +765,12 @@ Literal merge `eadfb3f3016564e82c63e18e0bf650bb50112775` retains the 293 officia
 `ba20e03593a` from owned base `b5a1a65a8736ff04cce1bf258bf6643d58445166`.
 Keep Scient's fork and import ownership rules in both maintenance paths and carry hidden
 side-chat ancestry through switches and promotion. T3's widget migrations are 157 and 158 here.
+For pending migration 158, Scient uses the fold index from 145 to find possible widget
+tools, Code Mode calls and uncertain names before applying T3's payload check. This avoids
+reading every dynamic tool body during startup. An unrelated tool that only mentions a
+widget may remain foldable. Preserve existing inline flags and the original migration as
+the fallback for databases missing the index. Recheck this filter if the clients expand
+the set of tools accepted by `homeWidgetIdFromToolItem`.
 
 The previous committed alignment through
 `ba20e03593aacdeedf79df00619551dfe682c8bf` is recorded in
