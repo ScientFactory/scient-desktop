@@ -25,7 +25,7 @@ const gapSamples = 0.3 * sampleRate;
  * The stretches that best show each voice: its longest turns nobody talks over. Several short turns
  * add up, so someone who only answers briefly is still recognized in the next window.
  */
-export function chooseVoices(segments: readonly Spoken[]): Voice[] {
+function chooseVoices(segments: readonly Spoken[]): Voice[] {
   const windows = Map.groupBy(segments, (segment) => segment.windowId);
   const turns = new Map<string, Clip[]>();
   for (const segment of segments) {
@@ -58,7 +58,7 @@ export function chooseVoices(segments: readonly Spoken[]): Voice[] {
   });
 }
 
-export function nextSpeakerNumber(segments: readonly Pick<Segment, "speaker">[]) {
+function nextSpeakerNumber(segments: readonly Pick<Segment, "speaker">[]) {
   return segments.reduce((next, { speaker }) => {
     const number = /^Speaker (\d{1,4})$/u.exec(speaker ?? "")?.[1];
     return number === undefined ? next : Math.max(next, Number(number) + 1);

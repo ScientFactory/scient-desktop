@@ -64,7 +64,7 @@ const isRateLimited = Schema.is(RateLimited);
 const fail = (reason: ChatGptDictationError["reason"]) => new ChatGptDictationError({ reason });
 
 /** Turns off everything in the user's Codex setup that could act on what a recording says. */
-export function isolatedConfig(userConfig: { readonly [key: string]: Json }) {
+function isolatedConfig(userConfig: { readonly [key: string]: Json }) {
   const servers = userConfig.mcp_servers;
   const names =
     typeof servers === "object" && servers !== null && !Array.isArray(servers)
@@ -93,7 +93,7 @@ function languageName(language: string) {
   }
 }
 
-export function speakerPrompt(
+function speakerPrompt(
   language: string,
   hints: Pick<RecognitionHints, "terms" | "prompt"> | undefined,
   speakers: KnownSpeakers,
@@ -114,7 +114,7 @@ export function speakerPrompt(
 }
 
 /** Keeps times inside the audio and in order, and labels short enough to show. */
-export function toRecognitions(
+function toRecognitions(
   segments: (typeof Transcript.Type)["segments"],
   duration: number,
 ): Recognition[] {
