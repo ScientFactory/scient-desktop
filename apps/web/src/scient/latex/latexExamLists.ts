@@ -1,5 +1,10 @@
-import { latexExamNested, latexExamSettingsAfter } from "./latexExamSettings";
-import { latexSourceArgument, maskLatexSource } from "./latexSourceSyntax";
+import {
+  latexExamNested,
+  latexExamSettingsAfter,
+  type LatexExamSettings,
+} from "./latexExamSettings";
+import { LATEX_COUNTER_STYLES } from "./latexListNumbering";
+import { latexSourceArgument, latexSpacesEnd, maskLatexSource } from "./latexSourceSyntax";
 
 /**
  * The exam class's lists of questions, parts and choices, read as ordered lists. Each item's
@@ -7,145 +12,65 @@ import { latexSourceArgument, maskLatexSource } from "./latexSourceSyntax";
  * retained bytes; Visual shows the label and points the class prints by default, and shows
  * nothing it cannot follow. Nothing here evaluates TeX.
  */
-export type LatexExamListKind =
-  | "questions"
-  | "parts"
-  | "subparts"
-  | "subsubparts"
-  | "choices"
-  | "oneparchoices"
-  | "checkboxes"
-  | "oneparcheckboxes";
+export type LatexExamListKind = keyof typeof RULES;
 
-interface ExamListRule {
-  /** The command a new item gets. */
-  readonly item: string;
-  /** Every command that opens an item here, with the braced arguments it takes first. */
-  readonly openers: Readonly<Record<string, number>>;
-  /** The label macro and the counter it prints. */
-  readonly label: string;
-  readonly counter: string;
-  readonly style: string;
-  readonly prefix: string;
-  readonly suffix: string;
-  /** Items take a points argument. */
-  readonly points: boolean;
+// Every exam list also accepts \item because the class builds it on \list.
+function level(item: string, style: string, suffix: string, nested?: string) {
+  const openers = [item, `bonus${item}`, "item"];
+  if (item === "question") openers.push("titledquestion", "bonustitledquestion");
+  return {
+    item,
+    openers,
+    nested,
+    style,
+    suffix,
+    prefix: item === "part" ? "(" : "",
+    label: `${item}label`,
+    counter: item === "part" ? "partno" : item,
+  };
 }
 
-// The class builds each list on LaTeX's `\list`, so a plain `\item` is an item there too.
-const QUESTION_OPENERS = {
-  question: 0,
-  bonusquestion: 0,
-  titledquestion: 1,
-  bonustitledquestion: 1,
-  item: 0,
+const choices = {
+  item: "choice",
+  openers: ["choice", "CorrectChoice", "correctchoice", "item"],
+  label: "choicelabel",
+  counter: "choice",
+  style: "upper-alpha",
+  prefix: "",
+  suffix: ".",
 };
-const CHOICE_OPENERS = { choice: 0, CorrectChoice: 0, correctchoice: 0, item: 0 };
-const part = (name: string) => ({ [name]: 0, [`bonus${name}`]: 0, item: 0 });
-
-const RULES: Readonly<Record<LatexExamListKind, ExamListRule>> = {
-  questions: {
-    item: "question",
-    openers: QUESTION_OPENERS,
-    label: "questionlabel",
-    counter: "question",
-    style: "decimal",
-    prefix: "",
-    suffix: ".",
-    points: true,
-  },
-  parts: {
-    item: "part",
-    openers: part("part"),
-    label: "partlabel",
-    counter: "partno",
-    style: "lower-alpha",
-    prefix: "(",
-    suffix: ")",
-    points: true,
-  },
-  subparts: {
-    item: "subpart",
-    openers: part("subpart"),
-    label: "subpartlabel",
-    counter: "subpart",
-    style: "lower-roman",
-    prefix: "",
-    suffix: ".",
-    points: true,
-  },
-  subsubparts: {
-    item: "subsubpart",
-    openers: part("subsubpart"),
-    label: "subsubpartlabel",
-    counter: "subsubpart",
-    style: "lower-greek",
-    prefix: "",
-    suffix: ")",
-    points: true,
-  },
-  choices: {
-    item: "choice",
-    openers: CHOICE_OPENERS,
-    label: "choicelabel",
-    counter: "choice",
-    style: "upper-alpha",
-    prefix: "",
-    suffix: ".",
-    points: false,
-  },
-  oneparchoices: {
-    item: "choice",
-    openers: CHOICE_OPENERS,
-    label: "choicelabel",
-    counter: "choice",
-    style: "upper-alpha",
-    prefix: "",
-    suffix: ".",
-    points: false,
-  },
-  checkboxes: {
-    item: "choice",
-    openers: CHOICE_OPENERS,
-    label: "checkboxchar",
-    counter: "",
-    style: "checkbox",
-    prefix: "",
-    suffix: "",
-    points: false,
-  },
-  oneparcheckboxes: {
-    item: "choice",
-    openers: CHOICE_OPENERS,
-    label: "checkboxchar",
-    counter: "",
-    style: "checkbox",
-    prefix: "",
-    suffix: "",
-    points: false,
-  },
+const checkboxes = {
+  ...choices,
+  label: "checkboxchar",
+  counter: "",
+  style: "checkbox",
+  suffix: "",
 };
-
-/** How a counter's `\the…` command can print it, as a CSS list style. */
+const LEVELS = {
+  questions: level("question", "decimal", ".", "parts"),
+  parts: level("part", "lower-alpha", ")", "subparts"),
+  subparts: level("subpart", "lower-roman", ".", "subsubparts"),
+  subsubparts: level("subsubpart", "lower-greek", ")"),
+};
+const RULES = {
+  ...LEVELS,
+  choices,
+  oneparchoices: choices,
+  checkboxes,
+  oneparcheckboxes: checkboxes,
+};
+const kinds = Object.keys(RULES) as LatexExamListKind[];
+const levels = Object.values(LEVELS);
+const rules = [...levels, choices];
+export const LATEX_EXAM_COUNTERS = rules.map((rule) => rule.counter);
+const COMMAND = /^\\([A-Za-z]+)(?![A-Za-z@])/u;
+const LEVEL = new RegExp(
+  `^\\\\(bonus)?(?:${levels.map((rule) => rule.item).join("|")})(?![A-Za-z@])`,
+  "u",
+);
 const COUNTER_STYLES: Readonly<Record<string, string>> = {
-  arabic: "decimal",
-  alph: "lower-alpha",
-  Alph: "upper-alpha",
-  roman: "lower-roman",
-  Roman: "upper-roman",
+  ...LATEX_COUNTER_STYLES,
   greeknum: "lower-greek",
-};
-
-/** The hook each list runs as it starts. */
-const HOOKS: Readonly<Record<LatexExamListKind, string>> = {
-  questions: "questionshook",
-  parts: "partshook",
-  subparts: "subpartshook",
-  subsubparts: "subsubpartshook",
-  choices: "choiceshook",
-  oneparchoices: "choiceshook",
-  checkboxes: "checkboxeshook",
-  oneparcheckboxes: "checkboxeshook",
 };
 
 /** A document's own way of setting a correct choice apart. */
@@ -170,19 +95,13 @@ export interface LatexExamListPresentation {
   readonly symbol?: string;
 }
 
-export interface LatexExamSetup {
+export interface LatexExamSetup extends Pick<
+  LatexExamSettings,
+  "answers" | "answerMacros" | "labels"
+> {
   readonly lists: Readonly<Record<LatexExamListKind, LatexExamListPresentation>>;
   /** Points print the class's default way: `(10 points)`. */
   readonly defaultPoints: boolean;
-  /** Solutions print: true or false when the class options and preamble say so, else null. */
-  readonly answers: boolean | null;
-  /** Commands the preamble defines that change whether answers print. */
-  readonly answerMacros: readonly string[];
-  /**
-   * The preamble's label changes, in order: where the body's own changes continue. Null for a
-   * class Visual cannot read, whose labels stay unknown.
-   */
-  readonly labels: string | null;
   /** The preamble's `\newif` flags and their values where it ends. */
   readonly flags: Readonly<Record<string, boolean | null>>;
 }
@@ -197,7 +116,7 @@ function definition(
   nested: (index: number) => boolean,
 ): string | null | undefined {
   const pattern = new RegExp(
-    `\\\\(?:(?:renew|provide|new)command\\*?\\s*\\{?\\s*\\\\${name}\\s*\\}?|DeclareRobustCommand\\*?\\s*\\{?\\s*\\\\${name}\\s*\\}?|[gex]?def\\s*\\\\${name}|(let)\\s*\\\\${name})(?![A-Za-z@])`,
+    `\\\\(?:(?:(?:renew|provide|new)command|DeclareRobustCommand)\\*?\\s*\\{?\\s*\\\\${name}\\s*\\}?|[gex]?def\\s*\\\\${name}|(let)\\s*\\\\${name})(?![A-Za-z@])`,
     "gu",
   );
   let found: string | null | undefined;
@@ -217,9 +136,7 @@ function questionFormat(
   let bonus: boolean | null = false;
   for (const match of labels.matchAll(QUESTION_FORMATS)) {
     const at = match.index + match[0].length;
-    const argument = match[1]
-      ? undefined
-      : latexSourceArgument(labels, at + /^\s*/u.exec(labels.slice(at))![0].length);
+    const argument = match[1] ? undefined : latexSourceArgument(labels, at);
     const known = !nested(match.index) && argument !== null;
     if (match[2]) bonus = known ? !match[1] : null;
     else plain = !known ? null : match[1] ? false : argument!.value;
@@ -227,7 +144,14 @@ function questionFormat(
   return { plain, bonus };
 }
 
-const presentations = new Map<string, Map<LatexExamListKind, LatexExamListPresentation>>();
+// The eight kinds use the same nesting scan for a given run of settings.
+const presentations = new Map<
+  string,
+  {
+    nested: (index: number) => boolean;
+    lists: Partial<Record<LatexExamListKind, LatexExamListPresentation>>;
+  }
+>();
 
 /**
  * How one kind of list prints its labels where `labels` stands: the class default, changed by
@@ -242,17 +166,20 @@ export function latexExamListLabels(
   let known = presentations.get(labels);
   if (!known) {
     if (presentations.size >= 32) presentations.delete(presentations.keys().next().value!);
-    known = new Map();
+    known = { nested: latexExamNested(labels), lists: {} };
     presentations.set(labels, known);
   }
-  let read = known.get(kind);
+  let read = known.lists[kind];
   if (!read) {
-    read = presentation(kind, labels, latexExamNested(labels));
+    read = presentation(kind, labels, known.nested);
     if (CHOICE_EMPHASIS.test(labels)) read = { ...read, emphasis: false };
-    known.set(kind, read);
+    known.lists[kind] = read;
   }
   return read;
 }
+
+const LENGTHS_ONLY =
+  /^(?:\s*\\(?:setlength|addtolength)\s*\{?\s*\\[A-Za-z]+\s*\}?\s*\{[^{}]*\})*\s*$/u;
 
 /** How the document prints one kind of list's labels, from the class default and its changes. */
 function presentation(
@@ -261,6 +188,7 @@ function presentation(
   nested: (index: number) => boolean,
 ): LatexExamListPresentation {
   const rule = RULES[kind];
+  const defaults = { kind, style: rule.style, prefix: rule.prefix, suffix: rule.suffix };
   const none = { kind, style: null, prefix: "", suffix: "" };
   if (kind === "questions") {
     const format = questionFormat(labels, nested);
@@ -271,47 +199,30 @@ function presentation(
         : none;
   }
   // A list runs its hook as it starts; one that does more than set lengths may renumber it.
-  const hook = definition(labels, HOOKS[kind], nested);
-  if (
-    hook === null ||
-    (hook !== undefined &&
-      !/^(?:\s*\\(?:setlength|addtolength)\s*\{?\s*\\[A-Za-z]+\s*\}?\s*\{[^{}]*\})*\s*$/u.test(
-        hook,
-      ))
-  )
-    return none;
+  const hook = definition(labels, `${kind.replace(/^onepar/u, "")}hook`, nested);
+  if (hook !== undefined && (hook === null || !LENGTHS_ONLY.test(hook))) return none;
   const label = definition(labels, rule.label, nested);
   if (!rule.counter) {
     // The checkbox prints the symbol `\checkboxchar` last set, read when it is plain text.
     if (label !== undefined) return none;
     const set = [...labels.matchAll(/\\checkboxchar(?![A-Za-z@])/gu)].at(-1);
-    if (!set) return { kind, style: rule.style, prefix: "", suffix: "" };
-    const at = set.index + set[0].length;
-    const symbol = latexSourceArgument(labels, at + /^\s*/u.exec(labels.slice(at))![0].length);
-    return symbol && !nested(set.index) && /^[^\\{}$%#&^_~]+$/u.test(symbol.value.trim())
-      ? { kind, style: rule.style, prefix: "", suffix: "", symbol: symbol.value.trim() }
+    if (!set) return defaults;
+    const symbol = latexSourceArgument(labels, set.index + set[0].length)?.value.trim();
+    return symbol && !nested(set.index) && /^[^\\{}$%#&^_~]+$/u.test(symbol)
+      ? { ...defaults, symbol }
       : none;
   }
-  let style = rule.style;
   const counter = definition(labels, `the${rule.counter}`, nested);
+  if (counter === null || label === null) return none;
   if (counter !== undefined) {
-    const read =
-      counter === null
-        ? null
-        : new RegExp(`^\\\\([A-Za-z]+)\\s*\\{\\s*${rule.counter}\\s*\\}$`, "u").exec(counter);
-    const mapped = read ? COUNTER_STYLES[read[1]!] : undefined;
-    if (!mapped) return none;
-    style = mapped;
+    const read = /^\\([A-Za-z]+)\s*\{\s*([A-Za-z]+)\s*\}$/u.exec(counter);
+    const style = read?.[2] === rule.counter ? COUNTER_STYLES[read[1]!] : undefined;
+    if (!style) return none;
+    defaults.style = style;
   }
-  if (label === undefined) return { kind, style, prefix: rule.prefix, suffix: rule.suffix };
-  const parts =
-    label === null
-      ? null
-      : new RegExp(
-          `^([^\\\\{}$%#&^_~]*)\\\\the${rule.counter}(?![A-Za-z@])([^\\\\{}$%#&^_~]*)$`,
-          "u",
-        ).exec(label);
-  return parts ? { kind, style, prefix: parts[1]!, suffix: parts[2]! } : none;
+  if (label === undefined) return defaults;
+  const parts = /^([^\\{}$%#&^_~]*)\\the([A-Za-z@]+)([^\\{}$%#&^_~]*)$/u.exec(label);
+  return parts?.[2] === rule.counter ? { ...defaults, prefix: parts[1]!, suffix: parts[3]! } : none;
 }
 
 /**
@@ -338,26 +249,26 @@ function preambleAsRun(masked: string, passed: readonly string[]): string {
   return `${text}${masked.slice(at)}\n${atBegin}`;
 }
 
+function listed(text = "") {
+  return text
+    .split(",")
+    .map((option) => option.trim())
+    .filter(Boolean);
+}
+
 /**
  * Whether the class options print answers. A local class that loads exam passes the options it
  * names, and may pass the document's own: with those, what exam gets is unknown.
  */
-function classAnswers(masked: string, classLine: RegExpExecArray | null): boolean | null {
-  const listed = (text: string | undefined) =>
-    (text ?? "")
-      .split(",")
-      .map((option) => option.trim())
-      .filter(Boolean);
-  const given = [
-    ...(!classLine || classLine[2] === "exam" ? listed(classLine?.[1]) : []),
-    ...[...masked.matchAll(/\\LoadClass\s*(?:\[([^\]]*)\])?\s*\{\s*exam\s*\}/gu)].flatMap((load) =>
-      listed(load[1]),
-    ),
-    ...[...masked.matchAll(/\\PassOptionsToClass\s*\{([^{}]*)\}\s*\{\s*exam\s*\}/gu)].flatMap(
-      (pass) => listed(pass[1]),
-    ),
-  ];
-  if (classLine && classLine[2] !== "exam") {
+function classAnswers(masked: string, passed: string[], local: boolean): boolean | null {
+  const given = local ? [] : [...passed];
+  for (const pattern of [
+    /\\LoadClass\s*(?:\[([^\]]*)\])?\s*\{\s*exam\s*\}/gu,
+    /\\PassOptionsToClass\s*\{([^{}]*)\}\s*\{\s*exam\s*\}/gu,
+  ]) {
+    for (const match of masked.matchAll(pattern)) given.push(...listed(match[1]));
+  }
+  if (local) {
     // A local class: the document's options reach exam only as the class passes them on.
     const declared = new Set(
       [...masked.matchAll(/\\DeclareOption\s*\{([^{}]*)\}/gu)].map((option) => option[1]!.trim()),
@@ -366,7 +277,7 @@ function classAnswers(masked: string, classLine: RegExpExecArray | null): boolea
       masked,
     );
     const elsewhere = /\\DeclareOption\s*\*/u.test(masked);
-    for (const option of listed(classLine[1])) {
+    for (const option of passed) {
       // An option the class declares runs its code, read with the preamble.
       if (declared.has(option)) continue;
       if (elsewhere) return null;
@@ -385,20 +296,19 @@ function classAnswers(masked: string, classLine: RegExpExecArray | null): boolea
 export function latexExamSetup(preamble: string): LatexExamSetup | null {
   const written = maskLatexSource(preamble, { literals: true });
   const classLine = /\\documentclass\s*(?:\[([^\]]*)\])?\s*\{\s*([^{}]*?)\s*\}/u.exec(written);
-  const passed = (classLine?.[1] ?? "").split(",").map((option) => option.trim());
-  const masked = preambleAsRun(written, classLine && classLine[2] !== "exam" ? passed : []);
-  const loads = /\\LoadClass\s*(?:\[[^\]]*\])?\s*\{\s*exam\s*\}/u.test(masked);
-  const unread =
-    !!classLine &&
-    classLine[2] !== "exam" &&
-    !loads &&
-    /exam/iu.test(classLine[2]!.split("/").at(-1)!) &&
-    !/\\LoadClass(?![A-Za-z@])/u.test(masked);
-  if (classLine && classLine[2] !== "exam" && !loads && !unread) return null;
+  const local = !!classLine && classLine[2] !== "exam";
+  const passed = listed(classLine?.[1]);
+  const masked = preambleAsRun(written, local ? passed : []);
+  const unread = local && !/\\LoadClass\s*(?:\[[^\]]*\])?\s*\{\s*exam\s*\}/u.test(masked);
+  if (
+    unread &&
+    (!/exam/iu.test(classLine[2]!.split("/").at(-1)!) || /\\LoadClass(?![A-Za-z@])/u.test(masked))
+  )
+    return null;
   // A document that defines the lists itself is not the class's.
   if (/\\(?:new|renew)environment\s*\*?\s*\{\s*questions\s*\}/u.test(masked)) return null;
   const settings = latexExamSettingsAfter(masked, {
-    answers: unread ? null : classAnswers(masked, classLine),
+    answers: unread ? null : classAnswers(masked, passed, local),
     pointsAsWritten: false,
     labels: "",
     answerMacros: [],
@@ -406,19 +316,11 @@ export function latexExamSetup(preamble: string): LatexExamSetup | null {
   const answers = settings.answers;
   // A class Visual cannot read prints labels Visual does not know.
   const labels = unread ? null : settings.labels;
-  const lists = Object.fromEntries(
-    (Object.keys(RULES) as LatexExamListKind[]).map((kind) => {
-      const read = latexExamListLabels(kind, labels);
-      return [
-        kind,
-        {
-          ...read,
-          ...(answers ? { answers: true as const } : {}),
-          ...(read.emphasis === false ? { emphasis: false as const } : {}),
-        },
-      ];
-    }),
-  ) as Record<LatexExamListKind, LatexExamListPresentation>;
+  const lists = {} as Record<LatexExamListKind, LatexExamListPresentation>;
+  for (const kind of kinds) {
+    const read = latexExamListLabels(kind, labels);
+    lists[kind] = answers ? { ...read, answers: true } : { ...read };
+  }
   return {
     lists,
     defaultPoints: !unread && !settings.pointsAsWritten,
@@ -466,55 +368,49 @@ export function latexExamItemOpening(
   kind: LatexExamListKind,
   exam: LatexExamSetup,
 ): { length: number; item: LatexExamItem | null } | "refused" | null {
-  const command = /^\\([A-Za-z]+)(?![A-Za-z@])/u.exec(source);
+  const command = COMMAND.exec(source);
   const rule = RULES[kind];
   const name = command?.[1];
-  if (!name || !Object.hasOwn(rule.openers, name)) return null;
+  if (!name || !rule.openers.includes(name)) return null;
   let at = command[0].length;
   let title: string | undefined;
-  for (let index = 0; index < rule.openers[name]!; index++) {
-    const space = /^[\t ]*(?:\r?\n[\t ]*)?/u.exec(source.slice(at))![0].length;
-    if (source[at + space] !== "{") return "refused";
-    const argument = latexSourceArgument(source, at + space);
-    if (!argument || /\r?\n[\t ]*\r?\n|%/u.test(argument.value)) return "refused";
+  if (name.endsWith("titledquestion")) {
+    const argument = latexSourceArgument(source, at);
+    if (
+      !argument ||
+      !/^[\t ]*(?:\r?\n[\t ]*)?$/u.test(source.slice(at, argument.open)) ||
+      UNSAFE_ARGUMENT.test(argument.value)
+    )
+      return "refused";
     title = argument.value.trim();
     at = argument.end;
   }
-  const space = pointsGap(source, at);
   let points: string | undefined;
-  if (source[at + Math.abs(space)] === "[") {
-    // `\item[label]` replaces the label; Visual leaves such a list in source.
+  const next = latexSpacesEnd(source, at);
+  if (source[next] === "[") {
+    // An explicit \item label replaces the class label.
     if (name === "item") return "refused";
-    // The class looks for points past spaces, comments and one line end, never past a blank
-    // line.
-    if (space < 0) return "refused";
-    const argument = latexSourceArgument(source, at + space, "[", "]");
-    if (!argument || /%|\r?\n[\t ]*\r?\n/u.test(argument.value)) return "refused";
-    points = rule.points ? pointsText(argument.value, name, exam) : `[${argument.value}]`;
+    const argument = latexSourceArgument(source, next, "[", "]");
+    if (!argument || UNSAFE_ARGUMENT.test(argument.value)) return "refused";
+    points = pointsText(argument.value, name, rule.item !== "choice" && exam.defaultPoints);
     at = argument.end;
+  } else if (/^\r?\n\s*\[/u.test(source.slice(next))) {
+    // A blank line stopped the class before what looks like points.
+    return "refused";
   }
-  at += /^\s*/u.exec(source.slice(at))![0].length;
-  const correct = /^(?:CorrectChoice|correctchoice)$/u.test(name);
-  const written = source.slice(0, at).trimEnd();
-  const opening = written === `\\${rule.item}` ? undefined : written;
-  const item: LatexExamItem | null =
-    points !== undefined || correct || opening !== undefined
-      ? {
-          ...(points !== undefined ? { points } : {}),
-          ...(correct ? { correct: true } : {}),
-          ...(title ? { title } : {}),
-          ...(opening !== undefined ? { opening } : {}),
-        }
-      : null;
-  return { length: at, item };
+  const opening = source.slice(0, at);
+  const length = at + /^\s*/u.exec(source.slice(at))![0].length;
+  if (opening === `\\${rule.item}`) return { length, item: null };
+  const item: LatexExamItem = {
+    ...(points !== undefined ? { points } : {}),
+    ...(name === "CorrectChoice" || name === "correctchoice" ? { correct: true } : {}),
+    ...(title ? { title } : {}),
+    opening,
+  };
+  return { length, item };
 }
 
-const LEVELS: Readonly<Partial<Record<LatexExamListKind, string>>> = {
-  questions: "question",
-  parts: "part",
-  subparts: "subpart",
-  subsubparts: "subsubpart",
-};
+const UNSAFE_ARGUMENT = /%|\r?\n[\t ]*\r?\n/u;
 
 /**
  * An item opening as a list of `environment` writes it: the same command where that list takes
@@ -523,21 +419,13 @@ const LEVELS: Readonly<Partial<Record<LatexExamListKind, string>>> = {
  */
 export function latexExamOpeningIn(opening: string, environment: string): string | null {
   if (!Object.hasOwn(RULES, environment)) return null;
-  const kind = environment as LatexExamListKind;
-  const command = /^\\([A-Za-z]+)(?![A-Za-z@])/u.exec(opening);
+  const rule = RULES[environment as LatexExamListKind];
+  const command = COMMAND.exec(opening);
   if (!command) return null;
-  if (Object.hasOwn(RULES[kind].openers, command[1]!)) return opening;
-  const level = /^(bonus)?(?:question|part|subpart|subsubpart)$/u.exec(command[1]!);
-  const name = LEVELS[kind];
-  if (!level || !name) return null;
-  return `\\${level[1] ?? ""}${name}${opening.slice(command[0].length)}`;
+  if (rule.openers.includes(command[1]!)) return opening;
+  if (rule.item === "choice" || !LEVEL.test(opening)) return null;
+  return opening.replace(LEVEL, `\\$1${rule.item}`);
 }
-
-const NEXT_LEVEL: Readonly<Record<string, string>> = {
-  question: "parts",
-  part: "subparts",
-  subpart: "subsubparts",
-};
 
 /**
  * The list a new list of these items nests as, one level below theirs: `parts` for questions,
@@ -545,66 +433,31 @@ const NEXT_LEVEL: Readonly<Record<string, string>> = {
  * that has one below it.
  */
 export function latexExamNestedEnvironment(sources: readonly string[]): string | null | undefined {
-  const levels = sources.map(
-    (source) =>
-      /^\\(?:bonus)?(?:titled)?(question|part|subpart|subsubpart|choice|CorrectChoice|correctchoice)(?![A-Za-z@])/u.exec(
-        source,
-      )?.[1],
-  );
-  if (levels.every((level) => level === undefined)) return undefined;
-  const level = levels[0];
-  return level && levels.every((other) => other === level) ? (NEXT_LEVEL[level] ?? null) : null;
+  // Even a titled spelling unsupported at this level prevents plain nesting.
+  const names = sources.map((source) => {
+    const name = COMMAND.exec(source)?.[1]?.replace(/^(?:bonus)?(?:titled)?/u, "");
+    if (!name || name === "item") return undefined;
+    return choices.openers.includes(name) || levels.some((level) => level.item === name)
+      ? name
+      : undefined;
+  });
+  if (names.every((name) => name === undefined)) return undefined;
+  if (!names.every((name) => name === names[0])) return null;
+  return levels.find((rule) => rule.item === names[0])?.nested ?? null;
 }
 
 /** An opening as identity: the same item a level up or down reads the same. */
 export function latexExamOpeningIdentity(opening: unknown): unknown {
-  return typeof opening === "string"
-    ? opening.replace(/^\\(bonus)?(?:question|part|subpart|subsubpart)(?![A-Za-z@])/u, "\\$1@level")
-    : opening;
+  return typeof opening === "string" ? opening.replace(LEVEL, "\\$1@level") : opening;
 }
 
-/**
- * How far past `at` TeX reads on for a points argument: spaces, comments with their line ends,
- * and one more line end. Negative, at the same distance, when a blank line ends the paragraph
- * first.
- */
-function pointsGap(source: string, at: number): number {
-  let cursor = at;
-  // After a line end or a comment, TeX starts a new line: an empty one is a paragraph break.
-  let lineStart = false;
-  for (;;) {
-    cursor += /^[\t ]*/u.exec(source.slice(cursor))![0].length;
-    if (source[cursor] === "%") {
-      const end = source.indexOf("\n", cursor);
-      if (end < 0) return cursor - at;
-      cursor = end + 1;
-      lineStart = true;
-      continue;
-    }
-    const lineEnd = /^\r?\n/u.exec(source.slice(cursor));
-    if (!lineEnd) return cursor - at;
-    if (lineStart) {
-      cursor += lineEnd[0].length;
-      return -(cursor + /^\s*/u.exec(source.slice(cursor))![0].length - at);
-    }
-    cursor += lineEnd[0].length;
-    lineStart = true;
-  }
-}
-
-/** `(10 points)` as the class prints it by default; the argument as written otherwise. */
-function pointsText(value: string, command: string, exam: LatexExamSetup): string {
+/** Retain the argument verbatim unless the class prints its default numeric points. */
+function pointsText(value: string, command: string, defaults: boolean): string {
   const points = value.trim();
-  if (!exam.defaultPoints || !/^\d+(?:\.\d+)?$/u.test(points)) return `[${value}]`;
-  const one = points === "1";
-  const name = command.startsWith("bonus")
-    ? one
-      ? "point (bonus)"
-      : "points (bonus)"
-    : one
-      ? "point"
-      : "points";
-  return `(${points} ${name})`;
+  if (!defaults || !/^\d+(?:\.\d+)?$/u.test(points)) return `[${value}]`;
+  const unit = points === "1" ? "point" : "points";
+  const bonus = command.startsWith("bonus") ? " (bonus)" : "";
+  return `(${points} ${unit}${bonus})`;
 }
 
 /**
@@ -630,11 +483,8 @@ export function latexExamItemMovesPlainly(source: string): boolean {
   const command = /^\\([A-Za-z]+)(?![A-Za-z@])\s*(\[)?/u.exec(source);
   // An ordinary list's `\item[label]` keeps its marker by its own rule.
   if (!command || command[1] === "item") return true;
-  const plain = new Set(["question", "part", "subpart", "subsubpart", "choice"]);
-  const known = (Object.values(RULES) as ExamListRule[]).some((rule) =>
-    Object.hasOwn(rule.openers, command[1]!),
-  );
-  return !known || (plain.has(command[1]!) && !command[2]);
+  const rule = rules.find(({ openers }) => openers.includes(command[1]!));
+  return !rule || (rule.item === command[1] && !command[2]);
 }
 
 /** HTML attributes that show an exam list's labels. */
@@ -642,18 +492,15 @@ export function latexExamListAttributes(value: unknown): Record<string, string> 
   if (!value || typeof value !== "object") return {};
   const list = value as Partial<LatexExamListPresentation>;
   if (typeof list.kind !== "string") return {};
-  return {
-    "data-latex-exam-list": list.kind,
-    ...(list.answers ? { "data-latex-exam-answers": "" } : {}),
-    ...(list.emphasis === false ? { "data-latex-exam-emphasis": "unknown" } : {}),
-    ...(list.titles ? { "data-latex-exam-titles": "" } : {}),
-    ...(typeof list.style === "string"
-      ? {
-          "data-latex-exam-label": list.style,
-          style: labelStyle(list),
-        }
-      : {}),
-  };
+  const attrs: Record<string, string> = { "data-latex-exam-list": list.kind };
+  if (list.answers) attrs["data-latex-exam-answers"] = "";
+  if (list.emphasis === false) attrs["data-latex-exam-emphasis"] = "unknown";
+  if (list.titles) attrs["data-latex-exam-titles"] = "";
+  if (typeof list.style === "string") {
+    attrs["data-latex-exam-label"] = list.style;
+    attrs.style = labelStyle(list);
+  }
+  return attrs;
 }
 
 function labelStyle(list: Partial<LatexExamListPresentation>): string {
@@ -677,39 +524,31 @@ export function latexExamHereAttributes(value: unknown): Record<string, string> 
     labels?: Partial<LatexExamListPresentation>;
     answers?: boolean | null;
   };
-  const labels = here.labels;
-  return {
-    ...(labels
-      ? {
-          "data-latex-exam-item-label": typeof labels.style === "string" ? labels.style : "none",
-          ...(labels.titles ? { "data-latex-exam-item-titles": "" } : {}),
-          ...(typeof labels.style === "string" ? { style: labelStyle(labels) } : {}),
-        }
-      : {}),
-    ...(here.answers === undefined
-      ? {}
-      : {
-          "data-latex-exam-item-answers": here.answers === null ? "unknown" : String(here.answers),
-        }),
-  };
+  const { labels, answers } = here;
+  const attrs: Record<string, string> = {};
+  if (labels) {
+    attrs["data-latex-exam-item-label"] = typeof labels.style === "string" ? labels.style : "none";
+    if (labels.titles) attrs["data-latex-exam-item-titles"] = "";
+    if (typeof labels.style === "string") attrs.style = labelStyle(labels);
+  }
+  if (answers !== undefined)
+    attrs["data-latex-exam-item-answers"] = answers === null ? "unknown" : String(answers);
+  return attrs;
 }
 
-/** HTML attributes that show an exam item's points and a correct choice. */
+/** A copy carries the opening, so a pasted item keeps its title, points and command. */
 export function latexExamItemAttributes(value: unknown): Record<string, string> {
   if (!value || typeof value !== "object") return {};
   const item = value as LatexExamItem;
-  return {
-    ...(item.correct ? { "data-latex-exam-correct": "" } : {}),
-    ...(typeof item.title === "string" ? { "data-latex-exam-title": item.title } : {}),
-    // A copy carries the opening, so a pasted item keeps its title, points and command.
-    ...(typeof item.opening === "string" ? { "data-latex-exam-opening": item.opening } : {}),
-    ...(typeof item.points === "string"
-      ? {
-          "data-latex-exam-points": "",
-          style: `--scient-latex-exam-points: ${JSON.stringify(item.points)}`,
-        }
-      : {}),
-  };
+  const attrs: Record<string, string> = {};
+  if (item.correct) attrs["data-latex-exam-correct"] = "";
+  if (typeof item.title === "string") attrs["data-latex-exam-title"] = item.title;
+  if (typeof item.opening === "string") attrs["data-latex-exam-opening"] = item.opening;
+  if (typeof item.points === "string") {
+    attrs["data-latex-exam-points"] = "";
+    attrs.style = `--scient-latex-exam-points: ${JSON.stringify(item.points)}`;
+  }
+  return attrs;
 }
 
 /** An exam item read back from a copy: its opening and whether it is the correct choice. */

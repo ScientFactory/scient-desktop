@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import { retype, walk as nodes } from "./latexVisualDocument.testkit";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 import {
   latexListBullet,
@@ -17,10 +18,6 @@ const document = (body: string) =>
 const crlf = (source: string) => source.replace(/\r?\n/gu, "\r\n");
 const first = (source: string) => projectLatexVisualDocument(source).content.content![0]!;
 
-function nodes(node: JSONContent): JSONContent[] {
-  return [node, ...(node.content ?? []).flatMap(nodes)];
-}
-
 function edit(source: string, action: (doc: JSONContent) => void) {
   const projection = projectLatexVisualDocument(source);
   const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
@@ -33,10 +30,7 @@ function edit(source: string, action: (doc: JSONContent) => void) {
   return change?.source ?? null;
 }
 
-const append = (text: string, added: string) => (doc: JSONContent) => {
-  const run = nodes(doc).find((node) => node.text?.includes(text))!;
-  run.text = run.text!.replace(text, text + added);
-};
+const append = (text: string, added: string) => retype(text, text + added);
 
 function bothEndings(body: string, run: (body: string) => void) {
   run(body);
@@ -139,21 +133,18 @@ describe("Beamer lists", () => {
   const deck = (body: string) =>
     `\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}{Why}\n${body}\n\\end{frame}\n\\end{document}\n`;
 
+  const types = (source: string) =>
+    nodes(projectLatexVisualDocument(source).content).map((node) => node.type);
+
   it("draws a list revealed item by item and keeps its overlay option", () => {
     for (const option of ["<+->", "<+-| alert@+>", "<2->"])
       bothEndings(
         `  \\begin{itemize}[${option}]\n    \\item Reads outnumber writes.\n    \\item<3-> Latency.\n  \\end{itemize}`,
         (body) => {
           const source = deck(body);
-          const all = projectLatexVisualDocument(source).content.content!.flatMap(nodes);
-          expect(
-            all.some((node) => node.type === "bulletList"),
-            option,
-          ).toBe(true);
-          expect(
-            all.some((node) => node.type === "latexRawBlock"),
-            option,
-          ).toBe(false);
+          const projected = types(source);
+          expect(projected, option).toContain("bulletList");
+          expect(projected, option).not.toContain("latexRawBlock");
           expect(edit(source, append("Latency", "!"))).toBe(
             deck(body.replace("Latency", "Latency!")),
           );
@@ -164,11 +155,7 @@ describe("Beamer lists", () => {
   it("keeps a list in source when its default overlay leaves the items out of the slides", () => {
     for (const option of ["<article>", "<beamer:0>", "<0>", "<beamer:1| article>"]) {
       const source = deck(`\\begin{enumerate}[${option}]\n\\item hidden\n\\end{enumerate}`);
-      const all = projectLatexVisualDocument(source).content.content!.flatMap(nodes);
-      expect(
-        all.some((node) => node.type === "orderedList"),
-        option,
-      ).toBe(false);
+      expect(types(source), option).not.toContain("orderedList");
       const projection = projectLatexVisualDocument(source);
       expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
         source,
@@ -176,18 +163,10 @@ describe("Beamer lists", () => {
     }
     // A specification for another mode only leaves the slides' items in place.
     const handout = deck("\\begin{enumerate}[<handout:0>]\n\\item shown\n\\end{enumerate}");
-    expect(
-      projectLatexVisualDocument(handout)
-        .content.content!.flatMap(nodes)
-        .some((node) => node.type === "orderedList"),
-    ).toBe(true);
+    expect(types(handout)).toContain("orderedList");
     // Outside a Beamer document an overlay is not a list option.
     const article = `\\documentclass{article}\n\\begin{document}\n\\begin{itemize}[<+->]\n\\item A.\n\\end{itemize}\n\\end{document}\n`;
-    expect(
-      projectLatexVisualDocument(article)
-        .content.content!.flatMap(nodes)
-        .some((node) => node.type === "bulletList"),
-    ).toBe(false);
+    expect(types(article)).not.toContain("bulletList");
   });
 
   it("refuses a numbering change to an overlay option", () => {

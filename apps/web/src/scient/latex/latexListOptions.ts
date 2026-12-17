@@ -1,13 +1,6 @@
 import { LATEX_LIST_COUNTERS } from "./latexListCounters";
 import { latexLayoutLength } from "./latexPageLayouts";
-
-const listCounters = {
-  arabic: "decimal",
-  alph: "lower-alpha",
-  Alph: "upper-alpha",
-  roman: "lower-roman",
-  Roman: "upper-roman",
-} as const;
+import { LATEX_COUNTER_STYLES, latexListLabelParts } from "./latexListNumbering";
 
 /** enumitem's spacing switches and the lengths each sets to zero. */
 const spacingFlags = {
@@ -24,11 +17,13 @@ const shortCounters = { a: "alph", A: "Alph", i: "roman", I: "Roman", "1": "arab
  */
 function shortListLabel(source: string): string | null {
   const text = source.trim();
-  const counters = text.match(/[aAiI1]/gu);
-  if (!/^[^\p{L}\\{}=,%$&#^_~\r\n]*[aAiI1][^\p{L}\\{}=,%$&#^_~\r\n]*$/u.test(text)) return null;
-  if (text.length > 12 || counters?.length !== 1) return null;
-  const at = text.search(/[aAiI1]/u);
-  return `${text.slice(0, at)}\\${shortCounters[counters[0] as keyof typeof shortCounters]}*${text.slice(at + 1)}`;
+  if (text.length > 12) return null;
+  const counter = /^[^\p{L}1\\{}=,%$&#^_~\r\n]*([aAiI1])[^\p{L}1\\{}=,%$&#^_~\r\n]*$/u.exec(
+    text,
+  )?.[1];
+  return counter
+    ? text.replace(counter, `\\${shortCounters[counter as keyof typeof shortCounters]}*`)
+    : null;
 }
 
 /**
@@ -47,6 +42,23 @@ export function parseLatexListOptions(source: string) {
     : null;
 }
 
+/** Both enumitem setters and local options split at the first equals sign. */
+export function latexListOption(text: string) {
+  const split = text.indexOf("=");
+  const key = (split < 0 ? text : text.slice(0, split)).trim();
+  const value = split < 0 ? undefined : text.slice(split + 1).trim();
+  // Keep spaces inside a braced local label. A global setter trims them.
+  return { key, value: key === "label" ? value?.replace(/^\{(.*)\}$/su, "$1") : value };
+}
+
+export function latexListSpacingKey(key: string) {
+  return (
+    key === "align" ||
+    Object.hasOwn(spacingFlags, key) ||
+    (listLengths.has(key) && key !== "parskip")
+  );
+}
+
 function enumitemOptions(source: string) {
   let start = 1;
   let resume = false;
@@ -54,28 +66,26 @@ function enumitemOptions(source: string) {
   const seen = new Set<string>();
   const layout: Record<string, string> = {};
   for (const option of source.split(",")) {
-    const value = option.trim();
-    if (!value && !source.trim()) continue;
-    const key = value.split("=", 1)[0]!.trim();
+    const text = option.trim();
+    if (!text && !source.trim()) continue;
+    const { key, value } = latexListOption(text);
     if (seen.has(key)) return null;
     seen.add(key);
-    if (value === "resume") resume = true;
-    else if (/^start\s*=\s*\d+$/u.test(value)) start = Number(value.split("=")[1]);
-    else if (/^label\s*=/u.test(value)) {
-      const raw = value.slice(value.indexOf("=") + 1).trim();
-      label = raw.startsWith("{") && raw.endsWith("}") ? raw.slice(1, -1) : raw;
+    if (text === "resume") resume = true;
+    else if (key === "start" && value && /^\d+$/u.test(value)) start = Number(value);
+    else if (key === "label" && value !== undefined) {
+      label = value;
       if (!latexListLabelPresentation(label) && latexListBullet(label) === null) return null;
-    } else if (Object.hasOwn(spacingFlags, value)) {
+    } else if (Object.hasOwn(spacingFlags, text)) {
       // Later options override earlier ones, as in enumitem. Own keys only:
       // an option named after an inherited property is an unknown option.
-      for (const name of spacingFlags[value as keyof typeof spacingFlags]) layout[name] = "0pt";
-    } else if (listLengths.has(key) && key !== "parskip" && value.includes("=")) {
-      const length = value.slice(value.indexOf("=") + 1).trim();
+      for (const name of spacingFlags[text as keyof typeof spacingFlags]) layout[name] = "0pt";
+    } else if (listLengths.has(key) && key !== "parskip" && value !== undefined) {
       // `*` asks enumitem to compute the length from the label width.
-      if (length === "*" && ["leftmargin", "labelindent", "labelwidth"].includes(key)) continue;
-      if (!latexLayoutLength(length) || length.startsWith("-")) return null;
-      layout[key] = length;
-    } else if (!/^widest\s*=\s*[^\\{}]*$/u.test(value)) return null;
+      if (value === "*" && ["leftmargin", "labelindent", "labelwidth"].includes(key)) continue;
+      if (!latexLayoutLength(value) || value.startsWith("-")) return null;
+      layout[key] = value;
+    } else if (!/^widest\s*=\s*[^\\{}]*$/u.test(text)) return null;
   }
   if (!Number.isSafeInteger(start) || start < 1 || (resume && seen.has("start"))) return null;
   return { start, resume, label, layout };
@@ -90,31 +100,36 @@ const LABEL_TEXT = /^[^\\{}$%#&^_~\r\n]{0,12}$/u;
  */
 export function latexListLabelPresentation(label: string) {
   const format = /^\\(textbf|textit|emph|textsc|textup)\s*\{(.*)\}$/su.exec(label.trim());
-  const match = /^(.*)\\(arabic|alph|Alph|roman|Roman)\*(.*)$/su.exec(format?.[2] ?? label);
-  if (!match || !LABEL_TEXT.test(match[1]!) || !LABEL_TEXT.test(match[3]!)) return null;
-  const counter = match[2] as keyof typeof listCounters;
+  const parts = latexListLabelParts(format?.[2] ?? label);
+  if (parts.length !== 3) return null;
+  const [prefix, counter, suffix] = parts;
+  if (!LABEL_TEXT.test(prefix!) || !LABEL_TEXT.test(suffix!)) return null;
   return {
-    style: listCounters[counter],
-    prefix: match[1]!,
-    suffix: match[3]!,
+    style: LATEX_COUNTER_STYLES[counter as keyof typeof LATEX_COUNTER_STYLES],
+    prefix: prefix!,
+    suffix: suffix!,
     font: format?.[1] ?? null,
   };
 }
 
-const EM_DASH = String.fromCodePoint(0x2014);
-
-const bulletGlyphs: Record<string, string> = {
+// Setters and per-list labels share only marks with identical rendering.
+export const LATEX_LIST_MARKS = {
   "\\textbullet": "•",
   "$\\bullet$": "•",
-  "$\\circ$": "◦",
   "$\\cdot$": "·",
-  "$\\star$": "⋆",
   "$\\ast$": "∗",
   "\\textasteriskcentered": "∗",
-  "$-$": "−",
   "\\textendash": "–",
-  "\\textemdash": EM_DASH,
   "--": "–",
+};
+
+const EM_DASH = String.fromCodePoint(0x2014);
+const bulletGlyphs: Record<string, string> = {
+  ...LATEX_LIST_MARKS,
+  "$\\circ$": "◦",
+  "$\\star$": "⋆",
+  "$-$": "−",
+  "\\textemdash": EM_DASH,
   "---": EM_DASH,
   "$\\triangleright$": "▹",
   "$\\diamond$": "⋄",
@@ -142,23 +157,24 @@ export function latexListOptionsSource(
 }
 
 /** Top-level options with their trimmed source spans; commas inside braces stay in their option. */
-function optionTokens(source: string): { from: number; to: number; text: string }[] {
-  const tokens: { from: number; to: number; text: string }[] = [];
+function optionTokens(source: string) {
+  const tokens = [];
   let depth = 0;
   let begin = 0;
-  for (let at = 0; at <= source.length; at++) {
-    const character = source[at];
-    if (character === "\\" && at + 1 < source.length) at++;
-    else if (character === "{") depth++;
-    else if (character === "}") depth--;
-    else if (at === source.length || (character === "," && depth === 0)) {
-      const raw = source.slice(begin, at);
+  // The writer can preserve grouped or escaped commas even in options that
+  // the local numbering reader conservatively declines to interpret.
+  for (const match of source.matchAll(/\\[\s\S]|[{},]|$/gu)) {
+    if (match[0] === "{") depth++;
+    else if (match[0] === "}") depth--;
+    else if (!match[0] || (match[0] === "," && depth === 0)) {
+      const raw = source.slice(begin, match.index);
       const text = raw.trim();
       if (text) {
         const from = begin + raw.length - raw.trimStart().length;
-        tokens.push({ from, to: from + text.length, text });
+        const { key, value } = latexListOption(text);
+        tokens.push({ from, to: from + text.length, text, key: value === undefined ? null : key });
       }
-      begin = at + 1;
+      begin = match.index + 1;
     }
   }
   return tokens;
@@ -175,70 +191,47 @@ export function latexListOptionsWith(
 ): string {
   const tokens = optionTokens(original);
   const resume = tokens.find((token) => token.text === "resume");
-  const start = tokens.find((token) => /^start\s*=/u.test(token.text));
-  const label = tokens.find((token) => /^label\s*=/u.test(token.text));
-  const edits: { from: number; to: number; value: string }[] = [];
-  const removed = new Set<(typeof tokens)[number]>();
+  const start = tokens.find((token) => token.key === "start");
+  const label = tokens.find((token) => token.key === "label");
   const inserts: string[] = [];
-  const wantStart = !next.resume && next.start !== 1;
-  const startOption = `start=${next.start}`;
-  if (next.resume) {
-    if (!resume && start) edits.push({ from: start.from, to: start.to, value: "resume" });
-    else if (!resume) inserts.push("resume");
-    else if (start) removed.add(start);
-  } else {
-    if (resume && wantStart && !start)
-      edits.push({ from: resume.from, to: resume.to, value: startOption });
-    else if (resume) removed.add(resume);
-    if (start && !wantStart) removed.add(start);
-    else if (start) {
-      const digits = /\d+$/u.exec(start.text);
-      if (!digits || Number(digits[0]) !== next.start)
-        edits.push(
-          digits
-            ? { from: start.to - digits[0].length, to: start.to, value: String(next.start) }
-            : { from: start.from, to: start.to, value: startOption },
-        );
-    } else if (wantStart && !resume) inserts.push(startOption);
+  const numbering = next.resume ? "resume" : next.start === 1 ? null : `start=${next.start}`;
+  const target = next.resume ? (resume ?? start) : (start ?? resume);
+  if (!target && numbering) inserts.push(numbering);
+  if (!label && next.label !== null) inserts.push(`label=${listLabelValue(next.label)}`);
+
+  function rewrite(token: (typeof tokens)[number]): string | null {
+    const { text } = token;
+    if (token === start || token === resume) {
+      if (token !== target) return null;
+      if (token !== start || next.resume || !numbering) return numbering;
+      const digits = /\d+$/u.exec(text);
+      if (!digits) return numbering;
+      return Number(digits[0]) === next.start ? text : text.slice(0, digits.index) + next.start;
+    }
+    if (token !== label) return text;
+    if (next.label === null) return null;
+    if (parseLatexListOptions(text)?.label === next.label) return text;
+    const prefix = /^label\s*=\s*/u.exec(text)![0];
+    const braced = text[prefix.length] === "{" && text.endsWith("}");
+    return prefix + (braced ? `{${next.label}}` : listLabelValue(next.label));
   }
-  if (label && next.label === null) removed.add(label);
-  else if (label && parseLatexListOptions(label.text)?.label !== next.label) {
-    const value = /^label\s*=\s*/u.exec(label.text)![0].length + label.from;
-    const braced = original[value] === "{" && original[label.to - 1] === "}";
-    edits.push(
-      braced
-        ? { from: value + 1, to: label.to - 1, value: next.label! }
-        : { from: value, to: label.to, value: listLabelValue(next.label!) },
-    );
-  } else if (!label && next.label !== null) inserts.push(`label=${listLabelValue(next.label)}`);
-  const kept = tokens.filter((token) => !removed.has(token));
-  if (kept.length === 0) return inserts.join(",");
-  for (const token of removed) {
-    const index = tokens.indexOf(token);
-    const following = tokens[index + 1];
-    const previous = kept.findLast((candidate) => candidate.to <= token.from);
-    edits.push(
-      following
-        ? { from: token.from, to: following.from, value: "" }
-        : { from: previous!.to, to: token.to, value: "" },
-    );
+
+  // Each retained token owns its following separator, even when its neighbour
+  // disappears. Outer whitespace belongs to the whole option list.
+  let result = "";
+  let gap = "";
+  for (const [index, token] of tokens.entries()) {
+    const value = rewrite(token);
+    if (value === null) continue;
+    result += gap + value;
+    gap = original.slice(token.to, tokens[index + 1]?.from);
   }
-  if (inserts.length)
-    edits.push({ from: kept[0]!.from, to: kept[0]!.from, value: `${inserts.join(",")},` });
-  // Removal ranges of neighbouring options can touch or overlap; merge them.
-  const merged: typeof edits = [];
-  for (const edit of edits.toSorted(
-    (left, right) => left.from - right.from || left.to - right.to,
-  )) {
-    const last = merged.at(-1);
-    if (last && !last.value && !edit.value && edit.from <= last.to)
-      last.to = Math.max(last.to, edit.to);
-    else merged.push({ ...edit });
-  }
-  let result = original;
-  for (const edit of merged.toReversed())
-    result = result.slice(0, edit.from) + edit.value + result.slice(edit.to);
-  return result;
+  if (!result) return inserts.join(",");
+  return (
+    original.slice(0, tokens[0]!.from) +
+    [...inserts, result].join(",") +
+    original.slice(tokens.at(-1)!.to)
+  );
 }
 
 /** A label containing option syntax needs braces to stay one option. */

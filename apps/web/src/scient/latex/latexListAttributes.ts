@@ -1,3 +1,7 @@
+const blockAttributes = ["referenceLabel", "latexCommand", "unnumbered"] as const;
+const listOptions = ["resume", "latexListOptions", "latexListLead"] as const;
+const listPlace = ["sourceId", "sourceMeta"] as const;
+
 /**
  * Each list or item attribute: `authored` content the writer compares (some through their
  * authored part), `derived` values read from the source around the node, never compared and read
@@ -5,31 +9,14 @@
  */
 export const LATEX_LIST_ATTRIBUTES = {
   orderedList: {
-    authored: [
-      "referenceLabel",
-      "latexCommand",
-      "unnumbered",
-      "latexExamList",
-      "resume",
-      "latexListOptions",
-      "latexListLead",
-      "start",
-      "type",
-    ],
+    authored: [...blockAttributes, "latexExamList", ...listOptions, "start", "type"],
     derived: ["latexListNumbers", "latexListLeadPieces"],
-    place: ["sourceId", "sourceMeta"],
+    place: listPlace,
   },
   bulletList: {
-    authored: [
-      "referenceLabel",
-      "latexCommand",
-      "unnumbered",
-      "resume",
-      "latexListOptions",
-      "latexListLead",
-    ],
+    authored: [...blockAttributes, ...listOptions],
     derived: ["latexListLeadPieces"],
-    place: ["sourceId", "sourceMeta"],
+    place: listPlace,
   },
   listItem: {
     authored: ["latexExamItem"],

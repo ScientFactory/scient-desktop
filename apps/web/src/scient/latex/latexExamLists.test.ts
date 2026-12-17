@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import { project, retype, save, walk } from "./latexVisualDocument.testkit";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 import {
   latexExamItemAttributes,
@@ -16,45 +17,22 @@ import { maskLatexSource } from "./latexSourceSyntax";
 const exam = (body: string, options = "", preamble = "", documentClass = "exam") =>
   `\\documentclass${options ? `[${options}]` : ""}{${documentClass}}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
 
-const raws = (node: JSONContent): string[] =>
-  node.type === "latexRawBlock" ? [String(node.attrs?.raw)] : (node.content ?? []).flatMap(raws);
-
-const pieces = (node: JSONContent): string[] =>
-  node.type === "latexInlineCommand" && node.attrs?.name === "source"
-    ? [String(node.attrs.raw)]
-    : (node.content ?? []).flatMap(pieces);
-
-const lists = (node: JSONContent): JSONContent[] =>
-  (node.attrs?.latexExamList ? [node] : []).concat((node.content ?? []).flatMap(lists));
-
-const items = (node: JSONContent): JSONContent[] =>
-  (node.type === "listItem" ? [node] : []).concat((node.content ?? []).flatMap(items));
-
-function editText(content: JSONContent, from: string, to: string): JSONContent {
-  const next = structuredClone(content);
-  let done = false;
-  const visit = (node: JSONContent) => {
-    if (done) return;
-    if (node.type === "text" && node.text?.includes(from)) {
-      node.text = node.text.replace(from, to);
-      done = true;
-      return;
-    }
-    node.content?.forEach(visit);
-  };
-  visit(next);
-  if (!done) throw new Error(`no text ${from}`);
-  return next;
-}
+const raws = (node: JSONContent) =>
+  walk(node)
+    .filter((n) => n.type === "latexRawBlock")
+    .map((n) => String(n.attrs?.raw));
+const pieces = (node: JSONContent) =>
+  walk(node)
+    .filter((n) => n.type === "latexInlineCommand" && n.attrs?.name === "source")
+    .map((n) => String(n.attrs?.raw));
+const lists = (node: JSONContent) => walk(node).filter((n) => n.attrs?.latexExamList);
+const items = (node: JSONContent) => walk(node).filter((n) => n.type === "listItem");
+const boxes = (node: JSONContent) =>
+  walk(node).filter((n) => n.type === "latexScientific" && n.attrs?.layout?.kind === "environment");
+const listOf = (content: JSONContent, at = 0) => lists(content)[at]!;
 
 function expectNarrow(source: string, from: string, to: string) {
-  const projection = projectLatexVisualDocument(source);
-  const changed = applyLatexVisualDocumentChange(
-    source,
-    projection,
-    editText(projection.content, from, to),
-  );
-  expect(changed?.source).toBe(source.replace(from, to));
+  expect(save(source, retype(from, to))).toBe(source.replace(from, to));
 }
 
 function expectUnchanged(source: string) {
@@ -66,31 +44,25 @@ function expectUnchanged(source: string) {
 }
 
 /** Enter at the end of the item's first paragraph: the editor's new item drops points. */
-function enterAfter(content: JSONContent, text: string, typed: string): JSONContent {
-  const next = structuredClone(content);
-  const visit = (node: JSONContent): boolean => {
-    const children = node.content ?? [];
-    for (const [index, item] of children.entries()) {
-      if (item.type === "listItem" && JSON.stringify(item.content?.[0]).includes(text)) {
-        const { latexExamItem: _points, ...attrs } = item.attrs ?? {};
-        children.splice(index + 1, 0, {
-          type: "listItem",
-          attrs,
-          content: [
-            { type: "paragraph", content: [{ type: "text", text: typed }] },
-            ...(item.content ?? []).slice(1),
-          ],
-        });
-        item.content = item.content!.slice(0, 1);
-        return true;
-      }
-      if (visit(item)) return true;
-    }
-    return false;
-  };
-  if (!visit(next)) throw new Error(`no item ${text}`);
-  return next;
-}
+const enterAfter = (text: string, typed: string) => (content: JSONContent) => {
+  for (const list of lists(content)) {
+    const children = list.content!;
+    const index = children.findIndex((item) => JSON.stringify(item.content?.[0]).includes(text));
+    if (index < 0) continue;
+    const item = children[index]!;
+    const { latexExamItem: _points, ...attrs } = item.attrs ?? {};
+    children.splice(index + 1, 0, {
+      type: "listItem",
+      attrs,
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: typed }] },
+        ...item.content!.splice(1),
+      ],
+    });
+    return;
+  }
+  throw new Error(`no item ${text}`);
+};
 
 const SAMPLE = `\\begin{questions}
 \\question[10] Let $f(x)=x^3-3x$.
@@ -150,13 +122,7 @@ describe("exam questions, parts and choices", () => {
 
   it("makes a new question, part or choice on Enter, without the points of the one before", () => {
     const source = exam(SAMPLE);
-    const projection = projectLatexVisualDocument(source);
-    const after = (text: string, typed: string) =>
-      applyLatexVisualDocumentChange(
-        source,
-        projection,
-        enterAfter(projection.content, text, typed),
-      )?.source;
+    const after = (text: string, typed: string) => save(source, enterAfter(text, typed));
     expect(after("Which series", "New one")).toBe(
       source.replace("converges?\n", "converges?\n\\question New one\n\n"),
     );
@@ -172,16 +138,14 @@ describe("exam questions, parts and choices", () => {
     ["part", "\\question Q\n\\begin{parts}\n\\part Alpha\tBeta\n\\end{parts}"],
   ])("retains the accepted %s bytes while typing in its split sibling", (kind, body) => {
     const source = exam(`\\begin{questions}\n${body}\n\\end{questions}`);
-    const projection = projectLatexVisualDocument(source);
-    const first = editText(projection.content, "Beta", "");
-    const split = enterAfter(first, "Alpha", "Beta");
+    const { projection, content: split } = project(source);
+    retype("Beta", "")(split);
+    enterAfter("Alpha", "Beta")(split);
     const saved = applyLatexVisualDocumentChange(source, projection, split)!;
     expect(saved?.source).toBe(source.replace("Beta", `\n\\${kind} Beta`));
-    const changed = applyLatexVisualDocumentChange(
-      saved.source,
-      saved.projection,
-      editText(saved.projection.content, "Beta", "zBeta"),
-    );
+    const next = structuredClone(saved.projection.content);
+    retype("Beta", "zBeta")(next);
+    const changed = applyLatexVisualDocumentChange(saved.source, saved.projection, next);
     expect(changed?.source).toBe(saved.source.replace("Beta", "zBeta"));
     expect(changed?.edit.patches).toHaveLength(1);
   });
@@ -189,31 +153,24 @@ describe("exam questions, parts and choices", () => {
   it("makes a new question on Enter beside a comment, after the line that keeps it", () => {
     for (const first of ["\\question Alpha% KEEP\n", "\\question Alpha\n% KEEP\n"]) {
       const source = exam(`\\begin{questions}\n${first}\\question Beta\n\\end{questions}`);
-      const projection = projectLatexVisualDocument(source);
-      expect(
-        applyLatexVisualDocumentChange(
-          source,
-          projection,
-          enterAfter(projection.content, "Alpha", "Z"),
-        )?.source,
-      ).toBe(source.replace(first, `${first}\\question Z\n`));
+      expect(save(source, enterAfter("Alpha", "Z"))).toBe(
+        source.replace(first, `${first}\\question Z\n`),
+      );
     }
   });
 
   it("keeps the exam environment and its items when asked to make another kind of list", () => {
     const source = exam(SAMPLE);
-    const projection = projectLatexVisualDocument(source);
-    const next = structuredClone(projection.content);
-    const questions = next.content!.find((node) => node.attrs?.latexExamList)!;
+    const { projection, content: next } = project(source);
+    const questions = listOf(next);
     questions.type = "bulletList";
     expect(applyLatexVisualDocumentChange(source, projection, next)).toBeNull();
   });
 
   it("moves a part to the question level with its points, changing only its command", () => {
     const source = exam(SAMPLE);
-    const projection = projectLatexVisualDocument(source);
-    const next = structuredClone(projection.content);
-    const questions = next.content!.find((node) => node.attrs?.latexExamList)!;
+    const { projection, content: next } = project(source);
+    const questions = listOf(next);
     const first = questions.content![0]!;
     const parts = first.content!.find((node) => node.attrs?.latexExamList)!;
     // Shift-Tab on "Find all critical points": the part becomes a question of its own.
@@ -226,43 +183,24 @@ describe("exam questions, parts and choices", () => {
     );
   });
 
-  const listOf = (content: JSONContent, at = 0) => lists(content)[at]!;
-  const apply = (source: string, edit: (content: JSONContent) => void) => {
-    const projection = projectLatexVisualDocument(source);
-    const next = structuredClone(projection.content);
-    edit(next);
-    return applyLatexVisualDocumentChange(source, projection, next)?.source ?? null;
-  };
-
   it("writes a reorder of items that differ only in their openings", () => {
     for (const first of ["\\titledquestion{Design} Same", "\\bonusquestion Same"]) {
       const source = exam(`\\begin{questions}\n${first}\n\\question Same\n\\end{questions}`);
-      expect(apply(source, (content) => listOf(content).content!.reverse())).toBe(
+      expect(save(source, (content) => listOf(content).content!.reverse())).toBe(
         exam(`\\begin{questions}\n\\question Same\n${first}\n\\end{questions}`),
       );
     }
   });
 
   it("joins two items only when the joined item's opening carries nothing", () => {
-    const joined = (source: string, typed = "") =>
-      apply(source, (content) => {
-        const list = listOf(content);
-        const [removed] = list.content!.splice(1, 1);
-        const paragraph = list.content![0]!.content![0]!;
-        paragraph.content = [
-          ...(paragraph.content ?? []),
-          ...(typed ? [{ type: "text", text: typed }] : []),
-          ...(removed!.content![0]!.content ?? []),
-        ];
-      });
     const choices = (second: string) =>
       exam(
         `\\begin{questions}\n\\question Pick.\n\\begin{choices}\n\\choice One\n${second} Two\n\\end{choices}\n\\end{questions}`,
       );
-    const inner = (source: string, edit: (list: JSONContent) => void) =>
-      apply(source, (content) => edit(listOf(content, 1)));
-    const joinInner = (source: string, typed = "") =>
-      inner(source, (list) => {
+    const editList = (source: string, at: number, edit: (list: JSONContent) => void) =>
+      save(source, (content) => edit(listOf(content, at)));
+    const join = (source: string, at: number, typed = "") =>
+      editList(source, at, (list) => {
         const [removed] = list.content!.splice(1, 1);
         const paragraph = list.content![0]!.content![0]!;
         paragraph.content = [
@@ -272,21 +210,21 @@ describe("exam questions, parts and choices", () => {
         ];
       });
     // Delete after "One": a plain choice joins; the correct choice would lose its mark.
-    expect(joinInner(choices("\\choice"))).toBe(
+    expect(join(choices("\\choice"), 1)).toBe(
       choices("\\choice").replace("One\n\\choice Two", "OneTwo"),
     );
-    expect(joinInner(choices("\\CorrectChoice"))).toBeNull();
+    expect(join(choices("\\CorrectChoice"), 1)).toBeNull();
     // Pasting over just the boundary joins them too.
-    expect(joinInner(choices("\\CorrectChoice"), "X")).toBeNull();
+    expect(join(choices("\\CorrectChoice"), 1, "X")).toBeNull();
     // Deleting the whole item is always allowed.
-    expect(inner(choices("\\CorrectChoice"), (list) => list.content!.splice(1, 1))).toBe(
+    expect(editList(choices("\\CorrectChoice"), 1, (list) => list.content!.splice(1, 1))).toBe(
       choices("\\CorrectChoice").replace("\\CorrectChoice Two\n", ""),
     );
     const questions = exam(
       "\\begin{questions}\n\\question Alpha\n\\bonustitledquestion{Design}[5] Beta\n\\end{questions}",
     );
-    expect(joined(questions)).toBeNull();
-    expect(apply(questions, (content) => listOf(content).content!.splice(1, 1))).toBe(
+    expect(join(questions, 0)).toBeNull();
+    expect(editList(questions, 0, (list) => list.content!.splice(1, 1))).toBe(
       questions.replace("\\bonustitledquestion{Design}[5] Beta\n", ""),
     );
   });
@@ -296,7 +234,7 @@ describe("exam questions, parts and choices", () => {
       "\\begin{questions}\n\\question Pick.\n\\begin{choices}\n\\choice Alpha\n\\CorrectChoice Beta\n\\CorrectChoice Gamma\n\\choice Delta\n\\end{choices}\n\\end{questions}",
     );
     const edited = (edit: (items: JSONContent[]) => void) =>
-      apply(choices, (content) => edit(listOf(content, 1).content!));
+      save(choices, (content) => edit(listOf(content, 1).content!));
     const text = (item: JSONContent) => item.content![0]!.content!;
     // A drag of "eta" and the break after it to Delta: Gamma joins Beta, and its mark goes to
     // Delta, where the dragged break opened an item. Two marked items stay two.
@@ -317,56 +255,46 @@ describe("exam questions, parts and choices", () => {
   });
 
   it("restores a cut item's opening where it is pasted", () => {
-    const pasted = (source: string, at: number, list = 0) =>
-      apply(source, (content) => {
+    const pasted = (source: string, list: number) =>
+      save(source, (content) => {
         const items = listOf(content, list).content!;
         const [cut] = items.splice(1, 1);
         // A paste reads back what a copy carries: the item's opening and correct mark.
+        const attrs = latexExamItemAttributes(cut!.attrs?.latexExamItem);
         const element = {
-          getAttribute: (name: string) =>
-            latexExamItemAttributes(cut!.attrs?.latexExamItem)[name] ?? null,
-          hasAttribute: (name: string) =>
-            name in latexExamItemAttributes(cut!.attrs?.latexExamItem),
+          getAttribute: (name: string) => attrs[name] ?? null,
+          hasAttribute: (name: string) => name in attrs,
         } as unknown as HTMLElement;
-        items.splice(at, 0, {
+        items.splice(2, 0, {
           type: "listItem",
           attrs: { latexExamItem: latexExamItemFromElement(element) },
           ...(cut!.content ? { content: cut!.content } : {}),
         });
       });
-    const choices = exam(
-      "\\begin{questions}\n\\question Pick.\n\\begin{choices}\n\\choice One\n\\CorrectChoice Beta\n\\choice Gamma\n\\end{choices}\n\\end{questions}",
-    );
-    expect(pasted(choices, 2, 1)).toBe(
-      choices.replace(
-        "\\CorrectChoice Beta\n\\choice Gamma\n",
-        "\\choice Gamma\n\\CorrectChoice Beta\n",
-      ),
-    );
-    const questions = exam(
-      "\\begin{questions}\n\\question Alpha\n\\bonustitledquestion{Design}[5] Beta\n\\question Gamma\n\\end{questions}",
-    );
-    expect(pasted(questions, 2)).toBe(
-      questions.replace(
-        "\\bonustitledquestion{Design}[5] Beta\n\\question Gamma\n",
-        "\\question Gamma\n\\bonustitledquestion{Design}[5] Beta\n",
-      ),
-    );
+    const beta = "\\CorrectChoice Beta";
+    const gamma = "\\choice Gamma";
+    const choices = (first: string, second: string) =>
+      exam(
+        `\\begin{questions}\n\\question Pick.\n\\begin{choices}\n\\choice One\n${first}\n${second}\n\\end{choices}\n\\end{questions}`,
+      );
+    expect(pasted(choices(beta, gamma), 1)).toBe(choices(gamma, beta));
+    const bonus = "\\bonustitledquestion{Design}[5] Beta";
+    const plain = "\\question Gamma";
+    const questions = (first: string, second: string) =>
+      exam(`\\begin{questions}\n\\question Alpha\n${first}\n${second}\n\\end{questions}`);
+    expect(pasted(questions(bonus, plain), 0)).toBe(questions(plain, bonus));
   });
 
   it("changes only an item's command when it moves a level, comments included", () => {
     const source = exam(
       "\\begin{questions}\n\\question One\n\\begin{parts}\n\\part Uno\n\\part Two% KEEP\n\\end{parts}\n\\end{questions}",
     );
+    const move = (from: number, to: number) => (content: JSONContent) => {
+      const [moved] = listOf(content, from).content!.splice(1, 1);
+      listOf(content, to).content!.push(moved!);
+    };
     // Shift-Tab on the last part: it becomes the next question.
-    expect(
-      apply(source, (content) => {
-        const questions = listOf(content);
-        const parts = listOf(content, 1);
-        const [moved] = parts.content!.splice(1, 1);
-        questions.content!.push(moved!);
-      }),
-    ).toBe(
+    expect(save(source, move(1, 0))).toBe(
       source
         .replace("\\part Two% KEEP\n", "")
         .replace("\\end{parts}\n", "\\end{parts}\n\\question Two% KEEP\n"),
@@ -375,14 +303,7 @@ describe("exam questions, parts and choices", () => {
     const flat = exam(
       "\\begin{questions}\n\\question One\n\\begin{parts}\n\\part Uno\n\\end{parts}\n\\bonusquestion[2] Two% KEEP\n\\end{questions}",
     );
-    expect(
-      apply(flat, (content) => {
-        const questions = listOf(content);
-        const parts = listOf(content, 1);
-        const [moved] = questions.content!.splice(1, 1);
-        parts.content!.push(moved!);
-      }),
-    ).toBe(
+    expect(save(flat, move(0, 1))).toBe(
       flat
         .replace("\\bonusquestion[2] Two% KEEP\n", "")
         .replace("\\part Uno\n", "\\part Uno\n\\bonuspart[2] Two% KEEP\n"),
@@ -390,26 +311,19 @@ describe("exam questions, parts and choices", () => {
   });
 
   it("types into its own paragraph, never taking another item's equal text", () => {
-    expect(
-      apply(
-        exam(
-          "\\begin{questions}\n\\question Alpha BetaZ\n\\question Alpha   Beta\n\\end{questions}",
-        ),
-        (content) => {
-          const paragraph = listOf(content).content![1]!.content![0]!;
-          paragraph.content = [{ type: "text", text: "Alpha BetaZ" }];
-        },
-      ),
-    ).toBe(
-      exam(
-        "\\begin{questions}\n\\question Alpha BetaZ\n\\question Alpha   BetaZ\n\\end{questions}",
-      ),
+    const plain = exam(
+      "\\begin{questions}\n\\question Alpha BetaZ\n\\question Alpha   Beta\n\\end{questions}",
     );
+    const typed = save(plain, (content) => {
+      const paragraph = listOf(content).content![1]!.content![0]!;
+      paragraph.content = [{ type: "text", text: "Alpha BetaZ" }];
+    });
+    expect(typed).toBe(plain.replace("Alpha   Beta", "Alpha   BetaZ"));
     const marked = exam(
       "\\begin{questions}\n\\question Alpha \\emph{Beta}Z\n\\question Alpha \\textit{Beta}X\n\\end{questions}",
     );
     expect(
-      apply(marked, (content) => {
+      save(marked, (content) => {
         const paragraph = listOf(content).content![1]!.content![0]!;
         const last = paragraph.content!.at(-1)!;
         last.text = last.text!.replace(/X$/u, "Z");
@@ -558,18 +472,25 @@ describe("exam questions, parts and choices", () => {
     });
   });
 
-  it("reads the labels and point settings of a local class built on exam", () => {
+  function localProject(main: string, path: string, cls: string) {
     const files = new Map<string, VisualProjectFile>(
-      Object.entries({
-        "main.tex": exam(SAMPLE, "answers", "", "examjh"),
-        "examjh.cls":
-          "\\DeclareOption*{\\PassOptionsToClass{\\CurrentOption}{exam}}\n\\ProcessOptions\\relax\n\\LoadClass{exam}\n\\renewcommand{\\partlabel}{\\thepartno)}\n\\bracketedpoints\n",
-      }).map(([path, contents]) => [path, { contents, revision: path, truncated: false }]),
+      Object.entries({ "main.tex": main, [path]: cls }).map(([path, contents]) => [
+        path,
+        { contents, revision: path, truncated: false },
+      ]),
     );
     const absent = { has: (path: string) => !files.has(path) };
     const document = assembleVisualProject("main.tex", files, { absent });
     const context = visualProjectContext("main.tex", document, files, { absent });
-    const projection = projectLatexVisualDocument(document.source, 0, context.setupSource);
+    return projectLatexVisualDocument(document.source, 0, context.setupSource);
+  }
+
+  it("reads the labels and point settings of a local class built on exam", () => {
+    const projection = localProject(
+      exam(SAMPLE, "answers", "", "examjh"),
+      "examjh.cls",
+      "\\DeclareOption*{\\PassOptionsToClass{\\CurrentOption}{exam}}\n\\ProcessOptions\\relax\n\\LoadClass{exam}\n\\renewcommand{\\partlabel}{\\thepartno)}\n\\bracketedpoints\n",
+    );
     expect(lists(projection.content)[1]!.attrs?.latexExamList).toEqual({
       kind: "parts",
       style: "lower-alpha",
@@ -584,62 +505,57 @@ describe("exam questions, parts and choices", () => {
   });
 
   it("keeps what a local class may change unknown instead of the class's default", () => {
-    const project = (documentClass: string, cls: string, preamble = "") => {
-      const files = new Map<string, VisualProjectFile>(
-        Object.entries({
-          "main.tex": `\\documentclass${documentClass}\n${preamble}\\begin{document}\n${SAMPLE}\n\\begin{solution}A\\end{solution}\n\\end{document}\n`,
-          "local.cls": cls,
-        }).map(([path, contents]) => [path, { contents, revision: path, truncated: false }]),
+    const local = (documentClass: string, cls: string) => {
+      const projection = localProject(
+        `\\documentclass${documentClass}\n\\begin{document}\n${SAMPLE}\n\\begin{solution}A\\end{solution}\n\\end{document}\n`,
+        "local.cls",
+        cls,
       );
-      const absent = { has: (path: string) => !files.has(path) };
-      const document = assembleVisualProject("main.tex", files, { absent });
-      const context = visualProjectContext("main.tex", document, files, { absent });
-      const projection = projectLatexVisualDocument(document.source, 0, context.setupSource);
       return {
         label: lists(projection.content)[0]!.attrs?.latexExamList,
         muted: boxes(projection.content).map((box) => box.attrs?.layout?.hidden === true),
       };
     };
     // Options the class gives exam, and options it passes on.
-    expect(project("{local}", "\\LoadClass[answers]{exam}\n").muted).toEqual([false]);
-    expect(project("{local}", "\\LoadClass{exam}\n").muted).toEqual([true]);
+    expect(local("{local}", "\\LoadClass[answers]{exam}\n").muted).toEqual([false]);
+    expect(local("{local}", "\\LoadClass{exam}\n").muted).toEqual([true]);
     const forwards =
       "\\DeclareOption*{\\PassOptionsToClass{\\CurrentOption}{exam}}\n\\ProcessOptions\\relax\n\\LoadClass{exam}\n";
-    expect(project("[answers]{local}", forwards).muted).toEqual([false]);
-    expect(project("[12pt]{local}", forwards).muted).toEqual([true]);
+    expect(local("[answers]{local}", forwards).muted).toEqual([false]);
+    expect(local("[12pt]{local}", forwards).muted).toEqual([true]);
     // An option the class handles itself, or passes on only sometimes, may print answers.
     const own =
       "\\DeclareOption{key}{\\PassOptionsToClass{answers}{exam}}\n\\ProcessOptions\\relax\n\\LoadClass{exam}\n";
-    expect(project("[key]{local}", own).muted).toEqual([false]);
-    expect(project("{local}", own).muted).toEqual([true]);
+    expect(local("[key]{local}", own).muted).toEqual([false]);
+    expect(local("{local}", own).muted).toEqual([true]);
     expect(
-      project("{local}", "\\LoadClass{exam}\n\\ifdefined\\key\\printanswers\\fi\n").muted,
+      local("{local}", "\\LoadClass{exam}\n\\ifdefined\\key\\printanswers\\fi\n").muted,
     ).toEqual([false]);
     // A label the class prints in a way Visual cannot follow is not drawn as the default.
-    const bold = project(
+    const bold = local(
       "{local}",
       "\\LoadClass{exam}\n\\renewcommand{\\questionlabel}{\\textbf{Q\\thequestion}}\n",
     );
     expect(bold.label.style).toBeNull();
-    expect(project("{local}", "\\LoadClass{exam}\n").label.style).toBe("decimal");
+    expect(local("{local}", "\\LoadClass{exam}\n").label.style).toBe("decimal");
     // The flag `\printanswers` sets, as the class sets it directly.
-    expect(project("{local}", "\\LoadClass{exam}\n\\printanswerstrue\n").muted).toEqual([false]);
+    expect(local("{local}", "\\LoadClass{exam}\n\\printanswerstrue\n").muted).toEqual([false]);
     // A passed option's code is read like the rest of the class; one not passed runs none.
     const labels =
       "\\DeclareOption{labels}{\\AtBeginDocument{\\renewcommand{\\questionlabel}{Q\\thequestion}}}\n\\ProcessOptions\\relax\n\\LoadClass{exam}\n";
-    expect(project("[labels]{local}", labels).label).toMatchObject({
+    expect(local("[labels]{local}", labels).label).toMatchObject({
       style: "decimal",
       prefix: "Q",
     });
-    expect(project("{local}", labels).label).toMatchObject({ style: "decimal", suffix: "." });
+    expect(local("{local}", labels).label).toMatchObject({ style: "decimal", suffix: "." });
     const formats =
       "\\DeclareOption{labels}{\\AtBeginDocument{\\qformat{\\thequestiontitle\\hfill}\\checkboxchar{X}}}\n\\ProcessOptions\\relax\n\\LoadClass{exam}\n";
-    expect(project("[labels]{local}", formats).label).toMatchObject({ style: null, titles: true });
-    expect(project("{local}", formats).label.style).toBe("decimal");
+    expect(local("[labels]{local}", formats).label).toMatchObject({ style: null, titles: true });
+    expect(local("{local}", formats).label.style).toBe("decimal");
     // Code the option runs in a hook that may not run is not read.
     const maybe =
       "\\DeclareOption{labels}{\\ifdefined\\x\\AtBeginDocument{\\qformat{X\\hfill}}\\fi}\n\\ProcessOptions\\relax\n\\LoadClass{exam}\n";
-    expect(project("[labels]{local}", maybe).label.style).toBeNull();
+    expect(local("[labels]{local}", maybe).label.style).toBeNull();
   });
 
   it("draws no label a list's hook may change", () => {
@@ -647,19 +563,13 @@ describe("exam questions, parts and choices", () => {
       lists(projectLatexVisualDocument(exam(SAMPLE, "", preamble)).content)
         .slice(0, 2)
         .map((node) => node.attrs?.latexExamList.style);
-    expect(style("\\renewcommand{\\questionshook}{\\setcounter{question}{9}}\n")).toEqual([
-      null,
-      "lower-alpha",
-    ]);
-    expect(style("\\renewcommand{\\partshook}{\\setlength{\\leftmargin}{0pt}}\n")).toEqual([
-      "decimal",
-      "lower-alpha",
-    ]);
-    // A label definition that may or may not run is not read.
-    expect(style("\\ifdefined\\key\\renewcommand{\\thepartno}{\\roman{partno}}\\fi\n")).toEqual([
-      "decimal",
-      null,
-    ]);
+    for (const [definition, questions, parts] of [
+      ["\\renewcommand{\\questionshook}{\\setcounter{question}{9}}\n", null, "lower-alpha"],
+      ["\\renewcommand{\\partshook}{\\setlength{\\leftmargin}{0pt}}\n", "decimal", "lower-alpha"],
+      // A label definition that may or may not run is not read.
+      ["\\ifdefined\\key\\renewcommand{\\thepartno}{\\roman{partno}}\\fi\n", "decimal", null],
+    ] as const)
+      expect(style(definition), definition).toEqual([questions, parts]);
   });
 
   it("leaves the lists to a document that is not an exam", () => {
@@ -692,12 +602,6 @@ describe("exam questions, parts and choices", () => {
     }
   });
 });
-
-const boxes = (node: JSONContent): JSONContent[] =>
-  (node.type === "latexScientific" && node.attrs?.layout?.kind === "environment"
-    ? [node]
-    : []
-  ).concat((node.content ?? []).flatMap(boxes));
 
 describe("solutions and answers", () => {
   it("edits a solution inside a question or part, with a list of its own", () => {
@@ -749,34 +653,21 @@ Two.
     ] as const) {
       const projection = expectUnchanged(exam(QUESTION, options, preamble));
       expect(raws(projection.content)).toEqual([]);
+      const expectedBox = (name: string, label: string) => [
+        name,
+        {
+          kind: "environment",
+          solution: true,
+          printsWithAnswers: true,
+          ...(hidden ? { hidden: true } : {}),
+          opening: `\\begin{${name}}${label}`.length,
+          closing: `\\end{${name}}`.length,
+          label,
+        },
+      ];
       expect(
         boxes(projection.content).map((box) => [box.attrs?.environment, box.attrs?.layout]),
-      ).toEqual([
-        [
-          "solutionorlines",
-          {
-            kind: "environment",
-            solution: true,
-            printsWithAnswers: true,
-            ...(hidden ? { hidden: true } : {}),
-            opening: "\\begin{solutionorlines}[4cm]".length,
-            closing: "\\end{solutionorlines}".length,
-            label: "[4cm]",
-          },
-        ],
-        [
-          "solution",
-          {
-            kind: "environment",
-            solution: true,
-            printsWithAnswers: true,
-            ...(hidden ? { hidden: true } : {}),
-            opening: "\\begin{solution}".length,
-            closing: "\\end{solution}".length,
-            label: "",
-          },
-        ],
-      ]);
+      ).toEqual([expectedBox("solutionorlines", "[4cm]"), expectedBox("solution", "")]);
     }
   });
 

@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { save } from "./latexVisualDocument.testkit";
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 
 const list = (items: string) =>
   `\\documentclass{article}\n\\begin{document}\n\\begin{itemize}\n${items}\n\\end{itemize}\n\\end{document}\n`;
@@ -9,14 +10,10 @@ const text = (value: string): JSONContent =>
 
 /** Writes `source` after `edit` changes its first list's items. */
 const edited = (source: string, edit: (items: JSONContent[]) => JSONContent[]) => {
-  const projection = projectLatexVisualDocument(source);
-  const content = structuredClone(projection.content);
-  const at = content.content!.findIndex((node) => node.type === "bulletList");
-  content.content![at] = {
-    ...content.content![at]!,
-    content: edit(content.content![at]!.content!),
-  };
-  return applyLatexVisualDocumentChange(source, projection, content)?.source;
+  return save(source, (doc) => {
+    const list = doc.content!.find((node) => node.type === "bulletList")!;
+    list.content = edit(list.content!);
+  });
 };
 const children = (source: string) =>
   projectLatexVisualDocument(source)

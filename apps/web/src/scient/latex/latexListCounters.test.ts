@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import { project, retype, walk } from "./latexVisualDocument.testkit";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
 const article = (body: string) =>
@@ -9,48 +10,31 @@ const article = (body: string) =>
 const exam = (body: string) =>
   `\\documentclass{exam}\n\\begin{document}\n${body}\n\\end{document}\n`;
 
+const firstList = (source: string) => projectLatexVisualDocument(source).content.content![0]!;
+const numbers = (list: JSONContent) =>
+  list.content!.map((item) => item.attrs?.latexItemNumbers ?? null);
 const types = (source: string) =>
   projectLatexVisualDocument(source).blocks.map((block) =>
     block.node.type === "latexRichPreview" ? `switch:${block.source}` : block.node.type,
   );
 
-const steps = (node: JSONContent): (string | null)[] =>
-  (node.type === "listItem"
-    ? [(node.attrs?.latexCounterStep as string | undefined) ?? null]
-    : []
-  ).concat((node.content ?? []).flatMap(steps));
-
-const inlinePieces = (node: JSONContent): string[] =>
-  node.type === "latexInlineCommand"
-    ? [String(node.attrs?.raw)]
-    : (node.content ?? []).flatMap(inlinePieces);
-
-function editText(content: JSONContent, from: string, to: string): JSONContent {
-  const next = structuredClone(content);
-  let done = false;
-  const visit = (node: JSONContent) => {
-    if (done) return;
-    if (node.type === "text" && node.text?.includes(from)) {
-      node.text = node.text.replace(from, to);
-      done = true;
-      return;
-    }
-    node.content?.forEach(visit);
-  };
-  visit(next);
-  if (!done) throw new Error(`no text ${from}`);
-  return next;
-}
+const items = (node: JSONContent) => walk(node).filter((n) => n.type === "listItem");
+const steps = (node: JSONContent) =>
+  items(node).map((item) => item.attrs?.latexCounterStep ?? null);
+const inlinePieces = (node: JSONContent) =>
+  walk(node)
+    .filter((n) => n.type === "latexInlineCommand")
+    .map((n) => String(n.attrs?.raw));
 
 function expectNarrow(source: string, from: string, to: string) {
-  const projection = projectLatexVisualDocument(source);
-  expect(
-    applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))?.source,
-  ).toBe(source);
-  expect(
-    applyLatexVisualDocumentChange(source, projection, editText(projection.content, from, to))
-      ?.source,
-  ).toBe(source.replace(from, to));
+  const { projection, content } = project(source);
+  expect(applyLatexVisualDocumentChange(source, projection, structuredClone(content))?.source).toBe(
+    source,
+  );
+  retype(from, to)(content);
+  expect(applyLatexVisualDocumentChange(source, projection, content)?.source).toBe(
+    source.replace(from, to),
+  );
   return projection;
 }
 
@@ -137,10 +121,9 @@ describe("counter commands in numbered lists", () => {
   });
 
   it("opens a list whose numbers cannot be told with no numbers, never a guess", () => {
-    const numbers = (source: string) => projectLatexVisualDocument(source).content.content?.[0];
     for (const lead of ["\\setcounter{enumi}{\\x}", "\\addtocounter{enumi}{\\value{x}}"]) {
       const source = article(`\\begin{enumerate}\n${lead}\n\\item B\n\\item C\n\\end{enumerate}`);
-      const list = numbers(source)!;
+      const list = firstList(source);
       expect(list.type, lead).toBe("orderedList");
       // Each item withholds its number until a readable `\setcounter`.
       expect(
@@ -150,17 +133,14 @@ describe("counter commands in numbered lists", () => {
       expect(steps(list), lead).toEqual([null, null]);
       expectNarrow(source, "C", "Cat");
     }
-    const inItem = numbers(
+    const inItem = firstList(
       article(
         "\\begin{enumerate}\n\\item A\n\n\\addtocounter{enumi}{\\value{x}}\n\\item B\n\\end{enumerate}",
       ),
     )!;
     // From where the change stands: A keeps its number, B's is withheld.
     expect(inItem.attrs?.latexListNumbers).toBeUndefined();
-    expect(inItem.content!.map((item) => item.attrs?.latexItemNumbers ?? null)).toEqual([
-      null,
-      "unknown",
-    ]);
+    expect(numbers(inItem)).toEqual([null, "unknown"]);
     // Text before the first item is not setup.
     expect(
       types(
@@ -171,19 +151,19 @@ describe("counter commands in numbered lists", () => {
 
   it("leaves a list's numbers alone when a deeper level's counter changes", () => {
     // TeX resets enumii when a nested list opens, so the top-level list counts on from 1.
-    const list = projectLatexVisualDocument(
+    const list = firstList(
       article(
         "\\begin{enumerate}\n\\setcounter{enumii}{6}\n\\item A\n\\item B \\setcounter{enumii}{2}\n\\item C\n\\end{enumerate}",
       ),
-    ).content.content![0]!;
+    );
     expect(list.attrs?.latexListNumbers).toBeUndefined();
     expect(steps(list)).toEqual([null, null, null]);
     // An outer list's counter set inside a nested list numbers the outer list.
-    const outer = projectLatexVisualDocument(
+    const outer = firstList(
       article(
         "\\begin{enumerate}\n\\item A\n\\begin{enumerate}\n\\item B \\setcounter{enumi}{4}\n\\end{enumerate}\n\\item C\n\\end{enumerate}",
       ),
-    ).content.content![0]!;
+    );
     expect(steps(outer)).toEqual([null, null, "counter-set: list-item 5"]);
   });
 
@@ -236,9 +216,6 @@ describe("counter commands in numbered lists", () => {
 });
 
 describe("literal text and unproved branches", () => {
-  const items = (node: JSONContent): JSONContent[] =>
-    (node.type === "listItem" ? [node] : []).concat((node.content ?? []).flatMap(items));
-
   it("never makes an item or a number from literal text or comments", () => {
     const literal = exam(
       "\\begin{questions}\n\\question Alpha \\verb|\\question[5]| here\n\\question Beta\n\\end{questions}",
@@ -271,12 +248,9 @@ describe("literal text and unproved branches", () => {
       const source = exam(
         `\\begin{questions}\n\\question Alpha\n\n${change}\n\n\\question Beta\n\\end{questions}`,
       );
-      const list = projectLatexVisualDocument(source).content.content![0]!;
+      const list = firstList(source);
       expect(list.type, change).toBe("orderedList");
-      expect(
-        list.content!.map((item) => item.attrs?.latexItemNumbers ?? null),
-        change,
-      ).toEqual([null, "unknown"]);
+      expect(numbers(list), change).toEqual([null, "unknown"]);
       expect(steps(list), change).toEqual([null, null]);
     }
   });
@@ -285,13 +259,9 @@ describe("literal text and unproved branches", () => {
 describe("numbers after an unread lead", () => {
   it("resumes from a readable \\setcounter in an item", () => {
     const source = `\\documentclass{exam}\n\\begin{document}\n\\begin{questions}\n\\ifprintanswers\\question[5] Hidden\\fi\n\\question A \\setcounter{question}{9}\n\\question B\n\\question C\n\\end{questions}\n\\end{document}\n`;
-    const list = projectLatexVisualDocument(source).content.content![0]!;
+    const list = firstList(source);
     expect(list.attrs?.latexListNumbers).toBeUndefined();
-    expect(list.content!.map((item) => item.attrs?.latexItemNumbers ?? null)).toEqual([
-      "unknown",
-      null,
-      null,
-    ]);
+    expect(numbers(list)).toEqual(["unknown", null, null]);
     expect(steps(list)).toEqual([null, expect.stringMatching(/counter-set: \S+ 10/u), null]);
   });
 });

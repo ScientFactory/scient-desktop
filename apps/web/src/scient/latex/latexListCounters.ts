@@ -1,3 +1,5 @@
+import { LATEX_EXAM_COUNTERS } from "./latexExamLists";
+import { LATEX_LIST_LEVELS } from "./latexListNumbering";
 import { LATEX_LIST_ATTRIBUTES } from "./latexListAttributes";
 import type { JSONContent } from "@tiptap/core";
 import { maskLatexSource } from "./latexSourceSyntax";
@@ -8,16 +10,12 @@ import { maskLatexSource } from "./latexSourceSyntax";
  * them; the commands themselves stay exact source.
  */
 
-const ENUMERATE_COUNTERS = ["enumi", "enumii", "enumiii", "enumiv"];
+const ENUMERATE_COUNTERS = LATEX_LIST_LEVELS.map((level) => `enum${level}`);
 
 /** Counters that number list items: enumerate's levels and the exam class's lists. */
 export const LATEX_LIST_COUNTERS: ReadonlySet<string> = new Set([
   ...ENUMERATE_COUNTERS,
-  "question",
-  "partno",
-  "subpart",
-  "subsubpart",
-  "choice",
+  ...LATEX_EXAM_COUNTERS,
 ]);
 
 // How many enumerate lists enclose the one being read; their counters are enumi to enumiv.
@@ -64,28 +62,20 @@ export function latexCounterChange(
   counter: string,
 ): LatexCounterChange | "unknown" | null {
   const text = maskLatexSource(source, { literals: true });
-  let set: number | null = null;
-  let add = 0;
-  let changed = false;
+  let change: LatexCounterChange | null = null;
   for (const command of text.matchAll(COUNTER_COMMAND)) {
     if (command[2] !== counter) continue;
-    changed = true;
     const kind = command[1]!;
-    if (kind === "stepcounter" || kind === "refstepcounter") {
-      add += 1;
-      continue;
-    }
-    const value = VALUE.exec(text.slice(command.index + command[0].length));
-    if (!value) return "unknown";
-    const number = Number(value[1]!);
-    if (!Number.isSafeInteger(number)) return "unknown";
-    if (kind === "setcounter") {
-      set = number;
-      add = 0;
-    } else add += number;
+    const amount = kind.endsWith("stepcounter")
+      ? 1
+      : Number(VALUE.exec(text.slice(command.index + command[0].length))?.[1]);
+    if (!Number.isSafeInteger(amount)) return "unknown";
+    change = latexCounterChangeThen(
+      change,
+      kind === "setcounter" ? { set: amount, add: 0 } : { set: null, add: amount || 0 },
+    );
   }
-  if (changed && UNPROVED.test(text)) return "unknown";
-  return changed ? { set, add } : null;
+  return change && UNPROVED.test(text) ? "unknown" : change;
 }
 
 /** `before` then `after`, as one change. */
