@@ -2119,8 +2119,20 @@ export const layer: Layer.Layer<
           }
           return event;
         });
-        // SCIENT-FORK: copied while the files are still what the agent saw.
-        const withChatImages = makeChatImageCapture(chatImageKeeper, input.checkpointScope.cwd);
+        // SCIENT-FORK:START — copied while the files are still what the agent saw. The stream runs
+        // ahead of the router, so this follows its own routing and never copies another run's image.
+        let imageRouting = yield* Ref.get(eventRouting);
+        const withChatImages = makeChatImageCapture(
+          chatImageKeeper,
+          input.checkpointScope.cwd,
+          (event) => {
+            if (event.type === "internal.text_snapshot") return false;
+            const [accepted, next] = routeProviderEvent(event, routeIdentity, imageRouting);
+            imageRouting = next;
+            return accepted && !targetsUnavailableChild(event, unavailableChildThreads);
+          },
+        );
+        // SCIENT-FORK:END
         // SCIENT-FORK:START — a running fork reads this live root's streamed text.
         const runningForkText = makeRunningForkTextSnapshots({
           owner: textSnapshotOwner,

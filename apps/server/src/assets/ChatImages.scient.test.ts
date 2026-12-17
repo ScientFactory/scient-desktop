@@ -12,6 +12,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -172,10 +173,10 @@ describe("chat images", () => {
       for (const resource of resources) {
         expect((yield* served(yield* request(resource)))?.bytes).toEqual(png(20));
       }
-      // A URL signed while the file existed is still on the page after it goes.
+      // A URL signed for the new picture never serves the older copy; a new URL does.
       const signed = yield* Effect.forEach(resources, (resource) => request(resource));
       yield* fileSystem.remove(workspaceRoot, { recursive: true });
-      for (const result of signed) expect((yield* served(result))?.bytes).toEqual(png(10));
+      for (const result of signed) expect(yield* served(result)).toBeNull();
       for (const resource of resources) {
         expect((yield* served(yield* request(resource)))?.bytes).toEqual(png(10));
       }
@@ -240,6 +241,34 @@ describe("chat images", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps the returned image over a file that changed after it was opened", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspaceRoot = yield* makeWorkspace;
+      const file = path.join(workspaceRoot, "shot.png");
+      yield* fileSystem.writeFile(file, png(20));
+      const written = Number((yield* fileSystem.stat(file)).mtime.pipe(Option.getOrThrow));
+      const keptWidth = Effect.fnUntraced(function* (openedAt?: number, extension = ".png") {
+        const returned = { bytes: png(10), extension };
+        const id = yield* keepChatImage({
+          threadId,
+          path: file,
+          workspaceRoot,
+          returned,
+          openedAt,
+        });
+        return (yield* readChatImage(id!))?.dimensions?.width;
+      });
+      // Opened before the last write: the file may hold a later picture than the agent saw.
+      expect(yield* keptWidth(written - 60_000)).toBe(10);
+      expect(yield* keptWidth()).toBe(10);
+      // Unchanged since: the file is that picture at full size.
+      expect(yield* keptWidth(written + 60_000)).toBe(20);
+      expect(yield* keptWidth(written - 60_000, ".bin")).toBe(20);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps only image files, and none of the server's own", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -273,10 +302,14 @@ describe("chat images", () => {
       yield* fileSystem.writeFile(path.join(workspaceRoot, "a.png"), png(10));
       const keep = (id: ThreadId) => keepChatImage({ threadId: id, path: "a.png", workspaceRoot });
       const other = ThreadId.make("thread-other");
-      const [mine, theirs] = [yield* keep(threadId), yield* keep(other)];
-      yield* removeChatImages([threadId]);
+      const deleted = ThreadId.make("thread-deleted");
+      const [mine, theirs] = [yield* keep(deleted), yield* keep(other)];
+      yield* removeChatImages([deleted]);
       expect(yield* readChatImage(mine!)).toBeNull();
       expect(yield* readChatImage(theirs!)).not.toBeNull();
+      // A copy that finishes after the deletion does not bring the folder back.
+      expect(yield* keep(deleted)).toBeUndefined();
+      expect(yield* readChatImage(mine!)).toBeNull();
     }).pipe(Effect.provide(layerTest)),
   );
 });

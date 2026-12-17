@@ -8,6 +8,7 @@ import {
 import { classifyMarkdownImageSource } from "@t3tools/shared/markdownLinks";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import type * as FileSystem from "effect/FileSystem";
@@ -50,17 +51,13 @@ export const layer = Layer.effect(
           Effect.provide(context),
           Effect.tapError((cause) => Effect.logWarning(cause.message, { cause })),
           Effect.orElseSucceed(() => undefined),
-          // Detached: a file open on a stuck mount is uninterruptible, so the deadline is the join's.
+          // Detached: opening a file on a stuck mount is uninterruptible, and the join is not.
           Effect.forkDetach,
           Effect.flatMap((kept) =>
             Fiber.join(kept).pipe(
-              Effect.timeoutOption("2 seconds"),
-              Effect.tap((id) =>
-                Option.isNone(id) ? Effect.forkDetach(Fiber.interrupt(kept)) : Effect.void,
-              ),
+              Effect.onInterrupt(() => Effect.forkDetach(Fiber.interrupt(kept))),
             ),
           ),
-          Effect.map(Option.getOrUndefined),
         ),
       ),
     };
@@ -80,16 +77,22 @@ function returnedImage(output: unknown): KeepInput["returned"] {
 /**
  * Copies the images an event adds to the chat before the event is stored, while their files are
  * still what the agent saw. One per run: an item that is sent again keeps its first copy.
+ * `owns` sees every event in order and says whether this run stores it.
  */
-export const makeChatImageCapture = (keeper: ChatImageKeeperShape, workspaceRoot: string) => {
+export const makeChatImageCapture = (
+  keeper: ChatImageKeeperShape,
+  workspaceRoot: string,
+  owns: (event: ProviderAdapterV2InternalEvent) => boolean,
+) => {
   const viewed = new Map<TurnItemId, string>();
   const keepAll = (threadId: ThreadId, paths: ReadonlyArray<string>) =>
     Effect.forEach(paths, (path) => keeper.keep({ threadId, path, workspaceRoot }), {
       concurrency: 4,
       discard: true,
     });
-  return Effect.fnUntraced(function* (event: ProviderAdapterV2InternalEvent) {
-    if (event.type !== "turn_item.updated") return event;
+  const capture = Effect.fnUntraced(function* (
+    event: Extract<ProviderAdapterV2InternalEvent, { readonly type: "turn_item.updated" }>,
+  ) {
     const item = event.turnItem;
     if (item.type === "assistant_message") {
       if (item.streaming || !hasMessageMediaMarkup(item.text)) return event;
@@ -117,10 +120,19 @@ export const makeChatImageCapture = (keeper: ChatImageKeeperShape, workspaceRoot
         path: source.path,
         workspaceRoot,
         returned: returnedImage(item.output),
+        openedAt: item.startedAt === null ? undefined : DateTime.toEpochMillis(item.startedAt),
       });
       if (chatImageId === undefined) return event;
       viewed.set(item.id, chatImageId);
     }
     return { ...event, turnItem: { ...item, chatImageId } };
   });
+  return (event: ProviderAdapterV2InternalEvent) =>
+    !owns(event) || event.type !== "turn_item.updated"
+      ? Effect.succeed(event)
+      : // One deadline for all of an event's images: a stuck mount must not hold the run.
+        capture(event).pipe(
+          Effect.timeoutOption("2 seconds"),
+          Effect.map(Option.getOrElse(() => event)),
+        );
 };

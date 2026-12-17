@@ -51,23 +51,6 @@ export const isScientAssetClaims = (claims: {
   readonly kind: string;
 }): claims is ScientAssetClaims => SCIENT_ASSET_CLAIM_KINDS.has(claims.kind);
 
-/** The copy a chat kept of an image, when the claims name one that still exists. */
-export const keptChatImageAsset = Effect.fnUntraced(function* (claims: {
-  readonly chatImageId?: string;
-  readonly fileName?: string;
-  readonly download?: boolean;
-}) {
-  const image = claims.chatImageId === undefined ? null : yield* readChatImage(claims.chatImageId);
-  if (image === null) return null;
-  return {
-    kind: "file",
-    path: image.path,
-    mimeType: claims.download ? "application/octet-stream" : image.mimeType,
-    ...(claims.download ? { download: true } : {}),
-    ...(claims.fileName === undefined ? {} : { fileName: claims.fileName }),
-  } satisfies ResolvedAsset;
-});
-
 const hasHiddenSegment = (segments: ReadonlyArray<string>) =>
   segments.some((segment) => segment.startsWith("."));
 
@@ -412,7 +395,16 @@ export const resolveScientAsset = Effect.fnUntraced(function* (
 
   if (claims.kind === "chat-image") {
     if (decodeRelativePath(relativePath) !== claims.fileName) return null;
-    return yield* keptChatImageAsset(claims);
+    const image = yield* readChatImage(claims.chatImageId);
+    return image === null
+      ? null
+      : ({
+          kind: "file",
+          path: image.path,
+          mimeType: claims.download ? "application/octet-stream" : image.mimeType,
+          fileName: claims.fileName,
+          ...(claims.download ? { download: true } : {}),
+        } satisfies ResolvedAsset);
   }
   return null;
 });

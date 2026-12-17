@@ -49,6 +49,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
+import { ChatImageKeeper } from "./scient-provider/ChatImageKeeper.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import {
   ThreadCommandExecutor,
@@ -462,6 +463,53 @@ it.effect(
       );
       assert.deepEqual(updates[0]!.payload.acceptedAt, receipt.acceptedAt);
     }),
+);
+
+it.effect("a run copies the images of its own items, never another run's", () =>
+  Effect.gen(function* () {
+    const kept: string[] = [];
+    const stored: Array<string | undefined> = [];
+    const look = (ids: BackgroundScenarioIds, name: string, runId: string) =>
+      ({
+        type: "turn_item.updated",
+        driver,
+        turnItem: {
+          id: `item:${name}`,
+          type: "dynamic_tool",
+          threadId: ids.threadId,
+          runId,
+          status: "completed",
+          startedAt: null,
+          viewedImagePath: `/tmp/${name}.png`,
+        },
+      }) as unknown as ProviderAdapter.ProviderAdapterEvent;
+    yield* captureRootRunTermination({
+      key: "chat-image-ownership",
+      shouldFinalizeRun: () => Effect.succeed(true),
+      events: (ids) =>
+        Stream.make(
+          look(ids, "other", "run:another"),
+          look(ids, "mine", ids.runId),
+          rootTerminalEvent(ids, "completed"),
+        ),
+      ingestNormalizedForEvent: ({ event }) =>
+        Effect.sync(() => {
+          if (event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool")
+            stored.push(event.turnItem.chatImageId);
+          return [];
+        }),
+    }).pipe(
+      Effect.provideService(ChatImageKeeper, {
+        keep: ({ path }) =>
+          Effect.sync(() => {
+            kept.push(path);
+            return `copy of ${path}`;
+          }),
+      }),
+    );
+    assert.deepEqual(kept, ["/tmp/mine.png"]);
+    assert.deepEqual(stored, ["copy of /tmp/mine.png"]);
+  }),
 );
 
 function captureRootRunTermination(input: {

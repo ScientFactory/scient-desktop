@@ -240,6 +240,25 @@ it("reopening an image with no workspace mutation replaces its cached URL", asyn
   expect(mint).toHaveBeenCalledTimes(2);
 });
 
+// A signed URL names one file; once it is gone, a new URL names the copy the chat kept.
+it("asks once for a new URL when an outside image's signed URL stops loading", async () => {
+  using env = setup();
+  const broken = { relativeUrl: "data:image/png,gone", expiresAt: 1 };
+  const outside = (name: string) => (
+    <ChatMarkdown cwd="/repo" threadRef={threadRef} text={`![Diagram](/tmp/${name}.svg)`} />
+  );
+  mint.mockResolvedValueOnce(broken).mockResolvedValue(assetResult("kept"));
+  await using screen = await renderInRegistry(env.registry, outside("kept"));
+  await vi.waitFor(() => expect(renderedImage(screen.container)).toBe(imageUrl("kept")));
+  expect(mint).toHaveBeenCalledTimes(2);
+
+  mint.mockReset().mockResolvedValue(broken);
+  await screen.update(outside("lost"));
+  await vi.waitFor(() => expect(mint).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("Image unavailable"));
+  expect(mint).toHaveBeenCalledTimes(2);
+});
+
 // regression: 479dfd46d1 fix(upstream): compose workspace image refresh with Scient cards
 it("shows the latest workspace edit for images after a pending initial request", async () => {
   using env = setup();

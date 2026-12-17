@@ -27,7 +27,9 @@ import {
 
 // chat-images/<thread>/<content>.png        a copy, named by its bytes, so it never changes
 // chat-images/<thread>/paths/<path>         the name of the last copy shown from that path
-export const MAX_CHAT_IMAGE_BYTES = 25 * 1024 * 1024;
+const MAX_CHAT_IMAGE_BYTES = 25 * 1024 * 1024;
+/** The start of a tool call is recorded slightly after the tool may have read the file. */
+const OPENED_AT_MARGIN_MS = 1_000;
 
 const CHAT_IMAGE_ID = /^([0-9a-f]{32})-([0-9a-f]{32}\.[a-z]{3,5})$/;
 const CHAT_IMAGE_FILE = /^[0-9a-f]{32}\.[a-z]{3,5}$/;
@@ -39,6 +41,9 @@ class ChatImageError extends Schema.TaggedError<ChatImageError>()("ChatImageErro
     return "Failed to keep a copy of a chat image.";
   }
 }
+
+/** Folders of deleted threads: a copy still being written must not bring one back. */
+const removedFolders = new Set<string>();
 
 const digest = (value: string | Uint8Array) =>
   NodeCrypto.createHash("sha256").update(value).digest("hex").slice(0, 32);
@@ -55,6 +60,10 @@ const hostPathOf = Effect.fnUntraced(function* (path: string, workspaceRoot: str
   if (NodePath.isAbsolute(requested)) return NodePath.resolve(requested);
   return workspaceRoot === undefined ? null : NodePath.resolve(workspaceRoot, requested);
 });
+
+// A copy being written can refill the folder while it is emptied.
+const removeFolder = (directory: string) =>
+  NodeFSP.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 
 async function publish(directory: string, name: string, bytes: Uint8Array | string) {
   await NodeFSP.mkdir(directory, { recursive: true, mode: 0o700 });
@@ -89,52 +98,66 @@ const readSource = Effect.fnUntraced(function* (hostPath: string, workspaceRoot:
   const after = yield* statMediaFile(canonical, file);
   // Half of a file still being written is not what the chat shows.
   return after.mtimeNs === file.info.mtimeNs && BigInt(bytes.length) === file.info.size
-    ? { bytes, extension: NodePath.extname(canonical).toLowerCase() }
+    ? {
+        bytes,
+        extension: NodePath.extname(canonical).toLowerCase(),
+        changedAt: Number(file.info.ctimeMs),
+      }
     : null;
 }, Effect.scoped);
 
 /**
- * Keeps the image at `path` as the thread shows it now, and returns its id. `returned` is the
- * image the agent's own tool returned, for a file that is already gone. Undefined when there is
- * nothing to keep.
+ * Keeps the image at `path` and returns its id, or undefined when there is nothing to keep.
+ * `returned` is the image the agent's tool gave it, often scaled down. It stands in for a file
+ * that is gone, or that changed since `openedAt` and may hold a later picture.
  */
 export const keepChatImage = Effect.fn("ChatImages.keep")(function* (input: {
   readonly threadId: ThreadId;
   readonly path: string;
   readonly workspaceRoot: string;
   readonly returned?: { readonly bytes: Uint8Array; readonly extension: string } | undefined;
+  readonly openedAt?: number | undefined;
 }) {
   const hostPath = yield* hostPathOf(input.path, input.workspaceRoot);
   if (hostPath === null || !isWorkspaceImagePreviewPath(hostPath)) return undefined;
   const live = yield* readSource(hostPath, input.workspaceRoot).pipe(
     Effect.orElseSucceed(() => null),
   );
-  const image = live ?? input.returned;
-  if (
-    image === undefined ||
-    image.bytes.length === 0 ||
-    image.bytes.length > MAX_CHAT_IMAGE_BYTES
-  ) {
-    return undefined;
-  }
+  const returned =
+    input.returned !== undefined &&
+    input.returned.bytes.length > 0 &&
+    input.returned.bytes.length <= MAX_CHAT_IMAGE_BYTES &&
+    isWorkspaceImagePreviewPath(`image${input.returned.extension}`)
+      ? input.returned
+      : null;
+  const unchanged =
+    live !== null &&
+    input.openedAt !== undefined &&
+    live.changedAt < input.openedAt - OPENED_AT_MARGIN_MS;
+  const image = unchanged ? live : (returned ?? live);
+  if (image === null) return undefined;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const directory = threadFolder(stateDir, input.threadId);
   const file = `${digest(image.bytes)}${image.extension}`;
   const relative = NodePath.relative(NodePath.resolve(input.workspaceRoot), hostPath);
   const insideWorkspace =
     relative !== "" && !relative.startsWith("..") && !NodePath.isAbsolute(relative);
-  yield* Effect.tryPromise({
+  const published = yield* Effect.tryPromise({
     try: async () => {
+      if (removedFolders.has(directory)) return false;
       const kept = await NodeFSP.stat(NodePath.join(directory, file)).catch(() => null);
       if (kept?.size !== image.bytes.length) await publish(directory, file, image.bytes);
       const paths = NodePath.join(directory, "paths");
       await publish(paths, absoluteKey(hostPath), file);
       // A relative path outlives its workspace: the thread can move to another checkout.
       if (insideWorkspace) await publish(paths, relativeKey(relative), file);
+      if (!removedFolders.has(directory)) return true;
+      await removeFolder(directory);
+      return false;
     },
     catch: (cause) => new ChatImageError({ cause }),
   });
-  return `${digest(input.threadId)}-${file}`;
+  return published ? `${digest(input.threadId)}-${file}` : undefined;
 });
 
 /** The resource's image path, when it names a chat's image file rather than a page or document. */
@@ -213,7 +236,11 @@ export const removeChatImages = Effect.fn("ChatImages.remove")(function* (
     threadIds,
     (threadId) =>
       Effect.tryPromise({
-        try: () => NodeFSP.rm(threadFolder(stateDir, threadId), { recursive: true, force: true }),
+        try: () => {
+          const folder = threadFolder(stateDir, threadId);
+          removedFolders.add(folder);
+          return removeFolder(folder);
+        },
         catch: (cause) => new ChatImageError({ cause }),
       }),
     { discard: true },

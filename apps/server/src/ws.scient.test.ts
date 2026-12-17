@@ -357,14 +357,17 @@ it.effect(
         assert.deepEqual(projects, [ProjectId.make("project:mcp-test")]);
         assert.deepEqual(files, []);
 
-        // An absolute local media capability still needs no thread/project lookup.
+        // An absolute local file needs no lookup; only its absence asks for the copy the thread kept.
         const localError = yield* client.client[WS_METHODS.assetsCreateUrl]({
           resource: { _tag: "media-file", threadId, path: "/missing-local-asset.png" },
         }).pipe(Effect.flip);
         assert.equal(localError._tag, "AssetWorkspaceAssetNotFoundError");
-        assert.deepEqual(threads, [threadId]);
-        assert.deepEqual(projects, [ProjectId.make("project:mcp-test")]);
         assert.deepEqual(files, ["/missing-local-asset.png"]);
+        assert.deepEqual(threads, [threadId, threadId]);
+        assert.deepEqual(projects, [
+          ProjectId.make("project:mcp-test"),
+          ProjectId.make("project:mcp-test"),
+        ]);
       }).pipe(Effect.provideService(FileSystem.FileSystem, recordingFileSystem));
     }).pipe(
       Effect.scoped,

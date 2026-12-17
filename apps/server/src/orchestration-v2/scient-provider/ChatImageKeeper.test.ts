@@ -1,16 +1,18 @@
 import { assert, it } from "@effect/vitest";
 import type { ProviderAdapterV2InternalEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import { TestClock } from "effect/testing";
 
 import { makeChatImageCapture } from "./ChatImageKeeper.ts";
 
 const event = (turnItem: object) =>
   ({
     type: "turn_item.updated",
-    turnItem: { id: "item", threadId: "child-thread", ...turnItem },
+    turnItem: { id: "item", threadId: "child-thread", startedAt: null, ...turnItem },
   }) as unknown as ProviderAdapterV2InternalEvent;
 
-const setup = () => {
+const setup = (owns: Parameters<typeof makeChatImageCapture>[2] = () => true) => {
   const kept: Array<{ threadId: string; path: string; returned?: unknown }> = [];
   const capture = makeChatImageCapture(
     {
@@ -21,6 +23,7 @@ const setup = () => {
         }),
     },
     "/repo",
+    owns,
   );
   return { kept, capture };
 };
@@ -77,5 +80,38 @@ it.effect("copies a finished reply's local images, each once", () =>
       kept.map(({ path }) => path),
       ["/tmp/a.png", "/repo/figs/b.svg"],
     );
+  }),
+);
+
+it.effect("copies nothing for an event another run stores, and shows it every event", () =>
+  Effect.gen(function* () {
+    const seen: string[] = [];
+    const { kept, capture } = setup((sent) => {
+      seen.push(sent.type);
+      return false;
+    });
+    const look = event({ type: "dynamic_tool", viewedImagePath: "a.png", status: "completed" });
+    assert.strictEqual(yield* capture(look), look);
+    yield* capture({ type: "turn.terminal" } as unknown as ProviderAdapterV2InternalEvent);
+    assert.lengthOf(kept, 0);
+    assert.deepEqual(seen, ["turn_item.updated", "turn.terminal"]);
+  }),
+);
+
+it.effect("holds a reply for two seconds at most, however many of its images are stuck", () =>
+  Effect.gen(function* () {
+    const capture = makeChatImageCapture({ keep: () => Effect.never }, "/repo", () => true);
+    const text = Array.from({ length: 12 }, (_, index) => `![p](p${index}.png)`).join(" ");
+    const reply = event({ type: "assistant_message", text, streaming: false });
+    const captured = yield* Effect.forkChild(
+      // The Markdown parser loads on first use, outside the test clock.
+      Effect.promise(() => import("@t3tools/shared/markdownPipeline")).pipe(
+        Effect.andThen(capture(reply)),
+      ),
+    );
+    yield* Effect.promise(() => import("@t3tools/shared/markdownPipeline"));
+    yield* Effect.yieldNow;
+    yield* TestClock.adjust("2 seconds");
+    assert.strictEqual(yield* Fiber.join(captured), reply);
   }),
 );

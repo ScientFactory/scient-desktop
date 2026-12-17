@@ -171,8 +171,11 @@ test(
           document.querySelector('[role="status"][aria-label="Loading image"]') === null &&
           [...document.images].every((image) => image.complete);
         while (!settled()) await new Promise((resolve) => requestAnimationFrame(resolve));
+        return null;
       });
       await app.screenshot("files-deleted");
+      await browser.emulateMedia({ colorScheme: "dark" });
+      await app.screenshot("files-deleted-dark");
       const shownWidths = await browser.evaluate(
         (widths) => {
           const shown = [...document.images].map((image) => image.naturalWidth);
@@ -181,8 +184,6 @@ test(
         [FIRST.width, SECOND.width, PLOT.width],
       );
       expect(shownWidths).toEqual([FIRST.width, SECOND.width, PLOT.width]);
-      await browser.emulateMedia({ colorScheme: "dark" });
-      await app.screenshot("files-deleted-dark");
     } finally {
       await NodeFSP.writeFile(settingsPath, originalSettings);
     }

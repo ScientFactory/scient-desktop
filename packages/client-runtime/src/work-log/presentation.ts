@@ -575,13 +575,7 @@ function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
   );
 }
 
-/** Distinct images the agent opened across a tool group, in viewing order. */
-export function workEntriesViewedImagePaths(
-  entries: ReadonlyArray<WorkLogPresentationEntry>,
-): string[] {
-  return workEntriesViewedImages(entries).flatMap(({ path, pending }) => (pending ? [] : path));
-}
-
+// SCIENT-FORK: workEntriesViewedImagePaths is gone; a path alone cannot name a kept copy.
 export interface ViewedImage {
   readonly path: string;
   /** Only running Reads opened it, so its file may not exist yet; show a placeholder, not a request. */
@@ -601,7 +595,7 @@ export function workEntryChatImageId(entry: WorkLogPresentationEntry): string | 
 }
 // SCIENT-FORK:END
 
-/** {@link workEntriesViewedImagePaths}, plus the images a running Read is opening. */
+/** Distinct images the agent opened across a tool group, in viewing order. */
 export function workEntriesViewedImages(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ViewedImage[] {

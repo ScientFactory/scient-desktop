@@ -81,10 +81,9 @@ import {
   isScientAssetClaims,
   issueScientAssetClaims,
   fileInfoRevision,
-  keptChatImageAsset,
   resolveScientAsset,
 } from "./ScientAssetAccess.ts";
-import { chatImageResource, findChatImage, readChatImage } from "./ChatImages.ts";
+import { readChatImage } from "./ChatImages.ts";
 // SCIENT-FORK:END
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -162,7 +161,6 @@ const AssetClaimsSchema = Schema.Union([
     expiresAt: Schema.Number,
     revisionSize: Schema.optional(Schema.Number),
     revisionMtimeMs: Schema.optional(Schema.NullOr(Schema.Number)),
-    chatImageId: Schema.optionalKey(Schema.String), // SCIENT-FORK
   }),
   Schema.Struct({
     version: Schema.Literal(1),
@@ -172,7 +170,6 @@ const AssetClaimsSchema = Schema.Union([
     device: Schema.String,
     inode: Schema.String,
     expiresAt: Schema.Number,
-    chatImageId: Schema.optionalKey(Schema.String), // SCIENT-FORK
   }),
   Schema.Struct({
     version: Schema.Literal(1),
@@ -1104,13 +1101,6 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       Math.ceil(expiresAt / HTML_ATTACHMENT_TOKEN_BUCKET_MS) * HTML_ATTACHMENT_TOKEN_BUCKET_MS;
     claims = { ...claims, expiresAt };
   }
-  // SCIENT-FORK:START — a URL outlives its file: it falls back to the copy the chat kept.
-  if (claims.kind === "media-file-exact" || claims.kind === "workspace-file-exact") {
-    const image = chatImageResource(input.resource);
-    const chatImageId = image ? yield* findChatImage([image.threadId], image) : undefined;
-    if (chatImageId !== undefined) claims = { ...claims, chatImageId };
-  }
-  // SCIENT-FORK:END
   const encodedPayload = base64UrlEncode(encodeAssetClaims(claims));
   const signer = yield* AssetSigner.AssetSigner;
   const signature = yield* signer
@@ -1277,8 +1267,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       ),
       Effect.orElseSucceed(() => null),
     );
-    // SCIENT-FORK: a missing or replaced file leaves the copy the chat kept.
-    if (canonicalFile !== claims.filePath) return yield* keptChatImageAsset(claims);
+    if (canonicalFile !== claims.filePath) return null;
     const mimeType = claims.download
       ? "application/octet-stream"
       : hostPreviewMimeTypeFromExtension(path.extname(canonicalFile));
@@ -1297,7 +1286,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
           file,
           ...(claims.download ? { download: true, fileName: path.basename(canonicalFile) } : {}),
         } satisfies ResolvedAsset)
-      : yield* keptChatImageAsset(claims); // SCIENT-FORK
+      : null;
   }
   if (claims.kind === "workspace-file-exact") {
     if (decodedPath !== path.basename(claims.relativePath)) return null;
@@ -1319,7 +1308,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
                 },
               }),
         } satisfies ResolvedAsset)
-      : yield* keptChatImageAsset(claims); // SCIENT-FORK
+      : null;
   }
   if (!isPreviewDependencyPath(decodedPath, path)) return null;
   const joinedRelativePath =
