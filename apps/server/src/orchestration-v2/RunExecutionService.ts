@@ -62,6 +62,8 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import { hasMessageMediaMarkup, readMessageMediaSizes } from "../assets/MessageMediaSizes.ts";
+// SCIENT-FORK: the chat keeps its own copy of the images it shows from files.
+import { ChatImageKeeper, makeChatImageCapture } from "./scient-provider/ChatImageKeeper.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -914,6 +916,7 @@ export const layer: Layer.Layer<
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
+    const chatImageKeeper = yield* ChatImageKeeper; // SCIENT-FORK
     // A stalled read (an unresponsive mount) must not hold the run's event stream.
     const readMediaSizes = (markdown: string, workspaceRoot: string) =>
       readMessageMediaSizes(markdown, workspaceRoot).pipe(
@@ -2116,6 +2119,8 @@ export const layer: Layer.Layer<
           }
           return event;
         });
+        // SCIENT-FORK: copied while the files are still what the agent saw.
+        const withChatImages = makeChatImageCapture(chatImageKeeper, input.checkpointScope.cwd);
         // SCIENT-FORK:START — a running fork reads this live root's streamed text.
         const runningForkText = makeRunningForkTextSnapshots({
           owner: textSnapshotOwner,
@@ -2351,6 +2356,7 @@ export const layer: Layer.Layer<
             // Image reads happen here, before an event can join the shared provider commit.
             (snapshotSubscription?.snapshotEvents ?? eventSubscription.events).pipe(
               Stream.mapEffect(withMessageMediaSizes),
+              Stream.mapEffect(withChatImages), // SCIENT-FORK
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
             (event) =>

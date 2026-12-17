@@ -543,6 +543,25 @@ export const readForkFamily = (sql: SqlClient.SqlClient, threadId: ThreadId) =>
     ),
   );
 
+/** Whether any live conversation of the thread's lineage is a fork, native or copied. */
+export const readLiveForksInFamily = (sql: SqlClient.SqlClient, threadId: ThreadId) =>
+  sql<{ readonly found: number }>`
+    SELECT 1 AS found
+    FROM orchestration_v2_projection_threads AS member
+    WHERE member.deleted_at IS NULL
+      AND json_extract(member.payload_json, '$.lineage.rootThreadId') = (
+        SELECT json_extract(payload_json, '$.lineage.rootThreadId')
+        FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${threadId}
+      )
+      AND (
+        json_extract(member.payload_json, '$.lineage.relationshipToParent') = 'fork'
+        OR json_extract(member.payload_json, '$.forkedFrom.type') = 'run'
+        OR EXISTS (SELECT 1 FROM scient_conversation_forks WHERE thread_id = member.thread_id)
+      )
+    LIMIT 1
+  `.pipe(Effect.map((rows) => rows.length > 0));
+
 /**
  * The files a fork shares from its history, recorded when it was accepted.
  * Only a thread with a history list shares them.

@@ -289,7 +289,9 @@ import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
-import { issueAssetUrl } from "./assets/AssetAccess.ts";
+// SCIENT-FORK: layerWsRpc wraps it, so an image a chat showed outlives its file.
+import { issueAssetUrl as issueLiveAssetUrl } from "./assets/AssetAccess.ts";
+import { withChatImageFallback } from "./assets/ChatImageFallback.ts";
 import { isScientAssetResource, issueScientAssetUrl } from "./scient/ScientAssetUrls.ts";
 import { persistChatAttachments } from "./AttachmentPersistence.ts";
 import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
@@ -3688,6 +3690,17 @@ export const layerWsRpc = (
         const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
         const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
         const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+        // SCIENT-FORK:START — a moved or deleted image shows the copy its chat kept.
+        const issueAssetUrl = (input: Parameters<typeof issueLiveAssetUrl>[0]) =>
+          withChatImageFallback(issueLiveAssetUrl(input), input.resource, {
+            get: (threadId) =>
+              threadManagement.getThreadRecords(threadId, []).pipe(Effect.map((it) => it.thread)),
+            workspaceRoot: (projectId) =>
+              projectService
+                .getById(projectId)
+                .pipe(Effect.map(Option.map((project) => project.workspaceRoot))),
+          });
+        // SCIENT-FORK:END
         const repositoryIdentityResolver =
           yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
         const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;

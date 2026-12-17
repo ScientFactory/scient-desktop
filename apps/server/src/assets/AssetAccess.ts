@@ -81,8 +81,10 @@ import {
   isScientAssetClaims,
   issueScientAssetClaims,
   fileInfoRevision,
+  keptChatImageAsset,
   resolveScientAsset,
 } from "./ScientAssetAccess.ts";
+import { chatImageResource, findChatImage, readChatImage } from "./ChatImages.ts";
 // SCIENT-FORK:END
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -160,6 +162,7 @@ const AssetClaimsSchema = Schema.Union([
     expiresAt: Schema.Number,
     revisionSize: Schema.optional(Schema.Number),
     revisionMtimeMs: Schema.optional(Schema.NullOr(Schema.Number)),
+    chatImageId: Schema.optionalKey(Schema.String), // SCIENT-FORK
   }),
   Schema.Struct({
     version: Schema.Literal(1),
@@ -169,6 +172,7 @@ const AssetClaimsSchema = Schema.Union([
     device: Schema.String,
     inode: Schema.String,
     expiresAt: Schema.Number,
+    chatImageId: Schema.optionalKey(Schema.String), // SCIENT-FORK
   }),
   Schema.Struct({
     version: Schema.Literal(1),
@@ -707,6 +711,26 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
 
   switch (input.resource._tag) {
     case "media-file": {
+      // SCIENT-FORK:START — an image the agent opened shows as it was then, from the kept copy.
+      const viewed =
+        input.resource.chatImageId === undefined
+          ? null
+          : yield* readChatImage(input.resource.chatImageId);
+      if (viewed !== null) {
+        fileName = input.resource.path.split(/[\\/]/).at(-1) || path.basename(viewed.path);
+        claims = {
+          version: 1,
+          kind: "chat-image",
+          chatImageId: input.resource.chatImageId!,
+          fileName,
+          ...(input.resource.disposition === "attachment" ? { download: true } : {}),
+          expiresAt,
+        };
+        imageDimensions = viewed.dimensions;
+        fileRevision = input.resource.chatImageId;
+        break;
+      }
+      // SCIENT-FORK:END
       let requestedPath = expandHomePath(
         yield* toHostDrivePath(input.resource.path),
         yield* HostProcess.HomeDirectory,
@@ -1080,6 +1104,13 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       Math.ceil(expiresAt / HTML_ATTACHMENT_TOKEN_BUCKET_MS) * HTML_ATTACHMENT_TOKEN_BUCKET_MS;
     claims = { ...claims, expiresAt };
   }
+  // SCIENT-FORK:START — a URL outlives its file: it falls back to the copy the chat kept.
+  if (claims.kind === "media-file-exact" || claims.kind === "workspace-file-exact") {
+    const image = chatImageResource(input.resource);
+    const chatImageId = image ? yield* findChatImage([image.threadId], image) : undefined;
+    if (chatImageId !== undefined) claims = { ...claims, chatImageId };
+  }
+  // SCIENT-FORK:END
   const encodedPayload = base64UrlEncode(encodeAssetClaims(claims));
   const signer = yield* AssetSigner.AssetSigner;
   const signature = yield* signer
@@ -1246,7 +1277,8 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       ),
       Effect.orElseSucceed(() => null),
     );
-    if (canonicalFile !== claims.filePath) return null;
+    // SCIENT-FORK: a missing or replaced file leaves the copy the chat kept.
+    if (canonicalFile !== claims.filePath) return yield* keptChatImageAsset(claims);
     const mimeType = claims.download
       ? "application/octet-stream"
       : hostPreviewMimeTypeFromExtension(path.extname(canonicalFile));
@@ -1265,7 +1297,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
           file,
           ...(claims.download ? { download: true, fileName: path.basename(canonicalFile) } : {}),
         } satisfies ResolvedAsset)
-      : null;
+      : yield* keptChatImageAsset(claims); // SCIENT-FORK
   }
   if (claims.kind === "workspace-file-exact") {
     if (decodedPath !== path.basename(claims.relativePath)) return null;
@@ -1287,7 +1319,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
                 },
               }),
         } satisfies ResolvedAsset)
-      : null;
+      : yield* keptChatImageAsset(claims); // SCIENT-FORK
   }
   if (!isPreviewDependencyPath(decodedPath, path)) return null;
   const joinedRelativePath =

@@ -40,6 +40,7 @@ export interface MarkdownImageRequest {
   readonly href: string;
   readonly alt: string | null;
   readonly title: string | null;
+  readonly chatImageId?: string | undefined; // SCIENT-FORK: a viewed image's kept copy.
 }
 
 /** Host apps resolve workspace-relative images. Return null to retain Enriched's native media rendering. */

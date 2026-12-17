@@ -19,7 +19,7 @@ import {
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { viewedImageMarkdownSource, viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import {
   classifyToolActivity,
@@ -586,21 +586,47 @@ export interface ViewedImage {
   readonly path: string;
   /** Only running Reads opened it, so its file may not exist yet; show a placeholder, not a request. */
   readonly pending: boolean;
+  // SCIENT-FORK:START — the server's copy, so two looks at a file that changed are two images.
+  readonly chatImageId?: string | undefined;
+  // SCIENT-FORK:END
 }
+
+// SCIENT-FORK:START — a viewed image is its kept copy, or its path when there is none.
+export const viewedImageKey = (image: Pick<ViewedImage, "path" | "chatImageId">): string =>
+  image.chatImageId === undefined ? image.path : `${image.path}\0${image.chatImageId}`;
+
+export function workEntryChatImageId(entry: WorkLogPresentationEntry): string | undefined {
+  const item = entry.structuredPayload;
+  return item?.type === "dynamic_tool" ? item.chatImageId : undefined;
+}
+// SCIENT-FORK:END
 
 /** {@link workEntriesViewedImagePaths}, plus the images a running Read is opening. */
 export function workEntriesViewedImages(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ViewedImage[] {
-  const pendingByPath = new Map<string, boolean>();
+  // SCIENT-FORK:START — keyed by the kept copy; a look without one adds no second image of a path.
+  const images = new Map<string, ViewedImage>();
   for (const entry of entries) {
     if (entry.toolLifecycleStatus === "failed") continue;
     const path = viewedImagePathOf(entry);
     if (path === null) continue;
-    const pending = entry.toolLifecycleStatus === "inProgress";
-    pendingByPath.set(path, (pendingByPath.get(path) ?? true) && pending);
+    const chatImageId = workEntryChatImageId(entry);
+    const image = {
+      path,
+      pending: entry.toolLifecycleStatus === "inProgress",
+      ...(chatImageId === undefined ? {} : { chatImageId }),
+    };
+    const key = viewedImageKey(image);
+    images.set(key, { ...image, pending: (images.get(key)?.pending ?? true) && image.pending });
   }
-  return [...pendingByPath].map(([path, pending]) => ({ path, pending }));
+  const kept = new Set(
+    [...images.values()].flatMap((image) => (image.chatImageId === undefined ? [] : image.path)),
+  );
+  return [...images.values()].filter(
+    (image) => image.chatImageId !== undefined || !kept.has(image.path),
+  );
+  // SCIENT-FORK:END
 }
 
 export interface ViewedImageAsset {
@@ -609,19 +635,15 @@ export interface ViewedImageAsset {
   readonly srcFragment: string;
 }
 
-/**
- * A tool reports the literal path it read, not a markdown destination. Escape what markdown
- * resolution would decode or split off, so a name like Grok's `sessions/%2FUsers...` survives.
- */
-export function viewedImageMarkdownSource(path: string): string {
-  return /^file:/i.test(path) ? path : path.replace(/[%#?]/g, encodeURIComponent);
-}
+// SCIENT-FORK: the server resolves viewed images the same way, so this lives in shared.
+export { viewedImageMarkdownSource };
 
 export function resolveViewedImageAsset(
   path: string,
   input: {
     readonly threadId: ThreadId;
     readonly workspaceRoot?: string | null | undefined;
+    readonly chatImageId?: string | undefined; // SCIENT-FORK
   },
 ): ViewedImageAsset | null {
   const source = viewedImageMarkdownSource(path);
@@ -638,7 +660,13 @@ export function resolveViewedImageAsset(
     resolvedFilePath,
   });
   if (media === null || media.access !== "environment") return null;
-  return { resource: media.resource, alt: media.name, srcFragment: media.srcFragment };
+  // SCIENT-FORK:START — the server shows the copy it kept, and the file only without one.
+  const resource =
+    input.chatImageId === undefined
+      ? media.resource
+      : { ...media.resource, chatImageId: input.chatImageId };
+  return { resource, alt: media.name, srcFragment: media.srcFragment };
+  // SCIENT-FORK:END
 }
 
 function toolGroupEntryFiles(

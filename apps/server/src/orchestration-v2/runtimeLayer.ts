@@ -9,6 +9,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as AttachmentReservationReconciliation from "./AttachmentReservationReconciliation.ts";
 import * as AttachmentRollbackPruneService from "./AttachmentRollbackPruneService.ts";
 import * as ThreadFileRelease from "./scient-fork/ThreadFileRelease.ts";
+import * as ChatImageKeeper from "./scient-provider/ChatImageKeeper.ts";
 // SCIENT-FORK:END
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
@@ -201,6 +202,7 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
       layerProviderEventIngestorProvided,
       TurnItemPositionStore.layer,
       ThreadCommandExecutor.layer,
+      ChatImageKeeper.layer, // SCIENT-FORK
     ),
   ),
 );
