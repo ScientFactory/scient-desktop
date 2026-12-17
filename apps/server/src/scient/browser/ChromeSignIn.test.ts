@@ -257,7 +257,7 @@ it.live("does not accept a different Chrome identity after a successful form sub
     expect(current).toBe(origin + "/report");
     expect(result).toMatchObject({
       outcome: "needs-user",
-      message: expect.stringContaining("couldn't verify"),
+      message: expect.stringContaining("shows another account"),
     });
     expect(JSON.stringify(result)).not.toContain("personal@example.test");
     expect(uses).not.toContainEqual(expect.objectContaining({ signInOutcome: "signed-in" }));

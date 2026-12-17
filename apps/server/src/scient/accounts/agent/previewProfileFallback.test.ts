@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   type AccountSummary,
   type PreviewAutomationStatus,
@@ -139,8 +140,7 @@ it.effect(
       const fake = browser((url) => url.includes("authuser=second%40example.com"));
       const url = "https://docs.google.com/document/d/synthetic";
       const result = yield* openThrough(service, fake, url);
-      expect(result.accountsNote).toContain("Opened in Work");
-      expect(result.accountsNote).not.toContain("second@example.com");
+      expect(result.accountsNote).toBe("Opened as second@example.com in Work.");
       expect(
         fake.calls
           .filter(({ operation }) => operation === "navigate")
@@ -186,7 +186,7 @@ it.effect("checks the site's identities first, oldest first, before other profil
   }).pipe(Effect.scoped),
 );
 
-it.effect("a tagged page can name a lone unnamed session in that profile, and makes none", () =>
+it.effect("a page showing a sign-out control signs in that profile's rows, and makes none", () =>
   Effect.gen(function* () {
     const { service } = yield* makeHarness();
     const work = (yield* saveWebsite(service, "GitHub", "github.com", "work")).accountId;
@@ -241,27 +241,64 @@ it.effect("attributes a page only to its named login in the profile", () =>
   }).pipe(Effect.scoped),
 );
 
-it.effect("a job without an account pin also stays in the store it opened", () =>
+it.effect("marks a profile's only login for a site that names nobody", () =>
   Effect.gen(function* () {
     const { service } = yield* makeHarness();
+    const { accountId } = yield* service.save({
+      name: "Only",
+      details: {
+        kind: "website",
+        sites: ["example.com"],
+        username: "ada@example.com",
+        profileId: BrowserProfileId.make("work"),
+      },
+      secrets: {},
+    });
+    const see = (identity?: string) =>
+      openThrough(
+        service,
+        browser(() => true, { signOutLink: true, identity }),
+        "https://example.com/report",
+      );
+    const marked = signedInOnce(service, (row) => row.accountId === accountId);
+    yield* see("bob@example.com");
+    yield* see();
+    yield* Fiber.join(yield* marked);
+    const row = (yield* service.snapshot).accounts.find((item) => item.accountId === accountId);
+    expect(row?.details).toMatchObject({ username: "ada@example.com" });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("the person's own job stays in the profile it opened", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const { privateSignIns } = yield* service.signInAttempts;
+    const runId = RunId.make("run-self");
+    privateSignIns.jobs([
+      { threadId: scope.threadId, runId, self: "own-chat", storeId: "linked-owner" },
+    ]);
     yield* service.googleSessionsSeen({
       profileId: BrowserProfileId.make("work"),
       sessions: [{ email: "other@example.com", valid: true }],
     });
     const fake = browser((url, tab) => url.includes("authuser=") || tab === "tab-home");
-    const result = yield* openThrough(
-      service,
-      fake,
-      "https://docs.google.com/report",
-      true,
-      "daily",
+    const url = "https://docs.google.com/report";
+    fake.urls.set("tab-work", url);
+    const result = yield* previewProfileFallback({ ...scope, runId }, fake.status(), {
+      operation: "open",
+      requestedUrl: url,
+      targetsExistingTab: false,
+      profileId: BrowserProfileId.make("work"),
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(fake.layer, invocation, Layer.succeed(AccountsService, service)),
+      ),
     );
     expect(fake.calls.map(({ operation }) => operation)).toEqual([
       "accountWaitForLoad",
       "evaluate",
     ]);
-    for (const { input } of fake.calls)
-      expect(input.scientPersistentKey).toBe('task:["daily","work"]');
+    for (const { input } of fake.calls) expect(input.scientPersistentKey).toContain('["self"');
     expect(result.accountsNote).toContain("Work");
     expect(result.accountsNote).not.toContain("scient_account_find_profile");
   }).pipe(Effect.scoped),
@@ -279,7 +316,7 @@ it.effect("stops before reading a page when the opening job and the current job 
         requestedUrl: "https://example.com/report",
         targetsExistingTab: true,
         profileId: "work",
-        persistent: { scientPersistentKey: 'task:["other","work"]' },
+        persistent: { scientPersistentKey: "another job" },
       },
     ).pipe(
       Effect.provide(

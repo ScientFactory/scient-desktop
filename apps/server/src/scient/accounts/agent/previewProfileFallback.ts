@@ -8,7 +8,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { pageIdentityMatches } from "@t3tools/shared/scientAccountSignIn";
+import { pageIdentityContradicts, pageIdentityMatches } from "@t3tools/shared/scientAccountSignIn";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { requireThreadMcpCapability } from "../../../mcp/McpInvocationContext.ts";
@@ -64,7 +64,7 @@ const otherGoogleAccounts = Effect.fn("AccountsAgent.otherGoogleAccounts")(funct
     .slice(0, 3);
 });
 
-/** A sign-out control proves a session. Only a unique match to the site's tag identifies a login. */
+/** A sign-out control proves a session: the login the page names, or the profile's only one for it. */
 const pageSignedIn = Effect.fn("AccountsAgent.pageSignedIn")(function* (
   profileId: BrowserProfileId,
   page: ProfileDetection,
@@ -85,20 +85,14 @@ const pageSignedIn = Effect.fn("AccountsAgent.pageSignedIn")(function* (
     ({ details }) =>
       details.kind === "website" && pageIdentityMatches(details.username, page.identity),
   );
-  // An unnamed, passwordless session may learn a name, but never guess among accounts or tenants.
-  const only = matching.length === 1 ? matching[0] : undefined;
-  const row =
-    named.length === 1
-      ? named[0]
-      : only?.details.kind === "website" &&
-          only.details.username === undefined &&
-          !only.secrets.password
-        ? only
-        : undefined;
-  if (row)
+  // Never a guess among accounts or tenants.
+  const row = named.length === 1 ? named[0] : matching.length === 1 ? matching[0] : undefined;
+  const username = row?.details.kind === "website" ? row.details.username : undefined;
+  if (row && !pageIdentityContradicts(username, page.identity))
     yield* accounts.recordCheck(row.accountId, {
       state: "signed-in",
-      ...(page.identity ? { username: page.identity } : {}),
+      // Only a session saved without a name learns one here.
+      ...(page.identity && username === undefined ? { username: page.identity } : {}),
     });
 });
 
@@ -173,7 +167,6 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
       tabId,
       profileId,
       persistent,
-      generation: status.control?.generation,
     };
     const selected = yield* selectedPageLogin(scope, input, invocation.environmentId);
     if (selected === null) return note(unverifiedLogin());
@@ -181,11 +174,8 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     if (
       selected &&
       result !== "sign-in" &&
-      anySiteMatches(selected.details.sites, url) &&
-      (result !== "opens" ||
-        page.limited ||
-        URL.parse(page.finalUrl)?.href !== requested.href ||
-        !pageIdentityMatches(selected.details.username, page.identity))
+      anySiteMatches(selected.details.sites, page.finalUrl) &&
+      pageIdentityContradicts(selected.details.username, page.identity)
     )
       return note(selectedNote);
     if (result === "opens" && page.signOutLink && profileId !== undefined)
@@ -200,9 +190,10 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
             DateTime.formatIso(yield* DateTime.now),
           )
         : undefined;
+    // An address can name the Google account. A number (`/u/0`) only counts some browser's own order.
     const googleChoice =
       anySiteMatches([GOOGLE_SITE], requested) &&
-      (requested.searchParams.has("authuser") || /\/u\/\d+(?:\/|$)/u.test(requested.pathname));
+      requested.searchParams.get("authuser")?.includes("@") === true;
     const decision = profileOpenDecision(result, {
       operation: options.operation,
       explicitProfile:
@@ -251,7 +242,10 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     if (decision.action === "note") {
       const signedIn = yield* signInHere;
       if (signedIn) return signedIn;
-      if (selected || googleChoice) return note(selectedNote);
+      if (selected || googleChoice)
+        return note(
+          `This page shows ${decision.problem} in ${profileName} for the ${selected?.pinned ? "pinned" : "selected"} sign-in. Check the account before continuing.`,
+        );
       if (chrome)
         return note(
           `This page shows ${decision.problem} in ${profileName}. Check the sign-in in Chrome on this computer.`,
@@ -293,9 +287,9 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
         Effect.orElseSucceed(() => status),
       );
       return note(
-        pageIdentityMatches(email, seen.identity)
-          ? `Opened as ${email} in ${profileName}.`
-          : `Opened in ${profileName}. Check which account is signed in before continuing.`,
+        pageIdentityContradicts(email, seen.identity)
+          ? `Opened in ${profileName}. Check which account is signed in before continuing.`
+          : `Opened as ${email} in ${profileName}.`,
         current,
       );
     }

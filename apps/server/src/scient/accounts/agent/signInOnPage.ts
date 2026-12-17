@@ -7,8 +7,7 @@ import {
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { pageIdentityMatches, signInsForPage } from "@t3tools/shared/scientAccountSignIn";
-import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
+import { pageIdentityContradicts, signInsForPage } from "@t3tools/shared/scientAccountSignIn";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import { authorizationDecision } from "../AccountDecisions.ts";
@@ -27,7 +26,6 @@ interface SignInPage {
   readonly pageUrl: string;
   readonly tabId: PreviewTabId;
   readonly profileId: string | undefined;
-  readonly generation?: number | undefined;
   readonly persistent?: PersistentOpen | undefined;
 }
 
@@ -153,44 +151,46 @@ export const signInOnPage = Effect.fn("AccountsAgent.signInOnPage")(function* (
           : ""
       }`,
     };
+  // The sign-in itself checked that the page names nobody else.
+  const { browserSignIns } = yield* accounts.signInAttempts;
+  if (browserSignIns) yield* Queue.offer(browserSignIns, result.accountId ?? allowed.accountId);
   const tabId = result.tabId;
+  const done = `Signed in with ${allowed.name}.`;
+  const but = (status: PreviewAutomationStatus | undefined, problem: string) => ({
+    ...(status ? { status } : {}),
+    note: `${done} ${problem}`,
+  });
   const broker = yield* PreviewAutomationBroker;
   const invoke = previewInvoker(broker, invocation, { updateCurrentTab: false, persistent });
   // A sign-in often ends on the site's home page, not on what the agent asked for.
   const current = yield* invoke<PreviewAutomationStatus>("status", {}, tabId).pipe(
     Effect.orElseSucceed(() => undefined),
   );
-  const sameTab = (status: PreviewAutomationStatus) =>
-    status.tabId === input.tabId &&
-    status.control?.owner !== "human" &&
-    (input.generation === undefined || input.generation === status.control?.generation) &&
-    status.tabs?.find((tab) => tab.tabId === input.tabId)?.profileId === profileId;
-  if (!current || !sameTab(current) || (selected && result.accountId !== selected.accountId))
-    return { note: unverified };
+  if (!current || current.tabId !== tabId || current.control?.owner === "human")
+    return but(undefined, "The tab changed since. Check it before continuing.");
   const opened =
     current.url === input.requestedUrl
       ? current
       : yield* invoke<PreviewAutomationStatus>("navigate", { url: input.requestedUrl }, tabId).pipe(
           Effect.orElseSucceed(() => undefined),
         );
-  if (!opened || !sameTab(opened) || opened.loadError) return { status: current, note: unverified };
+  if (!opened || opened.loadError) return but(opened ?? current, "The requested page didn't load.");
   const page = yield* invoke("accountWaitForLoad", {}, tabId).pipe(
     Effect.andThen(invoke<unknown>("evaluate", { expression: profileDetectionScript }, tabId)),
     Effect.flatMap(decodePage),
     Effect.orElseSucceed(() => undefined),
   );
+  if (!page) return { status: opened, note: done };
   if (
-    !page ||
-    page.limited ||
-    classifyProfilePage(input.requestedUrl, page) !== "opens" ||
-    URL.parse(page.finalUrl)?.href !== URL.parse(input.requestedUrl)?.href ||
-    allowed.details.kind !== "website" ||
-    !anySiteMatches(allowed.details.sites, page.finalUrl)
+    allowed.details.kind === "website" &&
+    pageIdentityContradicts(allowed.details.username, page.identity)
   )
     return { status: opened, note: unverified };
-  if (!pageIdentityMatches(allowed.details.username, page.identity))
-    return { status: opened, note: `The requested page opened. ${unverified}` };
-  const { browserSignIns } = yield* accounts.signInAttempts;
-  if (browserSignIns) yield* Queue.offer(browserSignIns, allowed.accountId);
-  return { status: opened, note: `Signed in with ${allowed.name}.` };
+  if (page.limited) return but(opened, "The site is limiting requests now.");
+  const seen = classifyProfilePage(input.requestedUrl, page);
+  return seen === "sign-in"
+    ? but(opened, "The requested page still asks for a sign-in.")
+    : seen === "denied"
+      ? but(opened, "The requested page shows access denied.")
+      : { status: opened, note: done };
 });

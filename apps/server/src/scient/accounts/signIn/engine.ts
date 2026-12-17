@@ -20,7 +20,7 @@ import * as Result from "effect/Result";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { googleSignInPage } from "@t3tools/shared/scientGoogleSignIn";
-import { pageIdentityMatches, signedOutOnPurpose } from "@t3tools/shared/scientAccountSignIn";
+import { pageIdentityContradicts, signedOutOnPurpose } from "@t3tools/shared/scientAccountSignIn";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
@@ -77,7 +77,9 @@ export interface SignInOptions {
     profileId: string,
     profileName: string,
   ) => PrivateSignIn;
+  /** A pinned task: only a tab in the account's own profile. */
   readonly strictProfile?: boolean;
+  /** Whether another saved login of this site and profile could be the one signed in. */
   readonly anotherLogin?: (url: string, profileId: string) => boolean;
   /** The user's own check: their profile's agent access doesn't apply. */
   readonly userRun?: boolean;
@@ -1899,28 +1901,32 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     return { outcome: "failed" as const, message: SIGN_IN_TOO_LONG, tabId: target };
   });
   return yield* run.pipe(
-    // A Log out button proves that somebody signed in. It does not identify the account.
+    // A Log out button proves that somebody signed in. Only a page naming somebody else is wrong;
+    // most sites name nobody, and that session stays signed in.
     Effect.map((result) => {
-      if (result.outcome !== "signed-in" || !options.strictProfile || !lastObserved) return result;
+      if (result.outcome !== "signed-in" || !options.anotherLogin || !lastObserved) return result;
       const { origin, identity } = lastObserved;
       if (!anySiteMatches(details.sites, origin)) return result;
+      if (pageIdentityContradicts(details.username, identity))
+        return {
+          outcome: "needs-user" as const,
+          tabId: target,
+          message: `The page shows another account, not ${account.name}.`,
+        };
       const sent =
         !correcting &&
         !options.personSubmitted?.() &&
         submissions.some((item) => item.fields.includes("username")) &&
         submissions.some((item) => item.fields.includes("password"));
-      if (
-        identity
-          ? !pageIdentityMatches(details.username, identity)
-          : !sent && options.anotherLogin?.(origin, selected ?? DEFAULT_BROWSER_PROFILE_ID)
-      ) {
-        return {
-          outcome: "needs-user" as const,
-          tabId: target,
-          message: "Scient couldn't verify which account is signed in.",
-        };
-      }
-      return result;
+      return identity ||
+        sent ||
+        !options.anotherLogin(origin, selected ?? DEFAULT_BROWSER_PROFILE_ID)
+        ? result
+        : {
+            ...result,
+            message:
+              "The site was already signed in and doesn't show which account. Check it first.",
+          };
     }),
     Effect.orElseSucceed(() => ({
       outcome: "failed" as const,

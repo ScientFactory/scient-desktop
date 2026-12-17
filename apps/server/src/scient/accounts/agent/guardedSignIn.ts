@@ -75,6 +75,7 @@ import {
 } from "../AccountsService.ts";
 import { AccountCookies, pinnedSessionDigests } from "./cookies.ts";
 import { checkAddress, checkAccountNow } from "../checkAccounts.ts";
+import { pinBinds } from "../taskPinRules.ts";
 import {
   MANAGED_DEVICE_MESSAGE,
   MANAGED_DEVICE_STEP,
@@ -627,7 +628,7 @@ const run = Effect.fn("AccountsAgent.guardedSignIn")(function* (
       usable,
       request.signIn.find,
       request.profileId ?? DEFAULT_BROWSER_PROFILE_ID,
-      { expected, person: caller.kind === "check" },
+      { expected },
     );
     if (fitting.length === 0) return { outcome: "none" } satisfies SignInResult;
     if (fitting.length > 1) return { outcome: "choose", accounts: fitting } satisfies SignInResult;
@@ -1266,6 +1267,11 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const codes = yield* signInCodes(session, account, key);
   const gate = gatedBy(caller);
   const job = gate && privateSignIns.job(session);
+  // Only a pin ties a run to one sign-in. Other work keeps every login it may use today.
+  const pin = session.scheduledTaskId
+    ? yield* accounts.taskPinOf(session.scheduledTaskId)
+    : undefined;
+  const pinned = pin === "unreadable" || (!!pin && pinBinds(pin, session.projectId));
   if (session.selfJob && !job)
     return yield* new AccountsError({
       reason: "denied",
@@ -1319,7 +1325,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       : {}),
     ...(gate
       ? {
-          strictProfile: true,
+          ...(pinned ? { strictProfile: true } : {}),
           anotherLogin: (url, profileId) =>
             matchingSignIns(rows, url, profileId).some(
               (row) =>
@@ -1330,7 +1336,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
             ),
         }
       : {}),
-    ...((job || session.scheduledTaskId) && bindings?.keyed
+    ...(job && bindings?.keyed
       ? {
           privatePage: (tabId, profileId, profileName) => {
             const allowed = Effect.gen(function* () {
@@ -1350,7 +1356,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
               );
             }).pipe(Effect.orElseSucceed(() => false));
             personal = privateSignIns.protect({
-              ...(job ? { job } : {}),
+              job,
               threadId: invocation.threadId,
               tabId,
               profileName,
@@ -1812,9 +1818,8 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   if (!("tabId" in result)) return result;
   const other =
     !huji &&
-    // A task chose one row in one profile. Retrying a different copy can cross that
-    // boundary even if the two rows belong to the same person.
-    gatedBy(caller) === undefined &&
+    // A pin or a chosen login names one row. Another copy, even of the same person, isn't it.
+    !pinned &&
     !("find" in request.signIn && request.signIn.expected !== undefined) &&
     !fallback &&
     result.outcome === "password-rejected" &&

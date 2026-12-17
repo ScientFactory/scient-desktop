@@ -350,26 +350,41 @@ export function matchingSignIns<A extends SignInRow>(
     );
 }
 
-/** Prefer this profile's sign-ins, then sign-ins with no profile. A person can use a sole other login. */
-function forProfile<A extends SignInRow>(
-  fitting: ReadonlyArray<A>,
-  profileId: string,
-  person: boolean,
-) {
-  if (person && fitting.length === 1) return fitting;
+/** Of a page's rows, the profile's, else those of no profile, else another profile's sole one. */
+function forProfile<A extends SignInRow>(fitting: ReadonlyArray<A>, profileId: string) {
   const inProfile = (id: string | undefined) =>
     fitting.filter(
       ({ details }) => ("profileId" in details ? details.profileId : undefined) === id,
     );
   const own = inProfile(profileId);
-  return own.length ? own : inProfile(undefined);
+  if (own.length) return own;
+  const shared = inProfile(undefined);
+  if (shared.length) return shared;
+  return fitting.length === 1 ? fitting : [];
 }
 
 /** A site must name the saved login. Two absent names are never evidence of identity. */
 export const pageIdentityMatches = (expected: string | undefined, observed: string | undefined) =>
   !!expected?.trim() && !!observed?.trim() && loginUserKey(expected) === loginUserKey(observed);
 
-/** Automatic sign-in never borrows another profile's password, even for a selected account. */
+/**
+ * The page names somebody else. Most sites name nobody, and one that knows an email can still show a
+ * username, so only two names of the same kind can disagree. Anything less is unknown, not wrong.
+ */
+export const pageIdentityContradicts = (
+  expected: string | undefined,
+  observed: string | undefined,
+) => {
+  const [saved, seen] = [expected?.trim().toLowerCase(), observed?.trim().toLowerCase()];
+  return !!saved && !!seen && saved.includes("@") === seen.includes("@") && saved !== seen;
+};
+
+/**
+ * The saved passwords Scient may type on a page in a profile: that profile's, else those of no
+ * profile, else another profile's only when it is the only one for the site, so two people's
+ * sign-ins never mix. More than one means the caller has to choose. A login chosen already
+ * (`expected`) is the only one offered, and never outside its own profile.
+ */
 export function signInsForPage<A extends SignInRow>(
   accounts: ReadonlyArray<A>,
   url: string,
@@ -377,11 +392,9 @@ export function signInsForPage<A extends SignInRow>(
   {
     expected,
     pageUrl = url,
-    person = false,
   }: {
     readonly expected?: AccountSummary["accountId"] | undefined;
     readonly pageUrl?: string;
-    readonly person?: boolean;
   } = {},
 ) {
   const choices = forProfile(
@@ -391,7 +404,12 @@ export function signInsForPage<A extends SignInRow>(
         (expected === undefined || row.accountId === expected),
     ),
     profileId,
-    person && expected === undefined,
+  ).filter(
+    ({ details }) =>
+      expected === undefined ||
+      !("profileId" in details) ||
+      details.profileId === undefined ||
+      details.profileId === profileId,
   );
   // An SSO redirect can change the path. A different saved tenant's exact sign-in path, though,
   // is evidence against typing here, even when the account was found by the original URL.
@@ -405,19 +423,21 @@ export function signInsForPage<A extends SignInRow>(
   return choices.filter((choice) => (loginHere(choice) ?? tenant) === tenant);
 }
 
-/** A person choosing a sign-in on a tab can also use a sole login kept in another profile. */
+/** What the person may sign in with on a tab, by the same profile rule: rows with something to type. */
 export function signInsForTab<A extends SignInRow>(
   accounts: ReadonlyArray<A>,
   url: string,
   profileId: string,
 ) {
-  const fitting = matchingSignIns(accounts, url, profileId).filter(
-    ({ details, secrets }) =>
-      details.kind === "website" &&
-      (secrets.password !== undefined ||
-        (details.username !== undefined && details.origin !== "browser-session")),
+  return forProfile(
+    matchingSignIns(accounts, url, profileId).filter(
+      ({ details, secrets }) =>
+        details.kind === "website" &&
+        (secrets.password !== undefined ||
+          (details.username !== undefined && details.origin !== "browser-session")),
+    ),
+    profileId,
   );
-  return forProfile(fitting, profileId, true);
 }
 
 /** Each choice's label: its username, with where it signs in when two choices share one. */

@@ -193,7 +193,7 @@ const inProfile = (
   },
 });
 
-it.effect("uses the tab's profile's account and never borrows another's sole password", () =>
+it.effect("uses the tab's profile's account, else the only one another profile has", () =>
   Effect.gen(function* () {
     const { result } = yield* run(
       [
@@ -203,9 +203,10 @@ it.effect("uses the tab's profile's account and never borrows another's sole pas
       { returnPage: { identity: "Work" } },
     );
     expect(result?.note).toBe("Signed in with Work.");
-    const only = yield* run([inProfile("acc_fixture2", "Personal", "personal")]);
-    expect(only.result).toBeUndefined();
-    expect(only.resolved).toBe(false);
+    const only = yield* run([inProfile("acc_fixture2", "Personal", "personal")], {
+      returnPage: { identity: "Personal" },
+    });
+    expect(only.result?.note).toBe("Signed in with Personal.");
     const two = yield* run([
       inProfile("acc_fixture2", "Personal", "personal"),
       inProfile("acc_fixture4", "Home", "home"),
@@ -226,9 +227,7 @@ it.effect("uses only the scheduled task's pinned login and stops when its identi
     };
     const other = inProfile("acc_fixture2", "Personal", "default");
     const selected = yield* run([other, account], { pin });
-    expect(selected.navigated).toEqual([
-      { url: requestedUrl, scientPersistentKey: 'task:["task","default"]' },
-    ]);
+    expect(selected.navigated).toEqual([{ url: requestedUrl }]);
     expect(selected.uses[0]?.target).toEqual({ type: "account", accountId: account.accountId });
     expect(selected.result?.note).toBe("Signed in with Fixture.");
     const conflicting = yield* run([account, other], { pin, filled: other.accountId });
@@ -278,24 +277,28 @@ it.effect("does not type a selected login on another tenant's sign-in page", () 
   }),
 );
 
-it.effect(
-  "does not claim success after a failed return, denial, redirect or unverified login",
-  () =>
-    Effect.gen(function* () {
-      for (const options of [
-        { navigationFailed: true },
-        { returnPage: { deniedText: true } },
-        { returnPage: { finalUrl: "https://example.com/another-tenant/report" } },
-        { returnPage: { identity: "other-person" } },
-        { returnPage: { identity: "" } },
-      ]) {
-        const { result, submitted } = yield* run([account], options);
-        expect(submitted).toBe(true);
-        expect(result?.note).toContain("couldn't verify");
-        expect(result?.note).not.toContain("other-person");
-        if (options.returnPage?.identity === "") expect(result?.note).toContain("page opened");
-      }
-    }),
+it.effect("says it signed in, and what the requested page showed after", () =>
+  Effect.gen(function* () {
+    const done = "Signed in with Fixture.";
+    for (const [options, note] of [
+      // Most sites name nobody, and many send a sign-in on to another address.
+      [{ returnPage: { identity: undefined } }, done],
+      [{ returnPage: { finalUrl: "https://example.com/report/today" } }, done],
+      [{ navigationFailed: true }, `${done} The requested page didn't load.`],
+      [{ returnPage: { deniedText: true } }, `${done} The requested page shows access denied.`],
+      [
+        { returnPage: { passwordField: true } },
+        `${done} The requested page still asks for a sign-in.`,
+      ],
+    ] as const) {
+      const { result, submitted } = yield* run([account], options);
+      expect(submitted).toBe(true);
+      expect(result?.note).toBe(note);
+    }
+    const wrong = yield* run([account], { returnPage: { identity: "other-person" } });
+    expect(wrong.result?.note).toContain("couldn't verify");
+    expect(wrong.result?.note).not.toContain("other-person");
+  }),
 );
 
 it.effect("leaves the choice to the agent when several accounts fit", () =>

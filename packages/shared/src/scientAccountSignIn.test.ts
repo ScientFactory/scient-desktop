@@ -8,6 +8,7 @@ import {
   automaticSignInBlocks,
   type AutomaticSignInCaller,
   refusalCounts,
+  pageIdentityContradicts,
   signInChoiceLabels,
   signInHeld,
   signInHoldEnds,
@@ -49,8 +50,7 @@ describe("sign-in choices on a tab", () => {
     // A profile with none of its own gets another profile's only when there is one.
     expect(ids("other")).toEqual([]);
     expect(signInsForTab(rows.slice(0, 1), "https://example.com/x", "other")).toHaveLength(1);
-    // A person may choose the sole password explicitly. Automation never borrows it.
-    expect(signInsForPage(rows.slice(0, 1), "https://example.com/x", "other")).toEqual([]);
+    expect(signInsForPage(rows.slice(0, 1), "https://example.com/x", "other")).toHaveLength(1);
     const labels = signInChoiceLabels(signInsForTab(rows, "https://example.com/x", "work"));
     expect(new Set(labels.values()).size).toBe(2);
     expect(labels.get(id("work-tenant"))).toBe("ada · example.com/t/acme/login");
@@ -67,6 +67,21 @@ describe("sign-in choices on a tab", () => {
     expect(signInsForPage(rows, url, "default", { expected: shared.accountId })).toEqual([shared]);
     expect(signInsForPage(rows, url, "default", { expected: other.accountId })).toEqual([]);
     expect(signInsForPage(rows, url, "default", { expected: id("gone") })).toEqual([]);
+  });
+
+  it("treats a page as the wrong account only when it names somebody else", () => {
+    expect(pageIdentityContradicts("ada@lab.org", "bob@lab.org")).toBe(true);
+    expect(pageIdentityContradicts("ada", "bob")).toBe(true);
+    for (const [saved, seen] of [
+      ["Ada@Lab.org", "ada@lab.org"],
+      ["Ada", "ada"],
+      // A site that accepts an email can still show the username.
+      ["ada@lab.org", "ada"],
+      ["ada", undefined],
+      ["ada", " "],
+      [undefined, "bob"],
+    ])
+      expect(pageIdentityContradicts(saved, seen)).toBe(false);
   });
 
   it("keys attempts by the login identity: one key per login, tenants and other users apart", () => {
