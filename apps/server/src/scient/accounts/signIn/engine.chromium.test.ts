@@ -877,15 +877,27 @@ it.live("HUJI combines the private PIN with a fresh code only on the chosen sign
       await page.evaluate(
         'document.body.insertAdjacentHTML("beforeend", \'<iframe title="reCAPTCHA challenge" srcdoc="check"></iframe>\')',
       );
-      await expect(submit()).resolves.toEqual({ formChanged: true });
+      await expect(submit()).resolves.toEqual({ hujiStop: "challenge" });
       await page.locator("iframe[title]").evaluate((frame) => frame.remove());
+      // A persistent obstruction must not result in a blind click.
+      const submitter = page.locator("#hujicc-captcha-btn-otp");
+      await submitter.evaluate((button) => {
+        button.style.pointerEvents = "none";
+      });
+      await expect(submit()).resolves.toEqual({ hujiStop: "covered" });
+      await submitter.evaluate((button) => {
+        button.style.pointerEvents = "";
+      });
+      await page.locator("#hujicc-otp-password").fill("");
+      await expect(submit()).resolves.toEqual({ hujiStop: "empty" });
+      await page.locator("#hujicc-otp-password").fill("fixture");
       // Hover can itself redraw the submitter between the initial hit test and the press.
-      await page.locator("#hujicc-captcha-btn-otp").evaluate((button) =>
+      await submitter.evaluate((button) =>
         button.addEventListener("mouseenter", () => button.replaceWith(button.cloneNode(true)), {
           once: true,
         }),
       );
-      await expect(submit()).resolves.toEqual({ formChanged: true });
+      await expect(submit()).resolves.toEqual({ hujiStop: "button" });
       expect(await page.title()).toBe("");
       await page.evaluate(`document.addEventListener("click", e => {
         if (e.target.id === "hujicc-captcha-btn-otp" && !e.isTrusted) e.preventDefault();
@@ -979,7 +991,13 @@ it.live("HUJI combines the private PIN with a fresh code only on the chosen sign
             });
           });
           await page.evaluate(`
-            document.querySelectorAll('form').forEach(f => f.hidden = f.id !== 'hujicc-form-sms-request');
+            // On the next visit HUJI restores the OTP pane itself. Its controls
+            // exist before the tab transition and late layout are finished.
+            document.querySelectorAll('form').forEach(f => f.hidden = f.id !== 'codes');
+            const button = document.getElementById('hujicc-captcha-btn-otp');
+            button.style.pointerEvents='none';
+            setTimeout(() => { button.style.pointerEvents='auto'; }, 650);
+            button.addEventListener('mouseenter', () => { button.style.marginLeft='16px'; }, {once:true});
             document.getElementById('hujicc-otp-username').name='user';
             document.getElementById('hujicc-otp-password').name='code';
             document.getElementById('codes').onsubmit=e=>e.stopPropagation();

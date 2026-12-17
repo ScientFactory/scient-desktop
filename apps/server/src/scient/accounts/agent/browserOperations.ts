@@ -336,7 +336,15 @@ const STATIC_REQUESTS = new Set([
 export interface KeyDispatch {
   readonly unanswered?: "in flight" | "silent";
   /** HUJI stopped before the click because the inspected form was no longer available. */
-  readonly formChanged?: true;
+  readonly hujiStop?:
+    | "document"
+    | "button"
+    | "form"
+    | "challenge"
+    | "empty"
+    | "covered"
+    | "moving"
+    | "deadline";
 }
 
 /**
@@ -380,34 +388,46 @@ async function dispatchHuji(
   deadlineMs: number,
 ): Promise<KeyDispatch> {
   const expected = decodeHujiSubmit(input);
-  const locate = async (scroll: boolean) => {
+  type Target = { x: number; y: number } | NonNullable<KeyDispatch["hujiStop"]>;
+  const locate = async (scroll: boolean): Promise<Target> => {
     const remaining = deadlineMs - performance.now();
-    if (remaining <= 0) return null;
+    if (remaining <= 0) return "deadline";
     return evaluateInAccountsWorld(
       cdp,
       `((input) => {
+        if (performance.timeOrigin !== input.document) return "document";
         const button = globalThis.__scientInstances?.elements.get(input.instance)?.deref();
-        if (!button?.isConnected || performance.timeOrigin !== input.document) return null;
+        if (!button?.isConnected) return "button";
         if (input.scroll) button.scrollIntoView({ block: "center", behavior: "instant" });
         const seen = ${hujiDetectionScript};
-        if (!seen.hujiForm || seen.challenge || seen.limited || seen.submitInstance !== input.instance ||
-            seen.submit !== input.selector || button.matches(":disabled") || button.closest('[inert],[aria-disabled="true"]')) return null;
-        if (!document.getElementById("hujicc-otp-username").value || !document.getElementById("hujicc-otp-password").value) return null;
+        if (seen.challenge || seen.limited) return "challenge";
+        if (!seen.hujiForm || seen.submitInstance !== input.instance || seen.submit !== input.selector ||
+            button.matches(":disabled") || button.closest('[inert],[aria-disabled="true"]')) return "form";
+        if (!document.getElementById("hujicc-otp-username").value || !document.getElementById("hujicc-otp-password").value) return "empty";
         const rect = button.getBoundingClientRect();
         const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
-        return button.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+        return button.contains(document.elementFromPoint(x, y)) ? { x, y } : "covered";
       })(${JSON.stringify({ ...expected, scroll })})`,
       Math.min(remaining, 5_000),
     );
   };
-  const point = await locate(true);
-  if (!point || performance.now() >= deadlineMs) return { formChanged: true };
-  await page.mouse.move(point.x, point.y);
-  const current = await locate(false);
-  if (!current || current.x !== point.x || current.y !== point.y || performance.now() >= deadlineMs)
-    return { formChanged: true };
-  await page.mouse.click(current.x, current.y);
-  return {};
+  // The remembered tab can still be moving. Only retry positioning, never the click.
+  // Every read must still find the original document, form and enabled button.
+  for (let attempt = 0; attempt < 6; attempt++) {
+    if (attempt) await page.waitForTimeout(100);
+    const point = await locate(attempt === 0);
+    if (point === "covered" && attempt < 5) continue;
+    if (typeof point === "string") return { hujiStop: point };
+    if (performance.now() >= deadlineMs) return { hujiStop: "deadline" };
+    await page.mouse.move(point.x, point.y);
+    const current = await locate(false);
+    if (typeof current === "string") return { hujiStop: current };
+    if (current.x !== point.x || current.y !== point.y) continue;
+    if (performance.now() >= deadlineMs) return { hujiStop: "deadline" };
+    await page.mouse.click(current.x, current.y);
+    return {};
+  }
+  return { hujiStop: "moving" };
 }
 
 async function dispatchKey(

@@ -765,26 +765,38 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         Effect.orElseSucceed(() => true),
       );
     });
-    let selectedHujiTab = false;
+    let settledHujiTab = false;
     for (let step = 0; step <= MAX_SIGN_IN_STEPS; step++) {
       let { page, timestamp, otpPeriod, continuation } = yield* inspect(step);
       if (
         period &&
         hujiAccount(details) &&
-        !selectedHujiTab &&
+        !settledHujiTab &&
         !submissions.length &&
         !options.handsOff &&
         !options.codeOnly &&
         !page.signedIn &&
         !page.challenge &&
         !page.limited &&
-        page.hujiTab &&
+        (page.hujiTab || page.hujiForm) &&
         page.origin === "https://idp.cc.huji.ac.il"
       ) {
-        selectedHujiTab = true;
-        yield* invoke("evaluate", { expression: selectHujiOtpScript, world: "accounts" }, target);
-        yield* invoke("accountWaitForLoad", { settleMs: 350 }, target);
+        settledHujiTab = true;
+        // HUJI also restores With OTP by itself. Let it finish focusing and
+        // arranging the form before generating the code in either case.
+        const admitted = page;
+        if (page.hujiTab)
+          yield* invoke("evaluate", { expression: selectHujiOtpScript, world: "accounts" }, target);
+        yield* invoke("accountWaitForLoad", { settleMs: 1000 }, target);
         ({ page, timestamp, otpPeriod, continuation } = yield* inspect(step));
+        if (
+          page.origin !== admitted.origin ||
+          page.document !== admitted.document ||
+          (admitted.hujiForm && page.submitInstance !== admitted.submitInstance)
+        ) {
+          yield* Effect.annotateCurrentSpan("huji.submit", "changed-before-fill");
+          return { outcome: "needs-user" as const, message: HUJI_FORM_CHANGED, tabId: target };
+        }
       }
       // Script-submitted logins answer after "load"; a field still on screen is only a
       // rejection once the page has had a few seconds to respond.
@@ -1661,6 +1673,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           current.challenge ||
           current.limited
         ) {
+          yield* Effect.annotateCurrentSpan("huji.submit", "changed-after-fill");
           if ((yield* clearTyped(filled)).length > 0) cleanupFailed = true;
           filled = [];
           return { outcome: "needs-user" as const, message: HUJI_FORM_CHANGED, tabId: target };
@@ -1696,12 +1709,17 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           ? send<KeyDispatch | undefined>("click", { selector: action.submit, ...keySend }, target)
           : send<KeyDispatch | undefined>("press", { key: "Enter", ...keySend }, target)
       ).pipe(Effect.result);
+      if (hujiSubmit)
+        yield* Effect.annotateCurrentSpan(
+          "huji.submit",
+          Result.isFailure(sent) ? "unconfirmed" : (sent.success?.hujiStop ?? "clicked"),
+        );
       if (hujiSubmit && Result.isFailure(sent)) {
         // The click may have reached HUJI. Keep its tab protected and never retry the submission.
         submissions.at(-1)!.unanswered = true;
         return leftWithSite();
       }
-      if (Result.isFailure(sent) || sent.success?.formChanged) {
+      if (Result.isFailure(sent) || sent.success?.hujiStop) {
         if (Result.isFailure(sent) && !keyField) return yield* sent.failure;
         if ((yield* clearTyped(filled)).length > 0) cleanupFailed = true;
         filled = [];
