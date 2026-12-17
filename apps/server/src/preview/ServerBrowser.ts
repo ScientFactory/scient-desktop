@@ -1677,7 +1677,7 @@ const make = Effect.gen(function* () {
     const scope = await runPromise(Scope.make());
     try {
       // SCIENT-FORK:START — Track only this connection's CDP input.
-      const activity = new BrowserActivity({ desktop: true });
+      const activity = new BrowserActivity();
       const endpoint = await runPromise(
         desktopChannel
           .endpoint({ threadId: snapshot.threadId, tabId: snapshot.tabId }, activity)

@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { chromium, type Page } from "playwright-core";
+import { chromium, type CDPSession, type Page } from "playwright-core";
 import { BrowserControlInterrupted, SessionControl } from "../../preview/SessionControl.ts";
 import { type as typeText } from "../../preview/ServerBrowserPage.ts";
 import { BrowserActivity } from "./BrowserActivity.ts";
@@ -319,6 +319,66 @@ it("does not count a drag's drop or a shortcut's cut as a second human press", a
   }
 });
 
+/** A page's reports, made by hand: what kind of input, and when the page says it happened. */
+const reporting = async () => {
+  const { human } = tab();
+  const stop = new AbortController();
+  const listeners: Array<(event: { name: string; payload: string }) => void> = [];
+  const cdp = {
+    on: (event: string, run: (typeof listeners)[number]) => {
+      if (event === "Runtime.bindingCalled") listeners.push(run);
+      return { off: () => {} };
+    },
+    send: async () => undefined,
+  } as unknown as CDPSession;
+  const page = { frames: () => [], on: () => {}, off: () => {} } as unknown as Page;
+  const activity = new BrowserActivity();
+  await activity.watch(page, cdp, human, stop.signal);
+  const send = (method: string, type: string, id?: number) =>
+    Number(activity.command(method, { type }, id).timestamp) * 1_000;
+  return {
+    human,
+    activity,
+    stop: () => stop.abort(),
+    key: (id?: number) => send("Input.dispatchKeyEvent", "keyDown", id),
+    click: () => send("Input.dispatchMouseEvent", "mousePressed"),
+    report: (kind: string, stamp: number) => {
+      const payload = JSON.stringify([kind, stamp, true, false]);
+      for (const run of listeners) run({ name: "__scientBrowserActivity", payload });
+    },
+  };
+};
+
+// regression: a key whose event came after its release, a millisecond late, read as a person's. The
+// agent's password was cut short and the wrong one was sent.
+it("takes a late or wrongly dated event for the press it answers, and only that one", async () => {
+  const { human, activity, key, click, report, stop } = await reporting();
+  const first = key();
+  activity.command("Input.dispatchKeyEvent", { type: "keyUp" });
+  const second = key();
+  report("keydown", first + 1.2);
+  report("keydown", second + 40);
+  // The page's clock is eight hours behind after the computer slept.
+  report("pointerdown", click() - 8 * 3_600_000);
+  expect(human.paused).toBe(false);
+  // A refused key answers nothing, so the next one is the person's.
+  const refused = key(7);
+  activity.answered(JSON.stringify({ id: 7, error: { message: "refused" } }));
+  report("keydown", refused + 2);
+  expect(human.paused).toBe(true);
+  stop();
+});
+
+it("a person's press while the agent's is on its way still pauses the tab", async () => {
+  const { human, key, report, stop } = await reporting();
+  const sent = key();
+  report("keydown", sent + 5);
+  expect(human.paused).toBe(false);
+  report("keydown", sent + 6);
+  expect(human.paused).toBe(true);
+  stop();
+});
+
 it("distinguishes individual relay presses from real trusted input in a loaded page and after navigation", async () => {
   const browser = await chromium.launch({ headless: true });
   const stop = new AbortController();
@@ -326,7 +386,7 @@ it("distinguishes individual relay presses from real trusted input in a loaded p
     const page = await browser.newPage();
     const cdp = await page.context().newCDPSession(page);
     const { human, advance } = tab();
-    const activity = new BrowserActivity({ desktop: true });
+    const activity = new BrowserActivity();
     const url = "data:text/html,<input autofocus><p>Elsewhere</p>";
     await page.goto(url);
     await activity.watch(page, cdp, human, stop.signal);

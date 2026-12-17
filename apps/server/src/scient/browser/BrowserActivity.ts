@@ -102,27 +102,23 @@ const PRELOAD = `(() => {
 
 type Dispatch = { kind: "keydown" | "pointerdown"; stamp: number; id?: number };
 
+/** How long a dispatched press can wait for its event, so a busy computer isn't a person. */
+const ECHO_MS = 3_000;
+
 /** One instance per debugger connection. Both the installed Chrome relay and the
  * desktop WebSocket see the actual Playwright dispatches, including individual keys.
  */
 export class BrowserActivity {
   private human?: HumanControl;
   private readonly sent: Dispatch[] = [];
-  private readonly desktop: boolean;
   private assertWritable: () => void = () => this.human?.assertWritable();
   private acceptsInput: () => boolean = () => true;
-  private pendingKey: Dispatch | undefined;
-
-  constructor(options: { desktop?: boolean } = {}) {
-    this.desktop = options.desktop === true;
-  }
 
   get paused() {
     return this.human?.paused === true;
   }
 
   leave() {
-    this.pendingKey = undefined;
     if (this.acceptsInput()) this.human?.leave();
   }
 
@@ -157,14 +153,12 @@ export class BrowserActivity {
     }
   }
 
-  /** A key the page refused leaves no event behind, so the next key is the person's. */
+  /** A press the page refused leaves no event behind, so the next one is the person's. */
   answered(raw: string) {
-    const key = this.pendingKey;
-    if (key?.id === undefined || !raw.includes('"error"')) return;
+    if (!this.sent.length || !raw.includes('"error"')) return;
     const answer = JSON.parse(raw) as { id?: number; error?: unknown };
-    if (answer.id !== key.id || !answer.error) return;
-    this.pendingKey = undefined;
-    const index = this.sent.indexOf(key);
+    if (answer.id === undefined || !answer.error) return;
+    const index = this.sent.findIndex((item) => item.id === answer.id);
     if (index >= 0) this.sent.splice(index, 1);
   }
 
@@ -178,7 +172,6 @@ export class BrowserActivity {
       method === "Page.navigate"
     )
       this.assertWritable();
-    if (type === "keyUp") this.pendingKey = undefined;
     const kind =
       method === "Input.dispatchKeyEvent" && (type === "rawKeyDown" || type === "keyDown")
         ? "keydown"
@@ -187,24 +180,22 @@ export class BrowserActivity {
           : undefined;
     if (!kind) return params;
     const stamp = Date.now();
-    const dispatch: Dispatch = { kind, stamp, ...(id === undefined ? {} : { id }) };
-    if (this.desktop && kind === "keydown") this.pendingKey = dispatch;
-    this.sent.push(dispatch);
+    this.sent.push({ kind, stamp, ...(id === undefined ? {} : { id }) });
     if (this.sent.length > 16) this.sent.shift();
     return { ...params, timestamp: stamp / 1_000 };
   }
 
+  // Each press accounts for one event. The clocks can disagree (sendInputEvent carries no time, and
+  // sleep drifts them), so the oldest press still waiting takes an undated one. A person's press
+  // taken that way leaves the agent's own over, which still pauses the tab.
   private echoed(kind: string, stamp: number) {
-    let index = this.sent.findIndex(
+    const recent = Date.now() - ECHO_MS;
+    while (this.sent[0] && this.sent[0].stamp < recent) this.sent.shift();
+    const exact = this.sent.findIndex(
       (item) => item.kind === kind && Math.abs(item.stamp - stamp) < 1,
     );
-    // GuestInput sends a key to an unfocused webview with Electron's sendInputEvent.
-    // That route cannot carry a timestamp. Consume just one expected key, never a pointer.
-    const key = this.pendingKey;
-    if (index < 0 && key && kind === "keydown" && stamp >= key.stamp && stamp - key.stamp < 1_000)
-      index = this.sent.indexOf(key);
+    const index = exact >= 0 ? exact : this.sent.findIndex((item) => item.kind === kind);
     if (index < 0) return false;
-    if (this.sent[index] === key) this.pendingKey = undefined;
     this.sent.splice(index, 1);
     return true;
   }
@@ -331,7 +322,6 @@ export class BrowserActivity {
         sessions.clear();
         children.clear();
         this.sent.length = 0;
-        this.pendingKey = undefined;
       },
       { once: true },
     );
