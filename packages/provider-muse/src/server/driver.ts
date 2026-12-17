@@ -312,6 +312,8 @@ export const makeMuseDriver = <Requirements = never, Extension extends object = 
     });
     const textGeneration = yield* makeLazyProviderTextGeneration({
       driver: DRIVER_KIND,
+      // SCIENT-FORK: the loaded Muse text generation writes podcast scripts.
+      podcastText: true,
       load: Effect.promise(() => import("./textGeneration.ts")).pipe(
         Effect.flatMap(({ makeMuseTextGeneration }) =>
           makeMuseTextGeneration(effectiveConfig, {
