@@ -47,7 +47,7 @@ import {
   profileScientData,
 } from "./dataHandlers.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
-import { computeTranscript, computeTranscriptFigures } from "./computeTranscript.ts";
+import { computeTranscript, prepareTranscript } from "./computeTranscript.ts";
 import { fileSessionLanguage, matchSavedScript } from "./savedScriptMatch.ts";
 import { exportScientResults, verifyScientResults } from "./handoffHandlers.ts";
 import {
@@ -216,7 +216,8 @@ const describeRun = Effect.fn("ScientComputeToolkit.describeRun")(function* (
     .listOutputs({ cwd: scope.cwd, sessionId: session.sessionId, executionId })
     .pipe(Effect.mapError(computeFailed));
   // Read figures before writing the text, so its numbers match the images actually attached.
-  const figures = computeTranscriptFigures(outputs);
+  const prepared = prepareTranscript(outputs);
+  const { figures } = prepared;
   const attached = figures.map(() => false);
   const images: ComputeToolImage[] = [];
   if (includeImages) {
@@ -241,7 +242,7 @@ const describeRun = Effect.fn("ScientComputeToolkit.describeRun")(function* (
       });
     }
   }
-  const transcript = computeTranscript(outputs, { attached, corruptLineCount });
+  const transcript = computeTranscript(prepared, { attached, corruptLineCount });
   const result = execution.result;
   const run: ComputeToolRun = {
     run: executionId,

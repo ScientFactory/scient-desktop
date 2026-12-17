@@ -1,7 +1,7 @@
 import type { ComputeOutput } from "@scientfactory/compute";
 import { describe, expect, it } from "@effect/vitest";
 
-import { computeTranscript, computeTranscriptFigures } from "./computeTranscript.ts";
+import { computeTranscript, prepareTranscript } from "./computeTranscript.ts";
 
 let sequence = 0;
 const fact = (output: Record<string, unknown>) =>
@@ -45,7 +45,7 @@ describe("computeTranscript", () => {
 
   it("numbers figures by attachment, so a skipped one does not shift the rest", () => {
     const outputs = [png("hash-a"), png("hash-b"), png("hash-c")];
-    expect(computeTranscriptFigures(outputs).map((figure) => figure.contentHash)).toEqual([
+    expect(prepareTranscript(outputs).figures.map((figure) => figure.contentHash)).toEqual([
       "hash-a",
       "hash-b",
       "hash-c",
