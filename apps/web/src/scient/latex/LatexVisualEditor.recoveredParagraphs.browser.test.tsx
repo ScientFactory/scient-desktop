@@ -211,7 +211,7 @@ describe("a retained draft parked over a changed file", () => {
     }
   });
 
-  it("keeps a comment on its paragraph break as nearby text moves", () => {
+  it("keeps authored breaks and their comments as nearby text moves", () => {
     using _cleanup = { [Symbol.dispose]: clear };
     const breaks = "\\par\n\n\\par % note";
     const source = ITEM(`A.\n\n${breaks}\n\nB.\n\nC.`);
@@ -222,10 +222,18 @@ describe("a retained draft parked over a changed file", () => {
         blocks[3] = paragraph("B2.");
         blocks.unshift(paragraph("New."));
       }, `New.\n\nA.\n\n${breaks}\n\nB2.\n\nC.`);
-      check((blocks) => {
-        blocks.shift();
-        blocks.push(paragraph("New."));
-      }, `${breaks}\n\nB.\n\nC.\n\nNew.`);
+      for (const note of ["", " % note"]) {
+        const pair = `\\par\n\n\\par${note}`;
+        const moved = park(
+          ITEM(`A.\n\n${pair}\n\nB.\n\nC.`),
+          (blocks) => {
+            blocks.shift();
+            blocks.push(paragraph("New."));
+          },
+          end,
+        );
+        expect(moved?.source).toBe(ITEM(`${pair}\n\nB.\n\nC.\n\nNew.`).replaceAll("\n", end));
+      }
       check((blocks) => {
         blocks[0] = paragraph("A.B.");
         blocks.splice(3, 1);

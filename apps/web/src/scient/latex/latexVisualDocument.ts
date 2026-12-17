@@ -12338,7 +12338,22 @@ function serializeLosslessList(
               ),
             }
           : own;
+      // Positional patches can turn a break moved into the first slot into a blank
+      // line, or leave a break's comment behind. Use the child writer below instead.
+      const movedBreak =
+        !part &&
+        origins?.at.length === projected.blocks.length &&
+        origins.at.some((old, at) => {
+          if (old === null || old === at) return false;
+          const block = projected.blocks[old];
+          return (
+            block &&
+            /^\\par(?:\{\})?$/u.test(block.source) &&
+            (at === 0 || /^[ \t]*%/u.test(body.slice(block.to)))
+          );
+        });
       const changed =
+        !movedBreak &&
         opening !== null &&
         (part ||
           latexVisualNodeSignature({ type: "doc", content: oldChildren }) ===
@@ -14700,20 +14715,6 @@ function planLatexVisualDocumentChange(
   const sourceGaps = oldChanged
     .slice(1)
     .map((block, index) => source.slice(oldChanged[index]!.to, block.from));
-  // Equal-length rewrites patch blocks by position and leave every gap in place.
-  // If that would detach a comment, let the item's writer use its child origins.
-  if (
-    !resized &&
-    sourceGaps.length > 0 &&
-    origins?.at.some(
-      (old, at) =>
-        old !== null &&
-        old !== at &&
-        /^[ \t]*%/u.test(sourceGaps[old - prefix] ?? "") &&
-        /^\\par(?:\{\})?$/u.test(previous[old]!.source),
-    )
-  )
-    return null;
   const hasContentsGap = sourceGaps.some((gap) => {
     const at = findDelimiter(gap, "\\addcontentsline", 0);
     return at >= 0 && contentsEntry(gap, at) !== null;
