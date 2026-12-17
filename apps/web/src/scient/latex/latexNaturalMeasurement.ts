@@ -59,6 +59,23 @@ export function naturalTextLines(
   });
 }
 
+/** Reveal a bounded run for one synchronous layout. Restore it before the next paint. */
+export function withVisibleBlocks<T>(view: EditorView, blocks: HTMLElement[], read: () => T): T {
+  const observer = (view as EditorView & { domObserver: { stop(): void; start(): void } })
+    .domObserver;
+  const previous = blocks.map((block) => block.style.contentVisibility);
+  observer.stop();
+  try {
+    for (const block of blocks) block.style.contentVisibility = "visible";
+    return read();
+  } finally {
+    blocks.forEach((block, index) => {
+      block.style.contentVisibility = previous[index]!;
+    });
+    observer.start();
+  }
+}
+
 /** Read natural content without page gaps, admitting fields or changing selection. */
 export function measureNatural<T>(
   view: EditorView,
@@ -77,6 +94,7 @@ export function measureNatural<T>(
         (node, offset) => view.posAtDOM(node, offset),
         (element) => (element instanceof HTMLElement ? element : undefined),
       );
+    if (original.style.contentVisibility === "visible") return read();
     const selection = original.ownerDocument.getSelection();
     if (
       selection?.isCollapsed &&
@@ -84,18 +102,7 @@ export function measureNatural<T>(
       original.checkVisibility?.({ contentVisibilityAuto: true }) === true
     )
       return read();
-    const observer = (view as EditorView & { domObserver: { stop(): void; start(): void } })
-      .domObserver;
-    const visibility = original.style.contentVisibility;
-    observer.stop();
-    try {
-      original.style.contentVisibility = "visible";
-      return read();
-    } finally {
-      if (visibility) original.style.contentVisibility = visibility;
-      else original.style.removeProperty("content-visibility");
-      observer.start();
-    }
+    return withVisibleBlocks(view, [original], read);
   }
   const document = original.ownerDocument;
   const positions = new WeakMap<globalThis.Node, number>();
@@ -161,7 +168,6 @@ export function measureNatural<T>(
     }
     copy.style.removeProperty("--scient-paged-top");
     copy.style.removeProperty("--scient-paged-left");
-    copy.style.removeProperty("--scient-paged-display-shrink");
     copy.style.removeProperty("--scient-paged-flow-offset");
     copy.classList.remove("scient-paged-line", "scient-paged-part", "scient-paged-hyphen");
     if (node instanceof HTMLTextAreaElement && node.closest("figcaption")) {

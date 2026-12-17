@@ -7,6 +7,7 @@ import {
   measureNatural,
   naturalTextLines,
   resetNaturalMeasurement,
+  withVisibleBlocks,
 } from "./latexNaturalMeasurement";
 import { planPagedFlow, type PagedPlan, type PagedUnit } from "./latexPagedFlow";
 import {
@@ -88,7 +89,6 @@ function measured(
     !entry.region &&
     (node.type.name !== "paragraph" || element.checkVisibility({ contentVisibilityAuto: true })) &&
     !followsRunIn &&
-    !element.style.getPropertyValue("--scient-paged-display-shrink") &&
     !element.querySelector(
       ".scient-latex-pagination-gap,.scient-paged-line,.scient-paged-hyphen,[data-paged-repeat],math-field",
     ) &&
@@ -610,15 +610,6 @@ export const LatexPagedPresentation = Extension.create<{
           let cachedProfile = "";
           let publishedPreamble: string | undefined;
           let cache = new WeakMap<DocumentNode, Measurement>();
-          let frozenHeights = new WeakMap<object, number>();
-          let frozenUnits = new WeakMap<PagedUnit, PagedUnit>();
-          const stableUnit = (unit: PagedUnit) => {
-            const height = frozenHeights.get(unit.key);
-            if (height === undefined || !unit.shrink) return unit;
-            let stable = frozenUnits.get(unit);
-            if (!stable) frozenUnits.set(unit, (stable = { ...unit, height, shrink: 0 }));
-            return stable;
-          };
           const adjusted = new WeakMap<PagedUnit, Map<string, PagedUnit>>();
           const transitions = new WeakMap<HTMLElement, { start: PagedUnit; end: PagedUnit }>();
           const layer = document.createElement("div");
@@ -703,8 +694,6 @@ export const LatexPagedPresentation = Extension.create<{
               cachedProfile = context;
               cache = new WeakMap();
               measuredElements = new WeakMap();
-              frozenHeights = new WeakMap();
-              frozenUnits = new WeakMap();
               previousPlan = undefined;
             }
             const dimensions = {
@@ -801,7 +790,7 @@ export const LatexPagedPresentation = Extension.create<{
                 )
                   flowChanged(position);
                 // Typing within an existing line changes source offsets, but
-                // not its flow unit. Keep that identity so the incremental
+                // not its flow unit. Keep that identity so the
                 // planner and the presentation can both reuse the line.
                 if (
                   node.type.name === "paragraph" &&
@@ -889,10 +878,44 @@ export const LatexPagedPresentation = Extension.create<{
                 deadline = performance.now() + 6;
               }
             };
-            for (const node of doc.content.content) {
-              yield* collectEntry(node, offset, previousNode);
-              offset += node.nodeSize;
-              previousNode = node;
+            const blocks = doc.content.content;
+            for (let index = 0; index < blocks.length;) {
+              // On first layout each reveal used to force the browser to lay out
+              // the entire paper. Read adjacent prose and equations together.
+              const run: HTMLElement[] = [];
+              while (run.length < 16 && index + run.length < blocks.length) {
+                const block = blocks[index + run.length]!;
+                const element = elements.get(block);
+                if (
+                  !element ||
+                  cache.has(block) ||
+                  (block.type.name !== "paragraph" && block.type.name !== "latexDisplayMath") ||
+                  element.style.contentVisibility ||
+                  element.contains(document.getSelection()?.anchorNode ?? null)
+                )
+                  break;
+                run.push(element);
+              }
+              if (run.length < 2) {
+                const node = blocks[index++]!;
+                yield* collectEntry(node, offset, previousNode);
+                offset += node.nodeSize;
+                previousNode = node;
+                continue;
+              }
+              withVisibleBlocks(view, run, () => {
+                const end = index + run.length;
+                while (index < end) {
+                  const node = blocks[index++]!;
+                  add(node, offset, undefined, previousNode);
+                  offset += node.nodeSize;
+                  previousNode = node;
+                }
+              });
+              if (performance.now() > deadline) {
+                yield;
+                deadline = performance.now() + 6;
+              }
             }
             const units: PagedUnit[] = [];
             const owners: ({ entry: Entry; part: Part } | null)[] = [];
@@ -944,11 +967,11 @@ export const LatexPagedPresentation = Extension.create<{
                 units.push(
                   index === 0
                     ? gaps(
-                        stableUnit(part.unit),
+                        part.unit,
                         gap,
                         elasticGap ? Math.min(gap, (shrinkPoints * 96) / 72.27) : 0,
                       )
-                    : stableUnit(part.unit),
+                    : part.unit,
                 );
                 owners.push({ entry, part });
               });
@@ -1021,8 +1044,7 @@ export const LatexPagedPresentation = Extension.create<{
               previousPlan &&
               flowChangedFrom === Infinity &&
               publishedPreamble === setup.slice(0, latexPreambleEnd(setup)) &&
-              units.length === previousPlan.units.length &&
-              units.every((unit, index) => unit === previousPlan!.units[index])
+              virtualPlan === previousPlan
             ) {
               let partIndex = 0;
               const unchanged = owners.every((owner, index) => {
@@ -1092,7 +1114,12 @@ export const LatexPagedPresentation = Extension.create<{
               )
                 reusable.add(entry);
             }
-            const previousDecorations = latexPagedKey.getState(view.state)?.decorations;
+            // Placements visit source blocks in order. Index their old decorations
+            // once instead of searching the full set for every retained block.
+            const previousDecorations = (presentation?.decorations.find() ?? []).sort(
+              (a, b) => a.from - b.from,
+            );
+            let decorationIndex = 0;
             const fragments = new Map<Entry, Set<string>>();
             plan.placements.forEach((placement, index) => {
               const entry = owners[index]?.entry;
@@ -1134,13 +1161,13 @@ export const LatexPagedPresentation = Extension.create<{
               );
               displacement += height;
             };
-            const oldGaps = (latexPagedKey.getState(view.state)?.decorations.find() ?? [])
-              .filter((decoration) => typeof decoration.spec.pagedHeight === "number")
-              .sort((a, b) => a.from - b.from);
+            const oldGaps = previousDecorations.filter(
+              (decoration) => typeof decoration.spec.pagedHeight === "number",
+            );
             // Read-back positions drift by fractions of a pixel. Within the 1 px that
             // needs no spacer, keep each published one so the layout settles.
             const published = new Map<number, number>();
-            for (const decoration of previousDecorations?.find() ?? []) {
+            for (const decoration of previousDecorations) {
               const height: unknown =
                 decoration.spec.pagedHeight ?? decoration.spec.latexFlowOffset;
               if (typeof height === "number") published.set(decoration.from, height);
@@ -1192,16 +1219,8 @@ export const LatexPagedPresentation = Extension.create<{
                   entry.element.setAttribute("data-short-display", "true");
                 else entry.element.removeAttribute("data-short-display");
                 const internal = gapsByEntry.get(entry)?.internal ?? 0;
-                const shrink =
-                  2 *
-                  (parseFloat(
-                    entry.element.style.getPropertyValue("--scient-paged-display-shrink"),
-                  ) || 0);
                 const repeated = repeatedHeights.get(entry) ?? 0;
-                reserveBlockSize(
-                  entry.element,
-                  entry.measurement.height + internal + repeated - shrink,
-                );
+                reserveBlockSize(entry.element, entry.measurement.height + internal + repeated);
               }
             } finally {
               measurementObserver.start();
@@ -1209,7 +1228,6 @@ export const LatexPagedPresentation = Extension.create<{
             let oldGapIndex = 0,
               oldGapHeight = 0,
               oldTableHeight = 0,
-              oldCompressedHeight = 0,
               regionDelta = 0,
               spacingShift = 0;
             let lastEntry: Entry | undefined;
@@ -1248,11 +1266,6 @@ export const LatexPagedPresentation = Extension.create<{
               let origin = offsets.get(entry);
               if (!origin) {
                 if (lastEntry) {
-                  oldCompressedHeight +=
-                    2 *
-                    (parseFloat(
-                      lastEntry.element.style.getPropertyValue("--scient-paged-display-shrink"),
-                    ) || 0);
                   oldTableHeight += repeatedHeights.get(lastEntry) ?? 0;
                   if (lastEntry.region && lastEntry.region !== entry.region) {
                     const previousBounds = regionBounds.get(lastEntry.region)!;
@@ -1271,7 +1284,6 @@ export const LatexPagedPresentation = Extension.create<{
                   : (entry.element.getBoundingClientRect().top - rootTop) / scale -
                     oldGapHeight -
                     oldTableHeight +
-                    oldCompressedHeight +
                     regionDelta +
                     spacingShift -
                     (parseFloat(
@@ -1294,15 +1306,14 @@ export const LatexPagedPresentation = Extension.create<{
                 };
                 offsets.set(entry, origin);
                 if (reusable.has(entry)) {
-                  decorations.push(
-                    ...(previousDecorations
-                      ?.find(entry.position, entry.position + entry.node.nodeSize)
-                      .filter(
-                        (decoration) =>
-                          decoration.from >= entry.position &&
-                          decoration.from < entry.position + entry.node.nodeSize,
-                      ) ?? []),
-                  );
+                  const end = entry.position + entry.node.nodeSize;
+                  while (
+                    decorationIndex < previousDecorations.length &&
+                    previousDecorations[decorationIndex]!.from < end
+                  ) {
+                    const decoration = previousDecorations[decorationIndex++]!;
+                    if (decoration.from >= entry.position) decorations.push(decoration);
+                  }
                 }
                 if (shortDisplays.has(entry) && !reusable.has(entry))
                   decorations.push(
@@ -1323,13 +1334,6 @@ export const LatexPagedPresentation = Extension.create<{
                         { latexShortDisplay: true },
                       ),
                     );
-                const compressed = part.unit.height - placement.height;
-                if (compressed > 0.01 && !reusable.has(entry))
-                  decorations.push(
-                    Decoration.node(entry.position, entry.position + entry.node.nodeSize, {
-                      style: `--scient-paged-display-shrink:${compressed / 2}px;`,
-                    }),
-                  );
                 if (entry.measurement.wordSpacing !== undefined && !reusable.has(entry))
                   decorations.push(
                     Decoration.node(entry.position, entry.position + entry.node.nodeSize, {
@@ -1493,21 +1497,11 @@ export const LatexPagedPresentation = Extension.create<{
                 } satisfies Presentation)
                 .setMeta("addToHistory", false),
             );
-            plan.units.forEach((unit, index) => {
-              if (unit.shrink) frozenHeights.set(unit.key, plan.placements[index]!.height);
-            });
             previousPlacements = new WeakMap();
             plan.units.forEach((unit, index) =>
               previousPlacements.set(unit.key, plan.placements[index]!),
             );
-            previousPlan = {
-              ...virtualPlan,
-              units: virtualPlan.units.map(stableUnit),
-              placements: virtualPlan.placements.map((part) => ({
-                ...part,
-                after: { ...part.after, elastic: false },
-              })),
-            };
+            previousPlan = virtualPlan;
             publishedPreamble = setup.slice(0, latexPreambleEnd(setup));
             // The generated note rows keep their original return-to-marker handlers.
             const noteGroups = new Map<string, typeof notes>();
@@ -1869,8 +1863,7 @@ export const LatexPagedPresentation = Extension.create<{
             resetNaturalMeasurement(view);
             cache = new WeakMap();
             measuredElements = new WeakMap();
-            frozenHeights = new WeakMap();
-            frozenUnits = new WeakMap();
+            previousPlan = undefined;
             schedule();
           };
           document.fonts?.addEventListener("loadingdone", configurationChanged, { signal });
@@ -1879,12 +1872,7 @@ export const LatexPagedPresentation = Extension.create<{
             const width = view.dom.offsetWidth;
             if (layer.dataset.width === String(width)) return;
             layer.dataset.width = String(width);
-            cache = new WeakMap();
-            measuredElements = new WeakMap();
-            frozenHeights = new WeakMap();
-            frozenUnits = new WeakMap();
-            resetNaturalMeasurement(view);
-            schedule();
+            configurationChanged();
           });
           if (!fontsReady)
             Promise.all(mathFonts.map((face) => face.load().catch(() => undefined))).then(() => {

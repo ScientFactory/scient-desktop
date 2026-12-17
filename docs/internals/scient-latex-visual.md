@@ -106,7 +106,7 @@ all editing behavior lives in one file.
 | Math boundary                | [`LatexMathField.tsx`](../../apps/web/src/scient/latex/LatexMathField.tsx), `mathLiveSelection.ts`, `mathSelectionSession.ts`                                                                                                                                    | Structured native math input, adapters, local drafts, selection and publication.                                       |
 | Reading math                 | [`mathReadingNodeView.ts`](../../apps/web/src/scient/latex/mathReadingNodeView.ts), [`mathReadingPreview.ts`](../../apps/web/src/scient/latex/mathReadingPreview.ts), `mathFieldPool.ts`                                                                         | Passive markup, explicit field activation, worker/caching and guarded field suspension.                                |
 | Selection                    | [`latexSelectionSession.ts`](../../apps/web/src/scient/latex/latexSelectionSession.ts), `latexObjectSelection.ts`, `latexVisualSelection.ts`                                                                                                                     | Participant ownership, retained menu state, nested/document handoff and source-backed captures.                        |
-| Paper                        | [`latexPagedPresentation.ts`](../../apps/web/src/scient/latex/latexPagedPresentation.ts), [`latexPagedFlow.ts`](../../apps/web/src/scient/latex/latexPagedFlow.ts), `latexNaturalMeasurement.ts`, `latexPagedGeometry.ts`                                        | Measurement, incremental page/column plan, decorations and geometry.                                                   |
+| Paper                        | [`latexPagedPresentation.ts`](../../apps/web/src/scient/latex/latexPagedPresentation.ts), [`latexPagedFlow.ts`](../../apps/web/src/scient/latex/latexPagedFlow.ts), `latexNaturalMeasurement.ts`, `latexPagedGeometry.ts`                                        | Measurement, page and column planning, decorations and geometry.                                                       |
 | Reading continuity           | [`latexReadingAnchor.ts`](../../apps/web/src/scient/latex/latexReadingAnchor.ts), [`latexReadingPosition.ts`](../../apps/web/src/scient/latex/latexReadingPosition.ts)                                                                                           | Resize correction and session-local reopening position.                                                                |
 | Writing chrome               | [`writing/`](../../apps/web/src/scient/writing/)                                                                                                                                                                                                                 | Shared bars, names, icons, Insert primitives, find bar, reader controls and footer; editors retain their own commands. |
 | Preparation and saving       | [`prepareLatexDocument.ts`](../../apps/web/src/scient/latex/prepareLatexDocument.ts), `latexDocumentInputs.ts`, shared document sessions                                                                                                                         | Settle input, discover relevant sources, flush owners and recheck preparation before build/export.                     |
@@ -1994,8 +1994,17 @@ not repeatedly revealed just to measure it. Math fonts precede initial planning;
 formula/image/font completion invalidates affected measurements. Cached heights
 and immutable-node measurements survive cancelled batches when still valid.
 
-`latexPagedFlow.ts` checkpoints continuation state and backs up affected keep
-and elastic groups before reusing an equal suffix.
+On a cold pass, Visual reveals up to 16 adjacent paragraphs and display
+equations together, measures them and restores their visibility before
+yielding. This avoids a separate browser layout for every reveal. The selection
+anchor stays out of that batch. Blocks that need a copy still use one.
+
+`latexPagedFlow.ts` reuses a plan only when the paper dimensions and every
+measured unit are unchanged. Otherwise it places the units again using cached
+measurements. A deletion at the end can move an earlier heading, change elastic
+gaps or release space into a vertical fill. The planner checks its six
+millisecond budget every 128 units. Presentation can still reuse decorations
+where the geometry agrees.
 
 Interword shrink published in a pass changes its paragraph's height only once it
 applies, after the following origins are read from the DOM; `latexSpacingShift`
@@ -2003,8 +2012,6 @@ measures that change on the live paragraph and adds it to every later origin. Di
 within a bounded allowance rather than scaling the formula. Global profile
 changes invalidate measurements. Work yields in batches, rejects obsolete
 generations, waits through composition and skips panes without usable geometry.
-The suffix-deletion counterexample below shows that incremental equality is not
-complete under every edit.
 
 Paper dimensions are inches converted to CSS pixels at 96 per inch; typography
 starts from TeX-point/source profile values. Supported class/package geometry,
@@ -2465,7 +2472,7 @@ this owner records the contract a maintainer must not overstate.
 | Reader/parser setup       | October 2026 model cases showed `newif` affecting heading-macro detection, a percent-comment brace breaking a minipage width, and block-local object serialization missing needed root declarations. Other private readers mask comments before parsing; duplication alone is not a demonstrated defect in all of them. |
 | Deep projection           | An October 2026 Node model with 5,000 nested groups in roughly 10,000 characters threw RangeError below the mounted 12,000-character synchronous threshold. Exact browser limits/recovery need separate qualification.                                                                                                  |
 | Source/history exactness  | Explicit source steps retain physical inverses; general coalesced typing can reconstruct through the adapter. A full mounted byte-restoration matrix has not been established.                                                                                                                                          |
-| Incremental pagination    | October 2026 pure-planner reproductions found a stale keep-with-next break after suffix deletion and incomplete column-transition/newpage/clearpage semantics. Rendered/compiled comparisons remain separate.                                                                                                           |
+| Pagination                | Deleting the last line now replans heading placement, elastic gaps and vertical fill. Browser column transitions and explicit page breaks still approximate TeX. A matching flow plan does not prove that the PDF has the same layout.                                                                                  |
 | Footnotes                 | Whole-note allocation has no general oversized-note fragmentation; October 2026 model allocation demonstrated that limit. Minipage notes and custom counter behavior also remain incomplete.                                                                                                                            |
 | Reading continuity        | Progressive reopening and explicit zoom cancellation have prior passing Chromium evidence after `05468a46eb`; outer-scroller cancellation remains a source-only residual risk.                                                                                                                                          |
 | Input staging             | Current admission code suppresses paste/drop/IME before a native field is ready. Eligible key buffering is limited and discarded on cancellation; native payload-recovery is not established.                                                                                                                           |
