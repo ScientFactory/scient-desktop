@@ -123,7 +123,13 @@ Split's PDF/Visual selector beside it, then search and the sidebar, page and
 zoom controls. At the right end: the build messages, Rebuild and More. Source
 shows the view switch, the build messages, Rebuild and More in the same places.
 A longer build message moves nothing else, and selecting a count opens the
-messages under it, at the right. In narrow panes some controls move into More.
+messages under it, at the right. While a build runs, the messages say so
+(Building…, with Previous PDF while the last PDF stays on screen) and Rebuild
+becomes Cancel. In narrow panes some controls move into More, and the build
+messages give way first: Rebuild then shows the state itself, with a dot when
+the PDF is out of date (its tooltip gives the reason) and a turning icon during
+a build, which shows Cancel's cross when you point at it. A save never moves
+the other controls.
 
 The sidebar's **Outline** navigates document headings. Visual's page controls use
 its current browser layout; PDF's controls use the compiled PDF. Clicking a
@@ -458,10 +464,12 @@ for this document's compiler.
 
 Click the header search field or press Ctrl/Cmd+F. Type a query to show the
 match count and navigation arrows; Enter advances, and Escape clears the search
-and returns to the text. Visual's **Document > Find & Replace** opens the full
-bar under the writing toolbar, with Replace and Replace all. The menu items
-**Find & Replace** and **Symbols & structures** have the same names and shortcuts
-as in the Markdown editor.
+and returns to the text. In a narrow header the field gets shorter, then becomes
+a magnifier icon that opens it; there the count and arrows are left out, and
+Enter and Shift+Enter still move between matches. Visual's **Document > Find &
+Replace** opens the full bar under the writing toolbar, with Replace and Replace
+all. The menu items **Find & Replace** and **Symbols & structures** have the
+same names and shortcuts as in the Markdown editor.
 
 Visual search covers text in the main document editor. It does not search every
 visible field: titles, captions, table cells and other nested object fields are
@@ -2040,7 +2048,8 @@ document's source mapping and does not require a PDF build.
 The PDF keeps your place across rebuilds: your page, zoom, scroll position, and
 search query stay put while a new version comes in. The LaTeX header shows
 **Rebuild required** when the source is newer than the compiled PDF, and
-**Previous PDF** while a rebuild is running. If the replacement cannot be
+**Previous PDF** while a rebuild is running; in a narrow header, Rebuild shows
+them with a dot and a turning icon. If the replacement cannot be
 authorized or loaded, the previous PDF stays readable and **Try again** retries
 the update without discarding your place.
 

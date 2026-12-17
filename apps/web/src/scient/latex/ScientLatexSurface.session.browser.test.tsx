@@ -1,3 +1,4 @@
+import "~/index.css";
 import { render, type Screen, fakeTimers, act } from "../../../test/render";
 import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/markdownDraftCheckpointTestkit";
 import type * as MarkdownCheckpointModule from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
@@ -53,7 +54,14 @@ const {
       onPdfExport: () => void;
     },
   },
-  visual: { props: null as null | React.ComponentProps<typeof LatexProjectVisualEditor> },
+  visual: {
+    props: null as null | React.ComponentProps<typeof LatexProjectVisualEditor>,
+    // The header row's offer to host the editor's controls, and whether to take it.
+    host: null as null | import("../writing/readerBarHost").ReaderBarHost,
+    hosts: false,
+    // What the hosted search field holds; a query shows its count and arrows.
+    search: { query: "", current: 0, total: 0 },
+  },
   build: {
     snapshot: null as unknown,
     toolchain: null as unknown,
@@ -141,12 +149,50 @@ vi.mock("../documentExport/DocumentExportMenuItems", () => ({
     return null;
   },
 }));
-vi.mock("./LatexProjectVisualEditor", () => ({
-  LatexProjectVisualEditor: (props: NonNullable<typeof visual.props>) => {
-    visual.props = props;
-    return <div data-testid="visual-editor" />;
-  },
-}));
+vi.mock("./LatexProjectVisualEditor", async () => {
+  const { useContext } = await import("react");
+  const { ReaderBarHostContext } = await import("../writing/readerBarHost");
+  const { DocumentReaderControls } = await import("../writing/DocumentReaderControls");
+  return {
+    // When asked to, draws its reader controls into the header row, as the real editor does.
+    LatexProjectVisualEditor: (props: NonNullable<typeof visual.props>) => {
+      visual.props = props;
+      visual.host = useContext(ReaderBarHostContext);
+      return (
+        <div data-testid="visual-editor">
+          {visual.hosts ? (
+            <DocumentReaderControls
+              label="Visual"
+              ready
+              page={1}
+              pageCount={1}
+              scale={1}
+              sidebarOpen={false}
+              searchOpen={false}
+              onPage={() => {}}
+              focusDocument={() => {}}
+              onZoom={() => {}}
+              onActualSize={() => {}}
+              onFitWidth={() => {}}
+              onToggleSidebar={() => {}}
+              onToggleSearch={() => {}}
+              onShowSearch={() => {}}
+              shortcutLabel={() => ""}
+              search={{
+                ...visual.search,
+                notFound: false,
+                focusRequest: 0,
+                onQuery: () => {},
+                onNavigate: () => {},
+                onClear: () => {},
+              }}
+            />
+          ) : null}
+        </div>
+      );
+    },
+  };
+});
 vi.mock("./useLatexAutoBuild", () => ({ useLatexAutoBuild: () => {} }));
 vi.mock("./client", () => ({
   readLatexBuildStatus,
@@ -410,6 +456,9 @@ describe("the LaTeX surface on a document session", () => {
     exportDialog.savedRevision = null;
     exportMenu.props = null;
     visual.props = null;
+    visual.host = null;
+    visual.hosts = false;
+    visual.search = { query: "", current: 0, total: 0 };
     disk = { source: BASE, revision: revisionOf(BASE) };
     const registry = new MarkdownPersistenceRegistry({
       checkpointStore: createTestCheckpointStore(),
@@ -454,6 +503,19 @@ describe("the LaTeX surface on a document session", () => {
       await vi.dynamicImportSettled();
     });
   }
+  // The row as it is first fitted at this width: a fresh mount, so the fit
+  // runs on the frame the fake clock advances.
+  async function fittedAt(screen: Screen, width: number) {
+    await act(async () => {
+      await screen.rerender(<></>);
+    });
+    screen.container.style.width = `${width}px`;
+    await mount(screen, "visual");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    return screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+  }
   const save = () =>
     act(async () => {
       expect(await lease.flushNow()).toBe(true);
@@ -479,6 +541,551 @@ describe("the LaTeX surface on a document session", () => {
     editor.tabIndex = 0;
     await pressSave(editor);
   }
+  it.each([1000, 340])("keeps the view switch in place in a %i px wide pane", async (width) => {
+    await using screen = await setup();
+    visual.hosts = true;
+    screen.container.style.width = `${width}px`;
+    build.toolchain = {
+      kind: "tectonic",
+      executable: "tectonic",
+      version: "test",
+      probedAtEpochMs: 1,
+    };
+    const failed = {
+      logicalDocumentKey: "latex:paper.tex",
+      rootRelativePath: "paper.tex",
+      state: "failed",
+      diagnostics: [],
+      descriptor: null,
+      failureSummary: "Compiler failed.",
+      startedAtEpochMs: null,
+      finishedAtEpochMs: null,
+      toolchain: null,
+      pendingRerun: false,
+      visualSourceRevisions: {},
+    };
+    const places: Record<string, number> = {};
+    for (const snapshot of [null, failed]) {
+      build.snapshot = snapshot;
+      await mount(screen, "source");
+      const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+      for (const view of ["Source", "Split", "Visual", "PDF"]) {
+        const button = [...row.querySelectorAll<HTMLElement>(".scient-latex-modes button")].find(
+          (candidate) => candidate.textContent === view,
+        )!;
+        await act(async () => button.click());
+        await act(async () => {
+          await vi.dynamicImportSettled();
+          await vi.advanceTimersByTimeAsync(300);
+        });
+        const modes = row.querySelector(".scient-latex-modes")!;
+        expect(modes.querySelector('[aria-pressed="true"]')!.textContent).toBe(view);
+        expect(row.querySelector(".scient-pdf-toolbar-hosted") !== null, view).toBe(
+          view === "Visual",
+        );
+        expect(row.textContent!.includes("Build failed")).toBe(snapshot !== null);
+        places[`${view}, ${snapshot ? "build failed" : "no message"}`] = Math.round(
+          modes.getBoundingClientRect().left - row.getBoundingClientRect().left,
+        );
+      }
+    }
+    expect(Object.keys(places)).toHaveLength(8);
+    expect(new Set(Object.values(places)).size, JSON.stringify(places)).toBe(1);
+  });
+
+  // Split's PDF pane with no PDF yet has no reader controls to draw in the row.
+  it("gives the build messages the room of an empty reader slot", async () => {
+    await using screen = await setup();
+    screen.container.style.width = "800px";
+    await mount(screen, "split");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+    expect(row.dataset.readerHosted).toBeUndefined();
+    const slot = row.querySelector<HTMLElement>(".scient-latex-reader-slot")!;
+    expect(slot.getBoundingClientRect().width).toBe(0);
+  });
+
+  // Reduced to its icon, search opens over the controls after it: as wide as
+  // usual when the row has room for it, never past the row's end.
+  it.each([440, 300, 256])("opens the search field inside a %i px wide row", async (width) => {
+    await using screen = await setup();
+    visual.hosts = true;
+    screen.container.style.width = `${width}px`;
+    await mount(screen, "visual");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+    expect(row.dataset.fit).toContain("search-icon");
+    const box = row.querySelector<HTMLElement>(".scient-reader-search-box")!;
+    const input = box.querySelector("input")!;
+    await act(async () => input.focus());
+    const end = row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight);
+    const opened = box.getBoundingClientRect();
+    expect(opened.right).toBeLessThanOrEqual(end + 0.5);
+    expect(opened.width).toBeGreaterThanOrEqual(Math.min(150, end - opened.left) - 0.5);
+    expect(input.getBoundingClientRect().width).toBeGreaterThan(0);
+  });
+
+  // The error count already shows the failure with its alert icon.
+  it("keeps Rebuild's refresh icon after a failed build", async () => {
+    await using screen = await setup();
+    build.toolchain = {
+      kind: "tectonic",
+      executable: "tectonic",
+      version: "test",
+      probedAtEpochMs: 1,
+    };
+    build.snapshot = {
+      logicalDocumentKey: "latex:paper.tex",
+      rootRelativePath: "paper.tex",
+      state: "failed",
+      diagnostics: [],
+      descriptor: null,
+      failureSummary: "Compiler failed.",
+      startedAtEpochMs: null,
+      finishedAtEpochMs: null,
+      toolchain: null,
+      pendingRerun: false,
+      visualSourceRevisions: {},
+    };
+    await mount(screen, "source");
+    const rebuild = screen.container.querySelector<HTMLElement>(
+      '.scient-latex-toolbar button[aria-label="Rebuild PDF"]',
+    )!;
+    expect(screen.container.textContent).toContain("Build failed");
+    expect(rebuild.querySelector("svg")!.classList).toContain("lucide-rotate-cw");
+  });
+
+  // More holds the document's commands in every view, so it is always shown.
+  it("shows More with the document's commands in Visual when every control fits", async () => {
+    await using screen = await setup();
+    visual.hosts = true;
+    screen.container.style.width = "1000px";
+    await mount(screen, "visual");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+    expect(row.dataset.fit).toBe("");
+    const more = row.querySelector<HTMLElement>(".scient-pdf-action-more")!;
+    expect(more.getBoundingClientRect().width).toBeGreaterThan(0);
+    // The menu is kept mounted in these tests, so its items can be read closed.
+    expect(document.body.textContent).toContain("Check references");
+  });
+
+  // Preview tools follow the view switch; the build messages, Rebuild and More
+  // end the row, so a message of any length moves nothing and they keep their
+  // place in every view.
+  it.each([1000, 440])(
+    "ends the row with the build group in every view at %i px",
+    async (width) => {
+      await using screen = await setup();
+      visual.hosts = true;
+      screen.container.style.width = `${width}px`;
+      build.toolchain = {
+        kind: "tectonic",
+        executable: "tectonic",
+        version: "test",
+        probedAtEpochMs: 1,
+      };
+      build.snapshot = {
+        logicalDocumentKey: "latex:paper.tex",
+        rootRelativePath: "paper.tex",
+        state: "failed",
+        diagnostics: [],
+        descriptor: null,
+        failureSummary: "Compiler failed.",
+        startedAtEpochMs: null,
+        finishedAtEpochMs: null,
+        toolchain: null,
+        pendingRerun: false,
+        visualSourceRevisions: {},
+      };
+      await mount(screen, "source");
+      const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+      const places: Record<string, unknown> = {};
+      for (const view of ["Source", "Split", "Visual", "PDF"]) {
+        const button = [...row.querySelectorAll<HTMLElement>(".scient-latex-modes button")].find(
+          (candidate) => candidate.textContent === view,
+        )!;
+        await act(async () => button.click());
+        await act(async () => {
+          await vi.dynamicImportSettled();
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(300);
+        });
+        const rebuild = row.querySelector<HTMLElement>('button[aria-label="Rebuild PDF"]')!;
+        const more = [...row.querySelectorAll<HTMLElement>('button[aria-label^="More"]')].at(-1)!;
+        const status = row.querySelector<HTMLElement>(".scient-latex-status")!;
+        const box = (element: Element) => element.getBoundingClientRect();
+        if (view === "Visual") {
+          // Left to right, as in the DOM: the switch, search, zoom, then the build group.
+          const order = [
+            row.querySelector(".scient-latex-modes")!,
+            row.querySelector(".scient-reader-search")!,
+            row.querySelector(".scient-pdf-zoom-label")!,
+            status,
+            rebuild,
+            more,
+          ];
+          for (let index = 1; index < order.length; index++) {
+            expect(box(order[index - 1]!).right).toBeLessThanOrEqual(box(order[index]!).left);
+            expect(
+              order[index - 1]!.compareDocumentPosition(order[index]!) &
+                Node.DOCUMENT_POSITION_FOLLOWING,
+            ).toBeTruthy();
+          }
+        }
+        places[view] =
+          width === 1000
+            ? [box(status).right, box(rebuild).left, box(more).left].map(Math.round)
+            : [box(rebuild).right, box(more).left].map(Math.round);
+      }
+      expect(
+        new Set(Object.values(places).map((place) => JSON.stringify(place))).size,
+        JSON.stringify(places),
+      ).toBe(1);
+    },
+  );
+
+  // At 340 px the row's padding is narrower: the card follows it.
+  it.each([1000, 340])(
+    "opens the build messages card under them, at the end of a %i px row",
+    async (width) => {
+      await using screen = await setup();
+      screen.container.style.width = `${width}px`;
+      build.toolchain = {
+        kind: "tectonic",
+        executable: "tectonic",
+        version: "test",
+        probedAtEpochMs: 1,
+      };
+      build.snapshot = {
+        logicalDocumentKey: "latex:paper.tex",
+        rootRelativePath: "paper.tex",
+        state: "failed",
+        diagnostics: [],
+        descriptor: null,
+        failureSummary: "Compiler failed.",
+        startedAtEpochMs: null,
+        finishedAtEpochMs: null,
+        toolchain: null,
+        pendingRerun: false,
+        visualSourceRevisions: {},
+      };
+      await mount(screen, "source");
+      const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+      const toggle = row.querySelector<HTMLElement>("[data-diagnostics-toggle]")!;
+      await act(async () => toggle.click());
+      const card = screen.container.querySelector<HTMLElement>(".scient-latex-diagnostics")!;
+      const end =
+        row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight);
+      expect(Math.abs(card.getBoundingClientRect().right - end)).toBeLessThan(1);
+      expect(card.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+        row.getBoundingClientRect().bottom,
+      );
+    },
+  );
+
+  // An error count already says the build failed; without one, the text says it.
+  it.each([
+    ["an error count", ["error", "warning"], false],
+    ["warnings only", ["warning"], true],
+    ["no count", [], true],
+  ] as const)("says a build failed once, with %s", async (_case, severities, saysFailed) => {
+    await using screen = await setup();
+    build.toolchain = {
+      kind: "tectonic",
+      executable: "tectonic",
+      version: "test",
+      probedAtEpochMs: 1,
+    };
+    build.snapshot = {
+      logicalDocumentKey: "latex:paper.tex",
+      rootRelativePath: "paper.tex",
+      state: "failed",
+      diagnostics: severities.map((severity) => ({
+        severity,
+        file: "paper.tex",
+        line: 3,
+        message: `A ${severity}.`,
+      })),
+      descriptor: null,
+      failureSummary: "Compiler failed.",
+      startedAtEpochMs: null,
+      finishedAtEpochMs: null,
+      toolchain: null,
+      pendingRerun: false,
+      visualSourceRevisions: {},
+    };
+    await mount(screen, "source");
+    const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+    expect(row.textContent!.includes("Build failed")).toBe(saysFailed);
+    expect(row.textContent!.includes("1 error")).toBe(
+      (severities as readonly string[]).includes("error"),
+    );
+  });
+
+  // At each save a build starts: its state messages give way first, so a build changes
+  // nothing else in the row, and once they have given way Rebuild shows the build turning.
+  it("changes only the build's messages when a build starts, at every width", async () => {
+    await using screen = await setup();
+    visual.hosts = true;
+    build.toolchain = {
+      kind: "tectonic",
+      executable: "tectonic",
+      version: "test",
+      probedAtEpochMs: 1,
+    };
+    const at = (state: "idle" | "running") => ({
+      logicalDocumentKey: "latex:paper.tex",
+      rootRelativePath: "paper.tex",
+      state,
+      diagnostics: [],
+      descriptor: null,
+      failureSummary: null,
+      startedAtEpochMs: null,
+      finishedAtEpochMs: null,
+      toolchain: null,
+      pendingRerun: false,
+      visualSourceRevisions: {},
+    });
+    const shown = (element: Element | null) =>
+      element !== null && element.getBoundingClientRect().width > 1;
+    const rowAt = async (state: "idle" | "running") => {
+      build.snapshot = at(state);
+      await mount(screen, "visual");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+      const places = [
+        ".scient-latex-modes",
+        ".scient-reader-search",
+        ".scient-pdf-action-sidebar",
+        ".scient-pdf-action-page-step",
+        ".scient-pdf-action-zoom-step",
+        ".scient-pdf-zoom-label",
+        ".scient-latex-build-action",
+        ".scient-pdf-action-more",
+      ].map((selector) => {
+        const element = row.querySelector(selector);
+        return shown(element) ? Math.round(element!.getBoundingClientRect().left) : null;
+      });
+      return {
+        steps: row.dataset.fit!.split(" ").filter((step) => step !== "messages" && step !== ""),
+        places,
+        messages: row.dataset.fit!.split(" ").includes("messages"),
+        row,
+      };
+    };
+    const moved: Record<number, string> = {};
+    let gaveWay = 0;
+    let written = 0;
+    for (let width = 260; width <= 1000; width += 20) {
+      screen.container.style.width = `${width}px`;
+      const idle = await rowAt("idle");
+      const running = await rowAt("running");
+      const idleRow = JSON.stringify([idle.steps, idle.places]);
+      const runningRow = JSON.stringify([running.steps, running.places]);
+      if (idleRow !== runningRow) moved[width] = `${idleRow} -> ${runningRow}`;
+      const label = running.row.querySelector<HTMLElement>("[data-build-message]")!;
+      expect(label.textContent).toBe("Building…");
+      const rebuild = running.row.querySelector(".scient-latex-build-action")!;
+      const spinner = rebuild.querySelector(".scient-latex-build-spinner")!;
+      if (running.messages) {
+        // Left to screen readers; Rebuild turns.
+        gaveWay++;
+        expect(label.getBoundingClientRect().width).toBeLessThanOrEqual(1);
+        expect(shown(spinner)).toBe(true);
+      } else {
+        // Written in the row; Rebuild shows only what a click does.
+        written++;
+        expect(shown(label)).toBe(true);
+        expect(shown(spinner)).toBe(false);
+      }
+    }
+    expect(gaveWay).toBeGreaterThan(0);
+    expect(written).toBeGreaterThan(0);
+    expect(moved).toEqual({});
+  });
+
+  // When even a reduced row must wrap, Rebuild and More stay together at its end.
+  it("keeps More beside Rebuild when the row wraps", async () => {
+    await using screen = await setup();
+    visual.hosts = true;
+    await mount(screen, "visual");
+    const apart: Record<string, string> = {};
+    let wrapped = 0;
+    for (const message of [null, "This file has 2 Overleaf conflicts to settle"])
+      for (let width = 160; width <= 360; width += 4) {
+        // A long message, such as the Overleaf conflict notice, takes a line of its own.
+        document.getElementById("long-message")?.remove();
+        if (message) {
+          const label = document.createElement("span");
+          label.id = "long-message";
+          label.className = "scient-latex-status-label";
+          label.textContent = message;
+          screen.container.querySelector(".scient-latex-status")!.prepend(label);
+        }
+        screen.container.style.width = `${width}px`;
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(300);
+        });
+        const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+        if (!row.dataset.fit!.includes("wrap")) continue;
+        wrapped++;
+        const rebuild = row
+          .querySelector<HTMLElement>('button[aria-label="Rebuild PDF"]')!
+          .getBoundingClientRect();
+        const more = row
+          .querySelector<HTMLElement>(".scient-pdf-action-more")!
+          .getBoundingClientRect();
+        if (Math.abs(more.top - rebuild.top) >= 4 || more.left < rebuild.right) {
+          apart[`${width}${message ? " long" : ""}`] =
+            `Rebuild ${Math.round(rebuild.left)},${Math.round(rebuild.top)} More ${Math.round(more.left)},${Math.round(more.top)}`;
+        }
+      }
+    expect(wrapped).toBeGreaterThan(0);
+    expect(apart).toEqual({});
+  });
+
+  // The row's padding is not room for controls: what spills into it must make
+  // the row give something up.
+  it("keeps Visual's controls inside the row's padding at every width", async () => {
+    await using screen = await setup();
+    visual.hosts = true;
+    await mount(screen, "visual");
+    const spills: Record<number, number> = {};
+    for (let width = 300; width <= 900; width += 10) {
+      screen.container.style.width = `${width}px`;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+      const end =
+        row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight);
+      const last = Math.max(
+        ...[...row.querySelectorAll("button")].map(
+          (button) => button.getBoundingClientRect().right,
+        ),
+      );
+      if (last > end + 1) spills[width] = Math.round(last - end);
+    }
+    expect(spills).toEqual({});
+  });
+
+  it("centres the search icon in the row when search is reduced to it", async () => {
+    await using screen = await setup();
+    visual.hosts = true;
+    screen.container.style.width = "340px";
+    await mount(screen, "visual");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+    expect(row.dataset.fit).toContain("search-icon");
+    // One line, so the view switch is a fair reference for the row's centre.
+    expect(row.dataset.fit).not.toContain("wrap");
+    const box = row.querySelector<HTMLElement>(".scient-reader-search-box")!;
+    const icon = box.querySelector("svg")!;
+    const input = box.querySelector("input")!;
+    const middle = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      return rect.top + rect.height / 2;
+    };
+    const view = row.querySelector(".scient-latex-modes button")!;
+    expect(Math.abs(middle(icon) - middle(box))).toBeLessThan(1);
+    expect(Math.abs(middle(icon) - middle(view))).toBeLessThan(1);
+
+    // Opened, the field still offers its usual room to type, on the icon's line.
+    await act(async () => input.focus());
+    expect(input.getBoundingClientRect().width).toBeGreaterThanOrEqual(
+      parseFloat(getComputedStyle(input).fontSize) * 3,
+    );
+    expect(Math.abs(middle(input) - middle(icon))).toBeLessThan(1);
+  });
+
+  // Each reduction step hides all its control loses at that level, so any
+  // mix of steps the fit leaves shows whole controls.
+  it("keeps an opened search icon on the icon's line at every width", async () => {
+    await using screen = await setup();
+    visual.hosts = true;
+    visual.search = { query: "theorem", current: 3, total: 12 };
+    const middle = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      return rect.top + rect.height / 2;
+    };
+    const offLine: Record<number, string[]> = {};
+    let opened = 0;
+    for (let width = 300; width <= 900; width += 10) {
+      const row = await fittedAt(screen, width);
+      if (!row.dataset.fit!.split(" ").includes("search-icon")) continue;
+      const box = row.querySelector<HTMLElement>(".scient-reader-search-box")!;
+      const icon = box.querySelector("svg")!;
+      const input = box.querySelector("input")!;
+      await act(async () => input.focus());
+      opened++;
+      const off = [...box.querySelectorAll("input, .scient-reader-search-count, button")]
+        .filter((element) => element.getBoundingClientRect().width > 0)
+        .filter((element) => Math.abs(middle(element) - middle(icon)) >= 1)
+        .map((element) => element.getAttribute("aria-label") ?? element.className);
+      if (off.length > 0) offLine[width] = off;
+      await act(async () => input.blur());
+    }
+    expect(opened).toBeGreaterThan(0);
+    expect(offLine).toEqual({});
+  });
+
+  it("draws a separator only between two shown controls", async () => {
+    await using screen = await setup();
+    visual.hosts = true;
+    const alone: Record<number, number> = {};
+    let seen = 0;
+    for (let width = 300; width <= 900; width += 10) {
+      const toolbar = (await fittedAt(screen, width)).querySelector(".scient-pdf-toolbar-hosted")!;
+      // The reader's controls, up to the free space before the row's end.
+      const controls: Element[] = [];
+      for (const child of toolbar.children) {
+        if (child.classList.contains("scient-pdf-toolbar-space")) break;
+        if (child.getBoundingClientRect().width > 0) controls.push(child);
+      }
+      const isSeparator = (element: Element | undefined) =>
+        element === undefined || element.classList.contains("scient-pdf-toolbar-separator");
+      const separators = controls.filter((element) => isSeparator(element));
+      seen += separators.length;
+      const lone = separators.filter((separator) => {
+        const at = controls.indexOf(separator);
+        return isSeparator(controls[at - 1]) || isSeparator(controls[at + 1]);
+      });
+      if (lone.length > 0) alone[width] = lone.length;
+    }
+    expect(seen).toBeGreaterThan(0);
+    expect(alone).toEqual({});
+  });
+
+  // Wrap mode packs the build group tighter, so a row just too wide for one
+  // line can still hold on one line in it: it keeps the usual height there,
+  // and the content below does not move by a pixel.
+  it("keeps the row's height when wrap mode holds on one line", async () => {
+    await using screen = await setup();
+    visual.hosts = true;
+    const row = await fittedAt(screen, 400);
+    const usual = row.getBoundingClientRect().height;
+    // The fit does not watch its own attribute: this is wrap mode on a row that fits.
+    row.dataset.fit = `${row.dataset.fit} wrap`;
+    const rebuild = row.querySelector(".scient-latex-build-action")!.getBoundingClientRect();
+    const view = row.querySelector(".scient-latex-modes button")!.getBoundingClientRect();
+    expect(Math.abs(rebuild.top + rebuild.height / 2 - (view.top + view.height / 2))).toBeLessThan(
+      1,
+    );
+    expect(row.getBoundingClientRect().height).toBe(usual);
+  });
+
   it.each(["source", "visual"] as const)(
     "owns Save in %s even when the composer's global listener mounted first",
     async (mode) => {
@@ -557,6 +1164,34 @@ describe("the LaTeX surface on a document session", () => {
     expect(disk.source).toBe(next);
     expect(status()).toContain("Rebuild required");
     expect(exportMenu.props!.pdfDisabled).toBe(true);
+
+    // Short of room, the sentence gives way first, to a dot on Rebuild, the button it asks for.
+    const fitted = async (width: number, text: string) => {
+      const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+      screen.container.style.width = `${width}px`;
+      // The row is fitted on the frame after its resize is observed.
+      await vi.waitFor(async () => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(20);
+        });
+        expect(row.dataset.fit!.split(" ").includes("messages")).toBe(width < 500);
+      });
+      const label = [
+        ...screen.container.querySelectorAll<HTMLElement>(".scient-latex-status-label"),
+      ].find((element) => element.textContent === text)!;
+      const rebuild = screen.container.querySelector(".scient-latex-build-action")!;
+      return {
+        labelWidth: label.getBoundingClientRect().width,
+        marked: getComputedStyle(rebuild, "::after").content !== "none",
+      };
+    };
+    const wide = await fitted(1000, "Rebuild required");
+    expect(wide.labelWidth).toBeGreaterThan(1);
+    expect(wide.marked).toBe(false);
+    const narrow = await fitted(300, "Rebuild required");
+    expect(narrow.labelWidth).toBeLessThanOrEqual(1);
+    expect(narrow.marked).toBe(true);
+    screen.container.style.width = "";
 
     const currentSnapshot = {
       ...snapshot,
