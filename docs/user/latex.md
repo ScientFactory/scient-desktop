@@ -129,6 +129,10 @@ Contents entry navigates to its heading. Clicking a generated Contents heading
 keeps your existing caret, and clicking a statement heading places the caret in
 its editable body.
 
+In Visual's main text, press Ctrl+Home or Ctrl+End to move to the first or
+last editable text. On a Mac, use Command+Up or Command+Down. Hold Shift to
+select to that point. Inside a table cell, the keys stay within the cell.
+
 Visual tries to reopen at your reading position during the current session. The
 initial screen loads first, and the rest of the document loads around it in steps. Typing,
 pasting or entering a field before then loads the rest at once, so nothing you type is lost;

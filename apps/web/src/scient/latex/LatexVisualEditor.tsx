@@ -119,6 +119,7 @@ import {
   type LatexSourcePageAnchors,
 } from "./latexPageMarkers";
 import { anchorLatexReadingLine, LatexReadingAnchor } from "./latexReadingAnchor";
+import { latexDocumentBoundaryKey, moveToLatexDocumentBoundary } from "./latexDocumentBoundary";
 import { LatexColumnBreaks } from "./latexColumnBreaks";
 import {
   LatexPagedPresentation,
@@ -8833,6 +8834,11 @@ function LatexVisualEditorReady(
       },
       handleKeyDown(view, event) {
         if (event.isComposing || view.composing || !view.editable) return false;
+        // Keys in a nested field keep that field's own meaning.
+        if (event.target === view.dom && (event.ctrlKey || event.metaKey)) {
+          const boundary = latexDocumentBoundaryKey(event);
+          if (boundary) return moveToLatexDocumentBoundary(view, boundary, event.shiftKey);
+        }
         // Escape anywhere in the document cancels an open source box, as it does in its field.
         if (event.key === "Escape" && closeRawDraft.current) {
           event.preventDefault();
