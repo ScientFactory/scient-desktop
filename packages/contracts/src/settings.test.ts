@@ -293,19 +293,22 @@ describe("resolveReportedProviderEnabled", () => {
     expect(
       resolveReportedProviderEnabled(settings, null, { ...live, auth: { status: "unknown" } }),
     ).toBe(true);
+    // SCIENT-FORK:START — Scient keeps the Grok driver, so a signed-out or unavailable Grok follows
+    // its settings like any other provider.
     expect(
       resolveReportedProviderEnabled(settings, null, {
         ...live,
         auth: { status: "unauthenticated" },
       }),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       resolveReportedProviderEnabled(settings, null, {
         ...live,
         installed: false,
         availability: "unavailable",
       }),
-    ).toBe(false);
+    ).toBe(true);
+    // SCIENT-FORK:END
   });
 
   it("still honors every off switch for a live legacy Grok", () => {
