@@ -19,7 +19,7 @@ import {
   typeAccountValue,
   waitForAccountPage,
 } from "../accounts/agent/browserOperations.ts";
-import { HumanControl } from "./HumanControl.ts";
+import { HumanControl, keepInterruption } from "./HumanControl.ts";
 import {
   connectChrome,
   type ChromeTarget,
@@ -742,6 +742,16 @@ export class ChromeTabs {
       );
     }
     const loan = this.loans.get(tabId);
+    // A sign-in keeping a closed tab private learns that it is gone.
+    if (!loan && operation === "status" && request.guardedSignIn)
+      return {
+        available: false,
+        visible: false,
+        tabId: null,
+        url: null,
+        title: null,
+        loading: false,
+      } satisfies Status;
     if (!loan || loan.owner !== owner)
       throw new Error("Chrome tab unavailable. List shared tabs again.");
     const report = () => Promise.resolve(status(tabId, loan, request.guardedSignIn));
@@ -843,8 +853,10 @@ export class ChromeTabs {
         };
         if (Object.hasOwn(PreviewAutomationActInputs, operation)) loan.page.on("dialog", onDialog);
         try {
-          if (check) loan.input.check = check;
-          const run = () => safe(() => runWithPicker(loan, request, deadline, check));
+          const input = check && keepInterruption(check);
+          if (input) loan.input.check = input.check;
+          const act = () => runWithPicker(loan, request, deadline, check);
+          const run = () => safe(input ? () => input.run(act) : act);
           if (operation === "snapshot" && !request.guardedSignIn)
             return await ((request.input as { resumeAfterGesture?: boolean })?.resumeAfterGesture
               ? loan.human.resume(run)

@@ -56,6 +56,7 @@ import { personRunSession } from "../scient/accounts/agent/browserOperations.ts"
 import { signInDetectionScript } from "../scient/accounts/signIn/detection.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Broker from "../mcp/PreviewAutomationBroker.ts";
+import type { BrowserActivity } from "../scient/browser/BrowserActivity.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
@@ -553,6 +554,7 @@ const desktopViewerSizes: Array<string | null> = [];
 const desktopViewerSizeOffers = new NodeEvents.EventEmitter();
 const desktopLoadFailures = new Map<string, PreviewAutomationLoadError>();
 const desktopTurns = new NodeEvents.EventEmitter();
+let desktopActivity: BrowserActivity | undefined;
 const desktopConnections: Array<{
   endpoint: string;
   context: ReturnType<typeof makeContext>;
@@ -708,14 +710,18 @@ const dependencies = Layer.mergeAll(
             return Effect.sync(() => desktopDetaches.off("shown", onShown));
           }).pipe(Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.succeed(false) })),
     loadFailure: (key) => desktopLoadFailures.get(key.tabId),
-    endpoint: (key) =>
-      Effect.acquireRelease(Effect.succeed(`ws://desktop/${key.tabId}`), () =>
-        Effect.sync(() => {
-          releasedDesktopTabs.push(key.tabId);
-          onDesktopRelease(key.tabId);
-          desktopDetaches.emit("release", key.tabId);
-          desktopReleased.resolve();
-        }),
+    endpoint: (key, activity) =>
+      Effect.acquireRelease(
+        Effect.succeed(`ws://desktop/${key.tabId}`).pipe(
+          Effect.tap(() => Effect.sync(() => (desktopActivity = activity))),
+        ),
+        () =>
+          Effect.sync(() => {
+            releasedDesktopTabs.push(key.tabId);
+            onDesktopRelease(key.tabId);
+            desktopDetaches.emit("release", key.tabId);
+            desktopReleased.resolve();
+          }),
       ),
     pointer: () => Effect.void,
     viewerSize: (_key, size) =>
@@ -1345,6 +1351,40 @@ it.live(
         expect(context.page.url()).toBe("https://example.test/done");
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.live("a person whose press stops the agent's click in the window is told apart", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { broker, tabId } = yield* ready;
+      const context = desktopConnections[0]!.context;
+      const press = vi.fn(async () => {
+        context.sessions[0]!.emit("Runtime.bindingCalled", {
+          name: "__scientBrowserActivity",
+          payload: JSON.stringify(["pointerdown", 1, true, false]),
+        });
+        // As the desktop's transport answers Playwright: with the message alone.
+        const sent = desktopActivity!.forward(
+          JSON.stringify({
+            id: 1,
+            method: "Input.dispatchKeyEvent",
+            params: { type: "keyDown", key: "Enter" },
+          }),
+        );
+        if ("rejected" in sent) throw new Error("Protocol error (Input.dispatchKeyEvent)");
+      });
+      Object.assign(context.page, { keyboard: { press } });
+      const refused = yield* broker
+        .invoke<void>({ scope, tabId, operation: "press", input: { key: "Enter" } })
+        .pipe(Effect.flip);
+      expect(press).toHaveBeenCalledTimes(1);
+      expect(refused).toMatchObject({
+        _tag: "PreviewAutomationControlInterruptedError",
+        reason: "humanControl",
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.live("a user-initiated paper or account check cannot type over the person's edits", () =>

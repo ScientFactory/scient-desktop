@@ -2120,10 +2120,15 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             }),
           ),
           gone: tabGone,
-          close: invoke("close", {}, target).pipe(
-            Effect.as(true),
-            Effect.orElseSucceed(() => false),
-          ),
+          // Closing a Chrome tab only lets go of it when it's the person's, code and all.
+          ...(chrome
+            ? {}
+            : {
+                close: invoke("close", {}, target).pipe(
+                  Effect.as(true),
+                  Effect.orElseSucceed(() => false),
+                ),
+              }),
           show: invoke(
             "open",
             {

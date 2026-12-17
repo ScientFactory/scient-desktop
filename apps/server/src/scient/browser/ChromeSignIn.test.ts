@@ -84,10 +84,14 @@ function stampClicks(page: Page, cdp: CDPSession, activity: BrowserActivity) {
           button: "left",
           clickCount: 1,
         } as const;
-        await cdp.send("Input.dispatchMouseEvent", {
-          ...event,
-          ...activity.command("Input.dispatchMouseEvent", event),
-        });
+        let params;
+        try {
+          params = activity.command("Input.dispatchMouseEvent", event);
+        } catch (error) {
+          // The relay's reply carries the message alone.
+          throw new Error("Protocol error (Input.dispatchMouseEvent)", { cause: error });
+        }
+        await cdp.send("Input.dispatchMouseEvent", { ...event, ...params });
       }
     };
     return locator;
@@ -327,5 +331,38 @@ it.live("a person using the Chrome tab is told apart from a failed step", () =>
       reason: "humanControl",
       tabId,
     });
+  }).pipe(Effect.scoped),
+);
+
+it.live("a person who arrives while Chrome still waits to click is told apart too", () =>
+  Effect.gen(function* () {
+    const { page, broker, tabId, submissions } = yield* openTab(username);
+    const locate = page.locator.bind(page);
+    page.locator = (...args) => {
+      const locator = locate(...args);
+      const click = locator.click.bind(locator);
+      // The button takes a moment to be ready, and the person presses meanwhile.
+      locator.click = async () => {
+        await page.mouse.click(5, 5);
+        await click();
+      };
+      return locator;
+    };
+    const refused = yield* Effect.flip(
+      broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "click",
+        tabId,
+        guardedSignIn: true,
+        input: { selector: "button" },
+      }),
+    );
+    // regression: only the relay's message came back, so the sign-in failed and cleared the code.
+    expect(refused).toMatchObject({
+      _tag: "PreviewAutomationControlInterruptedError",
+      reason: "humanControl",
+      tabId,
+    });
+    expect(submissions).toEqual([]);
   }).pipe(Effect.scoped),
 );

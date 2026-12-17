@@ -14,6 +14,31 @@ type Focus = {
 };
 
 /**
+ * A relay answers a refused press with its message alone, so Playwright fails the action with an
+ * error of its own. `run` fails with what `check` threw instead.
+ */
+export function keepInterruption(check: () => void) {
+  let stopped: unknown;
+  return {
+    check: () => {
+      try {
+        check();
+      } catch (error) {
+        stopped = error;
+        throw error;
+      }
+    },
+    run: async <A>(work: () => Promise<A>) => {
+      try {
+        return await work();
+      } catch (error) {
+        throw stopped ?? error;
+      }
+    },
+  };
+}
+
+/**
  * A gesture interrupts agent work, but does not grant control to a different agent.
  * Only a successful observation begun after the person stopped editing can clear it.
  * There is no deferred action to run after a Stop, a new gesture or a lost connection.

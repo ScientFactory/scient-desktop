@@ -152,7 +152,7 @@ import {
   type IsolatedSignIn,
 } from "../scient/browser/IsolatedSignIn.ts";
 import * as SignInAttempts from "../scient/accounts/agent/signInAttempts.ts";
-import { HumanControl } from "../scient/browser/HumanControl.ts";
+import { HumanControl, keepInterruption } from "../scient/browser/HumanControl.ts";
 // SCIENT-FORK:END
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 // SCIENT-FORK:START — Scient analytics: takeovers and download ends, noted for browser analytics.
@@ -3997,7 +3997,8 @@ const make = Effect.gen(function* () {
         const generation = tab.control.generation;
         tab.agentOperating = !READ_OPERATIONS.has(request.operation) && !signInRead;
         // SCIENT-FORK:START
-        tab.guardInput = assertCurrent;
+        const input = keepInterruption(assertCurrent);
+        tab.guardInput = input.check;
         // SCIENT-FORK:END
         updateFileChooserInterception(tab);
         try {
@@ -4005,7 +4006,7 @@ const make = Effect.gen(function* () {
           const execute = () =>
             offPrivateHistory(tab, request, () => {
               assertCurrent();
-              return executeTabOperation(tab, request, deadlineMs, assertCurrent);
+              return input.run(() => executeTabOperation(tab, request, deadlineMs, assertCurrent));
             });
           // A failed or withheld snapshot cannot hand the page back.
           if (signInInspection) return await tab.human.observe(execute, true);

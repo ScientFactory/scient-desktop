@@ -1020,6 +1020,11 @@ stays for them to send. Anything given before that is dropped, and only a
 later choice may replace it. Once a person has interrupted, a box they touched
 is theirs in an ordinary tab too.
 
+The browser's transport answers a refused press with a message alone, so
+`keepInterruption` keeps the reason for both Chrome and the desktop window. In
+shared Chrome, closing a person's tab only lets go of it, so a code that won't
+clear keeps it private until the code or the tab is gone.
+
 A computer with a managed HTTPS endpoint can serve its own `/finish` page.
 The guest page starts no workspace connection. It posts the locator and a
 random per-page key to the same host. Opening a link for a live server tab

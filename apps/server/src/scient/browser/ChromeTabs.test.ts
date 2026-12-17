@@ -645,6 +645,16 @@ it("Stop ends a running loan without pressing a key or closing its page", async 
   await expect(invoke("status")).rejects.toThrow("unavailable");
 });
 
+it("tells a sign-in, and nobody else, that a closed tab is gone", async () => {
+  await using loan = await localChromeLoan();
+  const { invoke, lifetime } = loan;
+  expect((await invoke("status", {}, true)).tabId).toBe(loan.tabId);
+  lifetime.abort();
+  // regression: the error read as a tab still there, so a hold on its code never ended.
+  expect(await invoke("status", {}, true)).toMatchObject({ available: false, tabId: null });
+  await expect(invoke("status")).rejects.toThrow("unavailable");
+});
+
 it("reserves the isolated world, private history and login navigation for Accounts, without cookie access", async () => {
   await using loan = await localChromeLoan();
   const { page, invoke, list } = loan;
