@@ -4545,13 +4545,28 @@ function foldedInlineSource(source: string): string | null {
   return result + source.slice(cursor);
 }
 
-/** File arguments are literal paths, not prose with math/underscore syntax. */
-function graphicsPathCell(source: string, offset: number): EditableTableCell | null {
+/**
+ * A literal argument, a file path or a `\label` key, is its exact bytes, as TeX and `\ref` read
+ * them: `fig:v_r` keeps its underscore, so the label rename finds the key it shows. One TeX would
+ * expand, end early or comment out (a command, brace, `%`, `#`, `$` or line break) is not read.
+ */
+function literalArgumentCell(source: string, offset: number): EditableTableCell | null {
   const [from, to] = trimSourceRange(source, 0, source.length);
   const display = source.slice(from, to);
-  return display && !/[\\{}%#$\r\n]/u.test(display)
-    ? { display, from: offset + from, to: offset + to }
-    : null;
+  return /[\\{}%#$\r\n]/u.test(display) ? null : { display, from: offset + from, to: offset + to };
+}
+
+function graphicsPathCell(source: string, offset: number): EditableTableCell | null {
+  const cell = literalArgumentCell(source, offset);
+  return cell?.display ? cell : null;
+}
+
+/**
+ * A key with TeX in it (`fig:\_a`, an edge comment) keeps its text reading, as before: the
+ * figure stays editable and the key keeps its bytes until it is renamed.
+ */
+function labelKeyCell(source: string, offset: number): EditableTableCell | null {
+  return literalArgumentCell(source, offset) ?? editableTableCell(source, offset);
 }
 
 export interface LatexTableCellLayout {
@@ -5473,7 +5488,10 @@ function parseFigureArtwork(
 }
 
 function figureField(name: string, argument: { source: string; from: number }, offset = 0) {
-  const cell = editableTableCell(argument.source, offset + argument.from);
+  const cell =
+    name === "label"
+      ? labelKeyCell(argument.source, offset + argument.from)
+      : editableTableCell(argument.source, offset + argument.from);
   if (!cell || (name === "label" && safeLatexLabel(cell.display) === null)) return null;
   return fieldRange(cell);
 }
@@ -5708,7 +5726,7 @@ function parseFigurePreview(source: string): JSONContent | null {
   // ranges are mapped on their own.
   const captionCell = caption ?? richCaption;
   const captionLocked = captionRange !== null && captionCell === null;
-  const label = labelRange ? editableTableCell(labelRange.source, labelRange.from) : null;
+  const label = labelRange ? labelKeyCell(labelRange.source, labelRange.from) : null;
   const options = include[1] ?? "";
   if (!latexGraphicsOptions(options)) return null;
   // A label written inside the caption is part of the caption's source.

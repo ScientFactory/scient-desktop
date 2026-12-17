@@ -1252,7 +1252,8 @@ describe("figure caption removal and read-only captions", () => {
 });
 
 describe("figures whose label Visual would not write", () => {
-  // Corpus shape (2612.17249): `\label{fig: a}` is valid LaTeX, and `~` reads as a space.
+  // Corpus shape (2612.17249): `\label{fig: a}` is valid LaTeX. A key is its bytes: `~`, `_`
+  // and `^` are not text there.
   const figure = (label: string, environment = "figure") =>
     `\\begin{${environment}}[h]\n\\centering\n\\includegraphics[width=.4\\textwidth]{f}\n\\caption{Radial velocities.}\n\\label{${label}}\n\\end{${environment}}`;
   const change = (source: string, apply: (attrs: Record<string, unknown>) => void) => {
@@ -1264,8 +1265,14 @@ describe("figures whose label Visual would not write", () => {
   };
 
   it("keeps it as written while the caption, image or appearance changes", () => {
-    for (const label of ["fig: a", "fig:a~b"]) {
+    for (const label of ["fig: a", "fig:a~b", "fig:v_r", "fig:a^2"]) {
       const source = document(`${figure(label)}\n\nSee~\\ref{${label}}.`, graphicx);
+      // The toolbar renames the key the figure shows.
+      expect(firstBlock(source).attrs?.label).toBe(label);
+      const renamed = renameLatexLabel(source, label, "fig:w_1");
+      if ("error" in renamed) throw new Error(renamed.error);
+      expect(renamed.source).toBe(source.replaceAll(`{${label}}`, "{fig:w_1}"));
+      expect(firstBlock(renamed.source).attrs?.label).toBe("fig:w_1");
       expect(change(source, (attrs) => void (attrs.caption += "Ж"))).toBe(
         source.replace("velocities.}", "velocities.Ж}"),
       );
@@ -1323,9 +1330,40 @@ describe("figures whose label Visual would not write", () => {
       }),
     ).toBeNull();
     const tilde = document(figure("fig:a~b"), graphicx);
-    expect(change(tilde, (attrs) => void (attrs.figureCaptionPosition = "above"))).toBeNull();
-    // `_` does not read as label text, so such a figure stays source.
-    expect(firstBlock(document(figure("fig:v_r"), graphicx)).type).toBe("latexRawBlock");
+    const tildeLines = lines.replace("fig: a", "fig:a~b");
+    expect(change(tilde, (attrs) => void (attrs.figureCaptionPosition = "above"))).toBe(
+      tilde.replace(`${graphic}\n${tildeLines}`, `${tildeLines}\n${graphic}`),
+    );
+    const bare = document(figure("x").replace("\n\\label{x}", ""), graphicx);
+    expect(change(bare, (attrs) => void (attrs.label = "fig:v_r"))).toBe(
+      bare.replace("velocities.}", "velocities.}\\label{fig:v_r}"),
+    );
+    // A key with TeX in it keeps its text reading; one TeX would expand stays source.
+    const escaped = document(figure("fig:\\_a"), graphicx);
+    expect(change(escaped, (attrs) => void (attrs.caption += "Ж"))).toBe(
+      escaped.replace("velocities.}", "velocities.Ж}"),
+    );
+    for (const label of ["fig:$x$", "fig:a#b"])
+      expect(firstBlock(document(figure(label), graphicx)).type).toBe("latexRawBlock");
+  });
+
+  it("reads a panel's key the same way", () => {
+    const panel = (name: string) =>
+      `\\begin{subfigure}{.48\\linewidth}\\centering\n\\includegraphics[width=\\linewidth]{${name}}\n\\caption{P}\\label{fig:${name}_1}\\end{subfigure}`;
+    const source = document(
+      `\\begin{figure}\\centering\n${panel("a")}\n${panel("b")}\n\\caption{G}\\end{figure}`,
+      `${graphicx}\\usepackage{subcaption}`,
+    );
+    const { projection, content } = project(source);
+    const layout = nodes(content).find((node) => node.attrs?.kind === "figureLayout")!;
+    expect(layout.attrs?.items.map((item: { label: string }) => item.label)).toEqual([
+      "fig:a_1",
+      "fig:b_1",
+    ]);
+    layout.attrs!.items[1].label = "fig:b_2";
+    const changed = applyLatexVisualDocumentChange(source, projection, content)!;
+    expectReversible(source, changed);
+    expect(changed.source).toBe(source.replace("fig:b_1", "fig:b_2"));
   });
 });
 
