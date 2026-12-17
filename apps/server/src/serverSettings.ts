@@ -117,6 +117,7 @@ import {
   fallbackTextGenerationProvider,
   makeCustomModelSettingsMethods,
   ScientServerSettings,
+  withCommittedKeyVersions,
 } from "./scientServerSettings.ts";
 // SCIENT-FORK:END
 import {
@@ -1696,6 +1697,10 @@ const make = Effect.gen(function* () {
   // SCIENT-FORK:START — custom models read the same committed snapshot as the settings cache.
   const committedCustomModels = Ref.makeUnsafe(DEFAULT_SERVER_SETTINGS.customModels);
   const loadCommittedSettings = loadSettingsFromDisk.pipe(
+    Effect.map((loaded) => ({
+      ...loaded,
+      settings: withCommittedKeyVersions(loaded.settings, Ref.getUnsafe(committedCustomModels)),
+    })),
     Effect.tap(({ settings }) => Ref.set(committedCustomModels, settings.customModels)),
   );
   // SCIENT-FORK:END
