@@ -91,16 +91,16 @@ describe("an address with a fragment or a percent escape", () => {
   });
 });
 
-describe("hyperref frames references and citations as in the PDF", () => {
+describe("hyperref frames references, citations and addresses as in the PDF", () => {
   const body =
-    "\\section{Intro}\\label{sec:intro}\n\nSee \\ref{sec:intro}, \\ref{missing} and \\cite{knuth}.\n\n\\begin{thebibliography}{9}\n\\bibitem{knuth} D. Knuth. The TeXbook.\n\\end{thebibliography}";
+    "\\section{Intro}\\label{sec:intro}\n\nSee \\ref{sec:intro}, \\ref{missing}, \\cite{knuth} and \\href{https://example.org}{the site}.\n\n\\begin{thebibliography}{9}\n\\bibitem{knuth} D. Knuth. The TeXbook.\n\\end{thebibliography}";
+  // Which options frame links (draft, hidelinks, pdfborder 0) is latexDocumentLinks.test.ts's
+  // table; these rows draw the default frames, a wider frame and no frame.
   it.each([
-    ["", "rgb(255, 0, 0)", "rgb(0, 255, 0)", "1px"],
-    ["[pdfborder={0 0 4}]", "rgb(255, 0, 0)", "rgb(0, 255, 0)", "4px"],
-    ["[draft]", null, null, null],
-    ["[colorlinks]", null, null, null],
-    ["[pdfborder = {0 0 0}]", null, null, null],
-  ])("with hyperref%s", async (options, linkFrame, citationFrame, width) => {
+    ["", "rgb(255, 0, 0)", "rgb(0, 255, 0)", "rgb(0, 255, 255)", "1px"],
+    ["[pdfborder={0 0 4}]", "rgb(255, 0, 0)", "rgb(0, 255, 0)", "rgb(0, 255, 255)", "4px"],
+    ["[colorlinks]", null, null, null, null],
+  ])("with hyperref%s", async (options, linkFrame, citationFrame, urlFrame, width) => {
     await using visual = await mount(doc(body, `\\usepackage${options}{hyperref}\n`));
     const { container } = visual;
     const reference = await vi.waitFor(() => {
@@ -114,6 +114,8 @@ describe("hyperref frames references and citations as in the PDF", () => {
       ".scient-latex-citation button[data-citation-target]",
     )!;
     expect(citation.textContent).toBe("1");
+    const url = container.querySelector<HTMLElement>('[data-link="url"] > button')!;
+    expect(url.textContent).toBe("the site");
     const frame = (element: HTMLElement) => {
       const style = getComputedStyle(element);
       return style.outlineStyle === "solid" && style.outlineColor !== "rgba(0, 0, 0, 0)"
@@ -122,8 +124,10 @@ describe("hyperref frames references and citations as in the PDF", () => {
     };
     expect(frame(reference)).toBe(linkFrame);
     expect(frame(citation)).toBe(citationFrame);
+    expect(frame(url)).toBe(urlFrame);
     if (width)
-      expect([reference, citation].map((e) => getComputedStyle(e).outlineWidth)).toEqual([
+      expect([reference, citation, url].map((e) => getComputedStyle(e).outlineWidth)).toEqual([
+        width,
         width,
         width,
       ]);

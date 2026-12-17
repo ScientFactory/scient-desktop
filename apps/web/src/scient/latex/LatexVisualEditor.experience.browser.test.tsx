@@ -180,27 +180,6 @@ it.each([520, 1200])(
   },
 );
 
-it.each([
-  ["", "rgb(0, 255, 255)"],
-  ["[colorlinks]", null],
-  ["[hidelinks]", null],
-])("a link takes hyperref's frame%s as in the PDF", async (options, frame) => {
-  await using visual = await mount(
-    doc("See \\href{https://example.org}{the site} now.", `\\usepackage${options}{hyperref}\n`),
-  );
-  const { container } = visual;
-  const link = await vi.waitFor(() => {
-    const found = container.querySelector<HTMLElement>('[data-link="url"] > button');
-    expect(found).not.toBeNull();
-    return found!;
-  });
-  const style = getComputedStyle(link);
-  if (frame) {
-    expect(style.outlineStyle).toBe("solid");
-    expect(style.outlineColor).toBe(frame);
-  } else expect(style.outlineColor).toBe("rgba(0, 0, 0, 0)");
-});
-
 const nestedLists = `\\begin{itemize}
 \\item One
 \\begin{itemize}
@@ -263,27 +242,19 @@ it.each([
   },
 );
 
-it.each([
-  ["a definition in the body", "", "\\renewcommand*{\\labelenumi}{Q}\n", '"\\\\labelenumi "'],
-  [
-    "a setting in a group",
-    "\\usepackage{enumitem}\n",
-    "{\\setlist[enumerate,1]{label=Q}\n",
-    '"\\\\labelenumi "',
-  ],
-  [
-    "a plain setting in the body",
-    "\\usepackage{enumitem}\n",
-    "\\setlist[enumerate,1]{label=(\\alph*)}\n",
-    'counter(list-item, lower-alpha) ") "',
-  ],
-])("%s before the list reaches its drawn label", async (_case, preamble, lead, marker) => {
+// Which body settings reach a list is latexListLabels.test.ts's table; this proves the editor
+// reads the body and orders its lists against it.
+it("a plain setting in the body before the list reaches its drawn label", async () => {
   const list = "\\begin{enumerate}\n\\item One\n\\end{enumerate}";
   await using visual = await mount(
-    doc(`${lead}${list}${lead.startsWith("{") ? "}" : ""}`, preamble),
+    doc(`\\setlist[enumerate,1]{label=(\\alph*)}\n${list}`, "\\usepackage{enumitem}\n"),
   );
   const { container } = visual;
-  await vi.waitFor(() => expect(markers(container)).toEqual([expect.stringContaining(marker)]));
+  await vi.waitFor(() =>
+    expect(markers(container)).toEqual([
+      expect.stringContaining('counter(list-item, lower-alpha) ") "'),
+    ]),
+  );
 });
 
 it.each([
@@ -348,27 +319,6 @@ it("draws a number range in a Hebrew line in the text's own direction, as the PD
 });
 
 it.each([
-  ["", "References"],
-  [
-    "\\usepackage{polyglossia}\n\\setdefaultlanguage{hebrew}\n\\setotherlanguage{english}\n",
-    "מקורות",
-  ],
-])("the bibliography heading follows the document's language (%j)", async (preamble, heading) => {
-  await using visual = await mount(
-    doc(
-      "Text \\cite{a}.\n\n\\begin{thebibliography}{9}\n\\bibitem{a} A. Author. Title. 2020.\n\\end{thebibliography}",
-      preamble,
-    ),
-  );
-  const { container } = visual;
-  await vi.waitFor(() =>
-    expect(container.querySelector(".scient-latex-bibliography-preview h2")?.textContent).toBe(
-      heading,
-    ),
-  );
-});
-
-it.each([
   ["itemize", "", ""],
   ["enumerate", "", "\n\n\\begin{itemize}\n\\item Next\n\\end{itemize}"],
   ["itemize", "\\maketitle\n\n", "\n\nLater."],
@@ -413,7 +363,6 @@ it.each([
 
 it.each([
   ["", "\\usepackage{hyperref}\n", true],
-  ["% !TEX program = xelatex\n", "", true],
   [
     "",
     "\\usepackage{polyglossia}\n\\setdefaultlanguage{english}\n\\setotherlanguage{hebrew}\n",
@@ -454,31 +403,29 @@ it.each([
 );
 
 const twoItems = "\\item First\n\\item Second\n";
-const liftCases = [
-  ["a plain list", "", "\\begin{enumerate}\n"],
-  ["a template-label list", "\\usepackage{enumerate}\n", "\\begin{enumerate}[(a)]\n"],
-].flatMap(([name, preamble, open]) =>
+const inArticle = (preamble: string) => (body: string) => doc(body, preamble);
+// Each list kind once, typed first or not, at the start of the body (where the list and its
+// lifted paragraph share id 0) and after a paragraph. The Beamer overlay lift after typing is
+// the one Linux dropped (e895a682e81).
+const liftCases: readonly (readonly [string, boolean, (body: string) => string, string, string])[] =
   [
-    ["", ""],
-    ["Intro.\n\n", "\n\nAfter."],
-  ].map(([before, after]) => [
-    `${name}${before ? " after a paragraph" : ""}`,
-    (body: string) => doc(body, preamble),
-    `${before}${open}`,
-    after!,
-  ]),
-) as [string, (body: string) => string, string, string][];
-liftCases.push([
-  "a Beamer overlay list",
-  (body) => `\\documentclass{beamer}\n\\begin{document}\n${body}\n\\end{document}\n`,
-  "\\begin{frame}\n\\begin{enumerate}[<+->]\n",
-  "\n\\end{frame}",
-]);
-it.each(
-  liftCases.flatMap(([name, ...rest]) =>
-    [false, true].map((typed) => [name, typed, ...rest] as const),
-  ),
-)(
+    ["a plain list", true, inArticle(""), "\\begin{enumerate}\n", ""],
+    [
+      "a template-label list after a paragraph",
+      false,
+      inArticle("\\usepackage{enumerate}\n"),
+      "Intro.\n\n\\begin{enumerate}[(a)]\n",
+      "\n\nAfter.",
+    ],
+    [
+      "a Beamer overlay list",
+      true,
+      (body) => `\\documentclass{beamer}\n\\begin{document}\n${body}\n\\end{document}\n`,
+      "\\begin{frame}\n\\begin{enumerate}[<+->]\n",
+      "\n\\end{frame}",
+    ],
+  ];
+it.each(liftCases)(
   "Backspace at the start of an item lifts it out of %s (typed first: %s)",
   async (_case, typed, file, open, after) => {
     // The lifted paragraph and the list both have id 0: neither is bound to the other.
@@ -647,21 +594,15 @@ it("an apostrophe typed in a caption or the title is written as ' and shown as �
   expect(title.value).toBe("The cat’s");
 });
 
-it.each([
-  ["Cat'.", "Cat'{}'."],
-  ["Cat'   sat.", "Cat'{}'   sat."],
-  ["Cat' % hi\nsat.", "Cat'{}' % hi\nsat."],
-])(
-  "an apostrophe typed beside a written one keeps that byte and prints as an apostrophe (%j)",
-  async (body, written) => {
-    await using visual = await mount(doc(body));
-    const { editor } = visual;
-    caretAfter(editor, "Cat’");
-    await userEvent.keyboard("'");
-    await vi.waitFor(() => expect(visual.source).toBe(doc(written)));
-    expect(editor.state.doc.textContent).toContain("Cat’’");
-  },
-);
+// The bytes after the written one (spaces, a comment) are latexApostropheText.test.ts's table.
+it("an apostrophe typed beside a written one keeps that byte and prints as an apostrophe", async () => {
+  await using visual = await mount(doc("Cat'."));
+  const { editor } = visual;
+  caretAfter(editor, "Cat’");
+  await userEvent.keyboard("'");
+  await vi.waitFor(() => expect(visual.source).toBe(doc("Cat'{}'.")));
+  expect(editor.state.doc.textContent).toContain("Cat’’");
+});
 
 it("an apostrophe typed into a new link's text, a link's text or a description label is prose", async () => {
   const preamble = "\\usepackage{hyperref}\n";

@@ -13,6 +13,7 @@ vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 import {
   mountVisual,
   caretAfter,
+  position,
   article as doc,
   type MountedVisual,
 } from "./latexVisualBrowser.testkit";
@@ -548,8 +549,8 @@ describe("an edit between equal-looking paragraphs keeps the one the user kept",
 
 describe("erasing a new paragraph keeps the next paragraph's indentation", () => {
   it.each([
+    // A quote's first pass is "typing a new paragraph then erasing it, inside a quote" above.
     ["at the top level", "First.\n\n  Second."],
-    ["inside a quote", "\\begin{quote}\nFirst.\n\n  Second.\n\\end{quote}"],
     ["inside a theorem", "\\begin{theorem}\nFirst.\n\n  Second.\n\\end{theorem}"],
   ])("%s, with and without an edit to that paragraph between", async (_case, body) => {
     const original = doc(`Lead.\n\n${body}`, "\\newtheorem{theorem}{Theorem}\n");
@@ -575,29 +576,16 @@ describe("erasing a new paragraph keeps the next paragraph's indentation", () =>
 });
 
 describe("a new paragraph is written as a separator and its text at the boundary", () => {
+  // A paragraph below takes a separator after the text; a display, which has its own insertion
+  // rule, and a box take none (as a heading, list or figure would); the end of the body has
+  // nothing below.
   it.each([
     ["a paragraph", "First.\n\n  Second.", "First.\n\nHi\n\n  Second."],
     ["a display", "First.\n\\[x\\]", "First.\n\nHi\n\\[x\\]"],
     [
-      "an equation environment",
-      "First.\n\\begin{equation}\nx\n\\end{equation}",
-      "First.\n\nHi\n\\begin{equation}\nx\n\\end{equation}",
-    ],
-    ["a heading", "First.\n\\section{Next}", "First.\n\nHi\n\\section{Next}"],
-    [
-      "a list",
-      "First.\n\\begin{itemize}\n\\item One\n\\end{itemize}",
-      "First.\n\nHi\n\\begin{itemize}\n\\item One\n\\end{itemize}",
-    ],
-    [
       "an environment box",
       "First.\n\\begin{center}\nBox\n\\end{center}",
       "First.\n\nHi\n\\begin{center}\nBox\n\\end{center}",
-    ],
-    [
-      "a figure",
-      "First.\n\\begin{figure}\n\\caption{Cap}\n\\end{figure}",
-      "First.\n\nHi\n\\begin{figure}\n\\caption{Cap}\n\\end{figure}",
     ],
     ["the end of the body", "First.", "First.\n\nHi"],
   ])("before %s", async (_case, body, typed) => {
@@ -621,34 +609,22 @@ describe("a new paragraph is written as a separator and its text at the boundary
     await vi.waitFor(() => expect(visual.source).toBe(doc("First. % kept\n\nHi\n\nSecond.")));
   });
 
-  it.each([
-    ["a paragraph", "First.", "First."],
-    ["a display", "First.\n\\[x\\]", "\\]"],
-    ["a figure", "\\begin{figure}\n\\caption{Cap}\n\\end{figure}", "\\end{figure}"],
-  ])("after %s, before a comment line and an indented paragraph", async (_case, above, end) => {
-    const original = doc(`${above}\n\n% note\n  Second.`);
-    await using visual = await mount(original);
+  it("at the start of text after a figure, before a comment and indentation", async () => {
+    const figure = "\\begin{figure}\n\\caption{Cap}\n\\end{figure}";
+    const gap = "\n\n% note\n  Second.";
+    await using visual = await mount(doc(figure + gap));
     const { editor } = visual;
-    if (end === "First.") {
-      caretAfter(editor, "First.");
-      await userEvent.keyboard("{Enter}");
-    } else {
-      let start = -1;
-      editor.state.doc.descendants((node, position) => {
-        if (start < 0 && node.isText && node.text!.startsWith("Second")) start = position;
-        return start < 0;
-      });
+    const start = position(editor, "Second.", true);
+    const place = () =>
       editor.view.dispatch(
         editor.state.tr.setSelection(TextSelection.create(editor.state.doc, start)),
       );
-      editor.view.focus();
-      await userEvent.keyboard("{Enter}");
-      editor.view.dispatch(
-        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, start)),
-      );
-    }
+    place();
+    editor.view.focus();
+    await userEvent.keyboard("{Enter}");
+    place();
     await userEvent.keyboard("X");
-    await vi.waitFor(() => expect(visual.source).toBe(original.replace(end, `${end}\n\nX`)));
+    await vi.waitFor(() => expect(visual.source).toBe(doc(figure + "\n\nX" + gap)));
   });
 
   it("at the start of the body", async () => {
