@@ -4,7 +4,6 @@ import type {
   VisualProcessingReply,
 } from "./visualProcessingProtocol";
 import type { LatexVisualDocument } from "./latexVisualDocument";
-import type { JSONContent } from "@tiptap/core";
 import { visualChangeDelta } from "./visualProcessingState";
 
 type Job = {
@@ -20,11 +19,7 @@ let sequence = 0;
 let active: Job | undefined;
 let timeout: ReturnType<typeof setTimeout> | undefined;
 let idle: ReturnType<typeof setTimeout> | undefined;
-let generation = 0;
-const bases = new WeakMap<
-  LatexVisualDocument,
-  { generation: number; id: number; content: JSONContent }
->();
+let bases = new WeakMap<LatexVisualDocument, number>();
 
 function deliver(job: Job | undefined, output: VisualProcessingOutput | null) {
   try {
@@ -40,7 +35,7 @@ function stop() {
   worker?.terminate();
   worker = undefined;
   ready = false;
-  generation++;
+  bases = new WeakMap();
 }
 
 function finish(output: VisualProcessingOutput | null) {
@@ -52,6 +47,53 @@ function finish(output: VisualProcessingOutput | null) {
   } finally {
     pump();
   }
+}
+
+function send(owner: Worker, job: Job, retry = false) {
+  clearTimeout(timeout);
+  timeout = setTimeout(() => {
+    stop();
+    finish(null);
+  }, 3000);
+  try {
+    const { input } = job;
+    const delta =
+      !retry && input.kind === "change"
+        ? visualChangeDelta(input, bases.get(input.projection))
+        : null;
+    job.delta = delta !== null;
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Dedicated Worker.postMessage accepts transfers, not a window target origin.
+    owner.postMessage({ id: job.id, input: delta ?? input });
+  } catch {
+    finish(null);
+  }
+}
+
+function receive(owner: Worker, { id, output, needsFull, retained }: VisualProcessingReply) {
+  if (!active || active.id !== id) return;
+  if (needsFull && active.delta) return send(owner, active, true);
+  const { input } = active;
+  if (output?.kind === "accepted" || output?.kind === "change") {
+    if (input.kind !== "change" || input.snapshotId !== output.snapshotId) return finish(null);
+    if (output.kind === "accepted") {
+      const { content } = input;
+      const blocks = output.blocks.map((block, i) => ({
+        ...block,
+        node: block.node ?? content.content![i]!,
+      }));
+      output = {
+        kind: "change",
+        snapshotId: output.snapshotId,
+        notices: output.notices,
+        change: { ...output.edit, projection: { ...output.metadata, content, blocks } },
+      };
+    }
+  }
+  if (retained) {
+    if (output?.kind === "project") bases.set(output.projection, id);
+    if (output?.kind === "change" && output.change) bases.set(output.change.projection, id);
+  }
+  finish(output);
 }
 
 function pump() {
@@ -81,51 +123,7 @@ function pump() {
             clearTimeout(timeout);
             ready = true;
             pump();
-          } else if (event.data.id === active?.id) {
-            if (event.data.needsFull && active.delta) {
-              active.delta = false;
-              clearTimeout(timeout);
-              timeout = setTimeout(() => {
-                stop();
-                finish(null);
-              }, 3000);
-              try {
-                // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Dedicated Worker.postMessage accepts transfers, not a window target origin.
-                owner.postMessage({ id: active.id, input: active.input });
-              } catch {
-                finish(null);
-              }
-              return;
-            }
-            const output = event.data.output;
-            if (
-              active.input.kind === "change" &&
-              output?.kind === "change" &&
-              output.snapshotId !== active.input.snapshotId
-            ) {
-              finish(null);
-              return;
-            }
-            const projection =
-              output?.kind === "project"
-                ? output.projection
-                : output?.kind === "change"
-                  ? output.change?.projection
-                  : undefined;
-            if (projection)
-              bases.set(projection, {
-                generation,
-                id: active.id,
-                // Structured clone changes every returned block's identity. Keep
-                // the submitted immutable content only when the worker confirms
-                // its accepted projection uses that exact content.
-                content:
-                  event.data.contentMatchesInput && active.input.kind === "change"
-                    ? active.input.content
-                    : projection.content,
-              });
-            finish(output);
-          }
+          } else receive(owner, event.data);
         },
       );
       worker.addEventListener("error", (event) => {
@@ -149,22 +147,7 @@ function pump() {
     priority(job) < priority(first) ? job : first,
   );
   pending.delete(active.id);
-  timeout = setTimeout(() => {
-    stop();
-    finish(null);
-  }, 3000);
-  try {
-    const base = active.input.kind === "change" ? bases.get(active.input.projection) : undefined;
-    const delta =
-      active.input.kind === "change" && base?.generation === generation
-        ? visualChangeDelta(active.input, base.id, base.content)
-        : null;
-    active.delta = delta !== null;
-    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Dedicated Worker.postMessage accepts transfers, not a window target origin.
-    worker.postMessage({ id: active.id, input: delta ?? active.input });
-  } catch {
-    finish(null);
-  }
+  send(worker, active);
 }
 
 /** Shared serial processing. Cancellation and deadlines never publish a source edit. */

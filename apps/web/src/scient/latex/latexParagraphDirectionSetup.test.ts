@@ -37,11 +37,24 @@ describe("paragraph direction setup", () => {
       expect(latexParagraphDirectionSupported(prepared.source)).toBe(true);
     },
   );
-  it("upgrades explicit pdfLaTeX to the Unicode engine needed by bidi and preserves CRLF", () => {
-    const source = ("% !TEX program = pdflatex\n" + document()).replace(/\n/gu, "\r\n");
-    const prepared = prepareLatexParagraphDirectionSetup(source)!;
+  it("refuses rather than switch a declared pdfLaTeX engine", () => {
+    expect(prepareLatexParagraphDirectionSetup("% !TEX program = pdflatex\n" + document())).toBe(
+      null,
+    );
+  });
+  it("preserves CRLF", () => {
+    const prepared = prepareLatexParagraphDirectionSetup(document().replace(/\n/gu, "\r\n"))!;
     expect(prepared.source).toMatch(/^% !TEX program = xelatex\r\n/u);
     expect(prepared.source).not.toMatch(/(?<!\r)\n/u);
+  });
+  it("keeps a declared Tectonic engine, which sets bidi", () => {
+    const prepared = prepareLatexParagraphDirectionSetup(
+      "% !TEX program = tectonic\n" + document(),
+    )!;
+    expect(prepared.source).toMatch(/^% !TEX program = tectonic\n/u);
+    expect(prepared.source.split("\\begin{document}")[0]!.match(/% !TEX program/gu)).toHaveLength(
+      1,
+    );
   });
   it.each([
     "\\usepackage{polyglossia}\n\\setdefaultlanguage{hebrew}\n",
@@ -52,6 +65,45 @@ describe("paragraph direction setup", () => {
     const source = document(setup);
     expect(prepareLatexParagraphDirectionSetup(source)).toEqual({ source, patches: [] });
   });
+  it.each(["latexmk", "latex", "pdflatex", "context"])(
+    "leaves a %s engine line alone and refuses the change",
+    (engine) => {
+      expect(prepareLatexParagraphDirectionSetup(`% !TeX program = ${engine}\n${document()}`)).toBe(
+        null,
+      );
+    },
+  );
+  it.each(["arabic", "persian", "farsi", "urdu"])(
+    "gives Polyglossia with %s as its other language only the paragraph direction",
+    (language) => {
+      const source = document(
+        `\\usepackage{polyglossia}\n\\setmainlanguage{english}\n\\setotherlanguage{${language}}\n`,
+      );
+      expect(prepareLatexParagraphDirectionSetup(source)).toEqual({ source, patches: [] });
+    },
+  );
+  it("sets up direction with insertions, never a replacement of existing bytes", () => {
+    const source = document("\\usepackage{hyperref}\n");
+    const body = "Body. % !TEX program = pdflatex";
+    const projection = projectLatexVisualDocument(source);
+    const next = projectLatexVisualDocument(
+      source.replace(body, `\\begin{RTL}\n${body}\n\\end{RTL}`),
+    ).content;
+    const result = applyLatexVisualDocumentChange(source, projection, next)!;
+    expect(result.source).toBe(
+      "% !TEX program = xelatex\n" +
+        source
+          .replace("\\begin{document}", "\\usepackage{bidi}\n\\begin{document}")
+          .replace(body, `\\begin{RTL}\n${body}\n\\end{RTL}`),
+    );
+    expect(result.edit.patches.every((patch) => patch.start === patch.end)).toBe(true);
+    expect(result.edit.patches.map((patch) => patch.replacement)).toEqual([
+      "% !TEX program = xelatex\n",
+      "\\usepackage{bidi}\n",
+      "\\begin{RTL}\n",
+      "\n\\end{RTL}",
+    ]);
+  });
   it("requests setup only for new or changed directions, rather than ordinary text edits", () => {
     const before = projectLatexVisualDocument("\\begin{LTR}\nBefore.\n\\end{LTR}").content.content!;
     const typed = projectLatexVisualDocument("\\begin{LTR}\nTyped.\n\\end{LTR}").content.content!;
@@ -61,7 +113,7 @@ describe("paragraph direction setup", () => {
   });
   it("requires permission to update a separate root and then retains the child source", () => {
     const source = "Child paragraph.";
-    const root = document("\\input{preamble}\n");
+    const root = document("\\usepackage{amsmath}\n");
     const projection = projectLatexVisualDocument(source, 0, root);
     const next = projectLatexVisualDocument(
       "\\begin{RTL}\nChild paragraph.\n\\end{RTL}",

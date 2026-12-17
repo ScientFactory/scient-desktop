@@ -77,6 +77,8 @@ export function LatexAlgorithmControls({
   const captioned = node.attrs.layout.captioned === true;
   const label = String(node.attrs.layout.label ?? "");
   const interval = Number(node.attrs.layout.interval ?? 0);
+  // algorithm2e structure and numbering are written in its body; only text edits apply.
+  const fixedRows = node.attrs.layout.dialect === "algorithm2e";
   const placement = String(node.attrs.layout.placement ?? "");
   const placements = [
     { value: "", label: gt`Automatic` },
@@ -93,66 +95,78 @@ export function LatexAlgorithmControls({
   const selection = active?.selection;
   return (
     <>
-      <DockMenu
-        label={gt`Algorithm steps`}
-        icon={gt({ context: "algorithm steps menu" })`Steps`}
-        commandScope="latex"
-        disabled={!editable}
-      >
-        <LatexFooterSubmenu
-          label={gt({ context: "insert algorithm step" })`Insert`}
-          disabled={!selection}
+      {!fixedRows && (
+        <DockMenu
+          label={gt`Algorithm steps`}
+          icon={gt({ context: "algorithm steps menu" })`Steps`}
+          commandScope="latex"
+          disabled={!editable}
         >
-          {steps.map((option) => (
-            <DockCommandItem key={option.value} onClick={() => run("add", option.value)}>
-              {messages(option.label)}
-            </DockCommandItem>
-          ))}
-          <MenuSeparator />
-          {blocks.map((option) => (
-            <DockCommandItem key={option.value} onClick={() => run("add", option.value)}>
-              {messages(option.label)}
-            </DockCommandItem>
-          ))}
-        </LatexFooterSubmenu>
-        <LatexFooterSubmenu
-          label={gt({ context: "wrap algorithm steps in a block" })`Wrap`}
-          disabled={!selection}
-        >
-          {blocks.map((option) => (
-            <DockCommandItem key={option.value} onClick={() => run("wrap", option.value)}>
-              {messages(option.label)}
-            </DockCommandItem>
-          ))}
-        </LatexFooterSubmenu>
-        <DockCommandItem
-          disabled={!selection || selection.first !== selection.last}
-          onClick={() => run("comment")}
-        >
-          {active?.comment ? gt`Edit comment` : gt`Add comment`}
-        </DockCommandItem>
-        <LatexFooterSubmenu label={gt`Add branch`} disabled={selection?.condition == null}>
-          <DockCommandItem
-            disabled={!selection || selection.elseAt >= 0}
-            onClick={() => run("else")}
+          <LatexFooterSubmenu
+            label={gt({ context: "insert algorithm step" })`Insert`}
+            disabled={!selection}
           >
-            <T context="algorithm else branch">Else</T>
+            {steps
+              // Uppercase algorithmic has no unnumbered step command.
+              .filter(
+                (option) =>
+                  node.attrs.layout.dialect !== "algorithmic" || option.value !== "Statex",
+              )
+              .map((option) => (
+                <DockCommandItem key={option.value} onClick={() => run("add", option.value)}>
+                  {messages(option.label)}
+                </DockCommandItem>
+              ))}
+            <MenuSeparator />
+            {blocks.map((option) => (
+              <DockCommandItem key={option.value} onClick={() => run("add", option.value)}>
+                {messages(option.label)}
+              </DockCommandItem>
+            ))}
+          </LatexFooterSubmenu>
+          <LatexFooterSubmenu
+            label={gt({ context: "wrap algorithm steps in a block" })`Wrap`}
+            disabled={!selection}
+          >
+            {blocks.map((option) => (
+              <DockCommandItem key={option.value} onClick={() => run("wrap", option.value)}>
+                {messages(option.label)}
+              </DockCommandItem>
+            ))}
+          </LatexFooterSubmenu>
+          <DockCommandItem
+            disabled={!selection || selection.first !== selection.last}
+            onClick={() => run("comment")}
+          >
+            {active?.comment ? gt`Edit comment` : gt`Add comment`}
           </DockCommandItem>
-          <DockCommandItem onClick={() => run("elseif")}>
-            <T context="algorithm else-if branch">Else if</T>
+          <LatexFooterSubmenu label={gt`Add branch`} disabled={selection?.condition == null}>
+            <DockCommandItem
+              disabled={!selection || selection.elseAt >= 0}
+              onClick={() => run("else")}
+            >
+              <T context="algorithm else branch">Else</T>
+            </DockCommandItem>
+            <DockCommandItem onClick={() => run("elseif")}>
+              <T context="algorithm else-if branch">Else if</T>
+            </DockCommandItem>
+          </LatexFooterSubmenu>
+          <MenuSeparator />
+          <DockCommandItem disabled={!selection?.up} onClick={() => run("up")}>
+            <T>Move up</T>
           </DockCommandItem>
-        </LatexFooterSubmenu>
-        <MenuSeparator />
-        <DockCommandItem disabled={!selection?.up} onClick={() => run("up")}>
-          <T>Move up</T>
-        </DockCommandItem>
-        <DockCommandItem disabled={!selection?.down} onClick={() => run("down")}>
-          <T>Move down</T>
-        </DockCommandItem>
-        <DockCommandItem variant="destructive" disabled={!selection} onClick={() => run("remove")}>
-          <T>Delete step</T>
-        </DockCommandItem>
-      </DockMenu>
+          <DockCommandItem disabled={!selection?.down} onClick={() => run("down")}>
+            <T>Move down</T>
+          </DockCommandItem>
+          <DockCommandItem
+            variant="destructive"
+            disabled={!selection}
+            onClick={() => run("remove")}
+          >
+            <T>Delete step</T>
+          </DockCommandItem>
+        </DockMenu>
+      )}
       <DockMenu
         label={gt`Algorithm appearance`}
         icon={gt`Appearance`}
@@ -162,7 +176,7 @@ export function LatexAlgorithmControls({
         <MenuCheckboxItem
           variant="switch"
           checked={interval > 0}
-          disabled={!editable}
+          disabled={!editable || fixedRows}
           closeOnClick={false}
           onCheckedChange={(checked) => property({ interval: checked ? 1 : 0 })}
         >

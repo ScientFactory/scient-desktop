@@ -285,6 +285,35 @@ describe("Markdown persistence feedback", () => {
     expect(coordinator.getSnapshot()).toMatchObject({ attention: null, draftSource: "B" });
   });
 
+  it("offers an explicit retry after a project save stops", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    const write = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Paused"))
+      .mockResolvedValue({ revision: "rB" });
+    const coordinator = new DocumentPersistenceCoordinator({
+      reconcile: reconcileMarkdown,
+      source: "A",
+      revision: "rA",
+      write,
+      read: async () => ({ source: "A", revision: "rA" }),
+      classifyFailure: () => "transient",
+    });
+    const host = await mount(fixture, coordinator);
+    await act(async () => {
+      coordinator.change("B");
+      expect(await coordinator.flushNow({ stopOnConflict: true })).toBe(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(write).toHaveBeenCalledOnce();
+    await act(() => click(host, "Retry"));
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(coordinator.getSnapshot()).toMatchObject({ baselineSource: "B", pending: false });
+    expect(host.querySelector("[role=region]")).toBeNull();
+  });
+
   it("keeps one actionable failure after the retry budget is exhausted", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

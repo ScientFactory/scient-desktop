@@ -58,10 +58,12 @@ interface LatexLexicalFacts {
   commands: { name: string; from: number; to: number; depth: number }[];
   comments: LatexSourceRange[];
   literals: LatexSourceRange[];
+  /** Inline literal commands whose end cannot be read; their masks are uncertain. */
+  uncertain: LatexSourceRange[];
 }
 
 /** Definition arguments contain source to execute later, not active environments. */
-function definitionEnd(source: string, at: number, command: string): number {
+export function latexDefinitionEnd(source: string, at: number, command: string): number {
   if (
     !/^(?:(?:new|renew|provide)command|DeclareRobustCommand|DeclareMathOperator|(?:new|renew)environment|(?:New|Renew|Provide|Declare)DocumentCommand|[gex]?def)$/u.test(
       command,
@@ -92,59 +94,117 @@ function definitionEnd(source: string, at: number, command: string): number {
   return at;
 }
 
+/**
+ * The balancing `}` of a brace argument read as typed, on one line, or null: how url and
+ * hyperref read a top-level `\url{…}`, so `%` and `#` there are part of the address.
+ */
+export function latexVerbatimArgumentEnd(source: string, opening: number): number | null {
+  for (let index = opening + 1, braces = 1; index < source.length; index++) {
+    const ch = source[index];
+    if (ch === "\n" || ch === "\r") return null;
+    if (ch === "{") braces++;
+    else if (ch === "}" && --braces === 0) return index;
+  }
+  return null;
+}
+
+const inlineLiterals = ["verb", "lstinline", "mintinline"];
+const environments = /verbatim\*?|lstlisting|tcblisting|minted|Verbatim\*?|filecontents\*?/u;
+const literalEnvironment = new RegExp("^(?:" + environments.source + ")$", "u");
+// With no comments, only whitespace can separate an opener from its name.
+// A possible opener (even an escaped one) still goes through the scanner.
+const possibleLiteral = new RegExp(
+  String.raw`\\(?:url|${inlineLiterals.join("|")}|begin\s*\{(?:comment|alltt|${environments.source})\})`,
+  "u",
+);
+
 /** Bounded lexical facts only: alltt retains active TeX unless a display consumer opts out. */
-function lexicalFacts(
+export function latexLexicalFacts(
   source: string,
   literalAlltt = false,
   opaqueEnvironments: readonly string[] = ["comment"],
 ): LatexLexicalFacts {
   const commands: LatexLexicalFacts["commands"] = [];
   const comments: LatexSourceRange[] = [],
-    literals: LatexSourceRange[] = [];
+    literals: LatexSourceRange[] = [],
+    uncertain: LatexSourceRange[] = [];
   let depth = 0;
   let definitionTo = 0;
-  for (let at = 0; at < source.length; at++) {
+  // Skip runs of ordinary prose. A command consumes its escaped character
+  // before it can be mistaken for a comment or a brace.
+  const syntax = /[%{}]|\\([A-Za-z@]+|[^\r\n])/gu;
+  for (let token; (token = syntax.exec(source));) {
+    const at = token.index;
     const ch = source[at];
     if (ch === "%") {
       const end = source.slice(at).search(/[\r\n]/u);
       const to = end < 0 ? source.length : at + end;
       comments.push({ from: at, to });
-      at = to - 1;
+      syntax.lastIndex = to;
     } else if (ch === "{") depth++;
     else if (ch === "}") depth--;
-    else if (ch === "\\") {
-      const token = /^\\([A-Za-z@]+|[^\r\n])/u.exec(source.slice(at));
-      if (!token) continue;
+    else {
       const name = token[1]!,
-        end = at + token[0].length;
+        end = syntax.lastIndex;
       commands.push({ name, from: at, to: end, depth });
       if (at >= definitionTo) {
-        const to = definitionEnd(source, end, name);
+        const to = latexDefinitionEnd(source, end, name);
         if (to > end) definitionTo = to;
       }
-      if (at >= definitionTo && (name === "verb" || name === "lstinline")) {
-        let start = end + Number(source[end] === "*");
-        const option = name === "lstinline" ? latexSourceArgument(source, start, "[", "]") : null;
-        if (option) start = option.end;
+      // At the top level, url and hyperref read `\url{…}` as typed: `%` and `#` there are
+      // address characters, not a comment. Inside another argument TeX has already read it.
+      if (at >= definitionTo && name === "url" && depth === 0 && source[end] === "{") {
+        const close = latexVerbatimArgumentEnd(source, end);
+        if (close !== null) {
+          literals.push({ from: end + 1, to: close });
+          syntax.lastIndex = close + 1;
+          continue;
+        }
+      }
+      if (at >= definitionTo && inlineLiterals.includes(name)) {
+        // Spaces may precede each argument and the delimiter. listings ends a brace form at
+        // the first `}`, minted at the balancing `}`; `\verb` reads `{` as a delimiter.
+        const gap = (index: number) => index + /^[\t ]*/u.exec(source.slice(index))![0].length;
+        let start = gap(end + Number(name === "verb" && source[end] === "*"));
+        const option =
+          name !== "verb" && source[start] === "["
+            ? latexSourceArgument(source, start, "[", "]")
+            : null;
+        if (option) start = gap(option.end);
+        const language =
+          name === "mintinline" && source[start] === "{"
+            ? latexSourceArgument(source, start)
+            : null;
+        if (language) start = gap(language.end);
         const delimiter = source[start];
-        const close =
-          delimiter && !/\s/u.test(delimiter) ? source.indexOf(delimiter, start + 1) : -1;
+        let close =
+          delimiter && !/\s/u.test(delimiter)
+            ? source.indexOf(delimiter === "{" && name === "lstinline" ? "}" : delimiter, start + 1)
+            : -1;
+        if (delimiter === "{" && name === "mintinline") {
+          close = -1;
+          for (let index = start + 1, braces = 1; index < source.length; index++) {
+            if (source[index] === "{") braces++;
+            else if (source[index] === "}" && --braces === 0) {
+              close = index;
+              break;
+            }
+          }
+        }
         const newline = source.indexOf("\n", start);
-        const to =
-          close >= 0 && (newline < 0 || close < newline)
-            ? close + 1
-            : newline < 0
-              ? source.length
-              : newline;
+        const bounded = close >= 0 && (newline < 0 || close < newline);
+        const to = bounded ? close + 1 : newline < 0 ? source.length : newline;
+        // Masking to the line end is a guess; operations that need every use refuse it.
+        if (!bounded) uncertain.push({ from: at, to });
         literals.push({ from: at, to });
-        at = to - 1;
+        syntax.lastIndex = to;
         continue;
       }
       if (name === "begin" && at >= definitionTo) {
         const env = latexSourceArgument(source, end);
         if (
           env &&
-          (/^(?:verbatim\*?|lstlisting|tcblisting|minted|Verbatim)$/u.test(env.value) ||
+          (literalEnvironment.test(env.value) ||
             (literalAlltt && env.value === "alltt") ||
             opaqueEnvironments.includes(env.value))
         ) {
@@ -152,23 +212,27 @@ function lexicalFacts(
           const close = source.indexOf(closing, env.end);
           const to = close < 0 ? source.length : close + closing.length;
           literals.push({ from: at, to });
-          at = to - 1;
+          syntax.lastIndex = to;
           continue;
         }
       }
-      at = end - 1;
     }
   }
-  return { commands, comments, literals };
+  return { commands, comments, literals, uncertain };
+}
+
+/** Inline code commands this scanner cannot bound; a scan that must be complete refuses them. */
+export function latexUncertainLiterals(source: string): LatexSourceRange[] {
+  return latexLexicalFacts(source).uncertain;
 }
 
 /** Comments and literal source are never command uses or declaration locations. */
 export function latexSourceCommands(source: string) {
-  return lexicalFacts(source).commands;
+  return latexLexicalFacts(source).commands;
 }
 
 export function latexCommentRanges(source: string, literalAlltt = false): LatexSourceRange[] {
-  return lexicalFacts(source, literalAlltt).comments;
+  return latexLexicalFacts(source, literalAlltt).comments;
 }
 
 /** Masks preserve both UTF-16 offsets and line endings. */
@@ -180,7 +244,12 @@ export function maskLatexSource(
     opaqueEnvironments?: readonly string[];
   } = {},
 ): string {
-  const facts = lexicalFacts(source, options.literalAlltt, options.opaqueEnvironments);
+  if (
+    !source.includes("%") &&
+    (!options.literals || (!options.opaqueEnvironments && !possibleLiteral.test(source)))
+  )
+    return source;
+  const facts = latexLexicalFacts(source, options.literalAlltt, options.opaqueEnvironments);
   const ranges = [...facts.comments, ...(options.literals ? facts.literals : [])].sort(
     (left, right) => left.from - right.from,
   );
@@ -205,9 +274,10 @@ export function latexCommands(source: string) {
 
 export function latexDocumentBoundary(
   source: string,
+  commands = latexSourceCommands(source),
 ): { from: number; bodyFrom: number; bodyTo: number } | null {
   let boundary: { from: number; bodyFrom: number; bodyTo: number } | null = null;
-  for (const command of latexSourceCommands(source)) {
+  for (const command of commands) {
     if (command.depth !== 0) continue;
     if (boundary && command.name === "endinput") {
       boundary.bodyTo = command.from;
@@ -267,3 +337,236 @@ export function latexVisualFontMetrics(base: 10 | 11 | 12) {
 
 export const GUARDED_MAIN_FONT =
   /\\IfFontExistsTF\{([^{}]+)\}\{\\setmainfont(?:\[[^\]{}]*\])?\{\1\}\}\{\}/gu;
+
+/**
+ * Where TeX's next token starts when it skips spaces: past spaces, one line end and comments,
+ * which end their line without a space; never past a blank line, TeX's `\par`, which a line end
+ * right after a comment already is.
+ */
+export function latexSpacesEnd(source: string, at: number, to = source.length): number {
+  let lineStart = false;
+  for (;;) {
+    while (at < to && (source[at] === " " || source[at] === "\t")) at++;
+    if (at < to && source[at] === "%") {
+      const end = source.indexOf("\n", at);
+      if (end < 0 || end >= to) return to;
+      at = end + 1;
+      lineStart = true;
+      continue;
+    }
+    if (
+      !lineStart &&
+      at < to &&
+      (source[at] === "\n" || (source[at] === "\r" && source[at + 1] === "\n"))
+    ) {
+      lineStart = true;
+      at += source[at] === "\r" ? 2 : 1;
+      continue;
+    }
+    return at;
+  }
+}
+
+/**
+ * The spelling inside a braced path, before whitespace folding. TeX discards a
+ * comment, the line ending and indentation on the next line. Use the original
+ * source here, as a comment masked with spaces would select a different file.
+ * Callers reject nonliteral paths (including a backslash before a percent sign).
+ */
+export function latexFileSpelling(raw: string): string {
+  return raw.replace(/%[^\r\n]*(?:\r\n?|\n)[ \t]*/gu, "");
+}
+
+/**
+ * A file name as TeX reads it from an include's argument: each run of spaces, tabs and line ends
+ * is one space token, and none is left at either end.
+ */
+export function latexFileName(raw: string): string {
+  return raw.replace(/[ \t\r\n]+/gu, " ").trim();
+}
+
+const COPIED_COMMAND = /\\let(?![A-Za-z@])\s*\\([A-Za-z@]+)\s*=?\s*\\([A-Za-z@]+)/gu;
+const DEFINER_NAME =
+  /^(?:[egx]?def|let|(?:new|renew|provide)command|DeclareRobustCommand|(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand|x?(?:patch|preto|appto)cmd|robustify)$/u;
+
+/** A copy of a definer also accepts a command to change. Follow chains once, including
+ * aliases declared in a different part of the project. A cycle alone defines nothing. */
+export function latexDefinerAliases(masked: readonly string[]): ReadonlySet<string> {
+  const copies = new Map<string, string[]>();
+  const aliases = new Set<string>();
+  for (const text of masked) {
+    if (!text.includes("\\let")) continue;
+    for (const match of text.matchAll(COPIED_COMMAND)) {
+      const [, alias, original] = match;
+      if (DEFINER_NAME.test(original!)) aliases.add(alias!);
+      else {
+        const list = copies.get(original!) ?? [];
+        list.push(alias!);
+        copies.set(original!, list);
+      }
+    }
+  }
+  for (const alias of aliases) for (const copy of copies.get(alias) ?? []) aliases.add(copy);
+  return aliases;
+}
+
+/** Locate calls without treating the two names in a copy as calls themselves. */
+export function* latexAliasedDefinitions(masked: string, aliases: ReadonlySet<string>) {
+  if (aliases.size === 0) return;
+  const tokens = /\\([A-Za-z@]+|[^\r\n])/gu;
+  const target = /\*?\s*\{?\s*\\([A-Za-z@]+)/uy;
+  const copy = new RegExp(COPIED_COMMAND.source, "uy");
+  let token: RegExpExecArray | null;
+  while ((token = tokens.exec(masked))) {
+    if (token[1] === "let") {
+      copy.lastIndex = token.index;
+      if (copy.test(masked)) tokens.lastIndex = copy.lastIndex;
+    } else if (aliases.has(token[1]!)) {
+      target.lastIndex = tokens.lastIndex;
+      const match = target.exec(masked);
+      if (match) yield { index: token.index, end: target.lastIndex, name: match[1]! };
+    }
+  }
+}
+
+const DEFINERS =
+  /\\(?:[egx]?def|let|newcommand|renewcommand|providecommand|DeclareRobustCommand|(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand|DeclareMathOperator|DeclarePairedDelimiter[A-Za-z]*|NewCommandCopy|RenewCommandCopy|DeclareCommandCopy|newrobustcmd|renewrobustcmd|providerobustcmd|letcs|x?(?:patch|preto|appto)cmd|robustify|cs_(?:(?:new|set|gset)(?:_protected)?(?:_nopar)?(?::N[A-Za-z]*|_eq:NN)|generate_variant:Nn))\*?\s*\{?\s*\\([A-Za-z@]+)/gu;
+
+// etoolbox and the kernel also name the command as letters: `\csdef{name}`, `\cslet{name}`,
+// `\@namedef{name}`, and `\expandafter\def\csname name\endcsname`.
+const LITERAL_DEFINERS =
+  /\\(?:cs[egx]?def|cslet|csletcs|csundef|@namedef|cs_(?:new|set|gset)(?:_protected)?(?:_nopar)?:c[A-Za-z]*)\s*\{\s*([A-Za-z@]+)\s*\}|\\expandafter\s*(?:\\(?:global|long|protected)\s*)*\\(?:[egx]?def|let|newcommand|renewcommand|providecommand)\*?\s*\{?\s*\\csname\s*([A-Za-z@]+)\s*\\endcsname/gu;
+
+// Forms that error on, or keep, a name already defined never change a built-in command.
+const FRESH_DEFINER =
+  /^\\(?:newcommand|providecommand|(?:New|Provide)(?:Expandable)?DocumentCommand|DeclareMathOperator|DeclarePairedDelimiter[A-Za-z]*|NewCommandCopy|newrobustcmd|providerobustcmd)|^\\expandafter[^]*\\(?:newcommand|providecommand)/u;
+
+/** Every command name the masked preamble defines, however it is defined. */
+export function latexPreambleDefinedNames(maskedPreamble: string): ReadonlySet<string> {
+  return new Set(latexDefinitionSites(maskedPreamble).map((site) => site.name));
+}
+
+/**
+ * Where masked source defines a command, however it is defined, and the name it defines;
+ * `overrides` when the form can replace a command already defined, as a built-in one.
+ */
+export function latexDefinitionSites(
+  masked: string,
+): { name: string; index: number; overrides: boolean }[] {
+  return [
+    ...Array.from(latexAliasedDefinitions(masked, latexDefinerAliases([masked])), (site) => ({
+      name: site.name,
+      index: site.index,
+      overrides: true,
+    })),
+    ...Array.from(
+      masked.matchAll(/\\AddToHook(?:Next)?\s*\{\s*cmd\/([A-Za-z@]+)\//gu),
+      (match) => ({
+        name: match[1]!,
+        index: match.index,
+        overrides: true,
+      }),
+    ),
+    ...Array.from(masked.matchAll(DEFINERS), (match) => ({
+      name: match[1]!,
+      index: match.index,
+      overrides: !FRESH_DEFINER.test(match[0]),
+    })).filter((site) => site.name !== "csname"),
+    ...Array.from(masked.matchAll(LITERAL_DEFINERS), (match) => ({
+      name: (match[1] ?? match[2])!,
+      index: match.index,
+      overrides: !FRESH_DEFINER.test(match[0]),
+    })),
+  ].sort((left, right) => left.index - right.index);
+}
+
+const ownNames = new Map<string, ReadonlySet<string>>();
+
+/**
+ * Every command name `source` defines or redefines itself, in its preamble or body. Such a
+ * name is the document's own command, not the class's: Visual never reads it as a title-block
+ * line, a letter line or another class declaration.
+ */
+export function latexDocumentOwnNames(source: string): ReadonlySet<string> {
+  const known = ownNames.get(source);
+  if (known) return known;
+  const names = latexPreambleDefinedNames(maskLatexSource(source, { literals: true }));
+  if (ownNames.size >= 8) ownNames.delete(ownNames.keys().next().value!);
+  ownNames.set(source, names);
+  return names;
+}
+
+// The documented tests of ifthen, etoolbox and xifthen that read their branches as arguments,
+// as the manuals list them: no `\fi` closes them.
+const ARGUMENT_TESTS = new Set([
+  "ifthenelse",
+  "ifdef",
+  "ifundef",
+  "ifcsdef",
+  "ifcsundef",
+  "ifdefmacro",
+  "ifcsmacro",
+  "ifdefempty",
+  "ifcsempty",
+  "ifdefvoid",
+  "ifcsvoid",
+  "ifdefstring",
+  "ifcsstring",
+  "ifdefequal",
+  "ifcsequal",
+  "ifblank",
+  "ifstrequal",
+  "ifstrempty",
+  "ifbool",
+  "iftoggle",
+  "ifboolexpr",
+  "ifboolexpe",
+  "ifnumcomp",
+  "ifnumequal",
+  "ifnumgreater",
+  "ifnumless",
+  "ifnumodd",
+  "ifdimcomp",
+  "ifdimequal",
+  "ifdimgreater",
+  "ifdimless",
+]);
+
+/** Whether `\name` is a documented argument test, read as a command before a brace group. */
+export function latexArgumentTest(name: string): boolean {
+  return ARGUMENT_TESTS.has(name);
+}
+
+const flags = new Map<string, ReadonlySet<string>>();
+
+/** The names `\newif` declares in `source`, its target read past spaces and comments. */
+function newifNames(source: string): ReadonlySet<string> {
+  const known = flags.get(source);
+  if (known) return known;
+  const names = new Set<string>();
+  for (const match of maskLatexSource(source).matchAll(/\\newif(?![A-Za-z@])/gu)) {
+    const at = latexSpacesEnd(source, match.index + match[0].length);
+    const name = /^\\([A-Za-z@]+)/u.exec(source.slice(at, at + 256));
+    if (name) names.add(name[1]!);
+  }
+  if (flags.size >= 8) flags.delete(flags.keys().next().value!);
+  flags.set(source, names);
+  return names;
+}
+
+/**
+ * Whether `\name`, ending at `at` in `source` (comments kept), opens a conditional closed by
+ * `\fi`: every `\if…` but `\iff` and an argument test before a brace group, unless the project's
+ * own text (`own`) declares it with `\newif`, defines it or lets it.
+ */
+export function latexOpensConditional(
+  name: string,
+  source: string,
+  at: number,
+  own: () => string,
+): boolean {
+  if (!/^if[A-Za-z@]*$/u.test(name) || name === "iff") return false;
+  if (!ARGUMENT_TESTS.has(name) || source[latexSpacesEnd(source, at)] !== "{") return true;
+  const text = own();
+  return latexDocumentOwnNames(text).has(name) || newifNames(text).has(name);
+}

@@ -159,21 +159,66 @@
 .scient-latex-context-tools-slot:empty {
   display: none;
 }
+/* One row, as tall as its touch or desktop buttons. The reading area gives the
+   same height from its 72px end space, so its scroll range never changes and the
+   paper stays still when a notice appears, changes or closes. */
+.scient-latex-visual-workspace {
+  --scient-latex-visual-notice-height: 33px;
+}
+@media (width < 40rem), (pointer: coarse) {
+  .scient-latex-visual-workspace {
+    --scient-latex-visual-notice-height: 44px;
+  }
+}
+.scient-latex-visual-workspace:has(> .scient-latex-visual-notice) .scient-latex-visual-scroll {
+  padding-bottom: calc(72px - var(--scient-latex-visual-notice-height));
+}
 .scient-latex-visual-notice {
   display: flex;
   flex: none;
   align-items: center;
-  flex-wrap: wrap;
   gap: 8px;
-  padding: 4px 10px;
-  border-bottom: 1px solid var(--border);
+  height: var(--scient-latex-visual-notice-height);
+  padding: 0 10px;
+  border-top: 1px solid var(--border);
   background: var(--muted);
   color: var(--muted-foreground);
   font-size: 12px;
 }
-.scient-latex-visual-notice > span {
+.scient-latex-visual-notice-text {
+  display: flex;
   flex: 1;
+  align-self: stretch;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
+  border-radius: 4px;
+  color: inherit;
+  text-align: start;
+}
+.scient-latex-visual-notice-text:hover {
+  color: var(--foreground);
+}
+.scient-latex-visual-notice-text:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.scient-latex-visual-notice-text > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scient-latex-visual-notice-text > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+/* The message's button keeps these actions when the row is narrow. */
+@container scient-writing (max-width: 559px) {
+  .scient-latex-visual-notice > [data-notice-overflow] {
+    display: none;
+  }
 }
 
 .scient-latex-visual-body {
@@ -1071,6 +1116,270 @@ tr[data-latex-longtable-band] {
   content: var(--scient-latex-list-prefix) counter(list-item, upper-roman)
     var(--scient-latex-list-suffix) " ";
 }
+/* Each level's label as latexListLabelStyle reads it, else LaTeX's standard label; each kind
+   counts only its own depth. An unset level 1 keeps the list's own marker. */
+.scient-latex-visual-document
+  ul:not([data-latex-list-style])
+  > li:not([data-latex-item-label])::marker {
+  content: var(--scient-latex-itemize-label-1);
+}
+.scient-latex-visual-document
+  ul
+  ul:not([data-latex-list-style])
+  > li:not([data-latex-item-label])::marker {
+  content: var(--scient-latex-itemize-label-2, "\2013\a0\a0");
+}
+.scient-latex-visual-document
+  ul
+  ul
+  ul:not([data-latex-list-style])
+  > li:not([data-latex-item-label])::marker {
+  content: var(--scient-latex-itemize-label-3, "\2217\a0\a0");
+}
+.scient-latex-visual-document
+  ul
+  ul
+  ul
+  ul:not([data-latex-list-style])
+  > li:not([data-latex-item-label])::marker {
+  content: var(--scient-latex-itemize-label-4, "\b7\a0\a0");
+}
+/* Only enumerate lists count as enumerate levels: the exam class's lists draw their own labels,
+   and a list or an item whose numbers are not proved draws none. */
+.scient-latex-visual-document
+  ol:not([data-latex-exam-list], [data-latex-list-numbers], [data-latex-list-style])
+  > li:not([data-latex-item-label], [data-latex-item-numbers])::marker {
+  content: var(--scient-latex-enumerate-label-1);
+}
+.scient-latex-visual-document
+  ol:not([data-latex-exam-list])
+  ol:not([data-latex-exam-list], [data-latex-list-numbers], [data-latex-list-style])
+  > li:not([data-latex-item-label], [data-latex-item-numbers])::marker {
+  content: var(--scient-latex-enumerate-label-2, "(" counter(list-item, lower-alpha) ") ");
+}
+.scient-latex-visual-document
+  ol:not([data-latex-exam-list])
+  ol:not([data-latex-exam-list])
+  ol:not([data-latex-exam-list], [data-latex-list-numbers], [data-latex-list-style])
+  > li:not([data-latex-item-label], [data-latex-item-numbers])::marker {
+  content: var(--scient-latex-enumerate-label-3, counter(list-item, lower-roman) ". ");
+}
+.scient-latex-visual-document
+  ol:not([data-latex-exam-list])
+  ol:not([data-latex-exam-list])
+  ol:not([data-latex-exam-list])
+  ol:not([data-latex-exam-list], [data-latex-list-numbers], [data-latex-list-style])
+  > li:not([data-latex-item-label], [data-latex-item-numbers])::marker {
+  content: var(--scient-latex-enumerate-label-4, counter(list-item, upper-alpha) ". ");
+}
+.scient-latex-visual-document
+  ol[data-latex-list-font="textbf"]
+  > li:not([data-latex-item-label])::marker {
+  font-weight: bold;
+}
+.scient-latex-visual-document
+  ol:is([data-latex-list-font="textit"], [data-latex-list-font="emph"])
+  > li:not([data-latex-item-label])::marker {
+  font-style: italic;
+}
+.scient-latex-visual-document
+  ol[data-latex-list-font="textsc"]
+  > li:not([data-latex-item-label])::marker {
+  font-variant-caps: small-caps;
+}
+.scient-latex-visual-document ul[data-latex-list-marker] > li::marker {
+  content: var(--scient-latex-list-marker) "\2002";
+}
+.scient-latex-visual-document :is(ul, ol) > li[data-latex-item-label] {
+  /* LaTeX does not step the counter for an item with its own label. */
+  counter-increment: list-item 0;
+}
+.scient-latex-visual-document :is(ul, ol) > li[data-latex-item-label]::marker {
+  content: attr(data-latex-item-label) " ";
+}
+/* The exam class's lists. Each list numbers from 1 with its own counter, as the class does. */
+.scient-latex-visual-document ol[data-latex-exam-list] > li::marker {
+  content: "";
+}
+.scient-latex-visual-document ol[data-latex-exam-label="decimal"] > li::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, decimal)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document ol[data-latex-exam-label="lower-alpha"] > li::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, lower-alpha)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document ol[data-latex-exam-label="upper-alpha"] > li::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, upper-alpha)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document ol[data-latex-exam-label="lower-roman"] > li::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, lower-roman)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document ol[data-latex-exam-label="upper-roman"] > li::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, upper-roman)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document ol[data-latex-exam-label="lower-greek"] > li::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, lower-greek)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document ol[data-latex-exam-label="checkbox"] > li::marker {
+  content: var(--scient-latex-exam-symbol, "\25EF  ");
+}
+/* Numbers that are not proved (an unread counter value, a resumed list) are left out. */
+.scient-latex-visual-document
+  ol[data-latex-list-numbers]:not([data-latex-exam-label="checkbox"])
+  > li:not([data-latex-item-label])::marker {
+  content: "";
+}
+/* A question format that prints the title: a titled question shows its title as written. */
+.scient-latex-visual-document ol[data-latex-exam-titles] > li[data-latex-exam-title]::marker {
+  content: attr(data-latex-exam-title) " ";
+}
+/* An item whose opener stands where another label holds than where its list opens prints that
+   label, or none when it is not proved. */
+.scient-latex-visual-document ol[data-latex-exam-list] > li[data-latex-exam-item-label]::marker {
+  content: "";
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-list]
+  > li[data-latex-exam-item-label="decimal"]::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, decimal)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-list]
+  > li[data-latex-exam-item-label="lower-alpha"]::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, lower-alpha)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-list]
+  > li[data-latex-exam-item-label="upper-alpha"]::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, upper-alpha)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-list]
+  > li[data-latex-exam-item-label="lower-roman"]::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, lower-roman)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-list]
+  > li[data-latex-exam-item-label="upper-roman"]::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, upper-roman)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-list]
+  > li[data-latex-exam-item-label="lower-greek"]::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, lower-greek)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-list]
+  > li[data-latex-exam-item-label="checkbox"]::marker {
+  content: var(--scient-latex-exam-symbol, "\25EF  ");
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-list]
+  > li[data-latex-exam-item-titles][data-latex-exam-title]::marker {
+  content: attr(data-latex-exam-title) " ";
+}
+/* Numbers not proved from an item on (a call or a branch that may step the counter). */
+.scient-latex-visual-document
+  ol:not([data-latex-exam-label="checkbox"])
+  > li[data-latex-item-numbers]:not([data-latex-item-label])::marker {
+  content: "";
+}
+/* A conditional before a list's first item: its source, locked, above the items. */
+.scient-latex-visual-document :is(ol, ul)[data-latex-list-lead-source]::before {
+  content: attr(data-latex-list-lead-source);
+  display: block;
+  width: fit-content;
+  margin: 0 0 0.25em;
+  padding: 0 3px;
+  border: 1px solid #dbe0e7;
+  border-radius: 3px;
+  background: #f7f9fb;
+  font: 0.86em/1.4 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Choices printed in one paragraph run on, each label before its text. */
+.scient-latex-visual-document
+  ol:is([data-latex-exam-list="oneparchoices"], [data-latex-exam-list="oneparcheckboxes"]) {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1.5em;
+  list-style-position: inside;
+  padding-inline-start: 0;
+}
+.scient-latex-visual-document
+  ol:is([data-latex-exam-list="oneparchoices"], [data-latex-exam-list="oneparcheckboxes"])
+  > li {
+  margin-top: 0;
+}
+.scient-latex-visual-document
+  ol:is([data-latex-exam-list="oneparchoices"], [data-latex-exam-list="oneparcheckboxes"])
+  > li
+  > p:first-child {
+  display: inline;
+}
+/* Points as the class prints them, at the start of the item's first line. */
+.scient-latex-visual-document li[data-latex-exam-points] > p:first-child::before {
+  content: var(--scient-latex-exam-points) " ";
+}
+/* Color only when the key prints. An item override, including an unknown
+   answer setting, takes precedence over the setting at the list opener. */
+.scient-latex-visual-document
+  ol[data-latex-exam-answers]
+  > li[data-latex-exam-correct]:not([data-latex-exam-item-answers])::marker,
+.scient-latex-visual-document
+  ol
+  > li[data-latex-exam-correct][data-latex-exam-item-answers="true"]::marker {
+  color: var(--success, #2f855a);
+}
+/* With answers printed, the class sets the correct choice in bold and ticks its checkbox;
+   a document that sets it apart its own way gets no bold. */
+.scient-latex-visual-document
+  ol[data-latex-exam-answers]:not([data-latex-exam-emphasis])
+  > li[data-latex-exam-correct] {
+  font-weight: bold;
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-answers][data-latex-exam-label="checkbox"]
+  > li[data-latex-exam-correct]::marker {
+  content: "\221A  ";
+}
+/* An answer setting that holds at a correct choice's opener but not where its list opens. */
+.scient-latex-visual-document
+  ol:not([data-latex-exam-emphasis])
+  > li[data-latex-exam-correct][data-latex-exam-item-answers="true"] {
+  font-weight: bold;
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-answers]
+  > li[data-latex-exam-correct][data-latex-exam-item-answers]:not(
+    [data-latex-exam-item-answers="true"]
+  ) {
+  font-weight: normal;
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-label="checkbox"]
+  > li[data-latex-exam-correct][data-latex-exam-item-answers="true"]::marker {
+  content: "\221A  ";
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-answers][data-latex-exam-label="checkbox"]
+  > li[data-latex-exam-correct][data-latex-exam-item-answers]:not(
+    [data-latex-exam-item-answers="true"]
+  )::marker {
+  content: var(--scient-latex-exam-symbol, "\25EF  ");
+}
 .scient-latex-visual-document li p {
   margin: 0;
 }
@@ -1272,7 +1581,9 @@ tr[data-latex-longtable-band] {
 }
 /* Active guides and footnote editors extend past the line's ink box: a block
    containing one being edited or used through a menu is never contained, at
-   any depth (a list item, a theorem), so nothing clips them. */
+   any depth (a list item, a theorem), so nothing clips them. The caret's block
+   is never skipped either: a key typed into a block the browser has not yet
+   rendered leaves the caret before that letter. */
 .scient-latex-visual-document
   > :has(
     [data-scient-active-slot],
@@ -1283,11 +1594,17 @@ tr[data-latex-longtable-band] {
     .scient-latex-visual-display-math:is(:focus-within, [data-selected], [data-document-selected])
   ),
 .scient-latex-visual-document > [data-latex-document-selection],
+.scient-latex-visual-document > [data-latex-caret],
 .scient-latex-visual-document
   > .scient-latex-visual-display-math:is(:focus-within, [data-selected], [data-document-selected]) {
   content-visibility: visible;
   /* Menus and popovers inside it position against the page, not the block. */
   contain: none;
+}
+/* TeX lets an overfull display run into the right margin; containment would clip it
+   2em past the column. Chromium drops calc() here, so this takes the margin as it is. */
+.scient-latex-visual-document > .node-latexDisplayMath {
+  overflow-clip-margin: var(--scient-latex-margin-right, 2em);
 }
 @media print {
   .scient-latex-visual-document > * {
@@ -1309,6 +1626,55 @@ tr[data-latex-longtable-band] {
   transform: translateY(-50%);
   line-height: 1;
   white-space: nowrap;
+}
+/* A numbered formula or number too wide for the 3em gutters is placed as amsmath places
+   a right tag (mathEquationNumbers.ts): centred on the whole line, moved left just clear
+   of its number, or given the line alone with the number below it. Numbers sit on the
+   physical right in either direction, so these use physical sides. */
+.scient-latex-visual-display-math[data-equation-numbered]:is(
+    [data-equation-fit="center"],
+    [data-equation-fit="below"]
+  ) {
+  padding-inline: 0;
+}
+.scient-latex-visual-display-math[data-equation-numbered]:is(
+    [data-equation-fit="beside"],
+    [data-equation-clip]
+  ) {
+  padding-left: 0;
+  padding-right: var(--scient-equation-tag-space, 3em);
+}
+.scient-latex-visual-display-math[data-equation-numbered][data-equation-fit="beside"] {
+  text-align: right;
+}
+/* A single number takes the line under its formula, wrapping if it is wider than it. Rows'
+   numbers stay absolute, now placed against the block, as the band takes no space. */
+.scient-latex-visual-display-math[data-equation-fit="below"] > .scient-latex-equation-numbers {
+  position: static;
+  display: block;
+  text-align: right;
+}
+.scient-latex-visual-display-math[data-equation-fit="below"]
+  > .scient-latex-equation-numbers
+  > span:only-child {
+  position: static;
+  /* Shrink-wrapped, so a number that fits keeps its own width when it is measured again. */
+  display: inline-block;
+  transform: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* In a multi-row display only a row whose ink reaches its number moves that number
+   under the row; the last such number needs a line under the block. */
+.scient-latex-visual-display-math[data-equation-last-below] {
+  padding-block-end: 1.2em;
+}
+/* Rows too long for their numbers whose numbers cannot move below them (the next row is
+   in the way) stop at the number column instead of painting over it; editing pans. */
+.scient-latex-visual-display-math[data-equation-clip]
+  > .scient-latex-mathfield:not([data-math-viewport-active]) {
+  overflow-x: clip;
+  overflow-clip-margin: content-box;
 }
 .scient-latex-visual-display-math[data-reference-highlight],
 .scient-latex-scientific-structure[data-reference-highlight],
@@ -1667,6 +2033,27 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   color: var(--scient-latex-url-color, inherit);
   overflow-wrap: anywhere;
 }
+/* hyperref frames links in the PDF unless they are coloured or hidden, as wide as pdfborder asks. */
+.scient-latex-visual-command[data-link="internal"] > button {
+  outline: var(--scient-latex-link-frame-width, 1px) solid
+    var(--scient-latex-link-frame, transparent);
+  outline-offset: 1px;
+}
+.scient-latex-visual-command[data-link="url"] > button {
+  outline: var(--scient-latex-link-frame-width, 1px) solid
+    var(--scient-latex-url-frame, transparent);
+  outline-offset: 1px;
+}
+.scient-latex-equation-reference[data-resolved] {
+  outline: var(--scient-latex-link-frame-width, 1px) solid
+    var(--scient-latex-link-frame, transparent);
+  outline-offset: 1px;
+}
+.scient-latex-citation button[data-citation-target] {
+  outline: var(--scient-latex-link-frame-width, 1px) solid
+    var(--scient-latex-citation-frame, transparent);
+  outline-offset: 1px;
+}
 .scient-latex-visual-command[data-anchor] > button {
   color: inherit;
 }
@@ -1745,7 +2132,50 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   border: 1px solid #8aafda;
   padding: 2px 5px;
 }
+/* A proved exam switch takes no line on paper. Keep its source reachable
+   next to the first line it affects, including from the keyboard. A narrow pane
+   keeps little margin, and what hangs off the paper is clipped: fit the button to it. */
+.scient-latex-visual-document [data-latex-answer-setting] {
+  --answer-setting-room: min(
+    var(--scient-latex-margin-left, 1in),
+    var(--scient-latex-margin-right, 1in)
+  );
+  position: relative;
+  height: 0;
+  user-select: none;
+}
+.scient-latex-visual-document [data-latex-answer-setting] button {
+  position: absolute;
+  inset-inline-end: calc(100% + clamp(0px, var(--answer-setting-room) - 22px, 0.35em));
+  top: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: min(22px, var(--answer-setting-room));
+  height: 22px;
+  border-radius: 4px;
+  color: #64748b;
+  cursor: pointer;
+}
+.scient-latex-visual-document [data-latex-answer-setting] button:is(:hover, :focus-visible) {
+  color: #1e293b;
+  background: #e2e8f0;
+}
+/* Source is shown as written: left to right, one face and size, whatever the surrounding paragraph or title sets. */
 .scient-latex-visual-raw {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: left;
+  text-indent: 0;
+  font: 12px/1.6 var(--font-mono, monospace);
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-transform: none;
+  hyphens: manual;
+  /* The card lies on white paper whatever the app theme, so its text and controls do too. */
+  --contrast-foreground: #171717;
+  --contrast-accent: #e2e8f0;
+  color: #171717;
   margin: 1.2em 0;
   border: 1px solid #dbe0e7;
   border-left: 3px solid #a3b3c5;
@@ -1762,7 +2192,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   resize: vertical;
   overflow: auto;
   padding: 8px;
-  border: 1px solid var(--border);
+  border: 1px solid #dbe0e7;
   background: transparent;
   color: inherit;
   font: 12px/1.5 var(--font-mono);
@@ -1780,8 +2210,10 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   margin-bottom: 5px;
 }
 .scient-latex-visual-raw pre {
+  margin: 0;
   white-space: pre-wrap;
-  font: 12px/1.6 var(--font-mono);
+  text-align: left;
+  font: 12px/1.6 var(--font-mono, monospace);
 }
 
 .scient-latex-content-layout[data-layout="titlepage"] {
@@ -1818,7 +2250,8 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   font: inherit;
   text-align: center;
 }
-.scient-latex-title-preview textarea[aria-label="Document title"] {
+.scient-latex-title-preview textarea[aria-label="Document title"],
+.scient-latex-field-pieces[data-front-matter="title"] {
   margin-bottom: calc(1.5 * var(--scient-latex-font-size));
   font-size: var(--scient-latex-title-size, 1.728em);
   font-weight: 400;
@@ -1840,8 +2273,70 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-title-preview textarea[aria-label="Document author"] {
   margin-bottom: calc(var(--scient-latex-font-size) + var(--scient-latex-par-gap, 0px));
 }
+/* Each declaration of a journal title block on its own line, in reading order. */
+.scient-latex-front-matter-line {
+  display: inline-flex;
+  align-items: baseline;
+  max-width: 100%;
+}
+.scient-latex-front-matter-mark {
+  font-size: 0.7em;
+  line-height: 0;
+}
+.scient-latex-field-pieces[data-front-matter="subtitle"] {
+  margin-top: calc(-1 * var(--scient-latex-font-size));
+  margin-bottom: var(--scient-latex-font-size);
+  font-size: var(--scient-latex-author-size, 1.2em);
+  line-height: var(--scient-latex-baseline-large);
+}
+.scient-latex-field-pieces:is([data-front-matter="author"], [data-front-matter="collaboration"]) {
+  margin-top: calc(0.5 * var(--scient-latex-font-size));
+  font-size: var(--scient-latex-author-size, 1.2em);
+  line-height: var(--scient-latex-baseline-large);
+}
+.scient-latex-field-pieces:is(
+  [data-front-matter="affiliation"],
+  [data-front-matter="affil"],
+  [data-front-matter="address"],
+  [data-front-matter="institute"],
+  [data-front-matter="altaffiliation"]
+) {
+  font-size: var(--scient-latex-size-small, 0.9em);
+  font-style: italic;
+  line-height: var(--scient-latex-baseline-small, 1.2222);
+}
+.scient-latex-field-pieces:is(
+  [data-front-matter="email"],
+  [data-front-matter="ead"],
+  [data-front-matter="homepage"],
+  [data-front-matter="thanks"],
+  [data-front-matter="tnotetext"],
+  [data-front-matter="cortext"],
+  [data-front-matter="fntext"],
+  [data-front-matter="authornote"]
+) {
+  font-size: var(--scient-latex-size-small, 0.9em);
+  line-height: var(--scient-latex-baseline-small, 1.2222);
+}
 .scient-latex-title-preview textarea:focus {
   outline: none;
+}
+/* A declared field as written: its text runs are fields and the commands between them sit
+   beside them as source, sized by the line they belong to. */
+.scient-latex-field-pieces {
+  max-width: 100%;
+  white-space: pre-wrap;
+}
+.scient-latex-field-pieces > textarea:is([aria-label], [data-front-matter], *) {
+  margin: 0;
+  font: inherit;
+}
+/* An empty field between two locked pieces keeps its place without widening the line. */
+.scient-latex-field-pieces > textarea[data-empty]:not(:focus) {
+  min-width: 0.35em;
+}
+.scient-latex-field-source {
+  color: #8090a4;
 }
 .scient-latex-title-preview textarea::placeholder {
   color: #8090a4;
@@ -1976,6 +2471,10 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   text-align: left;
   text-indent: 0;
   border: 0 solid currentColor;
+}
+.scient-latex-literal-code[data-file] {
+  border-style: dashed;
+  color: var(--muted-foreground);
 }
 .scient-latex-literal-code[data-wrap] {
   white-space: pre-wrap;
@@ -2180,6 +2679,10 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   border: 0;
   overflow: hidden;
 }
+/* A selected body definition prints nothing; a hairline shows what Delete removes. */
+.ProseMirror-selectednode .scient-latex-document-command[data-definition] {
+  box-shadow: 0 0 0 1px var(--ring);
+}
 .scient-latex-visual-paper[data-title-page]
   .scient-latex-visual-document
   .scient-latex-title-preview {
@@ -2362,7 +2865,8 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
     var(--scient-latex-description-leftmargin, 2.5em)
   );
   max-width: 100%;
-  padding-right: 0.5em;
+  /* \labelsep, on the side the text follows in either direction. */
+  padding-inline-end: 0.5em;
   font-weight: 700;
 }
 .scient-latex-rich-preview dd {
@@ -2380,7 +2884,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   max-width: calc(
     100% - var(--scient-description-left-margin, var(--scient-latex-description-leftmargin, 2.5em))
   );
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .scient-latex-rich-preview dt input,
 .scient-latex-rich-preview dd textarea,
@@ -2459,7 +2963,15 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-rich-table-scroll {
   max-width: 100%;
   padding: 0;
-  overflow: auto;
+  /* Only a table wider than its column scrolls, sideways; the page owns vertical scrolling. */
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+/* The page stays white in the dark theme, where the app's thumb is a translucent white.
+   A table wider than its column scrolls inside the page, so keep its thumb visible. */
+.scient-latex-visual-paper {
+  --app-scrollbar-thumb: rgb(0 0 0 / 15%);
+  --app-scrollbar-thumb-hover: rgb(0 0 0 / 25%);
 }
 .scient-latex-rich-preview table {
   width: auto;
@@ -2566,6 +3078,19 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-rich-preview[data-kind="table"]:has(figure[data-table-float]) {
   margin-block: calc(12 * 96px / 72.27);
+}
+/* threeparttable notes: read-only, footnote size, under the grid. */
+.scient-latex-table-notes {
+  margin: 0.4em auto 0;
+  max-width: 100%;
+  font-size: var(--scient-latex-size-footnotesize, 0.8em);
+}
+.scient-latex-table-notes > p {
+  margin: 0;
+  text-indent: 0;
+}
+.scient-latex-table-notes sup {
+  margin-inline-end: 0.25em;
 }
 .scient-latex-rich-preview[data-kind="table"] figcaption[data-placement] {
   margin: calc(10 * 96px / 72.27) 0 0;
@@ -2894,6 +3419,24 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-algorithm-comment::before {
   content: "▷ ";
+}
+.scient-latex-algorithm[data-dialect="algorithm2e"] .scient-latex-algorithm-comment::before {
+  content: "// ";
+}
+.scient-latex-algorithm[data-dialect="algorithm2e"]
+  .scient-latex-algorithm-comment[data-kind="tcc"]::before {
+  content: "/* ";
+}
+.scient-latex-algorithm[data-dialect="algorithm2e"]
+  .scient-latex-algorithm-comment[data-kind="tcc"]::after {
+  content: " */";
+}
+.scient-latex-algorithm-line[data-command="KwBlockEnd"] {
+  display: none;
+}
+.scient-latex-algorithm-line[data-command="KwComment"] .scient-latex-algorithm-comment {
+  float: none;
+  margin-left: 0;
 }
 
 .scient-latex-subfigure-caption,
@@ -4278,7 +4821,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
       ) /
       2
   );
-  width: var(--scient-latex-text-height);
+  width: var(--scient-latex-landscape-width, var(--scient-latex-text-height));
   max-width: none;
   margin: 0;
 }
@@ -4301,4 +4844,101 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-inline-command:is(:hover, :focus-visible) {
   text-decoration: underline;
+}
+
+/* A call Visual keeps as exact source: its own bytes, on the paper's raw-source colours. */
+.scient-latex-source-piece > [data-source-piece-chip] {
+  padding: 0 3px;
+  border: 1px solid #dbe0e7;
+  border-radius: 3px;
+  background: #f7f9fb;
+  color: inherit;
+  font: 0.86em/1.4 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  cursor: default;
+}
+.ProseMirror-selectednode .scient-latex-source-piece > [data-source-piece-chip],
+.ProseMirror-selectednode.scient-latex-source-piece > [data-source-piece-chip] {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.scient-latex-source-piece > [data-source-piece-chip][data-dirty] {
+  border-style: dashed;
+}
+.scient-latex-source-piece-field {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: calc(3em + 16px);
+  resize: vertical;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 6px);
+  background: transparent;
+  color: inherit;
+  font: 12px/1.5 var(--font-mono);
+}
+/* A keyword list or acmart concept, where it stands: a run-in label, then the text. */
+/* A letter's opening, closing and notes, laid out as the letter class prints them. */
+.scient-latex-letter-line {
+  margin-block: 1em;
+  text-indent: 0;
+}
+.scient-latex-letter-line[data-letter-line="closing"] {
+  margin-inline-start: 50%;
+}
+.scient-latex-letter-line:is([data-letter-line="cc"], [data-letter-line="encl"]) {
+  display: flex;
+  gap: 0.25em;
+  margin-block: 0.5em;
+}
+.scient-latex-letter-line textarea {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  resize: none;
+}
+.scient-latex-letter-signature {
+  margin-block-start: 3em;
+  white-space: pre-line;
+  user-select: none;
+}
+.scient-latex-keywords {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.5em;
+  margin: 0.5em 0;
+  font-size: var(--scient-latex-size-small, 0.9em);
+  line-height: var(--scient-latex-baseline-small, 1.2222);
+}
+.scient-latex-keywords > :is(textarea, .scient-latex-field-pieces) {
+  flex: 1 1 12em;
+}
+.scient-latex-keywords textarea {
+  min-width: 2ch;
+  overflow: hidden;
+  resize: none;
+  field-sizing: content;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.scient-latex-keywords textarea:focus {
+  outline: none;
+}
+.scient-latex-title-preview > .scient-latex-keywords {
+  justify-self: stretch;
+  text-align: start;
+}
+.scient-latex-title-preview > .scient-latex-keywords textarea {
+  text-align: start;
 }

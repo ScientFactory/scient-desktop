@@ -1,9 +1,12 @@
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 import {
   adoptPersistedVisualDraft,
   checkpointVisualDraft,
   flushVisualDraft,
   holdPersistedVisualDraft,
+  isProjectDraft,
+  type ProjectDraft,
+  type VisualCheckpoint,
   readPersistedVisualDraft,
   releasePersistedVisualDraft,
   removePersistedVisualDraft,
@@ -14,7 +17,7 @@ import {
   parseTypingDraft,
   readTypingDraft,
   typingDraftIdentity,
-  rebindVisualTypingContent,
+  recoveredTypingSource,
 } from "./visualTyping";
 
 type TypingDraft = NonNullable<ReturnType<typeof readTypingDraft>>;
@@ -38,9 +41,18 @@ export interface LatexVisualRecovery {
   readonly parked: boolean;
   /** Identifies this exact stored record, so later actions act on it only. */
   readonly identity: string;
+  readonly project?: boolean;
+}
+
+export interface ProjectRecovery {
+  readonly checkpoint: (snapshot: { id: string; source: string }) => VisualCheckpoint | null;
+  /** Match the open files themselves, even when an include hides a change. */
+  readonly matches: (draft: ProjectDraft) => boolean;
+  readonly compare: (draft: ProjectDraft) => string | null;
 }
 
 interface ParkedEntry {
+  readonly project?: ProjectDraft;
   readonly origin: "source" | "typing";
   readonly source: string | null;
   readonly text: string;
@@ -161,6 +173,7 @@ function isParkedEntry(value: unknown): value is ParkedEntry {
   if (!value || typeof value !== "object") return false;
   const entry = value as Record<string, unknown>;
   return (
+    (entry.project === undefined || isProjectDraft(entry.project)) &&
     (entry.origin === "source" || entry.origin === "typing") &&
     (entry.source === null || typeof entry.source === "string") &&
     typeof entry.text === "string" &&
@@ -177,16 +190,51 @@ const serialize = (entry: ParkedEntry) =>
     text: entry.text,
     baseRevision: entry.baseRevision,
     snapshot: entry.snapshot,
+    project: entry.project,
   });
 
-const offered = (entry: ParkedEntry, identity: string, parked: boolean): LatexVisualRecovery => ({
-  origin: entry.origin,
-  source: entry.source,
-  text: entry.text,
-  baseRevision: entry.baseRevision,
-  parked,
-  identity,
-});
+// Whole-source records (including older versions) use the same revision
+// vector as compact ones. A book can reopen with just its root remaining.
+function assembledRevision(revision: string | null): boolean {
+  if (!revision?.startsWith("[[")) return false;
+  try {
+    const files: unknown = JSON.parse(revision);
+    return Array.isArray(files) && files.length > 1 && files.every(Array.isArray);
+  } catch {
+    return false;
+  }
+}
+
+function offered(
+  entry: ParkedEntry,
+  identity: string,
+  parked: boolean,
+  project?: ProjectRecovery,
+): LatexVisualRecovery {
+  // Comparison is optional. Even a projection that can no longer be built
+  // must leave the exact physical sources available for View and Copy.
+  let source = entry.source;
+  if (entry.project) {
+    try {
+      source = project?.compare(entry.project) ?? null;
+    } catch {
+      source = null;
+    }
+  }
+  return {
+    origin: entry.origin,
+    source,
+    text:
+      source ??
+      (entry.project
+        ? entry.project.files.map((file) => `% ${file.path}\n${file.source}`).join("\n\n")
+        : entry.text),
+    baseRevision: entry.baseRevision,
+    parked,
+    identity,
+    ...(entry.project || assembledRevision(entry.baseRevision) ? { project: true } : {}),
+  };
+}
 
 function readParked(key: string): { entry: ParkedEntry; identity: string }[] {
   try {
@@ -200,9 +248,10 @@ function readParked(key: string): { entry: ParkedEntry; identity: string }[] {
 
 function writeParked(key: string, identities: readonly string[]): boolean {
   try {
-    if (identities.length === 0) localStorage.removeItem(parkedKey(key));
-    else localStorage.setItem(parkedKey(key), `[${identities.join(",")}]`);
-    return true;
+    const value = identities.length === 0 ? null : `[${identities.join(",")}]`;
+    if (value === null) localStorage.removeItem(parkedKey(key));
+    else localStorage.setItem(parkedKey(key), value);
+    return localStorage.getItem(parkedKey(key)) === value;
   } catch {
     return false;
   }
@@ -228,10 +277,7 @@ function typingEntry(draft: TypingDraft, snapshot: string): ParkedEntry {
   let source: string | null = null;
   try {
     const projection = projectLatexVisualDocument(draft.baseSource);
-    const content = rebindVisualTypingContent(draft.content, projection.content);
-    if (content)
-      source =
-        applyLatexVisualDocumentChange(draft.baseSource, projection, content)?.source ?? null;
+    source = recoveredTypingSource(draft.content, draft.baseSource, projection)?.source ?? null;
   } catch {
     source = null;
   }
@@ -266,14 +312,14 @@ const UNSTORED = "unstored:";
  */
 export function readStartupRecovery(
   key: string,
-  current: { readonly source: string },
+  current: { readonly source: string; readonly project?: ProjectRecovery | undefined },
 ): {
   readonly typing: TypingDraft | null;
   /** The stored snapshot `typing` was read from, so the editor that puts it back owns exactly it. */
   readonly typingIdentity: string | null;
   readonly recovery: LatexVisualRecovery | null;
 } {
-  const fields = parkVisualFieldDrafts(key, true);
+  const fields = parkVisualFieldDrafts(key, true, current.project);
   // Read once: the identity and the content must be the same stored version.
   const stored = typingDraftIdentity(key);
   const typing = stored === null ? null : parseTypingDraft(stored);
@@ -290,12 +336,15 @@ export function readStartupRecovery(
     }
   }
   const draft = readPersistedVisualDraft(key);
-  if (draft?.source === current.source) adoptPersistedVisualDraft(key, draft);
-  if (draft && draft.source !== current.source) {
+  const accepted =
+    draft?.source === null ? current.project?.matches(draft) : draft?.source === current.source;
+  if (draft && accepted) adoptPersistedVisualDraft(key, draft);
+  if (draft && !accepted) {
     const entry: ParkedEntry = {
       origin: "source",
       source: draft.source,
-      text: draft.source,
+      text: draft.source ?? "",
+      ...(draft.source === null ? { project: draft } : {}),
       baseRevision: draft.baseRevision,
       snapshot: null,
     };
@@ -303,7 +352,7 @@ export function readStartupRecovery(
     else {
       // Offered from its slot, which this window's checkpoints must not replace.
       holdPersistedVisualDraft(key, draft);
-      unparkedSource = offered(entry, LIVE_SOURCE + JSON.stringify(draft), false);
+      unparkedSource = offered(entry, LIVE_SOURCE + JSON.stringify(draft), false, current.project);
     }
   }
   // The source slot is resolved first: applying other work checkpoints into it.
@@ -314,13 +363,17 @@ export function readStartupRecovery(
     : {
         typing: reinstall,
         typingIdentity: reinstall ? stored : null,
-        recovery: readStoredRecovery(key),
+        recovery: readStoredRecovery(key, current.project),
       };
 }
 
 /** Saved field positions may belong to an older projection. Offer exact input
  * for review instead of silently installing it into a different object. */
-export function parkVisualFieldDrafts(key: string, retire = false): LatexVisualRecovery | null {
+export function parkVisualFieldDrafts(
+  key: string,
+  retire = false,
+  project?: ProjectRecovery,
+): LatexVisualRecovery | null {
   const prefix = `scient.latex.field:${key}:`;
   const slots: string[] = [];
   try {
@@ -364,7 +417,7 @@ export function parkVisualFieldDrafts(key: string, retire = false): LatexVisualR
   } catch {
     window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
   }
-  return readStoredRecovery(key);
+  return readStoredRecovery(key, project);
 }
 
 /**
@@ -377,10 +430,11 @@ export function parkUninstalledTypingDraft(
   // The snapshot the editor read and tried to put back. Storage may hold
   // another view's newer one by now; that one is not this editor's to move.
   captured?: { readonly draft: TypingDraft; readonly identity: string },
+  project?: ProjectRecovery,
 ): LatexVisualRecovery | null {
   const typing = captured?.draft ?? readTypingDraft(key);
   const identity = captured?.identity ?? typingDraftIdentity(key);
-  if (!typing || identity === null) return readStoredRecovery(key);
+  if (!typing || identity === null) return readStoredRecovery(key, project);
   const entry = typingEntry(typing, identity);
   if (!park(key, entry)) {
     if (typingDraftIdentity(key) === identity) return offered(entry, LIVE_TYPING + identity, false);
@@ -390,7 +444,7 @@ export function parkUninstalledTypingDraft(
     return offered(entry, UNSTORED + serialize(entry), false);
   }
   discardTypingDraft(key, identity);
-  return readStoredRecovery(key);
+  return readStoredRecovery(key, project);
 }
 
 /**
@@ -402,6 +456,7 @@ export function parkUnpublishedSource(
   key: string,
   source: string,
   baseRevision: string,
+  project?: ProjectRecovery,
 ): LatexVisualRecovery | null {
   const entry: ParkedEntry = {
     origin: "source",
@@ -410,7 +465,7 @@ export function parkUnpublishedSource(
     baseRevision,
     snapshot: null,
   };
-  if (park(key, entry)) return readStoredRecovery(key);
+  if (park(key, entry)) return readStoredRecovery(key, project);
   // The live slot is used only when it is free: a different record there may
   // be the only copy of other unsaved work.
   const draft = { source, baseRevision };
@@ -438,13 +493,22 @@ export function parkUnappliedInput(
   interactionId: string,
   previous: LatexVisualRecovery | null,
 ): LatexVisualRecovery {
-  const entry: ParkedEntry = {
-    origin: "typing",
-    source: null,
+  return parkUnconvertedInput(
+    key,
     text,
-    baseRevision: null,
-    snapshot: JSON.stringify({ kind: "raw-input", interactionId }),
-  };
+    JSON.stringify({ kind: "raw-input", interactionId }),
+    previous,
+  );
+}
+
+/** Keep the full refused input apart from live draft slots, even when another window owns them. */
+export function parkUnconvertedInput(
+  key: string,
+  text: string,
+  snapshot: string,
+  previous?: LatexVisualRecovery | null,
+): LatexVisualRecovery {
+  const entry: ParkedEntry = { origin: "typing", source: null, text, baseRevision: null, snapshot };
   const identity = serialize(entry);
   const remaining = readParked(key)
     .map((item) => item.identity)
@@ -457,9 +521,12 @@ export function parkUnappliedInput(
 }
 
 /** The parked unsaved work to offer for this document, newest first. */
-export function readStoredRecovery(key: string): LatexVisualRecovery | null {
+export function readStoredRecovery(
+  key: string,
+  project?: ProjectRecovery,
+): LatexVisualRecovery | null {
   const first = readParked(key)[0];
-  return first ? offered(first.entry, first.identity, true) : null;
+  return first ? offered(first.entry, first.identity, true, project) : null;
 }
 
 /** Work that could be stored nowhere: it exists only while its editor stays open. */
@@ -556,7 +623,12 @@ export function canApplyRecovery(
   comparedSource: string,
   file: { readonly source: string; readonly singleFile: boolean },
 ): boolean {
-  return file.singleFile && recovery.source !== null && comparedSource === file.source;
+  return (
+    !recovery.project &&
+    file.singleFile &&
+    recovery.source !== null &&
+    comparedSource === file.source
+  );
 }
 
 const MAX_COMPARED_CELLS = 250_000;

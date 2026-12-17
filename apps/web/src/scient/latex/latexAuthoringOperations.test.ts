@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
-import { invertLatexSourcePatches } from "./latexSourceEditPlan";
+import { expectReversible, saveBlocks, openWhole } from "./latexVisualDocument.testkit";
 import { editLatexTable, type LatexTableAction } from "./latexTableAuthoring";
 import {
   setLatexEnvironmentOption,
@@ -28,11 +27,10 @@ const table =
 function projectEdit(before: string, after: string) {
   const full = doc(before);
   const projection = projectLatexVisualDocument(full);
-  const replacement = projectLatexVisualDocument(after, 0, full);
-  expect(replacement.rawBlocks).toBe(0);
+  const replacement = openWhole(after, 0, full);
   const node = replacement.content.content![0]!;
   node.attrs = { ...node.attrs, sourceId: projection.content.content![0]!.attrs?.sourceId };
-  const result = applyLatexVisualDocumentChange(full, projection, { type: "doc", content: [node] });
+  const result = saveBlocks(full, projection, [node]);
   expect(result).not.toBeNull();
   expect(result!.source).toContain(after);
   return result!;
@@ -74,8 +72,7 @@ describe("source-owned table operations", () => {
       }),
     );
     const source = doc(colored);
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     const next = structuredClone(projection.content);
     next.content![0]!.attrs!.rows[1][0] = "Typed";
     const changed = applyLatexVisualDocumentChange(source, projection, next);
@@ -193,13 +190,7 @@ describe("document labels and colors", () => {
         .replace("\\label{sec:a}", "\\label{sec:b}")
         .replace("{ sec:a , other,sec:a }", "{ sec:b , other,sec:b }"),
     );
-    expect(applyDocumentSourcePatches(source, result.edit.patches)).toBe(result.source);
-    expect(
-      applyDocumentSourcePatches(
-        result.source,
-        invertLatexSourcePatches(source, result.edit.patches),
-      ),
-    ).toBe(source);
+    expectReversible(source, result);
     expect(renameLatexLabel(source, "sec:a", "bad label")).toHaveProperty("error");
     expect(renameLatexLabel(source + "\\input{another}", "sec:a", "sec:b")).toHaveProperty("error");
   });

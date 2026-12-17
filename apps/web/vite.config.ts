@@ -32,6 +32,7 @@ import { browserProvider } from "./src/testUtils/browserLifecycleDiagnostics";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — opt-in CI-like CPU throttle for local browser runs.
 import { applyCpuThrottle } from "./test/scientCpuThrottle";
+import { composeText } from "./test/scientIme";
 // SCIENT-FORK:END
 
 const repoEnv = loadRepoEnv();
@@ -180,10 +181,11 @@ const browserTestProject = {
       "pdfjs-dist",
       "sql.js",
       "tiff",
-      // SCIENT-FORK:START — Scient's lazy Plotly, MathJax and TIFF preview dependencies.
+      // SCIENT-FORK:START — Scient's lazy previews and Visual recovery codec.
       "plotly.js-strict-dist-min",
       "mathjax/es5/tex-svg.js",
       "geotiff",
+      "fflate",
       // SCIENT-FORK:END
     ],
   },
@@ -227,6 +229,9 @@ const browserTestProject = {
         },
         // SCIENT-FORK:START — SCIENT_TEST_CPU_THROTTLE (test/scientCpuThrottle.ts).
         applyCpuThrottle,
+        // SCIENT-FORK:END
+        // SCIENT-FORK:START — input method composition (test/scientIme.ts).
+        composeText,
         // SCIENT-FORK:END
         // SCIENT-FORK:START — userEvent advances fake timers while an action waits for its
         // target; this wheel leaves the test's clock where the test put it.

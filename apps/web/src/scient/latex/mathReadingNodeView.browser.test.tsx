@@ -114,6 +114,34 @@ it("types what was typed while the equation editor was prepared once it is ready
   await vi.waitFor(async () => expect(_fixture.source).toContain("qz"));
 });
 
+it.each([
+  ["a locked alignat", String.raw`\begin{alignat}{2}x&=1&y&=2\end{alignat}`, ""],
+  [
+    "a locked formula in a theorem",
+    String.raw`\begin{theorem}AB $\mathbbm{1}$ CD.\end{theorem}`,
+    "\\usepackage{bbm}\n\\newtheorem{theorem}{Theorem}",
+  ],
+])("selecting %s never prepares an editor or captures input", async (_name, body, preamble) => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  await mount(_fixture, body, preamble);
+  const reading = readers(_fixture)[0]!;
+  selectFormula(_fixture, 0);
+  await advanceAdmissionClock(4000);
+  expect(reading.querySelector("math-field")).toBeNull();
+  expect(reading.dataset.mathEditorAdmission).toBeUndefined();
+  expect(_fixture.host.querySelector(".scient-latex-math-admission-hint")).toBeNull();
+  const keydown = new KeyboardEvent("keydown", { key: "q", bubbles: true, cancelable: true });
+  document.dispatchEvent(keydown);
+  expect(keydown.defaultPrevented).toBe(false);
+  // A click on the formula selects it as an object, still without an editor.
+  await userEvent.click(reading.querySelector<HTMLElement>(".scient-latex-mathfield")!);
+  await advanceAdmissionClock(4000);
+  expect(reading.querySelector("math-field")).toBeNull();
+  expect(_fixture.host.querySelector(".scient-latex-math-admission-hint")).toBeNull();
+});
+
 async function mount(_fixture: _Fixture, body: string, preamble = "") {
   await page.viewport(1400, 900);
   _fixture.publishSource(

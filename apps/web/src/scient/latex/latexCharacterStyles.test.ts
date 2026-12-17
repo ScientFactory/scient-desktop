@@ -4,6 +4,7 @@
  */
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import { project } from "./latexVisualDocument.testkit";
 import { latexConflictingTextMarks } from "./latexTextFormatting";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
@@ -12,8 +13,7 @@ const document = (body: string, preamble = "") =>
 
 /** The source after giving the paragraph's text node `index` one more mark. */
 function withMark(source: string, index: number, mark: string) {
-  const projection = projectLatexVisualDocument(source);
-  const content = structuredClone(projection.content) as JSONContent;
+  const { projection, content } = project(source);
   const node = content.content![0]!.content![index]!;
   node.marks = [...(node.marks ?? []), { type: mark }];
   return applyLatexVisualDocumentChange(source, projection, content, {})?.source;
@@ -74,8 +74,7 @@ describe("LaTeX character styles", () => {
 
   it("replaces superscript with subscript in the source, never nesting them", () => {
     const source = document("x\\textsuperscript{2}");
-    const projection = projectLatexVisualDocument(source);
-    const content = structuredClone(projection.content) as JSONContent;
+    const { projection, content } = project(source);
     content.content![0]!.content![1]!.marks = [{ type: "latexSubscript" }];
     const written = applyLatexVisualDocumentChange(source, projection, content, {})?.source;
     expect(written).toContain("x\\textsubscript{2}");

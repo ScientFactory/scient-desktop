@@ -1,12 +1,15 @@
+import { fieldNavigation } from "./latexFieldNavigation";
 import {
   activateLatexContext,
   isLatexEditingMenuEvent,
   latexContextRoot,
 } from "./latexContextEvents";
 import {
+  useContext,
   useEffect,
   useEffectEvent,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type FocusEvent,
@@ -15,9 +18,28 @@ import {
 import { NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { closeHistory } from "@tiptap/pm/history";
 import { Selection, TextSelection } from "@tiptap/pm/state";
+import { moveFocus, openFieldNow } from "../writing/menuCommand";
 import { preserveLatexCaret } from "./latexObjectCaret";
 import { LatexTextField } from "./LatexTextField";
+import { isLatexMaketitle } from "./latexDocumentStructure";
+import type { LatexFrontMatterEntry } from "./latexVisualDocument";
+import { latexFieldTakesBreaks, type LatexFieldPiece } from "./latexFieldPieces";
+import { LatexFieldPiecesView } from "./LatexFieldPiecesView";
+import { LatexLanguageContext } from "./LatexLanguageContext";
+import { latexLanguageLabels } from "./latexLanguage";
 import { useGT } from "gt-react";
+
+const entries = (attrs: Record<string, unknown>) =>
+  (Array.isArray(attrs.frontMatter) ? attrs.frontMatter : []) as readonly LatexFrontMatterEntry[];
+
+/** Every title the block shows is one empty text field. */
+const emptyTitle = (attrs: Record<string, unknown>) =>
+  !attrs.title &&
+  entries(attrs).every(
+    (entry) =>
+      entry.name !== "title" ||
+      (entry.pieces.length === 1 && entry.pieces[0]!.editable && !entry.pieces[0]!.text),
+  );
 
 type Props = Pick<NodeViewProps, "node" | "editor" | "updateAttributes" | "selected" | "getPos"> & {
   editable: boolean;
@@ -34,41 +56,41 @@ export function LatexTitleView({
   draftKey,
 }: Props) {
   const gt = useGT();
+  const placeholder = gt({ context: "document title placeholder" })`Title`;
+  const labels = latexLanguageLabels(useContext(LatexLanguageContext));
   const root = useRef<HTMLDivElement>(null);
   const id = useId();
   const [active, setActive] = useState(false);
   const [addingAuthor, setAddingAuthor] = useState(false);
   const [addingDate, setAddingDate] = useState(false);
-  const authorEnabled = node.attrs.authorEnabled === true;
-  const showAuthor = authorEnabled || addingAuthor;
-  const dateMode =
-    node.attrs.dateMode === "hidden"
-      ? "hidden"
-      : node.attrs.dateMode === "explicit"
-        ? "explicit"
-        : "automatic";
-  const sourceMeta = node.attrs.sourceMeta as {
-    titleEditable?: boolean;
-    authorEditable?: boolean;
-    dateEditable?: boolean;
-  } | null;
-  const focusField = (field: "title" | "author" | "date") =>
-    requestAnimationFrame(() =>
-      root.current
-        ?.querySelector<HTMLTextAreaElement>(`[aria-label="Document ${field}"]`)
-        ?.focus({ preventScroll: true }),
-    );
+  const frontMatter = entries(node.attrs);
+  // A title, author or date the document does not declare: the field that adds it.
+  const add = (name: "title" | "author" | "date") =>
+    typeof node.attrs[name] === "string" ? (node.attrs[name] as string) : null;
+  // Use the same keyed field before and after the first author declaration
+  // reaches the source, even if the declaration is inserted ahead of a date.
+  const pendingAuthor: LatexFrontMatterEntry | null =
+    addingAuthor && add("author") !== null
+      ? { name: "author", index: -1, pieces: [{ text: add("author")!, editable: true }] }
+      : null;
+  const displayed = pendingAuthor ? [...frontMatter, pendingAuthor] : frontMatter;
+  const firstAuthor = displayed.find((entry) => entry.name === "author");
   const exit = (direction: -1 | 1) => {
     const position = getPos();
     if (typeof position !== "number") return;
     const boundary = direction < 0 ? position : position + node.nodeSize;
     editor.view.dispatch(
-      editor.state.tr.setSelection(Selection.near(editor.state.doc.resolve(boundary), direction)),
+      editor.state.tr.setSelection(
+        Selection.findFrom(editor.state.doc.resolve(boundary), direction, true) ??
+          Selection.findFrom(editor.state.doc.resolve(boundary), -direction, true) ??
+          Selection.near(editor.state.doc.resolve(boundary), direction),
+      ),
     );
     editor.commands.focus(undefined, { scrollIntoView: false });
     setActive(false);
   };
-  const removeEmptyTitle = () => {
+  // `settle` is the cleared field's attributes.
+  const removeEmptyTitle = (settle: Record<string, unknown>) => {
     if (!editable || !editor.isEditable || editor.isDestroyed) return;
     const position = getPos();
     if (typeof position !== "number") return;
@@ -77,14 +99,17 @@ export function LatexTitleView({
       !current ||
       current.type !== node.type ||
       current.attrs.kind !== "title" ||
-      current.attrs.sourceMeta?.titleEditable === false
+      // A title block drawn at its declarations keeps them; `\maketitle` would need them.
+      !isLatexMaketitle(String(current.attrs.raw ?? "")) ||
+      !emptyTitle({ ...current.attrs, ...settle })
     )
       return;
     // Settle a just-cleared field before removing its block, so Undo restores
     // the empty title even when the typing publication has not run yet.
-    if (current.attrs.title !== "") updateAttributes({ title: "" });
+    if (Object.entries(settle).some(([key, value]) => current.attrs[key] !== value))
+      updateAttributes(settle);
     const cleared = editor.state.doc.nodeAt(position);
-    if (!cleared || cleared.attrs.title !== "") return;
+    if (!cleared || !emptyTitle(cleared.attrs)) return;
     const transaction = closeHistory(editor.state.tr).delete(position, position + cleared.nodeSize);
     const boundary = Math.min(position, transaction.doc.content.size);
     const caret =
@@ -106,7 +131,11 @@ export function LatexTitleView({
     activateLatexContext(editor.view.dom, id);
     setActive(true);
   };
-  const activateLatest = useEffectEvent(() => activate());
+  const activateLatest = useEffectEvent((field: "title" | "author" | "date") => {
+    if (field === "author" && add("author") !== null) setAddingAuthor(true);
+    if (field === "date") setAddingDate(true);
+    activate();
+  });
   // Selecting the block activates it: the state now, the context announcement after commit.
   const [activatedSelection, setActivatedSelection] = useState(false);
   if (activatedSelection !== selected) {
@@ -149,20 +178,23 @@ export function LatexTitleView({
       document.removeEventListener("focusin", focusOutside);
     };
   }, [active, editor]);
+  // Listening from layout, the view hears the command in the task that mounted it.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for edit-title events on the root DOM node until unmount
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
+    // The field opens and takes focus in the command's task, so the next keys reach it.
     const edit = (event: Event) => {
       const field = (event as CustomEvent<"title" | "author" | "date">).detail;
-      if (field === "author") setAddingAuthor(true);
-      if (field === "date") setAddingDate(true);
-      activateLatest();
-      focusField(field);
+      openFieldNow(
+        () => activateLatest(field),
+        () => root.current?.querySelector<HTMLTextAreaElement>(`[aria-label="Document ${field}"]`),
+        { preventScroll: true },
+      );
     };
     element.addEventListener("scient-latex-edit-title", edit);
     return () => element.removeEventListener("scient-latex-edit-title", edit);
-  }, [focusField]);
+  }, []);
   return (
     <NodeViewWrapper
       ref={root}
@@ -179,71 +211,129 @@ export function LatexTitleView({
       }}
       onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
         if (!(event.target instanceof HTMLTextAreaElement) || event.nativeEvent.isComposing) return;
+        const navigation = fieldNavigation("title", event);
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
           event.preventDefault();
           event.stopPropagation();
           if (event.shiftKey) editor.commands.redo();
           else editor.commands.undo();
-        } else if (event.key === "Escape" || (event.key === "Enter" && !event.shiftKey)) {
+        } else if (event.key === "Escape" || (navigation === "exit" && !event.shiftKey)) {
           event.preventDefault();
           event.stopPropagation();
           event.target.blur();
           exit(1);
-        } else if (event.key === "Tab") {
+        } else if (navigation === "previous" || navigation === "next") {
           const fields = [
             ...(root.current?.querySelectorAll<HTMLTextAreaElement>("textarea:not(:disabled)") ??
               []),
           ];
-          const index = fields.indexOf(event.target) + (event.shiftKey ? -1 : 1);
+          const direction = navigation === "previous" ? -1 : 1;
+          const index = fields.indexOf(event.target) + direction;
           event.preventDefault();
-          if (fields[index]) fields[index].focus({ preventScroll: true });
-          else exit(event.shiftKey ? -1 : 1);
+          if (fields[index]) moveFocus(() => fields[index], { preventScroll: true });
+          else exit(direction);
         }
       }}
       onPointerDown={activate}
     >
-      <LatexTextField
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field: latexVisualObjectSourceRange.ts and documents/focusNewDocument.ts match this English label
-        aria-label="Document title"
-        placeholder={gt({ context: "document title placeholder" })`Title`}
-        rows={1}
-        disabled={!editable || sourceMeta?.titleEditable === false}
-        draftKey={draftKey ? `${draftKey}:title` : undefined}
-        value={String(node.attrs.title ?? "")}
-        onValueChange={(title) => updateAttributes({ title })}
-        onRemoveEmpty={removeEmptyTitle}
-      />
-      {showAuthor ? (
+      {add("title") === null ? null : (
         <LatexTextField
           // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field: latexVisualObjectSourceRange.ts and documents/focusNewDocument.ts match this English label
-          aria-label="Document author"
+          aria-label="Document title"
+          prose
+          placeholder={placeholder}
           rows={1}
-          disabled={!editable || sourceMeta?.authorEditable === false}
-          draftKey={draftKey ? `${draftKey}:author` : undefined}
-          value={String(node.attrs.author ?? "")}
-          onValueChange={(author) => {
-            setAddingAuthor(!author.trim());
-            updateAttributes({ author, authorEnabled: Boolean(author.trim()) });
-          }}
+          disabled={!editable}
+          // An added declaration is written once, when the field is left; it then is an entry.
+          commitOn="blur"
+          value={add("title")!}
+          onValueChange={(title) => updateAttributes({ title })}
+          onRemoveEmpty={() => removeEmptyTitle({ title: "" })}
         />
-      ) : null}
-      {dateMode !== "hidden" || addingDate ? (
+      )}
+      {displayed.map((entry, index) => {
+        const lone = entry.pieces.length === 1 && entry.pieces[0]!.editable;
+        const settle = (pieces: LatexFieldPiece[]) =>
+          entry === pendingAuthor
+            ? { author: pieces[0]!.text }
+            : {
+                frontMatter: frontMatter.map((item, at) =>
+                  at === index ? { ...item, pieces } : item,
+                ),
+              };
+        const field = (
+          <LatexFieldPiecesView
+            key={entry === firstAuthor ? "first-author" : index}
+            // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field like "Document author"; latexVisualObjectSourceRange.ts reads its index
+            aria-label={`Document ${entry.name}`}
+            prose
+            data-front-matter={entry === pendingAuthor ? undefined : entry.name}
+            data-front-matter-index={entry === pendingAuthor ? undefined : entry.index}
+            placeholder={entry.name === "title" ? placeholder : undefined}
+            // An empty date prints nothing and is shown only while it is written.
+            hidden={entry.name === "date" && lone && !entry.pieces[0]!.text && !addingDate}
+            onFocus={entry.name === "date" ? () => setAddingDate(true) : undefined}
+            onBlur={
+              entry === firstAuthor
+                ? () => setAddingAuthor(false)
+                : entry.name === "date"
+                  ? () => setAddingDate(false)
+                  : undefined
+            }
+            disabled={!editable}
+            draftKey={
+              draftKey && !(addingAuthor && entry === firstAuthor)
+                ? `${draftKey}:front-matter:${entry.index}`
+                : undefined
+            }
+            pieces={entry.pieces}
+            breaks={entry !== pendingAuthor && latexFieldTakesBreaks(entry.name)}
+            onPiecesChange={(pieces) => updateAttributes(settle(pieces))}
+            onRemoveEmpty={
+              entry.name === "title" && lone
+                ? () => removeEmptyTitle(settle([{ ...entry.pieces[0]!, text: "" }]))
+                : undefined
+            }
+          />
+        );
+        // Keywords and CCS concepts declared in the preamble are named, like their own lines.
+        const label =
+          entry.name === "keywords"
+            ? labels.keywords
+            : entry.name === "ccsdesc"
+              ? labels.concepts
+              : null;
+        if (label)
+          return (
+            // oxlint-disable-next-line react/no-array-index-key -- as above
+            <div key={index} className="scient-latex-keywords">
+              <strong>{label}</strong>
+              {field}
+            </div>
+          );
+        if (!entry.mark) return field;
+        // authblk's label prints beside the line's text and is never part of the field.
+        const mark = <sup className="scient-latex-front-matter-mark">{entry.mark}</sup>;
+        return (
+          // oxlint-disable-next-line react/no-array-index-key -- as above
+          <span key={index} className="scient-latex-front-matter-line">
+            {entry.markAfter ? null : mark}
+            {field}
+            {entry.markAfter ? mark : null}
+          </span>
+        );
+      })}
+      {add("date") !== null && addingDate ? (
         <LatexTextField
           // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field: latexVisualObjectSourceRange.ts and documents/focusNewDocument.ts match this English label
           aria-label="Document date"
+          prose
           rows={1}
-          disabled={!editable || sourceMeta?.dateEditable === false}
-          draftKey={draftKey ? `${draftKey}:date` : undefined}
-          value={String(node.attrs.date ?? "")}
-          onValueChange={(date) => {
-            if (date.trim()) updateAttributes({ date, dateEnabled: true, dateMode: "explicit" });
-          }}
-          onBlur={(event) => {
-            if (!event.currentTarget.value.trim()) {
-              updateAttributes({ date: "", dateEnabled: false, dateMode: "hidden" });
-              setAddingDate(false);
-            }
-          }}
+          disabled={!editable}
+          commitOn="blur"
+          value={add("date")!}
+          onValueChange={(date) => updateAttributes({ date })}
+          onBlur={() => setAddingDate(false)}
         />
       ) : null}
     </NodeViewWrapper>

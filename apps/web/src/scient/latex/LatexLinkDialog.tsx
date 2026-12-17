@@ -1,8 +1,11 @@
-import { useRef, useState, type RefObject } from "react";
+import { useState, type RefObject } from "react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Popover, PopoverPopup, PopoverTitle } from "~/components/ui/popover";
 import { T, useGT } from "gt-react";
+import { useFocusOnOpen } from "../writing/menuCommand";
+import { latexLinkAddress } from "./latexLinkTarget";
+import { latexProseField } from "./latexProseInput";
 
 export function LatexLinkDialog(props: {
   open: boolean;
@@ -14,10 +17,11 @@ export function LatexLinkDialog(props: {
   onInsert: (text: string, url: string) => void;
 }) {
   const gt = useGT();
-  const addressInput = useRef<HTMLInputElement>(null);
+  // In the opening command's task, so the next keys type into the address.
+  const [, addressRef] = useFocusOnOpen<HTMLInputElement>(props.open);
   const [text, setText] = useState(props.text);
   const [url, setUrl] = useState("");
-  const valid = /^(https?:\/\/|mailto:)/iu.test(url.trim()) && !/[{}\\\s]/u.test(url.trim());
+  const valid = latexLinkAddress(url, true) !== null;
   return (
     <Popover
       modal={false}
@@ -36,7 +40,7 @@ export function LatexLinkDialog(props: {
         width="sm"
         padding="tight"
         keepMounted
-        initialFocus={addressInput}
+        initialFocus={false}
         finalFocus={false}
         data-dock-command-scope="latex"
         data-keybinding-capture=""
@@ -47,6 +51,7 @@ export function LatexLinkDialog(props: {
           </PopoverTitle>
           <form
             className="grid gap-2"
+            noValidate
             onSubmit={(event) => {
               event.preventDefault();
               if (valid) props.onInsert(text || url.trim(), url.trim());
@@ -55,6 +60,7 @@ export function LatexLinkDialog(props: {
             <label className="grid gap-1 text-xs">
               <T context="link text field">Text</T>
               <Input
+                ref={latexProseField}
                 aria-label={gt`Link text`}
                 value={text}
                 onChange={(event) => setText(event.target.value)}
@@ -63,7 +69,7 @@ export function LatexLinkDialog(props: {
             <label className="grid gap-1 text-xs">
               <T context="link URL">Address</T>
               <Input
-                ref={addressInput}
+                ref={addressRef}
                 aria-label={gt`Link destination`}
                 type="url"
                 placeholder="https://"

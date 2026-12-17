@@ -14,7 +14,7 @@ export interface MathSymbolOutline {
 
 const glyphs: Readonly<Record<string, MathSymbolOutline & { latex: string }>> = glyphAtlas;
 
-let macros: Record<string, { def: string; expand: false }> | undefined;
+let macros: Record<string, { def: string; args?: number; expand: false }> | undefined;
 
 export function mathSymbolMacros() {
   if (macros) return macros;
@@ -28,6 +28,8 @@ export function mathSymbolMacros() {
     const glyph = symbol.glyph.replace(/[$%#&_]/gu, (character) => `\\${character}`);
     macros[symbol.command.slice(1)] = { def: `\\text{${glyph}}`, expand: false };
   }
+  // amsmath's interjected text between display rows; MathLive draws it as text in the row.
+  macros.intertext = { def: "\\text{#1}", args: 1, expand: false };
   return macros;
 }
 

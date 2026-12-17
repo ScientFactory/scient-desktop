@@ -39,10 +39,10 @@ interface Props {
   captionEditable: boolean;
   labelEditable: boolean;
   onActiveChange: (active: boolean) => void;
-  onAddRow: (after: number) => void;
+  onAddRow: (index: number, operation: "insert-before" | "insert-after") => void;
   onRemoveRow: () => void;
   onMoveRow: (direction: -1 | 1) => void;
-  onAddColumn: (after: number) => void;
+  onAddColumn: (index: number, operation: "insert-before" | "insert-after") => void;
   onRemoveColumn: () => void;
   onMoveColumn: (direction: -1 | 1) => void;
   onStyle: (value: string) => void;
@@ -124,12 +124,12 @@ export function LatexTableToolbar(props: Props) {
         <LatexFooterSubmenu label={<T>Rows</T>}>
           {action(
             gt`Insert above`,
-            () => rowAction("insert-before", () => props.onAddRow(props.row - 1)),
+            () => rowAction("insert-before", () => props.onAddRow(props.row, "insert-before")),
             structureReason,
           )}
           {action(
             gt`Insert below`,
-            () => rowAction("insert-after", () => props.onAddRow(props.row)),
+            () => rowAction("insert-after", () => props.onAddRow(props.row, "insert-after")),
             structureReason,
           )}
           {action(
@@ -153,12 +153,14 @@ export function LatexTableToolbar(props: Props) {
         <LatexFooterSubmenu label={<T>Columns</T>}>
           {action(
             gt`Insert left`,
-            () => columnAction("insert-before", () => props.onAddColumn(props.column - 1)),
+            () =>
+              columnAction("insert-before", () => props.onAddColumn(props.column, "insert-before")),
             structureReason,
           )}
           {action(
             gt`Insert right`,
-            () => columnAction("insert-after", () => props.onAddColumn(props.column)),
+            () =>
+              columnAction("insert-after", () => props.onAddColumn(props.column, "insert-after")),
             structureReason,
           )}
           {action(

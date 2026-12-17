@@ -1,0 +1,181 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -3773,6 +3773,10 @@
+   }]);
+   return InlineType;
+ }();
++// Validation visits node decorations in document order. Keep one cursor per
++// immutable parent, restarting on backwards lookups.
++var nodeCursors = new WeakMap();
++
+ var NodeType = function () {
+   function NodeType(attrs, spec) {
+     _classCallCheck(this, NodeType);
+@@ -3791,6 +3795,18 @@
+   }, {
+     key: "valid",
+     value: function valid(node, span) {
++      // Preserve findIndex and child errors for invalid and end positions.
++      if (node.childCount >= 128 && Number.isInteger(span.from) && span.from >= 0 && span.from < node.content.size) {
++        var cursor = nodeCursors.get(node);
++        if (!cursor || cursor.offset > span.from) {
++          cursor = {index: 0, offset: 0};
++          nodeCursors.set(node, cursor);
++        }
++        while (cursor.offset < span.from) cursor.offset += node.child(cursor.index++).nodeSize;
++        if (cursor.offset != span.from) return false;
++        var target = node.child(cursor.index);
++        return !target.isText && span.from + target.nodeSize == span.to;
++      }
+       var _node$content$findInd = node.content.findIndex(span.from),
+         index = _node$content$findInd.index,
+         offset = _node$content$findInd.offset,
+@@ -3870,6 +3886,7 @@
+   function DecorationSet(local, children) {
+     _classCallCheck(this, DecorationSet);
+     this.local = local.length ? local : none;
++    this.hasInline = this.local.some(InlineType.is);
+     this.children = children.length ? children : none;
+   }
+   _createClass(DecorationSet, [{
+@@ -3985,6 +4002,7 @@
+         if (this.children[i] == offset) child = this.children[i + 2];
+         break;
+       }
++      if (!this.hasInline) return child || empty;
+       var start = offset + 1,
+         end = start + node.content.size;
+       for (var _i9 = 0; _i9 < this.local.length; _i9++) {
+@@ -4019,7 +4037,7 @@
+     key: "localsInner",
+     value: function localsInner(node) {
+       if (this == empty) return none;
+-      if (node.inlineContent || !this.local.some(InlineType.is)) return this.local;
++      if (node.inlineContent || !this.hasInline) return this.local;
+       var result = [];
+       for (var i = 0; i < this.local.length; i++) {
+         if (!(this.local[i].type instanceof InlineType)) result.push(this.local[i]);
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -4005,6 +4005,10 @@
+     static is(span) { return span.type instanceof InlineType; }
+     destroy() { }
+ }
++// Validation visits node decorations in document order. Keep one cursor per
++// immutable parent, restarting on backwards lookups.
++const nodeCursors = new WeakMap();
++
+ class NodeType {
+     constructor(attrs, spec) {
+         this.attrs = attrs;
+@@ -4020,6 +4024,18 @@
+         return new Decoration(from.pos - offset, to.pos - offset, this);
+     }
+     valid(node, span) {
++        // Preserve findIndex and child errors for invalid and end positions.
++        if (node.childCount >= 128 && Number.isInteger(span.from) && span.from >= 0 && span.from < node.content.size) {
++          let cursor = nodeCursors.get(node);
++          if (!cursor || cursor.offset > span.from) {
++            cursor = {index: 0, offset: 0};
++            nodeCursors.set(node, cursor);
++          }
++          while (cursor.offset < span.from) cursor.offset += node.child(cursor.index++).nodeSize;
++          if (cursor.offset != span.from) return false;
++          const target = node.child(cursor.index);
++          return !target.isText && span.from + target.nodeSize == span.to;
++        }
+         let { index, offset } = node.content.findIndex(span.from), child;
+         return offset == span.from && !(child = node.child(index)).isText && offset + child.nodeSize == span.to;
+     }
+@@ -4128,6 +4144,7 @@
+     */
+     constructor(local, children) {
+         this.local = local.length ? local : none;
++        this.hasInline = this.local.some(InlineType.is);
+         this.children = children.length ? children : none;
+     }
+     /**
+@@ -4285,6 +4302,7 @@
+                     child = this.children[i + 2];
+                 break;
+             }
++        if (!this.hasInline) return child || empty;
+         let start = offset + 1, end = start + node.content.size;
+         for (let i = 0; i < this.local.length; i++) {
+             let dec = this.local[i];
+@@ -4332,7 +4350,7 @@
+     localsInner(node) {
+         if (this == empty)
+             return none;
+-        if (node.inlineContent || !this.local.some(InlineType.is))
++        if (node.inlineContent || !this.hasInline)
+             return this.local;
+         let result = [];
+         for (let i = 0; i < this.local.length; i++) {
+diff --git a/src/decoration.ts b/src/decoration.ts
+--- a/src/decoration.ts
++++ b/src/decoration.ts
+@@ -74,6 +74,10 @@
+   destroy() {}
+ }
+ 
++// Validation visits node decorations in document order. Keep one cursor per
++// immutable parent, restarting on backwards lookups.
++const nodeCursors = new WeakMap<Node, {index: number, offset: number}>()
++
+ export class NodeType implements DecorationType {
+   spec: any
+   constructor(readonly attrs: DecorationAttrs, spec: any) {
+@@ -89,6 +93,18 @@
+   }
+ 
+   valid(node: Node, span: Decoration): boolean {
++    // Preserve findIndex and child errors for invalid and end positions.
++    if (node.childCount >= 128 && Number.isInteger(span.from) && span.from >= 0 && span.from < node.content.size) {
++      let cursor = nodeCursors.get(node)
++      if (!cursor || cursor.offset > span.from) {
++        cursor = {index: 0, offset: 0}
++        nodeCursors.set(node, cursor)
++      }
++      while (cursor.offset < span.from) cursor.offset += node.child(cursor.index++).nodeSize
++      if (cursor.offset != span.from) return false
++      const target = node.child(cursor.index)
++      return !target.isText && span.from + target.nodeSize == span.to
++    }
+     let {index, offset} = node.content.findIndex(span.from), child
+     return offset == span.from && !(child = node.child(index)).isText && offset + child.nodeSize == span.to
+   }
+@@ -286,12 +302,14 @@
+ export class DecorationSet implements DecorationSource {
+   /// @internal
+   local: readonly Decoration[]
++  private readonly hasInline: boolean
+   /// @internal
+   children: readonly (number | DecorationSet)[]
+ 
+   /// @internal
+   constructor(local: readonly Decoration[], children: readonly (number | DecorationSet)[]) {
+     this.local = local.length ? local : none
++    this.hasInline = this.local.some(InlineType.is)
+     this.children = children.length ? children : none
+   }
+ 
+@@ -437,6 +455,7 @@
+       if (this.children[i] == offset) child = this.children[i + 2] as DecorationSet
+       break
+     }
++    if (!this.hasInline) return child || empty
+     let start = offset + 1, end = start + node.content.size
+     for (let i = 0; i < this.local.length; i++) {
+       let dec = this.local[i]
+@@ -476,7 +495,7 @@
+   /// @internal
+   localsInner(node: Node): readonly Decoration[] {
+     if (this == empty) return none
+-    if (node.inlineContent || !this.local.some(InlineType.is)) return this.local
++    if (node.inlineContent || !this.hasInline) return this.local
+     let result = []
+     for (let i = 0; i < this.local.length; i++) {
+       if (!(this.local[i].type instanceof InlineType))

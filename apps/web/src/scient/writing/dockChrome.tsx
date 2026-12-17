@@ -34,6 +34,7 @@ import { cn } from "~/lib/utils";
 
 import type { ShortcutPresentation } from "../keyboard/presentation";
 import "./dockChrome.css";
+import { runMenuCommand } from "./menuCommand";
 
 /**
  * Layout of a dock control. Hover, focus, pressed, and disabled visuals are
@@ -139,9 +140,8 @@ function useMenuClick(
   };
 }
 
-// Menu primitives finish focus handling after onClick. Defer editing commands
-// until the closed state commits, so typing and nested editors receive focus
-// after the menu relinquishes it, even when animation frames are suspended.
+// An editing command runs in the task that chose it, after its menu has closed,
+// so the place it opens has focus before the next key arrives.
 export function DockCommandItem({
   onClick,
   keepOpen = false,
@@ -213,9 +213,9 @@ export function DockMenu(props: {
   const closedByEscape = useRef(false);
   const openBeforeThisMenu = useRef<ReadonlySet<Element>>(new Set());
   const cancelled = useRef(false);
-  const pendingCommand = useRef<(() => void) | null>(null);
-  const queueCommand = useStableCallback((action: () => void) => {
-    pendingCommand.current = action;
+  const runCommand = useStableCallback((action: () => void) => {
+    closedByCommand.current = true;
+    runMenuCommand(document.getElementById(ownerId), () => setOpen(false), action);
   });
   // After a command that kept the menu open, Escape gives the editor its focus back.
   const escapeFocus = useRef<(() => void) | null>(null);
@@ -223,28 +223,14 @@ export function DockMenu(props: {
   const noteKeptOpen = useStableCallback((restoreFocus: (() => void) | undefined) => {
     escapeFocus.current = restoreFocus ?? null;
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores editor selection via a DOM event and runs the pending command when the chrome closes
-  useEffect(() => {
-    if (open) return;
-    const command = pendingCommand.current;
-    pendingCommand.current = null;
-    if (command) {
-      document.getElementById(ownerId)?.dispatchEvent(
-        new CustomEvent("scient-writing-restore-selection", {
-          bubbles: true,
-          detail: "selection",
-        }),
-      );
-    }
-    command?.();
-  }, [open, ownerId]);
   return (
-    <DockCommandContext value={queueCommand}>
+    <DockCommandContext value={runCommand}>
       <DockKeptOpenContext value={noteKeptOpen}>
         <Menu
           open={open}
           onOpenChangeComplete={(open) => {
             // Kept until the next opening: the popup reads finalFocus after this call.
+            if (closedByEscape.current) return;
             if (!open && focusOnEscape.current) {
               cancelled.current = false;
               focusOnEscape.current();
@@ -272,6 +258,17 @@ export function DockMenu(props: {
               cancelled.current &&
               Boolean(document.getElementById(ownerId)?.closest(".scient-latex-visual-workspace"));
             setOpen(open);
+            if (closedByEscape.current) {
+              cancelled.current = false;
+              if (focusOnEscape.current) focusOnEscape.current();
+              else
+                document.getElementById(ownerId)?.dispatchEvent(
+                  new CustomEvent("scient-writing-restore-selection", {
+                    bubbles: true,
+                    detail: "focus",
+                  }),
+                );
+            }
           }}
         >
           <Tooltip>
@@ -305,8 +302,8 @@ export function DockMenu(props: {
             data-keybinding-capture=""
             data-dock-command-scope={props.commandScope}
             data-writing-menu-owner={ownerId}
-            // Commands own focus. LaTeX Escape restores the editing surface after
-            // the popup has released focus. A menu opened by the closing press keeps
+            // Commands own focus. LaTeX Escape has already restored the editing
+            // surface in the key handler. A menu opened by the closing press keeps
             // focus (Base UI skips that check for a function, and taking focus back
             // closed it). Other dismissals use the trigger.
             finalFocus={() =>

@@ -176,6 +176,8 @@ const harness = Effect.fnUntraced(function* (
   return {
     fs,
     path,
+    render: (input = request) =>
+      LatexTikzPreview.use((preview) => preview.render(input)).pipe(Effect.provide(serviceLayer)),
     serviceLayer,
     request,
     reads,
@@ -223,10 +225,7 @@ describe("LatexTikzPreview explicit host execution", () => {
       Effect.gen(function* () {
         for (const kind of ["latexmk", "tectonic"] as const) {
           const h = yield* harness({ kind });
-          const result = yield* Effect.gen(function* () {
-            const preview = yield* LatexTikzPreview;
-            return yield* preview.render(h.request);
-          }).pipe(Effect.provide(h.serviceLayer));
+          const result = yield* h.render();
           expect(result._tag).toBe("unavailable");
           expect(yield* Ref.get(h.starts)).toBe(1);
           expect(yield* Ref.get(h.cancellations)).toBe(1);
@@ -251,15 +250,12 @@ describe("LatexTikzPreview explicit host execution", () => {
         "\\newlabel{sample}{{1}{1}}\\directlua{error('UNADMITTED_AUX_EXECUTION')}\n";
       const auxiliaryPath = h.path.join(h.request.workspaceRoot, "main.aux");
       yield* h.fs.writeFileString(auxiliaryPath, auxiliary);
-      yield* Effect.gen(function* () {
-        const preview = yield* LatexTikzPreview;
-        return yield* preview.render({
-          ...h.request,
-          preamble: `${h.request.preamble}\n\\usepackage{algorithm}`,
-          source: `\\begin{algorithm}${h.request.source}\\end{algorithm}`,
-          algorithmNumber: 3,
-        });
-      }).pipe(Effect.provide(h.serviceLayer));
+      yield* h.render({
+        ...h.request,
+        preamble: `${h.request.preamble}\n\\usepackage{algorithm}`,
+        source: `\\begin{algorithm}${h.request.source}\\end{algorithm}`,
+        algorithmNumber: 3,
+      });
       expect(yield* Ref.get(h.starts)).toBe(1);
       expect(yield* Ref.get(h.compiledSource)).not.toContain("UNADMITTED_AUX_EXECUTION");
       expect(yield* h.fs.readFileString(auxiliaryPath)).toBe(auxiliary);
@@ -270,10 +266,7 @@ describe("LatexTikzPreview explicit host execution", () => {
     Effect.gen(function* () {
       const retirement = yield* Deferred.make<number>();
       const h = yield* harness({ retirement });
-      const rendering = yield* Effect.gen(function* () {
-        const preview = yield* LatexTikzPreview;
-        return yield* preview.render(h.request);
-      }).pipe(Effect.provide(h.serviceLayer), Effect.forkChild);
+      const rendering = yield* Effect.forkChild(h.render());
       yield* Deferred.await(h.started);
       const interrupting = yield* Fiber.interrupt(rendering).pipe(Effect.forkChild);
       yield* Deferred.await(h.canceled);
@@ -309,10 +302,7 @@ describe("LatexTikzPreview explicit host execution", () => {
   it.effect("refuses a managed distribution with unknown installer retirement", () =>
     Effect.gen(function* () {
       const h = yield* harness({ unretiredInstall: true });
-      const result = yield* Effect.gen(function* () {
-        const preview = yield* LatexTikzPreview;
-        return yield* preview.render(h.request);
-      }).pipe(Effect.provide(h.serviceLayer));
+      const result = yield* h.render();
       expect(result._tag).toBe("unavailable");
       expect(yield* Ref.get(h.starts)).toBe(0);
       expect(yield* h.fs.readFileString(h.path.join(h.request.workspaceRoot, "main.tex"))).toBe(
@@ -329,10 +319,7 @@ describe("LatexTikzPreview explicit host execution", () => {
           kind: "tectonic",
           transcript: "error: bundle resource could not be opened in cached-only mode.\n",
         });
-        const result = yield* Effect.gen(function* () {
-          const preview = yield* LatexTikzPreview;
-          return yield* preview.render(h.request);
-        }).pipe(Effect.provide(h.serviceLayer));
+        const result = yield* h.render();
         expect(result._tag).toBe("unavailable");
         expect(yield* Ref.get(h.starts)).toBe(1);
         expect(yield* Ref.get(h.argumentsUsed)).toContain("--only-cached");

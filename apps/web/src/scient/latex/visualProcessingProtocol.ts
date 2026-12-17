@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import type { LatexVisualDocument, LatexVisualDocumentChange } from "./latexVisualDocument";
 import type { LatexReferenceChoice } from "./latexAuthoringModel";
+import type { LatexBlockOrigins } from "./latexBlockOrigins";
 
 export type VisualProcessingInput =
   | { kind: "project"; source: string; setupSource: string }
@@ -11,6 +12,8 @@ export type VisualProcessingInput =
       setupSource: string;
       projection: LatexVisualDocument;
       content: JSONContent;
+      /** Which block each block of `content` was (`latexBlockOrigins`). */
+      origins?: LatexBlockOrigins | null;
       rootSource: string | null;
       allowRootUpdates: boolean;
     }
@@ -29,25 +32,47 @@ export type VisualProcessingOutput =
   | { kind: "bibliography"; choices: LatexReferenceChoice[] };
 
 export type VisualChangeInput = Extract<VisualProcessingInput, { kind: "change" }>;
-export type VisualChangeDelta = {
+export type VisualChangeDelta = Omit<VisualChangeInput, "kind" | "source" | "projection"> & {
   kind: "change-delta";
   base: number;
-  snapshotId: string;
-  setupSource: string;
   prefix: number;
   suffix: number;
-  content: JSONContent;
-  rootSource: string | null;
-  allowRootUpdates: boolean;
 };
 
 export type VisualProcessingRequest = {
   id: number;
   input: VisualProcessingInput | VisualChangeDelta;
 };
+
+/** Elide only exact input identities. A distinct parsed node and sourceNode
+ * still travel with their mapping, even if they print the same text. */
+export function visualChangeReply(
+  input: VisualChangeInput,
+  change: LatexVisualDocumentChange | null,
+  notices: string[],
+) {
+  const snapshotId = input.snapshotId;
+  if (!change || change.projection.content !== input.content)
+    return { kind: "change" as const, snapshotId, notices, change };
+  const {
+    projection: { content, blocks, ...metadata },
+    ...edit
+  } = change;
+  return {
+    kind: "accepted" as const,
+    snapshotId,
+    notices,
+    edit,
+    metadata,
+    blocks: blocks.map((block, i) =>
+      block.node === content.content?.[i] ? { ...block, node: null } : block,
+    ),
+  };
+}
+
 export type VisualProcessingReply = {
   id: number;
-  output: VisualProcessingOutput | null;
+  output: VisualProcessingOutput | ReturnType<typeof visualChangeReply> | null;
   needsFull?: boolean;
-  contentMatchesInput?: boolean;
+  retained?: boolean;
 };

@@ -90,6 +90,8 @@ export interface ReaderSearch {
   readonly onNavigate: (backwards: boolean) => void;
   /** Escape: forget the search. */
   readonly onClear: () => void;
+  /** Escape: give focus back to the document; without it the field only lets go of focus. */
+  readonly onLeave?: (() => void) | undefined;
   readonly onFocus?: (() => void) | undefined;
 }
 
@@ -151,7 +153,8 @@ function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
               event.stopPropagation();
               setExplained(false);
               if (searching) props.onClear();
-              else input.current?.blur();
+              if (props.onLeave) props.onLeave();
+              else if (!searching) input.current?.blur();
             }
           }}
         />

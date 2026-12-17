@@ -289,21 +289,59 @@ describe("LaTeX visual object source ranges", () => {
     });
   });
 
-  it("maps a title click to the current declaration rather than maketitle", () => {
-    const source = "\\title{ישן}\\title{כותרת בעברית}\\begin{document}\\maketitle\\end{document}";
+  /** A title block field as the view draws it: the declaration's place, then its text run. */
+  const titleField = (label: string, index: number, piece: number, value: string) => {
+    const line = document.createElement("span");
+    line.className = "scient-latex-field-pieces";
+    line.dataset.frontMatterIndex = String(index);
     const field = document.createElement("textarea");
-    field.setAttribute("aria-label", "Document title");
-    field.value = "כותרת בעברית";
-    field.setSelectionRange(6, 12);
-    const range = latexVisualObjectSourceRange(
-      { attrs: { kind: "title" } },
-      "\\maketitle",
-      source.indexOf("\\maketitle"),
-      field,
-      null,
-      source,
-    );
-    expect(range).toEqual({ from: source.indexOf("בעברית"), to: source.indexOf("בעברית") + 6 });
+    field.setAttribute("aria-label", label);
+    field.dataset.frontMatterPiece = String(piece);
+    field.value = value;
+    line.append(field);
+    return field;
+  };
+
+  it("maps a title click to its own declaration rather than maketitle", () => {
+    const source = "\\title{ישן}\\title{כותרת בעברית}\\begin{document}\\maketitle\\end{document}";
+    for (const [index, word] of [
+      [0, "ישן"],
+      [1, "בעברית"],
+    ] as const) {
+      const field = titleField("Document title", index, 0, index ? "כותרת בעברית" : "ישן");
+      field.setSelectionRange(field.value.indexOf(word), field.value.indexOf(word) + word.length);
+      const range = latexVisualObjectSourceRange(
+        { attrs: { kind: "title" } },
+        "\\maketitle",
+        source.indexOf("\\maketitle"),
+        field,
+        null,
+        source,
+      );
+      expect(range).toEqual({ from: source.indexOf(word), to: source.indexOf(word) + word.length });
+    }
+  });
+
+  it("maps each author's click to its own declaration", () => {
+    const source =
+      "\\documentclass{revtex4-2}\n\\title{T}\n\\author{Ann}\n\\author{Bob}\n\\begin{document}\n\\maketitle\n\\end{document}";
+    for (const [index, name] of [
+      [1, "Ann"],
+      [2, "Bob"],
+    ] as const) {
+      const field = titleField("Document author", index, 0, name);
+      field.setSelectionRange(0, 3);
+      expect(
+        latexVisualObjectSourceRange(
+          { attrs: { kind: "title" } },
+          "\\maketitle",
+          source.indexOf("\\maketitle"),
+          field,
+          null,
+          source,
+        ),
+      ).toEqual({ from: source.indexOf(name), to: source.indexOf(name) + 3 });
+    }
   });
 
   it("rejects a caption whose displayed draft differs from the source", () => {

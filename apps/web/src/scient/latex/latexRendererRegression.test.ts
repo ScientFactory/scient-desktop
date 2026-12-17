@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { resave, openWhole } from "./latexVisualDocument.testkit";
 import {
   applyLatexVisualDocumentChange,
   latexVisualTablePresentation,
@@ -25,8 +26,7 @@ Privacy & Security definitions & Messaging & Private analytics \\
 \bottomrule
 \end{tabularx}
 \end{table}`);
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     const table = projection.blocks[0]!.node;
     expect(table.attrs?.rows).toHaveLength(3);
     expect(table.attrs?.rows.every((row: string[]) => row.length === 4)).toBe(true);
@@ -61,14 +61,11 @@ Privacy & Security definitions & Messaging & Private analytics \\
 
 \[\mathbf{n}\]`,
     );
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     expect(projection.blocks[1]!.node.attrs?.rows).toHaveLength(120);
     expect(projection.blocks[1]!.node.attrs?.rows.at(-1)).toEqual(["120", "Item 120"]);
     expect(projection.blocks[2]!.node.type).toBe("latexDisplayMath");
-    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
-      source,
-    );
+    expect(resave(source, projection)?.source).toBe(source);
   });
 
   it("renders underscore image paths, subfigure alignment and explicit gallery rows", () => {
@@ -84,15 +81,12 @@ Privacy & Security definitions & Messaging & Private analytics \\
         panel +
         String.raw`\caption{Gallery}\end{figure}`,
     );
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     expect(projection.blocks[0]!.node.attrs?.sourceMeta.panels[1]).toMatchObject({
       path: "photo_01.jpg",
       rowBreakBefore: true,
     });
-    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
-      source,
-    );
+    expect(resave(source, projection)?.source).toBe(source);
   });
 
   it("preserves prose macro calls and image options while editing surrounding prose", () => {
@@ -101,8 +95,7 @@ Privacy & Security definitions & Messaging & Private analytics \\
 Before \fixtureparagraph After.`,
       String.raw`\newcommand{\fixtureparagraph}{Text with \textbf{bold} and \(\mathbf{n}\).}`,
     );
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     const next = structuredClone(projection.content);
     const text = next.content![0]!.content!.find(
       (node) => node.type === "text" && node.text?.includes("After"),
@@ -121,9 +114,7 @@ Before \fixtureparagraph After.`,
 \custom`);
     const projection = projectLatexVisualDocument(source);
     expect(projection.rawBlocks).toBe(3);
-    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
-      source,
-    );
+    expect(resave(source, projection)?.source).toBe(source);
   });
 
   it("renders literal image crops while retaining their exact source", () => {
@@ -131,12 +122,9 @@ Before \fixtureparagraph After.`,
 \includegraphics[trim=1 2 3 4,clip]{photo_01.jpg}
 \caption{Do not silently drop the crop.}
 \end{figure}`);
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     expect(projection.blocks[0]!.source).toContain("trim=1 2 3 4,clip");
-    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
-      source,
-    );
+    expect(resave(source, projection)?.source).toBe(source);
   });
 });
 

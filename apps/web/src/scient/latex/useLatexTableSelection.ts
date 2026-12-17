@@ -358,6 +358,7 @@ export function useLatexTableSelection(props: {
         storeRef.current(null);
     };
     const focused = (event: FocusEvent) => {
+      if (event.target instanceof Element) revealTableCell(event.target);
       if (
         event.target instanceof Element &&
         event.target.closest("[data-table-cell]") &&
@@ -490,4 +491,36 @@ export function useLatexTableSelection(props: {
       if (selection && props.canClear) props.onClear(selection);
     },
   };
+}
+
+/**
+ * Cells take focus without scrolling (the page owns vertical scrolling), so a key can land in
+ * a column scrolled out of the table's box. Bring it into the box sideways only. A cell wider
+ * than the box shows its start, the right edge in a right-to-left table.
+ */
+export function revealTableCell(target: Element) {
+  const cell = target.closest("td,th");
+  const box = cell?.closest(".scient-latex-rich-table-scroll");
+  if (!(box instanceof HTMLElement) || !cell || box.scrollWidth <= box.clientWidth) return;
+  const frame = box.getBoundingClientRect();
+  const scale = box.offsetWidth > 0 ? frame.width / box.offsetWidth : 0;
+  if (!scale) return;
+  const margin = 2 * scale;
+  const left = frame.left + box.clientLeft * scale + margin;
+  const right = frame.left + (box.clientLeft + box.clientWidth) * scale - margin;
+  const ink = cell.getBoundingClientRect();
+  const toLeft = ink.left - left,
+    toRight = ink.right - right;
+  const shift =
+    ink.width > right - left
+      ? getComputedStyle(cell).direction === "rtl"
+        ? toRight
+        : toLeft
+      : toLeft < 0
+        ? toLeft
+        : toRight > 0
+          ? toRight
+          : 0;
+  // scrollLeft grows rightwards in both directions (it is negative in right-to-left boxes).
+  if (shift) box.scrollLeft += shift / scale;
 }

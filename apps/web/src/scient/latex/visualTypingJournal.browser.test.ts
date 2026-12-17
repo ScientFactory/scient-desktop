@@ -2,23 +2,63 @@ import { Schema } from "@tiptap/pm/model";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { indexedDbDocumentInputs } from "../markdownEditor/persistence/documentInputCheckpoint";
 import { createVisualTypingJournal, prepareVisualTypingRecovery } from "./visualTypingJournal";
-import { typingDraftIdentity } from "./visualTyping";
+import {
+  parseTypingDraft,
+  readTypingDraft,
+  retainTypingDraft,
+  typingDraftIdentity,
+} from "./visualTyping";
 
 const schema = new Schema({
   nodes: { doc: { content: "paragraph*" }, paragraph: { content: "text*" }, text: {} },
 });
 const paragraph = (text: string) => schema.node("paragraph", null, schema.text(text));
 let sequence = 0;
-async function _cleanupFixture0(_fixture: _Fixture) {
+function clearTestState() {
   vi.restoreAllMocks();
   localStorage.clear();
 }
 
 describe("incremental unconverted writing recovery", () => {
-  it("imports durable writing before retiring its journal and preserves a different legacy copy", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  it("recovers a book larger than the synchronous storage quota after a restart", async () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
+    const key = `journal-test:${++sequence}`;
+    const base = "A chapter. ".repeat(100_000);
+    const text = "Text 🌊 and an equation. ".repeat(180_000);
+    const doc = schema.node("doc", null, [paragraph(text)]);
+    const journal = createVisualTypingJournal(key);
+    expect(await journal.checkpoint(base, doc)).toBe(true);
+    await journal.release();
+    await prepareVisualTypingRecovery(key);
+    expect(readTypingDraft(key)).toEqual({ baseSource: base, content: doc.toJSON() });
+    expect(await indexedDbDocumentInputs.read(`latex-visual:${key}`)).toBeUndefined();
+    const identity = typingDraftIdentity(key)!;
+    expect(identity.length).toBeLessThan(text.length);
+    expect(parseTypingDraft(identity.slice(0, -10))).toBeNull();
+    expect(parseTypingDraft("deflate-v1:9999999999:")).toBeNull();
+    expect(retainTypingDraft(key, base, doc)).toBe(identity);
+    expect(retainTypingDraft(key, "other", doc)).toBeNull();
+    expect(typingDraftIdentity(key)).toBe(identity);
+  });
 
+  it("keeps the journal if startup storage cannot retain the copy", async () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
+    const key = `journal-test:${++sequence}`;
+    const journal = createVisualTypingJournal(key);
+    const doc = schema.node("doc", null, [paragraph("My work")]);
+    expect(await journal.checkpoint("Base", doc)).toBe(true);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {});
+    const offer = await prepareVisualTypingRecovery(key);
+    expect(offer?.recovery).toMatchObject({ text: "My work", parked: false, source: null });
+    const newer = schema.node("doc", null, [paragraph("Later")]);
+    expect(await journal.checkpoint("Base", newer)).toBe(true);
+    expect(await offer?.discard()).toBe(false);
+    await prepareVisualTypingRecovery(key);
+    expect(readTypingDraft(key)?.content).toEqual(newer.toJSON());
+  });
+
+  it("imports durable writing before retiring its journal and preserves a different legacy copy", async () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const key = `journal-test:${++sequence}`;
     const journal = createVisualTypingJournal(key);
     const doc = schema.node("doc", null, [paragraph("Retained writing")]);
@@ -42,9 +82,7 @@ describe("incremental unconverted writing recovery", () => {
     expect(original?.checkpoint.pending).toBe(true);
   });
   it("does not reopen accepted input as unsaved work", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const key = `journal-test:${++sequence}`;
     const journal = createVisualTypingJournal(key);
     const doc = schema.node("doc", null, [paragraph("Saved")]);
@@ -55,9 +93,7 @@ describe("incremental unconverted writing recovery", () => {
     expect(await indexedDbDocumentInputs.read(`latex-visual:${key}`)).toBeUndefined();
   });
   it("releases clean data on close while retaining unconverted writing", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+    using _cleanup = { [Symbol.dispose]: clearTestState };
     const key = `journal-test:${++sequence}`;
     const journal = createVisualTypingJournal(key);
     const doc = schema.node("doc", null, [paragraph("Pending")]);
@@ -71,20 +107,3 @@ describe("incremental unconverted writing recovery", () => {
     expect(await indexedDbDocumentInputs.read(`latex-visual:${key}`)).toBeUndefined();
   });
 });
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    stack,
-    cleanup,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;

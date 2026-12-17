@@ -2,35 +2,76 @@ import type { Node as DocumentNode } from "@tiptap/pm/model";
 import { randomUUID } from "~/lib/utils";
 import {
   indexedDbDocumentInputs,
+  visualInputKey as keyFor,
   type DocumentInputCheckpoint,
 } from "../markdownEditor/persistence/documentInputCheckpoint";
 import { serializedVisualDocumentParts } from "./visualDocumentJson";
-import { parkVisualTypingSnapshot } from "./visualRecovery";
-import { parseTypingDraft, typingDraftIdentity } from "./visualTyping";
+import {
+  parkUnconvertedInput,
+  parkVisualTypingSnapshot,
+  readableSnapshotText,
+  type LatexVisualRecovery,
+} from "./visualRecovery";
+import { parseTypingDraft, storedTypingSnapshot, typingDraftIdentity } from "./visualTyping";
 
-const keyFor = (key: string) => `latex-visual:${key}`;
 const notify = (key: string) =>
   window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
+
+function installSnapshot(key: string, raw: string): boolean {
+  const snapshot = storedTypingSnapshot(raw);
+  const existing = typingDraftIdentity(key);
+  if (existing !== null)
+    return existing === snapshot || existing === raw || parkVisualTypingSnapshot(key, snapshot);
+  localStorage.setItem(`scient:latex-visual-draft:typing:${key}`, snapshot);
+  return typingDraftIdentity(key) === snapshot;
+}
+
+export interface JournalOffer {
+  recovery: LatexVisualRecovery;
+  discard: () => Promise<boolean>;
+}
 
 /** Import once at opening into the existing recovery review flow. Retire the
  * journal only after the snapshot is durably installed or parked, never before.
  */
-export async function prepareVisualTypingRecovery(key: string): Promise<void> {
+export async function prepareVisualTypingRecovery(key: string): Promise<JournalOffer | undefined> {
   if (typeof indexedDB === "undefined") return;
   const retained = await indexedDbDocumentInputs.read(keyFor(key));
   if (!retained) return;
+  const token = retained.checkpoint.token;
+  const discard = () => indexedDbDocumentInputs.replace(keyFor(key), token);
   if (retained.checkpoint.pending) {
-    if (!parseTypingDraft(retained.snapshot))
-      throw new Error("Retained writing could not be decoded.");
-    const existing = typingDraftIdentity(key);
-    if (existing === null)
-      localStorage.setItem(`scient:latex-visual-draft:typing:${key}`, retained.snapshot);
-    else if (existing !== retained.snapshot && !parkVisualTypingSnapshot(key, retained.snapshot))
-      throw new Error("Retained writing could not be parked; its original is preserved.");
+    const draft = parseTypingDraft(retained.snapshot);
+    if (!draft) throw new Error("Retained writing could not be decoded.");
+    // The smaller synchronous store can be full even with a healthy journal.
+    // Leave that exact token in place and let the user read and copy the text.
+    let installed = false;
+    try {
+      installed = retained.checkpoint.copyOnly
+        ? parkUnconvertedInput(
+            key,
+            readableSnapshotText(draft.content),
+            storedTypingSnapshot(retained.snapshot, "parked"),
+          ).parked
+        : installSnapshot(key, retained.snapshot);
+    } catch {
+      // A quota or storage error has the same fallback as a failed readback.
+    }
+    if (!installed)
+      return {
+        recovery: {
+          origin: "typing",
+          source: null,
+          text: readableSnapshotText(draft.content),
+          baseRevision: null,
+          parked: false,
+          identity: "journal:" + token,
+        },
+        discard,
+      };
   }
   // A competing writer can replace the token while the snapshot is imported.
-  // Leave that version untouched; its own opening/recovery path will read it.
-  await indexedDbDocumentInputs.replace(keyFor(key), retained.checkpoint.token);
+  await discard();
 }
 
 /** A single writer, serialized ownership transactions, immutable block identities.
@@ -66,9 +107,20 @@ export function createVisualTypingJournal(key: string) {
       return accepted;
     });
   return {
-    checkpoint(baseSource: string, doc: DocumentNode): Promise<boolean> {
+    checkpoint(
+      baseSource: string,
+      doc: DocumentNode,
+      purpose: "live" | "copy" = "live",
+    ): Promise<boolean> {
       return enqueue(async () => {
-        if (document === doc && baseline === baseSource && owned?.pending) return true;
+        const copyOnly = purpose === "copy" ? true : undefined;
+        if (
+          document === doc &&
+          baseline === baseSource &&
+          owned?.pending &&
+          owned.copyOnly === copyOnly
+        )
+          return true;
         const { envelope, content } = serializedVisualDocumentParts(doc);
         const blocks: string[] = [],
           changed = new Map<string, string>();
@@ -87,6 +139,7 @@ export function createVisualTypingJournal(key: string) {
           envelope,
           blocks,
           pending: true,
+          ...(copyOnly ? { copyOnly } : {}),
           bytes:
             2 *
             (baseSource.length +

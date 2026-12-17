@@ -40,6 +40,12 @@ import {
   type ScientMarkdownShortcutId,
 } from "../shortcuts";
 import { scientMarkdownResultsPlugin } from "./results";
+import {
+  BULLET_LIST_TYPING_PREFIX,
+  HEADING_TYPING_PREFIX,
+  NUMBERED_LIST_TYPING_PREFIX,
+  QUOTE_TYPING_PREFIX,
+} from "../../writing/typingPrefixes";
 
 export type ScientMarkdownTransactionOrigin = "user" | "external" | "system";
 
@@ -61,12 +67,12 @@ function buildInputRules(): ReadonlyArray<InputRule> {
   const bulletList = requiredNodeType("bullet_list");
   const orderedList = requiredNodeType("ordered_list");
   return [
-    textblockTypeInputRule(/^(#{1,6})\s$/u, heading, (match) => ({
+    textblockTypeInputRule(HEADING_TYPING_PREFIX, heading, (match) => ({
       level: match[1]?.length ?? 1,
     })),
-    wrappingInputRule(/^\s*>\s$/u, blockquote),
-    wrappingInputRule(/^\s*([-+*])\s$/u, bulletList),
-    wrappingInputRule(/^(\d+)\.\s$/u, orderedList, (match) => ({
+    wrappingInputRule(QUOTE_TYPING_PREFIX, blockquote),
+    wrappingInputRule(BULLET_LIST_TYPING_PREFIX, bulletList),
+    wrappingInputRule(NUMBERED_LIST_TYPING_PREFIX, orderedList, (match) => ({
       order: Number(match[1] ?? "1"),
     })),
   ];

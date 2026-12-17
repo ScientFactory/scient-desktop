@@ -99,7 +99,7 @@ export interface MarkdownPersistenceLease {
   /** A planned edit; refused with a reason, and the draft untouched, when it no longer fits. */
   readonly applyEdit: (edit: DocumentSourceEdit) => DocumentSourceEditOutcome;
   readonly noteFreshnessHint: (reason?: string) => void;
-  readonly flushNow: () => Promise<boolean>;
+  readonly flushNow: (options?: { readonly stopOnConflict?: boolean }) => Promise<boolean>;
   readonly recreateMissingCurrent: () => Promise<boolean>;
   readonly retry: () => Promise<boolean>;
   readonly refresh: () => Promise<boolean>;
@@ -816,7 +816,7 @@ export class MarkdownPersistenceRegistry {
       noteFreshnessHint: (reason) => {
         if (isActive()) ownedEntry.coordinator.noteFreshnessHint(reason);
       },
-      flushNow: () => whenNoInput(() => ownedEntry.coordinator.flushNow()),
+      flushNow: (options) => whenNoInput(() => ownedEntry.coordinator.flushNow(options)),
       retry: () => whenNoInput(() => ownedEntry.coordinator.retry()),
       refresh: () => guarded(() => ownedEntry.coordinator.refresh()),
       noteMutationFailure: (error, mutationId) => {

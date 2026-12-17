@@ -6,10 +6,16 @@ import { observeResize } from "~/lib/observeResize";
 import {
   measureNatural,
   naturalTextLines,
+  paperZoom,
   resetNaturalMeasurement,
+  withVisibleBlocks,
 } from "./latexNaturalMeasurement";
 import { planPagedFlow, type PagedPlan, type PagedUnit } from "./latexPagedFlow";
-import { latexVisualLayoutProfile, CSS_PIXELS_PER_INCH } from "./latexVisualLayout";
+import {
+  latexVisualLayoutProfile,
+  CSS_PIXELS_PER_INCH,
+  type LatexVisualLayoutProfile,
+} from "./latexVisualLayout";
 import { appendLatexProsePreview } from "./LatexProsePreview";
 import { latexRunningPageFields, latexRunningPageStyle } from "./latexPageLayouts";
 import { latexBlockFootnotes, latexEquationReferencesKey } from "./latexEquationReferences";
@@ -56,6 +62,7 @@ interface Entry {
   readonly measurement: Measurement;
   readonly region?: Region | undefined;
 }
+import { latexSpacingShift } from "./latexSpacingShift";
 import {
   latexPagedKey,
   pagedLayoutProgress,
@@ -65,10 +72,19 @@ import {
 } from "./latexPagedGeometry";
 export { latexPagedKey, visualPageAt } from "./latexPagedGeometry";
 
+function readsInPlace(node: DocumentNode) {
+  return (
+    node.type.name === "paragraph" ||
+    node.type.name === "latexDisplayMath" ||
+    (node.type.name === "heading" && Number(node.attrs.level) < 4)
+  );
+}
+
 function measured(
   view: EditorView,
   entry: Omit<Entry, "measurement">,
   capacity: number,
+  rotate: boolean,
 ): Measurement {
   const { node, position, element } = entry;
   const style = getComputedStyle(element);
@@ -78,11 +94,12 @@ function measured(
     preceding?.type.name === "heading" &&
     [4, 5].includes(Number(preceding.attrs.level));
   const canMeasureLive =
-    (node.type.name === "paragraph" || node.type.name === "latexDisplayMath") &&
+    readsInPlace(node) &&
     !entry.region &&
     (node.type.name !== "paragraph" || element.checkVisibility({ contentVisibilityAuto: true })) &&
     !followsRunIn &&
-    !element.style.getPropertyValue("--scient-paged-display-shrink") &&
+    (node.type.name !== "heading" ||
+      !element.querySelector(".node-latexDisplayMath,[data-paged-passive-root]")) &&
     !element.querySelector(
       ".scient-latex-pagination-gap,.scient-paged-line,.scient-paged-hyphen,[data-paged-repeat],math-field",
     ) &&
@@ -92,18 +109,32 @@ function measured(
     view,
     element,
     (copy, sourceAt, copied) => {
-      const scale = canMeasureLive
-        ? view.dom.getBoundingClientRect().width / view.dom.offsetWidth
-        : 1;
+      // One read serves both: a block after a run-in heading is never measured live.
+      const zoom = canMeasureLive || followsRunIn ? paperZoom(view) : 1;
+      const scale = canMeasureLive ? zoom : 1;
       const naturalRect = (element: HTMLElement) => {
         const rect = element.getBoundingClientRect();
-        return { top: rect.top / scale, bottom: rect.bottom / scale, height: rect.height / scale };
+        const top = rect.top / scale;
+        let height = rect.height / scale;
+        // A transformed rect hundreds of thousands of pixels down the paper
+        // loses subpixel precision. Prefer its local border box when equivalent.
+        if (canMeasureLive && element === copy) {
+          let local = parseFloat(style.height);
+          if (style.boxSizing === "content-box") {
+            local +=
+              parseFloat(style.paddingTop) +
+              parseFloat(style.paddingBottom) +
+              parseFloat(style.borderTopWidth) +
+              parseFloat(style.borderBottomWidth);
+          }
+          if (Math.abs(local - height) < 0.125) height = local;
+        }
+        return { top, bottom: top + height, height };
       };
       if (followsRunIn) {
         copy.style.paddingTop = style.paddingTop;
         const heading = view.nodeDOM(position - preceding!.nodeSize);
         if (heading instanceof HTMLElement) {
-          const zoom = view.dom.getBoundingClientRect().width / view.dom.offsetWidth;
           const style = getComputedStyle(heading);
           copy.style.textIndent = `${heading.getBoundingClientRect().width / zoom + (parseFloat(style.marginInlineEnd) || 0)}px`;
         }
@@ -226,6 +257,7 @@ function measured(
           "minipage",
           "row",
           "columns",
+          "slide",
         ].includes(String(node.attrs.layout?.kind)) ||
         (node.attrs.layout?.kind === "colorBox" && !node.attrs.layout.breakable);
       if (node.isTextblock) paragraphs.push({ node, position, element: copy });
@@ -283,7 +315,13 @@ function measured(
             } catch {
               continue;
             }
-            const prior = lines.find((item) => Math.abs(item.top - line.top) < 2);
+            // Each face has its own ascent: an italic word's box can start 2 px below the
+            // upright text beside it. Boxes on one line overlap by most of their height.
+            const prior = lines.find(
+              (item) =>
+                Math.min(item.bottom, line.bottom) - Math.max(item.top, line.top) >
+                Math.min(item.bottom - item.top, line.bottom - line.top) / 2,
+            );
             if (prior) {
               if (from < prior.from) prior.hyphenated = line.hyphenated;
               prior.from = Math.min(prior.from, from);
@@ -431,7 +469,11 @@ function measured(
           unit: {
             key: {},
             height:
-              pagebreak || runIn ? 0 : node.attrs.layout?.kind === "landscape" ? capacity : height,
+              pagebreak || runIn
+                ? 0
+                : rotate && node.attrs.layout?.kind === "landscape"
+                  ? capacity
+                  : height,
             gap,
             keepWithNext: piece.keep,
             breakBefore:
@@ -491,11 +533,26 @@ function measured(
 
 /** Reserves a skipped block's height in Chromium's 1/64 px layout units. */
 function reserveBlockSize(element: HTMLElement, height: number) {
-  const size = Math.round(Math.max(0, height) * 64) / 64;
-  // Styles serialize six significant digits; rewriting an equal size restyles the block.
-  const current = parseFloat(element.style.containIntrinsicBlockSize.replace("auto", ""));
-  if (!(Math.abs(current - size) < 1 / 128 + size * 1e-5))
+  const units = Math.round(Math.max(0, height) * 64);
+  // Inline styles serialize six significant digits, and ProseMirror rewrites a block's
+  // style text when its decorations change. Chromium truncates lengths to whole units,
+  // so round up: below 10,000 px the last digit is finer than a unit and the copy keeps it.
+  const scale = 10 ** Math.max(0, 5 - Math.floor(Math.log10(Math.max(units / 64, 1))));
+  const size = Math.ceil((units / 64) * scale) / scale;
+  // Rewriting an equal size restyles the block.
+  if (reservedBlockSize(element) !== size)
     element.style.containIntrinsicBlockSize = `auto ${size}px`;
+}
+
+function reservedBlockSize(element: HTMLElement) {
+  return parseFloat(element.style.containIntrinsicBlockSize.replace("auto", ""));
+}
+
+/** Whether a block reports the height its reservation gives it while skipped. */
+function reportsReservedSize(record: ResizeObserverEntry) {
+  const reserved = record.target instanceof HTMLElement ? reservedBlockSize(record.target) : NaN;
+  const height = record.contentBoxSize[0]?.blockSize ?? NaN;
+  return Math.floor(reserved * 64) === Math.round(height * 64);
 }
 
 function flowOffsetDecoration(from: number, to: number, offset: number) {
@@ -507,6 +564,16 @@ function flowOffsetDecoration(from: number, to: number, offset: number) {
     },
     { latexFlowOffset: offset },
   );
+}
+
+/** Lines drawn away from their natural place: mirrored margins or another column or page. */
+function lineDecoration(from: number, to: number, top: number, left: number) {
+  // Chromium positions on a 1/64 px grid; rounding keeps equal shifts' styles equal.
+  const offset = Math.round(top * 64) / 64;
+  return Decoration.inline(from, to, {
+    class: "scient-paged-line",
+    style: `position:relative;${offset ? `top:${offset}px;` : ""}left:${left}px;`,
+  });
 }
 
 function mapPagedDecorations(previous: DecorationSet, tr: Transaction) {
@@ -535,13 +602,23 @@ function mapPagedDecorations(previous: DecorationSet, tr: Transaction) {
 }
 
 /** Page sheets are outside ProseMirror; one live model owns every visible fragment. */
-export const LatexPagedPresentation = Extension.create<{ source: () => string }>({
+/** The page as shown when a narrow panel takes it to its own width: the paper and side margins. */
+export type LatexScreenPage = Pick<
+  LatexVisualLayoutProfile,
+  "paperWidthIn" | "marginLeftIn" | "marginRightIn"
+> | null;
+
+export const LatexPagedPresentation = Extension.create<{
+  source: () => string;
+  screenPage: () => LatexScreenPage;
+}>({
   name: "latexPagedPresentation",
   addOptions() {
-    return { source: () => "" };
+    return { source: () => "", screenPage: () => null };
   },
   addProseMirrorPlugins() {
     const source = this.options.source;
+    const screenPage = this.options.screenPage;
     return [
       new Plugin<Presentation>({
         key: latexPagedKey,
@@ -589,15 +666,6 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
           let cachedProfile = "";
           let publishedPreamble: string | undefined;
           let cache = new WeakMap<DocumentNode, Measurement>();
-          let frozenHeights = new WeakMap<object, number>();
-          let frozenUnits = new WeakMap<PagedUnit, PagedUnit>();
-          const stableUnit = (unit: PagedUnit) => {
-            const height = frozenHeights.get(unit.key);
-            if (height === undefined || !unit.shrink) return unit;
-            let stable = frozenUnits.get(unit);
-            if (!stable) frozenUnits.set(unit, (stable = { ...unit, height, shrink: 0 }));
-            return stable;
-          };
           const adjusted = new WeakMap<PagedUnit, Map<string, PagedUnit>>();
           const transitions = new WeakMap<HTMLElement, { start: PagedUnit; end: PagedUnit }>();
           const layer = document.createElement("div");
@@ -607,12 +675,30 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
           const dirty = new WeakSet<DocumentNode>();
           let visibilityChangedFrom = Infinity;
           let visibilityRevision = 0;
-          // Chromium reports a revealed block's resize before its reveal event. Until
-          // its next hide, a block counts as resized from its first report on.
+          // Until its next hide, a block counts as resized from its first report on.
+          // Observing reports the current size once: at the reserved size it is no
+          // change, and any other size may come from a reveal in the same frame.
           const sized = new Map<Element, () => void>();
           const resized = new WeakSet<Element>();
+          const reported = new WeakSet<Element>();
+          // Chromium can report a revealed block's first render in the frame after its
+          // reveal event. A block revealed unchanged waits that long for a late report.
+          const rendering = new WeakSet<Element>();
+          // A revealed block can keep changing once paged, as when the pass restores its
+          // passive page gaps. Until the next edit or hide, each change pages it again;
+          // the count stops content that never settles from paging every frame.
+          let settling = new WeakMap<Element, number>();
           const markResized = (records: readonly ResizeObserverEntry[]) => {
-            for (const { target } of records) resized.add(target);
+            for (const record of records) {
+              const first = !reported.has(record.target);
+              reported.add(record.target);
+              if (first && reportsReservedSize(record)) continue;
+              resized.add(record.target);
+              const left = settling.get(record.target);
+              if (rendering.delete(record.target)) pageRevealed(record.target);
+              else if (!first && left && pageAgainFrom(record.target))
+                settling.set(record.target, left - 1);
+            }
           };
           const observeSizes = (elements: ReadonlySet<Element>) => {
             for (const [element, stop] of sized)
@@ -621,8 +707,10 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
                 sized.delete(element);
               }
             for (const element of elements)
-              if (!sized.has(element))
+              if (!sized.has(element)) {
+                reported.delete(element);
                 sized.set(element, observeResize(element, markResized, { box: "border-box" }));
+              }
           };
           const measurementContexts = new WeakMap<
             DocumentNode,
@@ -675,15 +763,13 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
             const paper = view.dom.closest<HTMLElement>(".scient-latex-visual-paper");
             if (!paper) return;
             const setup = source();
-            const profile = latexVisualLayoutProfile(setup);
+            const profile = { ...latexVisualLayoutProfile(setup), ...screenPage() };
             const context = JSON.stringify(profile);
             if (context !== cachedProfile) {
               resetNaturalMeasurement(view);
               cachedProfile = context;
               cache = new WeakMap();
               measuredElements = new WeakMap();
-              frozenHeights = new WeakMap();
-              frozenUnits = new WeakMap();
               previousPlan = undefined;
             }
             const dimensions = {
@@ -769,6 +855,7 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
                   view,
                   { node, position, element, region },
                   dimensions.height - dimensions.top - dimensions.bottom,
+                  screenPage() === null,
                 );
                 const prior = measuredElements.get(element);
                 if (
@@ -779,7 +866,7 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
                 )
                   flowChanged(position);
                 // Typing within an existing line changes source offsets, but
-                // not its flow unit. Keep that identity so the incremental
+                // not its flow unit. Keep that identity so the
                 // planner and the presentation can both reuse the line.
                 if (
                   node.type.name === "paragraph" &&
@@ -867,10 +954,44 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
                 deadline = performance.now() + 6;
               }
             };
-            for (const node of doc.content.content) {
-              yield* collectEntry(node, offset, previousNode);
-              offset += node.nodeSize;
-              previousNode = node;
+            const blocks = doc.content.content;
+            for (let index = 0; index < blocks.length;) {
+              // On first layout each reveal used to force the browser to lay out
+              // the entire paper. Read adjacent text and equations together.
+              const run: HTMLElement[] = [];
+              while (run.length < 16 && index + run.length < blocks.length) {
+                const block = blocks[index + run.length]!;
+                const element = elements.get(block);
+                if (
+                  !element ||
+                  cache.has(block) ||
+                  !readsInPlace(block) ||
+                  element.style.contentVisibility ||
+                  element.contains(document.getSelection()?.anchorNode ?? null)
+                )
+                  break;
+                run.push(element);
+              }
+              if (run.length < 2) {
+                const node = blocks[index++]!;
+                yield* collectEntry(node, offset, previousNode);
+                offset += node.nodeSize;
+                previousNode = node;
+                continue;
+              }
+              withVisibleBlocks(view, run, () => {
+                const end = index + run.length;
+                while (index < end) {
+                  const node = blocks[index++]!;
+                  add(node, offset, undefined, previousNode);
+                  offset += node.nodeSize;
+                  previousNode = node;
+                }
+              });
+              if (performance.now() > deadline) {
+                yield;
+                deadline = performance.now() + 6;
+              }
             }
             const units: PagedUnit[] = [];
             const owners: ({ entry: Entry; part: Part } | null)[] = [];
@@ -922,11 +1043,11 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
                 units.push(
                   index === 0
                     ? gaps(
-                        stableUnit(part.unit),
+                        part.unit,
                         gap,
                         elasticGap ? Math.min(gap, (shrinkPoints * 96) / 72.27) : 0,
                       )
-                    : stableUnit(part.unit),
+                    : part.unit,
                 );
                 owners.push({ entry, part });
               });
@@ -968,7 +1089,8 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
             const virtualPlan = yield* planPagedFlow(units, dimensions, previousPlan);
             const landscape = new Set<number>();
             owners.forEach((owner, index) => {
-              if (owner?.entry.node.attrs.layout?.kind === "landscape")
+              // A screen page shows a landscape region upright on a page of its own.
+              if (screenPage() === null && owner?.entry.node.attrs.layout?.kind === "landscape")
                 landscape.add(virtualPlan.placements[index]!.page);
             });
             const settings = documentLayoutSettings(setup);
@@ -998,8 +1120,7 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
               previousPlan &&
               flowChangedFrom === Infinity &&
               publishedPreamble === setup.slice(0, latexPreambleEnd(setup)) &&
-              units.length === previousPlan.units.length &&
-              units.every((unit, index) => unit === previousPlan!.units[index])
+              virtualPlan === previousPlan
             ) {
               let partIndex = 0;
               const unchanged = owners.every((owner, index) => {
@@ -1026,8 +1147,6 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
             }
             const decorations: Decoration[] = [];
             const geometry: PageGeometry[] = [];
-            const scale = view.dom.getBoundingClientRect().width / (view.dom.offsetWidth || 1);
-            const rootTop = view.dom.getBoundingClientRect().top;
             const offsets = new Map<
               Entry,
               { natural: number; placed: number; column: number; mirror: number; shift: number }
@@ -1069,7 +1188,12 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
               )
                 reusable.add(entry);
             }
-            const previousDecorations = latexPagedKey.getState(view.state)?.decorations;
+            // Placements visit source blocks in order. Index their old decorations
+            // once instead of searching the full set for every retained block.
+            const previousDecorations = (presentation?.decorations.find() ?? []).sort(
+              (a, b) => a.from - b.from,
+            );
+            let decorationIndex = 0;
             const fragments = new Map<Entry, Set<string>>();
             plan.placements.forEach((placement, index) => {
               const entry = owners[index]?.entry;
@@ -1111,13 +1235,13 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
               );
               displacement += height;
             };
-            const oldGaps = (latexPagedKey.getState(view.state)?.decorations.find() ?? [])
-              .filter((decoration) => typeof decoration.spec.pagedHeight === "number")
-              .sort((a, b) => a.from - b.from);
+            const oldGaps = previousDecorations.filter(
+              (decoration) => typeof decoration.spec.pagedHeight === "number",
+            );
             // Read-back positions drift by fractions of a pixel. Within the 1 px that
             // needs no spacer, keep each published one so the layout settles.
             const published = new Map<number, number>();
-            for (const decoration of previousDecorations?.find() ?? []) {
+            for (const decoration of previousDecorations) {
               const height: unknown =
                 decoration.spec.pagedHeight ?? decoration.spec.latexFlowOffset;
               if (typeof height === "number") published.set(decoration.from, height);
@@ -1169,16 +1293,8 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
                   entry.element.setAttribute("data-short-display", "true");
                 else entry.element.removeAttribute("data-short-display");
                 const internal = gapsByEntry.get(entry)?.internal ?? 0;
-                const shrink =
-                  2 *
-                  (parseFloat(
-                    entry.element.style.getPropertyValue("--scient-paged-display-shrink"),
-                  ) || 0);
                 const repeated = repeatedHeights.get(entry) ?? 0;
-                reserveBlockSize(
-                  entry.element,
-                  entry.measurement.height + internal + repeated - shrink,
-                );
+                reserveBlockSize(entry.element, entry.measurement.height + internal + repeated);
               }
             } finally {
               measurementObserver.start();
@@ -1186,8 +1302,8 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
             let oldGapIndex = 0,
               oldGapHeight = 0,
               oldTableHeight = 0,
-              oldCompressedHeight = 0,
-              regionDelta = 0;
+              regionDelta = 0,
+              spacingShift = 0;
             let lastEntry: Entry | undefined;
             for (let index = 0; index < plan.placements.length; index++) {
               if (performance.now() > deadline) {
@@ -1214,8 +1330,32 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
               profile.twoSided && page % 2 === 1
                 ? (profile.marginRightIn - profile.marginLeftIn) * 96
                 : 0;
+            // Contiguous lines with one offset share a span. Chromium hyphenates only within
+            // one element: a span per line splits hyphenated words and the block gains lines.
+            // A run keeps its first line's slot, so it stays in order with other decorations.
+            let run:
+              | { from: number; to: number; top: number; left: number; slot: number }
+              | undefined;
+            const endRun = () => {
+              if (run && run.to !== decorations[run.slot]!.to)
+                decorations[run.slot] = lineDecoration(run.from, run.to, run.top, run.left);
+            };
+            const shiftLine = (from: number, to: number, top: number, left: number) => {
+              // One segment's lines share their shift up to float noise.
+              if (run?.to === from && run.left === left && Math.abs(run.top - top) < 0.01) {
+                run.to = to;
+                return;
+              }
+              endRun();
+              run = { from, to, top, left, slot: decorations.length };
+              decorations.push(lineDecoration(from, to, top, left));
+            };
             // Every origin must come from one layout: a block revealed between
-            // slices would move the blocks read after it.
+            // slices would move the blocks read after it, and a scroll between
+            // slices moves the root they are read against.
+            const root = view.dom.getBoundingClientRect();
+            const scale = paperZoom(view, root);
+            const rootTop = root.top;
             for (let index = 0; index < plan.placements.length; index++) {
               const owned = owners[index];
               if (!owned) continue;
@@ -1224,11 +1364,6 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
               let origin = offsets.get(entry);
               if (!origin) {
                 if (lastEntry) {
-                  oldCompressedHeight +=
-                    2 *
-                    (parseFloat(
-                      lastEntry.element.style.getPropertyValue("--scient-paged-display-shrink"),
-                    ) || 0);
                   oldTableHeight += repeatedHeights.get(lastEntry) ?? 0;
                   if (lastEntry.region && lastEntry.region !== entry.region) {
                     const previousBounds = regionBounds.get(lastEntry.region)!;
@@ -1247,11 +1382,19 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
                   : (entry.element.getBoundingClientRect().top - rootTop) / scale -
                     oldGapHeight -
                     oldTableHeight +
-                    oldCompressedHeight +
-                    regionDelta -
+                    regionDelta +
+                    spacingShift -
                     (parseFloat(
                       entry.element.style.getPropertyValue("--scient-paged-flow-offset"),
                     ) || 0);
+                // Spacing published below moves later blocks once it applies.
+                if (!reusable.has(entry))
+                  spacingShift += latexSpacingShift(
+                    view,
+                    entry.element,
+                    entry.measurement.wordSpacing,
+                    scale,
+                  );
                 origin = {
                   natural,
                   placed: placement.top,
@@ -1261,15 +1404,14 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
                 };
                 offsets.set(entry, origin);
                 if (reusable.has(entry)) {
-                  decorations.push(
-                    ...(previousDecorations
-                      ?.find(entry.position, entry.position + entry.node.nodeSize)
-                      .filter(
-                        (decoration) =>
-                          decoration.from >= entry.position &&
-                          decoration.from < entry.position + entry.node.nodeSize,
-                      ) ?? []),
-                  );
+                  const end = entry.position + entry.node.nodeSize;
+                  while (
+                    decorationIndex < previousDecorations.length &&
+                    previousDecorations[decorationIndex]!.from < end
+                  ) {
+                    const decoration = previousDecorations[decorationIndex++]!;
+                    if (decoration.from >= entry.position) decorations.push(decoration);
+                  }
                 }
                 if (shortDisplays.has(entry) && !reusable.has(entry))
                   decorations.push(
@@ -1290,13 +1432,6 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
                         { latexShortDisplay: true },
                       ),
                     );
-                const compressed = part.unit.height - placement.height;
-                if (compressed > 0.01 && !reusable.has(entry))
-                  decorations.push(
-                    Decoration.node(entry.position, entry.position + entry.node.nodeSize, {
-                      style: `--scient-paged-display-shrink:${compressed / 2}px;`,
-                    }),
-                  );
                 if (entry.measurement.wordSpacing !== undefined && !reusable.has(entry))
                   decorations.push(
                     Decoration.node(entry.position, entry.position + entry.node.nodeSize, {
@@ -1367,18 +1502,10 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
                   from < to &&
                   entry.node.isTextblock
                 )
-                  decorations.push(
-                    Decoration.inline(from, to, {
-                      class: "scient-paged-line",
-                      style: `position:relative;top:${shift}px;left:${left}px;`,
-                    }),
-                  );
+                  shiftLine(from, to, shift, left);
               } else {
                 const left = mirrorAt(placement.page) - origin.mirror;
-                if (left && entry.node.isTextblock && from < to)
-                  decorations.push(
-                    Decoration.inline(from, to, { style: `position:relative;left:${left}px;` }),
-                  );
+                if (left && entry.node.isTextblock && from < to) shiftLine(from, to, 0, left);
                 // Existing gaps already contribute to DOM positions; subtract them before adding a replacement.
                 const naturalTop = origin.natural + part.naturalTop;
                 const exactHeight = placement.top - naturalTop - displacement - origin.shift;
@@ -1439,6 +1566,7 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
                 displacement -= Math.max(0, part.unit.height - placement.height);
               }
             }
+            endRun();
             for (const region of regions) {
               const bounds = regionBounds.get(region);
               if (bounds)
@@ -1460,21 +1588,11 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
                 } satisfies Presentation)
                 .setMeta("addToHistory", false),
             );
-            plan.units.forEach((unit, index) => {
-              if (unit.shrink) frozenHeights.set(unit.key, plan.placements[index]!.height);
-            });
             previousPlacements = new WeakMap();
             plan.units.forEach((unit, index) =>
               previousPlacements.set(unit.key, plan.placements[index]!),
             );
-            previousPlan = {
-              ...virtualPlan,
-              units: virtualPlan.units.map(stableUnit),
-              placements: virtualPlan.placements.map((part) => ({
-                ...part,
-                after: { ...part.after, elastic: false },
-              })),
-            };
+            previousPlan = virtualPlan;
             publishedPreamble = setup.slice(0, latexPreambleEnd(setup));
             // The generated note rows keep their original return-to-marker handlers.
             const noteGroups = new Map<string, typeof notes>();
@@ -1789,6 +1907,28 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
             };
             resume();
           }
+          /** Lays out the blocks from a revealed one again. False if it left the document. */
+          const pageAgainFrom = (element: Element) => {
+            try {
+              const at = view.state.doc.resolve(view.posAtDOM(element, 0));
+              visibilityChangedFrom = Math.min(
+                visibilityChangedFrom,
+                at.depth ? at.before(1) : at.pos,
+              );
+              visibilityRevision++;
+              progress.visibility.set(element, { skipped: false, reveal: visibilityRevision });
+              schedule(false);
+              return true;
+            } catch {
+              /* A replaced view no longer owns a document position. */
+              return false;
+            }
+          };
+          // Revealing a skipped block can replace its intrinsic-size estimate.
+          // Re-anchor the suffix, retaining cached natural measurements.
+          const pageRevealed = (element: Element) => {
+            if (pageAgainFrom(element)) settling.set(element, 8);
+          };
           const listeners = new AbortController();
           const { signal } = listeners;
           view.dom.addEventListener("scient-latex-math-preview", invalidate, { signal });
@@ -1801,6 +1941,8 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
             if (event.target.classList.contains("ProseMirror-widget")) return;
             if (skipped === true) {
               resized.delete(event.target);
+              rendering.delete(event.target);
+              settling.delete(event.target);
               progress.visibility.set(event.target, { skipped, reveal: visibilityRevision });
             }
             if (skipped !== false) return;
@@ -1810,22 +1952,12 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
                 skipped,
                 reveal: progress.laidOutReveals,
               });
+              const revealed = event.target;
+              rendering.add(revealed);
+              requestAnimationFrame(() => requestAnimationFrame(() => rendering.delete(revealed)));
               return;
             }
-            try {
-              const at = view.state.doc.resolve(view.posAtDOM(event.target, 0));
-              visibilityChangedFrom = Math.min(
-                visibilityChangedFrom,
-                at.depth ? at.before(1) : at.pos,
-              );
-              visibilityRevision++;
-              progress.visibility.set(event.target, { skipped, reveal: visibilityRevision });
-              // Revealing a skipped block can replace its intrinsic-size estimate.
-              // Re-anchor the suffix, retaining cached natural measurements.
-              schedule(false);
-            } catch {
-              /* A replaced view no longer owns a document position. */
-            }
+            pageRevealed(event.target);
           };
           view.dom.addEventListener("contentvisibilityautostatechange", visibilityChanged, {
             capture: true,
@@ -1836,8 +1968,7 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
             resetNaturalMeasurement(view);
             cache = new WeakMap();
             measuredElements = new WeakMap();
-            frozenHeights = new WeakMap();
-            frozenUnits = new WeakMap();
+            previousPlan = undefined;
             schedule();
           };
           document.fonts?.addEventListener("loadingdone", configurationChanged, { signal });
@@ -1846,12 +1977,7 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
             const width = view.dom.offsetWidth;
             if (layer.dataset.width === String(width)) return;
             layer.dataset.width = String(width);
-            cache = new WeakMap();
-            measuredElements = new WeakMap();
-            frozenHeights = new WeakMap();
-            frozenUnits = new WeakMap();
-            resetNaturalMeasurement(view);
-            schedule();
+            configurationChanged();
           });
           if (!fontsReady)
             Promise.all(mathFonts.map((face) => face.load().catch(() => undefined))).then(() => {
@@ -1861,7 +1987,10 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
           schedule();
           return {
             update(_view, before) {
-              if (view.state.doc !== before.doc) schedule();
+              if (view.state.doc === before.doc) return;
+              // An edit pages its own blocks again.
+              settling = new WeakMap();
+              schedule();
             },
             destroy() {
               pagedLayoutProgress.delete(view);

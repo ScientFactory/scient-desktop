@@ -3,6 +3,20 @@ import { latexDocumentLanguage, latexDirectionOpening } from "./latexLanguage";
 import { mathTextFormattingInput } from "./mathTextFormatting";
 
 describe("source language resolution", () => {
+  it("distinguishes a flag declaration from a conditional language choice", () => {
+    const declaration = "\\newif% name follows\n\\ifkey\\keytrue\n";
+    const document = (setup: string) =>
+      "\\documentclass{exam}\n" +
+      declaration +
+      setup +
+      "\\begin{document}\n\\unless\\ifkey\n\\printanswers\n\\fi\n\\end{document}";
+    expect(latexDocumentLanguage(document("")).issues).toEqual([]);
+    expect(latexDocumentLanguage(document("\\ifkey\\setmainlanguage{hebrew}\\fi\n")).resolved).toBe(
+      false,
+    );
+    expect(latexDocumentLanguage(document("\\input{language}\n")).resolved).toBe(false);
+  });
+
   it("reads modern Babel's main language and language-specific fonts", () => {
     const setup =
       latexDocumentLanguage(String.raw`\usepackage[english,bidi=basic,layout=lists.tabular]{babel}
@@ -50,6 +64,35 @@ describe("source language resolution", () => {
     expect(
       latexDirectionOpening(String.raw`\begin{otherlanguage}{english}`, setup)?.layout,
     ).toMatchObject({ direction: "ltr", paragraphDirection: "ltr" });
+  });
+  it("sets the direction of a passage in any named language", () => {
+    const setup = latexDocumentLanguage(
+      String.raw`\usepackage{polyglossia}\setdefaultlanguage{hebrew}\setotherlanguages{german,arabic}`,
+    );
+    expect(
+      latexDirectionOpening(String.raw`\begin{otherlanguage}{ngerman}`, setup)?.layout,
+    ).toMatchObject({ direction: "ltr", language: null, paragraphDirection: "ltr" });
+    expect(
+      latexDirectionOpening(String.raw`\begin{otherlanguage*}{arabic}`, setup)?.layout,
+    ).toMatchObject({ direction: "rtl", language: null, paragraphDirection: "inherit" });
+    expect(latexDirectionOpening(String.raw`\begin{otherlanguage}[variant=x]{german}`)).toBeNull();
+  });
+  it("reads right-to-left names it knows and leaves unknown languages to Source", () => {
+    expect(latexDirectionOpening(String.raw`\begin{otherlanguage}{pashto}`)?.layout).toMatchObject({
+      direction: "rtl",
+    });
+    expect(latexDirectionOpening(String.raw`\begin{otherlanguage}{sindhi}`)?.layout).toMatchObject({
+      direction: "rtl",
+    });
+    expect(latexDirectionOpening(String.raw`\begin{otherlanguage}{french}`)?.layout).toMatchObject({
+      direction: "ltr",
+    });
+    for (const opening of [
+      String.raw`\begin{otherlanguage}{klingon}`,
+      String.raw`\begin{otherlanguage}{kurdish}`,
+      String.raw`\begin{otherlanguage}[variant=x]{arabic}`,
+    ])
+      expect(latexDirectionOpening(opening), opening).toBeNull();
   });
   it.each([String.raw`\usepackage{babel}`, String.raw`\usepackage[french]{babel}`])(
     "reports unresolved or unsupported setup: %s",

@@ -15,16 +15,32 @@ function plan(units: readonly PagedUnit[], previous?: PagedPlan) {
   return result.value;
 }
 
-describe("incremental page and column flow", () => {
+describe("page and column flow", () => {
   it("shrinks elastic display skips before adding a page and replans the same result after an edit", () => {
-    const original = [unit(30, { shrink: 10 }), unit(30, { shrink: 10 }), unit(25)];
+    const original = [
+      unit(20),
+      unit(20, { gap: 10, gapShrink: 10 }),
+      unit(25, { gap: 10, gapShrink: 10 }),
+    ];
     const previous = plan(original);
     expect(previous.pages).toBe(1);
-    expect(previous.placements.map((part) => part.height)).toEqual([27.5, 27.5, 25]);
-    const changed = original.with(2, unit(35));
+    expect(previous.placements.map((part) => part.height)).toEqual([20, 20, 25]);
+    expect(previous.placements.map((part) => part.gap)).toEqual([0, 7.5, 7.5]);
+    expect(plan(original, previous)).toBe(previous);
+    const changed = original.with(2, unit(35, { gap: 10, gapShrink: 10 }));
     expect(plan(changed, previous).placements).toEqual(plan(changed).placements);
     expect(plan(changed).pages).toBe(1);
     expect(plan(original.with(2, unit(45))).pages).toBe(2);
+  });
+  it("releases a kept heading, compressed display or vertical fill after deleting the last line", () => {
+    for (const kept of [
+      [unit(60), unit(10, { keepWithNext: true })],
+      [unit(40), unit(20, { gap: 10, gapShrink: 10 })],
+      [unit(10), unit(0, { stretch: true })],
+    ]) {
+      const previous = plan([...kept, unit(20)]);
+      expect(plan(kept, previous).placements).toEqual(plan(kept).placements);
+    }
   });
   it("starts a chapter on a fresh page without discarding its content height", () => {
     const result = plan([unit(20), unit(30, { breakBefore: true, keepWithNext: true }), unit(20)]);

@@ -80,3 +80,26 @@ describe("numbered equation source preservation", () => {
     ).toBeNull();
   });
 });
+
+// Re-check B10: hiding a label never joins a control word to the next letter.
+describe("a hidden numbering command between maths tokens", () => {
+  const multline = String.raw`\begin{multline}\alpha\label{k}x\\y\end{multline}`;
+
+  it("draws a separator that is not written back", () => {
+    const parsed = parseLatexVisualMathSource(multline, true)!;
+    expect(parsed.tex).toBe(String.raw`\alpha x \\` + "\ny");
+    expect(latexVisualMathSource(parsed, true)).toBe(multline);
+    expect(patchNumberedMathSource(multline, parsed.tex.replace("x", "z"))).toBe(
+      multline.replace("}x", "}z"),
+    );
+    expect(patchNumberedMathSource(multline, parsed.tex.replace("\\alpha x", "\\alphax"))).toBe(
+      null,
+    );
+    expect(
+      parseLatexVisualMathSource(
+        String.raw`\begin{multline}\alpha\label{k}א\\y\end{multline}`,
+        true,
+      )!.tex,
+    ).toBe(String.raw`\alpha א \\` + "\ny");
+  });
+});

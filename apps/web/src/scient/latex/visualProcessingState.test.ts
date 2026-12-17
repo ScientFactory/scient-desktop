@@ -64,6 +64,19 @@ describe("incremental visual worker input", () => {
     expect(visualChangeDelta({ ...input, content: structuredClone(input.content) }, 1)).toBeNull();
   });
 
+  it("charges every occurrence of shared nodes at the exact UTF-16 JSON boundary", () => {
+    const input = edit();
+    const change = applyLatexVisualDocumentChange(source, input.projection, input.content)!;
+    for (const projection of [input.projection, change.projection]) {
+      const bytes = JSON.stringify(projection).length * 2;
+      const state = createVisualProcessingState(4, bytes);
+      expect(state.retain(1, projection)).toBe(true);
+      expect(state.retain(2, projection)).toBe(true);
+      expect(state.expand(visualChangeDelta(input, 1)!)).toBeNull();
+      expect(createVisualProcessingState(4, bytes - 1).retain(1, projection)).toBe(false);
+    }
+  });
+
   it("requests full input after eviction, restart or an invalid range", () => {
     const input = edit(),
       delta = visualChangeDelta(input, 1)!;
