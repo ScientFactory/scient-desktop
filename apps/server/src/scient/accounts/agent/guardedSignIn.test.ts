@@ -1664,7 +1664,9 @@ const universityVisit = (
               : seen.phase === "idp"
                 ? {
                     ...signInPage(origin),
-                    ...(huji ? { url: login, hujiForm: true } : {}),
+                    ...(huji
+                      ? { url: login, hujiForm: true, document: 1, submitInstance: "huji-submit" }
+                      : {}),
                     ...(seen.sends ? { refused: true } : {}),
                   }
                 : {
@@ -2426,6 +2428,7 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
               ...signInPage(origin),
               url: origin + "/simplesaml/module.php/hujicc/login",
               hujiForm: scenario === "manual" ? undefined : true,
+              submitInstance: "huji-submit",
               ...(scenario === "challenge" ? { challenge: "captcha" as const } : {}),
               ...(scenario === "broken" ? { broken: true as const } : {}),
               ...(scenario === "limited" ? { limited: true as const } : {}),
@@ -2570,6 +2573,7 @@ it.effect(
         "edited",
         "signed-out",
         "signed-out-late",
+        "click-timeout",
         "stale",
         "signed-out-before",
       ]) {
@@ -2584,23 +2588,30 @@ it.effect(
         const rows = [account];
         if (scenario === "signed-out-before")
           rows[0] = { ...account, signIn: { state: "signed-out", by: "action", at: iso(start) } };
-        const attempt = world(rows, undefined, new Set(), undefined, "default", () =>
-          attempt.operations.includes("click")
-            ? {
-                ...signedInPage,
-                origin,
-                document: 2,
-                finalUrl: "https://www.nature.com/",
-                title: "",
-                passwordField: false,
-                deniedText: false,
-              }
-            : {
-                ...signInPage(origin),
-                url: origin + "/simplesaml/module.php/hujicc/login",
-                hujiForm: true,
-                document: 1,
-              },
+        const attempt = world(
+          rows,
+          undefined,
+          new Set(scenario === "click-timeout" ? ["click"] : []),
+          undefined,
+          "default",
+          () =>
+            attempt.operations.includes("click")
+              ? {
+                  ...signedInPage,
+                  origin,
+                  document: 2,
+                  finalUrl: "https://www.nature.com/",
+                  title: "",
+                  passwordField: false,
+                  deniedText: false,
+                }
+              : {
+                  ...signInPage(origin),
+                  url: origin + "/simplesaml/module.php/hujicc/login",
+                  hujiForm: true,
+                  submitInstance: "huji-submit",
+                  document: 1,
+                },
         );
         let signedOut = false;
         const service = AccountsService.of({
@@ -2642,6 +2653,13 @@ it.effect(
         if (scenario === "signed-out") signedOut = true;
         yield* TestClock.adjust(1);
         const result = yield* Fiber.join(signing);
+        if (scenario === "click-timeout") {
+          expect(result).toMatchObject({ outcome: "needs-user", pending: true });
+          expect(attempt.operations.filter((op) => op === "click")).toHaveLength(1);
+          expect(attempt.operations).not.toContain("close");
+          expect(rows[0]?.signIn?.state).not.toBe("signed-in");
+          continue;
+        }
         const success = scenario === "success" || scenario === "ordinary";
         expect(result.outcome, scenario).toBe(success ? "signed-in" : "failed");
         expect(attempt.operations.filter((op) => op === "click")).toHaveLength(
@@ -2675,6 +2693,8 @@ it.effect("a refused HUJI code records a code rejection without another password
       ...signInPage(origin),
       url: origin + "/simplesaml/module.php/hujicc/login",
       hujiForm: true,
+      submitInstance: "huji-submit",
+      document: 1,
       refused: true,
     }));
     const reads: string[][] = [];
@@ -2776,6 +2796,7 @@ it.effect("an expired HUJI session renews only with verified codes and renewal e
             ...signInPage(origin),
             url: origin + "/simplesaml/module.php/hujicc/login",
             hujiForm: true,
+            submitInstance: "huji-submit",
             document: 1,
           },
     );

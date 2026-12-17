@@ -335,19 +335,80 @@ const STATIC_REQUESTS = new Set([
  */
 export interface KeyDispatch {
   readonly unanswered?: "in flight" | "silent";
+  /** HUJI stopped before the click because the inspected form was no longer available. */
+  readonly formChanged?: true;
 }
 
 /**
- * Sends a typed key from the accounts world, re-checked in the same task: only the very field,
+ * HUJI uses the inspected button below. Other keys are sent in the accounts world,
+ * re-checked in the same task: only the very field,
  * container and button inspected, unfocused. A request it sent is waited for; a page that sends
  * and shows nothing may still have the code, so it is left as it is.
  */
-export const accountsWorldDispatch = (page: Page, cdp: CDPSession, input: unknown) => {
-  const { world } = (input ?? {}) as { world?: unknown; instance?: unknown };
-  if (world !== "accounts" || (input as { instance?: unknown }).instance === undefined)
-    return undefined;
+export const accountsWorldDispatch = (
+  page: Page,
+  cdp: CDPSession,
+  input: unknown,
+  deadlineMs = performance.now() + 15_000,
+) => {
+  const { world, instance, mode } = (input ?? {}) as {
+    world?: unknown;
+    instance?: unknown;
+    mode?: unknown;
+  };
+  if (world !== "accounts") return undefined;
+  if (mode === "huji") return dispatchHuji(page, cdp, input, deadlineMs);
+  if (instance === undefined) return undefined;
   return dispatchKey(page, cdp, decodeDispatch(input));
 };
+
+const decodeHujiSubmit = Schema.decodeUnknownSync(
+  Schema.Struct({
+    document: Schema.Number,
+    instance: Schema.String,
+    selector: Schema.String,
+  }),
+);
+
+// Keep the site's normal mouse and submit handlers. A background tab can stall on
+// locator.click's animation or navigation wait. Inspect the hit target again after
+// hover, click once, then let the sign-in engine check the site's answer.
+async function dispatchHuji(
+  page: Page,
+  cdp: CDPSession,
+  input: unknown,
+  deadlineMs: number,
+): Promise<KeyDispatch> {
+  const expected = decodeHujiSubmit(input);
+  const locate = async (scroll: boolean) => {
+    const remaining = deadlineMs - performance.now();
+    if (remaining <= 0) return null;
+    return evaluateInAccountsWorld(
+      cdp,
+      `((input) => {
+        const button = globalThis.__scientInstances?.elements.get(input.instance)?.deref();
+        if (!button?.isConnected || performance.timeOrigin !== input.document) return null;
+        if (input.scroll) button.scrollIntoView({ block: "center", behavior: "instant" });
+        const seen = ${hujiDetectionScript};
+        if (!seen.hujiForm || seen.challenge || seen.limited || seen.submitInstance !== input.instance ||
+            seen.submit !== input.selector || button.matches(":disabled") || button.closest('[inert],[aria-disabled="true"]')) return null;
+        if (!document.getElementById("hujicc-otp-username").value || !document.getElementById("hujicc-otp-password").value) return null;
+        const rect = button.getBoundingClientRect();
+        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        return button.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+      })(${JSON.stringify({ ...expected, scroll })})`,
+      Math.min(remaining, 5_000),
+    );
+  };
+  const point = await locate(true);
+  if (!point || performance.now() >= deadlineMs) return { formChanged: true };
+  await page.mouse.move(point.x, point.y);
+  const current = await locate(false);
+  if (!current || current.x !== point.x || current.y !== point.y || performance.now() >= deadlineMs)
+    return { formChanged: true };
+  await page.mouse.click(current.x, current.y);
+  return {};
+}
 
 async function dispatchKey(
   page: Page,
@@ -764,7 +825,10 @@ export async function typeAccountValue(
             return gone === true && entry !== undefined;
           }
         }
-      } else field = document.querySelector(selector);
+      } else {
+        if (load !== undefined && performance.timeOrigin !== load) return expected !== undefined;
+        field = document.querySelector(selector);
+      }
       // Asked before focus and again at the setter, since focus may change any of it: a clear
       // leaves a value it didn't type; nothing goes into a field that can't take it, or into one
       // a recording would show unmasked.

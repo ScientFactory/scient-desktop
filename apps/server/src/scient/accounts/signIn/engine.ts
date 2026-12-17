@@ -210,6 +210,7 @@ const STEADY_GAP_MS = 500;
 const STEADY_READS = 4;
 export const PROMPT_MOVED =
   "The code box changed while Scient was signing in, so it typed nothing there. Finish signing in on the site's page.";
+const HUJI_FORM_CHANGED = "The HUJI form changed. Finish signing in on the site.";
 const KEY_SEND_MS = 50_000;
 const POST_SUBMIT_LOOKS = 8;
 const POST_SUBMIT_LOOK_MS = 500;
@@ -301,6 +302,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     hujiAccount(details) &&
     /^\d+$/.test(hujiId() ?? "") &&
     page.hujiForm === true &&
+    page.document !== undefined &&
+    page.submitInstance !== undefined &&
     page.origin === "https://idp.cc.huji.ac.il" &&
     page.url?.startsWith("https://idp.cc.huji.ac.il/simplesaml/module.php/hujicc/") === true &&
     !!page.password &&
@@ -1549,7 +1552,11 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           origin: page.origin,
           selector: field.selector,
           expected: text,
-          ...(field.field === "otp" ? identity(page) : {}),
+          ...(field.field === "otp"
+            ? identity(page)
+            : period && page.document !== undefined
+              ? { document: page.document }
+              : {}),
         });
         if (field.field === "password") filledPassword = filled.at(-1);
         const typing = invoke(
@@ -1560,6 +1567,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             text,
             clear: true,
             ...(field.field === "username" && !period ? {} : { secret: true }),
+            ...(period ? { document: page.document } : {}),
             ...(field.field === "otp"
               ? {
                   ...inspected(page),
@@ -1638,7 +1646,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           };
         }
       }
-      if (period && action.fields.some(({ field }) => field === "password")) {
+      const hujiSubmit =
+        period !== undefined && action.fields.some(({ field }) => field === "password");
+      if (hujiSubmit) {
         const current = (yield* inspect(step)).page;
         if (
           !canCombine(current) ||
@@ -1646,18 +1656,19 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           current.password !== page.password ||
           current.username !== page.username ||
           current.submit !== page.submit ||
+          current.submit !== action.submit ||
+          current.submitInstance !== page.submitInstance ||
           current.challenge ||
           current.limited
         ) {
           if ((yield* clearTyped(filled)).length > 0) cleanupFailed = true;
           filled = [];
-          return { outcome: "needs-user" as const, message: PROMPT_MOVED, tabId: target };
+          return { outcome: "needs-user" as const, message: HUJI_FORM_CHANGED, tabId: target };
         }
       }
       // The page as submitted: a look that still finds it has seen nothing new yet.
       const submittedDocument = page.document;
-      // A key is sent from the accounts world, which checks the field, its container, the button
-      // and what the page asks for in the same task as the click or Enter.
+      // Bind the send to the inspected code field or HUJI submit button in this document.
       const keySend =
         keyField && page.otpField !== undefined && page.document !== undefined
           ? {
@@ -1670,24 +1681,35 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               mode: keyMode(page, keyField.selector),
               ...(sentBefore ? { passwordSent: true } : {}),
             }
-          : {};
+          : hujiSubmit
+            ? {
+                world: "accounts" as const,
+                mode: "huji" as const,
+                instance: page.submitInstance,
+                document: page.document,
+              }
+            : {};
       const send = keyField ? invokeSend : invoke;
-      if (
-        period &&
-        options.beforeHujiSubmit &&
-        action.fields.some(({ field }) => field === "password")
-      )
-        yield* options.beforeHujiSubmit;
+      if (hujiSubmit && options.beforeHujiSubmit) yield* options.beforeHujiSubmit;
       const sent = yield* (
         action.submit
           ? send<KeyDispatch | undefined>("click", { selector: action.submit, ...keySend }, target)
           : send<KeyDispatch | undefined>("press", { key: "Enter", ...keySend }, target)
       ).pipe(Effect.result);
-      if (Result.isFailure(sent)) {
-        if (!keyField) return yield* sent.failure;
+      if (hujiSubmit && Result.isFailure(sent)) {
+        // The click may have reached HUJI. Keep its tab protected and never retry the submission.
+        submissions.at(-1)!.unanswered = true;
+        return leftWithSite();
+      }
+      if (Result.isFailure(sent) || sent.success?.formChanged) {
+        if (Result.isFailure(sent) && !keyField) return yield* sent.failure;
         if ((yield* clearTyped(filled)).length > 0) cleanupFailed = true;
         filled = [];
-        return { outcome: "needs-user" as const, message: PROMPT_MOVED, tabId: target };
+        return {
+          outcome: "needs-user" as const,
+          message: hujiSubmit ? HUJI_FORM_CHANGED : PROMPT_MOVED,
+          tabId: target,
+        };
       }
       // The site may have the code and hasn't answered, or nothing showed at all: nothing is
       // taken back or sent again, and the tab waits as it is for the person.
