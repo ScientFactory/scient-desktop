@@ -1,8 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import { edit, crlf, article as document } from "./latexVisualDocument.testkit";
 import {
-  applyLatexVisualDocumentChange,
   latexInlineFieldContent,
   patchLatexInlineSource,
   projectLatexVisualDocument,
@@ -11,26 +10,10 @@ import {
 // A `thebibliography` list draws as its numbered list; typing in an entry's text changes
 // only those bytes, keeping its \bibitem label, key, spacing and the comments around it.
 
-const document = (body: string) =>
-  `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`;
-const crlf = (source: string) => source.replace(/\r?\n/gu, "\r\n");
-
 const blocks = (source: string) => projectLatexVisualDocument(source).content.content!;
 const list = (source: string) => blocks(source).find((node) => node.attrs?.kind === "bibliography");
 const entries = (source: string) =>
   list(source)?.attrs?.sourceMeta.entries as { key: string; editable: boolean }[];
-
-function edit(source: string, action: (doc: JSONContent) => void) {
-  const projection = projectLatexVisualDocument(source);
-  const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
-  expect(applyLatexVisualDocumentChange(source, projection, structuredClone(doc))?.source).toBe(
-    source,
-  );
-  action(doc);
-  const change = applyLatexVisualDocumentChange(source, projection, doc);
-  if (change) expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
-  return change?.source ?? null;
-}
 
 /** Types into entry `index`'s field the way the field sends it: a patch of its source. */
 const typeInEntry = (index: number, find: string, replace: string) => (doc: JSONContent) => {

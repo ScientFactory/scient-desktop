@@ -1,10 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  applyLatexVisualDocumentChange,
-  projectLatexVisualDocument,
-  latexVisualScientificSource,
-} from "./latexVisualDocument";
+import { saveBlocks } from "./latexVisualDocument.testkit";
+import { projectLatexVisualDocument, latexVisualScientificSource } from "./latexVisualDocument";
 
 const document = (body: string) =>
   "\\documentclass{article}\n\\begin{document}\n" + body + "\n\\end{document}";
@@ -12,7 +9,7 @@ const edit = (source: string, change: (nodes: JSONContent[]) => void) => {
   const projection = projectLatexVisualDocument(source);
   const nodes = structuredClone(projection.content.content!);
   change(nodes);
-  return applyLatexVisualDocumentChange(source, projection, { type: "doc", content: nodes });
+  return saveBlocks(source, projection, nodes);
 };
 
 describe("Hands-on review source preservation", () => {

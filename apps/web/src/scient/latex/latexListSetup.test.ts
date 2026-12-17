@@ -1,8 +1,6 @@
-import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
-import { retype, walk as nodes } from "./latexVisualDocument.testkit";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { retype, walk as nodes, edit, crlf, resave } from "./latexVisualDocument.testkit";
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 import {
   latexListBullet,
   latexListLabelPresentation,
@@ -15,20 +13,7 @@ import {
 
 const document = (body: string) =>
   `\\documentclass{article}\n\\usepackage{enumitem}\n\\begin{document}\n${body}\n\\end{document}\n`;
-const crlf = (source: string) => source.replace(/\r?\n/gu, "\r\n");
 const first = (source: string) => projectLatexVisualDocument(source).content.content![0]!;
-
-function edit(source: string, action: (doc: JSONContent) => void) {
-  const projection = projectLatexVisualDocument(source);
-  const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
-  expect(applyLatexVisualDocumentChange(source, projection, structuredClone(doc))?.source).toBe(
-    source,
-  );
-  action(doc);
-  const change = applyLatexVisualDocumentChange(source, projection, doc);
-  if (change) expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
-  return change?.source ?? null;
-}
 
 const append = (text: string, added: string) => retype(text, text + added);
 
@@ -157,9 +142,7 @@ describe("Beamer lists", () => {
       const source = deck(`\\begin{enumerate}[${option}]\n\\item hidden\n\\end{enumerate}`);
       expect(types(source), option).not.toContain("orderedList");
       const projection = projectLatexVisualDocument(source);
-      expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
-        source,
-      );
+      expect(resave(source, projection)?.source).toBe(source);
     }
     // A specification for another mode only leaves the slides' items in place.
     const handout = deck("\\begin{enumerate}[<handout:0>]\n\\item shown\n\\end{enumerate}");

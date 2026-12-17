@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { saveRewrite } from "./latexVisualDocument.testkit";
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 
 const document = (body: string) =>
   `\\documentclass{article}\n\\newtheorem{theorem}{Theorem}\n\\begin{document}\n${body}\n\\end{document}\n`;
@@ -16,10 +17,7 @@ const emptied = (node: JSONContent, text: string): JSONContent =>
 const cleared = (body: string, text: string) => {
   const source = document(body);
   const projection = projectLatexVisualDocument(source);
-  return (
-    applyLatexVisualDocumentChange(source, projection, emptied(projection.content, text))?.source ??
-    null
-  );
+  return saveRewrite(source, projection, emptied, text)?.source ?? null;
 };
 
 describe("a paragraph the user empties is removed with its one separator", () => {

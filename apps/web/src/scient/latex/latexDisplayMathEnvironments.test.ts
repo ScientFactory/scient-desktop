@@ -7,29 +7,15 @@ import type { JSONContent } from "@tiptap/core";
 import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { describe, expect, it } from "vite-plus/test";
-import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import { edited, openWhole } from "./latexVisualDocument.testkit";
 import { latexMathClipboardSource, latexMathNodeSource } from "./latexClipboard";
 import { mathPlacementAttributes } from "./latexMathLayout";
 import { latexEquationReferences, latexEquationReferencesKey } from "./latexEquationReferences";
-import {
-  applyLatexVisualDocumentChange,
-  latexVisualMathSource,
-  projectLatexVisualDocument,
-} from "./latexVisualDocument";
+import { latexVisualMathSource, projectLatexVisualDocument } from "./latexVisualDocument";
 
 const r = String.raw;
 const document = (body: string) =>
   `\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n${body}\n\\end{document}\n`;
-
-function edited(source: string, action: (content: JSONContent) => void) {
-  const projection = projectLatexVisualDocument(source);
-  const content = structuredClone(projection.content) as JSONContent;
-  action(content);
-  const changed = applyLatexVisualDocumentChange(source, projection, content, {});
-  if (changed)
-    expect(applyDocumentSourcePatches(source, changed.edit.patches)).toBe(changed.source);
-  return changed?.source ?? null;
-}
 
 const math = (content: JSONContent) =>
   content.content!.find((node) => node.type === "latexDisplayMath")!;
@@ -75,8 +61,7 @@ describe("more display maths environments", () => {
 
   it.each(cases)("opens $name without raw source and saves it unchanged", ({ variant }) => {
     const source = document(`Before.\n\n${variant}\n\nAfter.`);
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     expect(math(projection.content).attrs?.tex).not.toMatch(
       /\\(?:label|nonumber|begin\{(?:multline|alignat|eqnarray|subequations))/u,
     );

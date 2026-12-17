@@ -1,29 +1,21 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import {
+  withText as editText,
+  article as document,
+  saveRewrite,
+  saveBlocks,
+  openWhole,
+} from "./latexVisualDocument.testkit";
 import { typeInTitleField } from "./latexTitleBlock.testkit";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 import { latexBlockSwitchEnd } from "./latexBlockSwitches";
 
-const document = (body: string) =>
-  `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`;
-
 const walk = (node: JSONContent): JSONContent[] => [node, ...(node.content ?? []).flatMap(walk)];
-
-function editText(content: JSONContent, from: string, to: string): JSONContent {
-  const next = structuredClone(content);
-  const target = walk(next).find((node) => node.type === "text" && node.text?.includes(from));
-  if (!target) throw new Error(`no text ${from}`);
-  target.text = target.text!.replace(from, to);
-  return next;
-}
 
 function expectNarrow(source: string, from: string, to: string) {
   const projection = projectLatexVisualDocument(source);
-  const changed = applyLatexVisualDocumentChange(
-    source,
-    projection,
-    editText(projection.content, from, to),
-  );
+  const changed = saveRewrite(source, projection, editText, from, to);
   expect(changed?.source).toBe(source.replace(from, to));
 }
 
@@ -45,8 +37,7 @@ describe("block-level switches", () => {
 
   it("shows a declaration running to the end of the document at its size", () => {
     const source = document("\\footnotesize\nSmall words here.\n\nMore words.");
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     expect(projection.content.content![0]!.attrs?.layout).toMatchObject({ size: "footnotesize" });
     const same = applyLatexVisualDocumentChange(
       source,
@@ -131,8 +122,7 @@ describe("block-level switches", () => {
     const source = document(
       "First.\n\n\\vspace{2ex}\\centering\n\nSecond.\r\n\r\n\\newpage\n\nThird.",
     );
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    openWhole(source);
     expectNarrow(source, "Second", "Next");
     expectNarrow(source, "Third", "Last");
   });
@@ -141,8 +131,7 @@ describe("block-level switches", () => {
     const source = document(
       "\\begin{notebox}\n\\small\\raggedright\nInside words.\n\n\\medskip\nLater words.\n\\end{notebox}",
     );
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    openWhole(source);
     expectNarrow(source, "Inside words", "Inner words");
     expectNarrow(source, "Later words", "Last words");
   });
@@ -190,10 +179,7 @@ describe("block-level switches", () => {
       "paragraph",
     ]);
     const change = (content: JSONContent[]) =>
-      applyLatexVisualDocumentChange(source, projection, {
-        type: "doc",
-        content: [{ ...container, content }],
-      });
+      saveBlocks(source, projection, [{ ...container, content }]);
     expect(change(body.filter((node) => node.attrs?.kind !== "switch"))).toBeNull();
     expect(change([body[0]!, body[3]!, body[2]!, body[1]!, body[4]!])).toBeNull();
     // Moving a paragraph past a switch would change what applies to it.
@@ -220,8 +206,7 @@ describe("switch boundaries", () => {
     expectNarrow(document("\\raggedright Outside."), "Outside.", "XOutside.");
     expectNarrow(document("\\raggedright{}Text."), "Text.", "XText.");
     // A reopened edit is the same switch and paragraph.
-    const reopened = projectLatexVisualDocument(document("\\raggedright{}XText."));
-    expect(reopened.rawBlocks).toBe(0);
+    openWhole(document("\\raggedright{}XText."));
   });
 
   it("refuses text that would extend a skip", () => {
@@ -362,8 +347,7 @@ describe("commands that print nothing", () => {
     "\\allowdisplaybreaks[1]",
   ])("keeps %s a small piece between editable paragraphs", (command) => {
     const source = document(`First.\r\n\r\n${command} % kept\r\n\r\nSecond.`);
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     expect(projection.content.content!.map((node) => node.attrs?.kind ?? node.type)).toEqual([
       "paragraph",
       "switch",
@@ -411,11 +395,7 @@ describe("commands that print nothing", () => {
     ] as const) {
       const source = document(body);
       const projection = projectLatexVisualDocument(source);
-      const changed = applyLatexVisualDocumentChange(
-        source,
-        projection,
-        editText(projection.content, "Hello", typed),
-      )?.source;
+      const changed = saveRewrite(source, projection, editText, "Hello", typed)?.source;
       expect(changed, typed).toBe(document(saved));
       // Reopened, the switch is unchanged and the typed text is prose.
       expect(pieceAndText(changed!).at(-1)).toBe(typed);
@@ -435,11 +415,7 @@ describe("commands that print nothing", () => {
     ] as const) {
       const source = document(body);
       const opened = projectLatexVisualDocument(source);
-      const typed = applyLatexVisualDocumentChange(
-        source,
-        opened,
-        editText(opened.content, "Hello", "[Hello"),
-      )!;
+      const typed = saveRewrite(source, opened, editText, "Hello", "[Hello")!;
       expect(typed.source).toBe(document(first));
       for (const [next, written] of [
         ["[9Hello", "[9Hello"],

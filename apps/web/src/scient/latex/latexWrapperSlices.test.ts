@@ -1,24 +1,20 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import { walk, project } from "./latexVisualDocument.testkit";
 import { LATEX_BEAMER_MARK, latexEmptyWrapperNode } from "./latexBeamer";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { applyLatexVisualDocumentChange } from "./latexVisualDocument";
 
 const deck = (body: string) =>
   `\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}\n${body}\n\\end{frame}\n\\end{document}\n`;
 const article = (body: string) =>
   `\\documentclass{article}\n\\usepackage{xcolor}\n\\begin{document}\n${body}\n\\end{document}\n`;
 
-function walk(node: JSONContent): JSONContent[] {
-  return [node, ...(node.content ?? []).flatMap(walk)];
-}
-
 /**
  * Saves `source` after the paragraph text `selected` was replaced by unmarked `typed`, or by
  * the piece of the overlay its first letter is in, as the editor leaves an emptied one.
  */
 function replaced(source: string, selected: string, typed: string | "piece") {
-  const projection = projectLatexVisualDocument(source);
-  const content = structuredClone(projection.content);
+  const { projection, content } = project(source);
   const shown = (node: JSONContent) =>
     (node.content ?? []).map((child) => child.text ?? "\uFFFC").join("");
   const paragraph = walk(content).find(

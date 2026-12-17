@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { article as document } from "./latexVisualDocument.testkit";
 import type { JSONContent } from "@tiptap/core";
 import {
   latexContinuedNumbering,
@@ -6,9 +7,6 @@ import {
   latexNestedLiftContent,
 } from "./latexKeyboardLift";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
-
-const document = (body: string) =>
-  `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`;
 
 /** The document's blocks after `change`, through the keyboard lift. */
 function lift(body: string, change: (blocks: JSONContent[]) => JSONContent[]) {

@@ -1,5 +1,13 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import {
+  article as document,
+  project,
+  resave,
+  saveRewrite,
+  saveBlocks,
+  openWhole,
+} from "./latexVisualDocument.testkit";
 import { typeInTitleField } from "./latexTitleBlock.testkit";
 import { latexBodyDefinitionRun } from "./latexDocumentMacros";
 import { invertLatexSourcePatches } from "./latexSourceEditPlan";
@@ -9,9 +17,6 @@ import {
   projectLatexSourceEdit,
   projectLatexVisualDocument,
 } from "./latexVisualDocument";
-
-const document = (body: string, preamble = "") =>
-  `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
 
 // The shape of a venue sample: one body redefinition before the whole paper.
 const venueSample = document(String.raw`\title{A Sample Paper}
@@ -65,16 +70,13 @@ describe("body definitions", () => {
   });
 
   it("keeps the rest of a paper editable after a local redefinition", () => {
-    const projection = projectLatexVisualDocument(venueSample);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(venueSample);
     const definition = projection.blocks.find((block) => isLatexBodyDefinition(block.node))!;
     expect(definition.source).toBe(String.raw`\renewcommand{\shortauthors}{Lovelace et al.}`);
     expect(definition.node.attrs?.kind).toBe("documentCommand");
     expect(projection.blocks.every((block) => block.editable)).toBe(true);
     // Opening and saving without an edit writes nothing.
-    expect(
-      applyLatexVisualDocumentChange(venueSample, projection, projection.content)?.edit.patches,
-    ).toEqual([]);
+    expect(resave(venueSample, projection)?.edit.patches).toEqual([]);
   });
 
   it("falls back only for the blocks that use a defined name", () => {
@@ -172,10 +174,7 @@ Plain text.`,
         definition,
       ).toEqual(["paragraph", "latexRichPreview", "paragraph", "latexRawBlock", "latexRawBlock"]);
       expect(projection.blocks[1]!.source, definition).toBe(definition);
-      expect(
-        applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
-        definition,
-      ).toEqual([]);
+      expect(resave(source, projection)?.edit.patches, definition).toEqual([]);
     }
   });
 
@@ -191,8 +190,7 @@ Figure~\thefigure{} shows   more.
 \section{Methods}
 Plain.`;
     for (const source of [document(supplement), document(supplement).replaceAll("\n", "\r\n")]) {
-      const projection = projectLatexVisualDocument(source);
-      expect(projection.rawBlocks).toBe(0);
+      const projection = openWhole(source);
       const definition = projection.blocks.find((block) => isLatexBodyDefinition(block.node))!;
       expect(definition.source.replaceAll("\r\n", "\n"))
         .toBe(String.raw`\setcounter{figure}{0} % restart
@@ -200,24 +198,14 @@ Plain.`;
 \renewcommand{\thefigure}{S\arabic{figure}}
 \renewcommand{\theequation}{S\arabic{equation}}`);
       expect(projection.blocks.every((block) => block.editable)).toBe(true);
-      expect(
-        applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
-      ).toEqual([]);
+      expect(resave(source, projection)?.edit.patches).toEqual([]);
       // Typing after it changes only the typed bytes; the use of \thefigure stays a piece.
-      expect(
-        applyLatexVisualDocumentChange(
-          source,
-          projection,
-          replaceText(projection.content, "Plain.", "Plain words."),
-        )?.source,
-      ).toBe(source.replace("Plain.", "Plain words."));
-      expect(
-        applyLatexVisualDocumentChange(
-          source,
-          projection,
-          replaceText(projection.content, " shows", " now shows"),
-        )?.source,
-      ).toBe(source.replace(" shows", " now shows"));
+      expect(saveRewrite(source, projection, replaceText, "Plain.", "Plain words.")?.source).toBe(
+        source.replace("Plain.", "Plain words."),
+      );
+      expect(saveRewrite(source, projection, replaceText, " shows", " now shows")?.source).toBe(
+        source.replace(" shows", " now shows"),
+      );
     }
   });
 
@@ -290,8 +278,7 @@ Plain.`;
 \let\cleardoublepage\orig@cleardoublepage
 \makeatother`;
     const source = document(`${run}\n\\pagenumbering{roman}\n\n\\chapter{One}\n\nText.`);
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     expect(projection.blocks[0]!.source).toBe(run);
     // A restored command is the class's own again: a later \clearpage is a page break.
     const restored = projectLatexVisualDocument(
@@ -327,24 +314,24 @@ Text.`);
 The $\rank A$ is two.
 
 Plain.`);
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     expect(projection.blocks[1]!.node.content).toContainEqual(
       expect.objectContaining({ type: "latexInlineCommand" }),
     );
   });
 
   it("changes only the edited bytes before and after a definition", () => {
-    const projection = projectLatexVisualDocument(venueSample);
-    const content = structuredClone(projection.content);
+    const { projection, content } = project(venueSample);
     const title = content.content!.find((node) => node.attrs?.kind === "title")!;
     typeInTitleField(title, "title", "A New Paper");
     const retitled = applyLatexVisualDocumentChange(venueSample, projection, content);
     expect(retitled?.source).toBe(venueSample.replace("A Sample Paper", "A New Paper"));
-    const changed = applyLatexVisualDocumentChange(
+    const changed = saveRewrite(
       venueSample,
       projection,
-      replaceText(projection.content, "algebraic patterns", "algebraic flowers"),
+      replaceText,
+      "algebraic patterns",
+      "algebraic flowers",
     );
     expect(changed?.source).toBe(venueSample.replace("algebraic patterns", "algebraic flowers"));
   });
@@ -359,10 +346,9 @@ Two.`);
     const content = projection.content.content!;
     // Joining the paragraphs around it would drop the definition: refused.
     expect(
-      applyLatexVisualDocumentChange(source, projection, {
-        type: "doc",
-        content: [{ type: "paragraph", content: [{ type: "text", text: "One.Two." }] }],
-      }),
+      saveBlocks(source, projection, [
+        { type: "paragraph", content: [{ type: "text", text: "One.Two." }] },
+      ]),
     ).toBeNull();
     // An edited copy of its source is not accepted through the transaction path.
     expect(
@@ -385,19 +371,9 @@ Two.`);
 Two.`);
     const projection = projectLatexVisualDocument(source);
     const content = projection.content.content!;
-    expect(
-      applyLatexVisualDocumentChange(source, projection, {
-        type: "doc",
-        content: [content[0]!, content[2]!],
-      }),
-    ).toBeNull();
+    expect(saveBlocks(source, projection, [content[0]!, content[2]!])).toBeNull();
     // Moving it is a deletion and an insertion: refused too.
-    expect(
-      applyLatexVisualDocumentChange(source, projection, {
-        type: "doc",
-        content: [content[1]!, content[0]!, content[2]!],
-      }),
-    ).toBeNull();
+    expect(saveBlocks(source, projection, [content[1]!, content[0]!, content[2]!])).toBeNull();
   });
 
   it("splits a definition line out of the block around it", () => {
@@ -411,14 +387,8 @@ Text.`);
     const definition = projection.blocks.find((block) => isLatexBodyDefinition(block.node))!;
     expect(definition.source).toBe(String.raw`\renewcommand{\shortauthors}{Lovelace et al.}`);
     expect(projection.blocks.at(-1)!.node.type).toBe("paragraph");
-    expect(
-      applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
-    ).toEqual([]);
-    const changed = applyLatexVisualDocumentChange(
-      source,
-      projection,
-      replaceText(projection.content, "Text.", "New text."),
-    );
+    expect(resave(source, projection)?.edit.patches).toEqual([]);
+    const changed = saveRewrite(source, projection, replaceText, "Text.", "New text.");
     expect(changed?.source).toBe(source.replace("Text.", "New text."));
   });
 
@@ -495,11 +465,7 @@ describe("edits in a paper with a body definition", () => {
     );
     const projection = projectLatexVisualDocument(source);
     const at = projection.blocks[100]!.from + paragraph.length;
-    const changed = applyLatexVisualDocumentChange(
-      source,
-      projection,
-      appendX(projection.content, 100),
-    );
+    const changed = saveRewrite(source, projection, appendX, 100);
     expect(changed?.source).toBe(`${source.slice(0, at)}x${source.slice(at)}`);
     expect(reading(changed!.projection.blocks)).toEqual(
       reading(projectLatexVisualDocument(changed!.source).blocks),
@@ -563,10 +529,9 @@ describe("what a body definition can reach", () => {
       applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))?.edit
         .patches,
     ).toEqual([]);
-    expect(
-      applyLatexVisualDocumentChange(source, projection, replaceText(projection.content, from, to))
-        ?.source,
-    ).toBe(source.replace(from, to));
+    expect(saveRewrite(source, projection, replaceText, from, to)?.source).toBe(
+      source.replace(from, to),
+    );
   }
 
   it("reads a quotation with the definitions in force where it stands", () => {
@@ -583,9 +548,7 @@ Now \qtynum{} cases.
     const projection = projectLatexVisualDocument(source);
     // The preamble's 12 is never drawn for a name the body has changed.
     expect(JSON.stringify(projection.content)).not.toContain('"proseMacro"');
-    expect(
-      applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
-    ).toEqual([]);
+    expect(resave(source, projection)?.edit.patches).toEqual([]);
   });
 
   it("stops at a wrapper whose inner command changed its arguments", () => {

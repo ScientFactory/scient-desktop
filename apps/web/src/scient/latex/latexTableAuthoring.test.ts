@@ -1,6 +1,11 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import {
+  walk as nodes,
+  project,
+  openWhole,
+  edit as editDocument,
+} from "./latexVisualDocument.testkit";
 import {
   applyLatexVisualDocumentChange,
   latexTableInlineContent,
@@ -38,10 +43,6 @@ const document = (body: string, preamble = "", eol = "\n") =>
 const tabular = (body: string, spec = "ll", preamble = "", eol = "\n") =>
   document(`\\begin{tabular}{${spec}}${body}\\end{tabular}`, preamble, eol);
 
-function nodes(node: JSONContent): JSONContent[] {
-  return [node, ...(node.content ?? []).flatMap(nodes)];
-}
-
 function tableOf(doc: JSONContent): JSONContent {
   const table = nodes(doc).find((node) => node.attrs?.kind === "table");
   if (!table) throw new Error(`no table: ${JSON.stringify(nodes(doc).map((n) => n.type))}`);
@@ -60,25 +61,15 @@ function expectSourceOnly(source: string) {
 }
 
 function open(source: string) {
-  const projection = projectLatexVisualDocument(source);
-  expect(projection.rawBlocks).toBe(0);
+  const projection = openWhole(source);
   const table = tableOf(projection.content);
   expect(table.attrs?.editable).toBe(true);
   return table;
 }
 
 /** Applies `action` to the projected document and returns the accepted source, or null. */
-function edit(source: string, action: (table: JSONContent, doc: JSONContent) => void) {
-  const projection = projectLatexVisualDocument(source);
-  const doc = structuredClone(projection.content);
-  expect(applyLatexVisualDocumentChange(source, projection, structuredClone(doc))?.source).toBe(
-    source,
-  );
-  action(tableOf(doc), doc);
-  const change = applyLatexVisualDocumentChange(source, projection, doc);
-  if (change) expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
-  return change?.source ?? null;
-}
+const edit = (source: string, action: (table: JSONContent, doc: JSONContent) => void) =>
+  editDocument(source, (doc) => action(tableOf(doc), doc));
 
 /** What a cell's nested field writes back after appending `suffix` to its last text run. */
 function appended(value: string, suffix = "X"): string {
@@ -557,8 +548,7 @@ describe("row and column controls on an imported grid", () => {
 describe("line endings", () => {
   it("inserts a new table with the file's CRLF line endings", () => {
     const source = document("Middle.", "", "\r\n");
-    const projection = projectLatexVisualDocument(source);
-    const doc = structuredClone(projection.content);
+    const { projection, content: doc } = project(source);
     const table = projectLatexVisualDocument(latexVisualTableSource(2, 2, "grid")).content
       .content![0]!;
     doc.content!.splice(1, 0, table);
@@ -1008,8 +998,7 @@ describe("line endings across several edits", () => {
   const mixed = "\\begin{tabular}{@{}l r@{}}\n  A  &  B\\\\[3pt]\r\n  C  &  D\\\\\n\\end{tabular}";
   it("keeps mixed line endings through a second cell edit without reopening", () => {
     const source = document(mixed);
-    const projection = projectLatexVisualDocument(source);
-    const doc = structuredClone(projection.content);
+    const { projection, content: doc } = project(source);
     tableOf(doc).attrs!.rows[0][0] = "X";
     const first = applyLatexVisualDocumentChange(source, projection, structuredClone(doc));
     expect(first?.source).toBe(source.replace("A  &", "X  &"));
@@ -1020,8 +1009,7 @@ describe("line endings across several edits", () => {
 
   it("keeps untouched line endings when a structural change replaces the table", () => {
     const source = tabular("\nA&B\\\\\r\nC&D\\\\\n");
-    const projection = projectLatexVisualDocument(source);
-    const doc = structuredClone(projection.content);
+    const { projection, content: doc } = project(source);
     const index = doc.content!.findIndex((node) => node.attrs?.kind === "table");
     const old = doc.content![index]!;
     const result = editLatexTable(String(old.attrs!.raw), first, addColumn);
@@ -1039,8 +1027,7 @@ describe("line endings across several edits", () => {
   it("gives a second copy of an existing table the file's CRLF line endings", () => {
     const table = latexVisualTableSource(2, 2, "grid");
     const source = document(table, "", "\r\n");
-    const projection = projectLatexVisualDocument(source);
-    const doc = structuredClone(projection.content);
+    const { projection, content: doc } = project(source);
     const index = doc.content!.findIndex((node) => node.attrs?.kind === "table");
     doc.content!.splice(index + 1, 0, projectLatexVisualDocument(table).content.content![0]!);
     const change = applyLatexVisualDocumentChange(source, projection, doc);

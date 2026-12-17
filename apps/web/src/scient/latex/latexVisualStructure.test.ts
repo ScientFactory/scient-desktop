@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import { walk as nodes, crlf, edit as editDocument } from "./latexVisualDocument.testkit";
 import { titleEntries, typeInTitleField } from "./latexTitleBlock.testkit";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import {
@@ -21,30 +22,14 @@ import { latexSelectionClipboard } from "./latexClipboard";
 const r = String.raw;
 const document = (body: string, preamble = "", documentClass = "article") =>
   `\\documentclass{${documentClass}}\n${preamble ? `${preamble}\n` : ""}\\begin{document}\n${body}\n\\end{document}\n`;
-const crlf = (source: string) => source.replace(/\r?\n/gu, "\r\n");
-
-function nodes(node: JSONContent): JSONContent[] {
-  return [node, ...(node.content ?? []).flatMap(nodes)];
-}
 
 function blocks(source: string): JSONContent[] {
   return projectLatexVisualDocument(source).content.content!;
 }
 
 /** Applies `action` to the projection and returns the accepted source, or null when refused. */
-function edit(source: string, action: (doc: JSONContent) => void, index = 0) {
-  const projection = projectLatexVisualDocument(source);
-  // The editor's document shares no objects with the projection's retained source.
-  const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
-  // A no-change save is byte-identical.
-  expect(applyLatexVisualDocumentChange(source, projection, structuredClone(doc))?.source).toBe(
-    source,
-  );
-  action(doc.content![index]!);
-  const change = applyLatexVisualDocumentChange(source, projection, doc);
-  if (change) expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
-  return change?.source ?? null;
-}
+const edit = (source: string, action: (doc: JSONContent) => void, index = 0) =>
+  editDocument(source, (doc) => action(doc.content![index]!));
 
 /** Inserts `suffix` after `text` in the first text run that contains it. */
 const append = (text: string, suffix: string) => (node: JSONContent) => {

@@ -1,6 +1,14 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  withText as editText,
+  article as document,
+  project,
+  saveRewrite,
+  saveBlocks,
+  openWhole,
+} from "./latexVisualDocument.testkit";
+import {
   applyLatexVisualDocumentChange,
   projectLatexVisualDocument,
   serializeLatexVisualBlock,
@@ -10,9 +18,6 @@ import {
   latexEnvironmentContainerDefinitions,
 } from "./latexEnvironmentContainers";
 import { latexKeyboardLiftChange } from "./latexKeyboardLift";
-
-const document = (body: string, preamble = "") =>
-  `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
 
 const containers = (node: JSONContent): JSONContent[] =>
   (node.type === "latexScientific" && node.attrs?.layout?.kind === "environment"
@@ -24,31 +29,10 @@ const raws = (node: JSONContent): string[] =>
   node.type === "latexRawBlock" ? [String(node.attrs?.raw)] : (node.content ?? []).flatMap(raws);
 
 /** Replace `from` by `to` in the first text node containing it. */
-function editText(content: JSONContent, from: string, to: string): JSONContent {
-  const next = structuredClone(content);
-  let done = false;
-  const visit = (node: JSONContent) => {
-    if (done) return;
-    if (node.type === "text" && node.text?.includes(from)) {
-      node.text = node.text.replace(from, to);
-      done = true;
-      return;
-    }
-    node.content?.forEach(visit);
-  };
-  visit(next);
-  if (!done) throw new Error(`no text ${from}`);
-  return next;
-}
-
 /** The edit leaves every byte but the replaced word in place. */
 function expectNarrow(source: string, from: string, to: string) {
   const projection = projectLatexVisualDocument(source);
-  const changed = applyLatexVisualDocumentChange(
-    source,
-    projection,
-    editText(projection.content, from, to),
-  );
+  const changed = saveRewrite(source, projection, editText, from, to);
   expect(changed).not.toBeNull();
   expect(changed!.source).toBe(source.replace(from, to));
   return changed!;
@@ -57,8 +41,7 @@ function expectNarrow(source: string, from: string, to: string) {
 describe("generic environment containers", () => {
   it("opens an unknown environment's body as editable content inside a container", () => {
     const source = document("\\begin{exercise}\nProve that $x>0$.\n\nThen stop.\n\\end{exercise}");
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     const [container] = containers(projection.content);
     expect(container?.attrs?.environment).toBe("exercise");
     expect(container?.content?.map((child) => child.type)).toEqual(["paragraph", "paragraph"]);
@@ -207,8 +190,7 @@ describe("generic environment containers", () => {
     const source = document(
       "Before.\n\n\\begin{exercise}\nText.\n\n\\weirdmacro{x}\n\\end{exercise}\n\nAfter.",
     );
-    const projection = projectLatexVisualDocument(source);
-    const next = structuredClone(projection.content);
+    const { projection, content: next } = project(source);
     next.content!.splice(1, 1);
     const changed = applyLatexVisualDocumentChange(source, projection, next);
     expect(changed?.source).toBe(document("Before.\n\nAfter."));
@@ -218,8 +200,7 @@ describe("generic environment containers", () => {
     const source = document(
       "\\begin{exercise}\nFirst body.\n\\end{exercise}\n\n\\begin{exercise}\nSecond body.\n\\end{exercise}",
     );
-    const projection = projectLatexVisualDocument(source);
-    const next = structuredClone(projection.content);
+    const { projection, content: next } = project(source);
     const [first, second] = next.content!;
     first!.content = [...first!.content!, ...second!.content!];
     next.content!.splice(1, 1);
@@ -251,8 +232,7 @@ describe("generic environment containers", () => {
       "\\begin{otherlanguage}{ngerman}\nGuten Tag.\n\\end{otherlanguage}",
       "\\usepackage{polyglossia}\n\\setdefaultlanguage{hebrew}\n\\setotherlanguage{german}\n",
     );
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     expect(projection.content.content![0]!.attrs?.layout).toMatchObject({
       kind: "direction",
       direction: "ltr",
@@ -280,10 +260,7 @@ const paragraph = (text: string): JSONContent => ({
 function changeBody(source: string, edit: (content: JSONContent[]) => JSONContent[]) {
   const projection = projectLatexVisualDocument(source);
   const content = structuredClone(projection.content.content!);
-  return applyLatexVisualDocumentChange(source, projection, {
-    type: "doc",
-    content: edit(content),
-  });
+  return saveBlocks(source, projection, edit(content));
 }
 
 describe("protected wrappers and pieces", () => {

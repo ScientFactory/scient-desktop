@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import { resave, saveRewrite } from "./latexVisualDocument.testkit";
 import {
   applyLatexVisualDocumentChange,
   isLatexBodyDefinition,
@@ -154,11 +155,7 @@ describe("optional arguments after a piece", () => {
     const plain = document(String.raw`A \gls{cat} B.`, glossary);
     const projection = projectLatexVisualDocument(plain);
     for (const typed of ["[x]", " [x]"]) {
-      const changed = applyLatexVisualDocumentChange(
-        plain,
-        projection,
-        replaceText(projection.content, " B.", `${typed} B.`),
-      );
+      const changed = saveRewrite(plain, projection, replaceText, " B.", `${typed} B.`);
       if (changed) expect(atomRaws(changed.source), typed).toEqual([String.raw`\gls{cat}`]);
     }
   });
@@ -185,16 +182,8 @@ Next.`,
       glossary,
     );
     const projection = projectLatexVisualDocument(source);
-    expect(
-      applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
-    ).toEqual([]);
-    expect(
-      applyLatexVisualDocumentChange(
-        source,
-        projection,
-        replaceText(projection.content, "Next.", "Later."),
-      )?.source,
-    ).toBe(
+    expect(resave(source, projection)?.edit.patches).toEqual([]);
+    expect(saveRewrite(source, projection, replaceText, "Next.", "Later.")?.source).toBe(
       document(
         String.raw`A \gls{cat}* hi.
 
@@ -211,11 +200,7 @@ describe("typing beside pieces whose bytes repeat", () => {
 `;
   const typed = (source: string, from: string, to: string) => {
     const projection = projectLatexVisualDocument(source);
-    return applyLatexVisualDocumentChange(
-      source,
-      projection,
-      replaceText(projection.content, from, to),
-    )?.source;
+    return saveRewrite(source, projection, replaceText, from, to)?.source;
   };
 
   it("does not take the start of a longer command for another piece", () => {

@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import { edit, crlf, resave } from "./latexVisualDocument.testkit";
 import { latexFieldPiecesText } from "./latexFieldPieces";
 import {
   nodes,
@@ -8,7 +9,6 @@ import {
   typedPiece,
   typeInTitleField,
 } from "./latexTitleBlock.testkit";
-import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import {
   applyLatexVisualDocumentChange,
   projectLatexVisualDocument,
@@ -21,15 +21,12 @@ import {
 
 const document = (body: string, documentClass: string, preamble = "") =>
   `\\documentclass{${documentClass}}\n${preamble ? `${preamble}\n` : ""}\\begin{document}\n${body}\n\\end{document}\n`;
-const crlf = (source: string) => source.replace(/\r?\n/gu, "\r\n");
 
 const field = (text: string) => ({ text, editable: true });
 const locked = (text: string) => ({ text, editable: false });
 const unchanged = (source: string) => {
   const projection = projectLatexVisualDocument(source);
-  expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
-    source,
-  );
+  expect(resave(source, projection)?.source).toBe(source);
 };
 
 const blocks = (source: string) => projectLatexVisualDocument(source).content.content!;
@@ -54,19 +51,6 @@ const titleText = (source: string) => {
   const first = titleEntries(title(source)).find((entry) => entry.name === "title");
   return first && latexFieldPiecesText(first.pieces);
 };
-
-/** Applies `action` to the whole document and returns the accepted source, or null when refused. */
-function edit(source: string, action: (doc: JSONContent) => void) {
-  const projection = projectLatexVisualDocument(source);
-  const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
-  expect(applyLatexVisualDocumentChange(source, projection, structuredClone(doc))?.source).toBe(
-    source,
-  );
-  action(doc);
-  const change = applyLatexVisualDocumentChange(source, projection, doc);
-  if (change) expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
-  return change?.source ?? null;
-}
 
 type Typing = string | ((current: string) => string);
 
@@ -817,9 +801,7 @@ describe("the document's own commands", () => {
       expect(lines, preamble).toHaveLength(4);
       expect(lines, preamble).not.toContain(name);
       const projection = projectLatexVisualDocument(source);
-      expect(
-        applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
-      ).toEqual([]);
+      expect(resave(source, projection)?.edit.patches).toEqual([]);
     }
     // The class's own line is still read where the document does not define it.
     const source = document("\\title{T}\n\\maketitle\n\n\\keywords{d}", "amsart");
@@ -846,9 +828,7 @@ describe("the document's own commands", () => {
     expect(JSON.stringify(title(source).attrs)).not.toContain("Bad");
     expect(all(source).some((node) => node.attrs?.environment === "address")).toBe(false);
     const projection = projectLatexVisualDocument(source);
-    expect(
-      applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
-    ).toEqual([]);
+    expect(resave(source, projection)?.edit.patches).toEqual([]);
   });
 });
 

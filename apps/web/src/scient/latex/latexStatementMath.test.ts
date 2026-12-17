@@ -4,9 +4,9 @@
  */
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import { openWhole, edited as editedDocument, walk as all } from "./latexVisualDocument.testkit";
 import { latexMathNodeSource } from "./latexClipboard";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 
 const r = String.raw;
 const document = (body: string) => `\\documentclass{article}
@@ -19,19 +19,8 @@ ${body}
 \\end{document}
 `;
 
-function all(node: JSONContent): JSONContent[] {
-  return [node, ...(node.content ?? []).flatMap(all)];
-}
-
-function edited(source: string, action: (nodes: JSONContent[]) => void) {
-  const projection = projectLatexVisualDocument(source);
-  const content = structuredClone(projection.content) as JSONContent;
-  action(all(content));
-  const changed = applyLatexVisualDocumentChange(source, projection, content, {});
-  if (changed)
-    expect(applyDocumentSourcePatches(source, changed.edit.patches)).toBe(changed.source);
-  return changed?.source ?? null;
-}
+const edited = (source: string, action: (nodes: JSONContent[]) => void) =>
+  editedDocument(source, (content) => action(all(content)));
 
 const text = (nodes: JSONContent[], start: string) =>
   nodes.find((node) => node.text?.startsWith(start) === true)!;
@@ -60,8 +49,7 @@ describe("maths inside statements", () => {
   const source = document(statements);
 
   it("opens every statement without raw source and locks only the unsupported formulas", () => {
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     expect(projection.content.content!.map((node) => node.type)).toEqual([
       "latexScientific",
       "latexScientific",

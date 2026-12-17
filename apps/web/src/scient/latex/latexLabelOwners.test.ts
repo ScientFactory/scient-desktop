@@ -1,18 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
+import { article as document, saveBlocks } from "./latexVisualDocument.testkit";
 import type { JSONContent } from "@tiptap/core";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { latexBlockUnwrapEdit } from "./latexBlockConversion";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
-
-const document = (body: string, preamble = "") =>
-  `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 
 function change(body: string, edit: (blocks: JSONContent[]) => JSONContent[]) {
   const source = document(body);
   const projection = projectLatexVisualDocument(source);
   const content = edit(structuredClone(projection.content.content ?? []));
-  return applyLatexVisualDocumentChange(source, projection, { type: "doc", content })?.source;
+  return saveBlocks(source, projection, content)?.source;
 }
 /** Paragraph on block `index`, as the menu writes it. */
 function paragraph(body: string, index = 0, preamble = "") {

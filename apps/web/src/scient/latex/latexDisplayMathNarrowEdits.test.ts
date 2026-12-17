@@ -4,23 +4,13 @@
  */
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { edited } from "./latexVisualDocument.testkit";
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 import { mathPlacementAttributes } from "./latexMathLayout";
 
 const r = String.raw;
 const document = (body: string) =>
   `\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n${body}\n\\end{document}\n`;
-
-function edited(source: string, action: (content: JSONContent) => void) {
-  const projection = projectLatexVisualDocument(source);
-  const content = structuredClone(projection.content) as JSONContent;
-  action(content);
-  const changed = applyLatexVisualDocumentChange(source, projection, content, {});
-  if (changed)
-    expect(applyDocumentSourcePatches(source, changed.edit.patches)).toBe(changed.source);
-  return changed?.source ?? null;
-}
 
 function displays(content: JSONContent): JSONContent[] {
   const found: JSONContent[] = [];

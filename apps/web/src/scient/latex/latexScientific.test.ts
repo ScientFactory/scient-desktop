@@ -1,13 +1,14 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { resave, saveBlocks } from "./latexVisualDocument.testkit";
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 import { scientificStatementsFixture as source } from "./scientificStatements.fixture";
 
 function edit(change: (nodes: JSONContent[]) => void) {
   const projection = projectLatexVisualDocument(source);
   const nodes = structuredClone(projection.content.content!);
   change(nodes);
-  return applyLatexVisualDocumentChange(source, projection, { type: "doc", content: nodes });
+  return saveBlocks(source, projection, nodes);
 }
 function find(
   node: JSONContent,
@@ -23,9 +24,7 @@ function find(
 describe("scientific block prose and math", () => {
   it("does not write or normalize any source on projection", () => {
     const projection = projectLatexVisualDocument(source);
-    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
-      source,
-    );
+    expect(resave(source, projection)?.source).toBe(source);
   });
   it("patches one prose word and preserves all neighboring syntax", () => {
     const changed = edit((nodes) => {

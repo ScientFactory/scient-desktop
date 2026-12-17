@@ -4,12 +4,9 @@
  */
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import { edited, article as document, openWhole } from "./latexVisualDocument.testkit";
 import { latexTextDeclarationAt } from "./latexTextFormatting";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
-
-const document = (body: string) =>
-  `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`;
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 
 const runs = (node: JSONContent) =>
   (node.content ?? []).map(
@@ -17,16 +14,6 @@ const runs = (node: JSONContent) =>
   );
 
 /** The accepted source after `action` edits a copy of the projected document. */
-function edited(source: string, action: (content: JSONContent) => void) {
-  const projection = projectLatexVisualDocument(source);
-  const content = structuredClone(projection.content) as JSONContent;
-  action(content);
-  const changed = applyLatexVisualDocumentChange(source, projection, content, {});
-  if (changed)
-    expect(applyDocumentSourcePatches(source, changed.edit.patches)).toBe(changed.source);
-  return changed?.source;
-}
-
 describe("legacy font switches", () => {
   const source =
     document(String.raw`The {\bf main result} holds for {\em every} $n$, see {\it Lemma \rm 2}.
@@ -35,8 +22,7 @@ Values {\tt x\_max}, {\sc Smith} and {\sl Proc.} and {\sf sans}.
 The next paragraph.`);
 
   it("reads each switch as its formatting and keeps the paragraph editable", () => {
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     expect(projection.blocks.every((block) => block.editable)).toBe(true);
     expect(runs(projection.content.content![0]!)).toEqual([
       ["The ", []],

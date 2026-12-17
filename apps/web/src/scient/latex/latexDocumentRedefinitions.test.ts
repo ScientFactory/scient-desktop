@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import { article as document, project, saveRewrite } from "./latexVisualDocument.testkit";
 import { latexDocumentOwnNames } from "./latexDocumentOwnCommands";
 import { algorithmBlockPairs, algorithmKeywords } from "./latexAlgorithm";
 import { LATEX_FRONT_MATTER_FIELD_NAMES } from "./latexFrontMatterFields";
@@ -10,8 +11,6 @@ import { titleEntries, typeInTitleField } from "./latexTitleBlock.testkit";
 import { LATEX_INLINE_MARKS } from "./latexTextFormatting";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
-const document = (body: string, preamble = "") =>
-  `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
 const kinds = (source: string) =>
   projectLatexVisualDocument(source).blocks.map((block) => block.node.type);
 const replaceText = (content: JSONContent, from: string, to: string): JSONContent =>
@@ -36,11 +35,7 @@ it("keeps prose before an unresolved chapter editable and protects the following
   const source = "Before.\n\n\\input{other}\n\nAfter.";
   const projection = projectLatexVisualDocument(source);
   expect(kinds(source)).toEqual(["paragraph", "latexRawBlock", "latexRawBlock"]);
-  const changed = applyLatexVisualDocumentChange(
-    source,
-    projection,
-    replaceText(projection.content, "Before.", "Earlier."),
-  );
+  const changed = saveRewrite(source, projection, replaceText, "Before.", "Earlier.");
   expect(changed?.source).toBe(source.replace("Before.", "Earlier."));
   expect(kinds(document("After.", "\\input{settings}\n"))).toEqual(["latexRawBlock"]);
 });
@@ -114,11 +109,7 @@ Middle words.
         .patches,
     ).toEqual([]);
     expect(
-      applyLatexVisualDocumentChange(
-        source,
-        projection,
-        replaceText(projection.content, "Middle words.", "Middle words, typed."),
-      )?.source,
+      saveRewrite(source, projection, replaceText, "Middle words.", "Middle words, typed.")?.source,
     ).toBe(source.replace("Middle words.", "Middle words, typed."));
   });
 
@@ -162,11 +153,7 @@ Middle words.
           ?.edit.patches,
       ).toEqual([]);
       expect(
-        applyLatexVisualDocumentChange(
-          source,
-          projection,
-          replaceText(projection.content, "Some words", "Other words"),
-        )?.source,
+        saveRewrite(source, projection, replaceText, "Some words", "Other words")?.source,
       ).toEqual(source.replace("Some words", "Other words"));
     }
   });
@@ -227,13 +214,9 @@ Middle words.
       applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))?.edit
         .patches,
     ).toEqual([]);
-    expect(
-      applyLatexVisualDocumentChange(
-        source,
-        projection,
-        replaceText(projection.content, "See ", "Compare "),
-      )?.source,
-    ).toBe(source.replace("See ", "Compare "));
+    expect(saveRewrite(source, projection, replaceText, "See ", "Compare ")?.source).toBe(
+      source.replace("See ", "Compare "),
+    );
   });
 
   it("rechecks a body title edit using the new positions of later label calls", () => {
@@ -241,8 +224,7 @@ Middle words.
       "\\title{Short}\n\\maketitle\n\nSee \\figurename~1.\n\n\\renewcommand{\\figurename}{Supplementary Fig.}",
       "\\renewcommand{\\figurename}{Fig.}\n",
     );
-    const projection = projectLatexVisualDocument(source);
-    const content = structuredClone(projection.content);
+    const { projection, content } = project(source);
     const title = content.content?.find((node) => node.attrs?.kind === "title");
     expect(titleEntries(title!).find((item) => item.name === "title")?.pieces[0]?.text).toBe(
       "Short",
@@ -318,13 +300,9 @@ describe("a built-in reader draws a name only where its meaning is the built-in 
     const projection = projectLatexVisualDocument(source);
     expect(kinds(source).slice(0, 2)).toEqual(["heading", "paragraph"]);
     expect(drawnWords(source, "\\chapter*{Hidden}").join(" ")).not.toContain("Hidden");
-    expect(
-      applyLatexVisualDocumentChange(
-        source,
-        projection,
-        replaceText(projection.content, "Jury", "Jury members"),
-      )?.source,
-    ).toBe(source.replace("{Jury}", "{Jury members}"));
+    expect(saveRewrite(source, projection, replaceText, "Jury", "Jury members")?.source).toBe(
+      source.replace("{Jury}", "{Jury members}"),
+    );
   });
 
   it("still draws headings through the common saved-copy template", () => {

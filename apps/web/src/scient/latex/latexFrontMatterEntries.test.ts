@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { resave } from "./latexVisualDocument.testkit";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { invertLatexSourcePatches } from "./latexSourceEditPlan";
 import { latexFieldPrintedText } from "./latexFieldPieces";
@@ -129,9 +130,7 @@ describe("each declaration is one entry, edited in its own argument", () => {
       const restored = projectLatexVisualDocument(undone);
       expect(at(restored)).toBe(`${name}:${text}`);
       // Leaving the field after Undo writes nothing.
-      expect(
-        applyLatexVisualDocumentChange(undone, restored, restored.content)?.edit.patches,
-      ).toEqual([]);
+      expect(resave(undone, restored)?.edit.patches).toEqual([]);
       // A second field edited after the first is checked against the bytes the first saved.
       const second = type(change!, other, "Other");
       expect(second?.source, `${typed} then ${other}`).toBe(

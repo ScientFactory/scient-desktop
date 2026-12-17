@@ -1,7 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { edit, walk as nodes, crlf, resave } from "./latexVisualDocument.testkit";
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 
 // A letter class letter draws as the class prints it: sender, date and recipient above, its
 // opening, body, closing with the signature, and its notes; each line edits only its own text.
@@ -11,28 +11,12 @@ const preamble = String.raw`\documentclass[11pt]{letter}
 \address{Department of Chemistry\\12 College Road}`;
 const document = (body: string, head = preamble) =>
   `${head}\n\\begin{document}\n${body}\n\\end{document}\n`;
-const crlf = (source: string) => source.replace(/\r?\n/gu, "\r\n");
 
-function nodes(node: JSONContent): JSONContent[] {
-  return [node, ...(node.content ?? []).flatMap(nodes)];
-}
 const all = (source: string) => projectLatexVisualDocument(source).content.content!.flatMap(nodes);
 const line = (doc: JSONContent | JSONContent[], name: string) =>
   (Array.isArray(doc) ? doc : nodes(doc)).find(
     (node) => node.attrs?.kind === "documentCommand" && node.attrs.environment === name,
   )!;
-
-function edit(source: string, action: (doc: JSONContent) => void) {
-  const projection = projectLatexVisualDocument(source);
-  const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
-  expect(applyLatexVisualDocumentChange(source, projection, structuredClone(doc))?.source).toBe(
-    source,
-  );
-  action(doc);
-  const change = applyLatexVisualDocumentChange(source, projection, doc);
-  if (change) expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
-  return change?.source ?? null;
-}
 
 const setLine = (name: string, body: string) => (doc: JSONContent) => {
   line(doc, name).attrs!.body = body;
@@ -130,9 +114,7 @@ describe("letter class", () => {
     expect(letterOf(unread)).toEqual([{ address: "Old", signature: null, known: false }]);
     for (const source of [local, two, after, unread]) {
       const projection = projectLatexVisualDocument(source);
-      expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
-        source,
-      );
+      expect(resave(source, projection)?.source).toBe(source);
     }
     expect(edit(local, setLine("closing", "Yours ever,"))).toBe(
       local.replace("Yours,", "Yours ever,"),

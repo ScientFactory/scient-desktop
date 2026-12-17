@@ -1,6 +1,13 @@
 import type { JSONContent } from "@tiptap/core";
 import hebrewTemplate from "./fixtures/hebrew-math-and-tables.tex?raw";
 import { describe, expect, it } from "vite-plus/test";
+import {
+  project,
+  resave,
+  expectReversible,
+  saveBlocks,
+  openWhole,
+} from "./latexVisualDocument.testkit";
 import { typeInTitleField } from "./latexTitleBlock.testkit";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { invertLatexSourcePatches } from "./latexSourceEditPlan";
@@ -46,7 +53,7 @@ describe("source-derived writing projection", () => {
     expect(projection.blocks).toMatchObject([
       { editable: false, node: { type: "latexRawBlock", attrs: { raw: deep } } },
     ]);
-    const unchanged = applyLatexVisualDocumentChange(deep, projection, projection.content);
+    const unchanged = resave(deep, projection);
     expect(unchanged?.source).toBe(deep);
     expect(unchanged?.edit.patches).toEqual([]);
     expect(latexInlineEditingScopes(deep)).toBeNull();
@@ -75,8 +82,7 @@ describe("source-derived writing projection", () => {
       "% keep the preamble",
       "\\usepackage{xcolor}",
     );
-    const projection = projectLatexVisualDocument(source);
-    const content = structuredClone(projection.content);
+    const { projection, content } = project(source);
     content.content![0]!.content = [
       text("Before "),
       {
@@ -108,9 +114,7 @@ describe("source-derived writing projection", () => {
     expect(projection.blocks[0]?.node.content).toEqual([
       text(`Left${dash}right and left${dash}right.`),
     ]);
-    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
-      source,
-    );
+    expect(resave(source, projection)?.source).toBe(source);
   });
   it("renders every block of the imported Hebrew template and preserves its complete source", () => {
     const projection = projectLatexVisualDocument(hebrewTemplate);
@@ -134,9 +138,7 @@ describe("source-derived writing projection", () => {
     const longTable = projection.blocks.find((block) => block.node.attrs?.tableKind === "long")!;
     expect(longTable.node.attrs?.rows).toHaveLength(51);
     expect(longTable.node.attrs?.rows.at(-1)[0]).toBe("50");
-    expect(
-      applyLatexVisualDocumentChange(hebrewTemplate, projection, projection.content)?.source,
-    ).toBe(hebrewTemplate);
+    expect(resave(hebrewTemplate, projection)?.source).toBe(hebrewTemplate);
     const code = projection.blocks.at(-1)!;
     expect(serializeLatexVisualBlock(code.node)).toBe(code.source);
   });
@@ -150,12 +152,9 @@ describe("source-derived writing projection", () => {
 תרשים פשוט ללא קובץ תמונה חיצוני.}}
 \caption{מסגרת, כיתוב בעברית וחצים.}\label{fig:hebrew}
 \end{figure}`);
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     expect(projection.content.content![0]!.attrs?.layout.kind).toBe("framedFigure");
-    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
-      source,
-    );
+    expect(resave(source, projection)?.source).toBe(source);
     const content = structuredClone(projection.content);
     content.content![0]!.content![0]!.content![0]!.content![0]!.text = "שלבים חדשים";
     content.content![0]!.attrs!.caption = "כיתוב חדש";
@@ -165,8 +164,7 @@ describe("source-derived writing projection", () => {
         .replace("שלבי בדיקה", "שלבים חדשים")
         .replace("מסגרת, כיתוב בעברית וחצים.", "כיתוב חדש"),
     );
-    const reopened = projectLatexVisualDocument(changed.source);
-    expect(reopened.rawBlocks).toBe(0);
+    const reopened = openWhole(changed.source);
     expect(
       applyLatexVisualDocumentChange(changed.source, reopened, projection.content)?.source,
     ).toBe(source);
@@ -180,8 +178,7 @@ def square(x):
 \end{verbatim}
 \end{flushleft}
 \end{english}`);
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     const content = structuredClone(projection.content);
     const code = content.content![0]!.content![0]!.content![0]!;
     expect(code.attrs?.kind).toBe("simple");
@@ -194,8 +191,7 @@ def square(x):
     "preserves authored wrappers during compound edits around an unchanged atom: %s",
     (atom) => {
       const source = document(String.raw`Before \protect\textit{italic} and ` + atom + " after.");
-      const projection = projectLatexVisualDocument(source);
-      expect(projection.rawBlocks).toBe(0);
+      const projection = openWhole(source);
       const content = structuredClone(projection.content);
       const nodes = content.content![0]!.content!;
       const italic = nodes.find((node) => node.marks?.some((mark) => mark.type === "italic"))!;
@@ -205,8 +201,7 @@ def square(x):
       expect(changed?.source).toBe(
         source.replace("{italic}", "{changed}").replace(" after.", " ending."),
       );
-      const reopened = projectLatexVisualDocument(changed!.source);
-      expect(reopened.rawBlocks).toBe(0);
+      const reopened = openWhole(changed!.source);
       const restored = applyLatexVisualDocumentChange(
         changed!.source,
         reopened,
@@ -229,8 +224,7 @@ def square(x):
         String.raw`Plain \textbf{bold} and \textit{italic} ending.` +
         "\n\nAfter $z^2$.",
     );
-    const projection = projectLatexVisualDocument(source);
-    const content = structuredClone(projection.content);
+    const { projection, content } = project(source);
     const last = content.content![1]!.content!.at(-1)!;
     const addition = " additional wrapping words ".repeat(12);
     last.text += addition;
@@ -249,8 +243,7 @@ def square(x):
       "A long ordinary phrase ``quoted'' -- then --- \\textbf{bold prose}~" +
       "escaped \\% and \\& with cafe\u0301, \\'{e}, Hebrew שָ and emoji 🧪.";
     const source = document(body);
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     const nodes = projection.content.content![0]!.content!;
     expect(nodes.map((node) => node.text ?? "").join("")).toBe(
       "A long ordinary phrase “quoted” – then — bold prose\u00a0" +
@@ -259,9 +252,7 @@ def square(x):
     expect(nodes.find((node) => node.marks?.some((mark) => mark.type === "bold"))?.text).toBe(
       "bold prose",
     );
-    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
-      source,
-    );
+    expect(resave(source, projection)?.source).toBe(source);
   });
 
   it("changes only the edited range, retaining preamble, comments and unknown commands", () => {
@@ -314,9 +305,7 @@ def square(x):
         ],
       });
       const content = projection.blocks.map(({ node }) => (node === block ? changed : node));
-      expect(
-        applyLatexVisualDocumentChange(source, projection, { type: "doc", content })?.source,
-      ).toBe(withColor(expected));
+      expect(saveBlocks(source, projection, content)?.source).toBe(withColor(expected));
     },
   );
 
@@ -341,34 +330,21 @@ def square(x):
             },
           );
     const save = (one: number | null, two: number | null) =>
-      applyLatexVisualDocumentChange(source, projection, {
-        type: "doc",
-        content: [deleted(first!, one), deleted(second!, two)],
-      })?.source;
+      saveBlocks(source, projection, [deleted(first!, one), deleted(second!, two)])?.source;
     expect(save(2, null)).toBe(document("A test  note.\n\nA test test  note."));
     expect(save(7, null)).toBe(document("A test note.\n\nA test test  note."));
     // Two blocks, two places, one change.
     expect(save(7, 2)).toBe(document("A test note.\n\nA test  note."));
     // Without the editor's ranges either word could be the one deleted: refused.
     const plain = (node: JSONContent) => paragraph(node.content![0]!.text!.replace("test ", ""));
-    expect(
-      applyLatexVisualDocumentChange(source, projection, {
-        type: "doc",
-        content: [plain(first!), second!],
-      }),
-    ).toBeNull();
+    expect(saveBlocks(source, projection, [plain(first!), second!])).toBeNull();
     // Ranges of another block's content are ignored.
     const stale = withLatexEdit(plain(first!), {
       kind: "prose",
       base: "other",
       same: latexKeptEnds(2, length - 7, length, length - 5),
     });
-    expect(
-      applyLatexVisualDocumentChange(source, projection, {
-        type: "doc",
-        content: [stale, second!],
-      }),
-    ).toBeNull();
+    expect(saveBlocks(source, projection, [stale, second!])).toBeNull();
   });
 
   it("accepts spaces while typing without losing session offsets", () => {
@@ -433,28 +409,20 @@ A concise introduction.
 \\newpage
 \\end{document}
 `;
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     expect(
       projection.content.content?.map((node) => node.attrs?.kind ?? node.attrs?.environment),
     ).toEqual(["title", "abstract", "toc", "pagebreak"]);
     const nodes = structuredClone(projection.content.content!);
     typeInTitleField(nodes[0]!, "title", "A Better Guide");
-    const titleChange = applyLatexVisualDocumentChange(source, projection, {
-      type: "doc",
-      content: nodes,
-    });
+    const titleChange = saveBlocks(source, projection, nodes);
     expect(titleChange?.source).toContain("\\title{A Better Guide}");
     expect(titleChange?.source).toContain("\\date{\\today}");
     expect(titleChange?.source).toContain("\\maketitle");
 
     const abstractNodes = structuredClone(titleChange!.projection.content.content!);
     abstractNodes[1]!.content = [paragraph("A revised introduction.")];
-    const abstractChange = applyLatexVisualDocumentChange(
-      titleChange!.source,
-      titleChange!.projection,
-      { type: "doc", content: abstractNodes },
-    );
+    const abstractChange = saveBlocks(titleChange!.source, titleChange!.projection, abstractNodes);
     expect(abstractChange?.source).toContain(
       "\\begin{abstract}\nA revised introduction.\n\\end{abstract}",
     );
@@ -871,8 +839,7 @@ Value & \\unsupported{x^2} \\\\
     expect(edit(document("Hello"), [{ type: "image", attrs: { src: "x" } }])).toBeNull();
     expect(projectLatexVisualDocument(document("\\section[short]{Long title}")).rawBlocks).toBe(0);
     const source = document("\\cite[page 1]{key}");
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     const nodes = structuredClone(projection.content.content!);
     const citation = nodes[0]!.content![0]!;
     expect(citation.type).toBe("latexInlineCommand");
@@ -892,8 +859,7 @@ Value & \\unsupported{x^2} \\\\
 describe("owned native source operations", () => {
   it("retains separate authored boundaries across a compound paragraph edit", () => {
     const source = document("First.\n \t\nSecond.\n\nUntouched.");
-    const projection = projectLatexVisualDocument(source);
-    const content = structuredClone(projection.content);
+    const { projection, content } = project(source);
     content.content![0]!.content = [text("Edited first.")];
     content.content![1]!.content = [text("Edited second.")];
     const change = applyLatexVisualDocumentChange(source, projection, content)!;
@@ -918,29 +884,21 @@ describe("owned native source operations", () => {
   it("retains independent title declaration ranges, comments and CRLF trivia", () => {
     const source =
       "\\documentclass{article}\r\n\\title {Old}\r\n% unrelated declaration trivia 😀\r\n\\author {Author}\r\n\\date{}\r\n\\begin{document}\r\n\\maketitle\r\n\r\nBody.\r\n\\end{document}";
-    const projection = projectLatexVisualDocument(source);
-    const content = structuredClone(projection.content);
+    const { projection, content } = project(source);
     typeInTitleField(content.content![0]!, "title", "New");
     const titled = applyLatexVisualDocumentChange(source, projection, content)!;
     const next = structuredClone(titled.projection.content);
     typeInTitleField(next.content![0]!, "author", "Writer");
     const change = applyLatexVisualDocumentChange(titled.source, titled.projection, next)!;
     expect(change.source).toBe(source.replace("{Old}", "{New}").replace("{Author}", "{Writer}"));
-    expect(applyDocumentSourcePatches(titled.source, change.edit.patches)).toBe(change.source);
-    expect(
-      applyDocumentSourcePatches(
-        change.source,
-        invertLatexSourcePatches(titled.source, change.edit.patches),
-      ),
-    ).toBe(titled.source);
+    expectReversible(titled.source, change);
   });
 
   it("never writes back a field a stale title node still holds", () => {
     // The review's probe: changing the date on the node from before Ann became Bo wrote Ann back.
     const source =
       "\\documentclass{article}\n\\title{T}\n\\author{Bo}\n\\date{D}\n\\begin{document}\n\\maketitle\n\\end{document}";
-    const projection = projectLatexVisualDocument(source);
-    const content = structuredClone(projection.content);
+    const { projection, content } = project(source);
     typeInTitleField(content.content![0]!, "author", "Ann");
     typeInTitleField(content.content![0]!, "date", "E");
     expect(applyLatexVisualDocumentChange(source, projection, content)).toBeNull();
@@ -1019,21 +977,14 @@ describe("owned native source operations", () => {
     const source = document(
       "\\begin{itemize}\r\n  \\item  Alpha~one.\r\n\r\n  \\item\tBeta~two.\r\n\\end{itemize}",
     );
-    const projection = projectLatexVisualDocument(source);
-    const content = structuredClone(projection.content);
+    const { projection, content } = project(source);
     content.content![0]!.content![0]!.content![0]!.content![0]!.text = "Changed one.";
     content.content![0]!.content![1]!.content![0]!.content![0]!.text = "Changed two.";
     const change = applyLatexVisualDocumentChange(source, projection, content)!;
     expect(change.source).toContain(
       "\\begin{itemize}\r\n  \\item  Changed one.\r\n\r\n  \\item\tChanged two.\r\n\\end{itemize}",
     );
-    expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
-    expect(
-      applyDocumentSourcePatches(
-        change.source,
-        invertLatexSourcePatches(source, change.edit.patches),
-      ),
-    ).toBe(source);
+    expectReversible(source, change);
   });
 
   it.each(["insert", "delete", "convert"] as const)(
@@ -1042,8 +993,7 @@ describe("owned native source operations", () => {
       const source = document(
         "\\begin{itemize}\n  \\item  First~item.\n\n  \\item\tSecond~item.\n\\end{itemize}",
       );
-      const projection = projectLatexVisualDocument(source);
-      const content = structuredClone(projection.content);
+      const { projection, content } = project(source);
       const list = content.content![0]!;
       if (operation === "insert")
         list.content!.push({ type: "listItem", content: [paragraph("New item.")] });
@@ -1052,20 +1002,13 @@ describe("owned native source operations", () => {
       const change = applyLatexVisualDocumentChange(source, projection, content)!;
       expect(change.source).toContain("\\item\tSecond~item.\n");
       if (operation !== "delete") expect(change.source).toContain("\\item  First~item.\n\n");
-      expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
-      expect(
-        applyDocumentSourcePatches(
-          change.source,
-          invertLatexSourcePatches(source, change.edit.patches),
-        ),
-      ).toBe(source);
+      expectReversible(source, change);
     },
   );
 
   it("splits list prose without normalizing surviving TeX token spelling", () => {
     const source = document("\\begin{itemize}\n  \\item  One~two three~four.\n\\end{itemize}");
-    const projection = projectLatexVisualDocument(source);
-    const content = structuredClone(projection.content);
+    const { projection, content } = project(source);
     const list = content.content![0]!;
     const original = list.content![0]!;
     list.content = [
@@ -1075,13 +1018,7 @@ describe("owned native source operations", () => {
     const change = applyLatexVisualDocumentChange(source, projection, content)!;
     expect(change.source).toContain("One~two");
     expect(change.source).toContain("three~four.");
-    expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
-    expect(
-      applyDocumentSourcePatches(
-        change.source,
-        invertLatexSourcePatches(source, change.edit.patches),
-      ),
-    ).toBe(source);
+    expectReversible(source, change);
   });
 
   it.each(["join", "lift", "nest"] as const)(
@@ -1090,8 +1027,7 @@ describe("owned native source operations", () => {
       const source = document(
         "\\begin{itemize}\n  \\item  First~item.\n\n  \\item\tSecond~item.\n\\end{itemize}",
       );
-      const projection = projectLatexVisualDocument(source);
-      const content = structuredClone(projection.content);
+      const { projection, content } = project(source);
       const list = content.content![0]!;
       const first = list.content![0]!,
         second = list.content![1]!;
@@ -1112,13 +1048,7 @@ describe("owned native source operations", () => {
       const change = applyLatexVisualDocumentChange(source, projection, content)!;
       expect(change.source).toContain("First~item.");
       expect(change.source).toContain("Second~item.");
-      expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
-      expect(
-        applyDocumentSourcePatches(
-          change.source,
-          invertLatexSourcePatches(source, change.edit.patches),
-        ),
-      ).toBe(source);
+      expectReversible(source, change);
     },
   );
 
@@ -1126,8 +1056,7 @@ describe("owned native source operations", () => {
     const source = document(
       "\\begin{itemize}\n\\item First~item.\n\\item Second~item.\n\\end{itemize}",
     );
-    const projection = projectLatexVisualDocument(source);
-    const reordered = structuredClone(projection.content);
+    const { projection, content: reordered } = project(source);
     reordered.content![0]!.content!.reverse();
     const first = applyLatexVisualDocumentChange(source, projection, reordered)!;
     const typed = structuredClone(first.projection.content);
@@ -1141,8 +1070,7 @@ describe("owned native source operations", () => {
     "opens custom item labels and item comments as an editable list: %s",
     (item) => {
       const source = document(`\\begin{itemize}\n${item}\n\\end{itemize}`);
-      const projection = projectLatexVisualDocument(source);
-      expect(projection.rawBlocks).toBe(0);
+      const projection = openWhole(source);
       expect(projection.content.content![0]!.type).toBe("bulletList");
     },
   );
@@ -1166,13 +1094,7 @@ describe("owned native source operations", () => {
     expect(insideChange.materializedGenerator).toBe(true);
     expect(insideChange.source).toContain("Edited generated paragraph.");
     expect(insideChange.source).not.toContain("\\loop");
-    expect(applyDocumentSourcePatches(source, insideChange.edit.patches)).toBe(insideChange.source);
-    expect(
-      applyDocumentSourcePatches(
-        insideChange.source,
-        invertLatexSourcePatches(source, insideChange.edit.patches),
-      ),
-    ).toBe(source);
+    expectReversible(source, insideChange);
   });
 
   it("guards explicit raw replacement ranges and preserves unrelated opaque neighbors", () => {
@@ -1201,20 +1123,13 @@ describe("owned layout declaration boundaries", () => {
         .replace("\\setlength{\\parindent}{1.5em}", "\\setlength{\\parindent}{0pt}")
         .replace("\\setlength{\\parskip}{0pt plus 1pt}", "\\setlength{\\parskip}{0.75em}"),
     );
-    expect(applyDocumentSourcePatches(source, changed.edit.patches)).toBe(changed.source);
-    expect(
-      applyDocumentSourcePatches(
-        changed.source,
-        invertLatexSourcePatches(source, changed.edit.patches),
-      ),
-    ).toBe(source);
+    expectReversible(source, changed);
   });
 
   it("retains literal fake document boundaries and bytes after endinput", () => {
     const source =
       "\\documentclass{article}\n\\verb|\\begin{document}|\n\\begin{document}\nText.\n\\endinput\nIgnored \\unknown{opaque}";
-    const projection = projectLatexVisualDocument(source);
-    const content = structuredClone(projection.content);
+    const { projection, content } = project(source);
     content.content![0]!.content = [text("Changed.")];
     const changed = applyLatexVisualDocumentChange(source, projection, content)!;
     expect(changed.source).toBe(source.replace("Text.", "Changed."));

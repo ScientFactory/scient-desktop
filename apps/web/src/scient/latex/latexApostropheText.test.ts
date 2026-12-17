@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  applyLatexVisualDocumentChange,
-  escapeText,
-  projectLatexVisualDocument,
-} from "./latexVisualDocument";
+import { project } from "./latexVisualDocument.testkit";
+import { applyLatexVisualDocumentChange, escapeText } from "./latexVisualDocument";
 
 it("writes an apostrophe in prose as ', and leaves code and a straight quote as they were", () => {
   expect(escapeText("don’t")).toBe("don't");
@@ -19,8 +16,7 @@ describe("a typed apostrophe writes its own bytes at its place", () => {
   /** Writes `body` with its first paragraph's text made `text`. */
   const typed = (body: string, text: string) => {
     const source = document(body);
-    const projection = projectLatexVisualDocument(source);
-    const content = structuredClone(projection.content);
+    const { projection, content } = project(source);
     content.content![0] = { type: "paragraph", content: [{ type: "text", text }] };
     return applyLatexVisualDocumentChange(source, projection, content)?.source;
   };

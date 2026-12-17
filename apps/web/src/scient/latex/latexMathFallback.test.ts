@@ -3,24 +3,13 @@
  * display of its own, and a numbered display with comments renders locked. Unknown commands in
  * prose maths keep their paragraph editable.
  */
-import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { edited, openWhole } from "./latexVisualDocument.testkit";
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 
 const r = String.raw;
 const document = (body: string, preamble = "") =>
   `\\documentclass{article}\n\\usepackage{amsmath}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
-
-function edited(source: string, action: (content: JSONContent) => void) {
-  const projection = projectLatexVisualDocument(source);
-  const content = structuredClone(projection.content) as JSONContent;
-  action(content);
-  const changed = applyLatexVisualDocumentChange(source, projection, content, {});
-  if (changed)
-    expect(applyDocumentSourcePatches(source, changed.edit.patches)).toBe(changed.source);
-  return changed?.source ?? null;
-}
 
 describe("maths that used to fall back to raw source", () => {
   const inParagraph = document(r`Then
@@ -32,8 +21,7 @@ holds for every density $f$, and $$ g = 0 $$ too.
 Next paragraph.`);
 
   it("splits a paragraph around $$ displays and keeps every byte", () => {
-    const projection = projectLatexVisualDocument(inParagraph);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(inParagraph);
     expect(projection.content.content!.map((node) => node.type)).toEqual([
       "paragraph",
       "latexDisplayMath",
@@ -82,8 +70,7 @@ Next paragraph.`);
 
   it("renders a numbered display with comments locked and saves it unchanged", () => {
     const source = document(`Before.\n\n${commented}\n\nAfter.`);
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     expect(projection.content.content![1]!.attrs).toMatchObject({
       tex: "E = mc^2",
       environment: "equation",
@@ -112,8 +99,7 @@ and \[ \smashoperator{\sum_{i}} a_i = 0. \]
 \end{theorem}`,
       "\\newtheorem{theorem}{Theorem}\n",
     );
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     const statement = projection.content.content!.find((node) => node.type === "latexScientific")!;
     expect(statement.content!.map((node) => [node.type, node.attrs?.locked ?? null])).toEqual([
       ["paragraph", null],
@@ -126,8 +112,7 @@ and \[ \smashoperator{\sum_{i}} a_i = 0. \]
 
   it("keeps prose maths with unknown commands rendered and editable", () => {
     const source = document(r`See $\mathbbm{1}_A$ and \(\Tr A\) here.`);
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.rawBlocks).toBe(0);
+    const projection = openWhole(source);
     expect(projection.blocks[0]!.editable).toBe(true);
     expect(
       edited(source, (content) => {

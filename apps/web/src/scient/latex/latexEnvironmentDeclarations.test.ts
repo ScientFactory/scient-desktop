@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { resave } from "./latexVisualDocument.testkit";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
@@ -184,9 +185,7 @@ describe("a statement declared against a sectioning counter in Visual", () => {
     const projection = projectLatexVisualDocument(source);
     const statement = projection.blocks.find((block) => block.node.type === "latexScientific");
     expect(statement?.editable).toBe(true);
-    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
-      source,
-    );
+    expect(resave(source, projection)?.source).toBe(source);
     const content = structuredClone(projection.content);
     const lemma = content.content!.find((node) => node.type === "latexScientific")!;
     const paragraph = lemma.content!.find((node) => JSON.stringify(node).includes("convergent"))!;

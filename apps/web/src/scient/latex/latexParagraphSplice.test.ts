@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
+import { article as document } from "./latexVisualDocument.testkit";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
-
-const document = (body: string) =>
-  `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`;
 
 /** Applies, to `from`, the change the editor makes when it shows `to`. */
 const change = (from: string, to: string) =>

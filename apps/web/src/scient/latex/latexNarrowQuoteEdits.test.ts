@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
+import {
+  withText as replaceText,
+  article as document,
+  saveRewrite,
+} from "./latexVisualDocument.testkit";
 import type { JSONContent } from "@tiptap/core";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
-
-const document = (body: string) =>
-  `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`;
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 
 function appendToLastText(content: JSONContent, suffix: string): JSONContent {
   const next = structuredClone(content);
@@ -21,11 +23,7 @@ describe("narrow edits beside multi-character commands and in quotes", () => {
   it("keeps \\qquad when text after it changes", () => {
     const source = document("A\\\\\n  \\qquad B end");
     const projection = projectLatexVisualDocument(source);
-    const changed = applyLatexVisualDocumentChange(
-      source,
-      projection,
-      appendToLastText(projection.content, "s"),
-    );
+    const changed = saveRewrite(source, projection, appendToLastText, "s");
     expect(changed?.source).toBe(source.replace("B end", "B ends"));
   });
 
@@ -35,43 +33,19 @@ describe("narrow edits beside multi-character commands and in quotes", () => {
     );
     const projection = projectLatexVisualDocument(source);
     expect(projection.blocks[0]?.node.type).toBe("blockquote");
-    const changed = applyLatexVisualDocumentChange(
-      source,
-      projection,
-      appendToLastText(projection.content, "s"),
-    );
+    const changed = saveRewrite(source, projection, appendToLastText, "s");
     expect(changed?.source).toBe(source.replace("Last line", "Last lines"));
   });
 });
 
 /** Replace the first `from` in the text nodes, in order, by `to`. */
-function replaceText(content: JSONContent, from: string, to: string): JSONContent {
-  const next = structuredClone(content);
-  let done = false;
-  const visit = (node: JSONContent) => {
-    if (done) return;
-    if (node.type === "text" && node.text?.includes(from)) {
-      node.text = node.text.replace(from, to);
-      done = true;
-    }
-    node.content?.forEach(visit);
-  };
-  visit(next);
-  if (!done) throw new Error(`no text ${from}`);
-  return next;
-}
-
 const EM = String.fromCodePoint(0x2003);
 
 describe("partial edits to a command that prints several characters", () => {
   const change = (body: string, from: string, to: string) => {
     const source = document(body);
     const projection = projectLatexVisualDocument(source);
-    return applyLatexVisualDocumentChange(
-      source,
-      projection,
-      replaceText(projection.content, from, to),
-    );
+    return saveRewrite(source, projection, replaceText, from, to);
   };
 
   it("replaces only the command when one of its em spaces is deleted", () => {

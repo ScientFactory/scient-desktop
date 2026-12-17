@@ -14,7 +14,7 @@ import {
   projectLatexVisualDocument,
   serializeLatexVisualBlock,
 } from "./latexVisualDocument";
-import { project, retype, save, walk } from "./latexVisualDocument.testkit";
+import { project, retype, save, walk, openWhole } from "./latexVisualDocument.testkit";
 
 const document = (body: string, preamble: string) =>
   `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\nAfter text.\n\\end{document}\n`;
@@ -750,8 +750,7 @@ describe("review findings", () => {
       const copied = latexSelectionClipboard(NodeSelection.create(doc, 0).content());
       expect(copied).toBe(block);
       // Pasting the text in Visual reads it back as the same block and source.
-      const pasted = projectLatexVisualDocument(copied);
-      expect(pasted.rawBlocks).toBe(0);
+      const pasted = openWhole(copied);
       expect(serializeLatexVisualBlock(pasted.content.content![0]!)).toBe(block);
     }
   });

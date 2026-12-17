@@ -1,5 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
-import { walk as nodes } from "./latexVisualDocument.testkit";
+import { walk as nodes, project, edit as editDocument } from "./latexVisualDocument.testkit";
 import { describe, expect, it } from "vite-plus/test";
 import { titleEntries, typeInTitleField } from "./latexTitleBlock.testkit";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
@@ -28,18 +28,8 @@ const document = (body: string, preamble = "") =>
   `\\documentclass{article}\n${preamble ? `${preamble}\n` : ""}\\begin{document}\n${body}\n\\end{document}`;
 
 /** Applies `action` to the first block and returns the accepted source, or null when refused. */
-function edit(source: string, action: (block: JSONContent, doc: JSONContent) => void) {
-  const projection = projectLatexVisualDocument(source);
-  const doc = structuredClone(projection.content);
-  // A no-change save is byte-identical.
-  expect(applyLatexVisualDocumentChange(source, projection, structuredClone(doc))?.source).toBe(
-    source,
-  );
-  action(doc.content![0]!, doc);
-  const change = applyLatexVisualDocumentChange(source, projection, doc);
-  if (change) expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
-  return change?.source ?? null;
-}
+const edit = (source: string, action: (block: JSONContent, doc: JSONContent) => void) =>
+  editDocument(source, (doc) => action(doc.content![0]!, doc));
 
 function firstBlock(source: string): JSONContent {
   return projectLatexVisualDocument(source).content.content![0]!;
@@ -886,8 +876,7 @@ function editTwice(
   first: (block: JSONContent) => void,
   second: (block: JSONContent) => void,
 ) {
-  const projection = projectLatexVisualDocument(source);
-  const doc = structuredClone(projection.content);
+  const { projection, content: doc } = project(source);
   first(doc.content![0]!);
   const change = applyLatexVisualDocumentChange(source, projection, doc);
   if (!change) return null;
