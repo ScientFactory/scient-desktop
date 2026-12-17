@@ -24,7 +24,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as Config from "../config.ts";
-import { makeScientPiAdapterV2 } from "../provider/PiDriverComposition.ts";
+import { makeScientPiAdapterV2 } from "./Adapters/ScientPiAdapter.testkit.ts";
 import { EventStoreV2 } from "./EventStore.ts";
 import { layer as idAllocatorLayer } from "@t3tools/provider-core/server/IdAllocator";
 import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";

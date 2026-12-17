@@ -2,7 +2,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
-import { makeScientPiAdapterV2 } from "../../provider/PiDriverComposition.ts";
+import { makeScientPiAdapterV2 } from "./ScientPiAdapter.testkit.ts";
 import { makePiRpcConnection, type PiRpcRecord } from "@t3tools/provider-pi/testing";
 import { binary, ensure, fixture, layer } from "./PiNativeTestHarness.ts";
 
