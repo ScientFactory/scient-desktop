@@ -150,8 +150,11 @@ export async function evaluateInAccountsWorld(
   timeoutMs: number,
   assertCurrent?: () => void,
 ) {
+  /** The first try's failure once its script was sent: it may have run before its page went. */
+  let ran: unknown;
   for (let attempt = 0; ; attempt++) {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let sent = false;
     const expired = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         void cdp.send("Runtime.terminateExecution").catch(() => undefined);
@@ -162,7 +165,12 @@ export async function evaluateInAccountsWorld(
       // A script dialog stalls the frame tree as well, so the deadline covers finding the world.
       const contextId = await Promise.race([accountsWorld(cdp, attempt > 0), expired]);
       // Focus and browser ownership can change while looking up the isolated world.
-      assertCurrent?.();
+      try {
+        assertCurrent?.();
+      } catch (interrupted) {
+        throw ran ?? interrupted;
+      }
+      sent = true;
       const result = await Promise.race([
         cdp.send("Runtime.evaluate", {
           expression,
@@ -179,7 +187,10 @@ export async function evaluateInAccountsWorld(
       return "value" in result.result ? result.result.value : null;
     } catch (error) {
       // The document went between finding its world and running in it: once more, in the new one.
-      if (attempt === 0 && /context/i.test(String(error))) continue;
+      if (attempt === 0 && /context/i.test(String(error))) {
+        if (sent) ran = error;
+        continue;
+      }
       throw error;
     } finally {
       clearTimeout(timer);
@@ -843,6 +854,15 @@ export async function typeAccountValue(
     (await submitsForDelivery(cdp, decoded.instance))
   )
     throw new Error("The sign-in field changed after Scient read it, so it typed nothing there.");
+  let stopped: unknown;
+  const check = () => {
+    try {
+      assertCurrent?.();
+    } catch (error) {
+      stopped = error;
+      throw error;
+    }
+  };
   try {
     const { secret: _secret, ...fill } = decoded;
     const run = (values: typeof fill) =>
@@ -911,7 +931,7 @@ export async function typeAccountValue(
       return true;
     })(${encodeType(values)}, ${JSON.stringify(unmasked)})`,
         10_000,
-        assertCurrent,
+        check,
       );
     // A plain box: focused first, then Chromium's names read again, the classifier run again with
     // them, and only then the value set: a control focus reveals stops it.
@@ -929,8 +949,9 @@ export async function typeAccountValue(
       (await tabShows(page, cdp, fill.expected, dialog))
     )
       filled = false;
-  } catch {
-    assertCurrent?.();
+  } catch (error) {
+    // Only a check made before the value was sent says so: any later failure may have typed it.
+    if (stopped !== undefined && error === stopped) throw error;
     filled = false;
   }
   if (filled === "replaced" || filled === "changed")

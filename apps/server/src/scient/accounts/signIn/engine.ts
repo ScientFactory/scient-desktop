@@ -117,7 +117,7 @@ export interface SignInOptions {
       readonly offered: ReadonlyArray<CodeCandidate>;
       readonly codeIssue?: AccountHandoff["codeIssue"];
     }>;
-    /** Typed, so no sign-in takes it again. `sent`: Scient submitted it, not left to the person. */
+    /** No sign-in takes it again. `sent`: Scient typed and submitted it. */
     readonly used: (candidate: CodeCandidate, sent: boolean) => Effect.Effect<void>;
     /** Whether the source a code came from is still on: one turned off stops its codes alone. */
     readonly sourceOn?: (candidate: CodeCandidate) => Effect.Effect<boolean>;
@@ -673,7 +673,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       : Effect.sync(() => typedCodes.push(code)).pipe(Effect.andThen(typing));
   const { mapError, ...unmapped } = guarded;
   const direct = previewInvoker(broker, scope, { ...unmapped, persistent });
-  /** False when a person was using the page: their input wins and this step did nothing. */
+  /** False when a person was using the page: their input wins and nothing was typed or pressed. */
   const unlessInUse = (...step: Parameters<typeof direct>) =>
     direct(...step).pipe(
       Effect.as(true),
@@ -699,23 +699,35 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   const { privateSignIns, tabWaits } = yield* accounts.signInAttempts;
   const attemptKey = options.attemptId ?? NodeCrypto.randomUUID();
   const switchVersion = options.codes?.version ?? Effect.succeed(0);
-  /** Held: granted by the login's budget, and nothing typed with it yet. */
+  /** Held: granted by the login's budget. Spent: something may have been typed with it. */
   let fallback: "unused" | "held" | "spent" = "unused";
+  const submitted = (field: "password" | "otp") =>
+    submissions.some(({ fields }) => fields.includes(field));
   /**
    * One submission of a password and one of a code per sign-in; a second of either, sent by Scient
    * rather than chosen by the person, is the sign-in's one fallback, if the login's budget allows.
    */
   const mayResubmit = Effect.fn("accounts.signIn.mayResubmit")(function* (
-    kind: "password" | "code",
+    fields: ReadonlyArray<string>,
   ) {
-    const field = kind === "password" ? "password" : "otp";
-    if (!submissions.some(({ fields }) => fields.includes(field))) return true;
-    if (university && kind === "password") return false;
-    if (kind === "code" && submissions.some(({ unanswered }) => unanswered)) return false;
-    if (fallback === "spent") return false;
-    if (fallback === "unused" && options.fallback && !(yield* options.fallback(kind))) return false;
-    fallback = "spent";
-    return true;
+    const [again, another] = (["password", "otp"] as const).filter(
+      (field) => fields.includes(field) && submitted(field),
+    );
+    if (again === undefined) return true;
+    if (another !== undefined || fallback === "spent") return false;
+    if (university && again === "password") return false;
+    if (again === "otp" && submissions.some(({ unanswered }) => unanswered)) return false;
+    if (fallback === "held") return true;
+    const granted = options.fallback?.(again === "otp" ? "code" : "password");
+    // Once the login's budget has paid, this sign-in knows it, even if it is ended right then.
+    return yield* (granted ?? Effect.succeed(true)).pipe(
+      Effect.tap((allowed) =>
+        Effect.sync(() => {
+          if (allowed) fallback = "held";
+        }),
+      ),
+      Effect.uninterruptible,
+    );
   });
   const learned = new Set<string>();
   const patience = options.person ?? {
@@ -1171,6 +1183,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 : options.codes.enabled;
             return (yield* on) && (yield* switchVersion) === pickedUnder;
           });
+          const used = (sent: boolean) =>
+            candidate && options.codes ? options.codes.used(candidate, sent) : Effect.void;
           const field = yield* inspect(step);
           // Only into the challenge it was found or chosen for; a limit or a check that appeared
           // meanwhile stops it before anything is sent.
@@ -1181,6 +1195,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             field.page.limited ||
             field.page.challenge
           ) {
+            yield* used(false);
             ({ page, timestamp } = field);
             return "continue" as const;
           }
@@ -1190,35 +1205,28 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ({ page, timestamp } = field);
             return "spent" as const;
           }
-          const before = fallback;
-          /** Nothing went in: a fallback granted for this code is still there for the next. */
-          const keepFallback = () => {
-            if (fallback !== before) fallback = "held";
-          };
           if (
             found &&
             (submissions.some((entry) => entry.found && entry.challenge === challengeId()) ||
-              !(yield* mayResubmit("code")) ||
+              !(yield* mayResubmit(["otp"])) ||
               (options.stillAllowed !== undefined && (yield* options.stillAllowed) !== undefined) ||
               // The person's click and Scient's own code claim the hand-off; the first wins.
               !(yield* accounts.claimHandoffCode(handoffId)))
           ) {
-            keepFallback();
             ({ page, timestamp } = field);
             return "spent" as const;
           }
           // The switch, read right before the code goes in: changed since the pick means it doesn't.
           if (!(yield* switchHolds)) {
-            keepFallback();
             ({ page, timestamp } = field);
             return "spent" as const;
           }
           // Whoever gave the code, the account it signs in to is still checked for the agent.
           if (!(yield* useAllowed(codeOrigin))) {
-            keepFallback();
             ({ page, timestamp } = field);
             return "refused" as const;
           }
+          const before = fallback;
           const typed = yield* typeHeld(
             {
               origin: codeOrigin,
@@ -1226,22 +1234,25 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               expected: code,
               ...identity(field.page),
             },
-            unlessInUse(
-              "accountType",
-              {
-                origin: codeOrigin,
-                selector: field.page.otp,
-                text: code,
-                clear: true,
-                secret: true,
-                ...inspected(field.page),
-              },
-              target,
-            ),
+            Effect.suspend(() => {
+              if (found && submitted("otp")) fallback = "spent";
+              return unlessInUse(
+                "accountType",
+                {
+                  origin: codeOrigin,
+                  selector: field.page.otp,
+                  text: code,
+                  clear: true,
+                  secret: true,
+                  ...inspected(field.page),
+                },
+                target,
+              );
+            }),
           );
           // Not now, and not for good: the sign-in keeps waiting and the code can still go in.
           if (!typed) {
-            keepFallback();
+            fallback = before;
             if (found) yield* accounts.releaseHandoffCode(handoffId);
             ({ page, timestamp } = field);
             return "busy" as const;
@@ -1255,6 +1266,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ...(fromSources ? { sourced: true as const } : {}),
           });
           if (yield* stopBeforeSubmit) {
+            yield* used(false);
             ({ page, timestamp } = yield* inspect(step));
             return "continue" as const;
           }
@@ -1280,10 +1292,11 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           const sent = yield* field.page.submit
             ? unlessInUse("click", { selector: field.page.submit }, target)
             : unlessInUse("press", { key: "Enter" }, target);
+          yield* used(sent);
           // The code is in the box and the person is at the page: they send it.
           if (!sent) {
             ({ page, timestamp } = yield* inspect(step));
-            return "left" as const;
+            return "spent" as const;
           }
           yield* invoke("accountWaitForLoad", { settleMs: 1000 }, target);
           ({ page, timestamp } = yield* inspect(step));
@@ -1516,10 +1529,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               claimedUnder !== undefined
             ) {
               const entered = yield* enterCode(chosen.code, false, claimedUnder, chosen);
-              if (entered === "refused") return entered;
-              if (entered === "continue" || entered === "left")
-                yield* options.codes.used(chosen, entered === "continue");
-              if (entered === "continue") return entered;
+              if (entered === "refused" || entered === "continue") return entered;
               // Typed, or not wanted here: trying it again would fight the person.
               if (entered !== "busy") claimedId = undefined;
             }
@@ -1590,10 +1600,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                   lookedUnder,
                   look.automatic,
                 );
-                if (entered === "refused") return entered;
-                if (entered === "continue" || entered === "left")
-                  yield* sources.used(look.automatic, entered === "continue");
-                if (entered === "continue") return entered;
+                if (entered === "refused" || entered === "continue") return entered;
               }
             }
             yield* update();
@@ -1673,11 +1680,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       const stopped = typesSecret ? yield* stopNow : undefined;
       if (stopped !== undefined)
         return { outcome: "needs-user" as const, message: stopped, tabId: target };
-      if (
-        (action.fields.some(({ field }) => field === "password") &&
-          !(yield* mayResubmit("password"))) ||
-        (action.fields.some(({ field }) => field === "otp") && !(yield* mayResubmit("code")))
-      )
+      if (!(yield* mayResubmit(action.fields.map(({ field }) => field))))
         return submissions.some(({ unanswered }) => unanswered)
           ? leftWithSite()
           : {
@@ -1702,13 +1705,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           };
         // A field the action gained on the second look answers to the same budget: a resumed
         // attempt types a second password only through its gate.
-        const gained = again.fields.filter(
-          ({ field }) => !decided.some((before) => before.field === field),
-        );
-        if (
-          (gained.some(({ field }) => field === "password") && !(yield* mayResubmit("password"))) ||
-          (gained.some(({ field }) => field === "otp") && !(yield* mayResubmit("code")))
-        )
+        if (!(yield* mayResubmit(again.fields.map(({ field }) => field))))
           return submissions.some(({ unanswered }) => unanswered)
             ? leftWithSite()
             : {
@@ -1791,6 +1788,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           },
           target,
         );
+        if (field.field !== "username" && submitted(field.field)) fallback = "spent";
         // In the person's own tab the key's code is held private like any other.
         yield* options.codeOnly === true && field.field === "otp"
           ? typeHeld(filled.at(-1)!, typing)

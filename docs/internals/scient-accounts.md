@@ -1011,8 +1011,9 @@ minutes (`LINK_MS`) even when its card waits longer.
 While a person uses the page, no code goes in: Scient keeps waiting and tries
 again once they pause. A code box the person started on another device is
 theirs, so a code Scient finds is only offered on the card. A fallback that
-typed nothing goes back to the login (`returnFallback`), and a code the person
-sent themselves teaches Scient nothing about its sender.
+typed nothing goes back to the login (`returnFallback`). It counts as spent
+from just before the typing, because a page can stall after the value landed.
+Only a code Scient typed and submitted teaches it to trust the sender.
 
 A computer with a managed HTTPS endpoint can serve its own `/finish` page.
 The guest page starts no workspace connection. It posts the locator and a

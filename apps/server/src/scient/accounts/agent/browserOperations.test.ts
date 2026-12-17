@@ -109,6 +109,42 @@ describe("typeAccountValue", () => {
     expect(scripts.join(" ")).not.toContain("synthetic-value");
   });
 
+  it.each([
+    { fails: "stalls past its deadline", error: "The page could not be read in time." },
+    { fails: "leaves with its document", error: "Execution context was destroyed." },
+  ])("doesn't say nothing was typed when the typing script $fails", async ({ error }) => {
+    let typed = 0;
+    const session = {
+      send: async (method: string, params?: { expression?: string }) => {
+        if (method === "Runtime.evaluate" && params?.expression?.includes("synthetic-value")) {
+          typed += 1;
+          throw new Error(error);
+        }
+        return cdp.send(method as Parameters<CDPSession["send"]>[0], params as never);
+      },
+    } as unknown as CDPSession;
+    // regression: a person arriving after the value was sent read as nothing typed, so the same
+    // code could be typed and submitted again.
+    await expect(
+      typeAccountValue(
+        page,
+        session,
+        {
+          origin: "https://example.test",
+          selector: "#field",
+          text: "synthetic-value",
+          clear: true,
+        },
+        false,
+        () => null,
+        () => {
+          if (typed > 0) throw new Error("Control changed");
+        },
+      ),
+    ).rejects.toThrow("could not be filled");
+    expect(typed).toBe(1);
+  });
+
   it("types no secret while any setting of DEBUG turns on a Playwright log", async () => {
     for (const setting of ["pw*", "*protocol", "pw:prot*", "pw:server:channel", "x, *"]) {
       process.env.DEBUG = setting;

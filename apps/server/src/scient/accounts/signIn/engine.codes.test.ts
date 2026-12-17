@@ -18,6 +18,7 @@ import {
 } from "@t3tools/contracts";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
@@ -363,6 +364,74 @@ it.effect.each([
     expect(ran.result.outcome).toBe(returned ? "needs-user" : "signed-in");
     // Asked of the login's daily budget once, however often it is tried again.
     expect({ budget, back }).toEqual({ budget: 0, back: returned });
+  }),
+);
+
+it.effect("a tab closed before a fallback code goes in gives the login's fallback back", () =>
+  Effect.gen(function* () {
+    let kit: ReturnType<typeof fakeAccounts> | undefined;
+    let asked = 0;
+    let back = 0;
+    const checking = yield* Deferred.make<void>();
+    const fiber = yield* run(
+      {
+        codes: finding(sure("999999"), sure("111222")).codes,
+        fallback: () => Effect.sync(() => (asked += 1) > 0),
+        returnFallback: Effect.sync(() => void back++),
+        beforeType: () =>
+          Effect.suspend(() =>
+            asked === 0
+              ? Effect.void
+              : Deferred.succeed(checking, undefined).pipe(Effect.andThen(Effect.never)),
+          ),
+      },
+      "111222",
+      undefined,
+      scope,
+      (made) => (kit = made),
+      (sent) => (sent.includes("999999") ? { otp: "#otp-again" } : {}),
+    ).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("30 seconds");
+    yield* Deferred.await(checking);
+    for (const wait of (yield* kit!.service.signInAttempts).tabWaits)
+      yield* Deferred.succeed(wait.closed, undefined);
+    const { typed } = yield* Fiber.join(fiber);
+    expect(typed.filter((text) => text !== "")).toEqual(["999999"]);
+    expect({ asked, back }).toEqual({ asked: 1, back: 1 });
+  }),
+);
+
+it.effect("only a code Scient typed and sent vouches for its sender", () =>
+  Effect.gen(function* () {
+    const sent = finding(sure("111222"));
+    yield* run({ codes: sent.codes }, "111222");
+    expect(sent).toMatchObject({ used: ["messages:111222"], sent: ["messages:111222"] });
+    // The person finished by themselves just before the code they had chosen could go in.
+    const chosen = finding(unsure("111222"));
+    let kit: ReturnType<typeof fakeAccounts> | undefined;
+    let finished = false;
+    const { result, typed } = yield* run(
+      {
+        codes: {
+          ...chosen.codes,
+          look: () =>
+            Effect.sync(() => {
+              const [handoffId, card] = [...kit!.handoffs.entries()][0]!;
+              const codeId = card.codes?.[0]?.codeId;
+              if (codeId && !kit!.chosen.has(handoffId)) kit!.chosen.set(handoffId, codeId);
+              return unsure("111222");
+            }),
+          sourceOn: () => Effect.sync(() => (finished = true)),
+        },
+      },
+      "never",
+      undefined,
+      scope,
+      (made) => (kit = made),
+      () => (finished ? { otp: null, signedIn: true } : {}),
+    );
+    expect(result.outcome).toBe("signed-in");
+    expect({ typed, finished, sent: chosen.sent }).toEqual({ typed: [], finished: true, sent: [] });
   }),
 );
 
