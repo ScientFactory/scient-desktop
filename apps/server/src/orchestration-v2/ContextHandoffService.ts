@@ -101,6 +101,9 @@ export interface ContextHandoffServiceV2Shape {
     readonly toProviderInstanceId: ProviderInstanceId;
     readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
     readonly deltaItems: ReadonlyArray<ContextHandoffItem>;
+    // SCIENT-FORK:START — delivery finds usage-limit resumes through the source runs.
+    readonly runs?: ReadonlyArray<OrchestrationV2Run>;
+    // SCIENT-FORK:END
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
   readonly prepareProviderHandoff: (input: {
@@ -784,6 +787,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         readonly toProviderInstanceId: ProviderInstanceId;
         readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
         readonly deltaItems: ReadonlyArray<ContextHandoffItem>;
+        readonly runs?: ReadonlyArray<OrchestrationV2Run>; // SCIENT-FORK
         readonly createdAt: DateTime.Utc;
       }) {
         const handoffId = yield* idAllocator.allocate
@@ -839,7 +843,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               }),
           ...(!forceBytePolicy
             ? {
-                historySource: makeContextHistorySource(handoffId, input.deltaItems),
+                // SCIENT-FORK: delivery finds usage-limit resumes through the source runs.
+                historySource: makeContextHistorySource(handoffId, input.deltaItems, input.runs),
               }
             : {}),
           history: {
